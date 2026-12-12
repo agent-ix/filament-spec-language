@@ -7,7 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::implements;
-use quote::ToTokens;
 use syn::parse::{Parse, ParseStream};
 use syn::visit::Visit;
 use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
@@ -48,6 +47,7 @@ fn check_with_baseline_indexed(
     let current = scan_public_surface(workspace_root)?;
     let mut observed = current.unused;
     let baseline = parse_baseline(baseline)?;
+    let replay_split_assignments = replay_split_assignments(workspace_root);
     // A `pub use` that keeps an old path to a moved item is a second spelling
     // of it, not a second item: the item is counted by its replacement row.
     observed.retain(|key, _| {
@@ -64,8 +64,16 @@ fn check_with_baseline_indexed(
         match baseline.replacements.get(key) {
             Some(origin) if baseline.origin.contains(origin) => {
                 let same_crate = key.package == origin.package;
-                let planned_extraction = extracted_source_package(workspace_root, &key.package)
-                    .is_some_and(|source| source == origin.package);
+                let planned_extraction = if origin.package == "fsl-replay" {
+                    replay_split_assignments
+                        .get(&key.package)
+                        .is_some_and(|(source, paths)| {
+                            source == &origin.package && item_path_is_declared(&key.path, paths)
+                        })
+                } else {
+                    extracted_source_package(workspace_root, &key.package)
+                        .is_some_and(|source| source == origin.package)
+                };
                 if !same_crate && !planned_extraction {
                     passed = false;
                     let _ = writeln!(
@@ -203,6 +211,7 @@ fn check_with_baseline_indexed(
 /// Return the source package for a crate listed in the package-split plan.
 /// The plan's source path is a crate directory; the package name is its last
 /// component. This scopes cross-crate replacement rows to declared cuts.
+#[implements("FR-060-AC-11")]
 fn extracted_source_package(workspace_root: &Path, package: &str) -> Option<String> {
     for plan_path in [
         "spec/architecture/package-split.toml",
@@ -232,6 +241,57 @@ fn extracted_source_package(workspace_root: &Path, package: &str) -> Option<Stri
         }
     }
     None
+}
+
+/// Map each replay-split package to its source package and declared item paths.
+fn replay_split_assignments(workspace_root: &Path) -> BTreeMap<String, (String, Vec<String>)> {
+    let Ok(contents) =
+        fs::read_to_string(workspace_root.join("spec/architecture/replay-split.toml"))
+    else {
+        return BTreeMap::new();
+    };
+    let Ok(plan) = contents.parse::<toml::Value>() else {
+        return BTreeMap::new();
+    };
+    let Some(source) = plan
+        .get("source")
+        .and_then(toml::Value::as_str)
+        .and_then(|source| source.strip_suffix("/src"))
+    else {
+        return BTreeMap::new();
+    };
+    let Some(crates) = plan.get("crates").and_then(toml::Value::as_array) else {
+        return BTreeMap::new();
+    };
+    crates
+        .iter()
+        .filter_map(|entry| {
+            let declared_package = entry
+                .get("package")
+                .or_else(|| entry.get("name"))
+                .and_then(toml::Value::as_str)?;
+            let paths = entry
+                .get("paths")
+                .and_then(toml::Value::as_array)
+                .map(|paths| {
+                    paths
+                        .iter()
+                        .filter_map(toml::Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })?;
+            Some((declared_package.to_owned(), (source.to_owned(), paths)))
+        })
+        .collect()
+}
+
+fn item_path_is_declared(item_path: &str, paths: &[String]) -> bool {
+    paths.iter().any(|path| {
+        item_path == path
+            || item_path
+                .strip_prefix(path)
+                .is_some_and(|suffix| suffix.starts_with("::"))
+    })
 }
 
 fn same_replacement_item(key: &ApiKey, origin: &ApiKey) -> bool {
@@ -1858,13 +1918,34 @@ fn is_public(visibility: &Visibility) -> bool {
 }
 
 fn has_test_support(attributes: &[Attribute]) -> bool {
+    fn contains_positive_test_support(meta: &syn::Meta) -> bool {
+        match meta {
+            syn::Meta::NameValue(value) => {
+                value.path.is_ident("feature")
+                    && matches!(
+                        &value.value,
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(feature),
+                            ..
+                        }) if feature.value() == "test-support"
+                    )
+            }
+            syn::Meta::List(list) if list.path.is_ident("all") || list.path.is_ident("any") => list
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .is_ok_and(|nested| nested.iter().any(contains_positive_test_support)),
+            _ => false,
+        }
+    }
+
     attributes.iter().any(|attribute| {
         attribute.path().is_ident("cfg")
             && attribute
-                .meta
-                .to_token_stream()
-                .to_string()
-                .contains("test-support")
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .is_ok_and(|nested| nested.iter().any(contains_positive_test_support))
     })
 }
 
@@ -2846,15 +2927,31 @@ mod tests {
             "fsl-replay-base/Cargo.toml",
             "[package]\nname = \"fsl-replay-base\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
         );
-        write("fsl-replay-base/src/lib.rs", "pub struct Moved;\n");
+        write(
+            "fsl-replay-base/src/lib.rs",
+            "pub mod moved { pub struct Moved; }\n",
+        );
         write(
             "spec/architecture/replay-split.toml",
             "version = 1\nsource = \"fsl-replay/src\"\n[[crates]]\nname = \"envelopes\"\npackage = \"fsl-replay-base\"\nrank = 0\npaths = [\"moved\"]\n",
         );
 
-        let baseline = "origin\tfsl-replay\tstruct\tMoved\nbaseline\tfsl-replay-base\tstruct\tMoved\treplaces\tfsl-replay\tstruct\tMoved\n";
+        let baseline = "origin\tfsl-replay\tstruct\tmoved::Moved\norigin\tfsl-replay-base\tmodule\tmoved\nbaseline\tfsl-replay-base\tmodule\tmoved\nbaseline\tfsl-replay-base\tstruct\tmoved::Moved\treplaces\tfsl-replay\tstruct\tmoved::Moved\n";
         let (report, passed) = check_with_baseline(root.path(), baseline).expect("check runs");
         assert!(passed, "{report}");
+
+        write(
+            "fsl-replay-base/src/lib.rs",
+            "pub mod moved { pub struct Moved; }\npub mod unrelated { pub struct Unrelated; }\n",
+        );
+        let unrelated_path = "origin\tfsl-replay\tstruct\tmoved::Moved\norigin\tfsl-replay-base\tmodule\tmoved\nbaseline\tfsl-replay-base\tmodule\tmoved\nbaseline\tfsl-replay-base\tstruct\tmoved::Moved\treplaces\tfsl-replay\tstruct\tmoved::Moved\norigin\tfsl-replay\tstruct\tunrelated::Unrelated\norigin\tfsl-replay-base\tmodule\tunrelated\nbaseline\tfsl-replay-base\tmodule\tunrelated\nbaseline\tfsl-replay-base\tstruct\tunrelated::Unrelated\treplaces\tfsl-replay\tstruct\tunrelated::Unrelated\n";
+        let (report, passed) =
+            check_with_baseline(root.path(), unrelated_path).expect("check runs");
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains("not an allowed same-crate or planned extraction replacement"),
+            "{report}"
+        );
     }
 
     fn fixture() -> tempfile::TempDir {
@@ -2866,7 +2963,7 @@ mod tests {
         .unwrap();
         fs::create_dir_all(root.path().join("provider/src")).unwrap();
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
-        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\n#[cfg(not(feature = \"test-support\"))] pub struct NegativeSupport;\n#[cfg(feature = \"test-support-extra\")] pub struct NearMatchSupport;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
         fs::OpenOptions::new()
             .append(true)
             .open(root.path().join("provider/src/lib.rs"))
@@ -2936,6 +3033,8 @@ mod tests {
         assert!(paths.contains(&"TestOnly"));
         assert!(paths.contains(&"MacroUnused"));
         assert!(paths.contains(&"MacroUnused::Variant"));
+        assert!(paths.contains(&"NegativeSupport"));
+        assert!(paths.contains(&"NearMatchSupport"));
         assert!(!paths.contains(&"Used"));
         assert!(!paths.contains(&"Service::called"));
         assert!(!paths.contains(&"Metrics::used"));
