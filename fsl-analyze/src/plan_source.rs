@@ -199,6 +199,7 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     ) -> Result<ObjectiveEvaluation, Self::Stop> {
         PlanRules::objective_evaluation(rules, &native_view(prefix))
     }
+    #[implements("FR-1011-AC-2", "NFR-009-AC-1", "FSpec-FR-801-AC-3")]
     fn begin_replay(&self, rules: &mut CheckedPlanReader<'a>) {
         PlanRules::begin_replay(rules)
     }
@@ -215,6 +216,7 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     ) -> Result<Self::Step, Self::Stop> {
         PlanStep::from_native(invocation, ordinal, receiver, arguments, system)
     }
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn from_action(
         &self,
         action: &Action,
@@ -247,6 +249,7 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     fn retained_rule_stop(&self, source: Self::Retained) -> Self::Stop {
         RuleStop::RetainedFamilyIncomplete(source)
     }
+    #[implements("FR-090-AC-27")]
     fn retain_semantic_incomplete(
         &self,
         source: SharedClauseOutcome,
