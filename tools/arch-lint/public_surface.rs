@@ -12,6 +12,7 @@ use syn::visit::Visit;
 use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 
 const BASELINE: &str = include_str!("public-surface.baseline");
+const FROZEN_ORIGIN: &str = include_str!("public-surface.origin");
 
 /// Generated baseline contents.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -23,7 +24,27 @@ pub struct BaselineSnapshot {
 /// Check the FSL workspace against its checked-in public-surface baseline.
 #[implements("FR-060-AC-11")]
 pub fn check(workspace_root: &Path) -> Result<(String, bool), String> {
-    check_with_baseline(workspace_root, BASELINE)
+    check_with_origin_and_baseline(workspace_root, FROZEN_ORIGIN, BASELINE)
+}
+
+fn check_with_origin_and_baseline(
+    workspace_root: &Path,
+    origin: &str,
+    baseline: &str,
+) -> Result<(String, bool), String> {
+    if baseline.lines().any(|line| {
+        !line.trim().is_empty() && !line.starts_with('#') && !line.starts_with("baseline\t")
+    }) {
+        return Err("public-surface: active baseline may contain baseline rows only".into());
+    }
+    let combined = format!(
+        "{origin}{}",
+        baseline
+            .lines()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
+    );
+    check_with_baseline(workspace_root, &combined)
 }
 
 /// Check a workspace using a caller-owned baseline.
@@ -430,10 +451,8 @@ fn baseline_snapshot_indexed(workspace_root: &Path) -> Result<BaselineSnapshot, 
          # replacement: baseline<TAB>package<TAB>kind<TAB>item-path<TAB>replaces<TAB>origin-package<TAB>origin-kind<TAB>origin-item-path\n",
     );
     for key in observed.keys() {
-        for section in ["origin", "baseline"] {
-            writeln!(contents, "{section}\t{key}")
-                .expect("writing baseline row into String is infallible");
-        }
+        writeln!(contents, "baseline\t{key}")
+            .expect("writing baseline row into String is infallible");
     }
     Ok(BaselineSnapshot { contents })
 }
@@ -1081,7 +1100,7 @@ fn test_only_module_prefixes(sources: &[(Vec<String>, syn::File)]) -> BTreeSet<V
     impl<'ast> Visit<'ast> for Modules {
         fn visit_item_mod(&mut self, item: &'ast ItemMod) {
             self.module_path.push(item.ident.to_string());
-            if crate::walk::test_only(&item.attrs) {
+            if crate::walk::has_cfg_test(&item.attrs) {
                 self.test_only.insert(self.module_path.clone());
             } else if let Some((_, items)) = &item.content {
                 for child in items {
@@ -1119,7 +1138,7 @@ fn wire_enum_names(
     }
     impl<'ast> Visit<'ast> for WireTypes {
         fn visit_item(&mut self, item: &'ast Item) {
-            if item_attributes(item).is_some_and(crate::walk::test_only) {
+            if item_attributes(item).is_some_and(crate::walk::has_cfg_test) {
                 return;
             }
             syn::visit::visit_item(self, item);
@@ -1200,7 +1219,7 @@ fn wire_enum_names(
     }
     impl<'ast> Visit<'ast> for EnumUses {
         fn visit_item(&mut self, item: &'ast Item) {
-            if item_attributes(item).is_some_and(crate::walk::test_only) {
+            if item_attributes(item).is_some_and(crate::walk::has_cfg_test) {
                 return;
             }
             syn::visit::visit_item(self, item);
@@ -1653,7 +1672,7 @@ impl ExportCollector<'_> {
     }
 
     fn visit_module(&mut self, module: &ItemMod) {
-        if crate::walk::test_only(&module.attrs) {
+        if crate::walk::has_cfg_test(&module.attrs) {
             return;
         }
         let module_path = self.item_path(&module.ident.to_string());
@@ -1713,7 +1732,7 @@ impl<'ast> Visit<'ast> for TypePathCollector {
 
 impl<'ast> Visit<'ast> for ExportCollector<'_> {
     fn visit_item(&mut self, item: &'ast Item) {
-        if item_attributes(item).is_some_and(crate::walk::test_only) {
+        if item_attributes(item).is_some_and(crate::walk::has_cfg_test) {
             return;
         }
         syn::visit::visit_item(self, item);
@@ -1750,7 +1769,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let support = self.test_support || has_test_support(&item.attrs);
             self.add(type_path.clone(), "struct", support);
             for (index, field) in item.fields.iter().enumerate() {
-                if is_public(&field.vis) && !crate::walk::test_only(&field.attrs) {
+                if is_public(&field.vis) && !crate::walk::has_cfg_test(&field.attrs) {
                     let mut path = type_path.clone();
                     let name = field
                         .ident
@@ -1790,7 +1809,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let wire = derives_serde_codec(&item.attrs)
                 || self.wire_enum_names.contains(&type_path.join("::"));
             for variant in &item.variants {
-                if crate::walk::test_only(&variant.attrs) {
+                if crate::walk::has_cfg_test(&variant.attrs) {
                     continue;
                 }
                 let mut path = type_path.clone();
@@ -1814,7 +1833,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let support = self.test_support || has_test_support(&item.attrs);
             self.add(type_path.clone(), "union", support);
             for (index, field) in item.fields.named.iter().enumerate() {
-                if is_public(&field.vis) && !crate::walk::test_only(&field.attrs) {
+                if is_public(&field.vis) && !crate::walk::has_cfg_test(&field.attrs) {
                     let field_path: Vec<_> = type_path
                         .iter()
                         .cloned()
@@ -1852,7 +1871,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                     syn::TraitItem::Macro(item) => Some(item.attrs.as_slice()),
                     _ => None,
                 };
-                if attributes.is_some_and(crate::walk::test_only) {
+                if attributes.is_some_and(crate::walk::has_cfg_test) {
                     continue;
                 }
                 let name = match member {
@@ -1881,7 +1900,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             if let Some(owner) = owner {
                 for member in &item.items {
                     if let syn::ImplItem::Fn(function) = member {
-                        if is_public(&function.vis) && !crate::walk::test_only(&function.attrs) {
+                        if is_public(&function.vis) && !crate::walk::has_cfg_test(&function.attrs) {
                             let mut path = owner.clone();
                             path.push(function.sig.ident.to_string());
                             self.add(
@@ -2047,7 +2066,7 @@ fn has_test_support(attributes: &[Attribute]) -> bool {
                 .parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
                 )
-                .is_ok_and(|nested| !nested.is_empty() && nested.iter().all(requires_test_support)),
+                .is_ok_and(|nested| !nested.is_empty() && nested.iter().any(requires_test_support)),
             _ => false,
         }
     }
@@ -2777,9 +2796,9 @@ fn invalid_baseline(line: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_with_baseline, planned_owner, replay_base_origin_aliases,
-        replay_replacement_is_planned, replay_split_assignments, same_replacement_item,
-        scan_public_surface, ApiKey, PlannedSourcePaths,
+        check_with_baseline, check_with_origin_and_baseline, planned_owner,
+        replay_base_origin_aliases, replay_replacement_is_planned, replay_split_assignments,
+        same_replacement_item, scan_public_surface, ApiKey, PlannedSourcePaths,
     };
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
@@ -3215,7 +3234,7 @@ mod tests {
         .unwrap();
         fs::create_dir_all(root.path().join("provider/src")).unwrap();
         fs::write(root.path().join("provider/Cargo.toml"), "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n").unwrap();
-        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\n#[cfg(not(feature = \"test-support\"))] pub struct NegativeSupport;\n#[cfg(feature = \"test-support-extra\")] pub struct NearMatchSupport;\n#[cfg(any(feature = \"test-support\", feature = \"production\"))] pub struct MixedSupport;\n#[cfg(all(feature = \"test-support\", feature = \"production\"))] pub struct AllSupport;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Used;\npub struct Unused;\npub struct TestOnly;\n#[cfg(test)] pub struct PureTestOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportOnly;\n#[cfg(feature = \"test-support\")] pub struct SupportUnused;\n#[cfg(not(feature = \"test-support\"))] pub struct NegativeSupport;\n#[cfg(feature = \"test-support-extra\")] pub struct NearMatchSupport;\n#[cfg(any(feature = \"test-support\", feature = \"production\"))] pub struct MixedSupport;\n#[cfg(all(feature = \"test-support\", feature = \"production\"))] pub struct AllSupport;\npub struct Service;\nimpl Service { pub fn called(&self) {} pub fn dormant(&self) {} }\npub struct Metrics { pub used: usize, pub dormant: usize, pub value: usize }\npub trait Hooks { fn called(&self); fn dormant(&self) {} }\npub mod internal { pub struct ReExported; impl ReExported { pub fn works(&self) {} } }\npub use internal::ReExported as PublicAlias;\npub mod globbed { pub struct ViaGlob; }\npub use globbed::*;\n").unwrap();
         fs::OpenOptions::new()
             .append(true)
             .open(root.path().join("provider/src/lib.rs"))
@@ -3234,7 +3253,8 @@ mod tests {
             .write_all(b"#[cfg(feature = \"test-support\")] pub struct SupportAdapter;\n#[cfg(feature = \"test-support\")] impl serde::Serialize for SupportAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match PlainCause::Only { PlainCause::Only => {} } serializer.serialize_unit() } }\n")
             .unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\n").unwrap();
-        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\npub mod collision { pub enum SharedName { Variant } }\npub use collision::SharedName;\npub mod wired { pub enum SharedName { Encoded } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match SharedName::Encoded { SharedName::Encoded => {} } serializer.serialize_unit() } } }\npub struct RootAdapter;\nimpl serde::Serialize for RootAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match wired::SharedName::Encoded { wired::SharedName::Encoded => {} } serializer.serialize_unit() } }\npub mod separated;\npub mod codec;\npub use separated::Separate;\npub mod peer { pub enum Shared { RootVariant } }\npub use peer::Shared as RootShared;\npub mod inner { pub mod peer { pub enum Shared { NestedVariant } } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match peer::Shared::NestedVariant { peer::Shared::NestedVariant => {} } serializer.serialize_unit() } } }\npub mod aliased { pub enum Shared { Variant } }\npub use aliased::Shared as Alias;\npub struct AliasAdapter;\nimpl serde::Serialize for AliasAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match Alias::Variant { Alias::Variant => {} } serializer.serialize_unit() } }\n").unwrap();
+        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }
+pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\npub mod collision { pub enum SharedName { Variant } }\npub use collision::SharedName;\npub mod wired { pub enum SharedName { Encoded } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match SharedName::Encoded { SharedName::Encoded => {} } serializer.serialize_unit() } } }\npub struct RootAdapter;\nimpl serde::Serialize for RootAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match wired::SharedName::Encoded { wired::SharedName::Encoded => {} } serializer.serialize_unit() } }\npub mod separated;\npub mod codec;\npub use separated::Separate;\npub mod peer { pub enum Shared { RootVariant } }\npub use peer::Shared as RootShared;\npub mod inner { pub mod peer { pub enum Shared { NestedVariant } } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match peer::Shared::NestedVariant { peer::Shared::NestedVariant => {} } serializer.serialize_unit() } } }\npub mod aliased { pub enum Shared { Variant } }\npub use aliased::Shared as Alias;\npub struct AliasAdapter;\nimpl serde::Serialize for AliasAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match Alias::Variant { Alias::Variant => {} } serializer.serialize_unit() } }\n").unwrap();
         fs::write(
             root.path().join("provider/src/separated.rs"),
             "pub enum Separate { Value }\n",
@@ -3283,12 +3303,13 @@ mod tests {
         assert!(paths.contains(&"Unused"));
         assert!(paths.contains(&"Service::dormant"));
         assert!(paths.contains(&"TestOnly"));
+        assert!(!paths.contains(&"PureTestOnly"));
         assert!(paths.contains(&"MacroUnused"));
         assert!(paths.contains(&"MacroUnused::Variant"));
         assert!(paths.contains(&"NegativeSupport"));
         assert!(paths.contains(&"NearMatchSupport"));
         assert!(paths.contains(&"MixedSupport"));
-        assert!(!paths.contains(&"AllSupport"));
+        assert!(paths.contains(&"AllSupport"));
         assert!(!paths.contains(&"Used"));
         assert!(!paths.contains(&"Service::called"));
         assert!(!paths.contains(&"Metrics::used"));
@@ -3467,10 +3488,10 @@ mod tests {
 
     #[trace("FR-060-AC-11")]
     #[test]
-    fn test_support_cfg_items_and_modules_are_excluded() {
+    fn test_support_items_remain_unless_another_crates_tests_call_them() {
         let fixture = fixture();
         let scan = scan_public_surface(fixture.path()).expect("source scan");
-        assert!(!scan
+        assert!(scan
             .items
             .iter()
             .any(|key| key.kind == "wire" && key.path == "PlainCause::Only"));
@@ -3480,7 +3501,11 @@ mod tests {
             .map(|key| key.path.as_str())
             .collect::<std::collections::BTreeSet<_>>();
         assert!(paths.contains("ordinary_feature"));
-        for excluded in [
+        for excluded in ["PureTestOnly"] {
+            assert!(!scan.items.iter().any(|key| key.path == excluded));
+        }
+        for retained in [
+            "SupportUnused",
             "gated_item",
             "test_or_support",
             "inline_support",
@@ -3491,8 +3516,8 @@ mod tests {
             "gated_file::nested::HiddenNested",
         ] {
             assert!(
-                !paths.contains(excluded),
-                "unexpected public item: {excluded}"
+                paths.contains(retained),
+                "missing unused public item: {retained}"
             );
         }
     }
@@ -3507,6 +3532,17 @@ mod tests {
             check_with_baseline(fixture.path(), &changed).expect("the workspace scan completes");
         assert!(!passed);
         assert!(report.contains("baseline entry is not in the frozen origin inventory"));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn active_baseline_cannot_add_an_origin_row_with_a_matching_active_row() {
+        let fixture = fixture();
+        let frozen = "origin\tprovider\tstruct\tUnused\n";
+        let attempted = "baseline\tprovider\tstruct\tUnused\norigin\tprovider\tstruct\tNewItem\nbaseline\tprovider\tstruct\tNewItem\n";
+        let error = check_with_origin_and_baseline(fixture.path(), frozen, attempted)
+            .expect_err("the active inventory cannot rewrite its origin");
+        assert!(error.contains("active baseline may contain baseline rows only"));
     }
 
     #[trace("FR-060-AC-11")]
@@ -3641,7 +3677,7 @@ mod tests {
     #[test]
     fn wire_rows_reject_variants_of_non_wire_enums() {
         let fixture = fixture();
-        let (report, passed) = check_wire_row(&fixture, "PlainCause::Only");
+        let (report, passed) = check_wire_row(&fixture, "PlainOther::Other");
         assert!(!passed);
         assert!(report.contains(
             "wire row must name a variant of a serialized enum on the crate root surface"
