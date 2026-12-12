@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Outcome-specific constructors for shared wire values.
 
-use crate::model_check::counterexample::CounterexampleWireError;
+use crate::outcome::counterexample::CounterexampleWireError;
 use ix_trace_rs::implements;
 pub use crate::shared_wire::{StateGraphInstance, TaskTransitionWire};
 

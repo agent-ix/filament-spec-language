@@ -34,7 +34,9 @@ mod values;
 /// A missing value means the native reference has no supported wire spelling.
 #[implements("FR-628-AC-4", "FR-741-AC-7")]
 pub(crate) fn typed_reference(reference: &ObjectReference) -> Option<Value> {
-    let mut written = fsl_eval::simulation::model::value_json(&Value::Reference(reference.clone()))?;
+    let mut written = fsl_eval::simulation::model::value_json(
+        &filament_exact::Value::Reference(reference.clone()),
+    )?;
     write_reference_identities(&mut written, "").ok()?;
     Some(written)
 }
