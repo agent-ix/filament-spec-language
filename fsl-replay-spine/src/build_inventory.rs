@@ -28,7 +28,7 @@ pub struct BuildInventory {
 pub struct Application {
     /// Stable application name.
     pub name: &'static str,
-    /// The FSL crate version used to build this inventory.
+    /// The application version declared by the root FSL package.
     pub version: &'static str,
 }
 
@@ -109,7 +109,7 @@ pub fn build_inventory(registry: &fsl_route::Registry) -> BuildInventory {
     BuildInventory {
         application: Application {
             name: "filament-spec-language",
-            version: env!("CARGO_PKG_VERSION"),
+            version: env!("FSL_VERSION"),
         },
         format: "filament.build-inventory/v1",
         editions: vec!["1-draft"],
