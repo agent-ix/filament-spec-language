@@ -9,7 +9,7 @@
 //! each abstract population's universe is the concrete universe of its
 //! source population (ADR-020 RM-2).
 
-use super::read::{RefinementRead, RefinementWorld};
+use super::read::vocabulary::{RefinementMemberView, RefinementRead, RefinementWorld};
 use super::vocabulary::{
     AbstractInitial, AbstractProtocolBinding, ProtocolSystemsRefusal, RefinementSystemsData,
     SubjectRefusal,
@@ -41,7 +41,7 @@ pub(crate) fn with_refinement_abstract_world<R>(
     visit: impl FnOnce(&dyn RefinementWorld) -> R,
 ) -> Result<R, ProtocolSystemsRefusal> {
     match refinement.member_view() {
-        super::read::RefinementMemberView::Source(owner) => {
+        RefinementMemberView::Source(owner) => {
             let AbstractSide::Protocol {
                 dependency: Some(identity),
                 ..
@@ -60,7 +60,7 @@ pub(crate) fn with_refinement_abstract_world<R>(
                 .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
             Ok(visit(dependency.as_ref()))
         }
-        super::read::RefinementMemberView::Package(owner) => {
+        RefinementMemberView::Package(owner) => {
             let Some(filament_contract_model::RefinementKey::External(key)) = owner.protocol else {
                 return Ok(visit(root));
             };
@@ -357,7 +357,7 @@ pub fn with_protocol_systems_with_initial_limit<R>(
     if !form.protocol.requirements().is_empty() {
         return Err(SubjectRefusal::ProtocolAbstractSide.into());
     }
-    if let super::read::RefinementMemberView::Package(owner) = refinement.member_view() {
+    if let RefinementMemberView::Package(owner) = refinement.member_view() {
         let selected = match owner.protocol {
             Some(filament_contract_model::RefinementKey::Local(node)) => node,
             Some(filament_contract_model::RefinementKey::External(key)) => {
@@ -466,7 +466,7 @@ fn open_systems_inner<'a>(
         AbstractInitial::Snapshots(snapshots) => (snapshots, false),
         AbstractInitial::Mapped => (Vec::new(), true),
     };
-    let mut abstract_input = abstract_package.refinement_input();
+    let mut abstract_input = super::read::refinement_input(abstract_package);
     let same_source = concrete
         .input
         .reference_source_owner()

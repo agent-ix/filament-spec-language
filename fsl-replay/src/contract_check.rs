@@ -66,8 +66,9 @@ use fsl_eval::simulation::model::{ContractExecutionSource, ContractStateError};
 
 use crate::refinement::{
     abstract_step_arguments, check_initial, check_step, initial_history, map_state, ConcreteStep,
-    MappingFailure, RefinementPosition, RefinementRead, RefinementWorld, StepVerdict, Undetermined,
+    MappingFailure, RefinementPosition, StepVerdict, Undetermined,
 };
+use crate::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 
 /// The step-dependent parts of a [`ContractExecution`]; absent for an initial
 /// state.
@@ -597,7 +598,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     )
                 }
                 (None, Some(simulation)) => {
-                    let input = simulation.world.refinement_input();
+                    let input = crate::refinement::read::refinement_input(simulation.world);
                     fsl_eval::simulation::model::typed_value_json(
                         value,
                         input.types,

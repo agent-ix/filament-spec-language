@@ -384,7 +384,7 @@ struct Known {
 }
 
 struct Run<'r, 'a> {
-    refinement: &'r dyn crate::refinement::RefinementRead,
+    refinement: &'r dyn crate::refinement::read::vocabulary::RefinementRead,
     concrete: &'r ModelSystem<'a>,
     abstract_system: &'r ModelSystem<'a>,
     certificate: &'r SimulationCertificate,
