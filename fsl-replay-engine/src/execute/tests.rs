@@ -70,7 +70,6 @@ mod application_claim;
 mod child_composite;
 mod composite;
 mod composite_parity;
-mod jobs;
 mod native_scalar;
 pub(crate) mod object_environment;
 mod supplied;
