@@ -816,112 +816,108 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     )
 }
 
-impl HandoffSupply<'_> {
-    pub(crate) fn admit_package(
-        self,
-        bytes: &[u8],
-        documents: &fsl_semantics::model::intake::ModelPackageInput,
-        limits: fsl_package_base::V2ReadLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<
-        (
-            filament_contract_model::CheckedPackageV2,
-            Vec<fsl_package::DependencyArtifact>,
-        ),
-        ReplayRefusal,
-    > {
-        let definition_catalog = self.definition_catalog;
-        self.admit_package_with_reader(
-            bytes,
-            documents,
-            limits,
-            budget,
-            move |bytes, evidence, limits, budget| {
-                fsl_package::admit_checked_package_with_catalog(
-                    bytes,
-                    evidence,
-                    definition_catalog,
-                    limits,
-                    budget,
-                )
-            },
-        )
-    }
+pub(crate) fn admit_handoff_package(
+    supply: HandoffSupply<'_>,
+    bytes: &[u8],
+    documents: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: fsl_package_base::V2ReadLimits,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+) -> Result<
+    (
+        filament_contract_model::CheckedPackageV2,
+        Vec<fsl_package::DependencyArtifact>,
+    ),
+    ReplayRefusal,
+> {
+    let definition_catalog = supply.definition_catalog;
+    admit_handoff_package_with_reader(
+        supply,
+        bytes,
+        documents,
+        limits,
+        budget,
+        move |bytes, evidence, limits, budget| {
+            fsl_package::admit_checked_package_with_catalog(
+                bytes,
+                evidence,
+                definition_catalog,
+                limits,
+                budget,
+            )
+        },
+    )
+}
 
-    #[implements("FR-531-AC-59", "FR-531-AC-60")]
-    fn admit_package_with_reader(
-        self,
-        bytes: &[u8],
-        documents: &fsl_semantics::model::intake::ModelPackageInput,
-        limits: fsl_package_base::V2ReadLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-        mut read: impl FnMut(
-            &[u8],
-            &filament_contract_model::CheckedPackageEvidence,
-            fsl_package_base::V2ReadLimits,
-            &mut filament_contract_model::NativeJoinBudget,
-        ) -> Result<
-            filament_contract_model::CheckedPackageV2,
-            fsl_package::PackageAdmissionRefusal,
-        >,
+#[implements("FR-531-AC-59", "FR-531-AC-60")]
+fn admit_handoff_package_with_reader(
+    supply: HandoffSupply<'_>,
+    bytes: &[u8],
+    documents: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: fsl_package_base::V2ReadLimits,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+    mut read: impl FnMut(
+        &[u8],
+        &filament_contract_model::CheckedPackageEvidence,
+        fsl_package_base::V2ReadLimits,
+        &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
-        (
-            filament_contract_model::CheckedPackageV2,
-            Vec<fsl_package::DependencyArtifact>,
-        ),
-        ReplayRefusal,
-    > {
-        let malformed =
-            || ReplayRefusal::PackageRead(crate::execute::refusal::PackageReadRefusal::Malformed);
-        let admission_refusal =
-            |refusal: fsl_package::PackageAdmissionRefusal| admission_replay_refusal(refusal);
-        let mut evidence =
-            fsl_package::checked_package_evidence(documents, &std::collections::BTreeMap::new())
-                .map_err(admission_refusal)?;
-        let mut dependencies = Vec::with_capacity(self.dependencies.len());
-        let mut seen = std::collections::BTreeSet::new();
-        for artifact in self.dependencies {
-            if !seen.insert(artifact.identity.as_str()) {
-                return Err(malformed());
-            }
-            let package =
-                read(&artifact.bytes, &evidence, limits, budget).map_err(admission_refusal)?;
-            if package.name() != artifact.identity {
-                return Err(malformed());
-            }
-            let identities =
-                fsl_package::ReadIdentityRows::read(&artifact.identity_bytes, &package, budget)
-                    .map_err(|_| malformed())?;
-            let equality = fsl_package::ReadEqualityRows::read(&artifact.equality_bytes, &package)
-                .map_err(|_| malformed())?;
-            let package = std::sync::Arc::new(package);
-            evidence
-                .insert_dependency_package(
-                    artifact.identity.as_str(),
-                    std::sync::Arc::clone(&package),
-                )
-                .map_err(|_| malformed())?;
-            dependencies.push(fsl_package::DependencyArtifact {
-                identity: artifact.identity.clone(),
-                package,
-                bytes: std::sync::Arc::clone(&artifact.bytes),
-                identity_bytes: std::sync::Arc::clone(&artifact.identity_bytes),
-                equality_bytes: std::sync::Arc::clone(&artifact.equality_bytes),
-                identities,
-                equality,
-            });
-        }
-        let package = read(bytes, &evidence, limits, budget).map_err(admission_refusal)?;
-        // An artifact named as the root is refused whether or not a lock
-        // selects it: its definitions would stand under the root's node keys.
-        if dependencies
-            .iter()
-            .any(|artifact| artifact.package.name() == package.name())
-        {
+        filament_contract_model::CheckedPackageV2,
+        fsl_package::PackageAdmissionRefusal,
+    >,
+) -> Result<
+    (
+        filament_contract_model::CheckedPackageV2,
+        Vec<fsl_package::DependencyArtifact>,
+    ),
+    ReplayRefusal,
+> {
+    let malformed =
+        || ReplayRefusal::PackageRead(crate::execute::refusal::PackageReadRefusal::Malformed);
+    let admission_refusal =
+        |refusal: fsl_package::PackageAdmissionRefusal| admission_replay_refusal(refusal);
+    let mut evidence =
+        fsl_package::checked_package_evidence(documents, &std::collections::BTreeMap::new())
+            .map_err(admission_refusal)?;
+    let mut dependencies = Vec::with_capacity(supply.dependencies.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for artifact in supply.dependencies {
+        if !seen.insert(artifact.identity.as_str()) {
             return Err(malformed());
         }
-        Ok((package, dependencies))
+        let package =
+            read(&artifact.bytes, &evidence, limits, budget).map_err(admission_refusal)?;
+        if package.name() != artifact.identity {
+            return Err(malformed());
+        }
+        let identities =
+            fsl_package::ReadIdentityRows::read(&artifact.identity_bytes, &package, budget)
+                .map_err(|_| malformed())?;
+        let equality = fsl_package::ReadEqualityRows::read(&artifact.equality_bytes, &package)
+            .map_err(|_| malformed())?;
+        let package = std::sync::Arc::new(package);
+        evidence
+            .insert_dependency_package(artifact.identity.as_str(), std::sync::Arc::clone(&package))
+            .map_err(|_| malformed())?;
+        dependencies.push(fsl_package::DependencyArtifact {
+            identity: artifact.identity.clone(),
+            package,
+            bytes: std::sync::Arc::clone(&artifact.bytes),
+            identity_bytes: std::sync::Arc::clone(&artifact.identity_bytes),
+            equality_bytes: std::sync::Arc::clone(&artifact.equality_bytes),
+            identities,
+            equality,
+        });
     }
+    let package = read(bytes, &evidence, limits, budget).map_err(admission_refusal)?;
+    // An artifact named as the root is refused whether or not a lock
+    // selects it: its definitions would stand under the root's node keys.
+    if dependencies
+        .iter()
+        .any(|artifact| artifact.package.name() == package.name())
+    {
+        return Err(malformed());
+    }
+    Ok((package, dependencies))
 }
 
 #[implements("FR-110-AC-16", "FR-531-AC-63")]
@@ -1010,7 +1006,9 @@ fn native_join_refusal(
 #[cfg(test)]
 mod host_allocation_admission_tests {
     use crate::execute::refusal::ReplayRefusal;
-    use crate::model_check::replay::{admission_replay_refusal, HandoffSupply};
+    use crate::model_check::replay::{
+        admission_replay_refusal, admit_handoff_package_with_reader, HandoffSupply,
+    };
     use filament_contract_model::{
         CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
         CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
@@ -1042,28 +1040,26 @@ mod host_allocation_admission_tests {
             definition_catalog: &definition_catalog,
         };
         let mut budget = filament_contract_model::NativeJoinBudget::new(100, 100);
-        let refusal = supply
-            .admit_package_with_reader(
-                b"injected bytes",
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                fsl_package_base::V2ReadLimits::bounded(100),
-                &mut budget,
-                move |_bytes, _evidence, _limits, _budget| {
-                    Err(fsl_package::PackageAdmissionRefusal {
-                        limit: None,
-                        code: Code::RuntimeInvariant,
-                        cause: None,
-                        pointer: None,
-                        identity: None,
-                        reader_failure: Some(Box::new(
-                            fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(
-                                failure,
-                            ),
-                        )),
-                    })
-                },
-            )
-            .expect_err("the injected host allocation failure must stop admission");
+        let refusal = admit_handoff_package_with_reader(
+            supply,
+            b"injected bytes",
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            fsl_package_base::V2ReadLimits::bounded(100),
+            &mut budget,
+            move |_bytes, _evidence, _limits, _budget| {
+                Err(fsl_package::PackageAdmissionRefusal {
+                    limit: None,
+                    code: Code::RuntimeInvariant,
+                    cause: None,
+                    pointer: None,
+                    identity: None,
+                    reader_failure: Some(Box::new(
+                        fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure),
+                    )),
+                })
+            },
+        )
+        .expect_err("the injected host allocation failure must stop admission");
 
         assert!(matches!(&refusal, ReplayRefusal::HostAllocationFailed(_)));
         assert_eq!(refusal.code(), Code::RuntimeInvariant);
@@ -1316,7 +1312,8 @@ fn replay_model_trace_from_package_with_target<
             .native_join_limits()
             .budget()
             .with_read_storage_limit(u64::MAX);
-        let (admitted, dependencies) = supply.admit_package(
+        let (admitted, dependencies) = admit_handoff_package(
+            supply,
             request.package().bytes(),
             packages,
             read_limits,
@@ -2393,7 +2390,8 @@ fn replay_protocol_trace_from_package_with_target<
         .native_join_limits()
         .budget()
         .with_read_storage_limit(u64::MAX);
-    let (admitted, dependencies) = supply.admit_package(
+    let (admitted, dependencies) = admit_handoff_package(
+        supply,
         request.package().bytes(),
         packages,
         read_limits,
