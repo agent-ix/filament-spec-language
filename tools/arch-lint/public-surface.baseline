@@ -51270,7 +51270,6 @@ origin	fsl-replay	reexport	probability_certificate::document::write_probability_
 baseline	fsl-replay	reexport	probability_certificate::document::write_probability_proof_document_with_work_scope
 origin	fsl-replay	reexport	probability_certificate::document::write_reset_long_run_probability_certificate
 baseline	fsl-replay	reexport	probability_certificate::document::write_reset_long_run_probability_certificate
-baseline	fsl-replay	reexport	probability_certificate::document::write_scheduler_choice	replaces	fsl-replay	method	probability_certificate::document::scheduler_choice::super::super::ProbabilisticSchedulerChoice::from_bytes
 origin	fsl-replay	reexport	probability_certificate::document::write_value_bounds_certificate
 baseline	fsl-replay	reexport	probability_certificate::document::write_value_bounds_certificate
 origin	fsl-replay	reexport	probability_certificate::document::write_value_bounds_measure_certificate
@@ -73196,4 +73195,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xaeb67c8b5b78d6ec
+# active fingerprint: 0x3dbce067586a351a

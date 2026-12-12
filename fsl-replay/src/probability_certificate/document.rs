@@ -82,7 +82,7 @@ pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
 mod scheduler_choice;
 use scheduler_choice::read_scheduler_choice;
-pub use scheduler_choice::write_scheduler_choice;
+pub use self::scheduler_choice::write_scheduler_choice;
 #[cfg(feature = "test-support")]
 pub use mdp::CyclicMdpProbabilityPhase;
 #[cfg(not(feature = "test-support"))]
