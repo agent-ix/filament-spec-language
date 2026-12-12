@@ -9,6 +9,7 @@ use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPac
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 fn project_native_recording_value<
     M: fsl_eval::simulation::protocol::MemoryModel,
     T: filament_canonical::FixedShape + ?Sized,
