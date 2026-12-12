@@ -6,7 +6,7 @@ use filament_exact::{Cancel, CancelCause, Rational};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, SharedClauseOutcome};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::Budget;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
 
 use crate::plan_certificate_transport::PlanCertificateTransport;

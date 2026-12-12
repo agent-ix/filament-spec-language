@@ -35,7 +35,7 @@ use fsl_eval::simulation::NotSimulated;
 use ix_trace_rs::implements;
 
 use crate::limits::model_check_limits::ModelCheckLimits;
-use crate::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
+use crate::model_check::identity::{ClauseIdentity, ClauseRootRefusal, ProvidePackage};
 
 /// What an EN-1 run decides (FR-126 Inputs) and a certificate request
 /// checks (FR-338 Inputs).
@@ -329,12 +329,14 @@ impl ModelCheckItem<'_> {
     /// translation.
     pub fn instances(
         &self,
+        provide: ProvidePackage,
         subject: &ModelSubject<'_>,
         system: &ModelSystem<'_>,
         temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
         cancel: &Cancel,
     ) -> Result<Vec<Instance>, ItemRefusal> {
         self.build_instances(
+            provide,
             subject,
             system,
             temporal_clock_selections,
@@ -355,6 +357,7 @@ impl ModelCheckItem<'_> {
     /// [`ItemRefusal`] as [`Self::instances`] returns it.
     pub fn instances_for(
         &self,
+        provide: ProvidePackage,
         subject: &ModelSubject<'_>,
         system: &ModelSystem<'_>,
         temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
@@ -363,6 +366,7 @@ impl ModelCheckItem<'_> {
         max_automaton_states: u64,
     ) -> Result<Vec<Instance>, ItemRefusal> {
         self.instances_for_with_limits(
+            provide,
             subject,
             system,
             temporal_clock_selections,
@@ -379,6 +383,7 @@ impl ModelCheckItem<'_> {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn instances_for_with_limits(
         &self,
+        provide: ProvidePackage,
         subject: &ModelSubject<'_>,
         system: &ModelSystem<'_>,
         temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
@@ -387,6 +392,7 @@ impl ModelCheckItem<'_> {
         limits: &ModelCheckLimits,
     ) -> Result<Vec<Instance>, ItemRefusal> {
         self.build_instances(
+            provide,
             subject,
             system,
             temporal_clock_selections,
@@ -402,6 +408,7 @@ impl ModelCheckItem<'_> {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn build_instances(
         &self,
+        provide: ProvidePackage,
         subject: &ModelSubject<'_>,
         system: &ModelSystem<'_>,
         temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
@@ -475,6 +482,7 @@ impl ModelCheckItem<'_> {
                     subject.simulation.admitted_package(),
                 ) {
                     (Some(package), _) => ClauseIdentity::resolve_for_run(
+                        provide,
                         &subject.simulation,
                         package,
                         clause,
@@ -482,7 +490,7 @@ impl ModelCheckItem<'_> {
                         cancel,
                     )?,
                     (None, Some(admitted)) => ClauseIdentity::of_admitted(
-                        &fsl_package::BarePackage::new(admitted),
+                        &fsl_package_read::BarePackage::new(admitted),
                         clause,
                     )?,
                     (None, None) => {
@@ -646,7 +654,7 @@ impl ModelCheckItem<'_> {
 ///
 /// [`ClauseRootRefusal::Undeclared`] naming the clause.
 pub(crate) fn invariant_root(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     clause: InvariantClause<'_>,
 ) -> Result<filament_semantic_value::provenance::OccurrenceKey, ClauseRootRefusal> {
     package

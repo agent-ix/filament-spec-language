@@ -28,7 +28,7 @@ use fsl_foundation::value_wire::{
     decode_element, encode_element, validate_element_shape, ValueWireContext,
 };
 use fsl_foundation::witness::SeparationStep;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::counterexample::HybridCounterexample;

@@ -3349,7 +3349,7 @@ pub fn graph_evidence_wire_for_parameters(
 /// located none, which a reader reads as no location.
 #[implements("FSpec-FR-393-AC-1")]
 pub fn graph_undefined_occurrence(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     evidence: &crate::model_check::state_graph::GraphEvidence,
     claim: Option<&OccurrenceKey>,
 ) -> Option<OccurrenceKey> {
@@ -3385,7 +3385,7 @@ pub fn package_graph_undefined_occurrence(
         return claim.cloned();
     };
     let expression = filament_exact::Role::new("expression");
-    let at = |projection: &fsl_package::ReaderProtocolProjection| {
+    let at = |projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection| {
         projection
             .located_applications()
             .find(|(found, occurrence)| {

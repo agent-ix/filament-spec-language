@@ -4,7 +4,7 @@
 //! `protocol_analysis` derives and re-walks it.
 
 use filament_contract_model::CheckedNodeId;
-use fsl_package::protocol_view::PortRef;
+use fsl_package_read::protocol_view::PortRef;
 
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use crate::result::SeparatingWitnessRecord;

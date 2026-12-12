@@ -25,7 +25,7 @@ impl RequestClocks {
             let field = if name.is_empty() {
                 Some("name")
             } else {
-                fsl_package::clock_configuration_invalid_field(clock)
+                fsl_package_base::clock_configuration_invalid_field(clock)
             };
             if let Some(field) = field {
                 return Err(InvalidClock {

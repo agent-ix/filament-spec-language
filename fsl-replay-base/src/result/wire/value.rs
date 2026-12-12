@@ -3,7 +3,7 @@
 use filament_exact::*;
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_foundation::value_wire::*;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 
 #[cfg(test)]
 mod tests {

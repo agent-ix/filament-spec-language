@@ -11,7 +11,7 @@ use crate::certificate::subject::SubjectBinding;
 /// from the selected occurrence in this checked owner.
 pub struct FiniteHyperReplayRequest<'p, 'r> {
     /// Original checked source owner.
-    pub source: &'p fsl_package::CheckedPackage,
+    pub source: &'p fsl_package_base::CheckedPackage,
     /// Complete authored claim occurrence.
     pub claim: OccurrenceKey,
     /// Original native document provision and bindings.

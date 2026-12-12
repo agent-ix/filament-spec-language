@@ -299,7 +299,7 @@ use fsl_foundation::task_transition::{TaskTransitionAction};
 #[cfg(any(test, feature = "test-support"))]
 use shared_wire::{DiagnosticItemContext, DiagnosticReadContext, DiagnosticReadError, DiagnosticStreamReservation, RecordedDiagnosticStream};
 #[cfg(any(test, feature = "test-support"))]
-use fsl_package::{ObligationIdentity};
+use fsl_package_base::obligation_identity::ObligationIdentity;
 #[cfg(any(test, feature = "test-support"))]
 use bounds::{ReplayLimits, DEFAULT_REPLAY_INPUT_BYTES};
 #[cfg(any(test, feature = "test-support"))]
