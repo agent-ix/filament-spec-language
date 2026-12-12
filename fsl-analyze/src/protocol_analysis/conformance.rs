@@ -20,6 +20,7 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
+use fsl_replay::outcome::recording_accounting::RecordingAccountingStorage;
 use fsl_replay::outcome::{ProtocolConformanceOutput, RecordingConformanceOutput};
 use fsl_replay::{CounterexampleKind, FamilyPayload, ReplayLimits, TerminalRecord};
 use fsl_replay::{SeparatingWitnessRecordWire, TemporalCounterexample};
@@ -844,19 +845,16 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
             ));
         }
     };
-    let accounting =
-        match fsl_replay::outcome::recording_accounting::RecordingAccountingStorage::prepare(
-            system, original, cancel, locus,
-        ) {
-            Ok(accounting) => accounting,
-            Err(error) => {
-                return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
-                    Box::new(super::recording::RecordingRefusal::native_prefix_failure(
-                        error,
-                    )),
-                ));
-            }
-        };
+    let accounting = match RecordingAccountingStorage::prepare(system, original, cancel, locus) {
+        Ok(accounting) => accounting,
+        Err(error) => {
+            return crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Recording(
+                Box::new(super::recording::RecordingRefusal::native_prefix_failure(
+                    error,
+                )),
+            ));
+        }
+    };
     let owned_root = match fsl_replay::protocol_analysis::copy_assessed_root_funded(
         assessed_root,
         system,
