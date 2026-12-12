@@ -16,7 +16,7 @@
 use crate::{
     certificate::{
         closed_form::check,
-        source::{SourcePhase, SourceRequest, SourceResult},
+        source::{Compilation, SourcePhase, SourceRequest, SourceResult},
     },
     model_check::{graph_replay, replay},
     probability_certificate::{self as probability, CompiledProbability, ProbabilityPreparation},
@@ -40,7 +40,7 @@ use fsl_replay_base::{
     witness::{FamilyPayload, WitnessEnvelope},
 };
 use fsl_replay_certificate_check::execute::recompile::{
-    recompile_with_temporal_selections_and_counter, request_limits, NoopParseCallCounter,
+    recompile_with_temporal_selections_and_counter, NoopParseCallCounter,
 };
 use fsl_replay_certificate_check::{
     certificate::closed_form::{
@@ -88,9 +88,8 @@ impl ProbabilityWork<'_, '_> {
 
 const NO_TEMPORAL_SELECTIONS: &[fsl_package_base::TemporalClockSelection] = &[];
 
-/// Drive the checker through admission and compilation. Only the checker
-/// chooses what to compile, how to handle a refusal and when to return.
-fn run_source<'a, I, T, V, E>(
+/// Drive the checker with the exact request and limits it admitted.
+fn run_source<'a, I, T: AsRef<Compilation>, V, E>(
     input: I,
     check: fn(SourcePhase<I, SourceResult<T>>) -> Result<ControlFlow<V, SourceRequest<'a, T>>, E>,
 ) -> Result<V, E> {
@@ -410,25 +409,18 @@ pub fn check_probability_certificate(
     )
 }
 
-impl<T> SourceRequest<'_, T> {
+impl<T: AsRef<Compilation>> SourceRequest<'_, T> {
     /// Compile in the producer. Keep refusals in the same envelope so the
     /// checker applies its original cancellation and refusal precedence.
     fn compile(self) -> SourceResult<T> {
-        let compiled = self.request.and_then(|request| {
-            let limits = request_limits(
-                request.stage_limits(),
-                request.accounting_limits(),
-                self.limits,
-            )?;
-            let compiled = recompile_with_temporal_selections_and_counter::<UseEmissionBudget, _>(
-                &request,
-                self.packages,
-                &limits,
-                self.selections,
-                &mut NoopParseCallCounter,
-            )?;
-            Ok((request, limits, compiled))
-        });
+        let (request, limits) = self.subject.as_ref();
+        let compiled = recompile_with_temporal_selections_and_counter::<UseEmissionBudget, _>(
+            request,
+            self.packages,
+            limits,
+            self.selections,
+            &mut NoopParseCallCounter,
+        );
         SourceResult {
             compiled,
             subject: self.subject,

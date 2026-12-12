@@ -2,19 +2,14 @@
 //! FR-282 source-backed probability certificate checking without an analyzer.
 
 use super::document::{ProbabilityDocumentError, ProbabilityDocumentLimits};
-use super::{
-    CertificateRole, ExactProbabilityCertificateCheck, ObligationIdentity, ProbabilityCheckSubject,
-    ProbabilitySubjectInput,
-};
+use super::{CertificateRole, ObligationIdentity};
 use crate::spine::{FrontEndFailure, SourceComponent, SpineLimits};
 use crate::{ByteProvision, DefinitionSourceRef};
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::source::{SourceReadCause, SourceReadError};
-use fsl_replay_base::request::ByteProvisionExt as _;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
-use ix_trace_rs::implements;
 
 /// All source and subject data needed to recheck one native-source certificate.
 /// Imported library configurations are outside this initial source facade.
@@ -145,73 +140,6 @@ pub struct ProbabilityPackageRequest<'a> {
     /// Whether the certificate is the claim side or a value-bounds
     /// counterpart (FR-1042).
     pub role: CertificateRole,
-}
-
-/// Independent probability evidence after source identity and held IDs have
-/// been resolved. No writer, source request or emitted bytes are accepted.
-pub struct ProbabilityClaimInput<'a> {
-    /// Selected document and snapshot provision.
-    pub provision: &'a ByteProvision,
-    /// Admitted model packages.
-    pub packages: &'a ModelPackageInput,
-    /// The resolved claim being checked.
-    pub item: ObligationIdentity,
-    /// Initial document identities.
-    pub initial: Vec<DocumentRef>,
-    /// Finite populations.
-    pub universes: Vec<PopulationUniverse>,
-    /// Resolved certificate document.
-    pub certificate: &'a [u8],
-    /// Claim side or counterpart.
-    pub role: CertificateRole,
-}
-
-/// Independently bind the selected claim, build the subject and check the document.
-#[implements("FR-282-AC-1", "FR-282-AC-11", "FR-201-AC-85", "FR-201-AC-86")]
-#[implements("FR-282-AC-20")]
-pub fn check_probability_claim(
-    package: &fsl_package_base::CheckedPackage,
-    request: ProbabilityClaimInput<'_>,
-    limits: ProbabilitySourceLimits,
-    cancel: &Cancel,
-) -> Result<ExactProbabilityCertificateCheck, ProbabilitySourceError> {
-    let several_initial = request.initial.len() > 1;
-    let claims = package.checked().probabilistic_model().claims();
-    super::bind_claim(claims, &request.item, cancel).map_err(ProbabilityDocumentError::from)?;
-    let snapshots = request.provision.snapshots();
-    let subject = ProbabilityCheckSubject::from_checked(
-        package,
-        ProbabilitySubjectInput {
-            packages: request.packages,
-            normalization: limits.spine.model,
-            snapshots: &snapshots,
-            initial: request.initial,
-            universes: request.universes,
-            observation: limits.observation,
-            expansion: limits.expansion,
-            meter: limits.scalar,
-            emit: limits.spine.package.emit(),
-        },
-        cancel,
-    );
-    super::poll_cancel(cancel).map_err(ProbabilityDocumentError::from)?;
-    let subject = subject.map_err(ProbabilitySourceError::Subject)?;
-    if several_initial {
-        if let Some(outcome) = subject.instancing(claims, &request.item, cancel)? {
-            return Ok(outcome);
-        }
-        return Err(ProbabilityDocumentError::Unsupported.into());
-    }
-    subject
-        .check_document_as(
-            claims,
-            &request.item,
-            request.certificate,
-            request.role,
-            limits.document,
-            cancel,
-        )
-        .map_err(Into::into)
 }
 
 /// Refuse a certificate that names a claim other than the requested one.

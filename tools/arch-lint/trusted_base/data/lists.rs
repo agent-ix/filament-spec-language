@@ -444,6 +444,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     ("fsl_replay_certificate_check::hybrid_replay::exact_replay", &["R-47"]),
     ("fsl_replay_certificate_check::hybrid_replay::static_replay", &["R-48"]),
     (
+        "fsl_replay_certificate_check::model_check::replay::check_model_trace",
+        &["R-49", "R-50"],
+    ),
+    (
         "fsl_replay_engine::model_check::replay::replay_model_trace",
         &["R-49", "R-50"],
     ),
@@ -473,6 +477,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     ),
     (
         "fsl_replay_certificate_check::model_check::replay::native_wire::replay_protocol_wire",
+        &["R-51"],
+    ),
+    (
+        "fsl_replay_certificate_check::model_check::replay::check_protocol_trace",
         &["R-51"],
     ),
     (
@@ -510,6 +518,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     (
         "fsl_replay_certificate_check::model_check::replay::task_product::replay_task_product_counterexample",
         &["R-53"],
+    ),
+    (
+        "fsl_replay_certificate_check::model_check::graph_replay::check_graph",
+        &["R-54"],
     ),
     (
         "fsl_replay_engine::model_check::graph_replay::replay_model_graph",

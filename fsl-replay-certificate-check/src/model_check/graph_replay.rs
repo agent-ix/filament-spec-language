@@ -58,17 +58,97 @@ use fsl_replay_base::proof_result::graph_replay_values::{
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 
+/// Checker-owned inputs for a source graph replay.
+pub struct GraphInput<'a> {
+    compilation: (ReplayRequest, crate::limits::CallerLimits),
+    packages: &'a ModelPackageInput,
+    subject: &'a ModelTraceSubject,
+    provision: &'a PackageProvision,
+    cancel: &'a Cancel,
+}
+
+impl AsRef<(ReplayRequest, crate::limits::CallerLimits)> for GraphInput<'_> {
+    fn as_ref(&self) -> &(ReplayRequest, crate::limits::CallerLimits) {
+        &self.compilation
+    }
+}
+
+/// Validate the graph envelope before the producer recompiles the request.
+#[implements("FR-170-AC-4")]
+pub fn preflight_graph<'a>(
+    wire: ReplayRequestWire,
+    packages: &'a ModelPackageInput,
+    subject: &'a ModelTraceSubject,
+    provision: &'a PackageProvision,
+    replay_limits: ReplayLimits,
+    cancel: &'a Cancel,
+) -> Result<GraphInput<'a>, ReplayRefusal> {
+    let request = crate::request::decoder::decode(wire, replay_limits)?;
+    let ReplaySource::ModelGraph(envelope) = request.source() else {
+        return Err(ReplayRefusal::WrongModelGraphSource);
+    };
+    let envelope = envelope.as_ref();
+    if request.obligation_identity() != envelope.claim_triple() {
+        return Err(ReplayRefusal::ModelGraphMismatch {
+            member: "obligation_identity",
+        });
+    }
+    if request.profile_selections() != envelope.profile_selections() {
+        return Err(ReplayRefusal::ModelGraphMismatch {
+            member: "profile_selections",
+        });
+    }
+    if request.declared_domains() != envelope.declared_domains() {
+        return Err(ReplayRefusal::ModelGraphMismatch {
+            member: "declared_domains",
+        });
+    }
+
+    let limits = request_limits(
+        request.stage_limits(),
+        request.accounting_limits(),
+        replay_limits,
+    )?;
+    Ok(GraphInput {
+        compilation: (request, limits),
+        packages,
+        subject,
+        provision,
+        cancel,
+    })
+}
+
 /// Independently verify a graph envelope over checked semantic data.
+///
+/// A different request cannot replace the graph that passed envelope admission.
+///
+/// ```compile_fail,E0616
+/// # use ix_trace_rs::trace;
+/// use fsl_replay_certificate_check::model_check::graph_replay::{GraphInput, check_graph};
+/// use fsl_package_base::CheckedPackage;
+/// #[trace("FR-170-AC-4")]
+/// fn replace_graph<'a>(
+///     mut input: GraphInput<'a>,
+///     other: GraphInput<'a>,
+///     package: &CheckedPackage,
+/// ) {
+///     input.compilation = other.compilation;
+///     let _ = check_graph(input, package);
+/// }
+/// ```
 #[implements("FR-170-AC-4", "FR-170-AC-5", "FR-170-AC-7")]
 pub fn check_graph(
-    subject: &ModelTraceSubject,
-    provision: &PackageProvision,
-    cancel: &Cancel,
-    request: &ReplayRequest,
-    caller: &crate::limits::CallerLimits,
+    input: GraphInput<'_>,
     package: &fsl_package_base::CheckedPackage,
-    packages: &ModelPackageInput,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    let GraphInput {
+        subject,
+        provision,
+        cancel,
+        packages,
+        compilation,
+    } = input;
+    let (request, caller) = &compilation;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
         return Err(ReplayRefusal::WrongModelGraphSource);
     };

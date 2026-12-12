@@ -1,22 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Admit the closed-form source request before independent recomputation.
 
-use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
+use crate::certificate::source::{Compilation, SourcePhase, SourceRequest, SourceResult};
 use filament_exact::Cancel;
 use fsl_replay_base::request::ReplayRequest;
 use fsl_replay_certificate_check::certificate::closed_form::{
     check::{self, CertificateRefusal, ClaimTriple, ClosedFormResult},
-    recompute::ClosedFormCheck,
+    recompute::{recompute, ClosedFormCheck},
 };
+use fsl_replay_certificate_check::execute::recompile::request_limits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use std::ops::ControlFlow;
 
 /// The exact claim and certificate associated with a source request.
 pub struct ClosedFormInput<'a> {
+    compilation: Compilation,
     claim: &'a ClaimTriple,
     result: &'a ClosedFormResult,
     cancel: &'a Cancel,
+}
+
+impl AsRef<Compilation> for ClosedFormInput<'_> {
+    fn as_ref(&self) -> &Compilation {
+        &self.compilation
+    }
 }
 
 /// Validate the obligation before paying for source compilation.
@@ -38,18 +46,22 @@ fn prepare_closed_form<'a>(
             claim: claim_identity,
         });
     }
-    let limits = request.limits();
-    Ok(SourceRequest::new(
-        Ok(request),
+    let limits = request_limits(
+        request.stage_limits(),
+        request.accounting_limits(),
+        request.limits(),
+    )
+    .map_err(CertificateRefusal::Recompile)?;
+    Ok(SourceRequest {
         packages,
-        &[],
-        limits,
-        ClosedFormInput {
+        selections: &[],
+        subject: ClosedFormInput {
+            compilation: (request, limits),
             claim,
             result,
             cancel,
         },
-    ))
+    })
 }
 
 /// Read the recompiled task set and independently check the evidence in exact rationals.
@@ -85,8 +97,10 @@ fn check_task_set(
         claim,
         result,
         cancel,
+        ..
     } = source.subject;
-    let (_, _, recompiled) = source.compiled.map_err(CertificateRefusal::Recompile)?;
+    let recompiled = source.compiled.map_err(CertificateRefusal::Recompile)?;
     let checked = recompiled.checked.package();
-    check::check_task_set(checked, claim, result, cancel)
+    let subject = check::admit_checked_schedule(checked, claim)?;
+    Ok(recompute(&subject, &result.outcome, cancel))
 }

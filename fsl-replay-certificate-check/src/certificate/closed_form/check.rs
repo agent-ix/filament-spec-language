@@ -2,15 +2,14 @@
 //! FR-248's layer-6 entry: rebuild the schedulability subject from checked
 //! package evidence, then independently recompute the reported outcome.
 
-use filament_exact::{Cancel, Identifier};
+use filament_exact::Identifier;
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
 use crate::certificate::closed_form::task_set::{admit_schedule_subject, admit_task_set};
 use crate::execute::refusal::ReplayRefusal;
 use crate::{
-    ClosedFormCheck, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject,
-    TaskSetRefusal,
+    ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSetRefusal,
 };
 
 /// The claim occurrence selected by FR-454: `[node, "claim", ordinal]`.
@@ -53,14 +52,12 @@ pub enum CertificateRefusal {
     },
 }
 
-/// Recover the selected task set from a checked package and check the result.
+/// Admit the selected schedule without accepting an outcome or returning a verdict.
 #[implements("FR-248-AC-1")]
-pub fn check_task_set(
+pub fn admit_checked_schedule(
     checked: &fsl_package_base::CheckedPackage,
     claim: &ClaimTriple,
-    result: &ClosedFormResult,
-    cancel: &Cancel,
-) -> Result<ClosedFormCheck, CertificateRefusal> {
+) -> Result<ScheduleSubject, CertificateRefusal> {
     let model = checked.checked().task_sets();
     let checked_claim = model
         .claims()
@@ -96,8 +93,7 @@ pub fn check_task_set(
             }
         }
     };
-    let subject = admit_schedule_subject(task_set, claim).map_err(CertificateRefusal::TaskSet)?;
-    Ok(crate::recompute(&subject, &result.outcome, cancel))
+    admit_schedule_subject(task_set, claim).map_err(CertificateRefusal::TaskSet)
 }
 
 fn convert_task(

@@ -4,6 +4,7 @@
 use super::super::RouteRule;
 
 const GRAPH_SOURCE: &[&str] = &[
+    "fsl_replay_certificate_check::model_check::graph_replay::check_graph",
     "fsl_replay_engine::model_check::graph_replay::replay_model_graph",
     "fsl_replay_engine::model_check::graph_replay::replay_model_graph_with_temporal_selections",
     "fsl_replay_engine::model_check::graph_replay::replay_model_graph_with_cancel_and_temporal_selections",
@@ -11,6 +12,7 @@ const GRAPH_SOURCE: &[&str] = &[
 const GRAPH_PACKAGE: &[&str] =
     &["fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_from_package"];
 const MODEL_SOURCE: &[&str] = &[
+    "fsl_replay_certificate_check::model_check::replay::check_model_trace",
     "fsl_replay_engine::model_check::replay::replay_model_trace",
     "fsl_replay_engine::model_check::replay::replay_model_trace_with_temporal_selections",
     "fsl_replay_certificate_check::model_check::replay::replay_checked_source_model_trace",
@@ -51,6 +53,7 @@ pub(super) const RULES: &[RouteRule] = &[
         id: "protocol-trace",
         owner: "fsl_replay_certificate_check::model_check::replay::ProtocolReplay::settle",
         source: &[
+            "fsl_replay_certificate_check::model_check::replay::check_protocol_trace",
             "fsl_replay_engine::model_check::replay::replay_protocol_trace_with_temporal_selections",
         ],
         package: &["fsl_replay_certificate_check::model_check::replay::replay_protocol_trace_from_package"],
@@ -60,6 +63,7 @@ pub(super) const RULES: &[RouteRule] = &[
         id: "protocol-capacities",
         owner: "fsl_replay_certificate_check::model_check::replay::admit_protocol_capacities",
         source: &[
+            "fsl_replay_certificate_check::model_check::replay::check_protocol_trace",
             "fsl_replay_engine::model_check::replay::replay_protocol_trace_with_temporal_selections",
         ],
         package: &["fsl_replay_certificate_check::model_check::replay::replay_protocol_trace_from_package"],

@@ -13,10 +13,10 @@ use fsl_replay_base::{
     request::{ByteProvision, ByteProvisionExt as _, ReplayPackage},
 };
 use fsl_replay_certificate_check::probability_certificate::{
-    check_probability_claim, refuse_foreign_claim, CertificateRole,
-    ExactProbabilityCertificateCheck, ProbabilityClaimInput, ProbabilityDocumentError,
+    bind_claim, poll_cancel, refuse_foreign_claim, CertificateRole,
+    ExactProbabilityCertificateCheck, ProbabilityCheckSubject, ProbabilityDocumentError,
     ProbabilityPackageRequest, ProbabilitySourceError, ProbabilitySourceLimits,
-    ProbabilitySourceRequest,
+    ProbabilitySourceRequest, ProbabilitySubjectInput,
 };
 use fsl_replay_spine::spine::{self, ParseRequest, SourceComponent};
 use fsl_semantics::model::{intake::ModelPackageInput, observation::DocumentRef};
@@ -428,6 +428,7 @@ fn check_document(
         emitted,
         ..
     } = request;
+    let several_initial = request.initial.len() > 1;
     if let (Some(held), None, None) = (&held, emitted, &resolved) {
         let recompiled = emission
             .as_ref()
@@ -441,20 +442,45 @@ fn check_document(
         )?;
     }
     let certificate = resolved.as_deref().unwrap_or(request.certificate);
-    check_probability_claim(
+    let claims = checked.package().checked().probabilistic_model().claims();
+    bind_claim(claims, &claimed(&request.item, held.is_some()), cancel)
+        .map_err(ProbabilityDocumentError::from)?;
+    let snapshots = request.provision.snapshots();
+    let subject = ProbabilityCheckSubject::from_checked(
         checked.package(),
-        ProbabilityClaimInput {
-            provision: request.provision,
+        ProbabilitySubjectInput {
             packages: request.packages,
-            item: claimed(&request.item, held.is_some()),
+            normalization: limits.spine.model,
+            snapshots: &snapshots,
             initial: request.initial,
             universes: request.universes,
-            certificate,
-            role: request.role,
+            observation: limits.observation,
+            expansion: limits.expansion,
+            meter: limits.scalar,
+            emit: limits.spine.package.emit(),
         },
-        limits,
         cancel,
-    )
+    );
+    poll_cancel(cancel).map_err(ProbabilityDocumentError::from)?;
+    let subject = subject.map_err(ProbabilitySourceError::Subject)?;
+    if several_initial {
+        if let Some(outcome) =
+            subject.instancing(claims, &claimed(&request.item, held.is_some()), cancel)?
+        {
+            return Ok(outcome);
+        }
+        return Err(ProbabilityDocumentError::Unsupported.into());
+    }
+    subject
+        .check_document_as(
+            claims,
+            &claimed(&request.item, held.is_some()),
+            certificate,
+            request.role,
+            limits.document,
+            cancel,
+        )
+        .map_err(Into::into)
 }
 
 /// A certificate document in the form an analyze result writes: its identity

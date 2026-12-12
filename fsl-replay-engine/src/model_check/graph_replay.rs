@@ -5,24 +5,16 @@ use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
 use filament_exact::Cancel;
 use fsl_package_base::PackageProvision;
 use fsl_replay_base::{
-    bounds::ReplayLimits, certificate::subject::vocabulary::ModelTraceSubject,
-    result::ReplayResult, witness::ReplaySource,
+    bounds::ReplayLimits, certificate::subject::vocabulary::ModelTraceSubject, result::ReplayResult,
 };
 use fsl_replay_certificate_check::{
     execute::ReplayRefusal,
-    model_check::graph_replay,
-    request::decoder::{self, ReplayRequestWire},
+    model_check::graph_replay::{self, GraphInput},
+    request::decoder::ReplayRequestWire,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use std::ops::ControlFlow;
-
-/// Checker-owned inputs for a source graph replay.
-pub struct GraphInput<'a> {
-    subject: &'a ModelTraceSubject,
-    provision: &'a PackageProvision,
-    cancel: &'a Cancel,
-}
 
 /// Validate the graph envelope before the producer recompiles the request.
 #[implements("FR-170-AC-4")]
@@ -35,38 +27,13 @@ fn prepare_model_graph<'a>(
     replay_limits: ReplayLimits,
     cancel: &'a Cancel,
 ) -> Result<SourceRequest<'a, GraphInput<'a>>, ReplayRefusal> {
-    let request = decoder::decode(wire, replay_limits)?;
-    let ReplaySource::ModelGraph(envelope) = request.source() else {
-        return Err(ReplayRefusal::WrongModelGraphSource);
-    };
-    let envelope = envelope.as_ref();
-    if request.obligation_identity() != envelope.claim_triple() {
-        return Err(ReplayRefusal::ModelGraphMismatch {
-            member: "obligation_identity",
-        });
-    }
-    if request.profile_selections() != envelope.profile_selections() {
-        return Err(ReplayRefusal::ModelGraphMismatch {
-            member: "profile_selections",
-        });
-    }
-    if request.declared_domains() != envelope.declared_domains() {
-        return Err(ReplayRefusal::ModelGraphMismatch {
-            member: "declared_domains",
-        });
-    }
-
-    Ok(SourceRequest::new(
-        Ok(request),
+    let subject =
+        graph_replay::preflight_graph(wire, packages, subject, provision, replay_limits, cancel)?;
+    Ok(SourceRequest {
         packages,
-        temporal_clock_selections,
-        replay_limits,
-        GraphInput {
-            subject,
-            provision,
-            cancel,
-        },
-    ))
+        selections: temporal_clock_selections,
+        subject,
+    })
 }
 
 /// Replay the graph evidence against the package of this same request.
@@ -121,19 +88,6 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
 
 #[implements("FR-170-AC-4", "FR-170-AC-5", "FR-170-AC-7")]
 fn check_graph(source: SourceResult<GraphInput<'_>>) -> Result<ReplayResult, ReplayRefusal> {
-    let GraphInput {
-        subject,
-        provision,
-        cancel,
-    } = source.subject;
-    let (request, caller, compiled) = source.compiled?;
-    graph_replay::check_graph(
-        subject,
-        provision,
-        cancel,
-        &request,
-        &caller,
-        compiled.checked.package(),
-        &compiled.packages,
-    )
+    let compiled = source.compiled?;
+    graph_replay::check_graph(source.subject, compiled.checked.package())
 }

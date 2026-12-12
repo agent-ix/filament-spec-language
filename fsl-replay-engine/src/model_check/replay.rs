@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-bound admission and resumption for model and protocol traces.
 
-use crate::certificate::source::{SourcePhase, SourceRequest, SourceResult};
+use crate::certificate::source::{Compilation, SourcePhase, SourceRequest, SourceResult};
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::{model::ReferenceBudget, protocol::ProtocolTransition};
 use fsl_replay_base::{
     bounds::ReplayLimits,
-    certificate::subject::vocabulary::ModelTraceSubject,
     model_check::{
         counterexample::TemporalCounterexample,
         replay::vocabulary::{ModelTraceReplayResult, ProtocolTraceSubject},
@@ -17,10 +16,7 @@ use fsl_replay_base::{
 };
 use fsl_replay_certificate_check::{
     execute::ReplayRefusal,
-    model_check::replay::{
-        self, decode_trace_request, poll_cancel, validate_model_subject_target, ModelTraceEvidence,
-        TracePackage,
-    },
+    model_check::replay::{self, poll_cancel, ModelTraceEvidence},
     request::decoder::ReplayRequestWire,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -28,27 +24,18 @@ use ix_trace_rs::implements;
 use std::borrow::Borrow;
 use std::ops::ControlFlow;
 
-/// Project only the checked inputs. Leave a refusal in its original position
-/// so trace settlement can apply the same cancellation precedence.
-fn trace_package(
-    compiled: Result<
-        (
-            fsl_replay_base::request::ReplayRequest,
-            fsl_replay_base::limits::CallerLimits,
-            fsl_replay_certificate_check::execute::recompile::Recompiled,
-        ),
-        ReplayRefusal,
-    >,
-) -> Result<TracePackage, ReplayRefusal> {
-    let (request, limits, compiled) = compiled?;
-    Ok(TracePackage::from_checked(
-        request,
-        limits,
-        compiled.checked,
-        compiled.package,
-        compiled.packages,
-    ))
+/// Only the original selector branch can resume a compiled trace. The marker
+/// lives here so the independent preflight never takes a caller-chosen type.
+pub struct Selected<T, S>(T, std::marker::PhantomData<S>);
+
+impl<T: AsRef<Compilation>, S> AsRef<Compilation> for Selected<T, S> {
+    fn as_ref(&self) -> &Compilation {
+        self.0.as_ref()
+    }
 }
+
+type TraceInput<'a, P, S = ()> = Selected<replay::TraceInput<'a, P>, S>;
+type ProtocolInput<'a, P, S = ()> = Selected<replay::ProtocolInput<'a, P>, S>;
 
 /// FR-128: replay `envelope`'s model counterexample over `subject`, with
 /// FR-098's request `wire` supplying the package reference, the byte
@@ -161,17 +148,6 @@ pub fn replay_model_subject<'a, P: FamilyPayload + Borrow<TemporalCounterexample
     }
 }
 
-/// Inputs retained from the same decoded trace request.
-pub struct TraceInput<'a, P: FamilyPayload, S = ()> {
-    // A compiled trace must resume through the same kind of selector.
-    selector: std::marker::PhantomData<S>,
-    subject: &'a ModelTraceSubject,
-    envelope: &'a WitnessEnvelope<P>,
-    reference_budget: Option<ReferenceBudget>,
-    typed_target: bool,
-    cancel: &'a Cancel,
-}
-
 /// Validate the target before recompiling the source request.
 #[implements("FR-071-AC-34", "FR-128-AC-19", "FR-128-AC-20")]
 fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>, S>(
@@ -184,26 +160,20 @@ fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>, S>
     replay_limits: ReplayLimits,
     cancel: &'a Cancel,
 ) -> Result<SourceRequest<'a, TraceInput<'a, P, S>>, ReplayRefusal> {
-    poll_cancel(cancel)?;
-    if let Some(target) = &model_target {
-        validate_model_subject_target(target, evidence.envelope)?;
-    }
-    let typed_target = model_target.is_some();
-    let request = decode_trace_request(wire, model_target, replay_limits);
-    Ok(SourceRequest::new(
-        request,
+    let subject = replay::preflight_model_trace(
+        wire,
         packages,
-        temporal_selections,
+        model_target,
+        evidence,
+        reference_budget,
         replay_limits,
-        TraceInput {
-            selector: std::marker::PhantomData,
-            subject: evidence.subject,
-            envelope: evidence.envelope,
-            reference_budget,
-            typed_target,
-            cancel,
-        },
-    ))
+        cancel,
+    )?;
+    Ok(SourceRequest {
+        packages,
+        selections: temporal_selections,
+        subject: Selected(subject, std::marker::PhantomData),
+    })
 }
 
 #[implements(
@@ -216,33 +186,10 @@ fn prepare_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexample>, S>
 fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexample>, S>(
     source: SourceResult<TraceInput<'_, P, S>>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let TraceInput {
-        subject,
-        envelope,
-        reference_budget,
-        typed_target,
-        cancel,
-        ..
-    } = source.subject;
-    replay::check_model_trace(
-        trace_package(source.compiled),
-        subject,
-        envelope,
-        reference_budget,
-        typed_target,
-        cancel,
-    )
-}
-
-/// A protocol trace retains the same typed selector and occurrence through compilation.
-pub struct ProtocolInput<'a, P: FamilyPayload, S = ()> {
-    // The plain, model-root and repeat-occurrence continuations are distinct.
-    selector: std::marker::PhantomData<S>,
-    subject: &'a ProtocolTraceSubject,
-    envelope: &'a WitnessEnvelope<P>,
-    reference_budget: Option<ReferenceBudget>,
-    typed_target: bool,
-    protocol_occurrence: Option<&'a OccurrenceKey>,
+    let compiled = source
+        .compiled
+        .map_err(|error| replay::trace_refusal(&source.subject.0, error))?;
+    replay::check_model_trace(source.subject.0, compiled.checked.package())
 }
 
 /// The selected protocol occurrence travels with its model root.
@@ -341,29 +288,20 @@ fn prepare_protocol_trace<
     temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
 ) -> Result<SourceRequest<'a, ProtocolInput<'a, P, S>>, ReplayRefusal> {
-    let (target, protocol_occurrence) = match selection {
-        Some((target, occurrence)) => {
-            validate_model_subject_target(&target, envelope)?;
-            (Some(target), occurrence)
-        }
-        None => (None, None),
-    };
-    let typed_target = target.is_some();
-    let request = decode_trace_request(wire, target, replay_limits);
-    Ok(SourceRequest::new(
-        request,
+    let subject = replay::preflight_protocol_trace(
+        wire,
         packages,
-        temporal_selections,
+        selection,
+        subject,
+        envelope,
+        reference_budget,
         replay_limits,
-        ProtocolInput {
-            selector: std::marker::PhantomData,
-            subject,
-            envelope,
-            reference_budget,
-            typed_target,
-            protocol_occurrence,
-        },
-    ))
+    )?;
+    Ok(SourceRequest {
+        packages,
+        selections: temporal_selections,
+        subject: Selected(subject, std::marker::PhantomData),
+    })
 }
 
 /// FR-217 (ADR-027 PX-2): replay `envelope`'s protocol counterexample over
@@ -423,20 +361,6 @@ fn replay_protocol_trace<
 >(
     source: SourceResult<ProtocolInput<'_, P, S>>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let ProtocolInput {
-        typed_target,
-        protocol_occurrence,
-        subject,
-        envelope,
-        reference_budget,
-        ..
-    } = source.subject;
-    replay::check_protocol_trace(
-        trace_package(source.compiled),
-        subject,
-        envelope,
-        reference_budget,
-        typed_target,
-        protocol_occurrence,
-    )
+    let compiled = source.compiled?;
+    replay::check_protocol_trace(source.subject.0, compiled.checked.package())
 }

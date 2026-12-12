@@ -703,6 +703,18 @@ The exact-plan certificate entry independently validates the original native sch
   | `model_check::replay` | `replay_model_trace`, `replay_model_trace_with_temporal_selections`, `replay_model_subject` |
   | `model_check::replay` | `replay_protocol_trace_from_model_subject`, `replay_protocol_model_subject_with_temporal_selections`, `replay_protocol_trace_with_temporal_selections` |
 
+- The following independent decisions in `fsl_replay_certificate_check`
+  use those same routes. Each takes a checked package and an opaque input
+  issued only by its checker preflight. The preflight retains the decoded
+  request, limits and evidence together. Callers cannot set the selector
+  flag, replace the protocol occurrence or substitute a graph envelope.
+
+  | Decision | Preflight | Routes |
+  | --- | --- | --- |
+  | `model_check::replay::check_model_trace` | `preflight_model_trace` | R-49, R-50 |
+  | `model_check::replay::check_protocol_trace` | `preflight_protocol_trace` | R-51 |
+  | `model_check::graph_replay::check_graph` | `preflight_graph` | R-54 |
+
 - The registered rule sets and admissions are:
 
   | Rule | Canonical owner | Source and package entry family |

@@ -1411,7 +1411,8 @@ pub(crate) fn claim_occurrence<'a>(
         .and_then(CheckedProbabilisticClaim::occurrence)
 }
 
-fn bind_claim<'a>(
+/// Bind a source claim before admitting its model subject.
+pub fn bind_claim<'a>(
     claims: &'a [CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     cancel: &Cancel,
@@ -2899,7 +2900,8 @@ fn restricted_components(
         .collect())
 }
 
-fn poll_cancel(cancel: &Cancel) -> Result<(), ExactProbabilityGraphError> {
+/// Retain the original cancellation cause during source admission.
+pub fn poll_cancel(cancel: &Cancel) -> Result<(), ExactProbabilityGraphError> {
     if let Some(cause) = cancel.tripped() {
         return Err(ExactProbabilityGraphError::Cancelled(cause));
     }
