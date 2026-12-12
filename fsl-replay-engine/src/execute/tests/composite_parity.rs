@@ -14,39 +14,36 @@ use crate::execute::composite_site::locate;
 use crate::execute::parity_identity::parity_obligation;
 use crate::execute::scalar_site::{equality_operator, in_body};
 use crate::execute::ParityBoundRefusal;
-use crate::identity::DeclaredDomain;
+use fsl_replay_base::identity::DeclaredDomain;
 use crate::scalar::{OperandIdentity, ScalarClaim};
 use fsl_replay_base::witness::{WitnessField, WitnessSlot};
-use crate::ScalarAgreementView;
-use crate::{identity_tie, parity_preimage};
-use crate::{
-    CompositeParityClaim, CompositeParityReport, CompositeParityResult, EqualityOutcome,
-    FalsifiedParity, IncompleteStage, NativeCause, NativeParityObservation, Refinement,
-    VerifiedShadow, VerifiedShadowReport, VerifiedShadowResult,
-};
+use crate::scalar::ScalarAgreementView;
+use crate::composite::parity::{identity_tie, parity_preimage};
+use crate::composite::{CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport, VerifiedShadowResult};
+use crate::scalar::{CompositeParityClaim, EqualityOutcome, FalsifiedParity, NativeCause, NativeParityObservation, Refinement, VerifiedShadow};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{SuppliedLimitKind, SuppliedLimits};
 
 fn replay_composite_parity_with_input(
-    wire: crate::ReplayRequestWire,
+    wire: fsl_replay_certificate_check::request::decoder::ReplayRequestWire,
     claim: CompositeParityClaim,
     evidence: FalsifiedParity,
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> CompositeParityReport {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = super::test_output_owner(&wire);
-    crate::replay_composite_parity(wire, &packages, claim, evidence, limits, &mut owner)
+    crate::composite::replay_composite_parity(wire, &packages, claim, evidence, limits, &mut owner)
 }
 
 fn settle_verified_shadow_with_input(
-    wire: crate::ReplayRequestWire,
+    wire: fsl_replay_certificate_check::request::decoder::ReplayRequestWire,
     claim: CompositeParityClaim,
     evidence: VerifiedShadow,
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> VerifiedShadowReport {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = super::test_output_owner(&wire);
-    crate::settle_verified_shadow(wire, &packages, claim, evidence, limits, &mut owner)
+    crate::composite::settle_verified_shadow(wire, &packages, claim, evidence, limits, &mut owner)
 }
 
 const UNIT: &str = "record Q { x: Int[0, 9]; s: Sequence<Int[0, 9]>[0, 3]; }\n\
@@ -122,7 +119,7 @@ fn unit() -> Unit {
         packages: fsl_semantics::model::intake::ModelPackageInput::default(),
         model_limits: SpineLimits::default().model,
     };
-    let composed = fsl_replay_spine::spine::compose(
+    let composed = crate::composition_fixture::compose(
         identity,
         IDENTITY,
         source.as_bytes(),
@@ -317,11 +314,11 @@ impl Unit {
             ReplayLimits::default(),
         )
         .unwrap();
-        let packages = crate::package_input_for_wire(&wire);
+        let packages = crate::replay_packages::package_input_for_wire(&wire);
         let compiled = recompile(&decoded, &packages, &limits).unwrap();
         let site = locate(
             &compiled,
-            crate::execute::function_target(&decoded, crate::ReplayEntry::Replay).unwrap(),
+            crate::execute::function_target(&decoded, fsl_replay_base::target::ReplayEntry::Replay).unwrap(),
             &claim.node,
             &claim.occurrence,
             claim.operator,
@@ -332,7 +329,7 @@ impl Unit {
         wire.obligation_identity = parity_preimage(&compiled, &site, claim)
             .ok()
             .and_then(|preimage| parity_obligation(&preimage).ok())
-            .unwrap_or_else(|| fsl_package_base::ObligationIdentity::new(crate::fixture_node(0), None, 0));
+            .unwrap_or_else(|| fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0));
         wire
     }
 }
@@ -686,20 +683,20 @@ fn tc_907_the_common_steps_refuse_for_both_entries() {
 
     let mut undeclared = unit.wire("f", &claim(), vec![]);
     undeclared.replay_target =
-        crate::RequestTargetWire::function(name(&["nope"]), fsl_replay_base::target::test_key());
+        fsl_replay_base::target::RequestTargetWire::function(name(&["nope"]), fsl_replay_base::target::test_key());
     cases.push(("an undeclared function", undeclared, claim(), |refusal| {
         matches!(refusal, ReplayRefusal::UnknownFunction { .. })
     }));
 
     let mut absent = claim();
-    absent.node = crate::fixture_node(7);
+    absent.node = fsl_replay_base::test_support::fixture_node(7);
     cases.push((
         "a node the package does not hold",
         unit.wire("f", &claim(), vec![]),
         absent,
         |refusal| {
             matches!(refusal, ReplayRefusal::ScalarIdentity(cause)
-                if matches!(**cause, crate::ScalarIdentityMismatch::Node { .. }))
+                if matches!(**cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Node { .. }))
         },
     ));
 
@@ -711,7 +708,7 @@ fn tc_907_the_common_steps_refuse_for_both_entries() {
         elsewhere,
         |refusal| {
             matches!(refusal, ReplayRefusal::ScalarIdentity(cause)
-                if matches!(**cause, crate::ScalarIdentityMismatch::Function { .. }))
+                if matches!(**cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Function { .. }))
         },
     ));
 
@@ -723,7 +720,7 @@ fn tc_907_the_common_steps_refuse_for_both_entries() {
         negated,
         |refusal| {
             matches!(refusal, ReplayRefusal::ScalarIdentity(cause)
-                if matches!(**cause, crate::ScalarIdentityMismatch::Equality { .. }))
+                if matches!(**cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Equality { .. }))
         },
     ));
 
@@ -779,8 +776,8 @@ fn tc_907_a_covering_harness_proves() {
         assert!(matches!(
             report.terminal_value(),
             TerminalValue::Proved {
-                basis: crate::ProofBasis::Checks { success_checks: 4 },
-                certification: crate::Certification::Certified
+                basis: fsl_replay_base::proof_result::ProofBasis::Checks { success_checks: 4 },
+                certification: fsl_replay_base::proof_result::Certification::Certified
             }
         ));
         assert_eq!(report.terminal_value().category(), Category::Success);
@@ -1040,7 +1037,7 @@ fn text_leaf_is_tested(
     assert_eq!(report.claim().harness_bounds, bounds);
     assert_eq!(
         report.claim().evidence,
-        crate::CompositeEvidence::Verified(exhausted)
+        crate::scalar::CompositeEvidence::Verified(exhausted)
     );
     tested(report, "a Text leaf with both integer positions covered");
 }
@@ -1089,8 +1086,8 @@ fn tc_907_refinement_and_a_vacuous_run_settle_before_coverage() {
     assert!(matches!(
         terminal,
         TerminalValue::Proved {
-            basis: crate::ProofBasis::Checks { success_checks: 0 },
-            certification: crate::Certification::Certified
+            basis: fsl_replay_base::proof_result::ProofBasis::Checks { success_checks: 0 },
+            certification: fsl_replay_base::proof_result::Certification::Certified
         }
     ));
     assert_eq!(terminal.category(), Category::Inconclusive);
@@ -1270,7 +1267,7 @@ fn tc_907_an_unbounded_collection_is_covered_only_by_a_declared_cardinality() {
         CollectionKind::OrderedSet,
     ] {
         let unbounded = ValueType::collection(CollectionType::new(kind, element.clone(), None));
-        let parameter = crate::fixture_node(5);
+        let parameter = fsl_replay_base::test_support::fixture_node(5);
         let package = unit.compiled.checked.package();
         let positions = || derive(&[(parameter.clone(), &unbounded)], package, 1_000).unwrap();
         let harness = vec![
@@ -1328,11 +1325,11 @@ fn prepared(
         ReplayLimits::default(),
     )
     .unwrap();
-    let packages = crate::package_input_for_request(&request);
+    let packages = crate::replay_packages::package_input_for_request(&request);
     let compiled = recompile(&request, &packages, &limits).unwrap();
     let site = locate(
         &compiled,
-        crate::execute::function_target(&request, crate::ReplayEntry::Replay).unwrap(),
+        crate::execute::function_target(&request, fsl_replay_base::target::ReplayEntry::Replay).unwrap(),
         &claim.node,
         &claim.occurrence,
         claim.operator,
@@ -1349,11 +1346,11 @@ fn tc_907_a_tampered_obligation_identity_refuses() {
     let unit = unit();
     let claim = unit.claim("f", EqualityOperator::Equal, unit.covering());
     let mut wire = unit.wire("f", &claim, vec![]);
-    wire.obligation_identity = fsl_package_base::ObligationIdentity::new(crate::fixture_node(0), None, 0);
+    wire.obligation_identity = fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0);
     let tampered = wire.obligation_identity.clone();
     let is_mismatch = |refusal: &ReplayRefusal| {
         matches!(refusal, ReplayRefusal::ScalarIdentity(cause)
-            if matches!(&**cause, crate::ScalarIdentityMismatch::Obligation { claimed, .. } if *claimed == tampered))
+            if matches!(&**cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Obligation { claimed, .. } if *claimed == tampered))
     };
     let report = replay_composite_parity_with_input(
         wire.clone(),
@@ -1389,12 +1386,12 @@ fn tc_907_a_preimage_the_encoder_refuses_never_yields_an_identity() {
     let claim = unit.claim("f", EqualityOperator::Equal, unit.covering());
     let (request, compiled, mut site) = prepared(&unit, "f", &claim);
     let mut zero_wire = unit.wire("f", &claim, vec![]);
-    zero_wire.obligation_identity = fsl_package_base::ObligationIdentity::new(crate::fixture_node(0), None, 0);
+    zero_wire.obligation_identity = fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0);
     let zero = fsl_replay_certificate_check::request::decoder::decode(zero_wire, ReplayLimits::default()).unwrap();
     assert!(matches!(
         identity_tie(&zero, &compiled, &site, &claim),
         Err(ReplayRefusal::ScalarIdentity(cause))
-            if matches!(*cause, crate::ScalarIdentityMismatch::Obligation { .. })
+            if matches!(*cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Obligation { .. })
     ));
     site.occurrence = OccurrenceKey::new(
         claim.node.clone(),
@@ -1403,8 +1400,8 @@ fn tc_907_a_preimage_the_encoder_refuses_never_yields_an_identity() {
     assert!(matches!(
         identity_tie(&zero, &compiled, &site, &claim),
         Err(ReplayRefusal::ScalarIdentity(cause))
-            if matches!(*cause, crate::ScalarIdentityMismatch::Encoding(
-                crate::IdentityEncodeError::IntegerBeyondEncoder { magnitude }
+            if matches!(*cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Encoding(
+                fsl_replay_spine::spine::call_site::value_identity::IdentityEncodeError::IntegerBeyondEncoder { magnitude }
             ) if magnitude == i128::from(1_u64 << 60))
     ));
     let _ = request;
@@ -1427,7 +1424,7 @@ fn tc_907_an_operand_that_is_not_the_nodes_child_refuses() {
     assert!(matches!(
         parity_preimage(&compiled, &site, &claim),
         Err(ReplayRefusal::ScalarIdentity(cause))
-            if matches!(*cause, crate::ScalarIdentityMismatch::OperandChild { position: 0, .. })
+            if matches!(*cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::OperandChild { position: 0, .. })
     ));
 }
 
@@ -1492,7 +1489,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
         panic!("expected a refusal, got {:?}", report.result());
     };
     assert!(matches!(&**refusal, ReplayRefusal::ScalarIdentity(cause)
-        if matches!(**cause, crate::ScalarIdentityMismatch::Obligation { .. })));
+        if matches!(**cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Obligation { .. })));
     // An occurrence the node has in no body, and one it has in another
     // function.
     let mut absent = at(1);
@@ -1511,7 +1508,7 @@ fn tc_907_each_occurrence_of_a_shared_node_settles_under_its_own_identity() {
         };
         assert!(
             matches!(&**refusal, ReplayRefusal::ScalarIdentity(cause)
-            if matches!(**cause, crate::ScalarIdentityMismatch::Occurrence { .. })),
+            if matches!(**cause, fsl_replay_certificate_check::execute::refusal::causes::ScalarIdentityMismatch::Occurrence { .. })),
             "{refusal:?}"
         );
     }
@@ -1567,7 +1564,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
             "refused",
             Box::new(|w, _, _| {
                 w.obligation_identity =
-                    fsl_package_base::ObligationIdentity::new(crate::fixture_node(0), None, 0)
+                    fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0)
             }),
         ),
     ];
@@ -1614,7 +1611,7 @@ fn tc_907_every_outcome_carries_the_full_claim() {
         let mut wire = unit.wire("f", &claim, vec![]);
         if refuse {
             wire.obligation_identity =
-                fsl_package_base::ObligationIdentity::new(crate::fixture_node(0), None, 0);
+                fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(0), None, 0);
         }
         let obligation = wire.obligation_identity.clone();
         let evidence = verified(success_checks, refinement);
@@ -1654,7 +1651,7 @@ fn tc_907_a_raised_replay_input_bound_admits_what_the_default_refuses() {
     let unit = unit();
     let claim = unit.claim("f", EqualityOperator::Equal, unit.covering());
     let mut wire = unit.wire("f", &claim, vec![]);
-    let above = crate::DEFAULT_REPLAY_INPUT_BYTES * 2;
+    let above = fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES * 2;
     wire.stage_limits.insert("s1.input_bytes".to_owned(), above);
     let raised = ReplayLimits::default().with_input_bytes(above);
     let evidence = || falsified(unit.q(1, &[2]), unit.q(1, &[3]), outcome(false, 4));
@@ -1751,6 +1748,6 @@ fn tc_907_the_composite_entry_refuses_a_non_function_target() {
         let CompositeParityResult::Refused(refusal) = report.result() else {
             panic!("expected a refusal: {:?}", report.result());
         };
-        super::assert_wrong_target(refusal, crate::ReplayEntry::ReplayCompositeParity, pointer);
+        super::assert_wrong_target(refusal, fsl_replay_base::target::ReplayEntry::ReplayCompositeParity, pointer);
     }
 }

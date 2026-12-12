@@ -47,7 +47,7 @@ use crate::layering::{source_tree_error, workspace_members, Policy};
 use crate::walk;
 
 /// The packages whose read refusals rule 1 judges.
-pub const SHAPE_PACKAGES: [&str; 4] = ["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"];
+pub const SHAPE_PACKAGES: [&str; 9] = ["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check", "fsl-replay-engine", "fsl-replay-clause", "fsl-replay-settle", "fsl-replay-outcome", "fsl-replay-planner"];
 
 /// The shared type, which is the shape and so is not a finding.
 const SHARED: (&str, &str) = (
@@ -96,11 +96,11 @@ pub const READ_ERRORS: &[(&str, &str)] = &[
     ("OutcomeReadError", "fsl-replay-base/src/outcome/recording_vocabulary.rs"),
     (
         "StatisticalBoundReadError",
-        "fsl-replay/src/statistical/result_reader.rs",
+        "fsl-replay-engine/src/statistical/result_reader.rs",
     ),
     (
         "StatisticalVerdictReadError",
-        "fsl-replay/src/statistical/result_reader.rs",
+        "fsl-replay-engine/src/statistical/result_reader.rs",
     ),
 ];
 

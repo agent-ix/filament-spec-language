@@ -18,10 +18,10 @@ use super::{
     BranchMerge, ChoiceBasis, DecisionOwner, GlobalStructure, MissingMember,
     ProjectionCounterexample, ProjectionDecision, WalkDisagreement,
 };
-use crate::identity::TracePosition;
+use fsl_replay_base::identity::TracePosition;
 use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord};
 use fsl_replay_base::shared_wire::node_id_text::node_text;
-use crate::{ObservationIdentity, RuntimeValuePath, ValuePathSubject};
+use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath, ValuePathSubject};
 
 /// Copy caller-selected recording root components through the original native
 /// resource owner. This supplies representation ownership, never native facts.
@@ -154,12 +154,12 @@ pub fn read_assessed_root(
     let universe = subject
         .get("universe")
         .and_then(serde_json::Value::as_str)
-        .and_then(crate::id_text::universe_from_text)
+        .and_then(fsl_replay_base::id_text::universe_from_text)
         .ok_or(AssessedRootMember::SubjectUniverse)?;
     let object_type = subject
         .get("type")
         .and_then(serde_json::Value::as_str)
-        .and_then(crate::id_text::effective_from_text)
+        .and_then(fsl_replay_base::id_text::effective_from_text)
         .ok_or(AssessedRootMember::SubjectType)?;
     let object_identity = subject
         .get("object_identity")
@@ -167,7 +167,7 @@ pub fn read_assessed_root(
         .and_then(|value| filament_exact::ObjectId::new(value.to_owned()).ok())
         .ok_or(AssessedRootMember::SubjectObjectIdentity)?;
     Ok(AssessedRootDraft {
-        observation: Some(crate::ObservationIdentity {
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: authority.to_owned(),
             identity: identity.to_owned(),
         }),
@@ -208,7 +208,7 @@ impl AssessedRoot {
         use filament_contract_model::NativeJoinChargeKind as K;
         use std::fmt::Write;
         let text =
-            crate::project_native_protocol_node_text(system, original, cancel, deciding, locus)?;
+            fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_node_text(system, original, cancel, deciding, locus)?;
         let trace_position = position
             .map(|position| {
                 let position = u64::try_from(position).map_err(|_| {

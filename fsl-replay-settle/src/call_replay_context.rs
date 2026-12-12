@@ -70,46 +70,46 @@ static PROCESS_RUN_TOKEN_ALLOCATOR: RunTokenAllocator = RunTokenAllocator::after
 /// None of these compiles:
 ///
 /// ```compile_fail
-/// let _ = fsl_replay::CallReplayContext { context: todo!(), members: todo!(), package_id: todo!(), run_token: todo!() };
+/// let _ = fsl_replay_settle::call_replay_context::CallReplayContext { context: todo!(), members: todo!(), package_id: todo!(), run_token: todo!() };
 /// ```
 ///
 /// ```compile_fail
-/// let _ = fsl_replay::CallReplayContext::new();
+/// let _ = fsl_replay_settle::call_replay_context::CallReplayContext::new();
 /// ```
 ///
 /// ```compile_fail
-/// let _ = fsl_replay::CallReplayContext::default();
+/// let _ = fsl_replay_settle::call_replay_context::CallReplayContext::default();
 /// ```
 ///
 /// ```compile_fail
-/// let _ = serde_json::from_str::<fsl_replay::CallReplayContext>("{}");
+/// let _ = serde_json::from_str::<fsl_replay_settle::call_replay_context::CallReplayContext>("{}");
 /// ```
 ///
 /// ```compile_fail
-/// let _ = fsl_replay::ReplayRunToken(std::num::NonZeroU64::new(1).unwrap());
+/// let _ = fsl_replay_settle::settle::plugin_replay::ReplayRunToken(std::num::NonZeroU64::new(1).unwrap());
 /// ```
 ///
 /// ```compile_fail
-/// let _ = fsl_replay::ReplayRunToken::new();
+/// let _ = fsl_replay_settle::settle::plugin_replay::ReplayRunToken::new();
 /// ```
 ///
 /// ```compile_fail
-/// let _ = fsl_replay::ReplayRunToken::default();
+/// let _ = fsl_replay_settle::settle::plugin_replay::ReplayRunToken::default();
 /// ```
 ///
 /// ```compile_fail
-/// let _: fsl_replay::ReplayRunToken = serde_json::from_str("{}").unwrap();
+/// let _: fsl_replay_settle::settle::plugin_replay::ReplayRunToken = serde_json::from_str("{}").unwrap();
 /// ```
 ///
 /// ```compile_fail
-/// fn unbound(context: fsl_replay::CallReplayContext) {
-///     let _: &fsl_replay::PluginReplayContext = &*context;
+/// fn unbound(context: fsl_replay_settle::call_replay_context::CallReplayContext) {
+///     let _: &fsl_replay_certificate_check::proof_result::plugin_read::PluginReplayContext = &*context;
 /// }
 /// ```
 ///
 /// ```compile_fail
-/// fn unbound(context: fsl_replay::CallReplayContext) {
-///     let _: &fsl_replay::PluginReplayContext = context.as_ref();
+/// fn unbound(context: fsl_replay_settle::call_replay_context::CallReplayContext) {
+///     let _: &fsl_replay_certificate_check::proof_result::plugin_read::PluginReplayContext = context.as_ref();
 /// }
 /// ```
 #[derive(Clone, Debug)]
@@ -731,7 +731,7 @@ mod tests {
                 assert_eq!(wire.stage_limits.get(name), expected, "{name}");
             }
         }
-        let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
+        let replayed = crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
         let settled = plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(
             settled.value(),
@@ -792,7 +792,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(wire.obligation_identity, expected);
-        let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
+        let replayed = crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
         let refuted = plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(refuted.value(), TerminalValue::Refuted));
         assert_eq!(refuted.backend(), Some(&plugin()));
@@ -939,7 +939,7 @@ mod tests {
             plugin_counterexample_record(
                 RequestIndex::new(0),
                 plugin(),
-                crate::replay_with_fixture_packages(wire, ReplayLimits::default()),
+                crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default()),
             )
         };
         let record = settle(kernel_member_request(&source, &undefined, "r", 0));

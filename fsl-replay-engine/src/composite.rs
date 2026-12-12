@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-358: the composite equality-parity claim of a `bounded_shadow` item --
 //! its claim, the falsified and verified evidence CG supplies, and the
-//! reports the two entries [`crate::replay_composite_parity`] and
-//! [`crate::settle_verified_shadow`] return.
+//! reports the two entries [`crate::composite::replay_composite_parity`] and
+//! [`crate::composite::settle_verified_shadow`] return.
 //!
 //! The claim says CG's generated shadow computes the language's composite
 //! equality (FSpec FR-149) at the claimed node: the verdict under the

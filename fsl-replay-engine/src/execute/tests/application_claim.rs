@@ -80,7 +80,7 @@ fn at(
     source: ReplaySource,
 ) -> ReplayRequestWire {
     let mut wire = request(source_text.as_bytes(), compiled, name(&[function]), source);
-    wire.replay_target = crate::RequestTargetWire::function(name(&[function]), key.clone());
+    wire.replay_target = fsl_replay_base::target::RequestTargetWire::function(name(&[function]), key.clone());
     wire
 }
 
@@ -98,8 +98,8 @@ fn settled(result: Result<ReplayResult, ReplayRefusal>) -> Settled {
         ReplayResult::Input(arm) => match arm.settlement() {
             InputSettlement::ReproducedWithoutWitness => Settled::Reproduced(arm.value()),
             InputSettlement::Inconclusive => match arm.disagreement() {
-                Some(crate::DisagreementCause::Verdicts { .. }) => Settled::Verdicts(arm.value()),
-                Some(crate::DisagreementCause::NoValue { .. }) => Settled::NoValue,
+                Some(fsl_replay_base::result::DisagreementCause::Verdicts { .. }) => Settled::Verdicts(arm.value()),
+                Some(fsl_replay_base::result::DisagreementCause::NoValue { .. }) => Settled::NoValue,
                 other => panic!("unexpected disagreement {other:?}"),
             },
         },
@@ -204,7 +204,7 @@ fn tc_444_the_occurrence_key_selects_the_predicate_or_the_application_claim() {
         ReplaySource::Witness(
             Witness::parse(format!(
                 "<<<assertion|h|c|{}={value}>>>",
-                crate::pn(&x("r"))
+                fsl_replay_base::test_support::pn(&x("r"))
             ))
             .unwrap(),
         )
@@ -251,7 +251,7 @@ fn tc_444_the_occurrence_key_selects_the_predicate_or_the_application_claim() {
         }]),
     );
     identified.obligation_identity =
-        fsl_package_base::ObligationIdentity::new(crate::fixture_node(9), None, 0);
+        fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(9), None, 0);
     assert_eq!(
         settled(replay_function_control(identified, ReplayLimits::default())),
         Settled::Verdicts(boolean(true))
@@ -259,7 +259,7 @@ fn tc_444_the_occurrence_key_selects_the_predicate_or_the_application_claim() {
     // The identity is carried unchanged into the request the result settles
     // from: a distinct identity per request survives decoding.
     for identity in
-        [1_u8, 2].map(|n| fsl_package_base::ObligationIdentity::new(crate::fixture_node(n), None, 0))
+        [1_u8, 2].map(|n| fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(n), None, 0))
     {
         let mut wire = at(
             &source,
@@ -386,7 +386,7 @@ fn tc_444_binder_bodies_are_observed_and_unread_parameters_are_filled() {
     assert!(matches!(refused, ReplayRefusal::NotAPredicate { .. }));
     // A witness transcript may likewise leave the unread parameter out.
     let transcript = ReplaySource::Witness(
-        Witness::parse(format!("<<<assertion|h|c|{}=0>>>", crate::pn(&x))).unwrap(),
+        Witness::parse(format!("<<<assertion|h|c|{}=0>>>", fsl_replay_base::test_support::pn(&x))).unwrap(),
     );
     assert_eq!(
         settled(replay_function_control(
@@ -426,7 +426,7 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
     let x = |function| parameter(&compiled, function, 0);
     let r_application = record(&compiled, &source, "r", "10 mod x", 0);
     let no_node = OccurrenceKey::new(
-        crate::fixture_node(0x11),
+        fsl_replay_base::test_support::fixture_node(0x11),
         Origin::new(Role::new("expression"), 0),
     );
     // The narrow that wraps `inc`'s `x + 1` is located with the application
@@ -532,7 +532,7 @@ fn tc_444_claim_selection_comes_after_the_function_and_before_the_join() {
     };
     let mut unknown = build();
     unknown.replay_target =
-        crate::RequestTargetWire::function(name(&["nope"]), r_application.clone());
+        fsl_replay_base::target::RequestTargetWire::function(name(&["nope"]), r_application.clone());
     assert!(matches!(
         replay_function_control(unknown, ReplayLimits::default()).unwrap_err(),
         ReplayRefusal::UnknownFunction { .. }
@@ -544,7 +544,7 @@ fn tc_444_claim_selection_comes_after_the_function_and_before_the_join() {
             value: int(0),
         },
         CanonicalAssignment {
-            parameter: crate::fixture_node(0x22),
+            parameter: fsl_replay_base::test_support::fixture_node(0x22),
             value: int(0),
         },
     ]);
@@ -698,7 +698,7 @@ fn kernel_spine(
     source: &str,
     modes: &BTreeMap<String, filament_semantic_value::checking::CheckMode>,
 ) -> ComposedUnit {
-    fsl_replay_spine::spine::compose_in_mode(
+    crate::composition_fixture::compose_in_mode(
         SourceIdentity::new(AUTHORITY, IDENTITY),
         IDENTITY,
         source.as_bytes(),
@@ -832,12 +832,12 @@ fn tc_1784_a_recorded_mode_that_differs_from_the_recompile_is_refused() {
     );
     let refusal = check_recorded_modes(&edited, compiled.emitted_unit.emission())
         .expect_err("g records kernel but recompiles linked");
-    let ReplayRefusal::Request(crate::ReplayRequestRefusal::PackageMember { pointer, cause }) =
+    let ReplayRefusal::Request(fsl_replay_base::request::ReplayRequestRefusal::PackageMember { pointer, cause }) =
         refusal
     else {
         panic!("a package-member refusal: {refusal:?}");
     };
-    assert_eq!(cause, crate::PackageMemberCause::CheckModeMismatch);
+    assert_eq!(cause, fsl_replay_base::request::PackageMemberCause::CheckModeMismatch);
     let document: serde_json::Value = serde_json::from_slice(original).expect("JSON");
     let linked = document["semantic_graph"]["nodes"]
         .as_array()

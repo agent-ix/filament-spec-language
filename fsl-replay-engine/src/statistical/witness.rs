@@ -473,8 +473,8 @@ mod tests {
         let transition = ScheduledIdentity {
             operation: r#""tick""#.to_owned(),
             receiver: ObjectReference::new(
-                crate::fixture_universe(1),
-                crate::fixture_effective(2),
+                fsl_replay_base::test_support::fixture_universe(1),
+                fsl_replay_base::test_support::fixture_effective(2),
                 ObjectId::new("n").expect("a key"),
             ),
             arguments: Vec::new(),

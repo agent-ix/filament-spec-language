@@ -7,9 +7,9 @@ use fsl_foundation::diagnostic::FaultEnvelope;
 use ix_trace_rs::implements;
 
 use fsl_replay_base::model_check::limits::ModelCheckLimit;
-use crate::{
-    CertificateCheckLimits, IncompleteCause, ProofFormat, RefinementSmtCertificate, RefutedQuery,
-};
+use fsl_replay_base::limits::CertificateCheckLimits;
+use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_certificate_check::certificate::smt::{ProofFormat, RefinementSmtCertificate, RefutedQuery};
 
 use super::{refinement_step_rows, RefinementQueryRequest};
 

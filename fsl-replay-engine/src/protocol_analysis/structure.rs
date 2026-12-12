@@ -21,7 +21,7 @@ use ix_trace_rs::implements;
 
 use super::RunLimit;
 use super::{Action, DecisionKind, Direction};
-use crate::ModelCheckLimit;
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
 
 pub(super) use fsl_replay_base::protocol_analysis::structure::vocabulary;
 pub use vocabulary::{

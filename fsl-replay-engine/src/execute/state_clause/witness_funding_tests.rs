@@ -2,8 +2,8 @@
 //! The funded copy and comparison of a replay result's separating records.
 
 use fsl_replay_base::bounds::DEFAULT_INPUT_BYTES;
-use crate::identity::TracePosition;
-use fsl_replay_base::result::tests::{agrees, charges, record, regions};
+use fsl_replay_base::identity::TracePosition;
+use crate::result_fixtures::{agrees, charges, record, regions};
 use fsl_replay_base::result::*;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::OutputAdmission;

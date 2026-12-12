@@ -40,7 +40,7 @@ fn replay_witness(body: &str, texts: &[String]) -> Result<ReplayResult, ReplayRe
     let entries: Vec<String> = texts
         .iter()
         .enumerate()
-        .map(|(index, text)| format!("{}={text}", crate::pn(&parameter(&compiled, "p", index))))
+        .map(|(index, text)| format!("{}={text}", fsl_replay_base::test_support::pn(&parameter(&compiled, "p", index))))
         .collect();
     let transcript = format!("<<<assertion|p|c|{}>>>", entries.join(";"));
     let wire = request(

@@ -13,14 +13,14 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::object_environment::{
+use fsl_replay_spine::object_environment::{
     read_object_environment, write_object_environment, EnvironmentLabels, EnvironmentModel,
     EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentRef, ObjectEnvironmentRefusal,
 };
 use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
 use fsl_replay_base::witness::{DecodeRefusal, WitnessBinding, WitnessField, WitnessSlot, WitnessValueType};
-use crate::SnapshotValue;
-use crate::{object_reference_witness, ObjectReferenceError};
+use fsl_semantics::model::observation::SnapshotValue;
+use fsl_replay_spine::object_reference_witness::{object_reference_witness, ObjectReferenceError};
 use filament_checked::key::DeclarationKey;
 
 pub(crate) const PACKAGE: &str = "test/graph";
@@ -325,7 +325,7 @@ impl Graph {
         let text = value.to_value_text().unwrap();
         let transcript = format!(
             "<<<assertion|{function}|c|{}={text}>>>",
-            crate::pn(&parameter)
+            fsl_replay_base::test_support::pn(&parameter)
         );
         self.base(
             function,
@@ -563,11 +563,11 @@ fn quoted(text: &str) -> String {
 }
 
 fn universe_lit(universe: &UniverseId) -> String {
-    quoted(&crate::id_text::universe_text(universe).expect("a universe spells"))
+    quoted(&fsl_replay_base::id_text::universe_text(universe).expect("a universe spells"))
 }
 
 fn type_lit(object_type: &EffectiveId) -> String {
-    quoted(&crate::id_text::effective_text(object_type).expect("a type spells"))
+    quoted(&fsl_replay_base::id_text::effective_text(object_type).expect("a type spells"))
 }
 
 fn reference_text(universe: &str, object_type: &str, identity: &str) -> String {
@@ -577,8 +577,8 @@ fn reference_text(universe: &str, object_type: &str, identity: &str) -> String {
 }
 
 fn decode_entry(text: &str) -> Result<Vec<WitnessValue>, DecodeRefusal> {
-    let parameter = crate::fixture_node(9);
-    let transcript = format!("<<<assertion|f|c|{}={text}>>>", crate::pn(&parameter));
+    let parameter = fsl_replay_base::test_support::fixture_node(9);
+    let transcript = format!("<<<assertion|f|c|{}={text}>>>", fsl_replay_base::test_support::pn(&parameter));
     Witness::parse(transcript)
         .unwrap()
         .decode(&[WitnessBinding {
@@ -592,8 +592,8 @@ fn decode_entry(text: &str) -> Result<Vec<WitnessValue>, DecodeRefusal> {
 #[test]
 fn tc_1042_row_06_a_reference_entry_decodes() {
     let (universe, object_type) = (
-        crate::fixture_universe(0x11),
-        crate::fixture_effective(0x22),
+        fsl_replay_base::test_support::fixture_universe(0x11),
+        fsl_replay_base::test_support::fixture_effective(0x22),
     );
     let (universe_text, type_text) = (universe_lit(&universe), type_lit(&object_type));
     let decoded = decode_entry(&reference_text(&universe_text, &type_text, "61")).unwrap();
@@ -620,8 +620,8 @@ fn tc_1042_row_06_a_reference_entry_decodes() {
 #[trace("TC-1042", "FR-070-AC-17")]
 #[test]
 fn tc_1042_row_07_a_malformed_reference_entry_is_refused() {
-    let universe = universe_lit(&crate::fixture_universe(0x11));
-    let object_type = type_lit(&crate::fixture_effective(0x22));
+    let universe = universe_lit(&fsl_replay_base::test_support::fixture_universe(0x11));
+    let object_type = type_lit(&fsl_replay_base::test_support::fixture_effective(0x22));
     let texts = [
         reference_text(&quoted("not a universe"), &object_type, "61"),
         reference_text(&universe, &quoted("not a type"), "61"),
@@ -640,7 +640,7 @@ fn tc_1042_row_07_a_malformed_reference_entry_is_refused() {
         ),
     ];
     for text in texts {
-        let parameter = crate::fixture_node(9);
+        let parameter = fsl_replay_base::test_support::fixture_node(9);
         assert!(
             matches!(
                 decode_entry(&text),
@@ -740,7 +740,7 @@ fn tc_1042_row_15_a_reference_compared_with_itself_completes_true() {
 fn tc_1042_row_16_a_record_for_a_reference_is_the_wrong_kind() {
     let graph = graph();
     let record = WitnessValue::Record {
-        declaration: crate::fixture_node(0xfa),
+        declaration: fsl_replay_base::test_support::fixture_node(0xfa),
         fields: vec![
             WitnessField {
                 name: "items".to_owned(),
@@ -796,7 +796,7 @@ fn tc_1042_row_17_a_foreign_universe_is_decided_before_conformance() {
 #[test]
 fn tc_1042_row_18_an_unknown_object_type_is_the_wrong_kind() {
     let graph = graph();
-    let unknown = graph.reference("a", crate::fixture_effective(0));
+    let unknown = graph.reference("a", fsl_replay_base::test_support::fixture_effective(0));
     let wire = environment(graph.input("fa", unknown), &graph.s1(), false);
     wrong_kind(run(wire), "an object type no model declares");
 }
@@ -1165,7 +1165,7 @@ fn a_written_environment_document_matches_fr106_and_round_trips_through_admissio
     for (items, holds) in [(vec![], true), (vec![4], true), (vec![3, 7, 1], false)] {
         let node = EnvironmentObject {
             key: "a".to_owned(),
-            type_identity: crate::DeclarationKey {
+            type_identity: filament_checked::key::DeclarationKey {
                 package: PACKAGE.to_owned(),
                 node: identity("Node"),
             },

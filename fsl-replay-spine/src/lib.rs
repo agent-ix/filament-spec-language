@@ -2,6 +2,9 @@
 #![forbid(unsafe_code)]
 //! ADR-039 rank 1: source compilation, request admission and unit lifecycle.
 
+#[cfg(test)]
+extern crate self as fsl_replay_spine;
+
 macro_rules! test_support_public {
     ($fallback:vis, $(#[$attr:meta])* enum $($item:tt)*) => {
         #[cfg(feature = "test-support")]

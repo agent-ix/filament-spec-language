@@ -192,7 +192,7 @@ fn witness_call(function: &str, values: &[WitnessValue]) -> ReplayRequestWire {
         .map(|(index, value)| {
             format!(
                 "{}={}",
-                crate::pn(&parameter(&compiled, function, index)),
+                fsl_replay_base::test_support::pn(&parameter(&compiled, function, index)),
                 value.to_value_text().expect("the value encodes")
             )
         })
@@ -246,7 +246,7 @@ fn tc_1028_string_equality_runs_through_replay() {
                 assert!(
                     matches!(
                         result.disagreement(),
-                        Some(crate::DisagreementCause::Verdicts { .. })
+                        Some(fsl_replay_base::result::DisagreementCause::Verdicts { .. })
                     ),
                     "{id} {function}: {:?}",
                     result.disagreement()
@@ -450,7 +450,7 @@ fn tc_1052_a_string_literal_comparison_runs_through_replay() {
                 assert!(
                     matches!(
                         result.disagreement(),
-                        Some(crate::DisagreementCause::Verdicts { .. })
+                        Some(fsl_replay_base::result::DisagreementCause::Verdicts { .. })
                     ),
                     "{text:?} {function}: {:?}",
                     result.disagreement()

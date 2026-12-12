@@ -52,7 +52,7 @@ fn convert(
     value: &WitnessValue,
     limits: &ScalarLimits,
 ) -> Result<Value, Stopped> {
-    let types = fixture::types(crate::fixture_effective(9));
+    let types = fixture::types(fsl_replay_base::test_support::fixture_effective(9));
     convert_arguments_in(
         &types,
         Vec::new(),

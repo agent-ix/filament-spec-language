@@ -7,3 +7,10 @@ pub mod recording_accounting;
 pub mod result;
 pub mod settle;
 pub mod statistical;
+
+#[cfg(test)]
+#[path = "../../tests/support/replay_packages.rs"]
+mod replay_packages;
+#[cfg(test)]
+#[path = "../../fsl-replay-certificate-check/src/request/fixture.rs"]
+mod request_fixture;

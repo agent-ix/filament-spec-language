@@ -2044,6 +2044,11 @@ dependencies = [
  "fsl-replay",
  "fsl-replay-base",
  "fsl-replay-certificate-check",
+ "fsl-replay-clause",
+ "fsl-replay-engine",
+ "fsl-replay-outcome",
+ "fsl-replay-planner",
+ "fsl-replay-settle",
  "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",
@@ -2125,6 +2130,138 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-replay-clause"
+version = "0.2.4"
+dependencies = [
+ "filament-checked",
+ "filament-eval",
+ "filament-exact",
+ "filament-observation",
+ "filament-semantic-value",
+ "fsl-cst",
+ "fsl-eval",
+ "fsl-forms",
+ "fsl-foundation",
+ "fsl-model-intake",
+ "fsl-package",
+ "fsl-package-base",
+ "fsl-replay-base",
+ "fsl-replay-certificate-check",
+ "fsl-replay-engine",
+ "fsl-replay-spine",
+ "fsl-semantics",
+ "fsl-source",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-replay-engine"
+version = "0.2.4"
+dependencies = [
+ "filament-canonical",
+ "filament-checked",
+ "filament-contract-model",
+ "filament-eval",
+ "filament-exact",
+ "filament-observation",
+ "filament-semantic-value",
+ "filament-specification-qualification",
+ "filament-walk",
+ "fsl-cst",
+ "fsl-eval",
+ "fsl-forms",
+ "fsl-foundation",
+ "fsl-model-intake",
+ "fsl-package",
+ "fsl-package-base",
+ "fsl-replay-base",
+ "fsl-replay-certificate-check",
+ "fsl-replay-spine",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "jsonschema 0.17.1",
+ "num-bigint",
+ "num-integer",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-replay-outcome"
+version = "0.2.4"
+dependencies = [
+ "filament-exact",
+ "filament-semantic-value",
+ "fsl-cst",
+ "fsl-foundation",
+ "fsl-replay-base",
+ "fsl-replay-certificate-check",
+ "fsl-replay-clause",
+ "fsl-replay-engine",
+ "fsl-replay-settle",
+ "fsl-replay-spine",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fsl-replay-planner"
+version = "0.2.4"
+dependencies = [
+ "filament-checked",
+ "filament-contract-model",
+ "filament-exact",
+ "filament-semantic-value",
+ "fsl-eval",
+ "fsl-foundation",
+ "fsl-package",
+ "fsl-package-base",
+ "fsl-replay-base",
+ "fsl-replay-certificate-check",
+ "fsl-replay-outcome",
+ "fsl-replay-spine",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-replay-settle"
+version = "0.2.4"
+dependencies = [
+ "filament-canonical",
+ "filament-checked",
+ "filament-contract-model",
+ "filament-eval",
+ "filament-exact",
+ "filament-semantic-value",
+ "fsl-eval",
+ "fsl-foundation",
+ "fsl-model-intake",
+ "fsl-package",
+ "fsl-package-base",
+ "fsl-replay-base",
+ "fsl-replay-certificate-check",
+ "fsl-replay-engine",
+ "fsl-replay-spine",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 

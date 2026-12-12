@@ -17,7 +17,7 @@
 //! result accompanies it. A replay that runs and disagrees with the
 //! counterexample, including an S6a outcome that completed no value,
 //! settles `inconclusive` with its typed cause and is never repaired
-//! ([`crate::ReplayResult`]).
+//! ([`fsl_replay_base::result::ReplayResult`]).
 
 use fsl_replay_base::request::ByteProvisionExt as _;
 use fsl_replay_base::request::ReplayRequestExt as _;
@@ -603,7 +603,7 @@ pub enum ReplayRoute<'a> {
     /// Handoff evidence and dependencies are typed inputs outside the request
     /// wire; this route does not compile request source or synthesize a
     /// graph.
-    CheckedPackage(crate::HandoffSupply<'a>),
+    CheckedPackage(fsl_replay_base::model_check::replay::vocabulary::HandoffSupply<'a>),
 }
 
 /// The parser calls one source-route replay made, for benchmarks.
@@ -768,7 +768,7 @@ impl ParseCallCounter for CallerParseCounts<'_> {
 fn replay_from_checked_package(
     request: Result<ReplayRequest, ReplayRequestRefusal>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    supply: crate::HandoffSupply<'_>,
+    supply: fsl_replay_base::model_check::replay::vocabulary::HandoffSupply<'_>,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -1683,7 +1683,7 @@ fn replay_hybrid(
                     static_outcome,
                     exact: Some(ExactRecord::NotReproduced { at, check }),
                 },
-                disagreement: crate::HybridTraceDisagreement::NotReproduced {
+                disagreement: fsl_replay_base::result::HybridTraceDisagreement::NotReproduced {
                     counterexample: Box::new(counterexample.clone()),
                 },
             },
@@ -1720,7 +1720,7 @@ fn replay_hybrid(
             match witnessed {
                 fsl_replay_certificate_check::hybrid_replay::CertificateOutcome::Accepted(
                     fsl_replay_certificate_check::hybrid_replay::Acceptance::Witness(decisive),
-                ) if crate::hybrid::witness_agrees(&counterexample.kind, &decisive) => {
+                ) if fsl_replay_certificate_check::hybrid::witness_agrees(&counterexample.kind, &decisive) => {
                     let found = HybridCounterexample {
                         kind: decisive.kind,
                         trace: counterexample.trace.clone(),
@@ -1742,7 +1742,7 @@ fn replay_hybrid(
                 _ => (
                     HybridReplaySettlement::Inconclusive {
                         replay: record,
-                        disagreement: crate::HybridTraceDisagreement::NotExact {
+                        disagreement: fsl_replay_base::result::HybridTraceDisagreement::NotExact {
                             counterexample: Box::new(counterexample.clone()),
                         },
                     },
@@ -1780,7 +1780,7 @@ fn hybrid_counterexample_wire(
                 ))
             })?;
             Some(
-                crate::hybrid_locus_wire(graph, &wire, claim, &at.locus).ok_or_else(|| {
+                fsl_replay_certificate_check::hybrid::hybrid_locus_wire(graph, &wire, claim, &at.locus).ok_or_else(|| {
                     ReplayRefusal::Fault(InternalFault::new(
                         "replay",
                         "hybrid-counterexample-locus-is-spellable",

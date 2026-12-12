@@ -9,7 +9,7 @@ mod lists;
 mod rules;
 
 const CLASSES: Classes = Classes {
-    by_file: &["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"],
+    by_file: &["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check", "fsl-replay-engine", "fsl-replay-clause", "fsl-replay-settle", "fsl-replay-outcome", "fsl-replay-planner"],
     checker_files: &[
         "probability_certificate.rs",
         "probability_certificate/**",

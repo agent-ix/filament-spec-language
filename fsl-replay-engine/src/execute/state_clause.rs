@@ -19,7 +19,8 @@ use fsl_replay_base::result::{
     DecidingElement, SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessCheck,
     WitnessFailure,
 };
-use fsl_replay_spine::spine::{convert_outcome, CallOutcome, CallRefusal};
+use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
+use fsl_replay_spine::spine::call::convert_outcome;
 
 pub(crate) fn separating_records_equal_with_funding(
     left: &SeparatingWitnessRecord,
@@ -271,7 +272,7 @@ fn separate_comparison(
             "separation-check-resolves-state-clause",
         )));
     };
-    let derived = crate::model_check::derive_separating_witness(
+    let derived = crate::model_check::derivation::derive_separating_witness(
         package.checker_record(),
         declaration,
         &evaluation,

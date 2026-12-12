@@ -14,3 +14,18 @@ pub mod scalar_smt;
 pub mod spine;
 pub mod statistical;
 pub mod value_check;
+
+#[cfg(test)]
+extern crate self as fsl_replay_engine;
+#[cfg(test)]
+#[path = "../../tests/support/replay_packages.rs"]
+mod replay_packages;
+#[cfg(test)]
+#[path = "../../fsl-replay-certificate-check/src/request/fixture.rs"]
+mod request_fixture;
+#[cfg(test)]
+#[path = "../../fsl-replay-base/src/result/result_fixtures.rs"]
+mod result_fixtures;
+#[cfg(test)]
+#[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
+mod composition_fixture;

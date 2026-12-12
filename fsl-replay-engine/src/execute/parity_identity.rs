@@ -130,7 +130,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn node() -> NodeKey {
-        crate::fixture_node(0x11)
+        fsl_replay_base::test_support::fixture_node(0x11)
     }
 
     fn key(path: Vec<u32>) -> DomainKey {

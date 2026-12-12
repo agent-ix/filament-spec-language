@@ -35,10 +35,10 @@ use fsl_replay_spine::application::CheckedClosureHandle;
 use fsl_replay_certificate_check::certificate::subject::{
     CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
 };
-use crate::{
-    CertificateCheckLimits, CertificateRejection, RefinementSmtCertificate, SmtEncodingRefusal,
-    SmtProofCheck,
-};
+use fsl_replay_base::limits::CertificateCheckLimits;
+use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
+use fsl_replay_certificate_check::certificate::smt::{RefinementSmtCertificate, SmtProofCheck};
+use fsl_eval::smt::SmtEncodingRefusal;
 
 mod handoff;
 pub use handoff::RefinementHandoffRefusal;
@@ -251,7 +251,7 @@ impl<'a> RefinementQueryRequest<'a> {
     /// No internal request bridge is available from this facade:
     ///
     /// ```compile_fail,E0599
-    /// fn internal(request: &fsl_replay::RefinementQueryRequest<'_>) {
+    /// fn internal(request: &fsl_replay_engine::refinement_query::RefinementQueryRequest<'_>) {
     ///     request.with_certificate_request(|_| ());
     /// }
     /// ```

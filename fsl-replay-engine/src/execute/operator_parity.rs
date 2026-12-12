@@ -229,7 +229,7 @@ fn as_value(outcome: Outcome<Integer>) -> Outcome<Value> {
 /// `obligation_identity` is recomputed
 /// from the claim's ADR-013 O-09 preimage and a mismatch refuses
 /// [`ReplayRefusal::ScalarIdentity`]. `replay_limits` is `replay.input_bytes`,
-/// as [`crate::replay`](fn@crate::replay) takes it.
+/// as [`crate::execute::replay`](fn@crate::execute::replay) takes it.
 pub fn replay_operator_parity(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,

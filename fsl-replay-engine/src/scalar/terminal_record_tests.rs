@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
     ScalarClaim::Function(Box::new(crate::scalar::ValueIdentity {
         obligation: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(1), None, 0),
-        package: fsl_replay_certificate_check::request::decoder::tests::raw_package_descriptor("fixture", &[]),
+        package: crate::request_fixture::raw_package_descriptor("fixture", &[]),
         function: Some(
             fsl_foundation::QualifiedName::new(vec![filament_exact::Identifier::new("f").unwrap()]).unwrap(),
         ),

@@ -886,44 +886,8 @@ use fsl_package::{ModelIdentity, ObligationIdentity};
 use ix_trace_rs::implements;
 
 #[cfg(test)]
-pub(crate) fn package_input_for_wire(
-    wire: &ReplayRequestWire,
-) -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-        .expect("fixture domain-package documents admit")
-}
-
-#[cfg(test)]
-pub(crate) fn package_input_for_request(
-    request: &ReplayRequest,
-) -> fsl_semantics::model::intake::ModelPackageInput {
-    let documents: Vec<_> = request.byte_provision().package_documents().collect();
-    fsl_model_intake::package_input_from_documents(
-        documents.iter().map(|document| document.as_slice()),
-    )
-    .expect("fixture domain-package documents admit")
-}
-
-#[cfg(test)]
-pub(crate) fn replay_with_fixture_packages(
-    wire: ReplayRequestWire,
-    limits: ReplayLimits,
-) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = package_input_for_wire(&wire);
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
-        },
-    );
-    let request = crate::request::decoder::decode(wire, limits);
-    replay(crate::ReplayJob::new(
-        request,
-        &packages,
-        limits,
-        &mut output_owner,
-    ))
-}
+#[path = "../../tests/support/replay_packages.rs"]
+mod replay_packages;
 
 pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
 pub use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;

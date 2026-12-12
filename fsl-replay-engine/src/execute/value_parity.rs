@@ -146,7 +146,7 @@ impl ValueParityResult {
 /// ([`ValueParityResult::Refused`]); a function whose declared result is
 /// `Boolean` refuses [`ReplayRefusal::NotAValueFunction`]. The report carries
 /// the full claim identity on every outcome ([`ValueParityReport::claim`]).
-/// `replay_limits` is `replay.input_bytes`, as [`crate::replay`](fn@crate::replay) takes it.
+/// `replay_limits` is `replay.input_bytes`, as [`crate::execute::replay`](fn@crate::execute::replay) takes it.
 pub fn replay_value_parity(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,

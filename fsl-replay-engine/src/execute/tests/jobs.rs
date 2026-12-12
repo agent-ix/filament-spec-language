@@ -7,10 +7,10 @@ pub(super) fn replay(
     wire: ReplayRequestWire,
     limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
-    crate::replay(crate::ReplayJob::new(
+    crate::execute::replay(crate::execute::ReplayJob::new(
         request, &packages, limits, &mut owner,
     ))
 }
@@ -32,14 +32,14 @@ pub(super) fn replay_with_temporal_selections(
     selections: &[fsl_package_base::TemporalClockSelection],
     limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
-    crate::replay(crate::ReplayJob {
-        route: crate::ReplayRoute::Source {
+    crate::execute::replay(crate::execute::ReplayJob {
+        route: crate::execute::ReplayRoute::Source {
             temporal_selections: selections,
         },
-        ..crate::ReplayJob::new(request, &packages, limits, &mut owner)
+        ..crate::execute::ReplayJob::new(request, &packages, limits, &mut owner)
     })
 }
 
@@ -48,12 +48,12 @@ pub(super) fn replay_with_cancel(
     limits: ReplayLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
-    crate::replay(crate::ReplayJob {
+    crate::execute::replay(crate::execute::ReplayJob {
         cancel: Some(cancel),
-        ..crate::ReplayJob::new(request, &packages, limits, &mut owner)
+        ..crate::execute::ReplayJob::new(request, &packages, limits, &mut owner)
     })
 }
 
@@ -63,14 +63,14 @@ pub(super) fn replay_with_cancel_and_temporal_selections(
     limits: ReplayLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
-    crate::replay(crate::ReplayJob {
-        route: crate::ReplayRoute::Source {
+    crate::execute::replay(crate::execute::ReplayJob {
+        route: crate::execute::ReplayRoute::Source {
             temporal_selections: selections,
         },
         cancel: Some(cancel),
-        ..crate::ReplayJob::new(request, &packages, limits, &mut owner)
+        ..crate::execute::ReplayJob::new(request, &packages, limits, &mut owner)
     })
 }

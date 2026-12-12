@@ -26,7 +26,7 @@ use ix_trace_rs::implements;
 use super::argument::{declaration_of, enum_declarations};
 use super::refusal::fault;
 use super::ReplayRefusal;
-use crate::identity::DeclaredDomain;
+use fsl_replay_base::identity::DeclaredDomain;
 
 fn refuse(refusal: ParityBoundRefusal) -> ReplayRefusal {
     ReplayRefusal::ParityBound(Box::new(refusal))

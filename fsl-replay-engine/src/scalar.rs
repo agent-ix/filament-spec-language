@@ -2,13 +2,13 @@
 //! FR-357: the scalar-parity arms of the replay facade -- the claim, outcome
 //! and result types both arms share, and the operator-level entry
 //! [`replay_operator_parity`]. The function-level entry,
-//! [`crate::replay_value_parity`], is in `execute`.
+//! [`crate::execute::replay_value_parity`], is in `execute`.
 //!
 //! A scalar claim says the generated code agrees with FSL's exact
 //! semantics: the generated outcome equals the exact one. It is a claim
 //! about the lowering, never a property of a spec, so no arm settles
 //! `Refuted`: that stays with a `Boolean` predicate that is false at its
-//! bindings ([`crate::replay`]).
+//! bindings ([`crate::execute::replay`]).
 
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreementExt as _;
 use fsl_replay_base::witness::ReplaySourceExt as _;
@@ -332,7 +332,7 @@ pub struct OperatorIdentity {
 }
 
 /// FR-484: what the generated-code driver observed for a function-value
-/// parity claim, handed to [`crate::replay_value_parity`] beside the request.
+/// parity claim, handed to [`crate::execute::replay_value_parity`] beside the request.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValueClaim {
     /// The generated outcome at the request's bindings.
@@ -390,7 +390,7 @@ impl ValueIdentity {
     }
 
     /// The identity of the claim a consumer sent: `wire` and the driver's
-    /// `claim`, exactly as [`crate::replay_value_parity`] reads them.
+    /// `claim`, exactly as [`crate::execute::replay_value_parity`] reads them.
     pub fn sent(wire: &ReplayRequestWire, claim: &ValueClaim) -> Self {
         Self {
             obligation: wire.obligation_identity.clone(),

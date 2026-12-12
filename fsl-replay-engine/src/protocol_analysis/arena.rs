@@ -35,10 +35,10 @@ pub enum ArenaError {
     ValueCopy(filament_exact::ValueFundingError<OutputAdmissionFailure>),
     /// The request owner refused funded comparison of the retained witness.
     #[error(transparent)]
-    WitnessComparison(Box<crate::ReplayRefusal>),
+    WitnessComparison(Box<fsl_replay_certificate_check::execute::refusal::ReplayRefusal>),
     /// The request owner refused or could not type-check the protocol witness wire comparison.
     #[error(transparent)]
-    WitnessCodec(#[from] crate::CauseCodecError),
+    WitnessCodec(#[from] fsl_replay_base::result::CauseCodecError),
     /// The protocol refused while settling an initial state.
     #[error(transparent)]
     Protocol(fsl_eval::simulation::protocol::ProtocolRefusal),
@@ -56,8 +56,8 @@ pub enum ArenaError {
     UnnamedNode(String),
 }
 
-impl From<crate::ReplayRefusal> for ArenaError {
-    fn from(refusal: crate::ReplayRefusal) -> Self {
+impl From<fsl_replay_certificate_check::execute::refusal::ReplayRefusal> for ArenaError {
+    fn from(refusal: fsl_replay_certificate_check::execute::refusal::ReplayRefusal) -> Self {
         Self::WitnessComparison(Box::new(refusal))
     }
 }
@@ -352,7 +352,7 @@ impl Seen {
                     Observed::ActingInstance { object: right },
                 ) => left
                     .compare_with_funding(right, &mut |request| owner.admit_value_funding(request))
-                    .map_err(crate::CauseCodecError::IdentityComparison)?
+                    .map_err(fsl_replay_base::result::CauseCodecError::IdentityComparison)?
                     .is_eq(),
                 (
                     Observed::Captures {
@@ -403,7 +403,7 @@ fn observation_nodes_equal(
     right: &CheckedNodeId,
     position: usize,
     owner: &mut OutputAdmission,
-) -> Result<bool, crate::CauseCodecError> {
+) -> Result<bool, fsl_replay_base::result::CauseCodecError> {
     use filament_contract_model::CheckedNodeComparisonError;
     let locus = filament_contract_model::NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(position),
@@ -419,7 +419,7 @@ fn observation_nodes_equal(
     .map_err(|error| match error {
         CheckedNodeComparisonError::Budget(error) => error,
         CheckedNodeComparisonError::Allocation { requested, source } => {
-            crate::CauseCodecError::NodeComparisonAllocation(
+            fsl_replay_base::result::CauseCodecError::NodeComparisonAllocation(
                 CheckedNodeComparisonError::Allocation { requested, source },
             )
         }
@@ -670,8 +670,8 @@ mod retained_prefix_tests {
     fn actor_comparison_funds_large_equal_identities_and_cumulative_denial() {
         let actor = || {
             filament_exact::ObjectReference::new(
-                crate::fixture_universe(1),
-                crate::fixture_effective(2),
+                fsl_replay_base::test_support::fixture_universe(1),
+                fsl_replay_base::test_support::fixture_effective(2),
                 filament_exact::ObjectId::new("a".repeat(8192)).expect("the original actor id"),
             )
         };
@@ -711,7 +711,7 @@ mod retained_prefix_tests {
             } else {
                 let failure = match &result {
                     Err(ArenaError::Admission(failure)) => failure,
-                    Err(ArenaError::WitnessCodec(crate::CauseCodecError::IdentityComparison(
+                    Err(ArenaError::WitnessCodec(fsl_replay_base::result::CauseCodecError::IdentityComparison(
                         filament_exact::ValueFundingError::Policy(failure),
                     ))) => failure,
                     _ => panic!("comparison must preserve its actual structural or native denial"),
@@ -738,7 +738,7 @@ mod retained_prefix_tests {
         });
         assert!(left.same_observations(&right, 0, &mut owner).unwrap());
         assert_eq!(owner.work_units(), exact);
-        let Err(ArenaError::WitnessCodec(crate::CauseCodecError::IdentityComparison(
+        let Err(ArenaError::WitnessCodec(fsl_replay_base::result::CauseCodecError::IdentityComparison(
             filament_exact::ValueFundingError::Policy(OutputAdmissionFailure::Work {
                 limit,
                 consumed,
@@ -816,7 +816,7 @@ mod retained_prefix_tests {
             } else {
                 let failure = match &result {
                     Err(ArenaError::Admission(failure)) => failure,
-                    Err(ArenaError::WitnessCodec(crate::CauseCodecError::OutputAdmission(
+                    Err(ArenaError::WitnessCodec(fsl_replay_base::result::CauseCodecError::OutputAdmission(
                         failure,
                     ))) => failure,
                     _ => panic!(
@@ -845,7 +845,7 @@ mod retained_prefix_tests {
                 work_units: 1_000_000,
                 output_bytes: byte_limit,
             });
-            let Err(ArenaError::WitnessCodec(crate::CauseCodecError::OutputAdmission(
+            let Err(ArenaError::WitnessCodec(fsl_replay_base::result::CauseCodecError::OutputAdmission(
                 OutputAdmissionFailure::OutputBytes {
                     limit,
                     consumed,
@@ -872,7 +872,7 @@ mod retained_prefix_tests {
         });
         assert!(left.same_observations(&right, 0, &mut cumulative).unwrap());
         assert_eq!(cumulative.output_bytes(), oracle.output_bytes());
-        let Err(ArenaError::WitnessCodec(crate::CauseCodecError::OutputAdmission(
+        let Err(ArenaError::WitnessCodec(fsl_replay_base::result::CauseCodecError::OutputAdmission(
             OutputAdmissionFailure::OutputBytes {
                 limit,
                 consumed,
@@ -942,8 +942,8 @@ mod retained_prefix_tests {
         let mut actor_left = Seen::new(1);
         actor_left.steps[0].push(Observed::ActingInstance {
             object: filament_exact::ObjectReference::new(
-                crate::fixture_universe(1),
-                crate::fixture_effective(2),
+                fsl_replay_base::test_support::fixture_universe(1),
+                fsl_replay_base::test_support::fixture_effective(2),
                 filament_exact::ObjectId::new("actor").unwrap(),
             ),
         });
@@ -951,8 +951,8 @@ mod retained_prefix_tests {
             let mut actor_right = Seen::new(1);
             actor_right.steps[0].push(Observed::ActingInstance {
                 object: filament_exact::ObjectReference::new(
-                    crate::fixture_universe(universe),
-                    crate::fixture_effective(effective),
+                    fsl_replay_base::test_support::fixture_universe(universe),
+                    fsl_replay_base::test_support::fixture_effective(effective),
                     filament_exact::ObjectId::new(object).unwrap(),
                 ),
             });
@@ -1168,8 +1168,8 @@ mod retained_prefix_tests {
     #[trace("FR-571-AC-4")]
     fn actor_prefix_preserves_the_original_kernel_copy_denial() {
         let object = filament_exact::ObjectReference::new(
-            crate::fixture_universe(1),
-            crate::fixture_effective(2),
+            fsl_replay_base::test_support::fixture_universe(1),
+            fsl_replay_base::test_support::fixture_effective(2),
             filament_exact::ObjectId::new("actor").expect("the original actor id"),
         );
         let mut seen = Seen::new(1);
@@ -1442,8 +1442,8 @@ mod retained_prefix_tests {
     #[trace("FR-571-AC-4")]
     fn actor_observation_preserves_the_original_kernel_copy_denial() {
         let object = filament_exact::ObjectReference::new(
-            crate::fixture_universe(1),
-            crate::fixture_effective(2),
+            fsl_replay_base::test_support::fixture_universe(1),
+            fsl_replay_base::test_support::fixture_effective(2),
             filament_exact::ObjectId::new("actor").expect("the original actor id"),
         );
         let mut seen = Seen::new(1);

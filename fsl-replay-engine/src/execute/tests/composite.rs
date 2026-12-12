@@ -156,7 +156,7 @@ impl Fixture {
         let text = value.to_value_text().unwrap();
         let transcript = format!(
             "<<<assertion|{function}|c|{}={text}>>>",
-            crate::pn(&parameter)
+            fsl_replay_base::test_support::pn(&parameter)
         );
         self.request(
             function,
@@ -674,7 +674,7 @@ fn convert_one(
 #[trace("TC-906", "FR-098-AC-10")]
 #[test]
 fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
-    let declared_unit = filament_exact::UnitId::declared(crate::fixture_node(7));
+    let declared_unit = filament_exact::UnitId::declared(fsl_replay_base::test_support::fixture_node(7));
     let declared = ValueType::Quantity(declared_unit.clone());
     let quantity = |unit: filament_exact::UnitId| WitnessValue::Quantity {
         magnitude: QuantityMagnitude::Decimal {
@@ -696,7 +696,7 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
     assert_eq!(converted.unit(), &declared_unit);
     let refused = convert_one(
         &declared,
-        &quantity(filament_exact::UnitId::declared(crate::fixture_node(8))),
+        &quantity(filament_exact::UnitId::declared(fsl_replay_base::test_support::fixture_node(8))),
         &UNLIMITED,
     );
     assert_eq!(
@@ -713,7 +713,7 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
 #[test]
 fn tc_906_a_decimal_magnitude_scale_stops_at_the_request_limit() {
     let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
-    let declared_unit = filament_exact::UnitId::declared(crate::fixture_node(7));
+    let declared_unit = filament_exact::UnitId::declared(fsl_replay_base::test_support::fixture_node(7));
     let value = WitnessValue::Quantity {
         magnitude: QuantityMagnitude::Decimal {
             coefficient: Integer::from(1_i64),
@@ -782,7 +782,7 @@ const DEEP_TERMS: usize = 100_000;
 struct DeepSum {
     source_bytes: Vec<u8>,
     package_bytes: Vec<u8>,
-    target: crate::RequestTargetWire,
+    target: fsl_replay_base::target::RequestTargetWire,
     parameter: NodeKey,
     record: NodeKey,
 }
@@ -794,7 +794,7 @@ impl DeepSum {
             "record List {{ head: Int[0, 9]; tail: List?; }}\n\
              function small using v(l: List): Boolean pure {{ {sum} < 5 }}\n"
         ));
-        let target = crate::RequestTargetWire::function(
+        let target = fsl_replay_base::target::RequestTargetWire::function(
             name(&["small"]),
             declaration_key(&fixture.compiled, &name(&["small"])),
         );
@@ -815,7 +815,7 @@ impl DeepSum {
             .members
             .function
             .as_ref()
-            .map(|_| crate::test_invocation_ref());
+            .map(|_| fsl_replay_base::test_support::test_invocation_ref());
         let observation = self.target.members.function.as_ref().map(|_| {
             filament_semantic_value::value_path::ObservationIdentity {
                 authority: "test".to_owned(),
@@ -828,7 +828,7 @@ impl DeepSum {
             .function
             .as_ref()
             .filter(|_| matches!(&source, ReplaySource::Input(_) | ReplaySource::Witness(_)))
-            .map(|_| crate::test_invocation_ref());
+            .map(|_| fsl_replay_base::test_support::test_invocation_ref());
         let documents = source_invocation
             .as_ref()
             .zip(observation.as_ref())
@@ -847,7 +847,7 @@ impl DeepSum {
             certificate: None,
             profile_selections: vec![],
             dependencies: vec![],
-            obligation_identity: fsl_package_base::ObligationIdentity::new(crate::fixture_node(2), None, 0),
+            obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(2), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
             accounting_limits: UNLIMITED,
@@ -870,7 +870,7 @@ impl DeepSum {
         let text = value.to_value_text().unwrap();
         let transcript = format!(
             "<<<assertion|small|c|{}={text}>>>",
-            crate::pn(&self.parameter)
+            fsl_replay_base::test_support::pn(&self.parameter)
         );
         self.request(ReplaySource::Witness(Witness::parse(transcript).unwrap()))
     }
@@ -899,7 +899,7 @@ fn deep_replay_limits() -> ReplayLimits {
 #[trace("TC-736")]
 #[test]
 fn tc_736_a_100000_term_source_is_refused_at_the_default_stage_limits() {
-    let _heavy = crate::heavy_test::heavy_test();
+    let _heavy = fsl_replay_base::heavy_test::heavy_test();
     on_small_stack(|| {
         let refused = replay(DeepSum::compile().witness(), deep_replay_limits());
         let Err(ReplayRefusal::Recompile { refusal, .. }) = &refused else {
@@ -924,7 +924,7 @@ fn tc_736_a_100000_term_source_is_refused_at_the_default_stage_limits() {
 #[trace("TC-736", "FR-263-AC-1")]
 #[test]
 fn tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict() {
-    let _heavy = crate::heavy_test::heavy_test();
+    let _heavy = fsl_replay_base::heavy_test::heavy_test();
     on_small_stack(|| {
         let sum = DeepSum::compile();
         rss(DEEP_TERMS, "compiled");
@@ -987,7 +987,7 @@ fn tc_736_a_100000_long_list_replays_under_the_raised_input_bound() {
         assert!(matches!(
             replay(witness.clone(), ReplayLimits::default()),
             Err(ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(exceeded)))
-                if exceeded.bound == crate::DEFAULT_REPLAY_INPUT_BYTES
+                if exceeded.bound == fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES
         ));
         assert_reproduced(replay(witness, raised));
         let input = fixture.input("big", value);
@@ -1102,14 +1102,14 @@ fn convert_via_witness(
     declared: &ValueType,
     value: &WitnessValue,
 ) -> Result<filament_exact::Value, argument::Stopped> {
-    let parameter = crate::fixture_node(1);
+    let parameter = fsl_replay_base::test_support::fixture_node(1);
     let binding = WitnessBinding {
         parameter: parameter.clone(),
         value_type: witness_type(0, declared).expect("a UUID or Timestamp has a witness form"),
     };
     let transcript = format!(
         "<<<assertion|h|c|{}={}>>>",
-        crate::pn(&parameter),
+        fsl_replay_base::test_support::pn(&parameter),
         value.to_value_text().unwrap()
     );
     let decoded = Witness::parse(transcript)
@@ -1312,8 +1312,8 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
          record Holder { flag: Boolean; pair: Pair; }\n\
          function p using v(x: Holder): Boolean pure { x.flag }\n",
     );
-    let admitted = crate::compile_admitted(crate::CompileRequest::new(
-        crate::CompileUnit {
+    let admitted = crate::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
+        fsl_replay_spine::spine::compile::CompileUnit {
             source: SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),
             path: IDENTITY,
@@ -1367,8 +1367,8 @@ fn admitted_union_node_is_what_replay_converts_a_union_witness_against() {
          function p using v(x: Shape): Boolean pure \
          { case x { Empty: false; Circle(r): r > 3; } }\n",
     );
-    let admitted = crate::compile_admitted(crate::CompileRequest::new(
-        crate::CompileUnit {
+    let admitted = crate::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
+        fsl_replay_spine::spine::compile::CompileUnit {
             source: SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),
             path: IDENTITY,
@@ -1415,8 +1415,8 @@ fn admitted_unit_ids_are_the_units_replay_converts_against() {
          unit km : Length = rational(1000, 1) * m;\n\
          function p using v(x: Quantity<m>): Boolean pure { false }\n",
     );
-    let admitted = crate::compile_admitted(crate::CompileRequest::new(
-        crate::CompileUnit {
+    let admitted = crate::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
+        fsl_replay_spine::spine::compile::CompileUnit {
             source: SourceIdentity::new(AUTHORITY, IDENTITY),
             package_name: "fixture".to_owned(),
             path: IDENTITY,

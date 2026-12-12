@@ -86,7 +86,7 @@ class below. Test code is code under `#[cfg(test)]`, `#[cfg(kani)]` or
 `#[cfg(any(test, kani))]`, the files reached only through it, `tests/`,
 `benches/` and `examples/` directories, and the crates of the Tools row.
 Code under `#[cfg(feature = "test-support")]` is not test code. Paths are
-relative to the defining replay root (`fsl-replay/src`, `fsl-replay-base/src`, `fsl-replay-spine/src` or `fsl-replay-certificate-check/src`) unless they name a crate. The same relative file classes apply to all four roots, including mixed module parents.
+relative to the defining replay root (`fsl-replay/src`, `fsl-replay-base/src`, `fsl-replay-spine/src`, `fsl-replay-certificate-check/src`, `fsl-replay-engine/src`, `fsl-replay-clause/src`, `fsl-replay-settle/src`, `fsl-replay-outcome/src` or `fsl-replay-planner/src`) unless they name a crate. The same relative file classes apply to all nine roots, including mixed module parents.
 
 | Class | Members |
 | --- | --- |

@@ -7,3 +7,13 @@ pub mod spine;
 mod wire_replay;
 
 pub use wire_replay::{derive_state_clause_witness, replay_frame, replay_state_clause};
+
+#[cfg(test)]
+#[path = "../../tests/support/replay_packages.rs"]
+mod replay_packages;
+#[cfg(test)]
+#[path = "../../fsl-replay-certificate-check/src/request/fixture.rs"]
+mod request_fixture;
+#[cfg(test)]
+#[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
+mod composition_fixture;
