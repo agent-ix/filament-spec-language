@@ -11,7 +11,6 @@
 
 pub mod bound;
 mod dbm;
-pub mod fairness;
 pub mod diagnostic;
 mod diagnostic_measure;
 pub mod graph_evidence;
@@ -22,7 +21,6 @@ mod rational;
 pub mod request_clocks;
 mod state;
 mod transition;
-pub mod witness_record;
 
 /// The authority label of a position that carries a record sample.
 #[doc(hidden)]

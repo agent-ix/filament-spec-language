@@ -12,8 +12,8 @@ use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
 use crate::protocol_analysis::{AssessedRoot, MissingMember};
-use fsl_replay_base::result::{CauseCodecError, SeparatingWitnessRecord};
-use fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire;
+use crate::result::{CauseCodecError, SeparatingWitnessRecord};
+use crate::result::wire::witness_record::ProtocolWitnessWire;
 
 /// Why a refinement witness was not built, written or read.
 #[derive(Debug, thiserror::Error)]

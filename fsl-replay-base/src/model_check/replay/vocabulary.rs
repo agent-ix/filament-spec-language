@@ -7,7 +7,7 @@ use crate::model_check::counterexample::UndefinedLocus;
 use crate::model_check::hyper_counterexample::HyperUndefined;
 use crate::model_check::limits::ReachedLimit;
 use crate::result::DisagreementCause;
-use crate::shared_wire::fairness::StrongFairnessHint;
+use crate::result::wire::fairness::StrongFairnessHint;
 use filament_checked::model::terminal::TerminalKeys;
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, RoleBinding};
 use fsl_eval::simulation::protocol::ResolvedMemory;
