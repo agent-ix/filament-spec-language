@@ -284,11 +284,11 @@ pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
 };
 pub use proof_result::plugin_replay::ReplayRunToken;
-pub use request::call_requirements::{
+pub use spine::call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
     RunWithRequirements,
 };
-pub use request::call_site::{
+pub use spine::call_site::{
     call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
     CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
     ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
@@ -390,7 +390,7 @@ pub use crate::proof_result::solver_basis::SolverHorizon;
 pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
-pub use request::call_site::value_identity::{
+pub use spine::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
 pub use spine::compile::{CompileRequest, CompileUnit};
