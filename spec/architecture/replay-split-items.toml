@@ -1326,10 +1326,6 @@ item = "fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt"
 widened = "fsl-replay-outcome"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::dbm::DbmBoundExt"
-widened = "fsl-replay-certificate-check"
-
-[[item]]
 item = "fsl_replay_base::shared_wire::diagnostic::kernel_diagnostic_fields"
 widened = "fsl-replay-spine"
 
@@ -1342,44 +1338,32 @@ item = "fsl_replay_base::shared_wire::diagnostic::validate_diagnostic_context"
 widened = "fsl-replay-outcome"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::fairness::DeclarationKeyWire"
+item = "fsl_replay_base::result::wire::fairness::DeclarationKeyWire"
 widened = "fsl-replay-spine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::fairness::DeclarationKeyWire::typed"
-widened = "fsl-replay-certificate-check"
-
-[[item]]
-item = "fsl_replay_base::shared_wire::fairness::EffectiveIdReadExt"
+item = "fsl_replay_base::result::wire::fairness::EffectiveIdReadExt"
 widened = "fsl-replay-spine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::fairness::FairnessReadExt"
+item = "fsl_replay_base::result::wire::fairness::FairnessReadExt"
 widened = "fsl-replay-spine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::fairness::bind_owner"
+item = "fsl_replay_base::result::wire::fairness::bind_owner"
 widened = "fsl-replay-spine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::fairness::fairness_wire"
+item = "fsl_replay_base::result::wire::fairness::fairness_wire"
 widened = "fsl-replay-spine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::fairness::nullable"
+item = "fsl_replay_base::result::wire::fairness::nullable"
 widened = "fsl-replay-spine"
-
-[[item]]
-item = "fsl_replay_base::shared_wire::rational::RationalObjectExt"
-widened = "fsl-replay-certificate-check"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::request_clocks::RequestClocksExt"
 widened = "fsl-replay-spine"
-
-[[item]]
-item = "fsl_replay_base::shared_wire::state::StateLocusExt"
-widened = "fsl-replay-certificate-check"
 
 [[item]]
 item = "fsl_replay_base::shared_wire::transition::identity_from_wire"
