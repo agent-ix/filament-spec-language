@@ -234,6 +234,17 @@ crate, when `fsl-replay` re-exports a widened item, when a widened item has no
 caller in the crate its row names, and when a widened item is not listed as a
 row of `replay-split-items.toml` with that crate.
 
+During a staged extraction, higher code still physically in `fsl-replay`
+uses that actual package name in its widened row. The guard resolves each
+non-test caller's lexical module and item against the selected ownership
+plan's longest prefix and requires a rank above the defining split crate.
+This includes inline modules and item-specific base prefixes inside a higher
+parent; a facade import alone does not establish a caller. No rank is assigned
+to the facade as a whole, and unclassified callers cannot justify widening.
+Hidden definitions still belong to physical split crates, and the facade
+must not re-export them. Existing bare-name method and field matching remains
+unchanged, subject to the occurrence's rank when it is in the facade.
+
 ### Extraction plan (QSL-4421)
 
 **Sideways references left by the outcome split.** All are the clause runner

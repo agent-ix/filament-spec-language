@@ -91,21 +91,24 @@ confirm this initial set; additions require a real moved-source reference.
 
 ## Widened-item guard prerequisite
 
-The first cut leaves higher code in the facade. The current
-`tools/arch-lint/widened_items.rs` keeps its scan separately as `facade_scan`,
-but checks a widened row's caller only with `scans.get(&row.caller)`;
-`scans` contains split crates, not the facade. Ranks likewise come from the
-planned split packages. Therefore a truthful widened row whose actual
-caller remains in `fsl-replay` cannot currently pass.
+The first cut leaves higher code in the facade. The prepared guard change
+passes the selected plan's existing prefix/rank map to widened-item checking.
+A row names its actual physical caller, `fsl-replay`; each actual reference
+is checked against its lexical module/item's longest ownership prefix. Its
+rank must exceed the defining split crate's rank. Imports alone do not count
+as facade callers, and an unclassified caller is rejected. Inline modules
+and base-item prefixes inside higher parents are included. Hidden definitions
+remain physical split-crate definitions; no rank is assigned to the facade
+as a whole and no future-caller row is fabricated.
 
-The actual cut needs a confined, reviewed representation of that caller.
-It must resolve the real facade module against the existing split plan and
-require that module's rank to exceed the base rank. Treating the whole facade
-as a permissive high rank would lose that check. Tests should accept a real
-higher module caller and reject a base-ranked facade caller, an unused
-widening, a facade re-export leak, and a dependency from an external consumer.
-Keep the existing split-crate caller cases. This preparation changes no
-guard rule and creates no fabricated future-caller rows.
+The source preparation includes tagged tests for these cases, an actual call
+through a renamed import, unused widening, re-export leakage, outside
+dependencies, and unchanged bare-name member matching. Existing physical
+split-package caller tests remain in place. The facade plan invokes the
+widened-item guard for all packages; the base source-root plan has no
+`consumer_crate` and does not duplicate that check. The guard change must be
+compiled, tested and independently reviewed with the actual crate cut; it
+has not been run as a separate rollout or represented as a passing check.
 
 ## Path-only size-ratchet re-pin
 

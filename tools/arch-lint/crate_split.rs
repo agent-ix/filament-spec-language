@@ -1713,7 +1713,17 @@ fn widened_problems(root: &Path, policy: &Policy, table: &Table) -> Result<Vec<S
             })
         })
         .collect();
-    widened_items::check(root, facade, &ranks, &rows)
+    let facade_ranks = policy
+        .crates
+        .iter()
+        .flat_map(|krate| {
+            krate
+                .paths
+                .iter()
+                .map(|path| (path.split("::").map(str::to_owned).collect(), krate.rank))
+        })
+        .collect();
+    widened_items::check(root, facade, &ranks, &facade_ranks, &rows)
         .map_err(|error| Error::new(Code::LayeringPolicy, error))
 }
 
@@ -1852,6 +1862,56 @@ paths = ["top"]
         assert!(report.contains("no caller in the higher crate"), "{report}");
         assert!(!report.contains("unknown class"), "{report}");
         assert!(report.contains("no longer cross: 0"), "{report}");
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn a_plan_resolves_facade_callers_by_longest_item_prefix() {
+        let dir = fixture(&[(
+            "high.rs",
+            "pub struct Top; fn read() { fsl_replay_base::widened(); }",
+        )]);
+        let policy = POLICY.replace(
+            "name = \"low\"",
+            "name = \"low\"\npackage = \"fsl-replay-base\"",
+        );
+        write(dir.path(), DATA, &policy);
+        write(
+            dir.path(),
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-replay\", \"fsl-replay-base\"]\n",
+        );
+        for name in ["fsl-replay", "fsl-replay-base"] {
+            write(
+                dir.path(),
+                &format!("{name}/Cargo.toml"),
+                &format!("[package]\nname = \"{name}\"\n"),
+            );
+        }
+        write(
+            dir.path(),
+            "fsl-replay-base/src/lib.rs",
+            "#[doc(hidden)] pub fn widened() {}",
+        );
+        let table: Table = toml::from_str(
+            "[[item]]\nitem = \"fsl_replay_base::widened\"\nwidened = \"fsl-replay\"\n",
+        )
+        .unwrap();
+        let loaded = load_policy(dir.path(), Path::new(DATA)).unwrap();
+        assert_eq!(
+            widened_problems(dir.path(), &loaded, &table).unwrap(),
+            Vec::<String>::new()
+        );
+
+        // An item-specific base prefix wins over its higher parent, including
+        // when only the base package (not the parent) has been extracted.
+        let policy = policy.replace("paths = [\"low\",", "paths = [\"low\", \"high::read\",");
+        write(dir.path(), DATA, &policy);
+        let loaded = load_policy(dir.path(), Path::new(DATA)).unwrap();
+        assert_eq!(
+            widened_problems(dir.path(), &loaded, &table).unwrap(),
+            ["fsl_replay_base::widened: no caller in the higher crate fsl-replay; remove the widening"]
+        );
     }
 
     #[test]
