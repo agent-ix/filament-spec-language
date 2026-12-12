@@ -1835,10 +1835,18 @@ fn projection_reader_refuses_an_active_identity_in_a_finite_tree() {
     let a0 = dependency("test/a", POSITIVE);
     let b0 = dependency("test/b", POSITIVE);
     let a1 = importing("test/a", &b0);
-    let b1 = importing("test/b", &a1);
+    // Construct B1 without admitting it separately through read_import_view,
+    // which already refuses this back edge.
+    let b1 = linked(
+        graph_of_named("test/b", vec![t_read_from_text()]),
+        BTreeMap::from([(a1.identity.clone(), Arc::clone(&a1.package))]),
+        BTreeMap::from([(a1.identity.clone(), direct_selection(a1.package))]),
+        (),
+        BTreeSet::from([a1.identity]),
+    );
     let root = dependency("test/root", POSITIVE);
     let emission = emit_checked(&root.package).expect("complete root emission");
-    let imports = BTreeMap::from([(a0.identity, a0.package), (b1.identity, b1.package)]);
+    let imports = BTreeMap::from([(a0.identity, a0.package), (b0.identity, Arc::new(b1))]);
     let selected = imports.iter().map(|(name, package)| {
         (name.clone(), direct_selection(Arc::clone(package)))
     }).collect();
