@@ -27,9 +27,12 @@ filament-semantic-value = { workspace = true }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true, features = ["std"] }
 fsl-semantics = { path = "../fsl-semantics" }
 fsl-cst = { path = "../fsl-cst" }
 thiserror = "2.0.20"
+base64 = "0.22"
+serde_path_to_error = "0.1.20"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 

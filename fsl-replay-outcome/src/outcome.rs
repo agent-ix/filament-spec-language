@@ -1567,6 +1567,7 @@ impl OutcomeItemRecord {
 }
 
 mod diagnostic_encoding {
+    use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
     pub trait Sealed {}
     impl Sealed for RecordedDiagnosticStream {}
     impl<D: Sealed + ?Sized> Sealed for &D {}
