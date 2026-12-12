@@ -1641,11 +1641,13 @@ fn stopped_record<T: SubjectTransition>(
 }
 
 /// `proved` on `basis`, `Certified`: a core check stands behind it.
+#[implements("FR-127-AC-1")]
 pub(super) fn row_proved(basis: ProofBasis, settlement: SettlementBasis) -> Row {
     row_proof(basis, Certification::Certified, settlement)
 }
 
 /// `proved` on `basis` with `certification`.
+#[implements("FR-127-AC-1")]
 pub(super) fn row_proof(
     basis: ProofBasis,
     certification: Certification,
@@ -1666,6 +1668,7 @@ pub(super) fn row_proof(
 }
 
 /// `refuted` on `basis`.
+#[implements("FR-127-AC-1")]
 pub(super) fn row_refuted(basis: SettlementBasis) -> Row {
     Row {
         value: TerminalValue::Refuted,
@@ -1692,6 +1695,7 @@ pub(super) fn row_unsupported(cause: UnavailabilityCause) -> Row {
 }
 
 /// `inconclusive`, `unsettled`, for `cause`.
+#[implements("FR-127-AC-1")]
 pub(super) fn row_inconclusive(cause: InconclusiveCause) -> Row {
     Row {
         value: TerminalValue::Inconclusive(cause),
@@ -1706,6 +1710,7 @@ pub(super) fn row_inconclusive(cause: InconclusiveCause) -> Row {
 
 /// `failed`, `resource-incomplete`, for `cause`, naming the limit
 /// reached.
+#[implements("FR-127-AC-1")]
 pub(super) fn row_incomplete(cause: IncompleteCause, limit_reached: Option<ReachedLimit>) -> Row {
     Row {
         value: TerminalValue::Incomplete(cause),
@@ -1719,6 +1724,7 @@ pub(super) fn row_incomplete(cause: IncompleteCause, limit_reached: Option<Reach
 }
 
 /// `failed`: the tool itself failed.
+#[implements("FR-127-AC-3")]
 pub(super) fn row_failed() -> Row {
     Row {
         value: TerminalValue::Failed,
@@ -1741,6 +1747,7 @@ pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row
 
 /// A refused replay: `ReplayRefused` with its code, or `failed` for a
 /// fault.
+#[implements("FR-127-AC-3")]
 pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettlementError> {
     if refusal.output_admission_failure().is_some()
         || matches!(
@@ -1766,6 +1773,7 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
 
 /// A run that `cause` stopped at `limit`: a limit stop names it as
 /// `LimitReached`, any other stop keeps its cause.
+#[implements("FR-127-AC-1")]
 pub(super) fn row_stopped_run(cause: IncompleteCause, limit: Option<ReachedLimit>) -> Row {
     let cause = match (cause, limit) {
         (IncompleteCause::ResourceExhausted, Some(reached)) => IncompleteCause::LimitReached {
@@ -1906,6 +1914,7 @@ pub(super) fn row_of_check(
 }
 
 /// FR-127's FR-314 settlement map for an SMT proof check.
+#[implements("FR-127-AC-14")]
 pub(super) fn row_of_smt_check(
     check: Result<SmtProofCheck, CertificateRejection>,
     basis: ProofBasis,
