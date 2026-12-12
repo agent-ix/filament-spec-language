@@ -65,18 +65,19 @@ pub enum BareTimedModelFailure {
 }
 
 impl BarePackage<'_> {
-    fn first_timed_model_node(&self) -> Option<CheckedNodeId> {
+    fn timed_model_nodes(&self) -> Vec<CheckedNodeId> {
         self.package()
             .resolved_graph()
             .nodes
             .iter()
-            .find(|node| {
+            .filter(|node| {
                 matches!(
                     self.package().node_kind(&node.node_id),
                     Some(CheckedNodeKind::TimedModel(_))
                 )
             })
             .map(|node| node.node_id.clone())
+            .collect()
     }
 
     /// Project an admitted timed predicate and its ordered parameter nodes
@@ -205,7 +206,8 @@ impl BarePackage<'_> {
         ),
         BareTimedModelFailure,
     > {
-        let Some(first) = self.first_timed_model_node() else {
+        let timed = self.timed_model_nodes();
+        let Some(first) = timed.first() else {
             return Ok((Vec::new(), Vec::new()));
         };
         let failure = || BareTimedModelFailure::Unread(first.clone());
@@ -738,8 +740,8 @@ impl BarePackage<'_> {
             );
             sources.push(source);
         }
-        if let Some(node) = timed.iter().find(|node| !consumed.contains(&node.node_id)) {
-            return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
+        if let Some(node) = timed.iter().find(|node| !consumed.contains(node)) {
+            return Err(BareTimedModelFailure::Unread(node.clone()));
         }
         Ok((models, sources))
     }
