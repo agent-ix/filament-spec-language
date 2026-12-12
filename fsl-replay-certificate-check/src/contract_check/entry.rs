@@ -16,7 +16,7 @@ use super::{
     ContractReplayRequest, ContractSelection, ContractSimulationData, ContractSubject,
     ContractTargetData, ReadDocument, ReproducedContractViolation,
 };
-use crate::{read_package_refinement, RefinementRead, RefinementWorld, SubjectPackage};
+use crate::{refinement::read_package_refinement, RefinementRead, RefinementWorld, SubjectPackage};
 
 fn fault(invariant: &'static str) -> ContractRefusal {
     ContractRefusal::Fault(InternalFault::new("contract-check", invariant))
