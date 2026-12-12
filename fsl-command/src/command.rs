@@ -83,7 +83,10 @@ use fsl_foundation::{Code, Diagnostic, Source};
 
 /// The label of a model unit accepted by `fsl run`.
 const MODEL_UNIT_FORMAT: &str = WireFormat::ModelUnit.as_str();
-use fsl_replay::spine::SpineLimits;
+use fsl_replay::spine::{
+    request_available_package_selections, request_check_selections, request_package_selections,
+    SpineLimits,
+};
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::domain_package::DOMAIN_PACKAGE_PROFILE;
 use ix_trace_rs::implements;
@@ -5623,7 +5626,7 @@ fn check_sources<T>(
     let clocks = request.clocks.as_ref().unwrap_or(&default_clocks);
     let check_selections: Vec<_> = parsed
         .iter()
-        .flat_map(|unit| fsl_replay::spine::request_check_selections(clocks, unit))
+        .flat_map(|unit| request_check_selections(clocks, unit))
         .collect();
     let mut handoff_inventory = None;
     let (checked, package_selections) = if unit_list {
@@ -5667,14 +5670,10 @@ fn check_sources<T>(
             .next()
             .ok_or(RunCause::EmptyCompileProgram)?;
         let units: Vec<_> = admitted.units().iter().collect();
-        let selections = match clock_selections {
-            SourceClockSelections::Complete => {
-                fsl_replay::spine::request_package_selections(clocks, &checked, &units)
-            }
-            SourceClockSelections::Available => {
-                fsl_replay::spine::request_available_package_selections(clocks, &checked, &units)
-            }
-        }
+        let selections = (match clock_selections {
+            SourceClockSelections::Complete => request_package_selections,
+            SourceClockSelections::Available => request_available_package_selections,
+        })(clocks, &checked, &units)
         .map_err(|refusal| spine_failure(*refusal))?;
         (checked, selections)
     } else {
@@ -5721,18 +5720,10 @@ fn check_sources<T>(
         let checked = checked_result.map_err(failure)?.into_value();
         // An absent `clocks` member selects like an empty one: a clause whose
         // clock needs no configuration still binds its default selection.
-        let selections = match clock_selections {
-            SourceClockSelections::Complete => {
-                fsl_replay::spine::request_package_selections(clocks, &checked, &[&parsed])
-            }
-            SourceClockSelections::Available => {
-                fsl_replay::spine::request_available_package_selections(
-                    clocks,
-                    &checked,
-                    &[&parsed],
-                )
-            }
-        }
+        let selections = (match clock_selections {
+            SourceClockSelections::Complete => request_package_selections,
+            SourceClockSelections::Available => request_available_package_selections,
+        })(clocks, &checked, &[&parsed])
         .map_err(|refusal| spine_failure(*refusal))?;
         (checked, selections)
     };
