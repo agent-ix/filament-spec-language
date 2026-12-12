@@ -15,7 +15,9 @@ use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::{weighted_choice, ChoicePoint, TotalAboveDrawRange, WeightsRefusal};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_replay_base::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
+use fsl_replay_base::limits::statistical_limits::{
+    StatisticalLimit, StatisticalLimits, TimedSampling,
+};
 use fsl_replay_base::model_check::counterexample::{
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
