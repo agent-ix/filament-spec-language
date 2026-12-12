@@ -461,6 +461,60 @@
 //!     let _ = scope.retain_value(value);
 //! }
 //! ```
+//!
+//! ## Checker evidence and settlement access
+//!
+//! Both refinement witness paths name the same types. A facade reader can
+//! inspect accepted probabilities, reproduced evidence and refusal codes.
+//!
+//! ```
+//! # use ix_trace_rs::trace;
+//! use fsl_replay::{ExactProbabilityAcceptance, ReproducedProbabilityWitness, ReplayRefusal};
+//! use fsl_replay::refinement::{RefinementWitness, RefinementWitnessError};
+//! #[trace("FR-059-AC-25")]
+//! fn inspect(a: &ExactProbabilityAcceptance, w: &ReproducedProbabilityWitness,
+//!            r: &ReplayRefusal, witness: RefinementWitness, error: RefinementWitnessError) {
+//!     let _: fsl_replay::RefinementWitness = witness;
+//!     let _: fsl_replay::RefinementWitnessError = error;
+//!     let _ = (a.value(), w.evidence(), w.mass(), r.code());
+//! }
+//! ```
+//!
+//! The checker alone owns the fields and the acceptance cannot be edited.
+//!
+//! ```compile_fail,E0616
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn private_value(a: &fsl_replay::ExactProbabilityAcceptance) {
+//!     let _ = &a.value;
+//! }
+//! ```
+//!
+//! ```compile_fail,E0594
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn alter(a: &mut fsl_replay::ExactProbabilityAcceptance) {
+//!     *a.value() = a.value().clone();
+//! }
+//! ```
+//!
+//! ```compile_fail,E0616
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn private_evidence(w: &fsl_replay::ReproducedProbabilityWitness) {
+//!     let _ = &w.evidence;
+//! }
+//! ```
+//!
+//! Settlement retains the physical request without adding a facade method.
+//!
+//! ```compile_fail,E0599
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn settlement_only(r: &fsl_replay::ReplayRefusal) {
+//!     let _ = r.native_allocation_requested();
+//! }
+//! ```
 
 #![forbid(unsafe_code)]
 

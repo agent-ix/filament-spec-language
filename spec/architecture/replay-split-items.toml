@@ -2008,7 +2008,7 @@ item = "fsl_replay_certificate_check::execute::recompile::request_limits"
 widened = "fsl-replay"
 
 [[item]]
-item = "fsl_replay_certificate_check::execute::refusal::catalog::ReplayRefusal::native_allocation_requested"
+item = "fsl_replay_certificate_check::execute::refusal::ReplayAllocation"
 widened = "fsl-replay"
 
 [[item]]

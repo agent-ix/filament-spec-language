@@ -129,12 +129,13 @@ impl ReplayRefusal {
             _ => None,
         }
     }
+}
 
+impl super::ReplayAllocation for ReplayRefusal {
     /// Borrow the original native or codec physical allocation request.
     /// Output-owner denials retain their separate typed payloads.
     #[implements("FR-286-AC-43")]
-    #[doc(hidden)]
-    pub fn native_allocation_requested(&self) -> Option<usize> {
+    fn native_allocation_requested(&self) -> Option<usize> {
         match self {
             Self::RuntimeValuePathComparison(
                 fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
@@ -159,7 +160,9 @@ impl ReplayRefusal {
             _ => None,
         }
     }
+}
 
+impl ReplayRefusal {
     /// The catalog code of this refusal: the request's, the recompile
     /// stage's or S6a admission's own where one refused, and the executor's
     /// otherwise.

@@ -49,6 +49,13 @@ impl ReplayTargetExt for ReplayTarget {
 
 mod admission;
 mod catalog;
+
+/// Physical allocation details for replay settlement, outside the facade API.
+#[doc(hidden)]
+pub trait ReplayAllocation {
+    /// Preserve the requested bytes separately from output-owner denials.
+    fn native_allocation_requested(&self) -> Option<usize>;
+}
 pub mod causes;
 pub(crate) use causes::{
     ClauseIdentityMismatch, DependencySelectionsCause, FrameIdentityMismatch,

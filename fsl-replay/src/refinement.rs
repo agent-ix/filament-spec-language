@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public refinement checker surface.
+pub use crate::protocol_witness::{RefinementWitness, RefinementWitnessError};
 pub use fsl_replay_certificate_check::refinement::{
     abstract_class_covers, abstract_class_is_enabled_in, abstract_class_is_taken_along,
     abstract_class_is_taken_by, abstract_classes, abstract_step_arguments,

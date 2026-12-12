@@ -531,23 +531,6 @@ pub enum ProbabilityObjective {
 
 /// Evidence produced only by the independent exact certificate checker.
 /// Its checked value cannot be constructed or changed by downstream callers.
-///
-/// ```compile_fail,E0451
-/// use fsl_replay::{ExactProbabilityAcceptance, ProbabilityBoundSide};
-/// use filament_exact::{Integer, Rational};
-/// let forged = ExactProbabilityAcceptance {
-///     value: Rational::from_integer(Integer::from(1_i64)),
-///     side: ProbabilityBoundSide::AtLeast,
-/// };
-/// ```
-///
-/// ```compile_fail,E0594
-/// use fsl_replay::ExactProbabilityAcceptance;
-/// use filament_exact::{Integer, Rational};
-/// fn alter(accepted: &mut ExactProbabilityAcceptance) {
-///     *accepted.value() = Rational::from_integer(Integer::from(1_i64));
-/// }
-/// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExactProbabilityAcceptance {
     // Total admitted initial coverage. None retains the older single-root profiles;

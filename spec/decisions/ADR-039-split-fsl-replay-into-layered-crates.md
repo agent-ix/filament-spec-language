@@ -195,7 +195,8 @@ higher module. The independent certificate root has no upward or sideways edges.
    below. A type that would carry more than 20 field types along, or whose
    fields reach a higher crate, is inverted instead.
 3. A move changes no behaviour: bodies are identical apart from paths, and
-   the old path keeps working through `pub use`. An item may widen from
+   the old path keeps working through `pub use` unless the path table below
+   explicitly retires it. An item may widen from
    `pub(crate)` or `pub(super)` to `pub` only when a higher split crate names
    it. A widened item is `#[doc(hidden)]`, is listed in
    `replay-split-items.toml` with `widened = "<calling crate>"`, and is never
@@ -204,10 +205,31 @@ higher module. The independent certificate root has no upward or sideways edges.
    construct (`ReproducedTimedChain`) is never widened: the base crate carries
    a payload instead.
 4. The path-consumer list (`replay-path-consumers.txt`) does not change; the
-   facade re-exports every public path.
+   facade re-exports every public path except an explicit retirement below.
 5. Each group's move and its extraction into its package land together. An old
    public module path to a type that moved inside one package counts the
    type's members twice in the public-surface inventory.
+
+### Public path decisions for rank 2 (QSL-4425, QSL-4428)
+
+The 2026-12-12 decision supersedes C14 for the two witness names. The
+protocol kernel owns the only step walker. Re-exporting it from the facade
+would introduce a dependency cycle with `fsl-engine-kernel`.
+
+| Previous path | Decision | Current path |
+| --- | --- | --- |
+| `fsl_replay::refinement::RefinementWitness` | Retain both paths | Same nested path and `fsl_replay::RefinementWitness` |
+| `fsl_replay::refinement::RefinementWitnessError` | Retain both paths | Same nested path and `fsl_replay::RefinementWitnessError` |
+| `fsl_replay::refinement::step_view_over` | Retire | `fsl_engine_kernel::model_check::refinement_kernel::step_view_over` |
+
+The consumer audit for QSL-4428 found no remaining callers of the retired
+path in these three repositories.
+
+| Repository and revision | Consumer and destination |
+| --- | --- |
+| filament-spec-language `4f864735` | `fsl-engine-protocol/src/protocol_analysis/step_view.rs` already calls `fsl_engine_kernel::model_check::refinement_kernel::step_view_over`. The old facade held the redundant definition and export only. |
+| filament-contract-codegen `882ab982` | No reference to `step_view_over`. No caller to migrate. |
+| filament-driver `a9ab56f9` | No reference to `step_view_over`. No caller to migrate. |
 
 ### Targets
 

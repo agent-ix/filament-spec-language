@@ -2,7 +2,7 @@
 //! Checker-facing settlement failures carried by certificate verification.
 
 use crate::certificate::closure::CertificateRejection;
-use crate::execute::refusal::ReplayRefusal;
+use crate::execute::refusal::{ReplayAllocation as _, ReplayRefusal};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;

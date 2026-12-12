@@ -19,6 +19,7 @@
 //! violation; the label `undefined` appears only as the category of a
 //! non-proof evaluation outcome such as `execute`.
 
+use fsl_replay_certificate_check::execute::refusal::ReplayAllocation;
 use fsl_replay_spine::spine::call::RunRefusalExt as _;
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
