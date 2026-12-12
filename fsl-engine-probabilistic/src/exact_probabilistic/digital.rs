@@ -3806,7 +3806,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         self.cancel,
                     )
                     .map_err(|error| admission_error(admission.refusal(error)))?;
-                same_source_bytes(&left, &right, &mut admission)
+                same_source_bytes(&left, &right, &mut *admission)
             }
             (ProductAction::PostState(left), ProductAction::PostState(right)) => {
                 if left.binding.is_some()

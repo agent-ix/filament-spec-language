@@ -539,7 +539,7 @@ mod tests {
         left: &usize,
         right: &usize,
     ) -> Step<Ordering> {
-        source_collection_work(admission, Some(1))?;
+        super::source_collection_work(admission, Some(1))?;
         Ok(left.cmp(right))
     }
 
@@ -565,9 +565,12 @@ mod tests {
                 })
                 .unwrap_or_else(unexpected);
             let expected = legacy
-                .insert_by(key, value, None, &mut |left, right| {
-                    numeric_compare(None, left, right)
-                })
+                .insert_by(
+                    key,
+                    value,
+                    None::<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+                    &mut |left, right| numeric_compare(None, left, right),
+                )
                 .unwrap_or_else(unexpected);
             assert_eq!(found, expected);
         }

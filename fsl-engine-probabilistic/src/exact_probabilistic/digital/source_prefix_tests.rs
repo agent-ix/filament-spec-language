@@ -341,7 +341,12 @@ fn source_capacity_growth_remains_geometric_and_preserves_legacy_none() {
     drop(admission);
     assert!(storage > 11 && storage <= 4096);
     let mut legacy: Vec<u64> = Vec::new();
-    assert!(reserve_source_capacity(None, &mut legacy, 64).is_ok());
+    assert!(reserve_source_capacity(
+        None::<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+        &mut legacy,
+        64
+    )
+    .is_ok());
     assert_eq!(
         legacy.capacity(),
         0,

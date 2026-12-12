@@ -54,6 +54,7 @@ pub struct SourceGraph {
     clock_identities: Vec<Vec<u8>>,
 }
 
+#[path = "elapsed_region/funded_source.rs"]
 mod funded_source;
 #[path = "elapsed_region/source_region.rs"]
 mod source_region;

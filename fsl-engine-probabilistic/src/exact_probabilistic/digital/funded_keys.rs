@@ -118,18 +118,20 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                     fsl_eval::probabilistic::Amount::Censored
                 } else {
                     match amount {
-                        super::window::Amount::Exact(value) => {
+                        super::super::window::Amount::Exact(value) => {
                             fsl_eval::probabilistic::Amount::Exact(value.clone())
                         }
-                        super::window::Amount::AboveBound => {
+                        super::super::window::Amount::AboveBound => {
                             fsl_eval::probabilistic::Amount::AboveBound
                         }
                     }
                 };
                 Some(match &window.measure {
-                    WindowMeasure::Steps { .. } => super::Accumulator::Steps { activated, amount },
+                    WindowMeasure::Steps { .. } => {
+                        super::super::Accumulator::Steps { activated, amount }
+                    }
                     WindowMeasure::Accumulate { .. } => {
-                        super::Accumulator::Reward { activated, amount }
+                        super::super::Accumulator::Reward { activated, amount }
                     }
                     WindowMeasure::Fraction { .. } => {
                         return Err(fault("window-interval-control-is-no-fraction").into());
@@ -141,7 +143,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                 Some(WindowControl::Fraction {
                     weighted, total, ..
                 }),
-            ) => Some(super::Accumulator::WeightedFraction {
+            ) => Some(super::super::Accumulator::WeightedFraction {
                 true_sum: weighted.clone(),
                 total_sum: total.clone(),
             }),
@@ -370,11 +372,11 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                 self.poll()?;
                 let mut meter = self.system.fresh_meter();
                 let scale = Rational::from_integer(Integer::from(self.base_scale));
-                let true_sum = super::window::duration_arithmetic(
+                let true_sum = super::super::window::duration_arithmetic(
                     filament_exact::RationalArithmetic::Divide(weighted, &scale),
                     &mut meter,
                 )?;
-                let total_sum = super::window::duration_arithmetic(
+                let total_sum = super::super::window::duration_arithmetic(
                     filament_exact::RationalArithmetic::Divide(total, &scale),
                     &mut meter,
                 )?;
@@ -470,6 +472,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                 .admission(&mut meter, &mut used, self.max_working_bytes, self.cancel);
         let result = apply(&mut admission)
             .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
+        drop(admission);
         working_bytes.set(used);
         result.map_err(Halt::from)
     }

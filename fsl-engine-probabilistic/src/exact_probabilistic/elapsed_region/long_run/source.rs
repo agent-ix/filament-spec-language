@@ -32,8 +32,9 @@ use fsl_replay::{
 use super::super::super::super::{
     ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,
 };
+#[cfg(test)]
+use super::super::super::reserve_source_queue_capacity_with;
 use super::super::super::source_collections::{SourceMap, SourceSet};
-use super::super::super::Builder as DigitalBuilder;
 use super::{grid::Grid, Geometry};
 use crate::exact_probabilistic::route::{FundedProbability, ProbabilityFunding};
 
@@ -3656,7 +3657,7 @@ mod tests {
 
         let mut untouched = VecDeque::<usize>::new();
         let mut requests = 0;
-        let error = DigitalBuilder::reserve_source_queue_capacity_with(
+        let error = reserve_source_queue_capacity_with(
             &mut untouched,
             1,
             &mut Some((
@@ -3670,7 +3671,7 @@ mod tests {
         assert_eq!(error, Err(71), "the first original callback error survives");
         assert_eq!(requests, 1);
         assert_eq!((untouched.len(), untouched.capacity()), (0, 0));
-        DigitalBuilder::reserve_source_queue_capacity_with::<_, std::convert::Infallible>(
+        reserve_source_queue_capacity_with::<_, std::convert::Infallible>(
             &mut untouched,
             1,
             &mut None,
