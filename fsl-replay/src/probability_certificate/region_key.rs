@@ -426,7 +426,96 @@ fn clock_place_node(node: NodeRef<'_>, scope: &ModelKeyScope<'_>) -> Result<(), 
     Ok(())
 }
 
-impl RegionKey {
+/// Native validation and encoding operations retained by replay.
+pub trait NativeRegionKey {
+    /// Check the key's structure: places within caps, classes `1..=K` with no
+    /// gap over every open place (under a window monitor, over the open places
+    /// and the obligation clocks together, which its reader checks),
+    /// identities are distinct legacy triples or General clock-place objects,
+    /// at most one claim clock, and a corner of the right shape. General uses
+    /// only COMMIT and an integral LCD corner; other families retain their roles.
+    ///
+    /// Structural only. Whether a corner is a vertex of the closure of the
+    /// region is geometry, which each side tests against its own region.
+    fn validate(&self) -> Result<(), ExactProbabilityGraphError>;
+
+    /// Validate, then write the FR-920 canonical ProductKey.
+    fn encode(&self) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>;
+
+    /// Encode the native region key with the original caller's cumulative
+    /// admission for identity ordering, validation, canonical staging and output.
+    ///
+    /// # Errors
+    /// Caller denial, cancellation, malformed geometry and encoding refusals.
+    fn encode_with_budget(
+        &self,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError>;
+
+    /// Emit typed General control and existing canonical pending octets directly,
+    /// without constructing intermediate JSON control or draw values.
+    /// `monitor` and `pending` in this RegionKey must be absent.
+    ///
+    /// # Errors
+    /// The same original caller and canonical-key refusals as `encode_with_budget`.
+    fn encode_general_with_budget(
+        &self,
+        control: &GeneralLongRunControl,
+        pending: Option<&[u8]>,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError>;
+
+    /// Emit the same General key from original canonical model/clock bytes and
+    /// borrowed native binding/unit identities, without constructing JSON values.
+    /// The metadata Value fields in this RegionKey must be null or absent; its
+    /// clock caps/places, scale, tail and corner remain the existing geometry.
+    ///
+    /// # Errors
+    /// Original caller admission, byte/cancellation and canonical-key refusals.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One native key combines its existing geometry, original metadata and caller admission."
+    )]
+    fn encode_general_from_canonical_with_budget(
+        &self,
+        control: &GeneralLongRunControl,
+        pending: Option<&[u8]>,
+        model_bytes: &[u8],
+        clock_identities: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError>;
+
+    /// Encode an ordinary region key from original canonical model and clock
+    /// identities using the same event owner as its legacy representation.
+    /// The geometry, monitor and tail retain their ordinary meanings.
+    ///
+    /// # Errors
+    /// Original caller admission, cancellation and canonical-key refusals.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The existing region owner combines original metadata and caller admission."
+    )]
+    fn encode_from_canonical_with_budget(
+        &self,
+        model_bytes: &[u8],
+        clock_identities: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, ModelKeyError>;
+}
+
+impl NativeRegionKey for RegionKey {
     /// Check the key's structure: places within caps, classes `1..=K` with no
     /// gap over every open place (under a window monitor, over the open places
     /// and the obligation clocks together, which its reader checks),
@@ -437,72 +526,22 @@ impl RegionKey {
     /// Structural only. Whether a corner is a vertex of the closure of the
     /// region is geometry, which each side tests against its own region.
     #[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub fn validate(&self) -> Result<(), ExactProbabilityGraphError> {
+    fn validate(&self) -> Result<(), ExactProbabilityGraphError> {
         let general = self.monitor.as_deref().is_some_and(general_monitor);
         if general {
-            super::GeneralLongRunControl::validate_monitor(
+            super::document::general_long_run::validate_monitor(
                 self.monitor
                     .as_deref()
                     .ok_or(ExactProbabilityGraphError::InvalidDigitalKey)?,
             )
             .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
         }
-        self.validate_structure(general)
-    }
-
-    #[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    fn validate_structure(&self, general: bool) -> Result<(), ExactProbabilityGraphError> {
-        let invalid = ExactProbabilityGraphError::InvalidDigitalKey;
-        if self.scale == 0
-            || self.claim_clocks.len() > 1
-            || general
-                && (self.accumulator.is_some()
-                    || self
-                        .corner
-                        .as_ref()
-                        .is_none_or(|corner| corner.ticks_per_unit != 1))
-            || self
-                .claim_clocks
-                .iter()
-                .any(|claim| general != matches!(claim, ClaimClock::Commit { .. }))
-        {
-            return Err(invalid);
-        }
-        let mut identities = Vec::with_capacity(self.clocks.len());
-        for clock in &self.clocks {
-            let identity_valid = if general {
-                clock_place_form(&clock.identity)
-            } else {
-                clock
-                    .identity
-                    .as_array()
-                    .is_some_and(|parts| parts.len() == 3)
-            };
-            if !identity_valid || !place_is_valid(clock.place, clock.cap) {
-                return Err(invalid);
-            }
-            identities.push(canonical_json(&clock.identity)?);
-        }
-        identities.sort();
-        if identities.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(invalid);
-        }
-        let clocks = self
-            .clocks
-            .iter()
-            .map(|clock| (clock.cap, clock.place))
-            .collect::<Vec<_>>();
-        validate_geometry(
-            &clocks,
-            &self.claim_clocks,
-            self.corner.as_ref(),
-            window_monitor(self.monitor.as_deref()),
-        )
+        validate_structure(self, general)
     }
 
     /// Validate, then write the FR-920 canonical ProductKey.
     #[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub fn encode(&self) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
+    fn encode(&self) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
         self.validate()?;
         let mut order = self
             .clocks
@@ -524,7 +563,7 @@ impl RegionKey {
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
         );
         if self.monitor.as_deref().is_some_and(general_monitor) {
-            super::GeneralLongRunControl::validate_key(&key)
+            super::document::general_long_run::validate_key(&key)
                 .map_err(|_| ExactProbabilityGraphError::InvalidDigitalKey)?;
         }
         Ok(key)
@@ -536,13 +575,14 @@ impl RegionKey {
     /// # Errors
     /// Caller denial, cancellation, malformed geometry and encoding refusals.
     #[implements("FR-196-AC-28", "FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub fn encode_with_budget(
+    fn encode_with_budget(
         &self,
         identity: IdentityLimits,
         budget: &mut dyn ModelKeyBudget,
         cancel: &Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        self.encode_in_scope(
+        encode_in_scope(
+            self,
             None,
             None,
             None,
@@ -557,7 +597,7 @@ impl RegionKey {
     /// # Errors
     /// The same original caller and canonical-key refusals as `encode_with_budget`.
     #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub fn encode_general_with_budget(
+    fn encode_general_with_budget(
         &self,
         control: &GeneralLongRunControl,
         pending: Option<&[u8]>,
@@ -570,7 +610,8 @@ impl RegionKey {
         }
         let scope = ModelKeyScope::new(identity, budget, cancel);
         let pending = pending.map(|bytes| scope.read(bytes)).transpose()?;
-        self.encode_in_scope(
+        encode_in_scope(
+            self,
             Some(control),
             pending.as_ref().map(|doc| doc.root()),
             None,
@@ -590,7 +631,7 @@ impl RegionKey {
         reason = "One native key combines its existing geometry, original metadata and caller admission."
     )]
     #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub fn encode_general_from_canonical_with_budget(
+    fn encode_general_from_canonical_with_budget(
         &self,
         control: &GeneralLongRunControl,
         pending: Option<&[u8]>,
@@ -605,7 +646,8 @@ impl RegionKey {
         if self.monitor.is_some() || self.pending.is_some() {
             return Err(bad_region());
         }
-        self.encode_canonical_in_scope(
+        encode_canonical_in_scope(
+            self,
             Some(control),
             pending,
             model_bytes,
@@ -627,7 +669,7 @@ impl RegionKey {
         reason = "The existing region owner combines original metadata and caller admission."
     )]
     #[implements("FR-196-AC-6", "FR-204-AC-45")]
-    pub fn encode_from_canonical_with_budget(
+    fn encode_from_canonical_with_budget(
         &self,
         model_bytes: &[u8],
         clock_identities: &[Vec<u8>],
@@ -637,7 +679,8 @@ impl RegionKey {
         budget: &mut dyn ModelKeyBudget,
         cancel: &Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        self.encode_canonical_in_scope(
+        encode_canonical_in_scope(
+            self,
             None,
             None,
             model_bytes,
@@ -647,124 +690,175 @@ impl RegionKey {
             &ModelKeyScope::new(identity, budget, cancel),
         )
     }
+}
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Shared ordinary and General canonical metadata admission."
-    )]
-    #[implements("FR-196-AC-6", "FR-196-AC-28", "FR-204-AC-45")]
-    fn encode_canonical_in_scope(
-        &self,
-        control: Option<&GeneralLongRunControl>,
-        pending: Option<&[u8]>,
-        model_bytes: &[u8],
-        clock_identities: &[Vec<u8>],
-        binding: Option<&filament_exact::ObjectReference>,
-        unit: &filament_exact::NodeKey,
-        scope: &ModelKeyScope<'_>,
-    ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        if self.binding.is_some()
-            || !self.discrete.is_null()
-            || !self.unit.is_null()
-            || self.accumulator.is_some()
-            || self.clocks.iter().any(|clock| !clock.identity.is_null())
-            || self.clocks.len() != clock_identities.len()
-        {
-            return Err(bad_region());
-        }
-        let model = scope.read(model_bytes)?;
-        let mut clocks = scope.vector(clock_identities.len())?;
-        for bytes in clock_identities {
-            clocks.push(scope.read(bytes)?);
-        }
-        let metadata = RegionMetadata {
-            binding,
-            discrete: model.root(),
-            unit,
-            clocks: &clocks,
-        };
-        let pending = pending.map(|bytes| scope.read(bytes)).transpose()?;
-        self.encode_in_scope(
-            control,
-            pending.as_ref().map(|doc| doc.root()),
-            Some(&metadata),
-            scope,
-        )
-    }
-
-    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    fn encode_in_scope(
-        &self,
-        control: Option<&GeneralLongRunControl>,
-        pending: Option<NodeRef<'_>>,
-        metadata: Option<&RegionMetadata<'_>>,
-        scope: &ModelKeyScope<'_>,
-    ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        scope.poll()?;
-        let general = control.is_some() || self.monitor.as_deref().is_some_and(general_monitor);
-        if general
-            && self
-                .corner
-                .as_ref()
-                .is_none_or(|corner| corner.ticks_per_unit != 1)
-        {
-            return Err(bad_region());
-        }
-        let mut order: Vec<(Vec<u8>, usize)> = scope.vector(self.clocks.len())?;
-        for (index, clock) in self.clocks.iter().enumerate() {
-            scope.work(1)?;
-            let bytes = match metadata {
-                Some(source) => {
-                    scope.encode(&source.clocks.get(index).ok_or_else(bad_region)?.root())?
-                }
-                None => scope.encode(&clock.identity)?,
-            };
-            order.push((bytes, index));
-            let mut position = order.len() - 1;
-            while position > 0 {
-                let comparison = scope.compare(&order[position - 1].0, &order[position].0)?;
-                if comparison.is_eq() {
-                    return Err(bad_region());
-                }
-                if comparison.is_lt() {
-                    break;
-                }
-                scope.work(1)?;
-                order.swap(position - 1, position);
-                position -= 1;
-            }
-        }
-        let events = RegionEvents {
-            key: self,
-            order: &order,
-            control,
-            pending,
-            metadata,
-            bytes: scope.identity.input_bytes,
-        };
-        let bytes = scope.encode(&events)?;
-        let parsed = scope.read(&bytes)?;
-        if general {
-            super::document::admit_general_node_with_scope(parsed.root(), scope)?;
-        } else {
-            let Node::Array(parts) = parsed.root().node() else {
-                return Err(bad_region());
-            };
-            let Node::Array(model) = parts.clone().nth(4).ok_or_else(bad_region)?.node() else {
-                return Err(bad_region());
-            };
-            admit_model_with_scope(
-                model.clone().nth(1).ok_or_else(bad_region)?,
-                false,
-                window_monitor(self.monitor.as_deref()),
-                self.corner
+#[implements("FR-920-AC-2", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn validate_structure(key: &RegionKey, general: bool) -> Result<(), ExactProbabilityGraphError> {
+    let invalid = ExactProbabilityGraphError::InvalidDigitalKey;
+    if key.scale == 0
+        || key.claim_clocks.len() > 1
+        || general
+            && (key.accumulator.is_some()
+                || key
+                    .corner
                     .as_ref()
-                    .map_or(1, |corner| corner.ticks_per_unit),
-                scope,
-            )?;
-        }
-        Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
+                    .is_none_or(|corner| corner.ticks_per_unit != 1))
+        || key
+            .claim_clocks
+            .iter()
+            .any(|claim| general != matches!(claim, ClaimClock::Commit { .. }))
+    {
+        return Err(invalid);
     }
+    let mut identities = Vec::with_capacity(key.clocks.len());
+    for clock in &key.clocks {
+        let identity_valid = if general {
+            clock_place_form(&clock.identity)
+        } else {
+            clock
+                .identity
+                .as_array()
+                .is_some_and(|parts| parts.len() == 3)
+        };
+        if !identity_valid || !place_is_valid(clock.place, clock.cap) {
+            return Err(invalid);
+        }
+        identities.push(canonical_json(&clock.identity)?);
+    }
+    identities.sort();
+    if identities.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(invalid);
+    }
+    let clocks = key
+        .clocks
+        .iter()
+        .map(|clock| (clock.cap, clock.place))
+        .collect::<Vec<_>>();
+    validate_geometry(
+        &clocks,
+        &key.claim_clocks,
+        key.corner.as_ref(),
+        window_monitor(key.monitor.as_deref()),
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Shared ordinary and General canonical metadata admission."
+)]
+#[implements("FR-196-AC-6", "FR-196-AC-28", "FR-204-AC-45")]
+fn encode_canonical_in_scope(
+    key: &RegionKey,
+    control: Option<&GeneralLongRunControl>,
+    pending: Option<&[u8]>,
+    model_bytes: &[u8],
+    clock_identities: &[Vec<u8>],
+    binding: Option<&filament_exact::ObjectReference>,
+    unit: &filament_exact::NodeKey,
+    scope: &ModelKeyScope<'_>,
+) -> Result<ProbabilityProductKey, ModelKeyError> {
+    if key.binding.is_some()
+        || !key.discrete.is_null()
+        || !key.unit.is_null()
+        || key.accumulator.is_some()
+        || key.clocks.iter().any(|clock| !clock.identity.is_null())
+        || key.clocks.len() != clock_identities.len()
+    {
+        return Err(bad_region());
+    }
+    let model = scope.read(model_bytes)?;
+    let mut clocks = scope.vector(clock_identities.len())?;
+    for bytes in clock_identities {
+        clocks.push(scope.read(bytes)?);
+    }
+    let metadata = RegionMetadata {
+        binding,
+        discrete: model.root(),
+        unit,
+        clocks: &clocks,
+    };
+    let pending = pending.map(|bytes| scope.read(bytes)).transpose()?;
+    encode_in_scope(
+        key,
+        control,
+        pending.as_ref().map(|doc| doc.root()),
+        Some(&metadata),
+        scope,
+    )
+}
+
+#[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
+fn encode_in_scope(
+    key: &RegionKey,
+    control: Option<&GeneralLongRunControl>,
+    pending: Option<NodeRef<'_>>,
+    metadata: Option<&RegionMetadata<'_>>,
+    scope: &ModelKeyScope<'_>,
+) -> Result<ProbabilityProductKey, ModelKeyError> {
+    scope.poll()?;
+    let general = control.is_some() || key.monitor.as_deref().is_some_and(general_monitor);
+    if general
+        && key
+            .corner
+            .as_ref()
+            .is_none_or(|corner| corner.ticks_per_unit != 1)
+    {
+        return Err(bad_region());
+    }
+    let mut order: Vec<(Vec<u8>, usize)> = scope.vector(key.clocks.len())?;
+    for (index, clock) in key.clocks.iter().enumerate() {
+        scope.work(1)?;
+        let bytes = match metadata {
+            Some(source) => {
+                scope.encode(&source.clocks.get(index).ok_or_else(bad_region)?.root())?
+            }
+            None => scope.encode(&clock.identity)?,
+        };
+        order.push((bytes, index));
+        let mut position = order.len() - 1;
+        while position > 0 {
+            let comparison = scope.compare(&order[position - 1].0, &order[position].0)?;
+            if comparison.is_eq() {
+                return Err(bad_region());
+            }
+            if comparison.is_lt() {
+                break;
+            }
+            scope.work(1)?;
+            order.swap(position - 1, position);
+            position -= 1;
+        }
+    }
+    let events = RegionEvents {
+        key,
+        order: &order,
+        control,
+        pending,
+        metadata,
+        bytes: scope.identity.input_bytes,
+    };
+    let bytes = scope.encode(&events)?;
+    let parsed = scope.read(&bytes)?;
+    if general {
+        super::document::admit_general_node_with_scope(parsed.root(), scope)?;
+    } else {
+        let Node::Array(parts) = parsed.root().node() else {
+            return Err(bad_region());
+        };
+        let Node::Array(model) = parts.clone().nth(4).ok_or_else(bad_region)?.node() else {
+            return Err(bad_region());
+        };
+        admit_model_with_scope(
+            model.clone().nth(1).ok_or_else(bad_region)?,
+            false,
+            window_monitor(key.monitor.as_deref()),
+            key.corner
+                .as_ref()
+                .map_or(1, |corner| corner.ticks_per_unit),
+            scope,
+        )?;
+    }
+    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
 struct RegionEvents<'a> {
@@ -946,6 +1040,7 @@ fn place_events<S: Sink + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
     use crate::{
         activated_product_key, activated_product_key_with_budget, ActivationPhase,
         ProbabilityDocumentError, ProbabilityKeyAdmission,

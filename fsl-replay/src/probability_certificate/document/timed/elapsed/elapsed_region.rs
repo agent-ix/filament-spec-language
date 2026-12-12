@@ -7,6 +7,7 @@ use super::super::region::CheckerRegion;
 use super::super::*;
 use super::Query;
 use crate::certificate::scc::ComponentVisit;
+use crate::probability_certificate::region_key::NativeRegionKey;
 use crate::{ClaimClock, ClockPlace, ProductAction, RegionClock, RegionKey};
 use fsl_eval::simulation::model::DelayClass;
 use ix_trace_rs::{implements, string_edge};

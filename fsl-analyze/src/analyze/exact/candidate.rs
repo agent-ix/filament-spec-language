@@ -4,7 +4,7 @@
 use super::*;
 use crate::exact_probabilistic::route::ProbabilityFunding;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
-use fsl_replay::ProbabilityKeyAdmission;
+use fsl_replay::{NativeGeneralLongRunControl, NativeRegionKey, ProbabilityKeyAdmission};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

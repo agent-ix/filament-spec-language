@@ -885,7 +885,7 @@ pub(in crate::probability_certificate) fn admit_general_node_with_scope(
         return Err(bad());
     }
     super::super::region_key::admit_model_with_scope(model, true, false, 1, scope)?;
-    let control = GeneralLongRunControl::from_node_with_scope(part(5)?, scope)?;
+    let control = super::general_long_run::from_node_with_scope(part(5)?, scope)?;
     if matches!(part(3)?.node(), Node::String("waiting")) && control.held() {
         return Err(bad());
     }
