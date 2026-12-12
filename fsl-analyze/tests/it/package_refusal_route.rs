@@ -133,12 +133,15 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
             initial,
             universes: universe(&["c"]),
         };
-        let selections: Vec<ItemSelection> = serde_json::from_value(if reductions {
-            serde_json::json!([{"claim": "Bounded", "reductions": {"symmetry": "declared"}}])
+        let selections: Vec<ItemSelection> = if reductions {
+            vec![ItemSelection {
+                claim: Some("Bounded".to_owned()),
+                reductions: Some(serde_json::json!({"symmetry": "declared"})),
+                ..ItemSelection::default()
+            }]
         } else {
-            serde_json::json!([])
-        })
-        .unwrap();
+            Vec::new()
+        };
         let items = resolve_items(
             &checked,
             &SubjectSelection::default(),

@@ -4,6 +4,7 @@
 //! decided over the timed state graph on zones, with exact-rational evidence
 //! that replays and a zone certificate.
 
+use fsl_analyze::analyze::document::ItemSelection;
 use fsl_eval::simulation::TransitionSystem;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -996,7 +997,10 @@ fn a_state_graph_certificate_over_a_zeno_only_graph_needs_no_divergence_witness(
 /// both types cannot name one of them as its time source, and the `analyze`
 /// request reader names no population of a unit's own, so the binding is
 /// given directly. The selected domain package holds no object.
-fn settle_over_base(claim: &str, item: Value) -> Value {
+fn settle_over_base(
+    claim: &str,
+    item: fsl_analyze::analyze::document::ItemSelection,
+) -> Value {
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1008,14 +1012,12 @@ fn settle_over_base(claim: &str, item: Value) -> Value {
 /// `stated` hands the run the item as the caller stated it.
 fn settle_over_base_with(
     claim: &str,
-    item: Value,
+    item: fsl_analyze::analyze::document::ItemSelection,
     limits: fsl_analyze::analyze::AnalyzeLimits,
     stated: bool,
 ) -> Result<(Value, u8), fsl_analyze::analyze::document::AnalyzeDocumentError> {
     use crate::timed_world::{world_over, DENSE};
-    use fsl_analyze::analyze::document::{
-        analyze_document, resolve_items, AnalyzeRun, ItemSelection, SubjectSelection,
-    };
+    use fsl_analyze::analyze::document::{analyze_document, resolve_items, AnalyzeRun, SubjectSelection};
     use fsl_analyze::analyze::{Engines, SourceProvision, SubjectBinding};
     use fsl_eval::simulation::model::PopulationUniverse;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
@@ -1082,8 +1084,7 @@ fn settle_over_base_with(
             .register(descriptor.clone())
             .expect("a unique backend");
     }
-    let selections: Vec<ItemSelection> =
-        serde_json::from_value(json!([item])).expect("an item selection");
+    let selections = vec![item];
     let source = world.package.checker_record().source().clone();
     let items = resolve_items(
         &world.package,
@@ -1140,12 +1141,22 @@ fn the_admitted_derived() -> Value {
 fn the_library_refuses_a_timed_item_limit_the_caller_also_set() {
     use fsl_analyze::analyze::document::AnalyzeDocumentError;
     use fsl_analyze::analyze::{AnalyzeLimits, AnalyzeRefusal, DeadlineSupply};
-    let item = json!({"claim": "AnyBase", "temporal": {"limits": {"max_states": 2}}});
+    let item = ItemSelection {
+        claim: Some("AnyBase".to_owned()),
+        temporal: Some(fsl_analyze::analyze::document::TemporalSelection {
+            limits: Some(fsl_analyze::analyze::document::TemporalLimitsSelection {
+                max_states: std::num::NonZeroU64::new(2),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..ItemSelection::default()
+    };
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     assert!(limits
         .engines
         .set(fsl_foundation::Setting::ZoneCheckMaxSymbolicStates, 5));
-    let refused = settle_over_base_with(BASE_POSSIBLE, item.clone(), limits, true)
+    let refused = settle_over_base_with(BASE_POSSIBLE, item, limits, true)
         .expect_err("the item and the caller state one bound twice");
     let (position, setting) = match refused {
         AnalyzeDocumentError::Refused(refusal) => match *refusal {
@@ -1163,7 +1174,10 @@ fn the_library_refuses_a_timed_item_limit_the_caller_also_set() {
         .set(fsl_foundation::Setting::ZoneCheckMaxSymbolicStates, 5);
     settle_over_base_with(
         BASE_POSSIBLE,
-        json!({"claim": "AnyBase"}),
+        ItemSelection {
+            claim: Some("AnyBase".to_owned()),
+            ..ItemSelection::default()
+        },
         caller_only,
         true,
     )
@@ -1178,7 +1192,13 @@ const BASE_POSSIBLE: &str = "possible AnyBase using v over (c: Base) { true }\n"
 #[trace("TC-520")]
 #[test]
 fn zone_state_graph_evidence_binds_the_admitted_member_type() {
-    let item = settle_over_base(BASE_POSSIBLE, json!({"claim": "AnyBase"}));
+    let item = settle_over_base(
+        BASE_POSSIBLE,
+        ItemSelection {
+            claim: Some("AnyBase".to_owned()),
+            ..ItemSelection::default()
+        },
+    );
     assert_eq!(label(&item), "proved", "{item}");
     assert_eq!(item["record"]["backend"], "en-6", "{item}");
     assert_eq!(item["certificate"]["accepted"], true, "{item}");
@@ -1201,7 +1221,14 @@ fn zone_state_graph_evidence_binds_the_admitted_member_type() {
 fn digital_state_graph_evidence_binds_the_admitted_member_type() {
     let item = settle_over_base(
         BASE_POSSIBLE,
-        json!({"claim": "AnyBase", "options": {"method": "digital-clocks"}}),
+        ItemSelection {
+            claim: Some("AnyBase".to_owned()),
+            options: Some(std::collections::BTreeMap::from([(
+                "method".to_owned(),
+                "digital-clocks".to_owned(),
+            )])),
+            ..ItemSelection::default()
+        },
     );
     assert_eq!(label(&item), "proved", "{item}");
     assert_eq!(item["record"]["backend"], "en-1", "{item}");
@@ -1224,7 +1251,10 @@ fn a_zone_temporal_over_binding_names_the_admitted_member_type() {
     let item = settle_over_base(
         "temporal NeverBase using tt over (c: Base) clock \"model-time\" on origin \
             { always holds(false) }\n",
-        json!({"claim": "NeverBase"}),
+        ItemSelection {
+            claim: Some("NeverBase".to_owned()),
+            ..ItemSelection::default()
+        },
     );
     assert_eq!(label(&item), "refuted", "{item}");
     assert_eq!(item["record"]["backend"], "en-6", "{item}");
@@ -2332,7 +2362,10 @@ fn a_digital_probability_binding_names_the_admitted_member_type() {
                 "probabilistic OverBase using tt on M over (c: Base) under every scheduler \
                  on origin {{ probability {comparison} [ eventually[0 ms, 1 ms] holds(false) ] }}\n"
             ),
-            json!({"claim": "OverBase"}),
+            ItemSelection {
+                claim: Some("OverBase".to_owned()),
+                ..ItemSelection::default()
+            },
         );
         assert_eq!(label(&item), expected, "{item}");
         let binding = if expected == "proved" {

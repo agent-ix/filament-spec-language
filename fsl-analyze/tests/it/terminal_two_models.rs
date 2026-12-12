@@ -1735,9 +1735,12 @@ fn an_uncovered_identitys_invariant_is_refused_and_its_snapshot_admitted() {
 
 /// The items the document entry settles for `world` over the request's
 /// `items`, or over FR-620's default items when there are none.
-fn settled_items(world: &Two, items: Option<serde_json::Value>) -> Vec<serde_json::Value> {
+fn settled_items(
+    world: &Two,
+    items: Option<Vec<fsl_analyze::analyze::document::ItemSelection>>,
+) -> Vec<serde_json::Value> {
     use fsl_analyze::analyze::document::{
-        resolve_items, settle_run, AnalyzeRun, ItemSelection, SubjectSelection,
+        resolve_items, settle_run, AnalyzeRun, SubjectSelection,
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the manifests register");
     let mut registry = fsl_route::Registry::new();
@@ -1746,8 +1749,7 @@ fn settled_items(world: &Two, items: Option<serde_json::Value>) -> Vec<serde_jso
             .register(descriptor.clone())
             .expect("a registered backend");
     }
-    let selections: Option<Vec<ItemSelection>> =
-        items.map(|items| serde_json::from_value(items).expect("the items are selections"));
+    let selections = items;
     let binding = world.binding();
     let units = [world.package.checker_record().source().clone()];
     let resolved = resolve_items(
@@ -1783,8 +1785,15 @@ fn settled_items(world: &Two, items: Option<serde_json::Value>) -> Vec<serde_jso
 }
 
 /// The request item that names the deadlock-freedom item of the model `V`.
-fn deadlock_of_vault() -> serde_json::Value {
-    serde_json::json!([{"claim": "V", "temporal": {"item_kind": "deadlock-freedom"}}])
+fn deadlock_of_vault() -> Vec<fsl_analyze::analyze::document::ItemSelection> {
+    vec![fsl_analyze::analyze::document::ItemSelection {
+        claim: Some("V".to_owned()),
+        temporal: Some(fsl_analyze::analyze::document::TemporalSelection {
+            item_kind: Some(fsl_analyze::analyze::document::ItemKindSelection::DeadlockFreedom),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }]
 }
 
 fn deadlock_items(items: &[serde_json::Value]) -> Vec<&serde_json::Value> {

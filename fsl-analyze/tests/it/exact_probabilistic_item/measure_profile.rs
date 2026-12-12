@@ -972,9 +972,20 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
     for descriptor in engines.registrations() {
         registry.register(descriptor.clone()).unwrap();
     }
-    let selections: Vec<ItemSelection> =
-        serde_json::from_value(json!([{"claim": name, "probabilistic": {"evidence": "exact"}}]))
-            .unwrap();
+    let selections = vec![ItemSelection {
+        claim: Some(name.to_owned()),
+        probabilistic: Some(json!({"evidence": "exact"})),
+        probabilistic_input: Some(
+            fsl_analyze::analyze::document::ProbabilisticSelectionInput {
+                selection: Ok(fsl_analyze::analyze::document::ProbabilisticSelection {
+                    evidence: Some("exact".to_owned()),
+                    ..Default::default()
+                }),
+                stated_limits: Vec::new(),
+            },
+        ),
+        ..ItemSelection::default()
+    }];
     let binding = world.binding();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let units = [world.package.checker_record().source().clone()];
