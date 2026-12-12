@@ -952,6 +952,8 @@ mod tests {
             "fsl-package/src",
             "fsl-route/src",
             "fsl-eval/src",
+            "fsl-replay-base/src",
+            "fsl-replay-spine/src",
             "fsl-analyze/src",
         ] {
             fs::create_dir_all(root.join(relative)).unwrap();
