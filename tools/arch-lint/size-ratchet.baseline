@@ -386,7 +386,6 @@ baseline	file	fsl-package/src/equality_file.rs	-	3025
 baseline	file	fsl-package/src/reader_protocol_projection.rs	-	8817
 baseline	file	fsl-replay-certificate-check/src/certificate/alethe.rs	-	3717
 baseline	file	fsl-replay-certificate-check/src/certificate/zone_certificate.rs	-	5135
-baseline	file	fsl-replay-engine/src/execute.rs	-	4937
 baseline	file	fsl-replay-engine/src/execute/tests.rs	-	4445
 baseline	file	fsl-replay-certificate-check/src/model_check/refinement_replay.rs	-	3361
 baseline	file	fsl-replay-certificate-check/src/model_check/replay.rs	-	5027
@@ -400,7 +399,6 @@ baseline	file	fsl-replay-certificate-check/src/probability_certificate/document/
 baseline	file	fsl-replay-certificate-check/src/probability_certificate/document/timed.rs	-	11001
 baseline	file	fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region.rs	-	3477
 baseline	file	fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/law_cell.rs	-	3632
-baseline	file	fsl-replay-certificate-check/src/probability_certificate/document/timed/window.rs	-	3603
 baseline	file	fsl-replay-base/src/proof_result.rs	-	7593
 baseline	file	fsl-replay-certificate-check/src/refinement/step.rs	-	3161
 baseline	file	fsl-replay-spine/src/spine/call/tests.rs	-	3738
