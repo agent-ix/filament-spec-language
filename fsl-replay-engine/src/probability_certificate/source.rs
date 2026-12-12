@@ -379,6 +379,7 @@ fn prepare_source<'a>(
 
 /// Confirm package bytes and claim ownership, then admit and check the document.
 #[implements("FR-282-AC-1", "FR-282-AC-11")]
+#[implements("FR-282-AC-20")]
 pub(crate) fn check_recompiled<'a>(
     compiled: CompiledProbability<'a>,
     route: ProbabilityRoute,

@@ -168,6 +168,7 @@ pub struct ProbabilityClaimInput<'a> {
 
 /// Independently bind the selected claim, build the subject and check the document.
 #[implements("FR-282-AC-1", "FR-282-AC-11", "FR-201-AC-85", "FR-201-AC-86")]
+#[implements("FR-282-AC-20")]
 pub fn check_probability_claim(
     package: &fsl_package_base::CheckedPackage,
     request: ProbabilityClaimInput<'_>,
