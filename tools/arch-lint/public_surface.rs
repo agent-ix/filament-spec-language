@@ -2499,6 +2499,75 @@ mod tests {
 
     #[trace("FR-060-AC-11")]
     #[test]
+    fn a_public_factory_return_carrier_used_without_naming_its_type_is_used() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"provider\", \"consumer\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "provider/Cargo.toml",
+            "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            "provider/src/lib.rs",
+            "mod carrier;\npub use carrier::Carrier;\npub fn make() -> Carrier { Carrier::new(vec![1, 2, 3]) }\n",
+        );
+        write(
+            "provider/src/carrier.rs",
+            "pub struct Carrier { bytes: Vec<u8> }\nimpl Carrier {\n    pub(crate) fn new(bytes: Vec<u8>) -> Self { Self { bytes } }\n    pub fn as_bytes(&self) -> &[u8] { &self.bytes }\n}\n",
+        );
+        write(
+            "consumer/Cargo.toml",
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n",
+        );
+        write(
+            "consumer/src/lib.rs",
+            "pub fn consume() -> usize { let evidence = provider::make(); evidence.as_bytes().len() }\n",
+        );
+        let scan = scan_public_surface(root.path()).expect("source scan");
+        let factory = ApiKey {
+            package: "provider".to_owned(),
+            kind: "function".to_owned(),
+            path: "make".to_owned(),
+        };
+        assert!(scan.items.contains(&factory), "factory must be scanned");
+        assert!(!scan.unused.contains_key(&factory), "factory is called");
+        let carriers = [
+            ApiKey {
+                package: "provider".to_owned(),
+                kind: "struct".to_owned(),
+                path: "carrier::Carrier".to_owned(),
+            },
+            ApiKey {
+                package: "provider".to_owned(),
+                kind: "reexport".to_owned(),
+                path: "Carrier".to_owned(),
+            },
+        ];
+        for carrier in &carriers {
+            assert!(
+                scan.items.contains(carrier),
+                "carrier must be scanned: {carrier}"
+            );
+        }
+        let wrongly_unused: Vec<_> = carriers
+            .iter()
+            .filter(|carrier| scan.unused.contains_key(*carrier))
+            .collect();
+        assert!(
+            wrongly_unused.is_empty(),
+            "the consumer constructs and reads the factory's public return carrier: {wrongly_unused:?}"
+        );
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
     fn test_support_cfg_items_and_modules_are_excluded() {
         let fixture = fixture();
         let scan = scan_public_surface(fixture.path()).expect("source scan");
