@@ -7,6 +7,7 @@ use std::num::NonZeroUsize;
 use filament_exact::Cancel;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{Combined, HyperOutcome, InstanceFold, InstanceRecordStep, InstanceVerdict};
+use ix_trace_rs::implements;
 
 use super::{HyperCheckRequest, ModelCheckRefusal};
 
@@ -37,6 +38,7 @@ pub(crate) fn check_hyper_capturing_reductions(
     )
 }
 
+#[implements("FR-176-AC-8", "FR-177-AC-11", "FR-177-AC-12")]
 fn combine_instances(
     count: NonZeroUsize,
     next: &mut dyn FnMut() -> Result<
