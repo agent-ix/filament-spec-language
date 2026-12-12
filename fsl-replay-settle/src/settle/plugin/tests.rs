@@ -482,7 +482,7 @@ fn the_cause_reader_reads_hypotheses_not_established() {
         .unwrap(),
         &InconclusiveCause::HypothesesNotEstablished {
             hypothesis,
-            result: crate::outcome::ItemLabel::Refuted,
+            result: fsl_replay_base::outcome::label::ItemLabel::Refuted,
         },
     );
     let cases: Vec<(Value, PluginResultRefusal)> = vec![

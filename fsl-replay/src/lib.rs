@@ -1786,3 +1786,9 @@ mod redaction_tests {
 
 #[cfg(test)]
 mod model_diagnostic_ownership_tests;
+
+#[cfg(test)]
+mod statistical_outcome_tests;
+
+#[cfg(test)]
+mod exact_probabilistic_outcome_tests;
