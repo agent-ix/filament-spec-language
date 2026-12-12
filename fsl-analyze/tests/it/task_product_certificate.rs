@@ -1181,12 +1181,7 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
         format_args!("task-product certificate"),
     );
     // A `policy` member is not a task-product certificate.
-    let mut wire = built
-        .certificate
-        .task_product
-        .as_ref()
-        .unwrap()
-        .to_wire()
+    let mut wire = fsl_replay::task_product_to_wire(built.certificate.task_product.as_ref().unwrap())
         .expect("wire");
     wire.as_object_mut()
         .unwrap()

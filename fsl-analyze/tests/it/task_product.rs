@@ -13,8 +13,7 @@ use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
 use fsl_replay::{
-    task_temporal_wire, CounterexampleKind, Lasso, ModelStep,
-    TemporalCounterexample,
+    task_temporal_wire, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample,
 };
 use ix_trace_rs::trace;
 

@@ -13,13 +13,13 @@ pub use vocabulary::{
 
 mod key;
 mod replay;
-mod wire;
+pub(crate) mod wire;
 
-pub use self::wire::{
+pub(crate) use self::wire::{
     task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,
-    task_product_to_wire_with_references, TaskProductShapeReason, TaskProductShapeRefusal,
-    TaskTransitionTemplateWire,
+    task_product_to_wire_with_references,
 };
+pub use self::wire::{TaskProductShapeReason, TaskProductShapeRefusal, TaskTransitionTemplateWire};
 pub(crate) use crate::proof_result::certificate_refusals::{
     TaskProductKeyRefusal, TaskProductWireError,
 };
