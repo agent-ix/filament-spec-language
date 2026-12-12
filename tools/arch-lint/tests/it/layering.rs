@@ -704,6 +704,15 @@ fn semantics_cannot_depend_on_the_root_crate_even_for_tests() {
         }
     });
     assert_eq!(rules.len(), 2, "both real package rules must be present");
+    // This fixture has no semantics dependencies, so keep only the exact
+    // normal-edge rule applicable to the real reduced manifest shape.
+    rules
+        .iter_mut()
+        .find(|rule| rule["name"].as_str() == Some("fsl-semantics"))
+        .unwrap()
+        .as_table_mut()
+        .unwrap()
+        .remove("exact_normal");
     // This reduced fixture drops xtask, so drop its owner-scoped rule too.
     // Keeping it would make policy validation fail before the direction
     // assertion below can exercise the forbidden semantics -> root edge.
