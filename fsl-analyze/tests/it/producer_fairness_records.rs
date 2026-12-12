@@ -506,8 +506,7 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
         )
         .unwrap()
         .0;
-    let grown =
-        fsl_replay::ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap();
+    let grown = fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap();
     assert_eq!(document.identity, item);
     assert_eq!(
         document.optimization,

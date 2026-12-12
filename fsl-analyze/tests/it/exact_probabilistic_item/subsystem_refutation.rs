@@ -129,7 +129,7 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
             )
             .unwrap()
             .0;
-        ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
+        fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
     };
     let initial = &system
         .try_initial()
@@ -286,12 +286,8 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         None,
     )
     .unwrap();
-    let subsystem = fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
-        &certificate,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
+    let subsystem =
+        fsl_replay::subsystem_from_long_run(&certificate, limits(), &Cancel::new()).unwrap();
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs")[0]
@@ -358,7 +354,7 @@ fn offering(
 ) -> ProbabilisticCounterexample {
     let mut offered = evidence.clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+        fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(document).unwrap(),
             limits(),
             &Cancel::new(),
@@ -553,11 +549,9 @@ fn subsystem_certificate_production_uses_the_shared_work_scope() {
         )
         .unwrap()
         .0;
-    let initial = ProbabilityProductKey::for_model_state(
-        binding.as_ref().map(|bound| &bound.reference),
-        &raw,
-    )
-    .unwrap();
+    let initial =
+        fsl_replay::model_state_product_key(binding.as_ref().map(|bound| &bound.reference), &raw)
+            .unwrap();
     let values = [fsl_replay::ExactProbabilityValue {
         state: initial,
         value: Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
@@ -573,7 +567,7 @@ fn subsystem_certificate_production_uses_the_shared_work_scope() {
         let mut shared_accounting = local_accounting;
         shared_accounting.work_units = work_units;
         let work = filament_exact::WorkScope::new(shared_accounting);
-        let result = fsl_replay::ProbabilitySubsystemCertificate::from_value_bound(
+        let result = fsl_replay::subsystem_from_value_bound(
             &base,
             fsl_replay::SubsystemBoundKind::Lower,
             &values,
@@ -789,7 +783,7 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
         .unwrap()
         .0;
     let owner_initial_key =
-        ProbabilityProductKey::for_model_state(Some(&owner_binding.reference), &owner_raw).unwrap();
+        fsl_replay::model_state_product_key(Some(&owner_binding.reference), &owner_raw).unwrap();
     assert_eq!(package_witness.evidence().item, owner_item);
     assert_eq!(
         package_witness.evidence().binding.as_ref(),
@@ -892,8 +886,7 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     let mut offered = found.clone();
     offered.item = claim_identity(world.claim("AtBound")).unwrap();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::from_bytes(&proof, limits(), &Cancel::new())
-            .unwrap(),
+        fsl_replay::subsystem_from_bytes(&proof, limits(), &Cancel::new()).unwrap(),
     ));
     rejected(
         replay(&world, &offered),
@@ -1346,7 +1339,7 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
                 )
                 .unwrap()
                 .0;
-            ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
+            fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
         })
         .collect::<Vec<_>>();
     assert_eq!(successors.len(), 2);
@@ -1578,7 +1571,7 @@ fn reidentified(
     let mut offered = found.clone();
     offered.item = base.identity.clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::from_value_bound(
+        fsl_replay::subsystem_from_value_bound(
             &base,
             if doc["kind"] == "upper" {
                 fsl_replay::SubsystemBoundKind::Upper
@@ -1804,12 +1797,8 @@ fn scheduled_long_run(
         document.optimization,
         fsl_replay::LongRunOptimization::Minimum
     );
-    let subsystem = fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
-        &document,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
+    let subsystem =
+        fsl_replay::subsystem_from_long_run(&document, limits(), &Cancel::new()).unwrap();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     ProbabilisticCounterexample {
         item,
@@ -2047,7 +2036,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
             )
             .unwrap()
             .0;
-        ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
+        fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
     };
     let start = system
         .try_initial()
@@ -2082,12 +2071,8 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
         None,
     )
     .unwrap();
-    let subsystem = fsl_replay::ProbabilitySubsystemCertificate::from_long_run(
-        &document,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
+    let subsystem =
+        fsl_replay::subsystem_from_long_run(&document, limits(), &Cancel::new()).unwrap();
     let mut scheduler = vec![
         (
             up_key.clone(),
@@ -2147,7 +2132,7 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
             .unwrap()
             .0;
         (
-            ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap(),
+            fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap(),
             (),
         )
     };
@@ -2174,7 +2159,7 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
             )
             .unwrap()
             .0;
-        ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
+        fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
     };
     let start = system
         .try_initial()

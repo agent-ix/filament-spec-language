@@ -372,9 +372,12 @@ fn assert_source_provision_refusal(
     )
     .expect("the missing-provision refusal settles");
     assert!(matches!(record.value, TerminalValue::Failed));
-    let mut terminal = record
-        .into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-1"))
-        .expect("failed records encode");
+    let mut terminal = fsl_replay::model_terminal(
+        record,
+        RequestIndex::new(0),
+        fsl_foundation::BackendId::new("en-1"),
+    )
+    .expect("failed records encode");
     let item = OutcomeItem::from_terminal(&mut terminal);
     let document =
         OutcomeDocument::settled(Operation::Analyze, Some(OutcomeStage::S6c), vec![item]);
@@ -471,9 +474,12 @@ fn non_clause_provision_errors_preserve_main_baseline() {
         )
         .expect("the fixture native construction succeeds");
         let label = record.label;
-        let mut terminal = record
-            .into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-1"))
-            .expect("the record encodes");
+        let mut terminal = fsl_replay::model_terminal(
+            record,
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("en-1"),
+        )
+        .expect("the record encodes");
         let item = OutcomeItem::from_terminal(&mut terminal);
         let document =
             OutcomeDocument::settled(Operation::Analyze, Some(OutcomeStage::S6c), vec![item]);

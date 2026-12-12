@@ -164,9 +164,15 @@ impl<'a> NativeKeys<'a> {
             )
             .map_err(|error| budget.refusal(error))?;
         match (self.activation, position.phase) {
-            (Some(instance), Some(phase)) => key
-                .with_activation_with_budget(instance, phase, self.identity_limits, budget, cancel)
-                .map_err(|error| budget.refusal(error)),
+            (Some(instance), Some(phase)) => fsl_replay::activated_product_key_with_budget(
+                &key,
+                instance,
+                phase,
+                self.identity_limits,
+                budget,
+                cancel,
+            )
+            .map_err(|error| budget.refusal(error)),
             (None, None) => Ok(key),
             _ => Err(ProbabilityDocumentError::ObjectiveMismatch),
         }

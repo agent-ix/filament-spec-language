@@ -87,37 +87,72 @@ pub(crate) fn free_delay_world(abstract_guard: &str) -> Refining {
 
 /// FR-245's request for checking a certificate of `world`'s one refinement.
 pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_> {
+    let concrete = world.concrete_request();
+    let (provision, abstract_package) = refinement_provisions(world);
     ZoneCertificateRequest {
-        subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
+        subject: fsl_replay::checked_subject(&concrete, Vec::new())
             .expect("the zone subject names its package"),
-        package_provision: Ok(Some(crate::timed_world::package_provision(
-            &world.package,
-            world.concrete_request().emit,
-        ))),
+        package_provision: Ok(Some(provision)),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: CertifiedItem::Refinement {
             refinement: the_refinement(world),
-            abstract_package: Ok(abstract_package_provision(&world.package)),
-            abstract_initial: std::slice::from_ref(&world.abstract_initial),
+            abstract_package: Ok(abstract_package),
+            abstract_initial: &world.abstract_initials,
         },
     }
 }
 
-/// Build the producer's byte-only evidence for a refinement's abstract side.
-pub(crate) fn abstract_package_provision(
-    package: &fsl_package::CheckedPackage,
-) -> fsl_replay::AbstractPackageProvision {
-    let limits = fsl_package::EmitLimits::fixture();
-    let emission = fsl_package::emit(package, &fsl_package::EmitRequest::new(limits))
-        .expect("the abstract package emits");
-    fsl_replay::AbstractPackageProvision {
+/// Both roles of this refinement name the same emitted package.
+pub(crate) fn refinement_provisions(
+    world: &Refining,
+) -> (
+    fsl_package_base::PackageProvision,
+    fsl_replay::AbstractPackageProvision,
+) {
+    let concrete = world.concrete_request();
+    let package = &world.package;
+    let limits = concrete.emit;
+    let selections = fsl_replay::spine::request_model_selections(package)
+        .expect("the abstract package clock selections are available");
+    let provision =
+        fsl_package::provide_package(package, &selections, limits, &filament_exact::Cancel::new())
+            .expect("the abstract package provision is available");
+    let fsl_package_base::AnalysisEmission::Complete(emission) = &provision.emission else {
+        panic!("the abstract package provision emits the package")
+    };
+    let identity = fsl_semantics::library::LibraryName::new(emission.package().name())
+        .expect("the abstract package has a library identity");
+    let mut admitted = fsl_package::AdmittedPackages::default();
+    fsl_package::test_support::read_import_view(
+        emission.package(),
+        emission.artifact_identity().clone(),
+        identity.clone(),
+        concrete.packages,
+        &mut admitted,
+        limits.read_limits(),
+        &provision.closure,
+    )
+    .expect("the abstract package import view reads back");
+    let admitted_package = admitted
+        .package(&identity)
+        .expect("the abstract package is admitted");
+    let mut join_budget = limits.read_limits().native_join_budget();
+    let identities = fsl_package::identity_rows(emission, admitted_package, &mut join_budget)
+        .expect("the abstract package identity rows read");
+    let equality = fsl_package::equality_witness(emission, admitted_package, &mut join_budget)
+        .expect("the abstract package equality rows read");
+    let supply = fsl_replay::AbstractModelJoinSupply {
+        identities,
+        equality,
+    };
+    let abstract_package = fsl_replay::AbstractPackageProvision {
         package: emission.package().clone(),
         artifact_identity: emission.artifact_identity().clone(),
-    }
+        join_supply: supply,
+    };
+    (provision, abstract_package)
 }
-
-/// Build the source package's byte and closure evidence for the zone checker.
 
 /// The refinement of `A` by `M` with the field row `inflight = {row}`.
 pub(crate) fn refinement(row: &str) -> String {

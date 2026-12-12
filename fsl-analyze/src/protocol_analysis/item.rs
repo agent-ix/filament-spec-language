@@ -55,7 +55,9 @@ fn finite_replay_fault() -> EngineReport {
 
 /// Settle an engine fault through analyzer refusal vocabulary.
 #[implements("FSpec-FR-785-AC-2")]
-fn finite_replay_report_fault(error: super::finite_replay::ReplayFault) -> EngineReport {
+fn finite_replay_report_fault(
+    error: super::finite_replay::ReplayFault<fsl_replay::ModelCheckSettlementError>,
+) -> EngineReport {
     use super::finite_replay::ReplayFault;
     match error {
         ReplayFault::PackageUse(failure) => EngineReport::Refused(Refusal::ReferenceOutput(
@@ -90,7 +92,7 @@ fn finite_replay_report_fault(error: super::finite_replay::ReplayFault) -> Engin
 }
 
 fn finite_replay_refutation_report(
-    fault: super::finite_replay::ReplayFault,
+    fault: super::finite_replay::ReplayFault<fsl_replay::ModelCheckSettlementError>,
 ) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
     match fault {
         super::finite_replay::ReplayFault::Settlement(error) => Ok(EngineReport::Refused(
@@ -221,6 +223,7 @@ pub(crate) fn finite_replay_item<'a>(
                 output_owner,
                 cancel,
                 &mut materializer,
+                crate::analyze::checked_model_subject,
             ) {
                 Ok(report) => Ok(EngineReport::FiniteReplay(Box::new(report))),
                 Err(error @ super::finite_replay::ReplayFault::Settlement(_)) => {
@@ -280,6 +283,7 @@ pub(crate) fn package_finite_replay_item<'a>(
                 cancel,
                 &mut materializer,
                 &no_letters,
+                crate::analyze::checked_model_subject,
             ) {
                 Ok(report) => Ok(EngineReport::FiniteReplay(Box::new(report))),
                 Err(error @ super::finite_replay::ReplayFault::Settlement(_)) => {
@@ -305,7 +309,85 @@ pub(crate) struct FiniteReplayMaterializer<'a> {
     pub(crate) source_observation: Option<&'a fsl_semantics::model::observation::DocumentRef>,
 }
 
+/// Project the native result only after the engine checks its consuming letters.
+#[implements("FR-941-AC-4")]
+fn finite_replay_evaluation(
+    evaluated: Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>,
+) -> Result<
+    Result<
+        (
+            Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
+            Option<(u64, fsl_replay::UndefinedLocus)>,
+        ),
+        fsl_eval::simulation::ExpansionStop,
+    >,
+    (),
+> {
+    match evaluated.map_err(|_| ())? {
+        fsl_replay::ProtocolTraceEnd::Evaluated(run) => Ok(Ok((run.outcome, run.undefined))),
+        fsl_replay::ProtocolTraceEnd::Stopped(stop) => Ok(Err(stop)),
+    }
+}
+
 impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer<'_> {
+    type Evaluation = Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>;
+    type Replay = Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>;
+    type SettlementError = fsl_replay::ModelCheckSettlementError;
+
+    #[implements("FR-941-AC-4")]
+    fn evaluate<M: fsl_eval::simulation::protocol::MemoryModel>(
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        payload: &fsl_replay::TemporalCounterexample<
+            fsl_eval::simulation::protocol::ProtocolTransition,
+        >,
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
+        letters: &dyn fsl_eval::model_subject::ModelLetters,
+        accounting: filament_exact::ScalarLimits,
+    ) -> Self::Evaluation {
+        fsl_replay::evaluate_protocol_trace(system, payload, clause, letters, accounting)
+    }
+
+    #[implements("FR-941-AC-4")]
+    fn finish_evaluation(
+        evaluated: Self::Evaluation,
+    ) -> Result<
+        Result<
+            (
+                Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
+                Option<(u64, fsl_replay::UndefinedLocus)>,
+            ),
+            fsl_eval::simulation::ExpansionStop,
+        >,
+        (),
+    > {
+        finite_replay_evaluation(evaluated)
+    }
+
+    #[implements("FR-941-AC-4", "FR-941-AC-5")]
+    fn settle(
+        outcome: fsl_replay::ModelCheckOutcome<fsl_eval::simulation::protocol::ProtocolTransition>,
+        limits: &fsl_replay::ModelCheckLimits,
+        certificate: &fsl_replay::ProtocolCertificateRequest<'_>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        cancel: &filament_exact::Cancel,
+        replay: impl FnOnce(
+            &fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+            &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Self::Replay,
+    ) -> Result<
+        fsl_replay::ModelCheckRecord<fsl_eval::simulation::protocol::ProtocolTransition>,
+        Self::SettlementError,
+    > {
+        fsl_replay::settle_protocol_check(
+            outcome,
+            limits,
+            certificate,
+            output_owner,
+            cancel,
+            replay,
+        )
+    }
+
     #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
     fn materialize(
         &mut self,
@@ -314,7 +396,7 @@ impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer
             fsl_eval::simulation::protocol::ProtocolTransition,
         >,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> super::finite_replay::FiniteReplayMaterializationResult {
+    ) -> super::finite_replay::FiniteReplayMaterializationResult<Self::Replay> {
         let shape = request.shape;
         let analyzer_shape = ReplayShape {
             target: shape.target,
@@ -361,6 +443,64 @@ pub(crate) struct PackageFiniteReplayMaterializer<'a> {
 }
 
 impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMaterializer<'_> {
+    type Evaluation = Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>;
+    type Replay = Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>;
+    type SettlementError = fsl_replay::ModelCheckSettlementError;
+
+    #[implements("FR-941-AC-4")]
+    fn evaluate<M: fsl_eval::simulation::protocol::MemoryModel>(
+        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        payload: &fsl_replay::TemporalCounterexample<
+            fsl_eval::simulation::protocol::ProtocolTransition,
+        >,
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
+        letters: &dyn fsl_eval::model_subject::ModelLetters,
+        accounting: filament_exact::ScalarLimits,
+    ) -> Self::Evaluation {
+        fsl_replay::evaluate_protocol_trace(system, payload, clause, letters, accounting)
+    }
+
+    #[implements("FR-941-AC-4")]
+    fn finish_evaluation(
+        evaluated: Self::Evaluation,
+    ) -> Result<
+        Result<
+            (
+                Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
+                Option<(u64, fsl_replay::UndefinedLocus)>,
+            ),
+            fsl_eval::simulation::ExpansionStop,
+        >,
+        (),
+    > {
+        finite_replay_evaluation(evaluated)
+    }
+
+    #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-941-AC-8")]
+    fn settle(
+        outcome: fsl_replay::ModelCheckOutcome<fsl_eval::simulation::protocol::ProtocolTransition>,
+        limits: &fsl_replay::ModelCheckLimits,
+        certificate: &fsl_replay::ProtocolCertificateRequest<'_>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        cancel: &filament_exact::Cancel,
+        replay: impl FnOnce(
+            &fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+            &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Self::Replay,
+    ) -> Result<
+        fsl_replay::ModelCheckRecord<fsl_eval::simulation::protocol::ProtocolTransition>,
+        Self::SettlementError,
+    > {
+        fsl_replay::settle_protocol_check(
+            outcome,
+            limits,
+            certificate,
+            output_owner,
+            cancel,
+            replay,
+        )
+    }
+
     #[implements("FR-205-AC-1", "FR-941-AC-4", "FR-941-AC-5", "FR-850-AC-2")]
     fn materialize(
         &mut self,
@@ -369,7 +509,7 @@ impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMater
             fsl_eval::simulation::protocol::ProtocolTransition,
         >,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> super::finite_replay::FiniteReplayMaterializationResult {
+    ) -> super::finite_replay::FiniteReplayMaterializationResult<Self::Replay> {
         let shape = request.shape;
         let analyzer_shape = ReplayShape {
             target: shape.target,

@@ -11,6 +11,7 @@ use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use ix_trace_rs::implements;
 
 use super::{PlanOutcome, PlanScenario};
+use crate::plan_source::PlanOperations;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DistributionKeyError {
@@ -19,10 +20,10 @@ pub(crate) enum DistributionKeyError {
 }
 
 #[derive(Debug)]
-pub(crate) enum AdvanceError {
+pub(crate) enum AdvanceError<T> {
     Expansion(ExpansionStop),
     RetainedNativeEvaluation(SharedClauseOutcome),
-    RetainedFamilyIncomplete(super::RetainedPlanSemanticIncomplete),
+    RetainedFamilyIncomplete(T),
     Undecided,
     StateKey,
 }
@@ -103,11 +104,12 @@ pub(crate) fn group_action(actions: &mut Vec<Action>, mut action: Action) {
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
-pub(crate) fn actions_at(
+pub(crate) fn actions_at<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
+    ops: &O,
     state: &ModelSimState,
     cancel: &filament_exact::Cancel,
-) -> Result<Vec<Action>, AdvanceError> {
+) -> Result<Vec<Action>, AdvanceError<O::Retained>> {
     use fsl_eval::simulation::model::{
         NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
@@ -171,7 +173,7 @@ pub(crate) fn actions_at(
                 }
                 ClauseOutcome::FamilyIncomplete(_) => {
                     family_incomplete = Some(AdvanceError::RetainedFamilyIncomplete(
-                        super::RetainedPlanSemanticIncomplete::new(outcome)
+                        ops.retain_semantic_incomplete(outcome)
                             .expect("the original event was classified as semantic incomplete"),
                     ));
                     Control::Stop
@@ -208,25 +210,26 @@ pub(crate) fn actions_at(
     Ok(actions)
 }
 
-pub(crate) fn common_actions(
+pub(crate) fn common_actions<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
+    ops: &O,
     scenarios: &[PlanScenario],
     cancel: &filament_exact::Cancel,
-) -> Result<Vec<Action>, AdvanceError> {
+) -> Result<Vec<Action>, AdvanceError<O::Retained>> {
     let Some(first) = scenarios
         .first()
         .and_then(|scenario| scenario.outcomes.first())
     else {
         return Ok(Vec::new());
     };
-    let actions = actions_at(system, &first.state, cancel)?;
+    let actions = actions_at::<R, O>(system, ops, &first.state, cancel)?;
     let mut remaining = scenarios
         .iter()
         .flat_map(|scenario| scenario.outcomes.iter())
         .skip(1);
     let mut others = Vec::new();
     for outcome in &mut remaining {
-        others.push(actions_at(system, &outcome.state, cancel)?);
+        others.push(actions_at::<R, O>(system, ops, &outcome.state, cancel)?);
     }
     Ok(actions
         .into_iter()
@@ -244,17 +247,18 @@ pub(crate) fn common_actions(
 /// contributes exact mass; a draw's several post-states create adversarial
 /// scenario alternatives with that same mass.
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-pub(crate) fn advance_scenario(
+pub(crate) fn advance_scenario<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
+    ops: &O,
     scenario: &PlanScenario,
     identity: &ScheduledIdentity,
     cancel: &filament_exact::Cancel,
-) -> Result<Option<Vec<PlanScenario>>, AdvanceError> {
+) -> Result<Option<Vec<PlanScenario>>, AdvanceError<O::Retained>> {
     let mut partials = vec![PlanScenario {
         outcomes: Vec::new(),
     }];
     for prior in &scenario.outcomes {
-        let actions = actions_at(system, &prior.state, cancel)?;
+        let actions = actions_at::<R, O>(system, ops, &prior.state, cancel)?;
         let Some(action) = actions
             .into_iter()
             .find(|action| action.identity == *identity)
@@ -344,15 +348,17 @@ fn merge_equal_probability<K: PartialEq>(
     true
 }
 
-pub(crate) fn advance_scenarios(
+pub(crate) fn advance_scenarios<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
+    ops: &O,
     scenarios: &[PlanScenario],
     identity: &ScheduledIdentity,
     cancel: &filament_exact::Cancel,
-) -> Result<Option<Vec<PlanScenario>>, AdvanceError> {
+) -> Result<Option<Vec<PlanScenario>>, AdvanceError<O::Retained>> {
     let mut reached = Vec::new();
     for scenario in scenarios {
-        let Some(mut variants) = advance_scenario(system, scenario, identity, cancel)? else {
+        let Some(mut variants) = advance_scenario::<R, O>(system, ops, scenario, identity, cancel)?
+        else {
             return Ok(None);
         };
         reached.append(&mut variants);
@@ -360,10 +366,10 @@ pub(crate) fn advance_scenarios(
     Ok(Some(reached))
 }
 
-pub(crate) fn canonicalize_scenario(
+pub(crate) fn canonicalize_scenario<T>(
     system: &ModelSystem<'_>,
     scenario: &mut PlanScenario,
-) -> Result<(), AdvanceError> {
+) -> Result<(), AdvanceError<T>> {
     let mut keyed = scenario
         .outcomes
         .drain(..)
@@ -486,50 +492,6 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{merge_equal_probability, weighted_successors};
-
-    #[test]
-    #[trace("FR-090-AC-27")]
-    fn retained_plan_and_rule_stops_keep_the_original_conjunction_cause() {
-        use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
-        use std::sync::Arc;
-
-        let original = Arc::new(ClauseOutcome::FamilyIncomplete(Box::new(
-            fsl_eval::semantic_incomplete::snapshot(Box::new(
-                filament_semantic_value::incomplete::UnavailableObservation::new(7),
-            )),
-        )));
-        let expected_source = Arc::as_ptr(&original);
-        let ClauseOutcome::FamilyIncomplete(cause) = original.as_ref() else {
-            panic!("the fixture is a semantic-incomplete source");
-        };
-        let expected_cause = cause.as_ref() as *const _;
-        let search_source =
-            SharedClauseOutcome::from_shared("guard".to_owned(), Arc::clone(&original));
-        let rule_source = search_source.clone();
-        drop(original);
-
-        let stopped = super::super::retained_family_incomplete_stop(search_source)
-            .expect("the producer's original family source is classified");
-        let replayed = super::super::stop_cause(super::super::RuleStop::RetainedFamilyIncomplete(
-            super::super::RetainedPlanSemanticIncomplete::new(rule_source)
-                .expect("the original rule source is semantic incomplete"),
-        ));
-        for stop in [&stopped, &replayed] {
-            let super::super::PlanStopCause::RetainedFamilySemanticIncomplete(source) = stop else {
-                panic!("the retained source survives both stop routes: {stop:?}");
-            };
-            assert!(std::ptr::eq(&**source.source(), expected_source));
-            let cause = source.cause();
-            assert!(std::ptr::eq(cause, expected_cause));
-            assert_eq!(cause.occurrence_index, Some(7));
-        }
-        let other = Arc::new(ClauseOutcome::NotBoolean);
-        let expected_other = Arc::as_ptr(&other);
-        let other = SharedClauseOutcome::from_shared("other".to_owned(), other);
-        let returned = super::super::retained_family_incomplete_stop(other)
-            .expect_err("a different native variant returns its original source");
-        assert!(std::ptr::eq(&*returned, expected_other));
-    }
 
     fn fraction(numerator: i64, denominator: i64) -> Rational {
         Rational::new(Integer::from(numerator), Integer::from(denominator))

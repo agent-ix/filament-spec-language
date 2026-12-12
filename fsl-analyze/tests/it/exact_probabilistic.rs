@@ -3755,7 +3755,7 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
             )
             .expect("canonical W state")
             .0;
-        fsl_replay::ProbabilityProductKey::for_model_state(Some(&binding.reference), &bytes)
+        fsl_replay::model_state_product_key(Some(&binding.reference), &bytes)
             .expect("complete fair-minimum key")
     };
     let post_for = |name: &str| {
@@ -4852,7 +4852,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
                 )
                 .expect("each admitted instance has a reference");
             expected.push(
-                fsl_replay::ProbabilityProductKey::for_model_state(Some(&reference), &model_key)
+                fsl_replay::model_state_product_key(Some(&reference), &model_key)
                     .expect("the checker root key admits"),
             );
         }
@@ -4954,7 +4954,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
                 .written_reference(object.clone(), instance)
                 .expect("binding reference");
             expected.push(
-                fsl_replay::ProbabilityProductKey::for_model_state(Some(&reference), &model_key)
+                fsl_replay::model_state_product_key(Some(&reference), &model_key)
                     .expect("root key admits"),
             );
         }
@@ -5048,7 +5048,7 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
             .0;
-        let root = fsl_replay::ProbabilityProductKey::for_model_state(Some(&reference), &model_key)
+        let root = fsl_replay::model_state_product_key(Some(&reference), &model_key)
             .expect("the checker root key admits");
         roots.push(root);
     }
@@ -5169,7 +5169,7 @@ fn exact_long_run_fraction_checks_every_product_initial_root() {
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
             .0;
-        let root = fsl_replay::ProbabilityProductKey::for_model_state(reference, &model_key)
+        let root = fsl_replay::model_state_product_key(reference, &model_key)
             .expect("the checker root key admits");
         roots.push(root);
     }
@@ -5989,9 +5989,10 @@ fn fair_maximum_checker_accepts_a_positive_value_on_a_fair_end_component() {
         fsl_replay::AccountingLimits::default().0,
     );
     let key = |state: ProbStateId| {
-        fsl_replay::ProbabilityProductKey::for_model_state_with_limits(
+        fsl_replay::model_product_key(
             binding.as_ref(),
             &product.states[state.index()].model,
+            None,
             fsl_replay::ProbabilityDocumentIoLimits {
                 bytes: limits.bytes,
                 storage_bytes: limits.storage_bytes,
@@ -6173,9 +6174,10 @@ fn fair_maximum_checker_rejects_progress_through_an_action_that_is_not_tight() {
             fsl_replay::AccountingLimits::default().0,
         );
         let key = |state: ProbStateId| {
-            fsl_replay::ProbabilityProductKey::for_model_state_with_limits(
+            fsl_replay::model_product_key(
                 binding.as_ref(),
                 &product.states[state.index()].model,
+                None,
                 fsl_replay::ProbabilityDocumentIoLimits {
                     bytes: limits.bytes,
                     storage_bytes: limits.storage_bytes,
@@ -6402,9 +6404,10 @@ fn a_cycle_through_a_target_leaves_the_fair_minimum_at_one() {
     let mut rows = product
         .ids()
         .map(|state| fsl_replay::ExactProbabilityValue {
-            state: fsl_replay::ProbabilityProductKey::for_model_state_with_limits(
+            state: fsl_replay::model_product_key(
                 binding.as_ref(),
                 &product.states[state.index()].model,
+                None,
                 fsl_replay::ProbabilityDocumentIoLimits {
                     bytes: limits.bytes,
                     storage_bytes: limits.storage_bytes,
@@ -6510,9 +6513,10 @@ fn fair_checker_rejects_positive_values_on_a_component_refined_out_of_its_scc() 
             fsl_replay::AccountingLimits::default().0,
         );
         let key = |state: ProbStateId| {
-            fsl_replay::ProbabilityProductKey::for_model_state_with_limits(
+            fsl_replay::model_product_key(
                 binding.as_ref(),
                 &product.states[state.index()].model,
+                None,
                 fsl_replay::ProbabilityDocumentIoLimits {
                     bytes: limits.bytes,
                     storage_bytes: limits.storage_bytes,

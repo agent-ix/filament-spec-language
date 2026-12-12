@@ -26,6 +26,7 @@ mod statistical_coverage;
 mod statistical_fr192;
 mod statistical_manifest;
 mod statistical_model;
+mod statistical_settlement;
 mod statistical_witness_support;
 mod statistical_witness_wire;
 #[path = "../support/timed_world.rs"]

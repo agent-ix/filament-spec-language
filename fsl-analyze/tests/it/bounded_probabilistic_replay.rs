@@ -133,7 +133,7 @@ fn bounded_always_health_replays_exact_rejecting_and_accepting_cylinders() {
             ));
             let mut model_only = rejecting.clone();
             let system = ModelSystem::new(world.subject().simulation).unwrap();
-            model_only.initial_key = ProbabilityProductKey::for_model_state(
+            model_only.initial_key = fsl_replay::model_state_product_key(
                 model_only.binding.as_ref(),
                 &system
                     .state_key(
@@ -293,7 +293,7 @@ fn full_key_source_and_semantic_cylinder_mutations_never_reproduce() {
     no_token(&world, &changed);
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let mut changed = original.clone();
-    changed.initial_key = ProbabilityProductKey::for_model_state(
+    changed.initial_key = fsl_replay::model_state_product_key(
         original.binding.as_ref(),
         &system
             .state_key(
@@ -456,7 +456,7 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
         )
     };
     let key = |state, control, monitor: &QualifiedBoundedMonitor| {
-        ProbabilityProductKey::for_formula_state(
+        fsl_replay::model_product_key(
             reference,
             &system
                 .state_key(
@@ -465,7 +465,7 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
                 )
                 .unwrap()
                 .0,
-            &monitor.key(control).unwrap(),
+            Some(&monitor.key(control).unwrap()),
             ExactProbLimits::default().document,
             &Cancel::new(),
         )
@@ -914,7 +914,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
         let mut monitor = QualifiedBoundedMonitor::new(&evaluator_formula, &altered, 1000).unwrap();
         let root = monitor.start(false).unwrap();
         let mut counterfeit = witness.clone();
-        counterfeit.initial_key = ProbabilityProductKey::for_formula_state(
+        counterfeit.initial_key = fsl_replay::model_product_key(
             witness.binding.as_ref(),
             &system
                 .state_key(
@@ -923,7 +923,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
                 )
                 .unwrap()
                 .0,
-            &monitor.key(root).unwrap(),
+            Some(&monitor.key(root).unwrap()),
             ExactProbLimits::default().document,
             &Cancel::new(),
         )

@@ -422,6 +422,7 @@ impl World {
         let letters = Constant(true);
         check_closure(
             &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
                 &self.subject(&package, universes),
                 &[],
                 &ModelCheckItem::Clause {

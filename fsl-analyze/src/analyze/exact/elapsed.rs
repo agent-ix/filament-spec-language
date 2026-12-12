@@ -187,7 +187,7 @@ fn refute_symbolic(
         Ok(bytes) => bytes,
         Err(error) => return document_failure(error, request.subject),
     };
-    let subsystem = match fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+    let subsystem = match fsl_replay::subsystem_from_bytes(
         &bytes,
         accounting::document(accounting, document_limits),
         request.cancel,

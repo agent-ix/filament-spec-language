@@ -403,20 +403,20 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
             })
             .collect::<Vec<_>>();
         assert_eq!(expected.len(), usize::from(model == Ra), "{model:?}");
-        let (terminal, settled) = settled
-            .into_terminal_retaining(
-                RequestIndex::new(0),
-                BackendId::new("en-1"),
-                &mut output_admission,
-                |diagnostics| {
-                    assert!(
-                        diagnostics.is_none(),
-                        "legacy warning route has no diagnostic stream"
-                    );
-                    None::<fsl_replay::RecordedDiagnosticStream>
-                },
-            )
-            .expect("a complete model settlement");
+        let (terminal, settled) = fsl_replay::retain_model_terminal(
+            settled,
+            RequestIndex::new(0),
+            BackendId::new("en-1"),
+            &mut output_admission,
+            |diagnostics| {
+                assert!(
+                    diagnostics.is_none(),
+                    "legacy warning route has no diagnostic stream"
+                );
+                None::<fsl_replay::RecordedDiagnosticStream>
+            },
+        )
+        .expect("a complete model settlement");
         assert!(
             matches!((terminal.value(), settled.value.native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
         );
@@ -790,9 +790,9 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
         (inconclusive, CrossCheckVerdict::Inconclusive),
     ] {
         assert!(!settled.warnings.is_empty());
-        let terminal = settled
-            .into_terminal(RequestIndex::new(9), BackendId::new("en-1"))
-            .unwrap();
+        let terminal =
+            fsl_replay::model_terminal(settled, RequestIndex::new(9), BackendId::new("en-1"))
+                .unwrap();
         let expected_warnings = terminal.warnings().collect::<Vec<_>>();
         let disagreed = terminal
             .with_cross_check(CrossCheckRun::Ran(CrossCheck {
@@ -925,20 +925,20 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     let mut held = settled;
     for (index, (warnings, extra)) in candidates.into_iter().enumerate() {
         held.warnings = warnings.into();
-        let (terminal, original) = held
-            .into_terminal_retaining(
-                RequestIndex::new(0),
-                BackendId::new("en-1"),
-                &mut output_admission,
-                |diagnostics| {
-                    assert!(
-                        diagnostics.is_none(),
-                        "this legacy warning route has no diagnostic stream"
-                    );
-                    None::<fsl_replay::RecordedDiagnosticStream>
-                },
-            )
-            .expect("the same original settlement retains its native fields");
+        let (terminal, original) = fsl_replay::retain_model_terminal(
+            held,
+            RequestIndex::new(0),
+            BackendId::new("en-1"),
+            &mut output_admission,
+            |diagnostics| {
+                assert!(
+                    diagnostics.is_none(),
+                    "this legacy warning route has no diagnostic stream"
+                );
+                None::<fsl_replay::RecordedDiagnosticStream>
+            },
+        )
+        .expect("the same original settlement retains its native fields");
         held = original;
         let source = BackendProviderSource {
             backend_identity: "en-1".to_owned(),

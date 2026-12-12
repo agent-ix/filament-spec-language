@@ -82,7 +82,7 @@ fn native_package_fault_is_not_laundered_by_its_valid_name_and_sources() {
     let outcome = crate::OutcomeDocument::from_replay(&result);
     assert!(matches!(
         outcome.diagnostics()[0].locus(),
-        Some(crate::OutcomeLocus::Document { pointer, .. })
+        Some(crate::OutcomeLocus::Artifact { pointer, .. })
             if pointer == &expected_package_pointer
     ));
 }

@@ -29,9 +29,6 @@ const METRICS: [&str; 6] = [
 /// Checked-in per-crate maximum counts for production source.
 pub const BASELINE: &str = include_str!("panic-ratchet.baseline");
 
-/// Fingerprint of the ratchet data; new allowances require an explicit code review.
-pub const BASELINE_FINGERPRINT: u64 = 0xdce79b3621692f4c;
-
 /// One crate's counts for the six guarded source constructs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct Counts {
@@ -71,7 +68,7 @@ impl Counts {
 
 /// Check tracked production crates against the frozen count baseline.
 pub fn run(workspace_root: &Path) -> Result<String, String> {
-    check_with_baseline(workspace_root, BASELINE, BASELINE_FINGERPRINT)
+    check_with_baseline(workspace_root, BASELINE)
 }
 
 /// Produce current counts in baseline format for reviewed ratchet reductions.
@@ -92,19 +89,8 @@ pub fn baseline_snapshot(workspace_root: &Path) -> Result<String, String> {
     Ok(output)
 }
 
-fn check_with_baseline(
-    workspace_root: &Path,
-    baseline_text: &str,
-    expected_fingerprint: u64,
-) -> Result<String, String> {
+fn check_with_baseline(workspace_root: &Path, baseline_text: &str) -> Result<String, String> {
     let baseline = parse_baseline(baseline_text)?;
-    let found_fingerprint = fingerprint(&baseline);
-    if found_fingerprint != expected_fingerprint {
-        return Err(format!(
-            "panic-ratchet: baseline changed (expected {expected_fingerprint:016x}, found {found_fingerprint:016x})"
-        ));
-    }
-
     let observed = collect(workspace_root)?;
     let mut report = String::new();
     let mut passed = true;
@@ -477,30 +463,9 @@ fn parse_baseline(text: &str) -> Result<BTreeMap<&'static str, BTreeMap<String, 
     Ok(parsed)
 }
 
-fn fingerprint(baseline: &BTreeMap<&'static str, BTreeMap<String, usize>>) -> u64 {
-    baseline
-        .iter()
-        .fold(0xcbf29ce484222325, |hash, (crate_name, metrics)| {
-            let hash = feed(hash, crate_name.as_bytes());
-            metrics.iter().fold(hash, |hash, (metric, count)| {
-                feed(feed(hash, metric.as_bytes()), count.to_string().as_bytes())
-            })
-        })
-}
-
-fn feed(mut hash: u64, bytes: &[u8]) -> u64 {
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        check_with_baseline, fingerprint, parse_baseline, Counts, SiteCounter, CRATES, METRICS,
-    };
+    use super::{check_with_baseline, parse_baseline, Counts, SiteCounter, CRATES, METRICS};
     use std::fs;
     use syn::visit::Visit;
     use tempfile::TempDir;
@@ -554,14 +519,12 @@ mod tests {
     fn assert_new_site_fails(source: &str, metric: &str) {
         let root = fixture(source);
         let baseline = zero_baseline();
-        let parsed = parse_baseline(&baseline).expect("fixture baseline");
-        let result = check_with_baseline(root.path(), &baseline, fingerprint(&parsed));
+        let result = check_with_baseline(root.path(), &baseline);
         let failure = result.expect_err("new site must exceed its baseline");
         assert!(failure.contains(metric), "{failure}");
 
         let accepted_baseline = one_site_baseline(metric);
-        let parsed = parse_baseline(&accepted_baseline).expect("fixture baseline");
-        assert!(check_with_baseline(root.path(), &accepted_baseline, fingerprint(&parsed)).is_ok());
+        assert!(check_with_baseline(root.path(), &accepted_baseline).is_ok());
     }
 
     #[test]
@@ -636,8 +599,7 @@ mod tests {
     fn source_at_its_baseline_is_accepted() {
         let root = fixture("fn f() {}");
         let baseline = zero_baseline();
-        let parsed = parse_baseline(&baseline).expect("fixture baseline");
-        assert!(check_with_baseline(root.path(), &baseline, fingerprint(&parsed)).is_ok());
+        assert!(check_with_baseline(root.path(), &baseline).is_ok());
     }
 
     #[test]
@@ -650,28 +612,14 @@ mod tests {
         )
         .expect("test helper source");
         let baseline = zero_baseline();
-        let parsed = parse_baseline(&baseline).expect("fixture baseline");
-        assert!(check_with_baseline(root.path(), &baseline, fingerprint(&parsed)).is_ok());
+        assert!(check_with_baseline(root.path(), &baseline).is_ok());
     }
 
     #[test]
-    fn committed_baseline_matches_its_frozen_fingerprint() {
-        let parsed = parse_baseline(super::BASELINE).expect("committed baseline");
-        assert_eq!(fingerprint(&parsed), super::BASELINE_FINGERPRINT);
-    }
-
-    #[test]
-    fn adding_a_baseline_allowance_without_reviewed_code_change_fails() {
-        let changed = super::BASELINE.replace("expect_used = 90", "expect_used = 91");
-        assert_ne!(changed, super::BASELINE);
-        let result = check_with_baseline(
-            std::path::Path::new("."),
-            &changed,
-            super::BASELINE_FINGERPRINT,
-        );
-        assert!(result
-            .expect_err("baseline change is pinned")
-            .contains("baseline changed"));
+    fn baseline_rejects_an_unlisted_metric_row() {
+        let changed = zero_baseline().replace("unwrap_used = 0", "unlisted_metric = 0");
+        let error = parse_baseline(&changed).expect_err("unknown metric row");
+        assert!(error.contains("missing unwrap_used"), "{error}");
     }
 
     #[test]

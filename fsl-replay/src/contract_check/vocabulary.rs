@@ -10,11 +10,12 @@ use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::model::ModelSimState;
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::required_nullable;
+use fsl_package::CheckedPackage;
 use fsl_semantics::check::AbstractionKey;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
@@ -22,6 +23,41 @@ use serde::{Deserialize, Serialize};
 
 use crate::certificate::subject::CheckedSubject;
 use crate::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
+use crate::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
+
+/// Route facts used by the shared operation-contract checker for a simulation.
+///
+/// The route supplies authenticated rows and the already admitted model inputs;
+/// the checker owns the decisions and value encoding that consume them.
+#[derive(Clone, Copy)]
+pub struct ContractSimulationData<'s> {
+    /// The checked or admitted refinement rows.
+    pub refinement: &'s dyn RefinementRead,
+    /// Whether the route's admitted refinement facts permit a contract reading.
+    pub proof_eligible: bool,
+    /// The abstract package world selected by the refinement.
+    pub world: &'s dyn RefinementWorld,
+    /// Concrete operation identities in step-row order; `None` marks a row
+    /// that has no concrete operation.
+    pub operations: &'s [Option<ContractOperationIdentity>],
+    /// The admitted initial snapshots for the abstract subject.
+    pub abstract_initial: &'s [DocumentRef],
+}
+
+/// A claim's target over a concrete model system and, for a simulation
+/// item, the refinement's abstract system.
+pub struct ContractTargetData<'s, 'a> {
+    /// The claim the target settles.
+    pub claim: ContractClaim,
+    /// The source package, for a source-route item.
+    pub package: Option<&'s CheckedPackage>,
+    /// The route-owned simulation input, for a simulation item.
+    pub simulation: Option<&'s ContractSimulationData<'s>>,
+    /// The concrete model system.
+    pub concrete: &'s ModelSystem<'a>,
+    /// The abstract model system of a simulation item.
+    pub abstract_system: Option<&'s ModelSystem<'a>>,
+}
 
 /// The checked package and native subject bindings for an operation-contract
 /// claim. Replay derives its selected clause and model systems from these inputs.

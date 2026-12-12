@@ -27,7 +27,8 @@ use crate::proof_result::{
 };
 use crate::{ExactProbabilityGraphError, ProbabilityDocumentError};
 
-mod vocabulary;
+pub(crate) mod vocabulary;
+use vocabulary::UnsettledRefusal;
 pub use vocabulary::{NotStatisticalRequest, StatisticalRecord, SubjectLimits};
 
 /// `runtime_invariant`/`established-invariant-broken`: the diagnostic of an
@@ -69,72 +70,6 @@ pub fn statistical_terminal_record(
     };
     let diagnostic = record.diagnostic.or(terminal.diagnostic());
     terminal.with_diagnostic(diagnostic)
-}
-
-/// A refusal FR-192 settles with no terminal record.
-#[derive(Debug, thiserror::Error)]
-pub enum UnsettledRefusal {
-    /// The original native resource failure has no statistical verdict row.
-    #[error("native model construction stopped: {0:?}")]
-    NativeConstruction(ExpansionStop),
-    /// An original owned predicate stop has no statistical verdict row.
-    #[error("predicate construction stopped: {0:?}")]
-    PredicateRefused(ClauseOutcome),
-    /// An original shared predicate stop has no statistical verdict row.
-    #[error("shared predicate construction stopped: {0:?}")]
-    PredicateShared(std::sync::Arc<ClauseOutcome>),
-    /// FR-191's `Workers` refusal: invalid request input reported by EN-4's
-    /// caller, not a terminal statistical outcome.
-    #[error("statistical.workers must be greater than zero")]
-    Workers,
-    /// FR-192's `NotStatistical` row: a negotiation outcome.
-    #[error(transparent)]
-    NotStatistical(NotStatisticalRequest),
-    /// The subject requires a bound (FR-101): a disposition, not an outcome
-    /// (ADR-016 EX-8).
-    #[error("the subject requires a bound")]
-    RequiresBound,
-    /// The subject did not admit (FR-120): FR-192's map has no row for it,
-    /// so the refusal is the caller's to report as FR-106's admission
-    /// failure.
-    #[error("the subject did not admit")]
-    Admission,
-    /// A symmetry declaration of the request is malformed (FR-151): the
-    /// request is invalid, so the refusal is the caller's to report.
-    #[error("a symmetry declaration is malformed")]
-    Symmetry,
-}
-
-impl UnsettledRefusal {
-    /// Borrow the original physical request and available evaluation location.
-    /// Non-allocation refusals have no allocation metadata.
-    #[implements("FR-192-AC-7", "FSpec-FR-331-AC-74")]
-    pub fn allocation(
-        &self,
-    ) -> Option<(
-        usize,
-        Option<&filament_semantic_value::location::ExpressionLocation>,
-    )> {
-        let outcome = match self {
-            Self::NativeConstruction(stop) => {
-                return stop.allocation_requested.map(|requested| (requested, None));
-            }
-            Self::PredicateRefused(outcome) => outcome,
-            Self::PredicateShared(outcome) => outcome.as_ref(),
-            Self::Workers
-            | Self::NotStatistical(_)
-            | Self::RequiresBound
-            | Self::Admission
-            | Self::Symmetry => return None,
-        };
-        match outcome {
-            ClauseOutcome::Allocation {
-                requested,
-                location,
-            } => Some((*requested, location.as_ref())),
-            _ => None,
-        }
-    }
 }
 
 /// FR-192: settle `outcome` as one terminal record. `subject` supplies the

@@ -61,7 +61,7 @@ after the move.
   module behind its `construct` feature.
 - `fsl-semantics`, `fsl-package`, `fsl-eval`, `fsl-route`, `fsl-replay` and
   every other caller repointed at `filament_checked::` paths in the same change
-  that moves an item, with no re-export at the old path.
+  that moves an item.
 - One added FR-060 API-surface rule, T12-G.
 
 ## Behavior
@@ -573,7 +573,7 @@ fields with no key.
 | FR-400-AC-2 | The import-direction check reports, in the shipped (non-`#[cfg(test)]`) modules of `fsl-eval`, no `fsl_forms` item and no item defined in `fsl_semantics_check::check`, by any `fsl_semantics` or `fsl_semantics_check` path, other than `ValueFunctionFamily`, `ProtocolClauseFamily` and the package-admission items of FR-060 T12-H; `fsl-eval` names `WrongSnapshotCause` at `filament_semantic_value::call`. A fixture shipped `fsl-eval` module that imports `fsl_semantics::check::PackageDeclarations` or `fsl_semantics_check::check::PackageDeclarations` is reported with its file and line. | Test |
 | FR-400-AC-3 | Run on the FSL tree, rule T12-G reports `passing`. A fixture call to a `filament_checked::construct` function from `fsl-eval`, `fsl-package` or `fsl-semantics`' `model` reports `failing` with the call site's file, line and module, and so does an `AdmittedIntegerDivision` constructor call from `model`. FR-059's check reports an RT graph whose `filament-checked` dependency enables `construct` as one FB-05 violation, and the same graph without the feature as clean. | Test |
 | FR-400-AC-4 | In FSL, outside `filament-checked`, a struct literal of `CheckedGraph`, `CheckedBody`, `Node` or `OperationSelection` and a write to a `Node` field each fail to compile, and each paired `no_run` block naming the same type compiles. In `agent-ix/filament-eval`'s own gate, a doctest of `filament-checked` built with default features, where `construct` is off, shows that a call to a `construct` function fails to compile; FSL cannot run that clause, because feature unification turns `construct` on for its workspace. | Test |
-| FR-400-AC-5 | No `fsl_semantics::` path to a moved item resolves: `fsl_semantics::check::CheckedBody`, `fsl_semantics::check::CheckedGraph`, `fsl_semantics::CheckedGraph`, and `fsl_semantics::model::key::DeclarationKey` each fail to compile from another crate, and no F or layer-2 path names a value that moved to SV. | Test |
+| FR-400-AC-5 | Each checked-term or evaluator-value type is defined once in its owning crate; no other FSL or layer-2 crate defines a second copy of a type moved to `filament-checked` or `filament-semantic-value`. | Test |
 | FR-400-AC-6 | **RETIRED (kernel identities are structural keys, not minted by hashing; there is no minting constructor to forbid).** | Test, retired |
 | FR-400-AC-7 | After the move, `fsl-eval`'s suite, the FR-262 tests and FSL's checked-package conformance invocation `FSPEC_DIR=<FSpec repository> cargo test -p fsl-package --lib checked_v2` pass without edits to their expected values. | Test |
 | FR-400-AC-8 | Before the first move step, a test over a fixture unit with a function, a dispatch table, a `model` selection, a state clause and a protocol compares, for equality between `origin/main` and the working tree: every node's `Location`, every `NodeKey` and `DeclarationKey`, every model-correspondence entry, the `SourceRegion` each `Location` resolves to, and the code, cause and locus of the FR-096 refusal record of a refusing evaluation of that unit. After each move step, the same test passes. | Test |

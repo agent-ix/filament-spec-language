@@ -224,8 +224,7 @@ fn empty(world: &World) -> ProbabilisticCounterexample {
         item: claim_identity(world.claim("Claim")).unwrap(),
         binding: reference.clone(),
         instance: None,
-        initial_key: fsl_replay::ProbabilityProductKey::for_model_state(reference.as_ref(), &bytes)
-            .unwrap(),
+        initial_key: fsl_replay::model_state_product_key(reference.as_ref(), &bytes).unwrap(),
         initial,
         scheduler: vec![],
         paths: vec![ProbabilityWitnessPath { steps: vec![] }],
@@ -591,11 +590,8 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             )
             .unwrap();
         let mut foreign_initial = witness.clone();
-        foreign_initial.initial_key = fsl_replay::ProbabilityProductKey::for_model_state(
-            witness.binding.as_ref(),
-            &state_key.0,
-        )
-        .unwrap();
+        foreign_initial.initial_key =
+            fsl_replay::model_state_product_key(witness.binding.as_ref(), &state_key.0).unwrap();
         let replayed = subject.replay_witness(
             &foreign_initial.item,
             &foreign_initial,

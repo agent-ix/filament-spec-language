@@ -528,6 +528,7 @@ impl World {
             fsl_analyze::model_check::ModelCheckRequest::clause_claim(&self.subject(), clause)
                 .expect("the package lists the clause");
         let certificate = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            fsl_analyze::analyze::checked_model_subject,
             &self.subject(),
             &[],
             &certificate_item,
@@ -822,6 +823,7 @@ impl World {
             outcome,
             &ModelCheckLimits::default(),
             &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
                 &self.subject(),
                 &[],
                 &ModelCheckItem::Clause {

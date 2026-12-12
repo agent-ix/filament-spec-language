@@ -1016,12 +1016,12 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
             |_, _owner| panic!("this depth-zero fixture does not replay a counterexample"),
         )
         .map_err(DiagnosticFinalizerError::Settlement)?;
-        let terminal = record
-            .into_terminal(
-                fsl_foundation::RequestIndex::new(0),
-                fsl_foundation::BackendId::new("en-1"),
-            )
-            .expect("the original main record prepares before diagnostic work");
+        let terminal = fsl_replay::model_terminal(
+            record,
+            fsl_foundation::RequestIndex::new(0),
+            fsl_foundation::BackendId::new("en-1"),
+        )
+        .expect("the original main record prepares before diagnostic work");
         let session = system.model().native_protocol_session_policy();
         let identity = filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,

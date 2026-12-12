@@ -1,9 +1,220 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Compatibility names for the independent checked-package plan reader.
-//!
-//! Plan goal, objective, and policy evaluation lives in `fsl-replay`; this
-//! module keeps the former analyzer paths available to existing callers.
+//! Required caller operations over the producer's borrowed search inputs.
 
-pub use fsl_replay::plan_certificate::{
-    CheckedPlanReader as SourcePlan, PlanReaderError as PlanSourceError,
+use crate::plan_search::{
+    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanScenario, PlanStopCause,
+    StepTotal,
 };
+use filament_exact::{ObjectReference, Rational, Value};
+use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::simulation::model::{
+    Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
+};
+use fsl_replay::plan_certificate_transport::CertificateStep;
+
+/// Borrow a prefix without choosing its caller's step representation.
+#[derive(Debug)]
+pub struct PlanPrefix<'p, S> {
+    /// Initial state followed by post-states.
+    pub states: &'p [ModelSimState],
+    /// Original steps in plan order.
+    pub steps: &'p [S],
+    /// Exact weighted outcomes for each adversarial scenario.
+    pub scenarios: &'p [PlanScenario],
+    /// Goal probability, when computed by the caller.
+    pub probability: Option<&'p Rational>,
+}
+
+impl<S> Copy for PlanPrefix<'_, S> {}
+impl<S> Clone for PlanPrefix<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+/// Required operations at the producer's existing evaluation points.
+pub trait PlanOperations<R> {
+    /// Original step retained in prefixes and certificates.
+    type Step: Clone + std::fmt::Debug;
+    /// Original stopped rule evaluation.
+    type Stop: std::fmt::Debug;
+    /// Validated original semantic-incomplete conjunction handle.
+    type Retained: std::fmt::Debug;
+    /// Canonical operation and argument order.
+    type StepKey: Ord + Clone;
+    /// Read the objective direction.
+    fn direction(&self, rules: &R) -> Direction;
+    /// Read the admitted objective classification.
+    fn objective_kind(&self, rules: &R) -> ObjectiveKind;
+    /// Whether equal nodes may merge prefixes.
+    fn merges_prefixes(&self, rules: &R) -> bool;
+    /// Order an original step.
+    fn step_key(&self, rules: &mut R, step: &Self::Step) -> Result<Self::StepKey, Self::Stop>;
+    /// Attach caller-specific data after expansion.
+    fn prepare_step(
+        &self,
+        rules: &mut R,
+        prefix: PlanPrefix<'_, Self::Step>,
+        step: &Self::Step,
+        post: &ModelSimState,
+    ) -> Result<Option<Self::Step>, Self::Stop>;
+    /// Read an exact objective bound and its attainment.
+    fn objective_bound(
+        &self,
+        rules: &R,
+        prefix: PlanPrefix<'_, Self::Step>,
+    ) -> Option<(Rational, bool)>;
+    /// Original operation order for the gated cursor.
+    fn native_operations(
+        &self,
+        rules: &R,
+    ) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>>;
+    /// Timed guards deferred to the native relation.
+    fn native_timed_guards(
+        &self,
+        rules: &R,
+    ) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>>;
+    /// Whether random arguments are drawn from the model.
+    fn probabilistic(&self, rules: &R) -> bool;
+    /// Selected policy count in request order.
+    fn policy_count(&self, rules: &R) -> usize;
+    /// Check empty instances before exploration.
+    fn has_empty_policy_instance(&self, rules: &mut R) -> Result<bool, Self::Stop>;
+    /// Fund the policy vector before retaining monitors.
+    fn policy_states(&self, rules: &mut R) -> Result<Vec<Vec<u8>>, Self::Stop>;
+    /// Fund an independent monitor copy on the original ledger.
+    fn copy_policy_states(
+        &self,
+        rules: &mut R,
+        monitors: &[Vec<u8>],
+    ) -> Result<Vec<Vec<u8>>, Self::Stop>;
+    /// Compare monitor bytes through their ledger.
+    fn compare_policy_states(
+        &self,
+        rules: &mut R,
+        left: &[Vec<u8>],
+        right: &[Vec<u8>],
+    ) -> Result<std::cmp::Ordering, Self::Stop>;
+    /// Fund an index in a model-key bucket.
+    fn push_policy_index(
+        &self,
+        rules: &mut R,
+        bucket: &mut Vec<usize>,
+        node: usize,
+    ) -> Result<(), Self::Stop>;
+    /// Read initial policy monitors.
+    fn policy_start(
+        &self,
+        rules: &mut R,
+        policy: usize,
+        state: &ModelSimState,
+    ) -> Result<MonitorStep, Self::Stop>;
+    /// Advance policy monitors.
+    fn policy_advance(
+        &self,
+        rules: &mut R,
+        policy: usize,
+        monitor: &[u8],
+        state: &ModelSimState,
+    ) -> Result<MonitorStep, Self::Stop>;
+    /// Read terminal-stutter acceptance.
+    fn policy_accepts(
+        &self,
+        rules: &mut R,
+        policy: usize,
+        monitor: &[u8],
+        last: &ModelSimState,
+    ) -> Result<bool, Self::Stop>;
+    /// Evaluate the goal over the original prefix.
+    fn goal(&self, rules: &mut R, prefix: PlanPrefix<'_, Self::Step>) -> Result<bool, Self::Stop>;
+    /// Read a typed step cost on the original session.
+    fn step_cost_typed(
+        &self,
+        rules: &mut R,
+        prefix: PlanPrefix<'_, Self::Step>,
+        index: usize,
+    ) -> Result<Option<StepTotal>, Self::Stop>;
+    /// Extend the typed sum after its sign check.
+    fn extend_step_sum(
+        &self,
+        rules: &mut R,
+        prefix: PlanPrefix<'_, Self::Step>,
+        total: &StepTotal,
+        cost: &StepTotal,
+    ) -> Result<Option<StepTotal>, Self::Stop>;
+    /// Add exact objective projections through the caller's meter.
+    fn add_objective_values(
+        &self,
+        rules: &mut R,
+        left: &Rational,
+        right: &Rational,
+    ) -> Result<Option<Rational>, Self::Stop>;
+    /// Evaluate the once-only constant offset.
+    fn objective_offset(
+        &self,
+        rules: &mut R,
+        prefix: PlanPrefix<'_, Self::Step>,
+    ) -> Result<Option<Rational>, Self::Stop>;
+    /// Complete the objective from accumulated costs.
+    fn step_sum_objective(
+        &self,
+        rules: &mut R,
+        prefix: PlanPrefix<'_, Self::Step>,
+        total: &Rational,
+    ) -> Result<Option<Rational>, Self::Stop>;
+    /// Evaluate a general objective.
+    fn objective(
+        &self,
+        rules: &mut R,
+        prefix: PlanPrefix<'_, Self::Step>,
+    ) -> Result<Option<Rational>, Self::Stop>;
+    /// Preserve undefined and NaN distinctions.
+    fn objective_evaluation(
+        &self,
+        rules: &mut R,
+        prefix: PlanPrefix<'_, Self::Step>,
+    ) -> Result<ObjectiveEvaluation, Self::Stop>;
+    /// Begin replay under the original owner's allowance.
+    fn begin_replay(&self, rules: &mut R);
+    /// Wrap an ordinary native invocation.
+    fn from_transition(&self, invocation: ModelTransition) -> Self::Step;
+    /// Retain a completed invocation on the original session.
+    fn from_native(
+        &self,
+        invocation: ModelTransition,
+        ordinal: Option<u64>,
+        receiver: &ObjectReference,
+        arguments: &[Value],
+        system: &ModelSystem<'_>,
+    ) -> Result<Self::Step, Self::Stop>;
+    /// Retain a representative draw and scheduled identity.
+    fn from_action(
+        &self,
+        action: &Action,
+        draw: &Draw,
+        system: &ModelSystem<'_>,
+    ) -> Result<Self::Step, Self::Stop>;
+    /// Borrow the original invocation.
+    fn invocation<'s>(&self, step: &'s Self::Step) -> &'s ModelTransition;
+    /// Read the canonical outcome ordinal.
+    fn outcome_ordinal(&self, step: &Self::Step) -> Option<u64>;
+    /// Compare original steps without exposing their representation.
+    fn same_step(&self, left: &Self::Step, right: &Self::Step) -> bool;
+    /// Borrow the exact delay.
+    fn delay<'s>(&self, step: &'s Self::Step) -> &'s Rational;
+    /// Borrow the original scheduled identity.
+    fn scheduled_identity<'s>(&self, step: &'s Self::Step) -> Option<&'s ScheduledIdentity>;
+    /// Move an original step into neutral certificate data.
+    fn into_certificate_step(&self, step: Self::Step) -> CertificateStep;
+    /// Construct the original named accounting stop.
+    fn accounting_stop(&self, counter: &'static str, value: u64) -> Self::Stop;
+    /// Construct the original retained rule stop.
+    fn retained_rule_stop(&self, source: Self::Retained) -> Self::Stop;
+    /// Validate the original semantic variant, returning others intact.
+    fn retain_semantic_incomplete(
+        &self,
+        source: SharedClauseOutcome,
+    ) -> Result<Self::Retained, SharedClauseOutcome>;
+    /// Translate the original rule stop into a producer outcome.
+    fn stop_cause(&self, stop: Self::Stop) -> PlanStopCause<Self::Stop, Self::Retained>;
+}

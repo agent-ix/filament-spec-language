@@ -172,14 +172,8 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                     None => monitor.unread_key(),
                 }
                 .map_err(bounded::monitor_error)?;
-                ProbabilityProductKey::for_formula_state(
-                    reference,
-                    &raw,
-                    &key,
-                    limits.document,
-                    cancel,
-                )
-                .map_err(bounded::document_error)?
+                model_product_key(reference, &raw, Some(&key), limits.document, cancel)
+                    .map_err(bounded::document_error)?
             }
             None => key_of(system, reference, &state, limits, cancel)?,
         };
@@ -308,14 +302,8 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                     .decision_key(accepted)
                     .map_err(bounded::monitor_error)?;
                 (
-                    ProbabilityProductKey::for_formula_state(
-                        reference,
-                        &raw,
-                        &decision,
-                        limits.document,
-                        cancel,
-                    )
-                    .map_err(bounded::document_error)?,
+                    model_product_key(reference, &raw, Some(&decision), limits.document, cancel)
+                        .map_err(bounded::document_error)?,
                     true,
                 )
             }
@@ -329,14 +317,8 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                 control = Some(next);
                 let key = monitor.key(next).map_err(bounded::monitor_error)?;
                 (
-                    ProbabilityProductKey::for_formula_state(
-                        reference,
-                        &raw,
-                        &key,
-                        limits.document,
-                        cancel,
-                    )
-                    .map_err(bounded::document_error)?,
+                    model_product_key(reference, &raw, Some(&key), limits.document, cancel)
+                        .map_err(bounded::document_error)?,
                     !matches!(
                         monitor.state(next).map_err(bounded::monitor_error)?,
                         Verdict::Open { .. }
@@ -471,14 +453,8 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
                         )
                         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-                    ProbabilityProductKey::for_formula_state(
-                        reference,
-                        &raw,
-                        &monitor_key,
-                        limits.document,
-                        cancel,
-                    )
-                    .map_err(bounded::document_error)?
+                    model_product_key(reference, &raw, Some(&monitor_key), limits.document, cancel)
+                        .map_err(bounded::document_error)?
                 } else {
                     key_of(system, reference, post, limits, cancel)?
                 };

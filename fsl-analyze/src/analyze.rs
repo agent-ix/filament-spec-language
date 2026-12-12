@@ -764,7 +764,11 @@ pub use fsl_replay::SubjectBinding;
 pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
 
 /// [`checked_subject`] of a producer's model subject, with its proof bounds.
-pub use crate::engine_kernel::subject::checked_model_subject;
+pub fn checked_model_subject<'a>(
+    subject: &fsl_eval::model_subject::ModelSubject<'a>,
+) -> Option<fsl_replay::CheckedSubject<'a>> {
+    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+}
 
 /// The binding of each of `subjects`, in order: what a product closure
 /// request carries per alias (FR-1051 "No producer objects").
@@ -3366,7 +3370,11 @@ pub(crate) enum EngineReport {
     /// The value-validity arm's finding.
     Value(Box<value_check::ValueReport>),
     /// The operation-contract arm's finding.
-    Contract(Box<contract_check::ContractReport>),
+    Contract(
+        Box<
+            contract_check::ContractReport<fsl_replay::contract_check::ReproducedContractViolation>,
+        >,
+    ),
     /// An external provider's verdict, its counterexample replayed.
     Provider(Box<ProviderReport>),
     /// EN-1's state-graph record (FR-169) for the item's decisive instance.
@@ -5749,23 +5757,28 @@ fn cancelled_terminal(
         | EngineReport::ConsumingUse { original, .. } => {
             cancelled_terminal(*original, index, backend, source)
         }
-        EngineReport::Protocol(record, _) => record.into_cancelled_terminal(index, backend, source),
+        EngineReport::Protocol(record, _) => {
+            fsl_replay::cancelled_model_terminal(*record, index, backend, source)
+        }
         EngineReport::FiniteReplay(report) => {
             use crate::protocol_analysis::FiniteReplayReport;
             match *report {
                 FiniteReplayReport::Claim(claim) => match claim.refuted {
-                    Some(refuted) => refuted
-                        .record
-                        .into_cancelled_terminal(index, backend, source),
+                    Some(refuted) => fsl_replay::cancelled_model_terminal(
+                        *refuted.record,
+                        index,
+                        backend,
+                        source,
+                    ),
                     None => TerminalRecord::incomplete(
                         index,
                         backend,
                         IncompleteCause::Cancelled { source },
                     ),
                 },
-                FiniteReplayReport::UndefinedStep { refuted, .. } => refuted
-                    .record
-                    .into_cancelled_terminal(index, backend, source),
+                FiniteReplayReport::UndefinedStep { refuted, .. } => {
+                    fsl_replay::cancelled_model_terminal(*refuted.record, index, backend, source)
+                }
                 FiniteReplayReport::Replayed(_) | FiniteReplayReport::Declined { .. } => {
                     TerminalRecord::incomplete(
                         index,
@@ -5853,8 +5866,8 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
             failure,
         });
     }
-    let (terminal, original) = (*model)
-        .into_terminal_retaining(index, backend, owner, |stream| {
+    let (terminal, original) =
+        fsl_replay::retain_model_terminal(*model, index, backend, owner, |stream| {
             stream.map(|_| ProtocolDiagnosticSource::Terminal)
         })
         .map_err(|error| NativeModelRetention::Terminal(Box::new(error)))?;
