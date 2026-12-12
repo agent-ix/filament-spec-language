@@ -12,24 +12,28 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub(super) struct NativeProbabilityAdmission<'a>(ProbabilityKeyAdmission<'a>);
 
 impl<'a> NativeProbabilityAdmission<'a> {
+    #[implements("FR-204-AC-45")]
     pub(super) fn new(admission: ProbabilityKeyAdmission<'a>) -> Self {
         Self(admission)
     }
 }
 
 impl filament_exact::Reservation for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
         filament_exact::Reservation::reserve(&mut self.0, bytes)
     }
 }
 
 impl filament_canonical::Reservation for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         filament_canonical::Reservation::reserve(&mut self.0, bytes)
     }
 }
 
 impl filament_exact::IntegerDecimalBudget for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
     fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
         filament_exact::IntegerDecimalBudget::work(&mut self.0, units)
     }
@@ -60,6 +64,7 @@ impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<
         fsl_eval::simulation::model::ModelKeyBudget::preserve_key_failure(&mut self.0, original)
     }
 
+    #[implements("FR-204-AC-45")]
     fn integer(
         &mut self,
         value: &filament_exact::Integer,
@@ -76,6 +81,7 @@ impl fsl_eval::simulation::model::ModelKeyBudget for NativeProbabilityAdmission<
 }
 
 impl fsl_eval::simulation::model::ModelRestoreBudget for NativeProbabilityAdmission<'_> {
+    #[implements("FR-204-AC-45")]
     fn meter(&mut self) -> &mut filament_exact::Meter {
         fsl_eval::simulation::model::ModelRestoreBudget::meter(&mut self.0)
     }
@@ -84,18 +90,22 @@ impl fsl_eval::simulation::model::ModelRestoreBudget for NativeProbabilityAdmiss
 impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
     for NativeProbabilityAdmission<'a>
 {
+    #[implements("FR-204-AC-45")]
     fn cancel(&self) -> &'a Cancel {
         self.0.cancel()
     }
 
+    #[implements("FR-204-AC-45")]
     fn check_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
         self.0.check_storage(bytes)
     }
 
+    #[implements("FR-204-AC-45")]
     fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
         self.0.reserve_storage(bytes)
     }
 
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn encode_identity(
         &mut self,
         value: &impl filament_canonical::Encode,
@@ -104,6 +114,7 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         self.0.encode_identity(value, identity)
     }
 
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn read_identity(
         &mut self,
         bytes: &[u8],
@@ -112,6 +123,7 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         self.0.read_identity(bytes, identity)
     }
 
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
     fn refusal(
         &mut self,
         error: fsl_eval::simulation::model::ModelKeyError,
@@ -119,6 +131,7 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         self.0.refusal(error)
     }
 
+    #[implements("FR-204-AC-45")]
     fn expansion_refusal(
         &mut self,
         error: fsl_eval::simulation::model::ModelKeyExpansionError,
@@ -126,6 +139,7 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         self.0.expansion_refusal(error)
     }
 
+    #[implements("FR-920-AC-15")]
     fn digital_key_with_delay(
         &mut self,
         input: fsl_replay::DigitalProductKeyInput,
@@ -146,6 +160,7 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         )
     }
 
+    #[implements("FR-196-AC-28", "FR-920-AC-11", "FSpec-FR-725-AC-14")]
     fn general_region_key(
         &mut self,
         key: &fsl_replay::RegionKey,
@@ -171,6 +186,7 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         )
     }
 
+    #[implements("FR-204-AC-45")]
     fn clone_general_control(
         &mut self,
         control: &fsl_replay::GeneralLongRunControl,
