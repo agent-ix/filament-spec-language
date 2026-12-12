@@ -29,6 +29,7 @@ fn fixture() -> Fixture {
          model M = {package:?};\n\
          record Money {{ amount_minor: Integer; }}\n\
          record MoneyAlt {{ amount_minor: Integer; }}\n\
+         tuple Pair(Integer, Integer);\n\
          union Shape {{ Empty, Circle(Integer), Rect(Integer, Integer) }}\n\
          function shape using v(): Shape pure {{ Shape::Empty }}\n\
          function occurredAt using v(e: M::OrderPlaced): Integer pure {{ e.occurred_at }}\n\
@@ -255,6 +256,36 @@ fn missing_required_model_field_row_refuses_before_model_intake() {
     ));
 }
 
+#[trace("FR-531-AC-22")]
+#[test]
+fn missing_model_declaration_row_refuses_before_model_intake() {
+    let fixture = fixture();
+    let mut file: serde_json::Value = serde_json::from_slice(
+        &fixture
+            .supply
+            .identities
+            .to_bytes(&fixture.package)
+            .expect("identity fixture encodes"),
+    )
+    .expect("identity JSON parses");
+    let declarations = file["declarations"]
+        .as_array_mut()
+        .expect("declaration array");
+    assert!(!declarations.is_empty(), "fixture has model declarations");
+    declarations.remove(0);
+    let bytes = serde_json::to_vec(&file).expect("identity fixture reserializes");
+    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let identities = fsl_package::ReadIdentityRows::read(&bytes, &fixture.package, &mut budget)
+        .expect("the missing declaration remains individually well-formed");
+    assert!(!gate(
+        &fixture,
+        &AbstractModelJoinSupply {
+            identities,
+            equality: fixture.supply.equality.clone(),
+        },
+    ));
+}
+
 #[trace("FR-531-AC-12")]
 #[test]
 fn missing_source_union_row_refuses_before_model_intake() {
@@ -267,6 +298,36 @@ fn missing_source_union_row_refuses_before_model_intake() {
         fixture.supply.identities.source_records().to_vec(),
         Vec::new(),
     );
+    assert!(!gate(
+        &fixture,
+        &AbstractModelJoinSupply {
+            identities,
+            equality: fixture.supply.equality.clone(),
+        },
+    ));
+}
+
+#[trace("FR-531-AC-12")]
+#[test]
+fn missing_source_tuple_row_refuses_before_model_intake() {
+    let fixture = fixture();
+    assert_eq!(fixture.supply.identities.source_tuples().len(), 1);
+    let mut file: serde_json::Value = serde_json::from_slice(
+        &fixture
+            .supply
+            .identities
+            .to_bytes(&fixture.package)
+            .expect("identity fixture encodes"),
+    )
+    .expect("identity JSON parses");
+    let tuples = file["source_tuples"]
+        .as_array_mut()
+        .expect("source tuple array");
+    tuples.pop().expect("one source tuple row");
+    let bytes = serde_json::to_vec(&file).expect("identity fixture reserializes");
+    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let identities = fsl_package::ReadIdentityRows::read(&bytes, &fixture.package, &mut budget)
+        .expect("the incomplete tuple inventory is individually well-formed");
     assert!(!gate(
         &fixture,
         &AbstractModelJoinSupply {
@@ -353,10 +414,43 @@ fn missing_equality_application_row_refuses_before_model_intake() {
     assert!(!gate(&fixture, &supply));
 }
 
+#[trace("FR-531-AC-16")]
+#[test]
+fn missing_equality_fact_row_refuses_before_model_intake() {
+    let fixture = equality_fixture();
+    let mut facts = fixture.supply.equality.facts().to_vec();
+    assert!(!facts.is_empty(), "the equality fixture has fact rows");
+    facts.pop();
+    let equality = fsl_package::ReadEqualityRows::of_rows(
+        &fixture.package,
+        fixture.supply.equality.applications().to_vec(),
+        facts,
+        fixture.supply.equality.source_units().to_vec(),
+    );
+    assert!(!gate(
+        &fixture,
+        &AbstractModelJoinSupply {
+            identities: fixture.supply.identities.clone(),
+            equality,
+        },
+    ));
+}
+
 #[trace("FR-531-AC-13")]
 #[test]
 fn a_well_formed_alternate_identity_join_changes_the_admitted_mapping() {
     let fixture = fixture();
+    let selected_model_records = fixture
+        .package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .filter(|node| fixture.package.model_record_fields(&node.node_id).is_ok())
+        .count();
+    assert_eq!(
+        selected_model_records, 22,
+        "fixture selects 22 model records"
+    );
     assert!(
         gate(&fixture, &fixture.supply),
         "original source supply admits"

@@ -15,11 +15,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ExactTypeProjection,
-    ExactTypeProjectionError, FunctionForm, NativeJoinBudget, RequirementItemRow, ScalarTypeForm,
-    SelectedExactDeclarationForm, SelectedExactDeclarationRow, SelectedExactFieldRow,
-    SelectedExactIdentities, SelectedExactIdentity, SelectedSourceObjectRow, SelectedSourceObjects,
-    SelectedSourceOperationRow, SelectedSourceOperations, SelectedSourceRecordRow,
-    SelectedSourceUnionRow,
+    ExactTypeProjectionError, FunctionForm, ModelForm, NativeJoinBudget, RequirementItemRow,
+    ScalarTypeForm, SelectedExactDeclarationForm, SelectedExactDeclarationRow,
+    SelectedExactFieldRow, SelectedExactIdentities, SelectedExactIdentity, SelectedSourceObjectRow,
+    SelectedSourceObjects, SelectedSourceOperationRow, SelectedSourceOperations,
+    SelectedSourceRecordRow, SelectedSourceUnionRow,
 };
 use filament_exact::{
     EffectiveId, MemberId, MemberOwner, NodeKey, Origin, OriginalDeclarationKey, Role, UnitId,
@@ -545,11 +545,9 @@ impl<'p> BarePackage<'p> {
     #[implements("FR-531-AC-22", "FR-531-AC-16")]
     pub fn has_complete_model_supply(&self) -> bool {
         if self.identities().is_none() {
-            eprintln!("complete supply failed: joined identities missing");
             return false;
         }
         let Some(supply) = &self.supply else {
-            eprintln!("complete supply failed: supply missing");
             return false;
         };
 
@@ -560,48 +558,76 @@ impl<'p> BarePackage<'p> {
             .iter()
             .any(|row| !declaration_nodes.insert(&row.structural_node))
         {
-            eprintln!("complete supply failed: duplicate declaration node");
             return false;
         }
         let mut required_exact_declarations = BTreeSet::new();
         let mut required_model_records = BTreeSet::new();
+        let mut required_model_tuples = BTreeSet::new();
+        let mut required_model_unions = BTreeSet::new();
         let mut required_source_records = BTreeSet::new();
+        let mut required_source_tuples = BTreeSet::new();
         let mut required_source_unions = BTreeSet::new();
+        let mut required_source_units = BTreeSet::new();
+        let graph = wire_graph(self.package).ok();
         for node in &self.package.resolved_graph().nodes {
-            let Some(CheckedNodeKind::CompositeType(form)) = self.package.node_kind(&node.node_id)
-            else {
-                continue;
+            let kind = self.package.node_kind(&node.node_id);
+            if kind == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Unit))
+                && matches!(
+                    &node.owner,
+                    Some(filament_contract_model::CheckedNodeOwner::Source { .. })
+                )
+            {
+                required_source_units.insert(node.node_id.clone());
+            }
+            if kind == Some(CheckedNodeKind::Model(ModelForm::TupleValueType)) {
+                required_model_tuples.insert(node.node_id.clone());
+            }
+            if kind == Some(CheckedNodeKind::Model(ModelForm::VariantType)) {
+                required_model_unions.insert(node.node_id.clone());
+            }
+            let model_record = kind == Some(CheckedNodeKind::Model(ModelForm::RecordValueType));
+            let model_object = kind == Some(CheckedNodeKind::Model(ModelForm::ObjectType));
+            let source_composite = match kind {
+                Some(CheckedNodeKind::CompositeType(form)) => Some(form),
+                _ => None,
             };
-            if node.declaration.is_none() {
+            if model_record && self.package.model_record_fields(&node.node_id).is_ok() {
+                required_exact_declarations.insert(node.node_id.clone());
+                required_model_records.insert(node.node_id.clone());
+            }
+            if model_object && self.package.model_object_fields(&node.node_id).is_ok() {
+                required_exact_declarations.insert(node.node_id.clone());
+            }
+            if !model_record && source_composite.is_none() || node.declaration.is_none() {
                 continue;
             }
-            match (&node.owner, form) {
-                (
-                    Some(filament_contract_model::CheckedNodeOwner::Model { .. }),
-                    filament_contract_model::CompositeTypeForm::Record,
-                ) => {
-                    required_exact_declarations.insert(node.node_id.clone());
-                    required_model_records.insert(node.node_id.clone());
+            if let Some(form) = source_composite {
+                match (&node.owner, form) {
+                    (
+                        Some(filament_contract_model::CheckedNodeOwner::Source { .. }),
+                        filament_contract_model::CompositeTypeForm::Record,
+                    ) => {
+                        required_source_records.insert(node.node_id.clone());
+                    }
+                    (
+                        Some(filament_contract_model::CheckedNodeOwner::Source { .. }),
+                        filament_contract_model::CompositeTypeForm::Union,
+                    ) => {
+                        required_source_unions.insert(node.node_id.clone());
+                    }
+                    _ => {}
                 }
-                (
-                    Some(filament_contract_model::CheckedNodeOwner::Model { .. }),
-                    filament_contract_model::CompositeTypeForm::Union,
-                ) => {
-                    required_exact_declarations.insert(node.node_id.clone());
-                }
-                (
-                    Some(filament_contract_model::CheckedNodeOwner::Source { .. }),
-                    filament_contract_model::CompositeTypeForm::Record,
-                ) => {
-                    required_source_records.insert(node.node_id.clone());
-                }
-                (
-                    Some(filament_contract_model::CheckedNodeOwner::Source { .. }),
-                    filament_contract_model::CompositeTypeForm::Union,
-                ) => {
-                    required_source_unions.insert(node.node_id.clone());
-                }
-                _ => {}
+            }
+            if self.package.node_kind(&node.node_id)
+                == Some(CheckedNodeKind::CompositeType(
+                    filament_contract_model::CompositeTypeForm::Tuple,
+                ))
+                && matches!(
+                    &node.owner,
+                    Some(filament_contract_model::CheckedNodeOwner::Source { .. })
+                )
+            {
+                required_source_tuples.insert(node.node_id.clone());
             }
         }
         let supplied_exact_declarations: BTreeSet<_> = supply
@@ -615,24 +641,27 @@ impl<'p> BarePackage<'p> {
             &supplied_exact_declarations,
             supply.identities.declarations().len(),
         ) {
-            eprintln!("complete supply failed: exact declaration inventory required={:?}, supplied={:?}, count={}", required_exact_declarations, supplied_exact_declarations, supply.identities.declarations().len());
+            eprintln!(
+                "gate exact declarations failed required={} supplied={}",
+                required_exact_declarations.len(),
+                supplied_exact_declarations.len()
+            );
             return false;
         }
         let mut required_model_fields = BTreeSet::new();
         for node in &required_model_records {
-            let Some(Ok(projection)) = self.projections.get(node) else {
-                eprintln!("complete supply failed: missing model record projection {node:?}");
+            let Some(record_key) = graph.as_ref().and_then(|graph| graph.key(node).ok()) else {
+                eprintln!("gate model graph key failed {node:?}");
                 return false;
             };
-            let Some(record) = projection.record_view() else {
-                eprintln!("complete supply failed: no model record view {node:?}");
+            let Ok(record) = self.package.model_record_fields(node) else {
+                eprintln!("gate model_record_fields failed {node:?}");
                 return false;
             };
             for field in record.fields() {
-                let Ok(member) = MemberId::new(
-                    MemberOwner::Node(record.record_key().clone()),
-                    field.ir_identity(),
-                ) else {
+                let Ok(member) =
+                    MemberId::new(MemberOwner::Node(record_key.clone()), field.identity())
+                else {
                     return false;
                 };
                 required_model_fields.insert((node.clone(), member));
@@ -648,10 +677,9 @@ impl<'p> BarePackage<'p> {
             || supplied_model_fields != required_model_fields
         {
             eprintln!(
-                "complete supply failed: model fields required={:?}, supplied={:?}, count={}",
-                required_model_fields,
-                supplied_model_fields,
-                supply.identities.fields().len()
+                "gate model fields failed required={} supplied={}",
+                required_model_fields.len(),
+                supplied_model_fields.len()
             );
             return false;
         }
@@ -667,10 +695,27 @@ impl<'p> BarePackage<'p> {
             supply.identities.source_records().len(),
         ) {
             eprintln!(
-                "complete supply failed: source records required={:?}, supplied={:?}, count={}",
-                required_source_records,
-                supplied_source_records,
-                supply.identities.source_records().len()
+                "gate source records failed required={} supplied={}",
+                required_source_records.len(),
+                supplied_source_records.len()
+            );
+            return false;
+        }
+        let supplied_source_tuples: BTreeSet<_> = supply
+            .identities
+            .source_tuples()
+            .iter()
+            .map(|row| row.structural_node.clone())
+            .collect();
+        if !exact_node_inventory_matches(
+            &required_source_tuples,
+            &supplied_source_tuples,
+            supply.identities.source_tuples().len(),
+        ) {
+            eprintln!(
+                "gate source tuples failed required={} supplied={}",
+                required_source_tuples.len(),
+                supplied_source_tuples.len()
             );
             return false;
         }
@@ -686,11 +731,36 @@ impl<'p> BarePackage<'p> {
             supply.identities.source_unions().len(),
         ) {
             eprintln!(
-                "complete supply failed: source unions required={:?}, supplied={:?}, count={}",
-                required_source_unions,
-                supplied_source_unions,
-                supply.identities.source_unions().len()
+                "gate source unions failed required={} supplied={}",
+                required_source_unions.len(),
+                supplied_source_unions.len()
             );
+            return false;
+        }
+        let supplied_model_tuples: BTreeSet<_> = supply
+            .identities
+            .model_tuples()
+            .iter()
+            .map(|row| row.structural_node.clone())
+            .collect();
+        if !exact_node_inventory_matches(
+            &required_model_tuples,
+            &supplied_model_tuples,
+            supply.identities.model_tuples().len(),
+        ) {
+            return false;
+        }
+        let supplied_model_unions: BTreeSet<_> = supply
+            .identities
+            .model_unions()
+            .iter()
+            .map(|row| row.structural_node.clone())
+            .collect();
+        if !exact_node_inventory_matches(
+            &required_model_unions,
+            &supplied_model_unions,
+            supply.identities.model_unions().len(),
+        ) {
             return false;
         }
         // Selecting succeeds only after the native join has rejected duplicate
@@ -701,11 +771,6 @@ impl<'p> BarePackage<'p> {
             .checked_term_data()
             .map_or(&[][..], |data| data.equality_decisions.as_slice());
         let Some(equality) = supply.equality else {
-            eprintln!(
-                "complete supply failed: equality absent but expected {} and self {}",
-                expected.len(),
-                self.equality.len()
-            );
             return expected.is_empty() && self.equality.is_empty();
         };
 
@@ -718,13 +783,35 @@ impl<'p> BarePackage<'p> {
             .iter()
             .map(|row| (&row.application, &row.occurrence))
             .collect();
+        let supplied_units: BTreeSet<_> = equality
+            .source_units()
+            .iter()
+            .map(|row| row.structural_node.clone())
+            .collect();
+        if !exact_node_inventory_matches(
+            &required_source_units,
+            &supplied_units,
+            equality.source_units().len(),
+        ) {
+            eprintln!(
+                "gate source units failed required={} supplied={}",
+                required_source_units.len(),
+                supplied_units.len()
+            );
+            return false;
+        }
         let complete = equality_application_inventory_matches(&expected_rows, &supplied_rows)
             && self.equality.len() == expected.len()
             && expected
                 .iter()
                 .all(|row| matches!(self.equality.get(&row.application), Some(Ok(_))));
         if !complete {
-            eprintln!("complete supply failed: equality expected={expected_rows:?}, supplied={supplied_rows:?}, self={}", self.equality.len());
+            eprintln!(
+                "gate equality failed expected={} supplied={} joined={}",
+                expected_rows.len(),
+                supplied_rows.len(),
+                self.equality.len()
+            );
         }
         complete
     }
