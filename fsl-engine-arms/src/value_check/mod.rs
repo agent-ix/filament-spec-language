@@ -199,6 +199,7 @@ struct Digit {
 }
 
 /// The integer values of `interval`, in ascending order.
+#[implements("FSpec-FR-484-AC-1")]
 fn integers(interval: &IntegerInterval) -> impl Iterator<Item = Integer> {
     let upper = interval.upper().clone();
     let mut next = Some(interval.lower().clone());
@@ -213,6 +214,7 @@ fn integers(interval: &IntegerInterval) -> impl Iterator<Item = Integer> {
 }
 
 /// The iterator over `domain`'s values, in order.
+#[implements("FSpec-FR-484-AC-1")]
 fn values(domain: &ParameterDomain) -> Box<dyn Iterator<Item = Value>> {
     match domain {
         ParameterDomain::Integers(Some(interval)) => {
