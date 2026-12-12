@@ -3316,6 +3316,7 @@ pub(super) fn original_definition_text<'a>(
     Ok(token.definition.get())
 }
 
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
 fn prepare_native<M: MemoryModel>(
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
@@ -3409,6 +3410,7 @@ fn classify_prefix(
     }
 }
 
+#[implements("FR-895-AC-58")]
 fn own_text<M: MemoryModel>(
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
@@ -3505,6 +3507,7 @@ fn own_recording<M: MemoryModel>(
     Ok(())
 }
 
+#[implements("FR-895-AC-58")]
 fn own_workflow_key<M: MemoryModel>(
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
@@ -3525,6 +3528,7 @@ fn own_workflow_key<M: MemoryModel>(
     .map_err(RecordingRefusal::native_prefix_failure)
 }
 
+#[implements("FR-895-AC-58")]
 fn retain_selected<M: MemoryModel>(
     operations: &super::NativeRecordingOperations<M>,
     native: super::NativeSubject<'_, '_, M>,
