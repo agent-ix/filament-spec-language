@@ -1324,7 +1324,6 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     }
 }
 
-#[implements("FR-531-AC-12", "FR-531-AC-15")]
 fn bare_from_abstract_model_join_supply<'p, O>(
     package: &'p filament_contract_model::CheckedPackageV2,
     supply: &'p AbstractModelJoinSupply,
@@ -1339,9 +1338,6 @@ fn bare_from_abstract_model_join_supply<'p, O>(
             join_budget,
         )
         .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-    if !bare.has_complete_model_supply() {
-        return Err(ZoneCertificateRefusal::UnsupportedItem);
-    }
     Ok(bare)
 }
 

@@ -280,20 +280,21 @@ facade. Every site in the Context table is cut before the writer is extracted:
    also carries `AbstractModelJoinSupply`, containing only the emitted
    identity and equality rows needed to join the admitted abstract package
    into checker-owned model intake. The package bytes do not confirm that
-   these rows came from the same source operation as the package. Before
-   intake, the checker re-reads the rows against the admitted package, checks
-   their node references and application inventory, rejects duplicate,
-   contradictory, incomplete or inconsistent rows, and uses them only as
+   these rows came from the same source operation as the package. The checker
+   joins the supplied rows against the admitted package and uses them only as
    joins; it does not trust a producer-computed verdict or derived model.
+   Missing rows retain the existing deferred refusal of the reader or
+   projection that needs them; this boundary adds no whole-inventory
+   completeness refusal before model intake.
    The package-native join rejects a model declaration row whose
    `original_identity` differs from the admitted declaration at its held
    structural node. It does accept a swap of the `record_key` values on two
    held source-record rows when both keys are valid package nodes. That
    producer-supplied association changes which record key the bare model
    assigns to each source record and can change which model a claim reaches.
-   The checker validates the rows' package references and completeness, but
-   the package does not authenticate that this key-to-record association came
-   from the source operation that emitted the package. The two-row swap is
+   The checker validates the rows it joins, but the package does not
+   authenticate that this key-to-record association came from the source
+   operation that emitted the package. The two-row swap is
    pinned by a test that shows the changed model-world mapping. This semantic
    residual is separate from the accepted `RawSourceRef` diagnostic-
    attribution choice above. Deriving these associations from a future wire
