@@ -1440,13 +1440,13 @@ mod tests {
             EmitLimits::fixture(),
         )
         .expect("strict package emission");
-        let identities = fsl_package::identity_rows(
+        let identities = fsl_package_read::source_read::identity_rows(
             &read.emission(),
             read.admitted(),
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("original emitted identity rows");
-        let equality = fsl_package::equality_witness(
+        let equality = fsl_package_read::source_read::equality_witness(
             &read.emission(),
             read.admitted(),
             &mut V2ReadLimits::fixture().native_join_budget(),
@@ -1486,7 +1486,7 @@ mod tests {
             .protocol_node_keys("Frames")
             .expect("native protocol keys");
         let slot = bare
-            .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
+            .select_protocol_slot(&fsl_package_read::ProtocolSlotDescriptor::new(
                 keys.clause().expect("original clause key").clone(),
                 "captures".to_owned(),
                 Some(0),

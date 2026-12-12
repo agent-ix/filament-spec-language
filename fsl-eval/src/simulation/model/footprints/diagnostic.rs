@@ -26,9 +26,9 @@ use super::{
 };
 
 enum OperationFootprintRoute<'a> {
-    Source(&'a fsl_package::CheckedPackage),
+    Source(&'a fsl_package_base::CheckedPackage),
     Package {
-        world: &'a fsl_package::BareWorld,
+        world: &'a fsl_package_read::BareWorld,
         clauses: &'a [crate::value::ProjectedClause],
     },
 }
@@ -36,15 +36,15 @@ enum OperationFootprintRoute<'a> {
 enum NodeReadsRoute<'a> {
     Source {
         name: &'a str,
-        package: &'a fsl_package::CheckedPackage,
+        package: &'a fsl_package_base::CheckedPackage,
         protocol: &'a CheckedProtocol,
         body: &'a CheckedBody,
     },
     Package {
         name: &'a str,
-        world: &'a fsl_package::BareWorld,
-        slot: &'a fsl_package::BareSlot,
-        projection: &'a fsl_package::ReaderProtocolProjection,
+        world: &'a fsl_package_read::BareWorld,
+        slot: &'a fsl_package_read::BareSlot,
+        projection: &'a fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
         over_key: &'a NodeKey,
     },
 }
@@ -242,7 +242,7 @@ impl ModelSystem<'_> {
         receiver: &ObjectReference,
         arguments: &[(String, Value)],
         selected: &Arc<BTreeSet<NodeKey>>,
-        world: &fsl_package::BareWorld,
+        world: &fsl_package_read::BareWorld,
         clauses: &[crate::value::ProjectedClause],
         identity: IdentityLimits,
         construct: &DiagnosticValueConstructor<'_>,
@@ -271,7 +271,7 @@ impl ModelSystem<'_> {
         receiver: &ObjectReference,
         arguments: &[(String, Value)],
         selected: Option<&BTreeSet<NodeKey>>,
-        world: &fsl_package::BareWorld,
+        world: &fsl_package_read::BareWorld,
         clauses: &[crate::value::ProjectedClause],
         _identity: IdentityLimits,
         construct: &DiagnosticValueConstructor<'_>,
@@ -322,9 +322,9 @@ impl ModelSystem<'_> {
     pub(crate) fn diagnostic_package_node_reads(
         &self,
         name: &str,
-        world: &fsl_package::BareWorld,
-        slot: &fsl_package::BareSlot,
-        projection: &fsl_package::ReaderProtocolProjection,
+        world: &fsl_package_read::BareWorld,
+        slot: &fsl_package_read::BareSlot,
+        projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
         over_key: &NodeKey,
         over: Option<&ObjectReference>,
         identity: IdentityLimits,

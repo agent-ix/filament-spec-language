@@ -11,7 +11,8 @@ use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_foundation::diagnostic::DiagnosticFrameError;
-use fsl_package::{BareWorld, ReaderProtocolProjection};
+use fsl_package_read::BareWorld;
+use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
 
 /// Original native location and occurrence products for one admitted context.
 ///

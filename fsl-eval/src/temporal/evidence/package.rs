@@ -20,16 +20,19 @@ use filament_checked::model::temporal::{
 };
 use filament_eval::CallFailure;
 use filament_exact::Meter;
-use fsl_package::checked_views::{
+use fsl_package_read::checked_views::{
     activation_relation, instance_bound_atoms as view_bound_atoms, temporal_subject,
     ActivationArgument as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
     TemporalSubjectView, ViewRefusal,
 };
-use fsl_package::{
-    AdmittedPackageRead, BarePackage, CheckedNodeId, CheckedNodeKind, CheckedOccurrence,
-    CheckedPackageV2, CheckedSelection, Emission, ExactTypeProjection, ExactTypeProjectionError,
-    NativeJoinBudget, SelectedExactIdentities, TemporalBinding,
+use filament_contract_model::{
+    CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedPackageV2, CheckedSelection,
+    ExactTypeProjection, ExactTypeProjectionError, NativeJoinBudget, SelectedExactIdentities,
+    TemporalBinding,
 };
+use fsl_package_base::Emission;
+use fsl_package_read::BarePackage;
+use fsl_package_read::source_read::AdmittedPackageRead;
 use fsl_package_base::TemporalClauseRef;
 
 use super::call::{
@@ -145,7 +148,7 @@ pub enum PackageMismatch {
     /// package joined the source's selected identities (FR-358). IR's own
     /// refusal; the identities are neither empty nor unknown.
     #[error("the native join budget was consumed: {0}")]
-    Exhausted(Box<fsl_package::NativeJoinFailure>),
+    Exhausted(Box<fsl_package_base::NativeJoinFailure>),
 }
 
 /// The source a route that holds one keeps for the cross-check of FR-515:
@@ -158,12 +161,12 @@ struct SourceCheck<'p> {
 
 /// The time unit a clock counts in; none for an event-position clock, which
 /// counts positions.
-pub(super) fn clock_time_unit(clock: &fsl_package::ClockConfiguration) -> Option<&str> {
+pub(super) fn clock_time_unit(clock: &filament_contract_model::ClockConfiguration) -> Option<&str> {
     match clock {
-        fsl_package::ClockConfiguration::EventPosition { .. } => None,
-        fsl_package::ClockConfiguration::FixedSample { unit, .. }
-        | fsl_package::ClockConfiguration::Timed { unit } => Some(unit),
-        fsl_package::ClockConfiguration::TimestampedEvent { timestamp_unit } => {
+        filament_contract_model::ClockConfiguration::EventPosition { .. } => None,
+        filament_contract_model::ClockConfiguration::FixedSample { unit, .. }
+        | filament_contract_model::ClockConfiguration::Timed { unit } => Some(unit),
+        filament_contract_model::ClockConfiguration::TimestampedEvent { timestamp_unit } => {
             Some(timestamp_unit)
         }
     }
@@ -181,7 +184,7 @@ fn package_declares_unit(package: &CheckedPackageV2, unit: &str) -> bool {
                 .is_some_and(|last| last.as_ref() == unit)
         }) && package.node_kind(&node.node_id)
             == Some(CheckedNodeKind::ScalarType(
-                fsl_package::contract_model::ScalarTypeForm::Unit,
+                filament_contract_model::ScalarTypeForm::Unit,
             ))
     })
 }
@@ -409,7 +412,7 @@ impl<'p> EvidencePackage<'p> {
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, PackageMismatch> {
         let identities = match source.as_ref().map(|held| {
-            fsl_package::CheckedPackage::selected_rows(held.read.source())
+            fsl_package_base::CheckedPackage::selected_rows(held.read.source())
                 .exact_identities(held.read.admitted(), budget)
         }) {
             Some(Ok(identities)) => identities,
@@ -417,7 +420,7 @@ impl<'p> EvidencePackage<'p> {
                 if fsl_semantics::model::intake::is_native_budget_denial(&refusal) =>
             {
                 return Err(PackageMismatch::Exhausted(Box::new(
-                    fsl_package::NativeJoinFailure::from(refusal).with_budget(budget),
+                    fsl_package_base::NativeJoinFailure::from(refusal).with_budget(budget),
                 )));
             }
             Some(Err(_)) | None => SelectedExactIdentities::empty(),
@@ -459,7 +462,7 @@ impl<'p> EvidencePackage<'p> {
                         if fsl_semantics::model::intake::is_native_budget_denial(&denial) =>
                     {
                         return Err(PackageMismatch::Exhausted(Box::new(
-                            fsl_package::NativeJoinFailure::from(denial).with_budget(budget),
+                            fsl_package_base::NativeJoinFailure::from(denial).with_budget(budget),
                         )));
                     }
                     projection => projection,
@@ -844,9 +847,9 @@ fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>
 
 /// The interval of a package entry as [`operation_of`] keys the checked one.
 fn graph_key(node: &FormulaNodeUse<'_>) -> Option<Option<IntervalKey>> {
-    use fsl_package::CheckedIntervalEnd::Closed;
-    use fsl_package::CheckedOperationInterval as Interval;
-    let pair = |bound: &fsl_package::CheckedOperationRational| {
+    use filament_contract_model::CheckedIntervalEnd::Closed;
+    use filament_contract_model::CheckedOperationInterval as Interval;
+    let pair = |bound: &filament_contract_model::CheckedOperationRational| {
         (bound.numerator.to_string(), bound.denominator.to_string())
     };
     Some(match node.interval.as_ref() {

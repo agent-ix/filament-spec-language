@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use fsl_package::{CheckedNodeId, ClockConfiguration};
+use filament_contract_model::{CheckedNodeId, ClockConfiguration};
 
 use super::binding::AuthenticatedBinding;
 use super::limits::{EvidenceCounter, TemporalEvidenceLimits};

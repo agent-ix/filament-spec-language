@@ -139,7 +139,7 @@ pub use value_invariants::{
 // moves to `fsl-semantics`). `CheckedPackage` (S4 in-process) is layer 4's
 // own canonical type, imported from `fsl-package` and re-exported by none of
 // this crate (FR-087-AC-9 as amended): callers name it at
-// `fsl_package::CheckedPackage` and bring `CheckedPackageEvaluation` into
+// `fsl_package_base::CheckedPackage` and bring `CheckedPackageEvaluation` into
 // scope to call it.
 use filament_checked::model::hyper::CheckedModelRelation;
 use filament_checked::CheckedNode;
@@ -147,10 +147,10 @@ use filament_eval::{
     CallAdmissionFailure, CallAdmissionLocus, CallFailure, Evaluation, FamilyOutcome,
 };
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 
 fn protocol_reference_failure(
-    authority: &fsl_package::AdmittedProtocolObservation<'_>,
+    authority: &fsl_package_read::evaluation_view::AdmittedProtocolObservation<'_>,
     binder: NodeKey,
     failure: fsl_semantics::model::observation::AdmissionFailure,
 ) -> CallFailure {
@@ -219,7 +219,7 @@ fn occurrence_record(
 /// FR-390 "Typed projection admission": a reader-backed slot whose admitted
 /// expression has no projection is refused `unknown_required_feature`/
 /// `unsupported-feature` at its node, before evaluation and with no charge.
-fn unsupported_projection(unsupported: &fsl_package::UnsupportedView) -> CallFailure {
+fn unsupported_projection(unsupported: &fsl_package_read::reader_protocol_projection::UnsupportedView) -> CallFailure {
     let (code, cause) = unsupported.catalog();
     let mut record = occurrence_record(code, cause, Vec::new());
     record
@@ -1295,7 +1295,7 @@ pub enum TemporalUseFailure {
     Call(#[from] CallFailure),
     /// The original consuming-use or native-accounting refusal.
     #[error(transparent)]
-    Use(#[from] fsl_package::occurrence_source::UseSourceRefusal),
+    Use(#[from] fsl_package_read::occurrence_source::UseSourceRefusal),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1483,7 +1483,7 @@ pub(crate) fn evaluate_model_guard_at_claim(
 /// The most formula uses a pre-order walk of a source formula visits: the
 /// view's own bound (FR-515 `FormulaTooLarge`), so the source route names no
 /// atom the package's view could not list.
-const FORMULA_USES: u64 = fsl_package::checked_views::FORMULA_VISITS;
+const FORMULA_USES: u64 = fsl_package_read::checked_views::FORMULA_VISITS;
 
 /// The formula nodes of `formula` in pre-order, one entry per use, until
 /// `stop` accepts an entry or the walk ends; returns the accepted position
@@ -2671,7 +2671,7 @@ fn evaluate_declaration(
 /// remains, so a locus is never a guess (FSpec FR-484: the innermost
 /// undefined subexpression).
 pub fn expression_locus(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     location: &filament_semantic_value::location::ExpressionLocation,
 ) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
     let graph = package.checked();
@@ -2716,14 +2716,14 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     fn evaluate_aggregate_component(
         &self,
         clause: &NodeKey,
-        slot: &fsl_package::CheckedUseLocationSlot,
+        slot: &filament_contract_model::CheckedUseLocationSlot,
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
         meter: &mut Meter,
         context: Option<(
             &filament_semantic_value::provenance::OccurrenceKey,
-            &mut fsl_package::NativeJoinBudget,
+            &mut filament_contract_model::NativeJoinBudget,
         )>,
     ) -> Result<Option<Evaluation>, TemporalUseFailure>;
     /// Call the named function: `function.call`, then its body. Refused
@@ -2859,8 +2859,8 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
     /// Evaluate a slot already selected by one admitted evaluation view.
     fn evaluate_selected_protocol_slot(
         &self,
-        view: &fsl_package::AdmittedEvaluationView<'_>,
-        selected: &fsl_package::SelectedProtocolTerm<'_, '_>,
+        view: &fsl_package_read::evaluation_view::AdmittedEvaluationView<'_>,
+        selected: &fsl_package_read::evaluation_view::SelectedProtocolTerm<'_, '_>,
         supply: &ProtocolSupply<'_>,
         meter: &mut Meter,
     ) -> Result<ProtocolSlotEvaluation, CallFailure>;
@@ -2977,7 +2977,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut fsl_package::NativeJoinBudget,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = (claim, native_budget);
         self.evaluate_holds(atom, over, captures, objects, meter)
@@ -2996,7 +2996,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut fsl_package::NativeJoinBudget,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = (claim, native_budget);
         self.evaluate_package_capture(clause, index, over, captures, objects, meter)
@@ -3016,7 +3016,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut fsl_package::NativeJoinBudget,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = (claim, native_budget);
         self.evaluate_model_holds(
@@ -3042,7 +3042,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         observation: ObservationIdentity,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut fsl_package::NativeJoinBudget,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<ClauseEvaluation, TemporalUseFailure> {
         let _ = (claim, native_budget);
         self.evaluate_holds_traced(atom, binders, objects, observation, meter)
@@ -3059,7 +3059,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut fsl_package::NativeJoinBudget,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = (claim, native_budget);
         self.evaluate_guard(clause, over, objects, meter)
@@ -3078,7 +3078,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        native_budget: &mut fsl_package::NativeJoinBudget,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = (claim, native_budget);
         self.evaluate_model_guard(
@@ -3291,7 +3291,7 @@ mod admitted_view_sealed {
     pub trait Sealed {}
 }
 
-impl admitted_view_sealed::Sealed for fsl_package::AdmittedEvaluationView<'_> {}
+impl admitted_view_sealed::Sealed for fsl_package_read::evaluation_view::AdmittedEvaluationView<'_> {}
 
 /// Protocol-slot evaluation through an admitted package view.
 ///
@@ -3308,7 +3308,7 @@ impl admitted_view_sealed::Sealed for fsl_package::AdmittedEvaluationView<'_> {}
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// use fsl_semantics::source::{CheckedBody, CheckedNode};
 /// fn from_checked(node: &CheckedNode<'_>, term: &CheckedBody) {
 ///     let _: TermHandle<'_, '_> = node.into();
@@ -3317,25 +3317,25 @@ impl admitted_view_sealed::Sealed for fsl_package::AdmittedEvaluationView<'_> {}
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// use filament_exact::NodeKey;
 /// fn from_node(node: NodeKey) { let _: TermHandle<'_, '_> = node.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
-/// use fsl_package::AdmittedPackageRead;
+/// use fsl_package_read::evaluation_view::TermHandle;
+/// use fsl_package_read::source_read::AdmittedPackageRead;
 /// fn from_read(read: &AdmittedPackageRead<'_>) { let _: TermHandle<'_, '_> = read.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// use fsl_semantics::library::ImportView;
 /// fn from_import(view: &ImportView) { let _: TermHandle<'_, '_> = view.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// fn from_bytes(bytes: &[u8]) { let _: TermHandle<'_, '_> = bytes.into(); }
 /// fn from_integer(value: usize) { let _: TermHandle<'_, '_> = value.into(); }
 /// ```
@@ -3357,7 +3357,7 @@ pub trait AdmittedEvaluationViewEvaluation: admitted_view_sealed::Sealed {
     ) -> Result<ProtocolSlotEvaluation, CallFailure>;
 }
 
-impl AdmittedEvaluationViewEvaluation for fsl_package::AdmittedEvaluationView<'_> {
+impl AdmittedEvaluationViewEvaluation for fsl_package_read::evaluation_view::AdmittedEvaluationView<'_> {
     fn evaluate_protocol_slot(
         &self,
         slot: &ProtocolSlot,
@@ -3376,7 +3376,7 @@ impl AdmittedEvaluationViewEvaluation for fsl_package::AdmittedEvaluationView<'_
                 ));
             }
         }
-        let descriptor = fsl_package::ProtocolSlotDescriptor::new(
+        let descriptor = fsl_package_read::ProtocolSlotDescriptor::new(
             slot.node.clone(),
             slot.member.clone(),
             slot.index,
@@ -3795,7 +3795,7 @@ fn expression_has_pre(expression: &ExpressionRecord) -> bool {
 pub fn evaluate_source_operation_clause(
     package: &CheckedPackage,
     anchor: &NodeKey,
-    clause: &fsl_package::SourceOperationClause,
+    clause: &fsl_package_read::SourceOperationClause,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
     meter: &mut Meter,
@@ -4053,21 +4053,21 @@ impl CheckedPackageEvaluation for CheckedPackage {
     fn evaluate_aggregate_component(
         &self,
         key: &NodeKey,
-        slot: &fsl_package::CheckedUseLocationSlot,
+        slot: &filament_contract_model::CheckedUseLocationSlot,
         over: Value,
         captures: &[Value],
         objects: &ObjectEnvironment,
         meter: &mut Meter,
         context: Option<(
             &filament_semantic_value::provenance::OccurrenceKey,
-            &mut fsl_package::NativeJoinBudget,
+            &mut filament_contract_model::NativeJoinBudget,
         )>,
     ) -> Result<Option<Evaluation>, TemporalUseFailure> {
         let clause = match context {
             Some((claim, _)) => source_clause_for_use(self.checked(), key, claim)?,
             None => source_clause(self.checked(), key)?,
         };
-        use fsl_package::CheckedUseLocationSlot as Slot;
+        use filament_contract_model::CheckedUseLocationSlot as Slot;
         let ordinal = match slot {
             Slot::AggregateThreshold { formula_ordinal }
             | Slot::AggregateValue { formula_ordinal }
@@ -4331,8 +4331,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
             )) if observation.is_for_package(self) => observation.evaluation_view(),
             _ => None,
         };
-        let view = admitting.unwrap_or_else(|| fsl_package::evaluation_view::evaluation_view(self));
-        let descriptor = fsl_package::ProtocolSlotDescriptor::new(
+        let view = admitting.unwrap_or_else(|| fsl_package_read::evaluation_view::evaluation_view(self));
+        let descriptor = fsl_package_read::ProtocolSlotDescriptor::new(
             slot.node.clone(),
             slot.member.clone(),
             slot.index,
@@ -4345,8 +4345,8 @@ impl CheckedPackageEvaluation for CheckedPackage {
 
     fn evaluate_selected_protocol_slot(
         &self,
-        view: &fsl_package::AdmittedEvaluationView<'_>,
-        selected: &fsl_package::SelectedProtocolTerm<'_, '_>,
+        view: &fsl_package_read::evaluation_view::AdmittedEvaluationView<'_>,
+        selected: &fsl_package_read::evaluation_view::SelectedProtocolTerm<'_, '_>,
         supply: &ProtocolSupply<'_>,
         meter: &mut Meter,
     ) -> Result<ProtocolSlotEvaluation, CallFailure> {
@@ -4419,7 +4419,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
                     .run_protocol_frame(body.root(), frame, unavailable, binder_slots)
                     .map_err(CallFailure::Fault)
             }
-            Some(fsl_package::ReaderSlot::Projected(projection)) => {
+            Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Projected(projection)) => {
                 if selected
                     .sources()
                     .iter()
@@ -4437,10 +4437,10 @@ impl CheckedPackageEvaluation for CheckedPackage {
                         .map_err(CallFailure::Fault)
                 }
             }
-            Some(fsl_package::ReaderSlot::Unsupported(unsupported)) => {
+            Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Unsupported(unsupported)) => {
                 Err(unsupported_projection(unsupported))
             }
-            Some(fsl_package::ReaderSlot::Fault(fault)) => Err(CallFailure::Fault(fault.clone())),
+            Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Fault(fault)) => Err(CallFailure::Fault(fault.clone())),
         };
         if !caller_capture {
             meter.disable_charge_accounting();
@@ -4639,7 +4639,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _native_budget: &mut fsl_package::NativeJoinBudget,
+        _native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_holds_at_claim(self, atom, over, captures, objects, meter, claim)
             .map_err(TemporalUseFailure::Call)
@@ -4657,7 +4657,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _native_budget: &mut fsl_package::NativeJoinBudget,
+        _native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_model_holds_at_claim(
             self,
@@ -4683,7 +4683,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         observation: ObservationIdentity,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _native_budget: &mut fsl_package::NativeJoinBudget,
+        _native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<ClauseEvaluation, TemporalUseFailure> {
         evaluate_holds_traced_at_claim(self, atom, binders, objects, observation, meter, claim)
             .map_err(TemporalUseFailure::Call)
@@ -4698,7 +4698,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _native_budget: &mut fsl_package::NativeJoinBudget,
+        _native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_guard_at_claim(self, clause, over, objects, meter, claim)
             .map_err(TemporalUseFailure::Call)
@@ -4715,7 +4715,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         meter: &mut Meter,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        _native_budget: &mut fsl_package::NativeJoinBudget,
+        _native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_model_guard_at_claim(
             self,

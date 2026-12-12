@@ -9,7 +9,7 @@
 //! comparison substitutes, widens, defaults and nearest-matches nothing.
 
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_package::{
+use filament_contract_model::{
     CheckedArtifactRef, CheckedNodeId, CheckedSelection, ClockConfiguration, ClockExactNumber,
     TemporalBinding,
 };

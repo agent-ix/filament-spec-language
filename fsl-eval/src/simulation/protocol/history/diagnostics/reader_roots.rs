@@ -8,7 +8,7 @@ use filament_semantic_value::declaration::{
     AdmittedEqualityDecision, EqualityUnitDescriptor, EqualityUnitEdgeDescriptor, EqualityUnitForm,
 };
 use fsl_foundation::budget::DiagnosticBudget;
-use fsl_package::{ReaderProtocolProjection, ReaderStorageSink};
+use fsl_package_read::reader_protocol_projection::{ReaderProtocolProjection, ReaderStorageSink};
 
 use super::super::admission::ProjectionStop;
 use super::super::producer::Producers;
@@ -46,7 +46,7 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         visit_program_rows::<_, _, ProjectionStop>(
             owner,
             || slot.slot.sources().iter(),
-            &mut |source: &fsl_package::BareSource| {
+            &mut |source: &fsl_package_read::BareSource| {
                 keep(owner, &mut self.nodes, source.binder())?;
                 keep(owner, &mut self.types, source.value_type())
             },

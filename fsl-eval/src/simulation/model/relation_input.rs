@@ -9,7 +9,7 @@ use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 /// The admitted identity and ordered execution facts of an HP-1 model claim.
@@ -109,7 +109,7 @@ impl ModelRelationDescriptor {
     pub fn of_source_form(
         package: &CheckedPackage,
         relation: &CheckedModelRelation,
-        form: &fsl_package::PackageModelRelationForm,
+        form: &fsl_package_read::model_relation_form::PackageModelRelationForm,
     ) -> Result<Self, InternalFault> {
         let selected = Self::of_source(package, relation)?;
         let aliases: Vec<_> = form
@@ -155,9 +155,9 @@ impl ModelRelationDescriptor {
     ///
     /// A body that cannot be projected or a claim with no structural key.
     pub fn of_package(
-        package: &fsl_package::BarePackage<'_>,
-        form: &fsl_package::PackageModelRelationForm,
-    ) -> Result<Self, fsl_package::BareSelectionFailure> {
+        package: &fsl_package_read::BarePackage<'_>,
+        form: &fsl_package_read::model_relation_form::PackageModelRelationForm,
+    ) -> Result<Self, fsl_package_read::BareSelectionFailure> {
         let projected = package.project_model_relation(form)?;
         Ok(Self::from_parts(RelationDescriptorParts {
             occurrence: form.occurrence().clone(),

@@ -551,7 +551,7 @@ pub struct ModelBasedTestRequest<'a> {
     /// Snapshot observation limits.
     pub observation: fsl_semantics::model::observation::ObservationLimits,
     /// Package emission limits.
-    pub emit: fsl_package::EmitLimits,
+    pub emit: fsl_package_base::EmitLimits,
     /// Reachability limits used by operation coverage.
     pub exploration: ExplorationLimits,
     /// Maximum positions in a generated trace.
@@ -677,7 +677,7 @@ pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
     "FR-752-AC-12"
 )]
 pub fn run_model_based_test(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     request: &ModelBasedTestRequest<'_>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
@@ -704,7 +704,7 @@ pub fn run_model_based_test(
 
 #[implements("FR-752-AC-12")]
 fn run_selected_clause(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     request: &ModelBasedTestRequest<'_>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
@@ -892,7 +892,7 @@ fn run_selected_clause(
 /// outcomes, which this runner cannot produce, so it settles `unsupported`
 /// and is not tested against the contract relation.
 fn bound_postcondition(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     system: &ModelSystem<'_>,
     clause: &NodeKey,
 ) -> bool {
@@ -909,7 +909,7 @@ fn bound_postcondition(
 /// Whether the operation `name` that `declaring` declares has an FSpec FR-353
 /// implementation binding.
 fn bound_operation(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     declaring: EffectiveId,
     name: &str,
 ) -> bool {
@@ -919,7 +919,7 @@ fn bound_operation(
         .cloned()
         .zip(Identifier::new(name).ok())
         .is_some_and(|(declaring, operation)| {
-            fsl_package::CheckedPackage::abstraction_binds_operation(
+            fsl_package_base::CheckedPackage::abstraction_binds_operation(
                 package,
                 OperationKey {
                     declaring,
@@ -1829,7 +1829,7 @@ fn model_size_bounded_roots(
 )]
 #[implements("FR-752-AC-15", "FR-752-AC-9", "FR-752-AC-10")]
 fn run_model_based_value_function_entry(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     identity: &NodeKey,
     sampler: &DefinitionRef,
     seed: u64,
@@ -1945,7 +1945,7 @@ fn run_model_based_value_function_entry(
 )]
 #[implements("FR-752-AC-9", "FR-752-AC-10")]
 fn run_model_based_value_function(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     identity: &NodeKey,
     function: &CallableFunction<'_>,
     sampler: &DefinitionRef,
@@ -2404,7 +2404,7 @@ fn record_discard(
 }
 
 fn value_function_result(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     function: &QualifiedName,
     assignment: &[Value],
     meter_limits: filament_exact::ScalarLimits,
@@ -2438,7 +2438,7 @@ fn value_function_result(
 
 /// Where `function` has no value at `assignment`, and why.
 fn value_undefined(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     function: &QualifiedName,
     assignment: &[Value],
     meter_limits: filament_exact::ScalarLimits,
@@ -2472,7 +2472,7 @@ fn value_undefined(
 /// parameter's node with its value in FR-181 typed canonical form, so no
 /// implementation text stands for a value.
 fn typed_assignment(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     identity: &NodeKey,
     values: &[Value],
 ) -> Result<Vec<ModelBasedAssignedValue>, ModelBasedTestError> {
@@ -2502,7 +2502,7 @@ fn typed_assignment(
 
 #[implements("FR-752-AC-9", "FR-752-AC-10")]
 fn shrink_value_assignment(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     function: &QualifiedName,
     meter_limits: filament_exact::ScalarLimits,
     domains: &[Domain],

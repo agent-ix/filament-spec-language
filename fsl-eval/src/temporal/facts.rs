@@ -25,8 +25,8 @@ use filament_checked::model::temporal::{
 };
 use filament_exact::{ComparisonOperator, Integer, Rational, ValueType};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_package::checked_views::{FormulaNodeUse, FormulaOperation, OperatorDirection};
-use fsl_package::{
+use fsl_package_read::checked_views::{FormulaNodeUse, FormulaOperation, OperatorDirection};
+use filament_contract_model::{
     CheckedBindingNameKind, CheckedIntervalEnd, CheckedLiteralValue, CheckedOperationInterval,
     CheckedOperationRational, CheckedTerm,
 };
@@ -425,7 +425,7 @@ pub(crate) fn counts_ticks(
 /// aggregate), counted from 0 in the order of first use in pre-order, and
 /// `None` for an entry that is no atom.
 pub(crate) fn atom_numbers(graph: &[FormulaNodeUse<'_>]) -> Vec<Option<u64>> {
-    let mut assigned: BTreeMap<&fsl_package::CheckedNodeId, u64> = BTreeMap::new();
+    let mut assigned: BTreeMap<&filament_contract_model::CheckedNodeId, u64> = BTreeMap::new();
     graph
         .iter()
         .map(|entry| {
@@ -449,7 +449,7 @@ struct Built {
 
 impl Built {
     fn of(graph: &[FormulaNodeUse<'_>]) -> Result<Self, ReachFault> {
-        let mut seen: BTreeMap<&fsl_package::CheckedNodeId, usize> = BTreeMap::new();
+        let mut seen: BTreeMap<&filament_contract_model::CheckedNodeId, usize> = BTreeMap::new();
         let first: Vec<usize> = graph
             .iter()
             .enumerate()
@@ -735,8 +735,8 @@ mod tests {
     use super::*;
     use crate::temporal::plan::{Base, Node, Scan, Window};
 
-    fn id(ordinal: u64) -> &'static fsl_package::CheckedNodeId {
-        let id: fsl_package::CheckedNodeId = serde_json::from_value(serde_json::json!({
+    fn id(ordinal: u64) -> &'static filament_contract_model::CheckedNodeId {
+        let id: filament_contract_model::CheckedNodeId = serde_json::from_value(serde_json::json!({
             "package": "p", "path": ["n"], "ordinal": ordinal
         }))
         .expect("a node id");

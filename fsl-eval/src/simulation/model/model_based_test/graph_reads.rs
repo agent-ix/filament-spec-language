@@ -5,7 +5,7 @@ use filament_checked::model::operation::CheckedOperationFrame;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::CheckedGraph;
 use filament_exact::{EffectiveId, NodeKey};
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 
 /// The state clause of `graph` whose identity is `identity`.
 pub(super) fn state_clause_of<'g>(

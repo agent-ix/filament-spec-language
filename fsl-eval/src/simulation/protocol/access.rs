@@ -955,7 +955,7 @@ fn classify_with(
         Some((_, controls)) => controls
             .values()
             .filter(|control| {
-                control.operation == fsl_package::protocol_view::ControlOperation::Attempt
+                control.operation == fsl_package_read::protocol_view::ControlOperation::Attempt
             })
             .map(|control| (control.id, control.ordering))
             .collect(),
