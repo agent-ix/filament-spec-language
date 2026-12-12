@@ -1233,7 +1233,7 @@ impl Reach {
         if names.first().is_some_and(|first| first == "fsl_cst") {
             self.1 += 1;
             match names.get(1).map(String::as_str) {
-                Some("parse" | "parse_source" | "Limits") => {}
+                Some("parse" | "parse_source" | "SyntaxLimits") => {}
                 _ => self.0.push(names.join("::")),
             }
         }
@@ -1383,7 +1383,7 @@ fn s1_reach(source: &str) -> (Vec<String>, usize) {
 }
 
 /// TC-402 step 3: the assembler's test code reaches `fsl_cst` only to run
-/// S1 (`parse`, `parse_source`) and to build that call's `Limits` or
+/// S1 (`parse`, `parse_source`) and to build that call's `SyntaxLimits` or
 /// `ParserContext` argument.
 #[trace("FR-091-AC-20", "TC-402")]
 #[test]

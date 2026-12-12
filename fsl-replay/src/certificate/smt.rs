@@ -286,7 +286,7 @@ impl<'a> RefinementSmtRequest<'a> {
     ) -> T {
         let subject =
             |binding: &SubjectBinding<'a>, limits: SubjectRunLimits| -> ModelSubject<'a> {
-                CheckedSubject {
+                crate::certificate::subject::subject_model(&CheckedSubject {
                     package: SubjectPackage::Source {
                         package: self.package,
                         read: None,
@@ -295,8 +295,7 @@ impl<'a> RefinementSmtRequest<'a> {
                     limits,
                     proof_bounds: Vec::new(),
                     reference_budget: None,
-                }
-                .model_subject()
+                })
             };
         let concrete = subject(&self.concrete, self.concrete_limits);
         let abstract_ = subject(&self.abstract_, self.abstract_limits);
@@ -420,7 +419,7 @@ fn check_temporal(
     // FR-1051 "No producer objects": the subject and the clause are the
     // checker's own, read from the checked package; a clause the package
     // does not list is no clause item of it, so its shape mismatches.
-    let subject = request.subject.model_subject();
+    let subject = crate::certificate::subject::subject_model(&request.subject);
     let clause = own_item_clause(&request.subject.package, &request.item)
         .ok()
         .flatten();

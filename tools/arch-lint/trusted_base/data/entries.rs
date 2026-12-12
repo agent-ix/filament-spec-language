@@ -159,7 +159,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     call(
         "P-12",
-        "fsl_replay::model_check::replay::native_wire::with_native_protocol_prefix",
+        "fsl_engine_protocol::protocol_analysis::native_prefix::with_producer_native_protocol_prefix",
         1,
     ),
 ];

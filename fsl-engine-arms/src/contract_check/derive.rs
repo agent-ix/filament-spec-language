@@ -152,7 +152,12 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     )
                 }
                 (None, Some(simulation)) => {
-                    let input = simulation.world.refinement_input();
+                    let input = match fsl_replay::RefinementWorld::member_view(simulation.world) {
+                        fsl_replay::RefinementWorldView::Source(package) => {
+                            fsl_eval::simulation::model::ModelCheckInput::source(package)
+                        }
+                        fsl_replay::RefinementWorldView::Package(input) => input.input(),
+                    };
                     fsl_eval::simulation::model::typed_value_json(
                         value,
                         input.types,

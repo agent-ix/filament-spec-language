@@ -127,8 +127,10 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     }) {
         return Err(TaskProductTraceReplayRefusal::Claim);
     }
-    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation())?
-        .with_proof_bounds(&subject.proof_bounds);
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        crate::certificate::subject::subject_simulation(subject),
+    )?
+    .with_proof_bounds(&subject.proof_bounds);
     let timed = fsl_eval::simulation::model::TimedSystem::in_package_with_max_clocks(
         &system,
         model,
