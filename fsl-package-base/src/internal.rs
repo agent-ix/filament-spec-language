@@ -48,6 +48,7 @@ pub mod checked_package {
     }
 
     /// Construct a dependency selection reached through its first import.
+    #[implements("FSpec-FR-307-AC-7", "FSpec-FR-307-AC-2")]
     pub fn via_selection(
         import: &crate::Import,
         selected: &ResolvedDependency,
