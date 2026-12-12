@@ -27,49 +27,12 @@ use fsl_eval::simulation::{
 use fsl_semantics::check::NegotiationOutcome;
 use ix_trace_rs::implements;
 
-mod vocabulary;
+pub(super) mod vocabulary;
+use vocabulary::WitnessReader;
 pub use vocabulary::{RecordedReading, WitnessReadStop, WitnessReading};
 
 use super::{SampledWitness, StatisticalProvenance, TestProvenance, WitnessValue};
 use crate::model_check::counterexample::{CounterexampleKind, ModelStep, TemporalCounterexample};
-
-/// The seam to the layer-A engine that read the claim when the witness was
-/// kept (FR-189 "Per sample").
-pub trait WitnessReader {
-    /// Read the claim on `positions`, the positions the replay of
-    /// `witness`, an untimed sample of `test`, reaches (the start first),
-    /// with no sampler (FSpec FR-410 "Witness replay"). The reading takes
-    /// each step from the record; one that needs a step past it disagrees
-    /// with [`SampledDisagreement::End`]. A long-run fraction, whose only
-    /// witness is an undefined one, is read at the record's last position.
-    ///
-    /// # Errors
-    ///
-    /// A [`WitnessReadStop`] when the claim cannot be read.
-    fn read_replayed(
-        &mut self,
-        test: &TestProvenance,
-        witness: &SampledWitness,
-        positions: &[SampledPosition],
-    ) -> Result<RecordedReading, WitnessReadStop>;
-
-    /// Replay `witness`, a timed sample of `test` at `trace` under `seed`
-    /// with the delay grid `q`, from its recorded draws with the window rule
-    /// of the claim and no sampler, and read the claim on the replayed run
-    /// (FR-254 "Replay of draws", FSpec FR-410 "Witness replay").
-    /// Implementations that do not read timed claims keep the default
-    /// refusal.
-    fn read_recorded(
-        &mut self,
-        _test: &TestProvenance,
-        _seed: u64,
-        _trace: u64,
-        _q: u32,
-        _witness: &SampledWitness,
-    ) -> Result<RecordedReading, WitnessReadStop> {
-        Err(WitnessReadStop::TimedUnsupported)
-    }
-}
 
 /// The subject a witness replays over: the admitted system, the workload
 /// the claim runs under, and what the verdict recorded (FR-191).

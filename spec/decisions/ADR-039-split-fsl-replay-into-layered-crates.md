@@ -445,6 +445,9 @@ and `ReproducedTimedChain` stay above. The new
 `probability_certificate` files stay FR-1051 checker code; the new `statistical`
 files fall under `statistical/**`, so the types that were in `statistical.rs`
 are now out of scope rather than producer code.
+The witness reader interface is also base-owned, including its unchanged
+input-independent `TimedUnsupported` default. Replay and the implementations
+that read claims remain above; this default does not evaluate or admit input.
 
 **Protocol and refinement results below the engines (QSL-4419).** A protocol
 analysis's premise refusal, run limit and result, why its global structure was
