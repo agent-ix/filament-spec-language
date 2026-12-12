@@ -289,18 +289,21 @@ fn every_named_source_package_entry_pair_has_a_registered_owner() {
         let Some(source) = source else {
             continue;
         };
-        if data::FSL
-            .check_entries
-            .iter()
-            .any(|(path, _)| *path == source)
-        {
+        // Source checks can be in the engine while the package route
+        // remains in the independent checker. Check both exact paths.
+        let moved = source
+            .strip_prefix("fsl_replay_certificate_check::")
+            .map(|path| format!("fsl_replay_engine::{path}"));
+        for (entry, _) in data::FSL.check_entries {
+            if *entry != source && Some(*entry) != moved.as_deref() {
+                continue;
+            }
             assert!(
                 data::FSL
                     .route_rules
                     .iter()
-                    .any(|rule| rule.source.contains(&source.as_str())
-                        && rule.package.contains(package)),
-                "unregistered source/package pair: {source}, {package}"
+                    .any(|rule| rule.source.contains(entry) && rule.package.contains(package)),
+                "unregistered source/package pair: {entry}, {package}"
             );
         }
     }
