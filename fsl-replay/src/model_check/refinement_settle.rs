@@ -42,7 +42,11 @@ use crate::model_check::counterexample::TemporalCounterexample;
 use crate::limits::model_check_limits::ModelCheckLimits;
 use crate::model_check::outcome::{ModelCheckOutcome, UndecidedCause};
 use crate::model_check::refinement_replay::ProtocolAssumptionReplaySettlement;
-use crate::model_check::settle::{ModelCheckRecord, Row, EXPLICIT_STATE};
+use crate::model_check::settle::{
+    row_failed, row_inconclusive, row_of_check, row_proof, row_proved, row_refused, row_refuted,
+    row_stale_refinement, row_stopped_run, row_stopped_shared_run, row_unsupported,
+    ModelCheckRecord, Row, EXPLICIT_STATE,
+};
 use crate::proof_result::refinement_values::{
     RefinementTraceSettlement, RetainedRefinementReplayParity,
 };
@@ -190,7 +194,7 @@ pub fn settle_refinement_refusal(
     limits: &ModelCheckLimits,
 ) -> RefinementRecord {
     RefinementRecord {
-        record: record_of(Row::failed(), limits, None, None),
+        record: record_of(row_failed(), limits, None, None),
         safety: None,
         liveness: None,
         fault: Some(fault.clone()),
@@ -230,7 +234,7 @@ pub fn settle_refinement(
     let (liveness, liveness_replay) = match outcome.liveness {
         None => (None, None),
         Some(LivenessHalf::Unsupported(cause)) => (
-            Some(record_of(Row::unsupported(cause), limits, None, None)),
+            Some(record_of(row_unsupported(cause), limits, None, None)),
             None,
         ),
         Some(LivenessHalf::Checked(checked)) => {
@@ -279,7 +283,7 @@ pub fn settle_refinement_with_assumption_replay(
     let (liveness, liveness_replay) = match outcome.liveness {
         None => (None, None),
         Some(LivenessHalf::Unsupported(cause)) => (
-            Some(record_of(Row::unsupported(cause), limits, None, None)),
+            Some(record_of(row_unsupported(cause), limits, None, None)),
             None,
         ),
         Some(LivenessHalf::Checked(checked)) => {
@@ -342,13 +346,13 @@ fn settle_liveness(
     let outcome = match outcome {
         ModelCheckOutcome::Stopped { cause, limit, .. } => {
             return Ok((
-                record_of(Row::stopped_run(cause, limit), limits, None, None),
+                record_of(row_stopped_run(cause, limit), limits, None, None),
                 None,
             ));
         }
         ModelCheckOutcome::StoppedShared { cause, limit, .. } => {
             return Ok((
-                record_of(Row::stopped_shared_run(&cause, limit), limits, None, None),
+                record_of(row_stopped_shared_run(&cause, limit), limits, None, None),
                 None,
             ));
         }
@@ -358,7 +362,7 @@ fn settle_liveness(
     let mut replay_settlement = None;
     let row = match &outcome {
         // No core checker covers the liveness half (ADR-020 CT-4).
-        ModelCheckOutcome::HoldsReduced { .. } => Row::proof(
+        ModelCheckOutcome::HoldsReduced { .. } => row_proof(
             ProofBasis::Exhaustive,
             Certification::Uncertified,
             SettlementBasis::ClosedScope,
@@ -381,25 +385,25 @@ fn settle_liveness(
                 let row = match retained.borrowed_settlement() {
                     RefinementTraceSettlement::Reproduced { .. } => {
                         counterexample_reproduced = true;
-                        Row::refuted(SettlementBasis::DecisiveCounterexample)
+                        row_refuted(SettlementBasis::DecisiveCounterexample)
                     }
                     RefinementTraceSettlement::Inconclusive(_) => {
-                        Row::inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
+                        row_inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
                             retained
                                 .replay_parity_handle()
                                 .expect("an inconclusive replay has an admitted parity handle"),
                         ))
                     }
                     RefinementTraceSettlement::Stopped(reached) => {
-                        Row::stopped_run(IncompleteCause::ResourceExhausted, Some(*reached))
+                        row_stopped_run(IncompleteCause::ResourceExhausted, Some(*reached))
                     }
                 };
                 replay_settlement = Some(retained);
                 row
             }
-            Err(refusal) => Row::refused(refusal)?,
+            Err(refusal) => row_refused(refusal)?,
         },
-        ModelCheckOutcome::Undecided { cause, .. } => Row::inconclusive(match cause {
+        ModelCheckOutcome::Undecided { cause, .. } => row_inconclusive(match cause {
             UndecidedCause::UndecidedSuccessor => InconclusiveCause::UndecidedSuccessor,
             UndecidedCause::NoInitialState => InconclusiveCause::NoInitialState,
             UndecidedCause::NoInstance => InconclusiveCause::NoInstance,
@@ -414,7 +418,7 @@ fn settle_liveness(
             }
         }),
         ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
-            Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
+            row_inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
         }
         ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. } => {
             unreachable!("stopped outcomes are moved above")
@@ -424,7 +428,7 @@ fn settle_liveness(
             fingerprint_seed,
             fingerprint_key_inputs,
             ..
-        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+        } => row_inconclusive(InconclusiveCause::FingerprintCollisionBound {
             fingerprint_bits: *fingerprint_bits,
             fingerprint_seed: *fingerprint_seed,
             fingerprint_key_inputs: *fingerprint_key_inputs,
@@ -434,7 +438,7 @@ fn settle_liveness(
         | ModelCheckOutcome::Reduction { .. }
         | ModelCheckOutcome::Memory { .. }
         | ModelCheckOutcome::RecoveryView { .. }
-        | ModelCheckOutcome::BoundReached { .. } => Row::failed(),
+        | ModelCheckOutcome::BoundReached { .. } => row_failed(),
     };
     let counterexample = match outcome {
         ModelCheckOutcome::Violated { counterexample, .. } if counterexample_reproduced => {
@@ -526,7 +530,7 @@ fn settle_refinement_safety_retaining(
     let outcome = match outcome {
         SafetyOutcome::Stopped { cause, limit, .. } => {
             return Ok((
-                record_of(Row::stopped_run(cause, limit), limits, None, None),
+                record_of(row_stopped_run(cause, limit), limits, None, None),
                 None,
             ));
         }
@@ -541,12 +545,12 @@ fn settle_refinement_safety_retaining(
             fingerprint_seed,
             fingerprint_key_inputs,
             ..
-        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+        } => row_inconclusive(InconclusiveCause::FingerprintCollisionBound {
             fingerprint_bits: *fingerprint_bits,
             fingerprint_seed: *fingerprint_seed,
             fingerprint_key_inputs: *fingerprint_key_inputs,
         }),
-        SafetyOutcome::HoldsUncertified { .. } => Row::proof(
+        SafetyOutcome::HoldsUncertified { .. } => row_proof(
             ProofBasis::Exhaustive,
             Certification::Uncertified,
             SettlementBasis::ClosedScope,
@@ -556,21 +560,21 @@ fn settle_refinement_safety_retaining(
                 Err(SimulationRefusal::Undeclared {
                     certificate,
                     declared,
-                }) => Row::stale_refinement(certificate, declared),
-                Err(SimulationRefusal::Subject(refusal)) => Row::of_check(
+                }) => row_stale_refinement(certificate, declared),
+                Err(SimulationRefusal::Subject(refusal)) => row_of_check(
                     Err(refusal),
                     || {
-                        Ok(Row::proved(
+                        Ok(row_proved(
                             ProofBasis::Exhaustive,
                             SettlementBasis::ClosedScope,
                         ))
                     },
                     output_owner,
                 )?,
-                Ok(check) => Row::of_check(
+                Ok(check) => row_of_check(
                     Ok(check),
                     || {
-                        Ok(Row::proved(
+                        Ok(row_proved(
                             ProofBasis::Exhaustive,
                             SettlementBasis::ClosedScope,
                         ))
@@ -597,31 +601,31 @@ fn settle_refinement_safety_retaining(
                 let row = match retained.borrowed_settlement() {
                     RefinementTraceSettlement::Reproduced { .. } => {
                         counterexample_reproduced = true;
-                        Row::refuted(SettlementBasis::DecisiveCounterexample)
+                        row_refuted(SettlementBasis::DecisiveCounterexample)
                     }
                     RefinementTraceSettlement::Inconclusive(_) => {
-                        Row::inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
+                        row_inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
                             retained
                                 .replay_parity_handle()
                                 .expect("an inconclusive replay has an admitted parity handle"),
                         ))
                     }
                     RefinementTraceSettlement::Stopped(reached) => {
-                        Row::stopped_run(IncompleteCause::ResourceExhausted, Some(*reached))
+                        row_stopped_run(IncompleteCause::ResourceExhausted, Some(*reached))
                     }
                 };
                 replay_settlement = Some(retained);
                 row
             }
-            Err(refusal) => Row::refused(refusal)?,
+            Err(refusal) => row_refused(refusal)?,
         },
         SafetyOutcome::BoundReached { depth: reached, .. } => {
             depth = Some(*reached);
-            Row::inconclusive(InconclusiveCause::BoundReached { depth: *reached })
+            row_inconclusive(InconclusiveCause::BoundReached { depth: *reached })
         }
-        SafetyOutcome::Undecided { cause, .. } => Row::inconclusive(safety_undecided_cause(cause)),
+        SafetyOutcome::Undecided { cause, .. } => row_inconclusive(safety_undecided_cause(cause)),
         SafetyOutcome::Stopped { .. } => unreachable!("stopped outcomes are moved above"),
-        SafetyOutcome::Fault { .. } => Row::failed(),
+        SafetyOutcome::Fault { .. } => row_failed(),
     };
     let counterexample = match outcome {
         SafetyOutcome::Violated { counterexample, .. } if counterexample_reproduced => {
@@ -699,16 +703,16 @@ fn settle_refinement_safety_with_assumption_replay_retaining(
         }
     };
     let row = match replay_assumption(&witness) {
-        Ok(ProtocolAssumptionReplaySettlement::Reproduced) => Row::inconclusive(
+        Ok(ProtocolAssumptionReplaySettlement::Reproduced) => row_inconclusive(
             InconclusiveCause::ProtocolAssumptionNotEstablished(*witness),
         ),
         Ok(ProtocolAssumptionReplaySettlement::Inconclusive(cause)) => {
-            Row::inconclusive(InconclusiveCause::ReplayParity(cause))
+            row_inconclusive(InconclusiveCause::ReplayParity(cause))
         }
         Ok(ProtocolAssumptionReplaySettlement::Stopped(reached)) => {
-            Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+            row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
         }
-        Err(refusal) => Row::refused(refusal)?,
+        Err(refusal) => row_refused(refusal)?,
     };
     Ok((record_of(row, limits, None, None), None))
 }
@@ -766,7 +770,7 @@ mod retained_source_tests {
             _ => unreachable!(),
         };
         let safety = record_of(
-            Row::inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
+            row_inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
                 safety_source.replay_parity_handle().unwrap(),
             )),
             &ModelCheckLimits::default(),
@@ -774,7 +778,7 @@ mod retained_source_tests {
             None,
         );
         let liveness = record_of(
-            Row::inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
+            row_inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
                 liveness_source.replay_parity_handle().unwrap(),
             )),
             &ModelCheckLimits::default(),
