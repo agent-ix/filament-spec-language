@@ -7,9 +7,11 @@ use crate::task_admission::schedule as admission;
 
 use filament_checked::model::task::Criticality;
 use filament_exact::{Identifier, Rational};
-use fsl_replay::{
-    AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, ClosedFormTask, HighModeMiss, MissEvidence,
-    ScheduleSubject, TaskFixpoint,
+use fsl_replay_base::certificate::closed_form::task_set::vocabulary::{
+    ClosedFormTask, ScheduleSubject,
+};
+use fsl_replay_base::proof_result::closed_form_outcome::{
+    AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, HighModeMiss, MissEvidence, TaskFixpoint,
 };
 
 use super::arith::{ceil, int, quotient};
@@ -144,7 +146,14 @@ mod tests {
     use filament_checked::model::task::{Arrival, SchedulingPolicy, Wcet};
     use ix_trace_rs::trace;
 
-    fn hi_task(name: &str, lo: i64, hi: i64, period: i64, deadline: i64, priority: u64) -> ClosedFormTask {
+    fn hi_task(
+        name: &str,
+        lo: i64,
+        hi: i64,
+        period: i64,
+        deadline: i64,
+        priority: u64,
+    ) -> ClosedFormTask {
         ClosedFormTask {
             wcet: Wcet::Dual {
                 lo: n(lo),

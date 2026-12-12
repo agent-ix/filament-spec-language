@@ -622,12 +622,12 @@ fn run_package_with<R>(
     let invoke = |execution: AdmittedAnalyze<'_, PackageRunError>| {
         visit(AnalyzeExecution {
             admitted: execution.map_settlement(|result| {
-                let mut settled = result
-                    .map_err(|failure| package_run_cause(failure, package.package().name()))?;
-                settled
-                    .bind_effect_decisions(items.as_deref().unwrap_or_default(), &documents)
-                    .map_err(document_cause)?;
-                Ok(settled)
+                result
+                    .map_err(|failure| package_run_cause(failure, package.package().name()))
+                    .and_then(|settled| {
+                        execution::normalize_then_bind(settled, operation, &items, &documents)
+                            .map_err(document_cause)
+                    })
             }),
             sources: crate::Sources::default(),
             cancel,
@@ -2342,14 +2342,14 @@ mod admitted_simulation_tests {
     #[trace("FR-940-AC-65")]
     #[test]
     fn the_simulation_gate_excludes_own_temporal_and_unrouted_options() {
-        let admitted: ItemSelection = serde_json::from_value(json!({
+        let admitted = wire::decode_item_selection(json!({
             "kind": "simulation",
             "simulation": {"mode": "enumerate"}
         }))
         .expect("a claimless simulation item");
         assert!(admitted_simulation(&admitted));
 
-        let own_temporal: ItemSelection = serde_json::from_value(json!({
+        let own_temporal = wire::decode_item_selection(json!({
             "kind": "simulation",
             "temporal": {},
             "simulation": {"mode": "enumerate"}
@@ -2358,7 +2358,7 @@ mod admitted_simulation_tests {
         assert!(own_temporal.temporal.is_some());
         assert!(!admitted_simulation(&own_temporal));
 
-        let unrouted_option: ItemSelection = serde_json::from_value(json!({
+        let unrouted_option = wire::decode_item_selection(json!({
             "kind": "simulation",
             "options": {"unrouted": "value"},
             "simulation": {"mode": "enumerate"}
@@ -2953,7 +2953,7 @@ fn with_settled_items<'u, R>(
     };
     if operation != fsl_replay::Operation::Analyze {
         let mut settled = with_deadline(settle.cancel, remaining, || {
-            settle_prove_run(run, settle.negotiate, settle.cancel)
+            settle_prove_run(run, settle.negotiate, settle.cancel).and_then(execution::normalize)
         })
         .map_err(document_cause)?;
         settled

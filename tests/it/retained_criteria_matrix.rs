@@ -14,7 +14,8 @@ use std::process::Command;
 use ix_trace_rs::trace;
 
 /// The criteria FR-513-AC-15 retains.
-const RETAINED: [&str; 9] = [
+// FR-513-AC-17 is retired with ADR-043 (QSL-4441); see FR-513's Retired criteria.
+const RETAINED: [&str; 8] = [
     "FR-050-AC-2",
     "FR-050-AC-3",
     "FR-054-AC-1",
@@ -23,7 +24,6 @@ const RETAINED: [&str; 9] = [
     "FR-054-AC-4",
     "FR-049-AC-2",
     "FR-049-AC-5",
-    "FR-513-AC-17",
 ];
 
 /// The binders `quire matrix` computes for each criterion of the repository.
@@ -75,7 +75,12 @@ fn every_retained_criterion_has_a_tagged_checked_package_successor_test() {
         assert_eq!(status, "tagged", "{criterion}");
         assert!(
             binders.split(',').any(|binder| {
-                ["fsl-package/", "fsl-eval/", "fsl-replay/"]
+                [
+                    "fsl-package/",
+                    "fsl-package-write/",
+                    "fsl-eval/",
+                    "fsl-replay/",
+                ]
                     .iter()
                     .any(|root| binder.starts_with(root))
             }),

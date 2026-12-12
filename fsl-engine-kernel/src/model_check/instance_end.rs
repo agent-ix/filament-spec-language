@@ -2,7 +2,8 @@
 //! The one classifier of how a stop ends a multi-instance model-check item
 //! (FR-126 "TP-4 items"; arch rulings Q1 to Q3 on QSL-3601).
 
-use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::proof_result::IncompleteCause;
 use ix_trace_rs::implements;
 
 /// What a stop ends.

@@ -8,12 +8,12 @@ use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{BarePackage, RefinementView};
 use ix_trace_rs::implements;
 
-use fsl_replay::refinement_data::{
-    PackageExpression as Expression, PackageField as Field, PackageObject as Object,
-    PackageOperationTarget as OperationTarget, PackagePopulation as Population,
-    PackageStep as Step, PackageTarget as Target,
+use fsl_replay_base::refinement::package::vocabulary::{
+    Expression, Field, Object, OperationTarget, Population, RefinementPackageStep as Step, Target,
 };
-use fsl_replay::{OpenArgumentRows, PackageRefinement, PackageRefinementRefusal};
+use fsl_replay_base::refinement::package::vocabulary::{
+    OpenArgumentRows, PackageRefinement, PackageRefinementRefusal,
+};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 

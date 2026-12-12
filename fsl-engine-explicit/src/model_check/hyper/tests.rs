@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use fsl_eval::hyper::HyperFinding;
-use fsl_replay::UndecidedCause;
+use fsl_replay_base::model_check::outcome::UndecidedCause;
 use ix_trace_rs::trace;
 
 use super::{finalize_refused_candidate, member_contract_candidates, Candidate, FirstHit};

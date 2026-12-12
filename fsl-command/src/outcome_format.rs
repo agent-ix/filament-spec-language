@@ -5,6 +5,14 @@ use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
+/// Encode the already assembled FR-621 analyze result at the command edge.
+#[implements("FR-621-AC-5")]
+pub(crate) fn settled_run_bytes(
+    run: &fsl_analyze::analyze::document::SettledRun,
+) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
+    fsl_foundation::canonical_json::encode(&run.document)
+}
+
 /// Encode an outcome document as canonical `filament-outcome/1` bytes.
 #[implements(
     "FR-286-AC-44",

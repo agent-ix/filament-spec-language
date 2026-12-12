@@ -41,14 +41,19 @@ use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::{Setting, SettingLimits};
-use fsl_replay::statistical::{
-    ClaimForm, Decision, IdleTailUndecided, MeasureHorizon, MeasureValue, SampledUndefined,
-    SampledWitness, StatisticalBasis, StatisticalLimit, StatisticalLimits, StatisticalMethod,
-    StatisticalOutcome, StatisticalProvenance, StatisticalRefusal, StatisticalStop,
-    StatisticalUnsupported, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
-    UndecidedCause, WitnessValue,
+use fsl_replay_base::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
+use fsl_replay_base::model_check::counterexample::UndefinedEvaluation;
+use fsl_replay_base::shared_wire::bound::verdict::{Decision, SampledUndefined, UndecidedCause};
+use fsl_replay_base::statistical::claim::{
+    ClaimForm, IdleTailUndecided, MeasureHorizon, MeasureValue, StatisticalMethod,
 };
-use fsl_replay::UndefinedEvaluation;
+use fsl_replay_base::statistical::verdict::{
+    SampledWitness, StatisticalBasis, StatisticalProvenance, StatisticalVerdict, TestProvenance,
+    TestResult, TraceRange, WitnessValue,
+};
+use fsl_replay_base::statistical::vocabulary::{
+    StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
+};
 use ix_trace_rs::implements;
 
 pub use claim::{
@@ -113,7 +118,7 @@ pub struct SampledRequest<'a> {
     /// [`DEFAULT_MAX_WITNESSES`] by default.
     pub max_witnesses: u32,
     /// The timed sampler settings (FR-254); used only by timed claims.
-    pub timed_sampling: fsl_replay::statistical::TimedSampling,
+    pub timed_sampling: fsl_replay_base::limits::statistical_limits::TimedSampling,
 }
 
 /// FR-189's published default for `max_witnesses`: 8.

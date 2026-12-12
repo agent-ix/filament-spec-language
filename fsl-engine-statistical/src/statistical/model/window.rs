@@ -28,8 +28,10 @@ use fsl_eval::temporal::{
     TimedTrace, UndefinedCause,
 };
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
-use fsl_replay::statistical::{IdleTailReason, IdleTailUndecided, MeasureValue};
-use fsl_replay::{ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite};
+use fsl_replay_base::model_check::counterexample::{
+    ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+};
+use fsl_replay_base::statistical::claim::{IdleTailReason, IdleTailUndecided, MeasureValue};
 use ix_trace_rs::implements;
 
 use super::idle_clock::{activated_reading, monotone, settled_over, Monotone};
@@ -437,10 +439,12 @@ impl Shared<'_, '_, '_> {
                 .1,
             locus,
             transition: None,
-            time: Some(Box::new(fsl_replay::TimedPoint {
-                stamp: stamp.clone(),
-                clocks: state.clocks().values().to_vec(),
-            })),
+            time: Some(Box::new(
+                fsl_replay_base::model_check::counterexample::TimedPoint {
+                    stamp: stamp.clone(),
+                    clocks: state.clocks().values().to_vec(),
+                },
+            )),
         })
     }
 

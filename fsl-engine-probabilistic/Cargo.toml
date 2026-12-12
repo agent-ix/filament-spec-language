@@ -17,7 +17,7 @@ filament-walk = { workspace = true }
 fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
-fsl-replay = { path = "../fsl-replay" }
+fsl-replay-base = { workspace = true }
 fsl-route = { path = "../fsl-route" }
 fsl-semantics = { path = "../fsl-semantics" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
@@ -29,7 +29,7 @@ thiserror = "2.0.20"
 
 [features]
 default = []
-test-support = ["fsl-engine-kernel/test-support", "fsl-eval/test-support", "fsl-replay/test-support"]
+test-support = ["fsl-engine-kernel/test-support", "fsl-eval/test-support", "fsl-replay-base/test-support"]
 
 [dev-dependencies]
 filament-exact = { workspace = true, features = ["test-support"] }
@@ -38,8 +38,8 @@ fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"]
 fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
 fsl-forms = { path = "../fsl-forms" }
 fsl-model-intake = { path = "../fsl-model-intake" }
-fsl-replay = { path = "../fsl-replay", features = ["test-support"] }
-fsl-package = { path = "../fsl-package" }
+fsl-replay-base = { workspace = true, features = ["test-support"] }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 
 [lints.rust]

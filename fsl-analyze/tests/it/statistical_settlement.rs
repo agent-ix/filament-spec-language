@@ -18,7 +18,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::statistical::{
     BoundComparison, ClaimForm, Coverage, Decision, MeasureValue, StatisticalConfidence,
     StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalStop,
-    StatisticalVerdict, UndecidedCause, VerdictBound,
+    StatisticalVerdict, TimedSampling, UndecidedCause, VerdictBound,
 };
 use fsl_replay::{UndefinedEvaluation, UndefinedLocus, UndefinedSite};
 use ix_trace_rs::trace;

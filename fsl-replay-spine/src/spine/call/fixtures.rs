@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::spine::{DependencyInput, SpineLimits};
+use fsl_replay_spine::spine::{DependencyInput, SpineLimits};
 use fsl_foundation::SourceIdentity;
 use filament_exact::{Cancel, Integer, Value};
 
@@ -8,8 +8,8 @@ pub(crate) fn source() -> SourceIdentity {
 }
 
 /// One unit of the `fixture` package under this module's source identity.
-pub(crate) fn fixture_unit<'a>(path: &'a str, bytes: &'a str) -> crate::CompileUnit<'a> {
-    crate::CompileUnit {
+pub(crate) fn fixture_unit<'a>(path: &'a str, bytes: &'a str) -> fsl_replay_spine::spine::compile::CompileUnit<'a> {
+    fsl_replay_spine::spine::compile::CompileUnit {
         source: source(),
         package_name: "fixture".to_owned(),
         path,
@@ -85,8 +85,8 @@ pub(crate) fn lookup_driver_context(
 
     let cancel = Cancel::new();
     let source_identity = source();
-    let parsed = crate::spine::parse(
-        &crate::spine::ParseRequest {
+    let parsed = fsl_replay_spine::spine::parse(
+        &fsl_replay_spine::spine::ParseRequest {
             source: &source_identity,
             path: "tc-792-lookup.native",
             bytes: fixture.source.as_bytes(),
@@ -96,7 +96,7 @@ pub(crate) fn lookup_driver_context(
     )
     .expect("the lookup driver source parses")
     .into_value();
-    let models = crate::spine::select(
+    let models = fsl_replay_spine::spine::select(
         &parsed,
         &fixture.packages,
         SpineLimits::default().model,
@@ -104,9 +104,9 @@ pub(crate) fn lookup_driver_context(
     )
     .expect("the lookup driver model selects")
     .into_value();
-    let checked = crate::spine::check(
+    let checked = fsl_replay_spine::spine::check(
         &parsed,
-        crate::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
             &models,
             &DependencyInput::default(),

@@ -21,19 +21,25 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
+use fsl_foundation::QualifiedName;
 use fsl_package::{AnalysisView, CheckedPackage};
-use fsl_replay::outcome::ProtocolWire;
-use fsl_replay::shared_wire::{StateLocus, WireDefectKind};
-use fsl_replay::{
-    undefined_finding, CounterexampleKind, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    ModelCheckRecord, ModelStep, ModelTraceSubject, ProtocolTraceSubject, QualifiedName,
-    ReplayTargetMembers, RequestTargetWire, SubjectBinding, TemporalCounterexample,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+use fsl_replay_base::certificate::subject::vocabulary::{ModelTraceSubject, SubjectBinding};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::{
+    undefined_finding, CounterexampleKind, ModelStep, TemporalCounterexample, UndefinedEvaluation,
+    UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_base::model_check::item::ModelCheckItem;
+use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
+use fsl_replay_base::model_check::replay::vocabulary::ProtocolTraceSubject;
+use fsl_replay_base::model_check::settle::record::ModelCheckRecord;
+use fsl_replay_base::outcome::counterexample::ProtocolWire;
+use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
+use fsl_replay_base::target::{ReplayTargetMembers, RequestTargetWire};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use fsl_replay::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
+use fsl_replay_base::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
 
 /// The engine-owned subset of caller limits consumed while replaying a
 /// supplied protocol trace. Callers select these fields before invoking the
@@ -45,7 +51,7 @@ pub struct FiniteReplayLimits {
     pub normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     pub expansion: fsl_eval::simulation::model::ExpansionLimits,
     pub emit: fsl_package_base::EmitLimits,
-    pub replay: fsl_replay::ReplayLimits,
+    pub replay: fsl_replay_base::bounds::ReplayLimits,
     pub derived_target: Option<QualifiedName>,
 }
 
@@ -1031,7 +1037,9 @@ pub trait FiniteReplayMaterializer {
     fn settle(
         outcome: ModelCheckOutcome<ProtocolTransition>,
         limits: &ModelCheckLimits,
-        certificate: &fsl_replay::ProtocolCertificateRequest<'_>,
+        certificate: &fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest<
+            '_,
+        >,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
         replay: impl FnOnce(
@@ -1093,7 +1101,11 @@ impl Run<'_, '_> {
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
         materializer: &mut A,
-        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
+        subject_builder: for<'s> fn(
+            &ModelSubject<'s>,
+        ) -> Option<
+            fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
+        >,
     ) -> Result<RefutedClaim, ReplayFault<A::SettlementError>> {
         let subject = self.subject.subject::<A::SettlementError>(over.clone())?;
         let roles: Vec<(String, String)> = subject
@@ -1264,7 +1276,11 @@ pub fn replay_trace<A: FiniteReplayMaterializer>(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &filament_exact::Cancel,
     materializer: &mut A,
-    subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
+    subject_builder: for<'s> fn(
+        &ModelSubject<'s>,
+    ) -> Option<
+        fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
+    >,
 ) -> Result<FiniteReplayReport, ReplayFault<A::SettlementError>> {
     let subject = run.subject;
     Ok(match subject.replay::<A>(trace)? {
@@ -1343,7 +1359,7 @@ pub struct PackageFiniteReplay<'a> {
     /// The selected package's exact bytes, read again by the independent replay.
     pub bytes: &'a [u8],
     /// Admitted dependency, identity and equality artifacts for byte-only replay.
-    pub supply: fsl_replay::HandoffSupply<'a>,
+    pub supply: fsl_replay_base::model_check::replay::vocabulary::HandoffSupply<'a>,
     /// Explicit caller identity copied to a derived function-target replay.
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// Caller-selected source observation for a derived function-target replay.
@@ -1424,7 +1440,11 @@ impl<'a> PackageFiniteReplay<'a> {
         cancel: &filament_exact::Cancel,
         materializer: &mut A,
         no_letters: &dyn ModelLetters,
-        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
+        subject_builder: for<'s> fn(
+            &ModelSubject<'s>,
+        ) -> Option<
+            fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
+        >,
     ) -> Result<RefutedClaim, ReplayFault<A::SettlementError>> {
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
@@ -1617,7 +1637,11 @@ pub fn package_replay_trace<'a, A: FiniteReplayMaterializer>(
     cancel: &filament_exact::Cancel,
     materializer: &mut A,
     no_letters: &dyn ModelLetters,
-    subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
+    subject_builder: for<'s> fn(
+        &ModelSubject<'s>,
+    ) -> Option<
+        fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
+    >,
 ) -> Result<FiniteReplayReport, ReplayFault<A::SettlementError>> {
     let input = run.package.input();
     let binding = &run.binding;

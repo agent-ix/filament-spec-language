@@ -19,9 +19,9 @@
 use super::*;
 
 use fsl_eval::fairness::{is_live, GraphView, Outcome as Found};
-use fsl_replay::{
+use fsl_replay_base::model_check::item::Translation;
+use fsl_replay_base::proof_result::proof_certificate::{
     ClosureCertificate, Component, ComponentCertificate, ComponentWitness, ProductStateRef,
-    Translation,
 };
 use ix_trace_rs::implements;
 

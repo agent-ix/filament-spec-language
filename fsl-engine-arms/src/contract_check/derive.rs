@@ -22,16 +22,19 @@ use ix_trace_rs::implements;
 use fsl_engine_kernel::model_check::refinement_kernel::{
     abstract_step_arguments, check_initial, check_step, initial_history, map_state,
 };
-use fsl_replay::{
-    ConcreteStep, MappingFailure, RefinementPosition, RefinementRead, StepVerdict, Undetermined,
-};
+use fsl_replay_base::proof_result::refinement_values::Undetermined;
+use fsl_replay_base::refinement::failure::vocabulary::StepVerdict;
+use fsl_replay_base::refinement::map::vocabulary::MappingFailure;
+use fsl_replay_base::refinement::read::vocabulary::RefinementRead;
+use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 
-use fsl_replay::contract_check::{
-    CaseVerdict, ContractCase, ContractCheckUnsupported, ContractClaim, ContractCounterexample,
+use fsl_replay_base::contract_check::vocabulary::{
+    CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
     ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
-    ContractExecutionDocument, ContractForm, ContractObligation, ContractSelection,
-    ContractSubject, DocumentArgument, DocumentLocus,
+    ContractExecutionDocument, ContractObligation, ContractSelection, ContractSubject,
+    DocumentArgument, DocumentLocus,
 };
+use fsl_replay_base::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
 type Target = ContractSubject;
 type Failing = (Option<UndefinedCause>, ObjectReference);
 type GoalReading = Result<Option<Failing>, ()>;
@@ -54,10 +57,12 @@ struct Evaluated {
 }
 
 /// Producer-owned enumeration and evaluation of a contract claim.
-pub struct ContractTarget<'s, 'a>(pub fsl_replay::contract_check::ContractTargetData<'s, 'a>);
+pub struct ContractTarget<'s, 'a>(
+    pub fsl_replay_base::contract_check::vocabulary::ContractTargetData<'s, 'a>,
+);
 
 impl<'s, 'a> std::ops::Deref for ContractTarget<'s, 'a> {
-    type Target = fsl_replay::contract_check::ContractTargetData<'s, 'a>;
+    type Target = fsl_replay_base::contract_check::vocabulary::ContractTargetData<'s, 'a>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
@@ -116,30 +121,39 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             }
             _ => {}
         }
-        Ok(Ok(Self(fsl_replay::contract_check::ContractTargetData {
-            claim,
-            package: Some(package),
-            simulation: None,
-            concrete,
-            abstract_system,
-        })))
+        Ok(Ok(Self(
+            fsl_replay_base::contract_check::vocabulary::ContractTargetData {
+                claim,
+                package: Some(package),
+                simulation: None,
+                concrete,
+                abstract_system,
+            },
+        )))
     }
 
     /// Derive this part of the operation-contract result.
     pub fn wire(
         &self,
         counterexample: &ContractCounterexample,
-    ) -> Result<serde_json::Value, fsl_replay::CounterexampleWireError> {
-        serde_json::to_value(self.document(counterexample)?)
-            .map_err(|_| fsl_replay::CounterexampleWireError::Unspelled("contract counterexample"))
+    ) -> Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>
+    {
+        serde_json::to_value(self.document(counterexample)?).map_err(|_| {
+            fsl_replay_base::outcome::counterexample::CounterexampleWireError::Unspelled(
+                "contract counterexample",
+            )
+        })
     }
 
     /// Derive this part of the operation-contract result.
     pub fn document(
         &self,
         counterexample: &ContractCounterexample,
-    ) -> Result<ContractCounterexampleDocument, fsl_replay::CounterexampleWireError> {
-        use fsl_replay::CounterexampleWireError::Unspelled;
+    ) -> Result<
+        ContractCounterexampleDocument,
+        fsl_replay_base::outcome::counterexample::CounterexampleWireError,
+    > {
+        use fsl_replay_base::outcome::counterexample::CounterexampleWireError::Unspelled;
         let value = |value: &Value| {
             let encoded = match (self.package, self.simulation) {
                 (Some(package), _) => {
@@ -152,11 +166,11 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     )
                 }
                 (None, Some(simulation)) => {
-                    let input = match fsl_replay::RefinementWorld::member_view(simulation.world) {
-                        fsl_replay::RefinementWorldView::Source(package) => {
+                    let input = match fsl_replay_base::refinement::read::vocabulary::RefinementWorld::member_view(simulation.world) {
+                        fsl_replay_base::refinement::read::vocabulary::RefinementWorldView::Source(package) => {
                             fsl_eval::simulation::model::ModelCheckInput::source(package)
                         }
-                        fsl_replay::RefinementWorldView::Package(input) => input.input(),
+                        fsl_replay_base::refinement::read::vocabulary::RefinementWorldView::Package(input) => input.input(),
                     };
                     fsl_eval::simulation::model::typed_value_json(
                         value,
@@ -194,7 +208,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     .into_iter()
                     .zip(&execution.arguments)
                     .map(|(parameter, argument)| Ok((parameter, value(argument)?)))
-                    .collect::<Result<Vec<_>, fsl_replay::CounterexampleWireError>>()?;
+                    .collect::<Result<Vec<_>, fsl_replay_base::outcome::counterexample::CounterexampleWireError>>()?;
                 let abstract_arguments = execution
                     .abstract_arguments
                     .as_ref()
@@ -210,7 +224,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                             .into_iter()
                             .zip(values)
                             .map(|(parameter, argument)| Ok((parameter, value(argument)?)))
-                            .collect::<Result<Vec<_>, fsl_replay::CounterexampleWireError>>()
+                            .collect::<Result<Vec<_>, fsl_replay_base::outcome::counterexample::CounterexampleWireError>>()
                     })
                     .transpose()?;
                 // The one assembly of an execution, shared with the
@@ -229,7 +243,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     })
                     .map_err(|error| match error {
                         ContractStateError::OtherModel { context, others } => {
-                            fsl_replay::CounterexampleWireError::CrossModelState {
+                            fsl_replay_base::outcome::counterexample::CounterexampleWireError::CrossModelState {
                                 models: std::iter::once(context).chain(others).collect(),
                             }
                         }
@@ -251,7 +265,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     abstract_arguments: parts.abstract_arguments.map(document_arguments),
                 })
             })
-            .collect::<Result<Vec<_>, fsl_replay::CounterexampleWireError>>()?;
+            .collect::<Result<Vec<_>, fsl_replay_base::outcome::counterexample::CounterexampleWireError>>()?;
         let violated = &counterexample.violated;
         Ok(ContractCounterexampleDocument {
             kind: ContractCounterexampleTag::ContractCounterexample,
@@ -265,7 +279,8 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     fn parameters(
         &self,
         execution: &ContractExecution,
-    ) -> Result<Vec<String>, fsl_replay::CounterexampleWireError> {
+    ) -> Result<Vec<String>, fsl_replay_base::outcome::counterexample::CounterexampleWireError>
+    {
         let Some(transition) = &execution.transition else {
             return Ok(Vec::new());
         };
@@ -277,9 +292,11 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 self.concrete
                     .operation_parameter_identities(&declaring, name)
             })
-            .ok_or(fsl_replay::CounterexampleWireError::Unspelled(
-                "contract parameter",
-            ))
+            .ok_or(
+                fsl_replay_base::outcome::counterexample::CounterexampleWireError::Unspelled(
+                    "contract parameter",
+                ),
+            )
     }
 
     /// Derive this part of the operation-contract result.

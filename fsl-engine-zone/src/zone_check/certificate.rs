@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::Integer;
-use fsl_replay::{
+use fsl_replay_base::certificate::zone_certificate::vocabulary::{
     CertEdge, Components, DivergenceWitness, DivergentTarget, LuBounds, NonZeno, SilentMove,
     StateGraphCertificateForm, StateGraphPart, StoredCertNode, StoredZone, StoredZoneCertificate,
 };
@@ -39,7 +39,8 @@ pub(super) struct Proof {
     pub(super) non_zeno: Option<NonZeno>,
     pub(super) divergence: Option<Vec<DivergenceWitness>>,
     pub(super) admitted: DivergenceWitness,
-    pub(super) state_graph: Option<fsl_replay::StateGraphPart>,
+    pub(super) state_graph:
+        Option<fsl_replay_base::certificate::zone_certificate::vocabulary::StateGraphPart>,
 }
 
 impl Proof {

@@ -15,13 +15,22 @@ use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::{weighted_choice, ChoicePoint, TotalAboveDrawRange, WeightsRefusal};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_replay::statistical::{
-    BoundComparison, ClaimForm, Coverage, Decision, MeasureValue, StatisticalConfidence,
-    StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal,
-    StatisticalStop, StatisticalUnsupported, StatisticalVerdict, TestResult, UndecidedCause,
-    VerdictBound, WitnessValue,
+use fsl_replay_base::limits::statistical_limits::{
+    StatisticalLimit, StatisticalLimits, TimedSampling,
 };
-use fsl_replay::{UndefinedEvaluation, UndefinedLocus, UndefinedSite};
+use fsl_replay_base::model_check::counterexample::{
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+};
+use fsl_replay_base::shared_wire::bound::verdict::{BoundComparison, Decision, UndecidedCause};
+use fsl_replay_base::statistical::claim::{
+    ClaimForm, Coverage, MeasureValue, StatisticalMethod, VerdictBound,
+};
+use fsl_replay_base::statistical::verdict::{
+    StatisticalConfidence, StatisticalVerdict, TestResult, WitnessValue,
+};
+use fsl_replay_base::statistical::vocabulary::{
+    StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
+};
 use ix_trace_rs::trace;
 
 use super::bounds::{int, normal_quantile_upper, quotient, sqrt};

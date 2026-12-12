@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg(test)]
 //! Test-only composition of the four public lifecycle operations.
-use crate::spine::lifecycle::{check_units_controlled, CheckControls};
-use crate::spine::{
+use fsl_replay_spine::spine::lifecycle::{check_units_controlled, CheckControls};
+use fsl_replay_spine::spine::{
     admit_parsed_unit_list, check, package, parse, refusal_or_fault, select, select_units,
     AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit, ParseRequest,
     SpineLimits, UnitCheckOptions,
@@ -10,7 +10,7 @@ use crate::spine::{
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::{source::Source, SourceIdentity};
-use fsl_package as pkg;
+use fsl_package_base as pkg;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// One unit through all four operations, over a handle nobody cancels: the
@@ -129,7 +129,7 @@ pub fn compose_in_mode(
     } else {
         check(
             &parsed,
-            crate::spine::UnitCheckOptions::new(
+            fsl_replay_spine::spine::UnitCheckOptions::new(
                 "fixture".to_owned(),
                 &models,
                 dependencies,

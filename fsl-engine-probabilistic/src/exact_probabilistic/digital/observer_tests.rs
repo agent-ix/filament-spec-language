@@ -2,35 +2,28 @@
 //! Actual-position observation and the original graph-admission boundary.
 
 use super::*;
-use ix_trace_rs::trace;
+use crate::exact_probabilistic::private_scenarios::Scenario;
+use crate::exact_probabilistic::route::ProbabilityOperations;
+use ix_trace_rs::{implements, trace};
 
-fn world(activation: &str, predicate: &str) -> crate::timed_world::World {
-    world_with_post(activation, predicate, "self.phase = 1 and self.late = true")
+pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {
+    match name {
+        "silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock" => silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock(scenario),
+        "initial_each_first_undefined_preserves_guard_before_target_and_native_phase" => initial_each_first_undefined_preserves_guard_before_target_and_native_phase(scenario),
+        "actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefined" => actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefined(scenario),
+        "later_each_activation_precedes_the_first_undefined_target_at_the_actual_post" => later_each_activation_precedes_the_first_undefined_target_at_the_actual_post(scenario),
+        "certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is_empty" => certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is_empty(scenario),
+        "a_native_post_resolution_retains_its_actual_complete_drawn_invocation" => a_native_post_resolution_retains_its_actual_complete_drawn_invocation(scenario),
+        "a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded" => a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded(scenario),
+        "native_tied_continuation_reads_the_updated_window_residual_and_restores_the_fire_cache" => native_tied_continuation_reads_the_updated_window_residual_and_restores_the_fire_cache(scenario),
+        _ => return false,
+    }
+    true
 }
 
-fn world_with_post(activation: &str, predicate: &str, post: &str) -> crate::timed_world::World {
-    crate::timed_world::world(
-        &crate::timed_world::document(&["x"], &[("arm", &["phase", "late"])]),
-        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
-        &format!(
-            "{}\n\
-            pre Arm using v on M::Call::arm {{ self.phase = 0 }}\n\
-            post Armed using v on M::Call::arm {{ {post} }}\n\
-            probabilistic Q using inf on M over (c: M::Call) under every scheduler {activation} {{ \
-            long_run_fraction holds({predicate}) weighted by delay >= rational(1,2) }}",
-            crate::timed_world::DENSE
-        ),
-    )
-}
-
-fn initial(
-    builder: &mut Builder<
-        '_,
-        '_,
-        '_,
-        '_,
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
-    >,
+#[implements("FR-196-AC-30")]
+fn initial<N: ProbabilityOperations>(
+    builder: &mut Builder<'_, '_, '_, '_, N>,
     activation: Option<ActivationPhase>,
 ) -> DState {
     let initial = builder
@@ -53,14 +46,9 @@ fn initial(
     }
 }
 
-fn start(
-    builder: &mut Builder<
-        '_,
-        '_,
-        '_,
-        '_,
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
-    >,
+#[implements("FR-196-AC-30")]
+fn start<N: ProbabilityOperations>(
+    builder: &mut Builder<'_, '_, '_, '_, N>,
     mut state: DState,
 ) -> usize {
     let truths = match builder
@@ -97,21 +85,24 @@ fn start(
 }
 
 #[trace("FR-196-AC-30")]
-#[test]
-fn silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock() {
-    let world = world("on origin", "c.x >= 1 ms");
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+fn silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let state = initial(&mut builder, None);
@@ -156,47 +147,35 @@ fn silent_delay_holds_truth_and_actual_idle_observation_reads_the_advanced_clock
 }
 
 #[trace("FR-875-AC-9", "FR-875-AC-10")]
-#[test]
-fn initial_each_first_undefined_preserves_guard_before_target_and_native_phase() {
-    for (guard, role, phase) in [
+fn initial_each_first_undefined_preserves_guard_before_target_and_native_phase<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    for (index, (_guard, role, phase)) in [
         (
             "quotient(q.phase) > 0",
             super::super::PredicateRole::Activation,
             "waiting",
         ),
         ("true", super::super::PredicateRole::Target, "active"),
-    ] {
-        let profiles = format!(
-            "{}profile d = \"filament.value.integer-division.truncating/v1\";\n",
-            crate::timed_hand_models::PROFILES,
-        );
-        let body = format!(
-            "{}\n\
-            function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
-            pre Arm using v on M::Call::arm {{ self.phase = 0 }}\n\
-            post Armed using v on M::Call::arm {{ self.phase = 1 and self.late = true }}\n\
-            probabilistic Q using inf on M over (c: M::Call) under every scheduler on each (q: M::Call) when ({guard}) {{ \
-            long_run_fraction holds(quotient(q.phase) > 0) weighted by delay >= rational(1,2) }}",
-            crate::timed_world::DENSE,
-        );
-        let world = crate::timed_world::world_with_mode(
-            &crate::timed_world::document(&["x"], &[("arm", &["phase", "late"])]),
-            &profiles,
-            &body,
-            filament_semantic_value::checking::CheckMode::Kernel,
-        );
-        let system = world.system();
-        let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (request, claim, _) = scenario.fixture(index);
+        let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
         let cancel = Cancel::new();
         let mut builder = configured(
             &system,
             timed,
             claim,
-            &ExactProbLimits::default(),
+            &scenario.exact_limits(),
             &cancel,
             Some(false),
-            crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+            scenario.operations(),
         )
         .unwrap();
         let Err(Halt::Undefined(path)) = builder.explore() else {
@@ -219,39 +198,24 @@ fn initial_each_first_undefined_preserves_guard_before_target_and_native_phase()
 }
 
 #[trace("FR-875-AC-9", "FR-875-AC-10")]
-#[test]
-fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefined() {
-    let profiles = format!(
-        "{}profile d = \"filament.value.integer-division.truncating/v1\";\n",
-        crate::timed_hand_models::PROFILES,
-    );
-    let body = format!(
-        "{}\n\
-        function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
-        pre Arm using v on M::Call::arm {{ self.phase = 0 }}\n\
-        post Armed using v on M::Call::arm {{ self.phase = 1 and self.late = true }}\n\
-        probabilistic Q using inf on M over (c: M::Call) under every scheduler on each (q: M::Call) when (quotient(1 - q.phase) > 0) {{ \
-        long_run_fraction holds(q.late) weighted by delay >= rational(1,2) }}",
-        crate::timed_world::DENSE,
-    );
-    let world = crate::timed_world::world_with_mode(
-        &crate::timed_world::document(&["x"], &[("arm", &["phase", "late"])]),
-        &profiles,
-        &body,
-        filament_semantic_value::checking::CheckMode::Kernel,
-    );
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefined<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let state = initial(&mut builder, Some(ActivationPhase::Waiting));
@@ -284,39 +248,24 @@ fn actual_each_post_keeps_activation_sticky_when_the_guard_later_becomes_undefin
 }
 
 #[trace("FR-875-AC-9", "FR-875-AC-10")]
-#[test]
-fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post() {
-    let profiles = format!(
-        "{}profile d = \"filament.value.integer-division.truncating/v1\";\n",
-        crate::timed_hand_models::PROFILES,
-    );
-    let body = format!(
-        "{}\n\
-        function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
-        pre Arm using v on M::Call::arm {{ self.phase = 0 }}\n\
-        post Armed using v on M::Call::arm {{ self.phase = 1 and self.late = true }}\n\
-        probabilistic Q using inf on M over (c: M::Call) under every scheduler on each (q: M::Call) when (q.late) {{ \
-        long_run_fraction holds(quotient(q.phase * (1 - q.phase)) > 0) weighted by delay >= rational(1,2) }}",
-        crate::timed_world::DENSE,
-    );
-    let world = crate::timed_world::world_with_mode(
-        &crate::timed_world::document(&["x"], &[("arm", &["phase", "late"])]),
-        &profiles,
-        &body,
-        filament_semantic_value::checking::CheckMode::Kernel,
-    );
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let state = initial(&mut builder, Some(ActivationPhase::Waiting));
@@ -353,7 +302,7 @@ fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post(
         hit.read,
         UndefinedRead::Predicate(super::super::PredicateRole::Target)
     ));
-    assert_eq!(hit.state_key, StateKey::from_canonical_bytes(expected));
+    assert_eq!(hit.state_key.as_bytes(), expected.as_slice());
     let raw: JsonValue =
         serde_json::from_slice(key.certificate_state.as_ref().unwrap().as_bytes()).unwrap();
     assert_eq!(raw[3], "active");
@@ -362,21 +311,24 @@ fn later_each_activation_precedes_the_first_undefined_target_at_the_actual_post(
 }
 
 #[trace("FR-196-AC-25")]
-#[test]
-fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is_empty() {
-    let world = world("on origin", "c.late");
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is_empty<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let state = initial(&mut builder, None);
@@ -395,7 +347,10 @@ fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is
     let mut meter = system.fresh_meter();
     let mut used = 0;
     let identity_bytes = {
-        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut used, 1 << 20, &cancel);
+        let mut admission =
+            scenario
+                .operations()
+                .admission(&mut meter, &mut used, 1 << 20, &cancel);
         system
             .pending_transition_key_bytes_with_budget(
                 &scheduled,
@@ -433,25 +388,24 @@ fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is
 }
 
 #[trace("FR-196-AC-25")]
-#[test]
-fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation() {
-    let world = world_with_post(
-        "on origin",
-        "c.late",
-        "(self.phase = 1 or self.phase = 2) and self.late = true",
-    );
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let cancel = Cancel::new();
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let mut builder = configured(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let state = initial(&mut builder, None);
@@ -525,34 +479,24 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation() {
 }
 
 #[trace("FR-204-AC-21", "FR-196-AC-30")]
-#[test]
-fn a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded() {
-    let world = crate::timed_world::world_with_mode(
-        &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
-        "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
-         profile d = \"filament.value.integer-division.truncating/v1\";\n",
-        &format!("{}\n\
-            function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
-            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
-            post APost using v on M::Call::a {{ self.phase = 1 }}\n\
-            pre B using v on M::Call::b {{ if self.phase = 0 then true else quotient(1 - self.phase) > 0 }}\n\
-            probabilistic Q using inf on M over (c: M::Call) under every scheduler on origin {{\
-            long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}",
-            crate::timed_world::DENSE),
-        filament_semantic_value::checking::CheckMode::Kernel,
-    );
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+fn a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let cancel = Cancel::new();
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let mut builder = configured(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(false),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let state = initial(&mut builder, None);
@@ -594,29 +538,24 @@ fn a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded() {
 }
 
 #[trace("FR-204-AC-21")]
-#[test]
-fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_fire_cache() {
-    let world = crate::timed_world::world(
-        &crate::timed_world::document(&["x"], &[("a", &["late"]), ("b", &["late"])]),
-        "profile timed = \"filament.temporal.timed/v1\";\n",
-        &format!("{}\n\
-            post A using v on M::Call::a {{ self.late = true }}\n\
-            post B using v on M::Call::b {{ self.late = false }}\n\
-            probabilistic Q using timed on M over (c: M::Call) under every scheduler on origin {{ \
-            probability >= rational(1,2) [ always[0 ms, 2 ms] eventually[1 ms, 1 ms] holds(c.late) ] }}", crate::timed_world::DENSE),
-    );
-    let system = world.system();
-    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Q");
+fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_fire_cache<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (request, claim, _) = scenario.fixture(0);
+    let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
         timed,
         claim,
-        &ExactProbLimits::default(),
+        &scenario.exact_limits(),
         &cancel,
         Some(true),
-        crate::exact_probabilistic::route::native_test_operations::TestProbabilityOperations,
+        scenario.operations(),
     )
     .unwrap();
     let state = initial(&mut builder, None);

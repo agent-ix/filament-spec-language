@@ -6,10 +6,10 @@
 
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::Rational;
-use fsl_replay::statistical::{
-    BoundComparison, ClaimForm, MeasureValue, StatisticalConfidence, StatisticalRefusal,
-    VerdictBound,
-};
+use fsl_replay_base::shared_wire::bound::verdict::BoundComparison;
+use fsl_replay_base::statistical::claim::{ClaimForm, MeasureValue, VerdictBound};
+use fsl_replay_base::statistical::verdict::StatisticalConfidence;
+use fsl_replay_base::statistical::vocabulary::StatisticalRefusal;
 
 use super::bounds::int;
 
@@ -270,7 +270,9 @@ pub fn reduce_quantile(
 ///
 /// [`StatisticalRefusal::EveryScheduler`], [`StatisticalRefusal::ExactOnlyForm`]
 /// or [`StatisticalRefusal::MissingConfidence`].
-pub fn require_statistical(claim: fsl_replay::ClaimRef<'_>) -> Result<(), StatisticalRefusal> {
+pub fn require_statistical(
+    claim: fsl_semantics::source::ClaimRef<'_>,
+) -> Result<(), StatisticalRefusal> {
     if !fsl_semantics::check::claim_exact_only(claim.claim()) {
         return Ok(());
     }

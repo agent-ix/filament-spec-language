@@ -3,8 +3,8 @@
 
 /// Materialize a retained seed and closure chain as one native trace.
 pub(crate) fn materialize_protocol_path(
-    path: &fsl_replay::ProtocolPathRef,
-) -> fsl_replay::ProtocolTrace {
+    path: &fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef,
+) -> fsl_replay_base::refinement::failure::vocabulary::ProtocolTrace {
     let mut chain = Vec::new();
     let mut current = path.tail.as_deref();
     while let Some(node) = current {
@@ -23,7 +23,7 @@ pub(crate) fn materialize_protocol_path(
 /// Materialize a retained path for cross-crate analyzer tests.
 #[cfg(feature = "test-support")]
 pub fn materialize_protocol_path_for_test(
-    path: &fsl_replay::ProtocolPathRef,
-) -> fsl_replay::ProtocolTrace {
+    path: &fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef,
+) -> fsl_replay_base::refinement::failure::vocabulary::ProtocolTrace {
     materialize_protocol_path(path)
 }

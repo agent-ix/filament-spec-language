@@ -8,12 +8,12 @@
 //! the item and the registry. Any other multi-candidate set stays whole, and
 //! negotiation settles it `ambiguous-backend`.
 
-use fsl_engine_kernel::contract_check::selection::select_contract;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_engine_kernel::contract_check::selection::select_contract;
 use fsl_foundation::BackendId;
 use fsl_package::CheckedPackage;
-use fsl_replay::contract_check::ContractForm;
+use fsl_replay_base::proof_result::claim_forms::ContractForm;
 use fsl_route::CandidateOutcome;
 
 use fsl_engine_kernel::engine_kernel::manifest_ids::CONTRACT_BACKEND_ID;

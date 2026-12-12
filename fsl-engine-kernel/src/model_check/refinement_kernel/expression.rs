@@ -4,8 +4,8 @@
 use filament_exact::Value;
 use fsl_eval::simulation::model::{ModelSystem, RowReading, StateObservation};
 use fsl_eval::simulation::ExpansionStop;
-use fsl_replay::refinement_data::MappingExpressionView;
-use fsl_replay::MappingExpression;
+use fsl_replay_base::refinement::read::vocabulary::MappingExpression;
+use fsl_replay_base::refinement::read::vocabulary::MappingExpressionView;
 
 pub(super) fn read_expression(
     expression: &dyn MappingExpression,

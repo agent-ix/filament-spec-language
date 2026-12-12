@@ -105,7 +105,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             }
             match kinds.as_slice() {
                 [kind] => *kind,
-                [] if selection.probabilistic.is_some()
+                [] if selection.probabilistic_input.is_some()
                     || package
                         .checked()
                         .probabilistic_model()
@@ -177,34 +177,11 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         Err(refused) => return refused,
     };
     let record = own.iter().find(|record| record.kind() == kind);
-    if selection.probabilistic.is_some() && kind != Capability::ProbabilisticSatisfaction {
-        return invalid_value(index, name, "probabilistic");
-    }
-    let empty_member = json!({});
-    let probabilistic_member = selection
-        .probabilistic
-        .as_ref()
-        .or((kind == Capability::ProbabilisticSatisfaction).then_some(&empty_member));
-    let probabilistic = if let Some(value) = probabilistic_member {
-        let checked = package.checker_record().probabilistic_claim_at(&claim);
-        let default_evidence = match checked {
-            Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => {
-                EvidenceKind::Exact
-            }
-            _ => EvidenceKind::Statistical,
-        };
-        let long_run = checked.is_some_and(|checked| {
-            matches!(
-                checked.form(),
-                filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
-            )
-        });
-        match probabilistic_item(value, default_evidence, long_run) {
-            Ok(item) => Some(item),
-            Err(()) => return invalid_value(index, name, "probabilistic"),
-        }
-    } else {
-        None
+    let probabilistic = match super::resolve_probabilistic_selection(
+        index, name, selection, package, &claim, kind,
+    ) {
+        Ok(item) => item,
+        Err(refused) => return refused,
     };
     // FR-967: options are checked after kind admission and the
     // inapplicable-kind rule, which `analyze` applies to an item whose kind

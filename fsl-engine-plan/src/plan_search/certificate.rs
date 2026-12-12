@@ -9,7 +9,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_package::CheckedPackage;
-use fsl_replay::plan_certificate_transport::CertificateKind;
+use fsl_replay_base::plan_certificate_transport::CertificateKind;
 use fsl_semantics::check::CheckedSynthesis;
 use ix_trace_rs::implements;
 
@@ -27,12 +27,14 @@ pub struct CheckedPackagePlanCertificateChecker<'a, E: std::fmt::Debug, T> {
     package: &'a CheckedPackage,
     synthesis: &'a CheckedSynthesis,
     policies: Vec<&'a TemporalClauseNode>,
-    map_stop: fn(fsl_replay::PlanCertificateCheckStop) -> PlanStopCause<E, T>,
+    map_stop: fn(
+        fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
+    ) -> PlanStopCause<E, T>,
     checker: for<'r> fn(
-        fsl_replay::PlanCertificateCheckRequest<'r>,
+        fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest<'r>,
     ) -> Result<
-        fsl_replay::PlanCertificateOutcome,
-        fsl_replay::PlanCertificateCheckStop,
+        fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateOutcome,
+        fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
     >,
 }
 
@@ -42,12 +44,14 @@ impl<'a, E: std::fmt::Debug, T> CheckedPackagePlanCertificateChecker<'a, E, T> {
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
         policies: Vec<&'a TemporalClauseNode>,
-        map_stop: fn(fsl_replay::PlanCertificateCheckStop) -> PlanStopCause<E, T>,
+        map_stop: fn(
+            fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
+        ) -> PlanStopCause<E, T>,
         checker: for<'r> fn(
-            fsl_replay::PlanCertificateCheckRequest<'r>,
+            fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest<'r>,
         ) -> Result<
-            fsl_replay::PlanCertificateOutcome,
-            fsl_replay::PlanCertificateCheckStop,
+            fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateOutcome,
+            fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
         >,
     ) -> Self {
         Self {
@@ -67,21 +71,23 @@ impl<E: std::fmt::Debug, T> super::PlanCertificateChecker<E, T>
     fn check(
         &mut self,
         system: &ModelSystem<'_>,
-        transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
+        transport: fsl_replay_base::plan_certificate_transport::PlanCertificateTransport,
         budget: Budget,
         cancel: &Cancel,
         plan_value: Option<&Rational>,
     ) -> Result<CertificateOutcome, PlanStopCause<E, T>> {
-        (self.checker)(fsl_replay::PlanCertificateCheckRequest {
-            package: self.package,
-            synthesis: self.synthesis,
-            system,
-            policies: self.policies.clone(),
-            transport,
-            budget,
-            cancel,
-            plan_value,
-        })
+        (self.checker)(
+            fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest {
+                package: self.package,
+                synthesis: self.synthesis,
+                system,
+                policies: self.policies.clone(),
+                transport,
+                budget,
+                cancel,
+                plan_value,
+            },
+        )
         .map(certificate_outcome)
         .map_err(self.map_stop)
     }
@@ -236,8 +242,8 @@ pub(crate) fn transport<R, O: PlanOperations<R>>(
     certificate: Certificate<O::Step>,
     lengths: PlanLengths,
     limits: PlanSearchLimits,
-) -> fsl_replay::plan_certificate_transport::PlanCertificateTransport {
-    use fsl_replay::plan_certificate_transport::{
+) -> fsl_replay_base::plan_certificate_transport::PlanCertificateTransport {
+    use fsl_replay_base::plan_certificate_transport::{
         CertificateNodeKey, CertificateObjective, CertificateOutcomeState, CertificateScenario,
         PlanCertificateCheckConfig, PlanCertificateEntry, PlanCertificateTransport,
     };

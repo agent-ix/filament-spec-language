@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use ix_trace_rs::trace;
 
 /// The crates NFR-139 covers.
-const CRATES: [&str; 10] = [
+const CRATES: [&str; 16] = [
     "fsl-semantics",
     "fsl-semantics-library",
     "fsl-semantics-check",
@@ -21,6 +21,12 @@ const CRATES: [&str; 10] = [
     "fsl-replay",
     "fsl-replay-base",
     "fsl-replay-spine",
+    "fsl-replay-certificate-check",
+    "fsl-replay-engine",
+    "fsl-replay-clause",
+    "fsl-replay-settle",
+    "fsl-replay-outcome",
+    "fsl-replay-planner",
 ];
 
 /// The source fragments that reach a process, the network or an adapter.

@@ -1347,4 +1347,20 @@ mod reference_codec_output_tests;
 pub mod reference_codec_tests;
 
 #[cfg(test)]
+use fsl_package::ReferenceCatalog;
+#[cfg(test)]
 mod carrier_fixture;
+
+#[cfg(feature = "test-support")]
+pub mod timed_fixture;
+
+/// Compile a checked test declaration with the spine's fixture emission limits.
+#[cfg(feature = "test-support")]
+pub fn fixture_emission(
+    package: &fsl_package_base::CheckedPackage,
+) -> Result<fsl_package_base::Emission, fsl_package_base::EmitRefusal> {
+    fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),
+    )
+}

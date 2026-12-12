@@ -2,8 +2,8 @@
 //! The source claims of a checked graph paired with the facts the checker
 //! keeps beside them (the replacement of `CheckedProbabilisticModel::claim`).
 
-use fsl_replay::ClaimRef;
 use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::source::ClaimRef;
 
 /// Every source claim of `graph` with its facts, in claim order.
 pub fn claim_refs(graph: &SourceCheckedGraph) -> Vec<ClaimRef<'_>> {

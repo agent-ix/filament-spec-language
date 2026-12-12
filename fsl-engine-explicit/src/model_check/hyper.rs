@@ -143,13 +143,21 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
-use fsl_replay::{
-    AppliedReduction, BoundCovers, Combined, HyperCounterexample, HyperCounterexampleKind,
-    HyperLocus, HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined,
-    IncompleteCause, InstanceVerdict, ModelCheckLimit, ModelCheckLimits, ModelStep, ReachedLimit,
-    ReductionCause, RunStats, UndecidedCause,
+use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceVerdict};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::ModelStep;
+use fsl_replay_base::model_check::hyper_counterexample::{
+    HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined,
 };
+use fsl_replay_base::model_check::hyper_outcome::{
+    BoundCovers, HyperOutcome, HyperReducedScope, HyperReductionCause,
+};
+use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::outcome::{
+    ProductStateKey, ReductionCause, RunStats, UndecidedCause,
+};
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay_base::proof_result::{AppliedReduction, IncompleteCause};
 
 use ix_trace_rs::implements;
 
@@ -163,9 +171,9 @@ use super::graph::{
     StateRebuildError,
 };
 use super::reduce;
-use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use crate::model_check::refusal::HyperRefusal;
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
+use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_route::reductions::Reductions;
@@ -175,10 +183,10 @@ mod alias;
 mod projected;
 mod single;
 
-use fsl_engine_kernel::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
 pub use alias::{alias_provisions, alias_system};
 #[cfg(feature = "test-support")]
 pub use closed_read::{read_closed_undefined, ClosedRead};
+use fsl_engine_kernel::engine_kernel::instance_tuples::{claim_instance_tuples, ParameterRequest};
 
 #[doc(hidden)]
 pub use single::check_single_existential_capturing;
@@ -264,7 +272,7 @@ pub fn check_hyper(
     encode_product_key: fn(
         &fsl_eval::hyper::HyperKey,
         IdentityLimits,
-    ) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal>,
+    ) -> Result<ProductStateKey, ModelCheckRefusal>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     check_hyper_inner(
         request,
@@ -292,7 +300,7 @@ pub fn check_hyper_capturing_reductions(
     encode_product_key: fn(
         &fsl_eval::hyper::HyperKey,
         IdentityLimits,
-    ) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal>,
+    ) -> Result<ProductStateKey, ModelCheckRefusal>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     check_hyper_inner(
         request,
@@ -747,9 +755,7 @@ impl Built<'_, '_> {
             Self::Witness(product) => graph.state_at(product, id),
             Self::Projected(product) => graph.state_at(product, id),
         };
-        rebuilt.map_err(|error| {
-            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
-        })
+        rebuilt.map_err(|error| error.model_refusal(IdentityLimits::default()))
     }
     fn key(&self, state: &HyperState) -> fsl_eval::hyper::HyperKey {
         match self {
@@ -1050,10 +1056,8 @@ type CombineInstances = fn(
     &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
 ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>;
 
-type EncodeProductKey = fn(
-    &fsl_eval::hyper::HyperKey,
-    IdentityLimits,
-) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal>;
+type EncodeProductKey =
+    fn(&fsl_eval::hyper::HyperKey, IdentityLimits) -> Result<ProductStateKey, ModelCheckRefusal>;
 
 struct Run<'r, 'a> {
     combine_instances: CombineInstances,
@@ -1572,7 +1576,7 @@ impl<'a> Run<'_, 'a> {
             } else {
                 HyperOutcome::HoldsReduced {
                     certificates: self.certificates(explored)?,
-                    scope: fsl_replay::HyperReducedScope::Product,
+                    scope: HyperReducedScope::Product,
                     reductions,
                     stats: totals.stats(),
                 }
@@ -1679,7 +1683,7 @@ impl<'a> Run<'_, 'a> {
         Ok(match stop.limit {
             Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
                 ModelCheckLimit::EvaluationMeter { counter },
-                fsl_replay::meter_bound(&self.request.meter, counter),
+                meter_bound(&self.request.meter, counter),
             ),
             Some(ExpansionLimit::MaxCandidates) => {
                 let subject = component
@@ -1708,7 +1712,7 @@ impl<'a> Run<'_, 'a> {
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
                     limit: ModelCheckLimit::EvaluationMeter { counter },
-                    value: fsl_replay::meter_bound(&self.request.meter, counter),
+                    value: meter_bound(&self.request.meter, counter),
                 }),
                 None,
             ),
@@ -2284,10 +2288,7 @@ impl<'a> Run<'_, 'a> {
             .zip(&state.components)
             .map(|(slot, component)| {
                 self.systems[*slot]
-                    .state_key(
-                        component,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
+                    .state_key(component, IdentityLimits::default())
                     .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
                     .map_err(ModelCheckRefusal::Encoding)
             })
@@ -2347,10 +2348,7 @@ impl<'a> Run<'_, 'a> {
             let (initial, steps, marks) = if component < universals {
                 let system = &self.systems[self.slots[component]];
                 let start = system
-                    .state_key(
-                        &root_state.components[component],
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
+                    .state_key(&root_state.components[component], IdentityLimits::default())
                     .map_err(ModelCheckRefusal::Encoding)?
                     .0;
                 let initial = system
@@ -2359,10 +2357,7 @@ impl<'a> Run<'_, 'a> {
                     .iter()
                     .position(|state| {
                         system
-                            .state_key(
-                                state,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
+                            .state_key(state, IdentityLimits::default())
                             .is_ok_and(|(bytes, _)| bytes == start)
                     })
                     .and_then(|index| u32::try_from(index).ok())

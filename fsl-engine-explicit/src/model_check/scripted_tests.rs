@@ -11,10 +11,12 @@ use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
-use fsl_replay::{
-    CounterexampleKind, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    TemporalCounterexample, UndefinedLocus,
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, TemporalCounterexample, UndefinedLocus,
 };
+use fsl_replay_base::model_check::item::ModelCheckItem;
+use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
@@ -88,7 +90,9 @@ impl<'w> Letters<'w> {
         let atoms = fsl_eval::automaton::translate(
             &world.extra.clauses[0],
             1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Meter::new(fsl_replay_base::limits::spine_limits::default_accounting(
+                u64::MAX,
+            )),
         )
         .expect("the clause translates")
         .atoms()
@@ -321,7 +325,7 @@ fn a_cancellation_when_binding_b_is_read_overrides_binding_a() {
         matches!(
             outcome,
             Ok(ModelCheckOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::Cancelled { .. },
+                cause: fsl_replay_base::proof_result::IncompleteCause::Cancelled { .. },
                 limit: None,
                 ..
             })

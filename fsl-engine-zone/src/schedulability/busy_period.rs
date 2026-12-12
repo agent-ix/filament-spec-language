@@ -7,7 +7,8 @@ use ix_trace_rs::implements;
 use crate::task_admission::schedule as admission;
 
 use filament_exact::Rational;
-use fsl_replay::{JobIterates, ClosedFormTask};
+use fsl_replay_base::certificate::closed_form::task_set::vocabulary::ClosedFormTask;
+use fsl_replay_base::proof_result::closed_form_outcome::JobIterates;
 
 use super::arith::{ceil, int, quotient};
 use super::{Analysed, Pace};

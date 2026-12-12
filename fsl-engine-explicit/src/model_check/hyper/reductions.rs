@@ -18,7 +18,7 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
 use filament_semantic_value::fairness::FairnessGranularity;
 use fsl_foundation::ReductionKind;
-use fsl_replay::HyperReductionCause;
+use fsl_replay_base::model_check::hyper_outcome::HyperReductionCause;
 
 use fsl_route::reductions::Reductions;
 

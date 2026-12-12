@@ -67,22 +67,26 @@ use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::source::Span;
 use fsl_foundation::{Setting, SettingLimits};
-use fsl_replay::{Combined, InstanceVerdict, NotDigitisable};
+use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceVerdict};
+use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
 use std::num::NonZeroUsize;
 
 use super::digitisable::{digitisation_decline, DigitalItem};
 use super::fair_walk::{fairness_constraints, FairModel};
 use super::instance_end::{instance_end, End};
-use fsl_engine_kernel::exact_probabilistic::digital_grid;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
-use fsl_replay::{
-    CounterexampleKind, IncompleteCause, Lasso, ModelCheckLimit, ModelCheckOutcome, ModelStep,
-    NonZeno, ReachedLimit, RunStats, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
+use fsl_engine_kernel::exact_probabilistic::digital_grid;
+use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
     UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
+use fsl_replay_base::proof_result::IncompleteCause;
 
 use ix_trace_rs::implements;
 
@@ -299,7 +303,7 @@ pub fn run_digital<L: ModelLetters>(
             Some(NonZeno::Checked)
         }
         ModelCheckOutcome::Undecided {
-            cause: fsl_replay::UndecidedCause::NoAdmittedBehaviour,
+            cause: fsl_replay_base::model_check::outcome::UndecidedCause::NoAdmittedBehaviour,
             ..
         } => Some(NonZeno::Refuted),
         ModelCheckOutcome::Undecided { .. }
@@ -326,12 +330,13 @@ fn strict_element(
         &fsl_semantics::source::TimedModelFacts,
     ),
 ) -> Option<Strict> {
-    let constraint = fsl_engine_kernel::exact_probabilistic::model_constraints::model_constraint_sites(
-        timed.model(),
-        model_facts,
-    )
-    .into_iter()
-    .find(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
+    let constraint =
+        fsl_engine_kernel::exact_probabilistic::model_constraints::model_constraint_sites(
+            timed.model(),
+            model_facts,
+        )
+        .into_iter()
+        .find(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
     if let Some((_, site)) = constraint {
         return Some(match site {
             fsl_semantics::source::TimedSite::Source(span) => Strict::Constraint(*span),
@@ -575,7 +580,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 self.limit(ModelCheckLimit::MaxClocks, max_clocks)
             }
             _ => Halt::Outcome(Box::new(ModelCheckOutcome::Undecided {
-                cause: fsl_replay::UndecidedCause::UndecidedSuccessor,
+                cause: fsl_replay_base::model_check::outcome::UndecidedCause::UndecidedSuccessor,
                 stats: self.stats,
             })),
         })
@@ -663,13 +668,14 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             .timed_stop(self.timed().guarded_expansion(state))?
             .undefined
             .and_then(|finding| {
-                fsl_replay::undefined_finding(std::slice::from_ref(&finding)).map(
-                    |(locus, guard_of, cause)| UndefinedGuard {
-                        locus,
-                        guard_of,
-                        cause,
-                    },
+                fsl_replay_base::model_check::counterexample::undefined_finding(
+                    std::slice::from_ref(&finding),
                 )
+                .map(|(locus, guard_of, cause)| UndefinedGuard {
+                    locus,
+                    guard_of,
+                    cause,
+                })
             });
         self.guards.borrow_mut().insert(key, found.clone());
         Ok(found)

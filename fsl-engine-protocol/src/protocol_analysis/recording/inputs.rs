@@ -13,6 +13,15 @@ use super::{ObservationEvidence, RecordingRefusal};
 /// protocol and the recording bytes.
 #[derive(Clone, Copy)]
 pub struct RecordingSelection<'s> {
+    /// Run the genuine higher temporal monitor over the original source samples.
+    pub monitor_requirement: fn(
+        &fsl_package::CheckedPackage,
+        &str,
+        filament_exact::ValueType,
+        &[filament_exact::Value],
+        bool,
+    )
+        -> Option<(super::RecordingVerdict, Option<super::RecordingCause>)>,
     pub population: Option<&'s [ActivatedRolePopulation]>,
     pub capacities: &'s [CapacityBinding],
     pub compensation_limits: &'s RecordingCompensationLimits,

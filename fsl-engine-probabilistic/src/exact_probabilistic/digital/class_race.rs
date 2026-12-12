@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::exact_probabilistic::class_rows::Chain;
-use fsl_replay::{ClassDelta, FreeDelay};
+use fsl_replay_base::product_action::{ClassDelta, FreeDelay};
 
 impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
     #[implements("FR-204-AC-11", "FR-877-AC-22")]

@@ -5,7 +5,7 @@ use ix_trace_rs::implements;
 
 use filament_checked::model::task::{Arrival, CheckedTaskSet, Criticality, Wcet};
 use filament_exact::{Integer, NonZeroInteger, Rational};
-use fsl_replay::{
+use fsl_replay_base::certificate::task_product::vocabulary::{
     TaskArrivalKind, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskProductCertificate, TaskQueueBound, TaskSubtraction,
     TaskTimeProgress,

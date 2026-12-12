@@ -19,9 +19,11 @@ use fsl_eval::fairness::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 
-use fsl_replay::Taken;
+use fsl_replay_base::refinement::failure::vocabulary::Taken;
 
-pub(super) use fsl_replay::{CandidateFairState, CandidateFairStep, CandidateLivenessError};
+pub(super) use fsl_replay_base::refinement::vocabulary::{
+    CandidateFairState, CandidateFairStep, CandidateLivenessError,
+};
 
 /// Check whether a concrete lasso has a coherent fair hidden-candidate run.
 ///
@@ -170,7 +172,7 @@ fn candidate_lasso_has_fair_run_inner(
 
 /// Producer-owned fairness reading over the original native class data.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AbstractClass(pub fsl_replay::refinement_data::AbstractClassData);
+pub struct AbstractClass(pub fsl_replay_base::refinement::vocabulary::AbstractClassData);
 
 impl AbstractClass {
     /// The index of the class's constraint in `F_A`.
@@ -267,7 +269,7 @@ pub fn abstract_classes(
             })?;
         match constraint.granularity() {
             FairnessGranularity::Whole => classes.push(AbstractClass(
-                fsl_replay::refinement_data::AbstractClassData {
+                fsl_replay_base::refinement::vocabulary::AbstractClassData {
                     constraint: index,
                     operation: text.to_owned(),
                     identity: None,
@@ -278,7 +280,7 @@ pub fn abstract_classes(
                     .iter()
                     .filter(|transition| transition.operation() == text)
                     .map(|transition| {
-                        AbstractClass(fsl_replay::refinement_data::AbstractClassData {
+                        AbstractClass(fsl_replay_base::refinement::vocabulary::AbstractClassData {
                             constraint: index,
                             operation: text.to_owned(),
                             identity: Some(transition.clone()),

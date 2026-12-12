@@ -21,6 +21,9 @@
 
 extern crate alloc;
 
+/// Version of the FSL application declared in the workspace root manifest.
+pub const APPLICATION_VERSION: &str = env!("FSL_VERSION");
+
 pub mod backend;
 pub mod bound;
 #[cfg(target_has_atomic = "64")]

@@ -1802,15 +1802,14 @@ fn deep_let_source_generator_keeps_format_identity() {
     deep_source_generator_keeps_format_identity("let");
 }
 
+const REPLAY_EXECUTION: &str = include_str!("../support/replay_execution.rs");
+
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 #[ignore = "runs in make test-deep-format (part of make ci)"]
 fn replay_large_source_generator_keeps_format_identity() {
-    let fixture = include_str!("../../fsl-replay/src/execute/tests/composite.rs");
-    let profile = source_literal(
-        include_str!("../../fsl-replay/src/execute/tests.rs"),
-        "PROFILE",
-    );
+    let fixture = include_str!("../../fsl-replay-engine/src/execute/tests/composite.rs");
+    let profile = source_literal(REPLAY_EXECUTION, "PROFILE");
     let sum = vec!["l.head"; 100_000].join(" + ");
     let body = fixture_text(
         function_literal(fixture, "compile", "record List "),
@@ -1902,16 +1901,16 @@ fn longest_admitted_and_chain_keeps_format_identity() {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn replay_execute_generators_keep_format_identity() {
-    let fixture = include_str!("../../fsl-replay/src/execute/tests.rs");
-    let profile = source_literal(fixture, "PROFILE");
-    for function in [
-        "proved",
-        "parity_unit",
-        "tc_166_case_variant_function_names_select_distinct_declarations",
-        "tc_913_a_u64_field_model_recompiles_to_its_package",
+    let fixture = include_str!("../../fsl-replay-engine/src/execute/tests.rs");
+    let profile = source_literal(REPLAY_EXECUTION, "PROFILE");
+    for (owner, function) in [
+        (REPLAY_EXECUTION, "proved"),
+        (fixture, "parity_unit"),
+        (fixture, "tc_166_case_variant_function_names_select_distinct_declarations"),
+        (fixture, "tc_913_a_u64_field_model_recompiles_to_its_package"),
     ] {
         let source = fixture_text(
-            function_literal(fixture, function, "language "),
+            function_literal(owner, function, "language "),
             &[("PROFILE", &profile)],
         );
         replay_fixture(&source);
@@ -1933,11 +1932,8 @@ fn replay_execute_generators_keep_format_identity() {
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]
 fn replay_composite_and_model_units_keep_format_identity() {
-    let fixture = include_str!("../../fsl-replay/src/execute/tests/composite.rs");
-    let profile = source_literal(
-        include_str!("../../fsl-replay/src/execute/tests.rs"),
-        "PROFILE",
-    );
+    let fixture = include_str!("../../fsl-replay-engine/src/execute/tests/composite.rs");
+    let profile = source_literal(REPLAY_EXECUTION, "PROFILE");
     let header = format!("language \"ix:native\" edition \"1-draft\";\n{profile}");
     for constant in ["NESTED", "LEAVES"] {
         replay_fixture(&format!("{header}{}", source_literal(fixture, constant)));
@@ -1969,12 +1965,13 @@ fn replay_composite_and_model_units_keep_format_identity() {
         "tc_906_a_reference_replays_by_identity_and_a_dereference_completes_no_value",
         "function ",
     );
-    let model_profile = source_literal(
-        include_str!("../../fsl-replay/src/execute/tests.rs"),
-        "MODEL_PROFILE",
-    );
+    let model_profile = source_literal(REPLAY_EXECUTION, "MODEL_PROFILE");
     let source = fixture_text(
-        function_literal(fixture, "model_fixture", "language "),
+        function_literal(
+            include_str!("../support/replay_composite.rs"),
+            "model_fixture",
+            "language ",
+        ),
         &[("MODEL_PROFILE", &model_profile), ("body", &body)],
     );
     emitted(
@@ -1987,7 +1984,7 @@ fn replay_composite_and_model_units_keep_format_identity() {
     .unwrap();
     let source = fixture_text(
         function_literal(
-            include_str!("../../fsl-replay/src/execute/tests.rs"),
+            include_str!("../../fsl-replay-engine/src/execute/tests.rs"),
             "tc_444_a_domain_package_comes_from_the_byte_provision",
             "language ",
         ),
@@ -2167,8 +2164,8 @@ fn dependency_chain_and_order_variants_keep_format_identity() {
 fn replay_importing_and_call_mapping_units_keep_format_identity() {
     use crate::support::front_end::dependency_fixture_identity;
     use fsl_replay::spine::SuppliedLibrary;
-    let fixture = include_str!("../../fsl-replay/src/execute/tests.rs");
-    let profile = source_literal(fixture, "PROFILE");
+    let fixture = include_str!("../../fsl-replay-engine/src/execute/tests.rs");
+    let profile = source_literal(REPLAY_EXECUTION, "PROFILE");
     let header = format!("language \"ix:native\" edition \"1-draft\";\n{profile}");
     {
         let constant = "BIG";
@@ -2401,12 +2398,9 @@ fn evaluator_source_call_fixture_keeps_checked_identity() {
 #[test]
 fn replay_composite_fixture_keeps_checked_identity() {
     use fsl_replay::spine::SpineLimits;
-    let profile = source_literal(
-        include_str!("../../fsl-replay/src/execute/tests.rs"),
-        "PROFILE",
-    );
+    let profile = source_literal(REPLAY_EXECUTION, "PROFILE");
     let body = source_literal(
-        include_str!("../../fsl-replay/src/execute/tests/composite_parity.rs"),
+        include_str!("../../fsl-replay-engine/src/execute/tests/composite_parity.rs"),
         "UNIT",
     );
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{profile}{body}");

@@ -23,7 +23,7 @@ const WORLDS: &[(&str, &str)] = &[
     // The shared fixtures.
     ("fsl-eval/tests/it/support/mod.rs", "the shared fsl-eval World"),
     (
-        "fsl-analyze/tests/support/world.rs",
+        "fsl-analyze/tests/support/world/inputs.rs",
         "the shared fsl-analyze World",
     ),
     (
@@ -112,7 +112,7 @@ const FIXTURE_USERS: &[&str] = &[
     "fsl-analyze/tests/it/reduction_world.rs",
     "fsl-analyze/tests/it/schedulability_routing.rs",
     "fsl-analyze/tests/support/counter.rs",
-    "fsl-analyze/tests/support/timed_world.rs",
+    "fsl-analyze/tests/support/timed_world/inputs.rs",
     "fsl-analyze/tests/support/units.rs",
 ];
 

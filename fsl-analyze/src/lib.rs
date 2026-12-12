@@ -193,3 +193,6 @@ pub(crate) mod zone_search;
 #[cfg(test)]
 #[path = "../tests/it/zone_orbits.rs"]
 mod zone_orbits;
+
+#[cfg(test)]
+use fsl_replay::spine::default_accounting as units_default_accounting;

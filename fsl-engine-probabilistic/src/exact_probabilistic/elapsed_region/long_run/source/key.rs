@@ -4,10 +4,12 @@
 use filament_exact::{Cancel, IntegerDecimalBudget, ObjectReference, Reservation};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
-use fsl_replay::{
-    ClaimClock, ClockPlace, Corner, ProbabilityDocumentError, ProbabilityProductKey, RegionClock,
-    RegionKey,
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
+use fsl_replay_base::probability_certificate::region_key::types::RegionKey;
+use fsl_replay_base::probability_certificate::region_key::types::{
+    ClaimClock, ClockPlace, Corner, RegionClock,
 };
+use fsl_replay_base::product_action::ProbabilityProductKey;
 use ix_trace_rs::implements;
 
 use super::Position;
@@ -164,15 +166,9 @@ impl<'a> NativeKeys<'a> {
             )
             .map_err(|error| budget.refusal(error))?;
         match (self.activation, position.phase) {
-            (Some(instance), Some(phase)) => fsl_replay::activated_product_key_with_budget(
-                &key,
-                instance,
-                phase,
-                self.identity_limits,
-                budget,
-                cancel,
-            )
-            .map_err(|error| budget.refusal(error)),
+            (Some(instance), Some(phase)) => budget
+                .activated_product_key(&key, instance, phase, self.identity_limits, cancel)
+                .map_err(|error| budget.refusal(error)),
             (None, None) => Ok(key),
             _ => Err(ProbabilityDocumentError::ObjectiveMismatch),
         }

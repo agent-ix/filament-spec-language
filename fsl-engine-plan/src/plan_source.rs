@@ -10,7 +10,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_replay::plan_certificate_transport::CertificateStep;
+use fsl_replay_base::plan_certificate_transport::CertificateStep;
 
 /// Borrow a prefix without choosing its caller's step representation.
 #[derive(Debug)]

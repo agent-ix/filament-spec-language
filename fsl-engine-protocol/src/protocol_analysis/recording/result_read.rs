@@ -2,8 +2,10 @@
 //! Original recording references, checked against the retained typed publication.
 
 use super::RecordingAssessment;
-use fsl_replay::outcome::{ConformanceObligationOutput, PublishedPrefix, PublishedRecording};
-use fsl_replay::{OutcomeReadError, RecordingResultCause};
+use fsl_replay_base::outcome::recording_vocabulary::{
+    ConformanceObligationOutput, PublishedPrefix, PublishedRecording,
+};
+use fsl_replay_base::outcome::recording_vocabulary::{OutcomeReadError, RecordingResultCause};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -168,7 +170,7 @@ pub fn read_original_entry<'p>(
     counterexample_owner: Option<&super::RecordingCounterexampleOwner>,
     value: &Value,
 ) -> Result<(), OutcomeReadError> {
-    fsl_replay::read_recording_result_entry(value)?;
+    fsl_replay_base::outcome::recording::read_recording_result_entry(value)?;
     let Some(facts) = assessment.native_facts() else {
         return Err(invalid("/instance_recovery"));
     };
@@ -241,13 +243,13 @@ pub fn read_original_entry<'p>(
                     &field(&at, "instance"),
                 )?;
                 let outcome = match expected.outcome {
-                    fsl_replay::ConformanceRecoveryOutcome::Untriggered => "untriggered",
-                    fsl_replay::ConformanceRecoveryOutcome::Pending => "pending",
-                    fsl_replay::ConformanceRecoveryOutcome::Recovered => "recovered",
-                    fsl_replay::ConformanceRecoveryOutcome::PartiallyRecovered => {
+                    fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome::Untriggered => "untriggered",
+                    fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome::Pending => "pending",
+                    fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome::Recovered => "recovered",
+                    fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome::PartiallyRecovered => {
                         "partially-recovered"
                     }
-                    fsl_replay::ConformanceRecoveryOutcome::Unrecovered => "unrecovered",
+                    fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome::Unrecovered => "unrecovered",
                 };
                 text(actual.get("outcome"), Some(outcome), &field(&at, "outcome"))?;
             }
@@ -332,18 +334,18 @@ pub fn read_original_entry<'p>(
                     row(actual, expected, &format!("{rows_at}/{row_index}"))?;
                 }
                 let expected_label = published.label.map(|label| match label {
-                    fsl_replay::outcome::ItemLabel::Proved => "proved",
-                    fsl_replay::outcome::ItemLabel::Tested => "tested",
-                    fsl_replay::outcome::ItemLabel::Refuted => "refuted",
-                    fsl_replay::outcome::ItemLabel::Declined => "declined",
-                    fsl_replay::outcome::ItemLabel::Unsupported => "unsupported",
-                    fsl_replay::outcome::ItemLabel::Incomplete => "incomplete",
-                    fsl_replay::outcome::ItemLabel::Inconclusive => "inconclusive",
-                    fsl_replay::outcome::ItemLabel::Failed => "failed",
-                    fsl_replay::outcome::ItemLabel::Measured => "measured",
-                    fsl_replay::outcome::ItemLabel::Pending => "pending",
-                    fsl_replay::outcome::ItemLabel::Indeterminate => "indeterminate",
-                    fsl_replay::outcome::ItemLabel::Undefined => "undefined",
+                    fsl_replay_base::outcome::label::ItemLabel::Proved => "proved",
+                    fsl_replay_base::outcome::label::ItemLabel::Tested => "tested",
+                    fsl_replay_base::outcome::label::ItemLabel::Refuted => "refuted",
+                    fsl_replay_base::outcome::label::ItemLabel::Declined => "declined",
+                    fsl_replay_base::outcome::label::ItemLabel::Unsupported => "unsupported",
+                    fsl_replay_base::outcome::label::ItemLabel::Incomplete => "incomplete",
+                    fsl_replay_base::outcome::label::ItemLabel::Inconclusive => "inconclusive",
+                    fsl_replay_base::outcome::label::ItemLabel::Failed => "failed",
+                    fsl_replay_base::outcome::label::ItemLabel::Measured => "measured",
+                    fsl_replay_base::outcome::label::ItemLabel::Pending => "pending",
+                    fsl_replay_base::outcome::label::ItemLabel::Indeterminate => "indeterminate",
+                    fsl_replay_base::outcome::label::ItemLabel::Undefined => "undefined",
                 });
                 text(actual.get("label"), expected_label, &field(&at, "label"))?;
                 match (
@@ -368,17 +370,17 @@ pub fn read_original_entry<'p>(
                             text(
                                 actual.get("outcome"),
                                 Some(match expected.outcome {
-                                    fsl_replay::ConformanceRecoveryOutcome::Untriggered => {
+                                    fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome::Untriggered => {
                                         "untriggered"
                                     }
-                                    fsl_replay::ConformanceRecoveryOutcome::Pending => "pending",
-                                    fsl_replay::ConformanceRecoveryOutcome::Recovered => {
+                                    fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome::Pending => "pending",
+                                    fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome::Recovered => {
                                         "recovered"
                                     }
-                                    fsl_replay::ConformanceRecoveryOutcome::PartiallyRecovered => {
+                                    fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome::PartiallyRecovered => {
                                         "partially-recovered"
                                     }
-                                    fsl_replay::ConformanceRecoveryOutcome::Unrecovered => {
+                                    fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome::Unrecovered => {
                                         "unrecovered"
                                     }
                                 }),

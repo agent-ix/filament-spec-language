@@ -25,7 +25,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{
     EncodingRefusal, ExpansionStop, Permutation, SubjectSystem, SymmetryGroup, TransitionSystem,
 };
-use fsl_replay::{CounterexampleKind, ModelStep};
+use fsl_replay_base::model_check::counterexample::{CounterexampleKind, ModelStep};
 use ix_trace_rs::implements;
 
 use crate::model_check::refusal::{fault, ModelCheckRefusal};

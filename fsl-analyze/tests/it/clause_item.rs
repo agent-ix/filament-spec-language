@@ -1153,7 +1153,9 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         "the sibling's refusal contributes its severity"
     );
     crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
-    fsl_replay::read_outcome_document(&limited.to_bytes().expect("outcome bytes"))
+    let bytes = fsl_foundation::canonical_json::encode(&limited.document)
+        .expect("outcome bytes");
+    fsl_replay::read_outcome_document(&bytes)
         .expect("item-local graph stops retain the strict outcome shape");
 }
 

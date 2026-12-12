@@ -8,6 +8,7 @@ use fsl_foundation::AccountingSetting;
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::value::RawValue;
+use std::num::{NonZeroU32, NonZeroU64};
 
 pub mod model_based_test_result;
 pub mod refinement_transfer_result;
@@ -293,6 +294,14 @@ fn present_json_value<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<serde_json::Value>, D::Error> {
     serde_json::Value::deserialize(decoder).map(Some)
+}
+
+fn present_selection<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(decoder).map(Some)
 }
 
 fn present_raw_value<'de, D: serde::Deserializer<'de>>(
@@ -802,12 +811,615 @@ pub(super) struct AnalyzeRequest {
     pub memory: Vec<serde_json::Value>,
     #[serde(default, deserialize_with = "from_object_opt")]
     pub subject: Option<fsl_analyze::analyze::document::SubjectSelection>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_item_selections")]
     pub items: Option<Vec<fsl_analyze::analyze::document::ItemSelection>>,
     #[serde(default, deserialize_with = "from_object")]
     pub limits: AnalyzeRequestLimitOverrides,
     #[serde(default, deserialize_with = "deadline")]
     pub deadline_ms: Option<u64>,
+}
+
+/// Edge-owned decoder for one FR-520 analysis item. The analyzer receives
+/// only the resulting typed item, after request-only validation is complete.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, try_from = "ItemSelectionFieldsWire")]
+pub(super) struct ItemSelectionWire(fsl_analyze::analyze::document::ItemSelection);
+
+impl ItemSelectionWire {
+    fn into_selection(self) -> fsl_analyze::analyze::document::ItemSelection {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum AssessmentModeWire {
+    Batch,
+    Incremental,
+}
+
+impl From<AssessmentModeWire> for fsl_analyze::analyze::AssessmentMode {
+    fn from(value: AssessmentModeWire) -> Self {
+        match value {
+            AssessmentModeWire::Batch => Self::Batch,
+            AssessmentModeWire::Incremental => Self::Incremental,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SimulationModeWire {
+    Enumerate,
+    Sample,
+}
+
+impl From<SimulationModeWire> for fsl_analyze::analyze::SimulationMode {
+    fn from(value: SimulationModeWire) -> Self {
+        match value {
+            SimulationModeWire::Enumerate => Self::Enumerate,
+            SimulationModeWire::Sample => Self::Sample,
+        }
+    }
+}
+
+/// FR-634's request-only simulation shape is decoded at the command edge.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SimulationSelectionWire {
+    mode: SimulationModeWire,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default, deserialize_with = "simulation_samples")]
+    samples: Option<NonZeroU64>,
+    #[serde(default, deserialize_with = "simulation_max_steps")]
+    max_steps: Option<NonZeroU64>,
+    #[serde(default, deserialize_with = "simulation_max_states")]
+    max_states: Option<NonZeroU64>,
+    #[serde(default, deserialize_with = "simulation_max_state_key_bytes")]
+    max_state_key_bytes: Option<NonZeroU64>,
+}
+
+impl From<SimulationSelectionWire> for fsl_analyze::analyze::SimulationSelection {
+    fn from(value: SimulationSelectionWire) -> Self {
+        Self {
+            mode: value.mode.into(),
+            seed: value.seed,
+            samples: value.samples,
+            max_steps: value.max_steps,
+            max_states: value.max_states,
+            max_state_key_bytes: value.max_state_key_bytes,
+        }
+    }
+}
+
+fn positive_simulation_count<'de, D>(
+    decoder: D,
+    member: &str,
+) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    const MAX_COUNT: u64 = 9_007_199_254_740_991;
+    let value = u64::deserialize(decoder)?;
+    if value > MAX_COUNT {
+        return Err(serde::de::Error::custom(format!(
+            "{member} {value} is not a count from 1 to {MAX_COUNT}"
+        )));
+    }
+    NonZeroU64::new(value).map(Some).ok_or_else(|| {
+        serde::de::Error::custom(format!("{member} 0 is not a count from 1 to {MAX_COUNT}"))
+    })
+}
+
+fn simulation_samples<'de, D>(decoder: D) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    positive_simulation_count(decoder, "simulation.samples")
+}
+
+fn simulation_max_steps<'de, D>(decoder: D) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    positive_simulation_count(decoder, "simulation.max_steps")
+}
+
+fn simulation_max_states<'de, D>(decoder: D) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    positive_simulation_count(decoder, "simulation.max_states")
+}
+
+fn simulation_max_state_key_bytes<'de, D>(decoder: D) -> Result<Option<NonZeroU64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    positive_simulation_count(decoder, "simulation.max_state_key_bytes")
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemSelectionFieldsWire {
+    #[serde(default)]
+    claim: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    backend: Option<String>,
+    #[serde(default)]
+    required: Option<bool>,
+    #[serde(default)]
+    temporal: Option<fsl_analyze::analyze::document::TemporalSelection>,
+    #[serde(default)]
+    probabilistic: Option<serde_json::Value>,
+    #[serde(default)]
+    hybrid: Option<serde_json::Value>,
+    #[serde(default)]
+    check: Option<fsl_analyze::analyze::document::CheckSelection>,
+    #[serde(default)]
+    options: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default)]
+    reductions: Option<serde_json::Value>,
+    #[serde(default)]
+    correspondence: Option<serde_json::Value>,
+    #[serde(default)]
+    premises: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "present_json_value")]
+    assessed_root: Option<serde_json::Value>,
+    #[serde(default)]
+    trace: Option<fsl_analyze::analyze::document::DocumentSelection>,
+    #[serde(default)]
+    traces: Option<fsl_analyze::analyze::document::DocumentSelection>,
+    #[serde(default)]
+    recording: Option<fsl_analyze::analyze::document::DocumentSelection>,
+    #[serde(default, deserialize_with = "present_json_value")]
+    effect_decisions: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "present_selection")]
+    execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
+    #[serde(default, deserialize_with = "present_selection")]
+    workflow_bindings: Option<
+        fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings,
+    >,
+    #[serde(default, deserialize_with = "present_json_value")]
+    population: Option<serde_json::Value>,
+    #[serde(default)]
+    assessment: Option<AssessmentModeWire>,
+    #[serde(default)]
+    simulation: Option<SimulationSelectionWire>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+struct ItemSelectionReadError {
+    message: &'static str,
+}
+
+impl TryFrom<ItemSelectionFieldsWire> for ItemSelectionWire {
+    type Error = ItemSelectionReadError;
+
+    #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+    fn try_from(wire: ItemSelectionFieldsWire) -> Result<Self, Self::Error> {
+        let protocol_analysis = matches!(
+            wire.kind.as_deref(),
+            Some("local-projection" | "realizability")
+        );
+        if !protocol_analysis {
+            if let Some(temporal) = wire.temporal.as_ref() {
+                if temporal
+                    .max_depth
+                    .is_some_and(|bound| bound.as_usize().is_none())
+                {
+                    return Err(ItemSelectionReadError {
+                        message: "temporal.max_depth is out of range",
+                    });
+                }
+                if temporal.profile.is_some() || temporal.max_history.is_some() {
+                    return Err(ItemSelectionReadError {
+                        message:
+                            "a non-protocol item carries an unsupported protocol member or count",
+                    });
+                }
+            }
+        }
+        let probabilistic_input = wire.probabilistic.as_ref().map(decode_probabilistic);
+        Ok(Self(fsl_analyze::analyze::document::ItemSelection {
+            claim: wire.claim,
+            kind: wire.kind,
+            backend: wire.backend,
+            required: wire.required,
+            temporal: wire.temporal,
+            probabilistic: wire.probabilistic,
+            probabilistic_input,
+            hybrid: wire.hybrid,
+            check: wire.check,
+            options: wire.options,
+            reductions: wire.reductions,
+            correspondence: wire.correspondence,
+            premises: wire.premises,
+            assessed_root: wire.assessed_root,
+            trace: wire.trace,
+            traces: wire.traces,
+            recording: wire.recording,
+            execution_instance: wire.execution_instance,
+            workflow_bindings: wire.workflow_bindings,
+            effect_decisions: wire.effect_decisions,
+            population: wire.population,
+            assessment: wire.assessment.map(Into::into),
+            simulation: wire.simulation.map(Into::into),
+        }))
+    }
+}
+
+fn deserialize_item_selections<'de, D>(
+    decoder: D,
+) -> Result<Option<Vec<fsl_analyze::analyze::document::ItemSelection>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<Vec<ItemSelectionWire>>::deserialize(decoder).map(|items| {
+        items.map(|items| {
+            items
+                .into_iter()
+                .map(ItemSelectionWire::into_selection)
+                .collect()
+        })
+    })
+}
+
+/// Decode one item through the same edge-owned schema used in analyze and
+/// monitor requests for focused tests.
+#[cfg(test)]
+pub(super) fn decode_item_selection(
+    value: serde_json::Value,
+) -> Result<fsl_analyze::analyze::document::ItemSelection, serde_json::Error> {
+    serde_json::from_value::<ItemSelectionWire>(value).map(ItemSelectionWire::into_selection)
+}
+
+/// Edge-owned decoder for an item's `probabilistic` member. Invalid nested
+/// objects are retained as an item-level typed refusal rather than failing
+/// the enclosing request.
+#[ix_trace_rs::string_edge]
+pub(super) fn decode_probabilistic(
+    value: &serde_json::Value,
+) -> fsl_analyze::analyze::document::ProbabilisticSelectionInput {
+    use fsl_analyze::analyze::document as analysis;
+
+    let limits_value = value.get("limits");
+    let mut stated_limits: Vec<_> = [
+        ("max_states", analysis::ProbabilisticLimitField::MaxStates),
+        (
+            "max_transitions",
+            analysis::ProbabilisticLimitField::MaxTransitions,
+        ),
+        (
+            "max_automaton_states",
+            analysis::ProbabilisticLimitField::MaxAutomatonStates,
+        ),
+        (
+            "max_iterations",
+            analysis::ProbabilisticLimitField::MaxIterations,
+        ),
+        (
+            "precision_bits",
+            analysis::ProbabilisticLimitField::PrecisionBits,
+        ),
+        (
+            "max_precision_bits",
+            analysis::ProbabilisticLimitField::MaxPrecisionBits,
+        ),
+        (
+            "max_rational_bits",
+            analysis::ProbabilisticLimitField::MaxRationalBits,
+        ),
+        (
+            "max_policy_iterations",
+            analysis::ProbabilisticLimitField::MaxPolicyIterations,
+        ),
+        (
+            "max_witness_paths",
+            analysis::ProbabilisticLimitField::MaxWitnessPaths,
+        ),
+        ("max_clocks", analysis::ProbabilisticLimitField::MaxClocks),
+        (
+            "max_clock_scale",
+            analysis::ProbabilisticLimitField::MaxClockScale,
+        ),
+        (
+            "max_clock_cap",
+            analysis::ProbabilisticLimitField::MaxClockCap,
+        ),
+        ("max_samples", analysis::ProbabilisticLimitField::MaxSamples),
+        ("max_draws", analysis::ProbabilisticLimitField::MaxDraws),
+        (
+            "max_cycle_steps",
+            analysis::ProbabilisticLimitField::MaxCycleSteps,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(name, field)| {
+        limits_value
+            .and_then(|limits| limits.get(name))
+            .map(|_| field)
+    })
+    .collect();
+    if value
+        .get("timed_sampling")
+        .and_then(|sampling| sampling.get("max_sample_steps"))
+        .is_some()
+    {
+        stated_limits.push(analysis::ProbabilisticLimitField::MaxSampleSteps);
+    }
+
+    let selection = serde_json::from_value::<ProbabilisticSelectionWire>(value.clone())
+        .map(|selection| {
+            let limits = selection
+                .limits
+                .map(|limits| analysis::ProbabilisticLimitsSelection {
+                    exact: serde_json::from_value::<ExactLimitsSelectionWire>(limits.clone())
+                        .map(Into::into)
+                        .map_err(|_| ()),
+                    statistical: serde_json::from_value::<StatisticalLimitsSelectionWire>(limits)
+                        .map(Into::into)
+                        .map_err(|_| ()),
+                });
+            analysis::ProbabilisticSelection {
+                evidence: selection.evidence,
+                method: selection.method.map(Into::into),
+                seed: selection.seed,
+                max_witnesses: selection.max_witnesses,
+                workers: selection.workers,
+                timed_sampling: selection.timed_sampling.map(Into::into),
+                limits,
+            }
+        })
+        .map_err(|_| ());
+    analysis::ProbabilisticSelectionInput {
+        selection,
+        stated_limits,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProbabilisticSelectionWire {
+    #[serde(default)]
+    evidence: Option<String>,
+    #[serde(default)]
+    method: Option<StatisticalMethodSelectionWire>,
+    #[serde(default)]
+    seed: Option<String>,
+    #[serde(default)]
+    max_witnesses: Option<u32>,
+    #[serde(default)]
+    workers: Option<NonZeroU32>,
+    #[serde(default)]
+    timed_sampling: Option<TimedSamplingSelectionWire>,
+    /// The evidence kind's engine budgets, read after claim resolution.
+    #[serde(default)]
+    limits: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatisticalMethodSelectionWire {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    min_cycles: Option<u64>,
+}
+
+impl From<StatisticalMethodSelectionWire>
+    for fsl_analyze::analyze::document::StatisticalMethodSelection
+{
+    fn from(value: StatisticalMethodSelectionWire) -> Self {
+        Self {
+            kind: value.kind,
+            min_cycles: value.min_cycles,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimedSamplingSelectionWire {
+    #[serde(default)]
+    q: Option<u32>,
+    #[serde(default)]
+    max_sample_steps: Option<u64>,
+}
+
+impl From<TimedSamplingSelectionWire> for fsl_analyze::analyze::document::TimedSamplingSelection {
+    fn from(value: TimedSamplingSelectionWire) -> Self {
+        Self {
+            q: value.q,
+            max_sample_steps: value.max_sample_steps,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatisticalLimitsSelectionWire {
+    #[serde(default)]
+    max_samples: Option<NonZeroU64>,
+    #[serde(default)]
+    max_draws: Option<NonZeroU64>,
+    #[serde(default)]
+    max_cycle_steps: Option<NonZeroU64>,
+}
+
+impl From<StatisticalLimitsSelectionWire>
+    for fsl_analyze::analyze::document::StatisticalLimitsSelection
+{
+    fn from(value: StatisticalLimitsSelectionWire) -> Self {
+        Self {
+            max_samples: value.max_samples,
+            max_draws: value.max_draws,
+            max_cycle_steps: value.max_cycle_steps,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExactLimitsSelectionWire {
+    #[serde(default)]
+    max_states: Option<NonZeroU64>,
+    #[serde(default)]
+    max_transitions: Option<NonZeroU64>,
+    #[serde(default)]
+    max_automaton_states: Option<NonZeroU64>,
+    #[serde(default)]
+    max_iterations: Option<NonZeroU64>,
+    #[serde(default)]
+    precision_bits: Option<NonZeroU32>,
+    #[serde(default)]
+    max_precision_bits: Option<NonZeroU32>,
+    #[serde(default)]
+    max_rational_bits: Option<NonZeroU64>,
+    #[serde(default)]
+    max_policy_iterations: Option<NonZeroU64>,
+    #[serde(default)]
+    max_witness_paths: Option<u64>,
+    #[serde(default)]
+    max_clocks: Option<NonZeroU64>,
+    #[serde(default)]
+    max_clock_scale: Option<NonZeroU64>,
+    #[serde(default)]
+    max_clock_cap: Option<NonZeroU64>,
+}
+
+impl From<ExactLimitsSelectionWire> for fsl_analyze::analyze::document::ExactLimitsSelection {
+    fn from(value: ExactLimitsSelectionWire) -> Self {
+        Self {
+            max_states: value.max_states,
+            max_transitions: value.max_transitions,
+            max_automaton_states: value.max_automaton_states,
+            max_iterations: value.max_iterations,
+            precision_bits: value.precision_bits,
+            max_precision_bits: value.max_precision_bits,
+            max_rational_bits: value.max_rational_bits,
+            max_policy_iterations: value.max_policy_iterations,
+            max_witness_paths: value.max_witness_paths,
+            max_clocks: value.max_clocks,
+            max_clock_scale: value.max_clock_scale,
+            max_clock_cap: value.max_clock_cap,
+        }
+    }
+}
+
+#[cfg(test)]
+mod probabilistic_decode_tests {
+    use super::*;
+    use fsl_analyze::analyze::document::{ProbabilisticLimitField, ProbabilisticSelectionInput};
+    use serde_json::json;
+
+    /// Malformed nested members remain available for item-level settlement;
+    /// `null` remains absent and omission leaves claim defaults to analysis.
+    #[test]
+    fn malformed_probabilistic_values_are_typed_invalid_without_rejecting_request() {
+        let request: AnalyzeRequest = serde_json::from_value(json!({
+            "items": [
+                {"probabilistic": 7},
+                {"probabilistic": {"evidence": "exact", "unknown": true}},
+                {"probabilistic": null},
+                {},
+                {"probabilistic": {"evidence": "exact", "limits": {"max_states": "bad"}}}
+            ]
+        }))
+        .expect("the outer request accepts members whose failure is item-local");
+        let items = request.items.expect("the request contains items");
+
+        for item in &items[..2] {
+            assert!(item
+                .probabilistic_input
+                .as_ref()
+                .is_some_and(|input| input.selection.is_err()));
+            assert!(
+                item.probabilistic.is_some(),
+                "the malformed member remains present"
+            );
+        }
+        assert!(items[2].probabilistic.is_none(), "null remains absent");
+        assert!(items[3].probabilistic.is_none(), "omission remains absent");
+        assert_eq!(
+            decode_probabilistic(&json!({})),
+            ProbabilisticSelectionInput {
+                selection: Ok(Default::default()),
+                stated_limits: Vec::new(),
+            },
+            "the analyzer supplies this typed empty value for an omitted probabilistic member"
+        );
+        let malformed_limit = items[4]
+            .probabilistic_input
+            .as_ref()
+            .expect("the already-decoded item carries typed input");
+        assert_eq!(
+            malformed_limit.stated_limits,
+            vec![ProbabilisticLimitField::MaxStates],
+            "member presence survives value parsing for engine-bound conflict checks"
+        );
+        assert!(malformed_limit.selection.as_ref().is_ok_and(|selection| {
+            selection
+                .limits
+                .as_ref()
+                .is_some_and(|limits| limits.exact.is_err())
+        }));
+    }
+}
+
+#[cfg(test)]
+mod item_selection_decode_tests {
+    use super::decode_item_selection;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+    fn edge_item_decoder_keeps_null_duplicate_and_unknown_refusals() {
+        for value in [
+            json!({"execution_instance": null}),
+            json!({"workflow_bindings": null}),
+            json!({"workflow_bindings": {"authority": "A", "entries": [], "unknown": true}}),
+            json!({"temporal": {"unknown": true}}),
+        ] {
+            assert!(decode_item_selection(value.clone()).is_err(), "{value}");
+        }
+
+        for text in [
+            r#"{"execution_instance":null,"execution_instance":null}"#,
+            r#"{"workflow_bindings":{"authority":"A","entries":[]},"workflow_bindings":{"authority":"A","entries":[]}}"#,
+            r#"{"workflow_bindings":{"authority":"A","authority":"B","entries":[]}}"#,
+            r#"{"workflow_bindings":{"authority":"A","entries":[],"entries":[]}}"#,
+            r#"{"workflow_bindings":{"authority":"A","entries":[{"observation":0,"activation":0,"instance":{"authority":"A","kind":"workflow-instance","identity":[1]},"observation":1}]}}"#,
+            r#"{"workflow_bindings":{"authority":"A","entries":[{"observation":0,"activation":0,"instance":{"authority":"A","kind":"workflow-instance","identity":[1],"identity":[2]}}]}}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<super::ItemSelectionWire>(text).is_err(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn edge_item_decoder_preserves_temporal_validation_reason() {
+        // Deliberately untagged: this checks temporal-field validation for an
+        // ordinary item, not either workflow-binding acceptance criterion.
+        let error = decode_item_selection(json!({
+            "kind": "temporal-satisfaction",
+            "temporal": {"profile": "unsupported"}
+        }))
+        .expect_err("ordinary items cannot carry protocol-analysis temporal fields");
+        assert!(
+            error
+                .to_string()
+                .contains("a non-protocol item carries an unsupported protocol member or count"),
+            "{error}"
+        );
+    }
 }
 
 /// FSpec FR-834's strict `native-generate/1` request shape. Shared input
@@ -1243,7 +1855,7 @@ pub(super) struct MonitorRequest {
     /// The provider-routed FSpec FR-520 analysis items (FR-644
     /// "Provider-routed items"), read as a `native-analyze/1` request reads
     /// them.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_item_selections")]
     pub items: Option<Vec<fsl_analyze::analyze::document::ItemSelection>>,
     /// The items' model subject, as FR-620 reads it.
     #[serde(default, deserialize_with = "from_object_opt")]

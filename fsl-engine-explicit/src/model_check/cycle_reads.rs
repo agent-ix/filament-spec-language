@@ -3,7 +3,7 @@
 //! system's cycle key keeps apart.
 
 use fsl_eval::simulation::protocol::StepReads;
-use fsl_replay::ModelCheckItem;
+use fsl_replay_base::model_check::item::ModelCheckItem;
 use ix_trace_rs::implements;
 
 /// The identity reads of `item`, as its protocol system resolves them into

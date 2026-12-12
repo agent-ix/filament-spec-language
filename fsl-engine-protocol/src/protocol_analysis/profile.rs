@@ -7,7 +7,7 @@ use fsl_package::protocol_view::{
     role_is_replicated, ClauseActivation, ControlBody, ControlOperation, ParallelJoinPolicy,
     QueueCapacity, ViewRefusal,
 };
-use fsl_replay::protocol_analysis::{UnsupportedCause, UnsupportedSlug};
+use fsl_replay_base::proof_result::protocol_causes::{UnsupportedCause, UnsupportedSlug};
 
 /// A strategy or projection profile V1 decides (FR-575).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

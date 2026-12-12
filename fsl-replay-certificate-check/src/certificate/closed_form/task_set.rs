@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-246: the checked task set and the schedulability claim over it
+//! (ADR-026 RT-1 to RT-3).
+//!
+//! [`ScheduleSubject`] is the subject EN-7 analyses and the closed-form
+//! checker recomputes: a [`TaskSet`] and a [`ClosedFormScheduleClaim`], admitted
+//! together so that no analysis divides by a zero period, ranks a task
+//! with no priority, or names a task the set does not hold. Every time
+//! value is an exact rational in the task set's one unit; WCETs, blocking
+//! terms and jitter are the stated premises of the claim (RT-2).
+
+use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
+use filament_exact::{Identifier, Rational};
+use fsl_foundation::diagnostic::Code;
+use ix_trace_rs::implements;
+
+use fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis;
+use fsl_foundation::QualifiedName;
+
+use fsl_replay_base::certificate::closed_form::task_set::vocabulary;
+pub use vocabulary::{
+    ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
+};
+
+/// The accessors the closed-form recomputation reads off the provider's
+/// checked arrival model.
+pub(crate) trait ArrivalInterval {
+    /// The period or minimum inter-arrival time `T`.
+    fn interval(&self) -> &Rational;
+}
+
+impl ArrivalInterval for Arrival {
+    fn interval(&self) -> &Rational {
+        match self {
+            Self::Periodic { period } => period,
+            Self::Sporadic { min_interarrival } => min_interarrival,
+        }
+    }
+}
+
+/// The accessors the closed-form recomputation reads off the provider's
+/// checked execution-time budget.
+pub(crate) trait WcetBudgets {
+    /// `C(LO)`, or the one budget.
+    fn lo(&self) -> &Rational;
+    /// `C(HI)`, or the one budget.
+    fn hi(&self) -> &Rational;
+}
+
+impl WcetBudgets for Wcet {
+    fn lo(&self) -> &Rational {
+        match self {
+            Self::Single(budget) | Self::Dual { lo: budget, .. } => budget,
+        }
+    }
+
+    fn hi(&self) -> &Rational {
+        match self {
+            Self::Single(budget) | Self::Dual { hi: budget, .. } => budget,
+        }
+    }
+}
+
+/// The catalog code of a task-set refusal.
+#[implements("FR-246-AC-2")]
+pub fn refusal_code(refusal: &TaskSetRefusal) -> Code {
+    match refusal {
+        TaskSetRefusal::DuplicateTask { .. } => Code::ConflictingDeclaration,
+        TaskSetRefusal::UnknownTask { .. } => Code::MissingDeclaration,
+        TaskSetRefusal::Empty { .. }
+        | TaskSetRefusal::NotPositive { .. }
+        | TaskSetRefusal::Negative { .. }
+        | TaskSetRefusal::BudgetOrder { .. }
+        | TaskSetRefusal::LoDualBudgets { .. }
+        | TaskSetRefusal::MissingPriority { .. }
+        | TaskSetRefusal::PriorityClash { .. }
+        | TaskSetRefusal::EdfIgnoresTerm { .. }
+        | TaskSetRefusal::AmcDeadlineBeyondPeriod { .. } => Code::InvalidTimedModel,
+    }
+}
+
+/// The catalog cause for a task-set refusal.
+#[implements("FR-246-AC-2")]
+pub fn refusal_cause(refusal: &TaskSetRefusal) -> &'static str {
+    match refusal {
+        TaskSetRefusal::DuplicateTask { .. } => "duplicate-declaration",
+        TaskSetRefusal::UnknownTask { .. } => "missing-name",
+        TaskSetRefusal::Empty { .. }
+        | TaskSetRefusal::NotPositive { .. }
+        | TaskSetRefusal::Negative { .. }
+        | TaskSetRefusal::BudgetOrder { .. }
+        | TaskSetRefusal::LoDualBudgets { .. }
+        | TaskSetRefusal::MissingPriority { .. }
+        | TaskSetRefusal::PriorityClash { .. }
+        | TaskSetRefusal::EdfIgnoresTerm { .. }
+        | TaskSetRefusal::AmcDeadlineBeyondPeriod { .. } => "invalid-task-set",
+    }
+}
+
+/// Admit `tasks` as the task set `name`.
+#[implements("FR-246-AC-2")]
+pub fn admit_task_set(
+    name: QualifiedName,
+    tasks: Vec<ClosedFormTask>,
+) -> Result<TaskSet, TaskSetRefusal> {
+    if tasks.is_empty() {
+        return Err(TaskSetRefusal::Empty { task_set: name });
+    }
+    for (index, task) in tasks.iter().enumerate() {
+        if tasks[..index].iter().any(|seen| seen.name == task.name) {
+            return Err(TaskSetRefusal::DuplicateTask {
+                task: task.name.clone(),
+            });
+        }
+        check_task(task)?;
+    }
+    Ok(TaskSet { name, tasks })
+}
+
+fn check_task(task: &ClosedFormTask) -> Result<(), TaskSetRefusal> {
+    let zero = Rational::from_integer(filament_exact::Integer::zero());
+    let positive = |value: &Rational, member| {
+        if *value > zero {
+            Ok(())
+        } else {
+            Err(TaskSetRefusal::NotPositive {
+                task: task.name.clone(),
+                member,
+            })
+        }
+    };
+    let non_negative = |value: &Rational, member| {
+        if *value >= zero {
+            Ok(())
+        } else {
+            Err(TaskSetRefusal::Negative {
+                task: task.name.clone(),
+                member,
+            })
+        }
+    };
+    positive(task.arrival.interval(), TimeMember::Period)?;
+    positive(&task.deadline, TimeMember::Deadline)?;
+    positive(task.wcet.lo(), TimeMember::Wcet)?;
+    positive(task.wcet.hi(), TimeMember::Wcet)?;
+    non_negative(&task.jitter, TimeMember::Jitter)?;
+    non_negative(&task.blocking, TimeMember::Blocking)?;
+    match (&task.wcet, task.criticality) {
+        (Wcet::Dual { .. }, Criticality::Lo) => Err(TaskSetRefusal::LoDualBudgets {
+            task: task.name.clone(),
+        }),
+        (Wcet::Dual { lo, hi }, Criticality::Hi) if lo > hi => Err(TaskSetRefusal::BudgetOrder {
+            task: task.name.clone(),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Admit `claim` over `task_set`, checking the analysis preconditions.
+#[implements("FR-246-AC-2")]
+pub fn admit_schedule_subject(
+    task_set: TaskSet,
+    claim: ClosedFormScheduleClaim,
+) -> Result<ScheduleSubject, TaskSetRefusal> {
+    match &claim {
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => {
+            let zero = Rational::from_integer(filament_exact::Integer::zero());
+            for task in task_set.tasks() {
+                for (member, value) in [
+                    (TimeMember::Jitter, &task.jitter),
+                    (TimeMember::Blocking, &task.blocking),
+                ] {
+                    if *value != zero {
+                        return Err(TaskSetRefusal::EdfIgnoresTerm {
+                            task: task.name.clone(),
+                            member,
+                        });
+                    }
+                }
+            }
+        }
+        ClosedFormScheduleClaim::Schedulable(policy) => {
+            check_priorities(&task_set)?;
+            if *policy == SchedulingPolicy::Amc {
+                if let Some(task) = task_set
+                    .tasks()
+                    .iter()
+                    .find(|task| task.deadline > *task.arrival.interval())
+                {
+                    return Err(TaskSetRefusal::AmcDeadlineBeyondPeriod {
+                        task: task.name.clone(),
+                    });
+                }
+            }
+        }
+        ClosedFormScheduleClaim::Response { task, .. } => {
+            check_priorities(&task_set)?;
+            if task_set.task(task).is_none() {
+                return Err(TaskSetRefusal::UnknownTask { task: task.clone() });
+            }
+        }
+    }
+    Ok(ScheduleSubject { task_set, claim })
+}
+
+/// The closed-form analysis the claim names (RT-7).
+#[implements("FR-248-AC-1", "FR-248-AC-3")]
+pub fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
+    match subject.claim() {
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => ClosedFormAnalysis::EdfQpa,
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => ClosedFormAnalysis::AmcRtb,
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
+        | ClosedFormScheduleClaim::Response { .. } => ClosedFormAnalysis::FixedPriorityRta,
+    }
+}
+
+/// The tasks a fixed-priority or AMC analysis visits, highest priority first.
+#[implements("FR-248-AC-1")]
+pub fn by_priority(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
+    let mut tasks: Vec<&ClosedFormTask> = subject.task_set().tasks().iter().collect();
+    tasks.sort_by_key(|task| task.priority);
+    tasks
+}
+
+/// The tasks of higher priority than `task`.
+#[implements("FR-248-AC-1")]
+pub fn higher_priority<'a>(
+    subject: &'a ScheduleSubject,
+    task: &'a ClosedFormTask,
+) -> impl Iterator<Item = &'a ClosedFormTask> {
+    subject
+        .task_set()
+        .tasks()
+        .iter()
+        .filter(move |other| other.priority < task.priority)
+}
+
+/// The bound a task's response time is held to: the claim's `d` for the
+/// task a response claim names, the task's deadline otherwise.
+#[implements("FR-248-AC-1")]
+pub fn bound<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> &'a Rational {
+    match subject.claim() {
+        ClosedFormScheduleClaim::Response { task: named, bound } if *named == task.name => bound,
+        ClosedFormScheduleClaim::Response { .. } | ClosedFormScheduleClaim::Schedulable(_) => {
+            &task.deadline
+        }
+    }
+}
+
+/// The tasks the claim's fixed-priority analysis covers, in analysis order.
+#[implements("FR-248-AC-1")]
+pub fn analysed(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
+    match subject.claim() {
+        ClosedFormScheduleClaim::Response { task, .. } => {
+            subject.task_set().task(task).into_iter().collect()
+        }
+        ClosedFormScheduleClaim::Schedulable(_) => by_priority(subject),
+    }
+}
+
+fn check_priorities(task_set: &TaskSet) -> Result<(), TaskSetRefusal> {
+    let mut seen: Vec<(u64, &Identifier)> = Vec::new();
+    for task in task_set.tasks() {
+        let Some(priority) = task.priority else {
+            return Err(TaskSetRefusal::MissingPriority {
+                task: task.name.clone(),
+            });
+        };
+        if let Some((_, first)) = seen.iter().find(|(held, _)| *held == priority) {
+            return Err(TaskSetRefusal::PriorityClash {
+                first: (*first).clone(),
+                second: task.name.clone(),
+                priority,
+            });
+        }
+        seen.push((priority, &task.name));
+    }
+    Ok(())
+}

@@ -254,7 +254,7 @@ fn every_workspace_fault_module_is_scanned_and_clean() {
         "fsl-eval:fault",
         "fsl-foundation:diagnostic::fault",
         "fsl-inspect:fault",
-        "fsl-replay:fault",
+        "fsl-replay-base:fault",
         "fsl-semantics-check:check::fault",
         "fsl-semantics-check:fault",
         "fsl-semantics-model:model::fault",

@@ -28,17 +28,21 @@ use filament_exact::{
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_eval::simulation::model::{ModelSystem, RowReading, StateObservation};
-use fsl_replay::{FieldMapping, ObjectMapping, PopulationMapping, RefinementRead};
+use fsl_replay_base::refinement::read::vocabulary::{
+    FieldMapping, ObjectMapping, PopulationMapping, RefinementRead,
+};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject};
 
 use super::expression::read_expression;
 use super::history::history_environment;
-use fsl_replay::HistoryValues;
+use fsl_replay_base::refinement::history::vocabulary::HistoryValues;
 
-pub(super) use fsl_replay::refinement_data::Lifting;
-pub(super) use fsl_replay::{
-    EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingRowRef, MappingUndetermined,
-    ObjectKey, StepArgument,
+pub(super) use fsl_replay_base::proof_result::refinement_values::{
+    EvalFailure, MappingRowRef, MappingUndetermined, ObjectKey, StepArgument,
+};
+pub(super) use fsl_replay_base::refinement::map::vocabulary::Lifting;
+pub(super) use fsl_replay_base::refinement::map::vocabulary::{
+    HiddenSlot, MappedState, MappingFailure,
 };
 
 /// `invalid_runtime_input`/`wrong-role-mapping`: a system over another model
@@ -224,7 +228,7 @@ fn ordered_populations(
 /// concrete first. Package forms retain their declared roots; source forms
 /// select the declarations named by their first population or object row.
 pub(crate) fn subject_models(refinement: &dyn RefinementRead) -> Option<(&str, &str)> {
-    if let fsl_replay::refinement_data::RefinementMemberView::Package(owner) =
+    if let fsl_replay_base::refinement::read::vocabulary::RefinementMemberView::Package(owner) =
         refinement.member_view()
     {
         return Some((&owner.concrete_model, &owner.abstract_model));

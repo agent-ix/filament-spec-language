@@ -38,11 +38,15 @@ use fsl_eval::hyper::{
     MatchPart, MatchReading, ParameterBinding, PartnerSearch, Tuples,
 };
 use fsl_eval::simulation::{ConstraintValue, TransitionSystem};
-use fsl_replay::{
-    AppliedReduction, HyperCounterexample, HyperCounterexampleKind, HyperOutcome, HyperStep,
-    HyperTrace, HyperUndefined, IncompleteCause, InstanceVerdict, ModelCheckLimit, ModelStep,
-    ReachedLimit, StepMark, UndecidedCause,
+use fsl_replay_base::instance_records::vocabulary::InstanceVerdict;
+use fsl_replay_base::model_check::counterexample::ModelStep;
+use fsl_replay_base::model_check::hyper_counterexample::{
+    HyperCounterexample, HyperCounterexampleKind, HyperStep, HyperTrace, HyperUndefined, StepMark,
 };
+use fsl_replay_base::model_check::hyper_outcome::HyperOutcome;
+use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::outcome::UndecidedCause;
+use fsl_replay_base::proof_result::{AppliedReduction, IncompleteCause};
 use ix_trace_rs::implements;
 
 use super::closed_read::{closed_found_state_key, read_closed_undefined, ClosedRead};
@@ -327,7 +331,7 @@ impl Run<'_, '_> {
         }
         Ok(HyperOutcome::HoldsReduced {
             certificates: Vec::new(),
-            scope: fsl_replay::HyperReducedScope::ClosedExecutions,
+            scope: fsl_replay_base::model_check::hyper_outcome::HyperReducedScope::ClosedExecutions,
             reductions,
             stats: totals.stats(),
         })
@@ -552,7 +556,7 @@ impl Run<'_, '_> {
     fn meter_stop(&self, counter: LimitKind, totals: &Totals) -> HyperOutcome {
         exhausted(
             ModelCheckLimit::EvaluationMeter { counter },
-            fsl_replay::meter_bound(&self.request.meter, counter),
+            fsl_replay_base::model_check::limits::meter_bound(&self.request.meter, counter),
             totals,
         )
     }

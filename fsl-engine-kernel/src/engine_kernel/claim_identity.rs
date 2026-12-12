@@ -3,7 +3,7 @@
 //! and by EN-4 (FR-1051 P-5).
 
 use fsl_package_base::ObligationIdentity;
-use fsl_replay::ExactProbabilityGraphError;
+use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
 use ix_trace_rs::implements;
 
 /// The claim's request-item identity: its occurrence node, no model, and its
@@ -14,7 +14,7 @@ use ix_trace_rs::implements;
 /// `ClaimOrdinalOutOfRange` for an ordinal past `u32::MAX`.
 #[implements("FR-201-AC-87")]
 pub fn claim_identity(
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
 ) -> Result<ObligationIdentity, ExactProbabilityGraphError> {
     let occurrence = claim
         .claim()

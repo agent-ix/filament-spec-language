@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's independent timed ProductKey encoders (FR-196, FR-920).
 
-use fsl_replay::{
-    ClaimClock, DigitalProductKeyInput, DigitalTail, ExactProbabilityGraphError, MonitorMember,
-    ProbabilityProductKey, RegionKey,
-};
+use fsl_replay_base::probability_certificate::monitor_member::MonitorMember;
+use fsl_replay_base::probability_certificate::region_key::types::ClaimClock;
+use fsl_replay_base::probability_certificate::region_key::types::RegionKey;
+use fsl_replay_base::probability_certificate::vocabulary::{DigitalProductKeyInput, DigitalTail};
+use fsl_replay_base::product_action::ProbabilityProductKey;
+use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
@@ -140,25 +142,48 @@ pub(super) fn digital(input: DigitalProductKeyInput) -> EncodeResult<Probability
     key
 }
 
-fn encoded_place(place: fsl_replay::ClockPlace, cap: u64) -> (u64, u32) {
+fn encoded_place(
+    place: fsl_replay_base::probability_certificate::region_key::types::ClockPlace,
+    cap: u64,
+) -> (u64, u32) {
     match place {
-        fsl_replay::ClockPlace::Integer(integer) => (integer, 0),
-        fsl_replay::ClockPlace::Open { integer, class } => (integer, class),
-        fsl_replay::ClockPlace::Saturated => (cap, 0),
-    }
-}
-
-fn valid_place(place: fsl_replay::ClockPlace, cap: u64) -> bool {
-    match place {
-        fsl_replay::ClockPlace::Integer(integer) => cap >= 1 && integer < cap,
-        fsl_replay::ClockPlace::Open { integer, class } => {
-            class >= 1 && cap >= 2 && integer <= cap - 2
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(
+            integer,
+        ) => (integer, 0),
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
+            integer,
+            class,
+        } => (integer, class),
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated => {
+            (cap, 0)
         }
-        fsl_replay::ClockPlace::Saturated => cap >= 1,
     }
 }
 
-fn claim_cap_and_place(claim: ClaimClock) -> Option<(u64, Option<fsl_replay::ClockPlace>)> {
+fn valid_place(
+    place: fsl_replay_base::probability_certificate::region_key::types::ClockPlace,
+    cap: u64,
+) -> bool {
+    match place {
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Integer(
+            integer,
+        ) => cap >= 1 && integer < cap,
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
+            integer,
+            class,
+        } => class >= 1 && cap >= 2 && integer <= cap - 2,
+        fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Saturated => {
+            cap >= 1
+        }
+    }
+}
+
+fn claim_cap_and_place(
+    claim: ClaimClock,
+) -> Option<(
+    u64,
+    Option<fsl_replay_base::probability_certificate::region_key::types::ClockPlace>,
+)> {
     match claim {
         // The COMMIT clock belongs to the General projection; a timed
         // product key carries only a deadline or elapsed claim clock.
@@ -188,7 +213,11 @@ pub(super) fn region(key: RegionKey) -> EncodeResult<ProbabilityProductKey> {
             {
                 return Err(ExactProbabilityGraphError::InvalidDigitalKey);
             }
-            if let fsl_replay::ClockPlace::Open { class, .. } = clock.place {
+            if let fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
+                class,
+                ..
+            } = clock.place
+            {
                 classes.push(class);
             }
             Ok((canonical_json(&clock.identity)?, index))
@@ -205,7 +234,13 @@ pub(super) fn region(key: RegionKey) -> EncodeResult<ProbabilityProductKey> {
         if place.is_some_and(|place| !valid_place(place, cap)) {
             return Err(ExactProbabilityGraphError::InvalidDigitalKey);
         }
-        if let Some(fsl_replay::ClockPlace::Open { class, .. }) = place {
+        if let Some(
+            fsl_replay_base::probability_certificate::region_key::types::ClockPlace::Open {
+                class,
+                ..
+            },
+        ) = place
+        {
             classes.push(class);
         }
         claim_clocks.push((cap, place));
@@ -347,7 +382,7 @@ pub(super) fn region(key: RegionKey) -> EncodeResult<ProbabilityProductKey> {
 /// key. The checker performs the same derivation independently.
 pub fn digital_clock_valuation(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    claim: fsl_replay::ClaimRef<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
     key: &ProbabilityProductKey,
 ) -> Option<fsl_eval::simulation::model::ClockValuation> {
     use fsl_eval::simulation::model::TimedSystem;
@@ -405,6 +440,12 @@ pub fn digital_clock_valuation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::probability_certificate::region_key::types::{
+        ClockPlace, Corner, RegionClock,
+    };
+    use fsl_replay_base::probability_certificate::vocabulary::{
+        DigitalClockKey, DigitalDeadlineKey,
+    };
     use ix_trace_rs::trace;
 
     fn identity(name: &str) -> Value {
@@ -420,18 +461,18 @@ mod tests {
             unit: json!("ms"),
             scale: 1,
             clocks: vec![
-                fsl_replay::DigitalClockKey {
+                DigitalClockKey {
                     identity: identity("z"),
                     value: 2,
                     cap: 3,
                 },
-                fsl_replay::DigitalClockKey {
+                DigitalClockKey {
                     identity: identity("a"),
                     value: 1,
                     cap: 4,
                 },
             ],
-            deadline: Some(fsl_replay::DigitalDeadlineKey {
+            deadline: Some(DigitalDeadlineKey {
                 limit: 4,
                 elapsed: 5,
             }),
@@ -456,18 +497,18 @@ mod tests {
             unit: json!("ms"),
             scale: 1,
             clocks: vec![
-                fsl_replay::RegionClock {
+                RegionClock {
                     identity: identity("z"),
                     cap: 4,
-                    place: fsl_replay::ClockPlace::Open {
+                    place: ClockPlace::Open {
                         integer: 1,
                         class: 2,
                     },
                 },
-                fsl_replay::RegionClock {
+                RegionClock {
                     identity: identity("a"),
                     cap: 4,
-                    place: fsl_replay::ClockPlace::Open {
+                    place: ClockPlace::Open {
                         integer: 0,
                         class: 1,
                     },
@@ -485,7 +526,7 @@ mod tests {
         assert_eq!(encoded.as_bytes(), expected);
 
         let boundary = RegionKey {
-            corner: Some(fsl_replay::Corner {
+            corner: Some(Corner {
                 coordinates: vec![12, 13],
                 ticks_per_unit: 8,
             }),
@@ -543,7 +584,7 @@ mod tests {
                 .as_array()
                 .expect("fixture clocks are an array")
                 .iter()
-                .map(|clock| fsl_replay::DigitalClockKey {
+                .map(|clock| DigitalClockKey {
                     identity: clock[0].clone(),
                     value: fixture_number(&clock[1]),
                     cap: fixture_number(&clock[2]),
@@ -551,7 +592,7 @@ mod tests {
                 .collect(),
             deadline: input["deadline"]
                 .as_array()
-                .map(|clock| fsl_replay::DigitalDeadlineKey {
+                .map(|clock| DigitalDeadlineKey {
                     limit: fixture_number(&clock[0]),
                     elapsed: fixture_number(&clock[1]),
                 }),
@@ -568,15 +609,15 @@ mod tests {
         }
     }
 
-    fn fixture_place(value: &Value) -> fsl_replay::ClockPlace {
+    fn fixture_place(value: &Value) -> ClockPlace {
         match value[0].as_str().expect("fixture place has a tag") {
-            "integer" => fsl_replay::ClockPlace::Integer(fixture_number(&value[1])),
-            "open" => fsl_replay::ClockPlace::Open {
+            "integer" => ClockPlace::Integer(fixture_number(&value[1])),
+            "open" => ClockPlace::Open {
                 integer: fixture_number(&value[1]),
                 class: u32::try_from(fixture_number(&value[2]))
                     .expect("fixture fraction class fits u32"),
             },
-            "saturated" => fsl_replay::ClockPlace::Saturated,
+            "saturated" => ClockPlace::Saturated,
             other => panic!("unknown fixture place: {other}"),
         }
     }
@@ -592,7 +633,7 @@ mod tests {
                 .as_array()
                 .expect("fixture clocks are an array")
                 .iter()
-                .map(|clock| fsl_replay::RegionClock {
+                .map(|clock| RegionClock {
                     identity: clock[0].clone(),
                     cap: fixture_number(&clock[1]),
                     place: fixture_place(&clock[2]),
@@ -624,7 +665,7 @@ mod tests {
             monitor: fixture_optional(&input["monitor"]).map(MonitorMember::new),
             accumulator: fixture_optional(&input["accumulator"]),
             pending: fixture_optional(&input["pending"]),
-            corner: (!input["corner"].is_null()).then(|| fsl_replay::Corner {
+            corner: (!input["corner"].is_null()).then(|| Corner {
                 coordinates: input["corner"]["coordinates"]
                     .as_array()
                     .expect("fixture coordinates are an array")

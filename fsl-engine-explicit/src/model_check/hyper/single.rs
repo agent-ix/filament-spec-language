@@ -64,11 +64,23 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
-use fsl_replay::{
-    ExistentialInstanceOutcome, ExistentialOutcome, IncompleteCause, LassoWitness, ModelCheckLimit,
-    ModelCheckLimits, ModelLasso, ModelPath, ModelStep, OpenCause, ReachedLimit, RunEnd, RunStats,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite, WitnessSource, DEFAULT_WITNESS_SEED,
+use fsl_replay_base::certificate::product::vocabulary::ProductEvidence;
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::{
+    ModelStep, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_base::model_check::existential_outcome::{
+    ExistentialInstanceOutcome, ExistentialOutcome,
+};
+use fsl_replay_base::model_check::limits::{
+    meter_bound, ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED,
+};
+use fsl_replay_base::model_check::outcome::{ProductStateKey, RunStats};
+use fsl_replay_base::model_check::state_graph::{
+    LassoWitness, ModelLasso, ModelPath, OpenCause, WitnessSource,
+};
+use fsl_replay_base::proof_result::state_graph_record::RunEnd;
+use fsl_replay_base::proof_result::IncompleteCause;
 
 use ix_trace_rs::implements;
 
@@ -266,9 +278,9 @@ struct Product<'x, 'a> {
 
 impl Product<'_, '_> {
     fn state_at(&self, id: ProductStateId) -> Result<HyperState, ModelCheckRefusal> {
-        self.graph.state_at(&self.product, id).map_err(|error| {
-            error.model_refusal(filament_semantic_value::identity_limits::IdentityLimits::default())
-        })
+        self.graph
+            .state_at(&self.product, id)
+            .map_err(|error| error.model_refusal(IdentityLimits::default()))
     }
 }
 
@@ -360,11 +372,16 @@ impl<'a> Run<'_, 'a, '_> {
                 Explored::Product(product, end) => {
                     let initials = self
                         .system
-                        .try_initial().map_err(|stop| not_simulated(fsl_eval::simulation::NotSimulated::native_construction(stop)))?
+                        .try_initial()
+                        .map_err(|stop| {
+                            not_simulated(fsl_eval::simulation::NotSimulated::native_construction(
+                                stop,
+                            ))
+                        })?
                         .iter()
                         .map(|state| {
                             self.system
-                                .state_key(state, filament_semantic_value::identity_limits::IdentityLimits::default())
+                                .state_key(state, IdentityLimits::default())
                                 .map(|(bytes, _)| {
                                     fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
                                 })
@@ -401,7 +418,7 @@ impl<'a> Run<'_, 'a, '_> {
                                 .encoded_state_key(&state, IdentityLimits::default())
                                 .map_err(ModelCheckRefusal::Encoding)?,
                         };
-                        let key = fsl_replay::ProductStateKey(key);
+                        let key = ProductStateKey(key);
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
@@ -422,7 +439,7 @@ impl<'a> Run<'_, 'a, '_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 Some(
-                    super::certificate::product_certificate(fsl_replay::ProductEvidence {
+                    super::certificate::product_certificate(ProductEvidence {
                         clause: self.request.clause,
                         systems: &[&self.system],
                         instance: binding,
@@ -555,10 +572,7 @@ impl<'a> Run<'_, 'a, '_> {
                     stop = Some(Ok(halt));
                     return true;
                 }
-                let key = match self.system.state_key(
-                    state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                ) {
+                let key = match self.system.state_key(state, IdentityLimits::default()) {
                     Ok((key, _)) => key,
                     Err(refusal) => {
                         stop = Some(Err(ModelCheckRefusal::Encoding(refusal)));
@@ -916,7 +930,7 @@ impl<'a> Run<'_, 'a, '_> {
             ProductHalt::Expansion { stop, .. } => expansion_stop(&stop, self.budgets)?,
             ProductHalt::Meter(counter) => stopped(
                 ModelCheckLimit::EvaluationMeter { counter },
-                fsl_replay::meter_bound(&self.request.meter, counter),
+                meter_bound(&self.request.meter, counter),
             ),
             ProductHalt::Cancelled(source) => Halt {
                 cause: IncompleteCause::Cancelled { source },
@@ -1117,10 +1131,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
             .ok_or_else(|| fault("a-product-state-has-its-component"))?;
         self.run
             .system
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+            .state_key(state, IdentityLimits::default())
             .map(|(bytes, _)| fsl_eval::simulation::StateKey::from_canonical_bytes(bytes))
             .map_err(ModelCheckRefusal::Encoding)
     }
@@ -1794,7 +1805,7 @@ fn decide_closed(
                                 cause: IncompleteCause::ResourceExhausted,
                                 limit: Some(ReachedLimit {
                                     limit: ModelCheckLimit::EvaluationMeter { counter },
-                                    value: fsl_replay::meter_bound(&request.meter, counter),
+                                    value: meter_bound(&request.meter, counter),
                                 }),
                             },
                         });

@@ -58,7 +58,7 @@ pub(crate) fn with_carrier_codec(
     )
     .expect("authentic call object environment");
     let mut joins = Budget::new(1_000_000, 1_000_000);
-    let catalog = fsl_package::ReferenceCatalog::from_checked_call(checked, models, &mut joins)
+    let catalog = super::ReferenceCatalog::from_checked_call(checked, models, &mut joins)
         .expect("authentic checked-call catalog");
     let codec = crate::reference_codec::ReferenceCodec::for_checked_call(
         &catalog, checked, models, &objects,

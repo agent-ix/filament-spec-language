@@ -26,7 +26,7 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_foundation::SourceIdentity;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -975,7 +975,7 @@ impl World {
         meter: ScalarLimits,
     ) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::fixture(),
+            emit: fsl_package_base::EmitLimits::fixture(),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
             normalization: ModelNormalizationLimits::default(),
@@ -999,11 +999,11 @@ impl World {
     }
 
     /// The unit's one refinement.
-    pub fn refinement(&self) -> fsl_replay::SourceRefinement<'_> {
+    pub fn refinement(&self) -> fsl_semantics::source::SourceRefinement<'_> {
         let [refinement] = self.package.checked().refinements() else {
             panic!("one refinement");
         };
-        fsl_replay::SourceRefinement::new(
+        fsl_semantics::source::SourceRefinement::new(
             refinement,
             &self.package.checker_record().refinement_facts()[0],
         )

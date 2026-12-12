@@ -40,6 +40,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Cancel, Integer, Meter, Rational};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, GuardedStep, ModelSimState,
@@ -52,16 +53,21 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::{ReductionKind, Setting, SettingLimits};
-use fsl_replay::{
-    AppliedReduction, Combined, CounterexampleKind, InstanceRecordStep, InstanceVerdict, Lasso,
-    NonZeno, ReductionCause, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
+use fsl_replay_base::instance_records::vocabulary::{
+    Combined, InstanceRecordStep, InstanceVerdict,
 };
+use fsl_replay_base::model_check::counterexample::{
+    undefined_finding, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+};
+use fsl_replay_base::model_check::outcome::ReductionCause;
+use fsl_replay_base::proof_result::AppliedReduction;
 
 use num_bigint::BigInt;
 
-pub use fsl_replay::outcome::engine::zone::{ZoneCheckOutcome, ZoneCheckRefusal};
-pub use fsl_replay::outcome::engine::zone_data::{
+pub use fsl_replay_base::outcome::engine::zone::{ZoneCheckOutcome, ZoneCheckRefusal};
+pub use fsl_replay_base::outcome::engine::zone_data::{
     ZoneCheckLimit, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
 };
 
@@ -84,10 +90,10 @@ use super::concretise::{concretise, Concrete, Target};
 use super::divergence::Escape;
 use super::liveness::Liveness;
 use super::{scale_constants, Bound, Dbm, DbmError};
-use fsl_engine_kernel::{instance_records::InstanceFold, model_check::instance_end::End};
 use fsl_engine_kernel::model_check::reduce::{
     admit, closure_under_limit, instance_groups, ClosureRefusal,
 };
+use fsl_engine_kernel::{instance_records::InstanceFold, model_check::instance_end::End};
 use fsl_eval::automaton::{
     position_automaton, AutomatonError, PositionAutomaton, Read, Stamp, WindowAtomStop,
     WindowClaim, WindowFault, WindowRefusal,
@@ -476,7 +482,7 @@ pub fn concretise_timed_state_graph_path(
     subject: &TimedSystem<'_, '_>,
     graph: &TimedStateGraph,
     edges: &[usize],
-) -> Result<Vec<fsl_replay::ModelStep>, ZoneCheckRefusal> {
+) -> Result<Vec<ModelStep>, ZoneCheckRefusal> {
     if edges.is_empty() {
         return Ok(Vec::new());
     }
@@ -1799,10 +1805,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         let (mut key, _) = self
             .timed
             .system()
-            .state_key(
-                &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+            .state_key(&state, IdentityLimits::default())
             .map_err(|_| ZoneCheckRefusal::Fault("state-key"))?;
         key.extend_from_slice(&widen(q).to_be_bytes());
         if let Some(stored) = self.passed.get(&key) {
@@ -2051,7 +2054,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     ) -> Result<Option<(UndefinedLocus, fsl_eval::temporal::UndefinedCause)>, Halt> {
         let expanded = self.expanded_steps(state)?;
         Ok(expanded.undefined.and_then(|finding| {
-            fsl_replay::undefined_finding(std::slice::from_ref(&finding))
+            undefined_finding(std::slice::from_ref(&finding))
                 .map(|(locus, _, cause)| (locus, cause))
         }))
     }
@@ -2093,10 +2096,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     pub(super) fn key(&self, state: &ModelSimState) -> Result<Vec<u8>, Halt> {
         self.timed
             .system()
-            .state_key(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+            .state_key(state, IdentityLimits::default())
             .map(|(key, _)| key)
             .map_err(|_| ZoneCheckRefusal::Fault("state-key").into())
     }
@@ -2909,10 +2909,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         let (discrete_key, _) = self
             .timed
             .system()
-            .state_key(
-                &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
+            .state_key(&state, IdentityLimits::default())
             .map_err(|_| ZoneCheckRefusal::Fault("state-key"))?;
         let present: Vec<Rational> = self
             .timed

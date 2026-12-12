@@ -23,7 +23,9 @@ use fsl_eval::simulation::{
     SubjectSystem, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_foundation::ReductionKind;
-use fsl_replay::{ModelCheckItem, ReductionCause, SymmetryBrokenCause, SymmetryRefusal};
+use fsl_replay_base::model_check::item::ModelCheckItem;
+use fsl_replay_base::model_check::outcome::ReductionCause;
+use fsl_replay_base::proof_result::{SymmetryBrokenCause, SymmetryRefusal};
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::implements;
 

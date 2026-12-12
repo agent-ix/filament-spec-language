@@ -35,15 +35,25 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_package::protocol_view::ViewRefusal;
-use fsl_replay::protocol_analysis::arena::vocabulary::{ArenaNames, FindingValue, RoleStep};
-use fsl_replay::protocol_analysis::{
-    AnalysisOutcome, AnalyzerIdentity, AssessedRootDraft, BoundsDraft, BranchDefeat, Closure,
-    DeliveryPremise, InconclusiveCause, MissingMember, ObservationClass, Play, PlayStep,
-    PremiseRefusal, ProtocolAnalysisKey, ProtocolAnalysisResult, RealizabilityCounterexample,
-    RealizabilityDisagreement, RealizabilityKeyDraft, RealizabilityWitness, RoleStrategy,
-    RunBudget, RunLimit, StrategyAction, UnsupportedCause, UnsupportedSlug,
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::proof_result::protocol_causes::{
+    InconclusiveCause, UnsupportedCause, UnsupportedSlug,
 };
-use fsl_replay::ModelCheckLimit;
+use fsl_replay_base::proof_result::protocol_key::{
+    AnalyzerIdentity, BoundsDraft, DeliveryPremise, MissingMember, ProtocolAnalysisKey,
+    RealizabilityKeyDraft,
+};
+use fsl_replay_base::protocol_analysis::arena::vocabulary::{ArenaNames, FindingValue, RoleStep};
+use fsl_replay_base::protocol_analysis::artifact::vocabulary::AssessedRootDraft;
+use fsl_replay_base::protocol_analysis::realizability_replay::vocabulary::RealizabilityDisagreement;
+use fsl_replay_base::protocol_analysis::strategy::{
+    BranchDefeat, Closure, ObservationClass, Play, PlayStep, RealizabilityCounterexample,
+    RealizabilityWitness, RoleStrategy, StrategyAction,
+};
+use fsl_replay_base::protocol_analysis::structure::vocabulary::RunBudget;
+use fsl_replay_base::protocol_analysis::vocabulary::{
+    AnalysisOutcome, PremiseRefusal, ProtocolAnalysisResult, RunLimit,
+};
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::profile::{unsupported_construct_for_profile, Profile};
@@ -146,7 +156,7 @@ pub trait RealizabilityOperations {
         package: &CheckedPackageV2,
         protocol: &CheckedNodeId,
     ) -> Result<
-        fsl_replay::protocol_analysis::ProtocolPremises,
+        fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
         RealizabilityRefusal<Self::ComparisonError>,
     >;
     /// Resolve protocol node and role names from the checked package.
@@ -154,7 +164,7 @@ pub trait RealizabilityOperations {
         &self,
         package: &CheckedPackageV2,
         protocol: &CheckedNodeId,
-        premises: &fsl_replay::protocol_analysis::ProtocolPremises,
+        premises: &fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
     ) -> Result<ArenaNames, RealizabilityRefusal<Self::ComparisonError>>;
     /// Validate the caller's assessed-subject root.
     fn assessed_root(
@@ -167,7 +177,10 @@ pub trait RealizabilityOperations {
         root: &Self::Root,
         obligation: &CheckedNodeId,
         position: usize,
-    ) -> Result<fsl_replay::SeparatingWitnessRecord, RealizabilityRefusal<Self::ComparisonError>>;
+    ) -> Result<
+        fsl_replay_base::result::SeparatingWitnessRecord,
+        RealizabilityRefusal<Self::ComparisonError>,
+    >;
     /// Construct the caller's arena once for this analysis walk.
     fn arena<'system, 'model>(
         &self,
@@ -217,7 +230,7 @@ pub trait RealizabilityOperations {
         history: &Self::History,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<
-        Vec<fsl_replay::protocol_analysis::ObservationClass>,
+        Vec<fsl_replay_base::protocol_analysis::strategy::ObservationClass>,
         RealizabilityRefusal<Self::ComparisonError>,
     >;
     /// Classify one transition as an owner step or environment step.
@@ -847,7 +860,7 @@ fn metered<E: std::error::Error + 'static>(
         Err(RealizabilityRefusal::Stopped(stop)) => match stop.limit {
             Some(ExpansionLimit::EvaluationMeter(counter)) => Ok(Settled::Failed(RunLimit {
                 limit: ModelCheckLimit::EvaluationMeter { counter },
-                value: fsl_replay::meter_bound(meter, counter),
+                value: fsl_replay_base::model_check::limits::meter_bound(meter, counter),
             })),
             _ => Err(RealizabilityRefusal::Stopped(stop)),
         },

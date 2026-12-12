@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use filament_exact::{Integer, Rational};
 use fsl_eval::fairness::{Analysis, FairnessRefinementStep, Outcome};
 use fsl_eval::simulation::model::states_non_zeno;
-use fsl_replay::{
+use fsl_replay_base::certificate::zone_certificate::vocabulary::{
     AcceptanceSet, CertEdge, ComponentReason, Components, DivergenceWitness, DivergentTarget,
     FairnessMember, LuBounds, NonZeno, ProductMark, SilentMove, StoredCertNode,
     UNDEFINED_POSITION_STATE,

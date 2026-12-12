@@ -12,8 +12,8 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{PredicateReading, RegionCause};
 use fsl_replay::{
     Corner, DigitalTail, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
-    LongRunProbabilityComponent, LongRunProbabilityDocument, RegionClock, RegionKey,
-    ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
+    LongRunProbabilityComponent, LongRunProbabilityDocument, NativeRegionKey, RegionClock,
+    RegionKey, ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
     ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide, Schedule,
 };
 use ix_trace_rs::implements;

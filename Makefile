@@ -289,8 +289,8 @@ use-remote:
 # `-D warnings`, and check that the modules of each crate's own `tests/it`
 # not gated on the feature compile and pass without it.
 #
-# Twelve workspace crates declare a `test-support` feature. Each compiles
-# without it (`check-test-support-off`, below). Clippy lanes here:
+# Each workspace crate declaring `test-support` compiles without it
+# (`check-test-support-off`, below). Clippy lanes here:
 # - fsl-semantics, fsl-semantics-check and fsl-cst have the lint and test
 #   lanes below.
 # - fsl-conformance, fsl-package and fsl-replay have a lint lane on the library
@@ -350,16 +350,33 @@ check-test-support-off:
 	cargo check --locked -p fsl-command --lib --bins
 	cargo check --locked -p fsl-conformance --lib --bins
 	cargo check --locked -p fsl-cst --lib --bins
+	cargo check --locked -p fsl-engine-arms --lib --bins
+	cargo check --locked -p fsl-engine-explicit --lib --bins
+	cargo check --locked -p fsl-engine-kernel --lib --bins
+	cargo check --locked -p fsl-engine-probabilistic --lib --bins
+	cargo check --locked -p fsl-engine-protocol --lib --bins
+	cargo check --locked -p fsl-engine-statistical --lib --bins
 	cargo check --locked -p fsl-engine-zone --lib --bins
 	cargo check --locked -p fsl-eval --lib --bins
+	cargo check --locked -p fsl-eval-kernel --lib --bins
+	cargo check --locked -p fsl-export --lib --bins
 	cargo check --locked -p fsl-forms --lib --bins
 	cargo check --locked -p fsl-jit --lib --bins
 	cargo check --locked -p fsl-model-intake --lib --bins
 	cargo check --locked -p fsl-package --lib --bins
+	cargo check --locked -p fsl-package-read --lib --bins
 	cargo check --locked -p fsl-package-write --lib --bins
 	cargo check --locked -p fsl-package-base --lib --bins
 	cargo check --locked -p fsl-qualification --lib --bins
 	cargo check --locked -p fsl-replay --lib --bins
+	cargo check --locked -p fsl-replay-base --lib --bins
+	cargo check --locked -p fsl-replay-certificate-check --lib --bins
+	cargo check --locked -p fsl-replay-clause --lib --bins
+	cargo check --locked -p fsl-replay-engine --lib --bins
+	cargo check --locked -p fsl-replay-outcome --lib --bins
+	cargo check --locked -p fsl-replay-planner --lib --bins
+	cargo check --locked -p fsl-replay-settle --lib --bins
+	cargo check --locked -p fsl-replay-spine --lib --bins
 	cargo check --locked -p fsl-semantics --lib --bins
 	cargo check --locked -p fsl-semantics-check --lib --bins
 	cargo check --locked -p fsl-semantics-library --lib --bins

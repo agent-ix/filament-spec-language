@@ -623,30 +623,6 @@ pub fn execute_transfer_route(
     .map_err(TransferRouteFailure::Execution)
 }
 
-/// Encode a transfer subject using the analyze document's wire fields.
-pub(crate) fn transfer_subject_wire(subject: &SubjectSelection) -> Value {
-    serde_json::json!({
-        "initial_states": subject.initial_states.iter().map(transfer_selection_wire).collect::<Vec<_>>(),
-        "universes": subject.universes.iter().map(transfer_selection_wire).collect::<Vec<_>>(),
-        "proof_bounds": subject.proof_bounds,
-    })
-}
-
-/// Encode a selected observation reference using the analyze document's wire fields.
-pub(crate) fn transfer_selection_wire(selection: &DocumentSelection) -> Value {
-    serde_json::json!({
-        "authority": selection.authority,
-        "identity": selection.identity,
-    })
-}
-
-/// Read item selections built for the checked transfer request.
-pub(crate) fn read_transfer_selections(
-    items: Value,
-) -> Result<Vec<ItemSelection>, serde_json::Error> {
-    serde_json::from_value(items)
-}
-
 /// Inputs to the checked refinement-transfer execution, after the request's
 /// documents and subjects have been decoded by the edge crate.
 pub struct TransferExecutionInput<'a> {
@@ -897,19 +873,26 @@ pub fn execute_transfer(
             .map(|resolved| transfer_premise(resolved, subject))
             .collect::<Result<Vec<_>, _>>()
         };
-    let refinement_selection = read_transfer_selections(json!([{
-        "claim": refinement.name(),
-        "kind": "refinement",
-        "temporal": {
-            "item_kind": "refinement",
-            "subject": transfer_subject_wire(concrete_subject),
-            "abstract_subject": {
-                "identity": selected.source.facts().abstract_model_selection().identity,
-                "initial_states": abstract_subject.initial_states.iter().map(transfer_selection_wire).collect::<Vec<_>>(),
-            },
-        },
-    }]))
-    .map_err(|error| TransferExecutionFailure::InvalidSelection(error.to_string()))?;
+    let refinement_selection = vec![ItemSelection {
+        claim: Some(refinement.name().to_owned()),
+        kind: Some("refinement".to_owned()),
+        temporal: Some(super::analyze::document::TemporalSelection {
+            item_kind: Some(super::analyze::document::ItemKindSelection::Refinement),
+            subject: Some(concrete_subject.clone()),
+            abstract_subject: Some(super::analyze::document::AbstractSubjectSelection {
+                identity: selected
+                    .source
+                    .facts()
+                    .abstract_model_selection()
+                    .identity
+                    .clone(),
+                initial_states: abstract_subject.initial_states.clone(),
+                protocol: None,
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }];
     let [refinement_premise] = <[TransferPremise; 1]>::try_from(resolve(
         concrete_subject,
         &concrete_binding,
@@ -920,15 +903,22 @@ pub fn execute_transfer(
         .clauses
         .iter()
         .map(|node| {
-            let mut temporal = json!({"subject": transfer_subject_wire(abstract_subject)});
-            if matches!(node.clause().property_form(), Some(filament_semantic_value::fairness::PropertyForm::Liveness)) {
-                temporal["stutter_closure"] = json!(true);
+            let stutter_closure = matches!(
+                node.clause().property_form(),
+                Some(filament_semantic_value::fairness::PropertyForm::Liveness)
+            );
+            ItemSelection {
+                claim: Some(node.clause().name().to_owned()),
+                kind: Some("temporal-satisfaction".to_owned()),
+                temporal: Some(super::analyze::document::TemporalSelection {
+                    subject: Some(abstract_subject.clone()),
+                    stutter_closure: stutter_closure.then_some(true),
+                    ..Default::default()
+                }),
+                ..Default::default()
             }
-            json!({"claim": node.clause().name(), "kind": "temporal-satisfaction", "temporal": temporal})
         })
         .collect::<Vec<_>>();
-    let claim_selections = read_transfer_selections(Value::Array(claim_selections))
-        .map_err(|error| TransferExecutionFailure::InvalidSelection(error.to_string()))?;
     let claim_premises = resolve(abstract_subject, &abstract_binding, &claim_selections)?;
 
     let supplied_refinement = supplied_refinement
