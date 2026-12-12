@@ -2496,7 +2496,7 @@ pub(crate) mod tests {
 /// runs on this strict route. Arbitrary input uses the legacy reader or original
 /// owned-value clone boundary, never this trusted-written mode.
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
-pub(crate) fn written_native_json_with_budget(
+pub fn written_native_json_with_budget(
     bytes: &[u8],
     budget: &mut dyn IntegerDecimalBudget,
     cancel: &Cancel,

@@ -40642,7 +40642,6 @@ origin	fsl-replay	function	protocol_analysis::artifact::replay_projection_counte
 baseline	fsl-replay	function	protocol_analysis::artifact::replay_projection_counterexample
 baseline	fsl-replay	function	protocol_analysis::counterexample::projection_counterexample_wire	replaces	fsl-replay	method	protocol_analysis::counterexample::ProjectionCounterexample::to_wire
 origin	fsl-replay	function	protocol_analysis::native_prefix::with_producer_native_protocol_prefix
-baseline	fsl-replay	function	protocol_analysis::native_prefix::with_producer_native_protocol_prefix
 origin	fsl-replay	function	protocol_analysis::read_node_text
 baseline	fsl-replay	function	shared_wire::node_id_text::read_node_text	replaces	fsl-replay	function	protocol_analysis::read_node_text
 origin	fsl-replay	function	protocol_analysis::realizability_replay::replay_realizability_counterexample
@@ -43145,37 +43144,21 @@ baseline	fsl-replay	method	protocol_analysis::counterexample::ProtocolAnalysisCo
 origin	fsl-replay	method	protocol_analysis::counterexample::RealizabilityCounterexample::to_wire
 baseline	fsl-replay	method	protocol_analysis::counterexample::RealizabilityCounterexample::to_wire
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_json_ownership
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_json_ownership
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_owned_storage
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_owned_storage
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_work
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::admit_work
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::bound_record_matches
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::bound_record_matches
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::bound_supplied_value_matches
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::bound_supplied_value_matches
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::business_effect_path_matches
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::business_effect_path_matches
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::checkpoint
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::checkpoint
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::is_empty
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::is_empty
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::len
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::len
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::node_key_json
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::node_key_json
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::recording_reference
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::recording_reference
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::reserve_items
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::reserve_items
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::state_key
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::state_key
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::supplied_value_matches
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::supplied_value_matches
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::transition
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::transition
 origin	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::wire_value_matches
-baseline	fsl-replay	method	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView::wire_value_matches
 origin	fsl-replay	method	protocol_analysis::settle::ProtocolAnalysisSettlement::of
 baseline	fsl-replay	method	protocol_analysis::settle::ProtocolAnalysisSettlement::of
 origin	fsl-replay	method	protocol_analysis::strategy::RealizabilityCounterexample::separating_witness
@@ -53500,7 +53483,6 @@ baseline	fsl-replay	struct	protocol_analysis::artifact::ProtocolAnalysisEvidence
 origin	fsl-replay	struct	protocol_analysis::artifact::ProtocolReplayResult
 baseline	fsl-replay	struct	protocol_analysis::artifact::ProtocolReplayResult
 origin	fsl-replay	struct	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView
-baseline	fsl-replay	struct	protocol_analysis::native_prefix::ProducerNativeProtocolPrefixView
 origin	fsl-replay	struct	protocol_analysis::settle::ProtocolAnalysisSettlement
 baseline	fsl-replay	struct	protocol_analysis::settle::ProtocolAnalysisSettlement
 origin	fsl-replay	struct	protocol_analysis::strategy::BranchDefeat
@@ -73167,4 +73149,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x4c7532cb33457ad6
+# active fingerprint: 0xfcc0fd23655a2ed0

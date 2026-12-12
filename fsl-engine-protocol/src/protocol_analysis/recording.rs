@@ -5806,12 +5806,12 @@ fn recording_value_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &serde_json::Value,
     value_type: &ValueType,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    native: &fsl_replay::protocol_analysis::ProducerNativeProtocolPrefixView<'_, M>,
+    native: &crate::protocol_analysis::ProducerNativeProtocolPrefixView<'_, M>,
     original_bytes: usize,
 ) -> Result<Option<Value>, fsl_replay::NativeProtocolPrefixRefusal> {
     use fsl_foundation::walk::{fold_reserved, Reservation, ReservationDenied, ReservationRefusal};
     struct Original<'v, 'p, M: fsl_eval::simulation::protocol::MemoryModel> {
-        view: &'v fsl_replay::protocol_analysis::ProducerNativeProtocolPrefixView<'p, M>,
+        view: &'v crate::protocol_analysis::ProducerNativeProtocolPrefixView<'p, M>,
         failure: Option<fsl_replay::NativeProtocolPrefixRefusal>,
     }
     impl<M: fsl_eval::simulation::protocol::MemoryModel> Reservation for Original<'_, '_, M> {
@@ -5872,7 +5872,7 @@ fn recording_value_allocation(requested: usize) -> fsl_replay::NativeProtocolPre
 /// The existing supplied-record decoder; native mode borrows its original scope.
 struct RecordingValue<'t, 'v, 'p, M: fsl_eval::simulation::protocol::MemoryModel> {
     types: &'t filament_semantic_value::declaration::TypeEnvironment,
-    native: Option<&'v fsl_replay::protocol_analysis::ProducerNativeProtocolPrefixView<'p, M>>,
+    native: Option<&'v crate::protocol_analysis::ProducerNativeProtocolPrefixView<'p, M>>,
     original_bytes: usize,
 }
 

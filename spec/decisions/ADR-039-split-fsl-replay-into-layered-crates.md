@@ -139,6 +139,10 @@ The outcome vocabulary that lower crates use (locus, diagnostic, item label,
 counterexample wire) belongs to the base crate, and so do `outcome::accounting`
 and `outcome::engine` (the rank ADR-040 gives an engine outcome type), the zone
 engine's outcomes included. The rest of `outcome` is the rank-5 document crate.
+The plain refusal causes `MalformedOperationReason` and `PackageReadRefusal`
+are base-owned in `execute::refusal::causes::vocabulary`; `causes.rs` retains
+their existing re-exports, while `ReplayRefusal` and its decision behavior stay
+at the certificate rank.
 
 ### Settled cuts (QSL-4407)
 
@@ -148,8 +152,8 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    `hyper_replay`, `finite_hyper_replay`, `graph_replay`, `race_replay`,
    `graph_evidence_read`), all of `refinement`, and `contract_check` move
    from the engine rank to the certificate rank, so each crate holds one
-   FR-1051 class. The B-11 service items they name in `execute` (`ReplayRefusal` with its field types,
-   `PackageReadRefusal`, `request_limits`, `recompile`,
+   FR-1051 class. The B-11 service items they name in `execute` (`ReplayRefusal` with its remaining field types,
+   `request_limits`, `recompile`,
    `recompile_with_temporal_selections`) and the B-12 module `not_digitisable`
    move down with them, together with `model_check::graph_hyper`. The moved
    services stay FR-1051 producer code that checker code may name; the
