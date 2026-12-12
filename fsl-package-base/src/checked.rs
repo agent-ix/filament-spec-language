@@ -158,6 +158,7 @@ impl EmittedPackage {
         })
     }
 
+    #[implements("FR-282-AC-20")]
     pub(crate) fn same_output(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.bytes, &other.bytes)
     }

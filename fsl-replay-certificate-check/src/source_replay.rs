@@ -2,6 +2,7 @@
 //! Source compilation services for retained checker requests. The engine
 //! supplies the concrete writer. No check entry takes a writer or operation.
 
+use ix_trace_rs::implements;
 use crate::certificate::source::{SourceRequest, SourceResult};
 use crate::execute::recompile::{recompile_with_temporal_selections, request_limits};
 use crate::spine::{self, DependencyInput, SourceWriter};
@@ -38,6 +39,7 @@ use crate::probability_certificate::{
 impl<'a> ProbabilityPreparation<'a> {
     /// Run S3 and S4 under the original request. E4 is needed only for
     /// package comparison or the held certificate's structural node IDs.
+    #[implements("FR-282-AC-20")]
     pub fn compile<W: SourceWriter>(
         mut self,
     ) -> Result<CompiledProbability<'a>, ProbabilitySourceError> {

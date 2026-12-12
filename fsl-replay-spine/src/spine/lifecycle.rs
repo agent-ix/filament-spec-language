@@ -2406,6 +2406,7 @@ pub fn package_with_temporal_selections_and_probe(
     )
 }
 
+#[implements("FSpec-FR-322-AC-666")]
 fn package_with_temporal_selections_impl<W: SourceWriter>(
     checked: &CheckedUnit,
     selections: &[fsl_package_base::TemporalClockSelection],

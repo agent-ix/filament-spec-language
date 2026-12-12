@@ -40,6 +40,7 @@ impl UseEmissionBudget {
 
 impl UseEmissionBudget {
     /// Reserve this caller's independent source pass for one encoded output.
+    #[implements("FSpec-FR-322-AC-666")]
     pub fn bind_encoding(&mut self, encoding: fsl_package_base::internal::source::SourceEncoding) {
         self.encoding = Some(encoding);
     }

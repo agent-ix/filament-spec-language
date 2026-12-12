@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Data exchanged with the producer during compilation of a source unit.
 
+use ix_trace_rs::implements;
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use filament_exact::{Cancel, NodeKey};
 use fsl_semantics::check::{
@@ -80,6 +81,7 @@ pub struct SourceEncoding {
 
 impl SourceOutput {
     /// Reserve the output for exactly the operation requested by the spine.
+    #[implements("FSpec-FR-322-AC-666")]
     pub fn request(
         package: &CheckedPackage,
         selections: Arc<[TemporalClockSelection]>,
@@ -99,6 +101,7 @@ impl SourceOutput {
 
     /// A clone of the encoded package shares its byte allocation. A second
     /// genuine encoding, even of identical source, is a different operation.
+    #[implements("FR-282-AC-20")]
     pub fn contains(&self, emission: &Emission) -> bool {
         self.0
             .get()
@@ -110,6 +113,7 @@ impl SourceOutput {
 /// free function so that the architecture scan resolves every naming site,
 /// including imports and aliases. Do not expose a setter for a finished
 /// package or accept an allocation from a previous call.
+#[implements("FSpec-FR-322-AC-666")]
 pub fn encode_source_output(
     encoding: SourceEncoding,
     package: &CheckedPackage,

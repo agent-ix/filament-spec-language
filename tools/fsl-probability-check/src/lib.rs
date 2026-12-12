@@ -877,6 +877,7 @@ fn run<C: Compiler>(
 
 impl<C: Compiler> Command<C> {
     /// Run the same checker over the supplied process arguments and streams.
+    #[implements("FR-282-AC-20")]
     pub fn execute(
         self,
         arguments: impl Iterator<Item = String>,
