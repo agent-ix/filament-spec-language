@@ -32,7 +32,7 @@ pub fn state_key_from_text(text: &str) -> Option<StateKey> {
 /// filament:canonical
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StateLocus {
-    key: StateKey,
+    pub(crate) key: StateKey,
 }
 
 impl StateLocus {
