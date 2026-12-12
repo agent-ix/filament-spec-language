@@ -314,8 +314,9 @@ impl<'ast> Visit<'ast> for IncludePathCollector<'_> {
 }
 
 fn has_test_only_cfg(attributes: &[syn::Attribute]) -> bool {
-    fn contains_test_support(meta: &syn::Meta) -> bool {
+    fn is_test_only(meta: &syn::Meta) -> bool {
         match meta {
+            syn::Meta::Path(path) => path.is_ident("test"),
             syn::Meta::NameValue(value)
                 if value.path.is_ident("feature")
                     && matches!(
@@ -328,21 +329,32 @@ fn has_test_only_cfg(attributes: &[syn::Attribute]) -> bool {
             {
                 true
             }
-            syn::Meta::List(list) => list
-                .parse_args_with(
+            syn::Meta::List(list) => {
+                let Ok(nested) = list.parse_args_with(
                     syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                )
-                .is_ok_and(|nested| nested.iter().any(contains_test_support)),
+                ) else {
+                    return false;
+                };
+                if list.path.is_ident("all") {
+                    nested.iter().any(is_test_only)
+                } else if list.path.is_ident("any") {
+                    !nested.is_empty() && nested.iter().all(is_test_only)
+                } else {
+                    // Negated and unknown predicates may be enabled in a
+                    // production build, so they do not establish test-only
+                    // code on their own.
+                    false
+                }
+            }
             _ => false,
         }
     }
 
-    arch_lint::walk::has_cfg_test(attributes)
-        || attributes
-            .iter()
-            .filter(|attribute| attribute.path().is_ident("cfg"))
-            .filter_map(|attribute| attribute.parse_args::<syn::Meta>().ok())
-            .any(|meta| contains_test_support(&meta))
+    attributes
+        .iter()
+        .filter(|attribute| attribute.path().is_ident("cfg"))
+        .filter_map(|attribute| attribute.parse_args::<syn::Meta>().ok())
+        .any(|meta| is_test_only(&meta))
 }
 
 fn is_test_file(path: &Path) -> bool {
@@ -794,7 +806,7 @@ mod tests {
     #[test]
     fn feature_gated_test_support_code_does_not_consume_production_budget() {
         let root = fixture(
-            "#[cfg(any(test, feature = \"test-support\"))] fn test_support_only(value: Option<u8>) { value.expect(\"fixture\"); panic!(\"fixture\"); }",
+            "#[cfg(any(test, feature = \"test-support\"))] fn test_support_any(value: Option<u8>) { value.expect(\"fixture\"); panic!(\"fixture\"); } #[cfg(all(test, unix))] fn test_support_all(value: Option<u8>) { value.unwrap(); panic!(\"fixture\"); } #[cfg(all(feature = \"test-support\", unix))] fn feature_support_all() { panic!(\"fixture\"); }",
         );
         let source = root.path().join("fsl-package-read/src");
         fs::write(
@@ -819,6 +831,19 @@ mod tests {
         )
         .expect("feature-gated module source");
         assert!(check_with_baseline(root.path(), &zero_baseline()).is_ok());
+    }
+
+    #[test]
+    fn negative_and_mixed_cfg_predicates_remain_in_the_production_budget() {
+        let root = fixture(
+            "#[cfg(not(feature = \"test-support\"))] fn shipped_when_support_is_off() { panic!(\"shipped\"); } #[cfg(any(test, unix))] fn shipped_on_unix() { panic!(\"shipped\"); }",
+        );
+        let error = check_with_baseline(root.path(), &zero_baseline())
+            .expect_err("negative and mixed predicates may include production code");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-semantics panic_macro: 2 is above ratchet 0"
+        );
     }
 
     #[test]

@@ -780,36 +780,32 @@ fn examples_acceptance_recipe_selects_one_named_case_per_command() {
         .lines()
         .take_while(|line| line.starts_with('\t'))
         .collect();
+    let fixture_prefix = "FSL_RUN_INPUTS_FIXTURES=\"$(FSL_EXAMPLES_DIR)/examples/run-inputs\" ";
     let expected = [
         (
+            fixture_prefix,
             "it",
             "cli_contract::run::canonical_run_acceptance_values_from_authoritative_examples",
         ),
         (
+            fixture_prefix,
             "it",
             "cli_contract::run::canonical_run_acceptance_plans_retain_dispositions_and_severity",
         ),
         (
+            "",
             "it_run",
             "temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive",
         ),
     ];
     assert_eq!(commands.len(), expected.len());
-    for (command, (target, filter)) in commands.into_iter().zip(expected) {
-        assert!(command.contains("cargo test --locked -j 4 --package fsl-command"));
-        assert!(
-            command.contains(&format!(
-                "--test {target} --features test-support -- --ignored --exact --test-threads=4 {filter}"
-            )),
-            "command must enable test support and select exactly {target}::{filter}: {command}"
-        );
+    for (command, (prefix, target, filter)) in commands.into_iter().zip(expected) {
         assert_eq!(
-            command
-                .split_whitespace()
-                .filter(|word| *word == filter)
-                .count(),
-            1,
-            "one exact ignored case is selected per command"
+            command,
+            format!(
+                "\t{prefix}cargo test --locked -j 4 --package fsl-command --test {target} --features test-support -- --ignored --exact --test-threads=4 {filter}"
+            ),
+            "one cargo test invocation with one terminal exact filter"
         );
     }
 }
