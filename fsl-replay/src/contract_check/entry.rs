@@ -9,10 +9,10 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 use super::{
-    select_contract, ContractClaim, ContractCounterexample, ContractCounterexampleDocument,
-    ContractForm, ContractOperationIdentity, ContractRefusal, ContractReplayRequest,
-    ContractSelection, ContractSimulationData, ContractSubject, ContractTarget, ReadDocument,
-    ReproducedContractViolation,
+    contract_claim_refusal, select_contract, ContractClaim, ContractCounterexample,
+    ContractCounterexampleDocument, ContractForm, ContractOperationIdentity, ContractRefusal,
+    ContractReplayRequest, ContractSelection, ContractSimulationData, ContractSubject,
+    ContractTarget, ReadDocument, ReproducedContractViolation,
 };
 use crate::{PackageRefinement, RefinementRead, RefinementWorld, SubjectPackage};
 
@@ -85,7 +85,7 @@ fn with_target<R>(
     match request.subject.package {
         SubjectPackage::Source { package, .. } => {
             let claim = select_contract(package, &request.claim).map_err(selection)?;
-            if let Some(reason) = claim.refusal() {
+            if let Some(reason) = contract_claim_refusal(&claim) {
                 return Err(ContractRefusal::Unsupported(claim.form, reason));
             }
             if matches!(claim.target, ContractSubject::Simulation { .. }) {

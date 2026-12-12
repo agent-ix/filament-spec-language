@@ -101,23 +101,21 @@ pub struct ContractSimulationData<'s> {
 
 type Target = ContractSubject;
 
-impl ContractClaim {
-    /// Why the arm does not decide the claim, when its form alone says so:
-    /// a bound item (no implementation engine); an unbound frame, or a rule
-    /// of a refinement that declares a hidden field, a history field or an
-    /// `any` row (no contract-level reading, FSpec FR-485-AC-6 and
-    /// FR-485-AC-14). Read before any model system is opened, so no check
-    /// runs and no counterexample is recorded.
-    #[implements("FR-940-AC-55")]
-    pub fn refusal(&self) -> Option<ContractCheckUnsupported> {
-        if self.bound {
-            return Some(ContractCheckUnsupported::NoImplementationEngine);
-        }
-        match self.target {
-            Target::Frame => Some(ContractCheckUnsupported::NoContractLevelReading),
-            Target::NotStepSimulable => Some(ContractCheckUnsupported::NoContractLevelReading),
-            _ => None,
-        }
+/// Why the arm does not decide the claim, when its form alone says so: a
+/// bound item (no implementation engine); an unbound frame, or a rule of a
+/// refinement that declares a hidden field, a history field or an `any` row
+/// (no contract-level reading, FSpec FR-485-AC-6 and FR-485-AC-14). Read
+/// before any model system is opened, so no check runs and no counterexample
+/// is recorded.
+#[implements("FR-940-AC-55")]
+pub fn contract_claim_refusal(claim: &ContractClaim) -> Option<ContractCheckUnsupported> {
+    if claim.bound {
+        return Some(ContractCheckUnsupported::NoImplementationEngine);
+    }
+    match claim.target {
+        Target::Frame => Some(ContractCheckUnsupported::NoContractLevelReading),
+        Target::NotStepSimulable => Some(ContractCheckUnsupported::NoContractLevelReading),
+        _ => None,
     }
 }
 
@@ -535,7 +533,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         concrete: &'s ModelSystem<'a>,
         abstract_system: Option<&'s ModelSystem<'a>>,
     ) -> Result<Result<Self, ContractCheckUnsupported>, InternalFault> {
-        if let Some(reason) = claim.refusal() {
+        if let Some(reason) = contract_claim_refusal(&claim) {
             return Ok(Err(reason));
         }
         match &claim.target {
