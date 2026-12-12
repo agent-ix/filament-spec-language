@@ -8,7 +8,7 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::ExpansionStop;
 use fsl_semantics::model::state::ModelState;
 
-use crate::proof_result::refinement_values::RefinementFailure;
+use crate::model_check::counterexample::RefinementFailure;
 use crate::refinement::history::vocabulary::HistoryValues;
 use crate::refinement::vocabulary::ProtocolCandidate;
 

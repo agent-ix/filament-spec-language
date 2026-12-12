@@ -6,8 +6,8 @@ use fsl_eval::simulation::StateKey;
 use ix_trace_rs::trace;
 
 use super::*;
+use crate::model_check::counterexample::RefinementFailure;
 use crate::model_check::counterexample::{Lasso, UndefinedSite};
-use crate::refinement::RefinementFailure;
 use filament_exact::NodeKey;
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
