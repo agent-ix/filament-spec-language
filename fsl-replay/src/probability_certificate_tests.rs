@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proof_result::settlement::TerminalRecordSettlement;
     use ix_trace_rs::trace;
 
     #[trace("FR-203-AC-12")]
