@@ -8,6 +8,8 @@
 
 use super::frame::{identifier, object, snapshot};
 use super::*;
+pub(super) use crate::wire_fixture::{IDENTITY, witness_source, request_from_package};
+use crate::wire_fixture::AUTHORITY;
 use fsl_replay_spine::spine::OperationName;
 use crate::{
     ClaimedChange, DisagreementCause, FamilyPayload, FrameCounterexample, FrameIdentityMismatch,
@@ -31,10 +33,6 @@ fn replay_frame(
     crate::replay_frame(wire, &packages, envelope, limits)
 }
 
-/// The labels `source()` gives the unit, as the request's source reference
-/// spells them; the recompile displays the unit under its identity.
-const AUTHORITY: &str = "agent-ix";
-pub(super) const IDENTITY: &str = "clause-run-fixture";
 
 /// A compiled ConfigVersion unit and what a request needs to recompile it.
 pub(super) struct Unit {
@@ -274,9 +272,6 @@ pub(super) fn withhold(wire: &mut ReplayRequestWire, reference: &DocumentRef) {
     });
 }
 
-pub(super) fn witness_source() -> ReplaySource {
-    ReplaySource::Witness(Witness::parse("<<<assertion|frame_harness|frame|>>>").unwrap())
-}
 
 /// FR-098's request for `source_bytes`, with the domain
 /// package and `documents` in the byte provision.
@@ -308,61 +303,6 @@ pub(super) fn request(
     )
 }
 
-/// A request retaining the genuine package emitted by a caller's explicit compile.
-pub(super) fn request_from_package(
-    package_bytes: &[u8],
-    source_bytes: &[u8],
-    domain_document: &[u8],
-    documents: &[(DocumentRef, Vec<u8>)],
-    target: ReplayTarget,
-) -> ReplayRequestWire {
-    let function_target = target.member() == Ok(crate::TargetMember::Function);
-    let byte_provision = vec![(
-        AUTHORITY.to_owned(),
-        IDENTITY.to_owned(),
-        source_bytes.to_vec(),
-    )];
-    let mut provided = vec![domain_document.to_vec()];
-    for (_, bytes) in documents {
-        provided.push(bytes.clone());
-    }
-    let mut wire = ReplayRequestWire {
-        certificate: None,
-        package: crate::ReplayPackage::read(
-            package_bytes,
-            crate::ReplayLimits::default().input_bytes,
-        )
-        .unwrap(),
-        profile_selections: Vec::new(),
-        dependencies: Vec::new(),
-        replay_target: target
-            .try_into()
-            .expect("the fixture replay target is external"),
-        source: witness_source(),
-        invocation: None,
-        observation: None,
-        source_invocation: None,
-        obligation_identity: crate::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(2), None, 0),
-        backend: "kani-backend-1".to_owned(),
-        state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: default_accounting(1_000_000),
-        stage_limits: std::collections::BTreeMap::new(),
-        supplied_limits: None,
-        object_environment: None,
-        declared_domains: Vec::new(),
-        byte_provision,
-        documents: provided,
-    };
-    if function_target {
-        wire.invocation = Some(crate::test_invocation_ref());
-        wire.observation = Some(filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "frame-replay-function-observation".to_owned(),
-        });
-        wire.source_invocation = Some(crate::test_invocation_ref());
-    }
-    wire
-}
 
 /// The envelope carrying `payload`, from `source_bytes`,
 /// its `clause_node` and `occurrence_key` the payload's frame node and

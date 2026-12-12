@@ -1826,3 +1826,21 @@ mod clause_witness_outcome_tests;
 #[cfg(test)]
 #[path = "../../fsl-replay-clause/src/temporal_fixture.rs"]
 mod temporal_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_temporal_inputs.rs"]
+mod temporal_input_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_witness_fixture.rs"]
+mod witness_fixture;
+#[cfg(test)]
+mod clause_temporal_outcome_tests;
+#[cfg(test)]
+mod clause_item_cause_tests;
+#[cfg(test)]
+#[path = "../../tests/support/replay_wire_fixture.rs"]
+mod wire_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_observed_temporal.rs"]
+mod observed_temporal_fixture;
+#[cfg(test)]
+mod observed_temporal_settlement_tests;

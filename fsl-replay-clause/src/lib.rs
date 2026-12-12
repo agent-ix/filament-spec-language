@@ -44,3 +44,15 @@ mod history_fixture;
 mod temporal_fixture;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+#[cfg(test)]
+#[path = "../../tests/support/replay_temporal_inputs.rs"]
+mod temporal_input_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_witness_fixture.rs"]
+mod witness_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_wire_fixture.rs"]
+mod wire_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_observed_temporal.rs"]
+mod observed_temporal_fixture;
