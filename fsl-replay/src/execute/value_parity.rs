@@ -227,7 +227,7 @@ fn settle(
     replay_limits: ReplayLimits,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueParityResult, ReplayRefusal> {
-    let request = crate::decode_replay_request(wire, replay_limits)?;
+    let request = crate::request::decoder::decode(wire, replay_limits)?;
     let function = function_target(&request, ReplayEntry::ReplayValueParity)?;
     // FR-484: a value-parity claim has no proving run, so it carries no
     // profile selection; lock rows are never read here.

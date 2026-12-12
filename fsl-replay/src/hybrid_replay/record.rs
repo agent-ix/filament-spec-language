@@ -18,16 +18,6 @@ pub enum StaticReplay {
     },
 }
 
-impl StaticReplay {
-    /// The encoded contribution of this replay result to its retained record.
-    pub(crate) fn measured_bytes(&self) -> usize {
-        match self {
-            Self::Consistent => 0,
-            Self::Inconsistent { at, .. } => at.to_string().len(),
-        }
-    }
-}
-
 /// FSpec FR-193's static checks 1 to 5.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum StaticCheck {

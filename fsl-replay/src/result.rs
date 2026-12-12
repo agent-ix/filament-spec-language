@@ -1490,14 +1490,14 @@ impl HybridReplayResult {
             .map_or(0, |counterexample| counterexample.to_string().len());
         let replay_bytes = match &self.settlement {
             HybridReplaySettlement::Reproduced { replay, .. } => {
-                replay.static_outcome.measured_bytes()
+                static_replay_bytes(&replay.static_outcome)
             }
             HybridReplaySettlement::ReproducedWithValidatedWitness { replay } => {
-                replay.static_outcome.measured_bytes()
+                static_replay_bytes(&replay.static_outcome)
             }
             HybridReplaySettlement::Inconclusive { replay, .. } => {
-                replay.static_outcome.measured_bytes()
-                    + replay.exact.as_ref().map_or(0, exact_record_measured_bytes)
+                static_replay_bytes(&replay.static_outcome)
+                    + replay.exact.as_ref().map_or(0, exact_replay_bytes)
             }
             HybridReplaySettlement::Incomplete { work_units } => work_units.to_string().len(),
         };
@@ -1505,8 +1505,15 @@ impl HybridReplayResult {
     }
 }
 
-fn exact_record_measured_bytes(record: &ExactRecord) -> usize {
-    match record {
+fn static_replay_bytes(replay: &StaticReplay) -> usize {
+    match replay {
+        StaticReplay::Consistent => 0,
+        StaticReplay::Inconsistent { at, .. } => at.to_string().len(),
+    }
+}
+
+fn exact_replay_bytes(replay: &ExactRecord) -> usize {
+    match replay {
         ExactRecord::NotExact => 0,
         ExactRecord::NotReproduced { at, .. } => at.to_string().len(),
     }

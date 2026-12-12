@@ -994,7 +994,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     );
     assert_eq!(wire.backend, "acme");
     assert_eq!(
-        crate::decode_replay_request(wire.clone(), crate::ReplayLimits::default())
+        crate::request::decoder::decode(wire.clone(), crate::ReplayLimits::default())
             .unwrap()
             .sources()
             .len(),

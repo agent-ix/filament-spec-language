@@ -561,7 +561,7 @@ fn input(parameter: NodeKey, value: i64) -> ReplaySource {
 
 fn static_subject_after_recompile(wire: ReplayRequestWire) -> crate::spine::StaticSubject {
     let limits = ReplayLimits::default();
-    let request = crate::decode_replay_request(wire, limits).expect("request decodes");
+    let request = crate::request::decoder::decode(wire, limits).expect("request decodes");
     let caller = request_limits(request.stage_limits(), request.accounting_limits(), limits)
         .expect("request limits are valid");
     let recompiled = recompile_with_temporal_selections(
@@ -919,7 +919,7 @@ fn recompile_wire(wire: ReplayRequestWire) -> Result<(), ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let replay_limits = ReplayLimits::default();
     let request =
-        crate::decode_replay_request(wire, replay_limits).map_err(ReplayRefusal::Request)?;
+        crate::request::decoder::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
     let caller = super::request_limits(
         request.stage_limits(),
         request.accounting_limits(),
@@ -935,7 +935,7 @@ fn replay_function_control(
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
-    let request = crate::decode_replay_request(wire, replay_limits)?;
+    let request = crate::request::decoder::decode(wire, replay_limits)?;
     let (function, owner) = super::declared_function_target(&request, ReplayEntry::Replay)?;
     let caller = super::request_limits(
         request.stage_limits(),
@@ -966,7 +966,7 @@ struct FunctionControl {
 fn function_control(wire: ReplayRequestWire) -> Result<FunctionControl, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let replay_limits = ReplayLimits::default();
-    let request = crate::decode_replay_request(wire, replay_limits)?;
+    let request = crate::request::decoder::decode(wire, replay_limits)?;
     let target = request
         .replay_target()
         .ok_or(ReplayRefusal::WrongModelGraphEntry)?;
@@ -1363,7 +1363,7 @@ fn tc_444_nested_function_request_joins_input_then_refuses() {
 #[trace("TC-444", "FR-098-AC-5")]
 #[test]
 fn tc_444_disagreement_settlement_is_retained_below_the_replay_gate() {
-    let request = crate::decode_replay_request(p(5), ReplayLimits::default())
+    let request = crate::request::decoder::decode(p(5), ReplayLimits::default())
         .expect("well-formed request decodes before the execution gate");
     let result = super::settle(
         &request,
@@ -3980,10 +3980,9 @@ mod operator_arm {
         let mut missing_node = claim(add(2, 1), completed(3));
         missing_node.node = crate::fixture_node(1);
         let mut stale = parity("inc", 3);
-        stale.package =
-            crate::request::decoder::tests::mutate_raw_package(&stale.package, |package| {
-                package["name"] = serde_json::json!("")
-            });
+        stale.package = crate::request::decoder::tests::mutate_raw_package(&stale.package, |package| {
+            package["name"] = serde_json::json!("")
+        });
         let mut undecodable = parity("inc", 3);
         undecodable.backend = String::new();
         let cases = [
@@ -4400,7 +4399,7 @@ fn tc_913_a_u64_field_model_recompiles_to_its_package() {
         ReplaySource::Input(vec![]),
     );
     let request =
-        crate::decode_replay_request(wire, ReplayLimits::default()).expect("the request decodes");
+        crate::request::decoder::decode(wire, ReplayLimits::default()).expect("the request decodes");
     let limits = request_limits(
         request.stage_limits(),
         request.accounting_limits(),

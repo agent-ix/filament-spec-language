@@ -50,7 +50,7 @@ pub fn replay_operator_parity(
 ) -> OperatorParityReport {
     let obligation = wire.obligation_identity.clone();
     let identity = claim.identity(obligation);
-    let request = match crate::decode_replay_request(wire, replay_limits) {
+    let request = match crate::request::decoder::decode(wire, replay_limits) {
         Ok(request) => request,
         Err(refusal) => {
             return OperatorParityReport::new(

@@ -568,7 +568,7 @@ fn decode_with_target(
 /// Returns [`ReplayTargetConversionRefusal::ModelSubject`] for an
 /// internal typed model request, which has no FR-323 wire target.
 #[implements("FR-071-AC-1", "FR-071-AC-34")]
-pub(crate) fn to_wire(
+pub fn to_wire(
     request: &ReplayRequest,
 ) -> Result<ReplayRequestWire, ReplayTargetConversionRefusal> {
     if request.model_subject_target.is_some() {

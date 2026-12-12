@@ -23,7 +23,7 @@ fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
     let emission = emitted();
     let wire = small(7);
     assert_eq!(wire.package.bytes(), emission.package().bytes());
-    let request = crate::decode_replay_request(wire.clone(), ReplayLimits::default()).unwrap();
+    let request = crate::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
     assert_eq!(
         crate::request::decoder::to_wire(&request)
             .expect("the request has an external replay target")
@@ -153,7 +153,7 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
         package["lock"]["refinement_internals"] =
             serde_json::json!([{"refinement":"NoSuchRefinement", "internal":["tau"]}]);
     });
-    let request = crate::decode_replay_request(wire.clone(), ReplayLimits::default()).unwrap();
+    let request = crate::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
     let error = replay(wire, ReplayLimits::default()).unwrap_err();
     let expected_pointer = "/package/lock/refinement_internals/0/refinement";
     assert_eq!(
