@@ -38,7 +38,7 @@ fn feed(
     req: bool,
     ack: bool,
     stamp: ExactRational,
-) -> Result<fsl_monitor::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
+) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
     let text = sample(req, ack);
     session.step(
         MonitorObservation {

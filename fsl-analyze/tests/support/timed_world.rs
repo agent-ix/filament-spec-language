@@ -31,9 +31,9 @@ pub(crate) const PACKAGE: &str = "test/timed";
 pub(crate) fn package_provision(
     package: &CheckedPackage,
     limits: fsl_package::EmitLimits,
-) -> fsl_package_base::PackageProvision {
+) -> fsl_package::PackageProvision {
     let emission = fsl_package::emit(package, &fsl_package::EmitRequest::new(limits).analysis());
-    fsl_package_base::PackageProvision::new(emission, fsl_package_base::ClosureProvision::default())
+    fsl_package::PackageProvision::new(emission, fsl_package::ClosureProvision::default())
 }
 
 pub(crate) fn ident(suffix: &str) -> String {

@@ -505,7 +505,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     let target = fsl_replay::value_check::ValueTarget::select(&package, "Goal", &claim)
         .expect("the native selector accepts the producer's Boolean-body occurrence");
     let native_request = fsl_analyze::value_check::ValueRequest {
-        target,
+        target: fsl_analyze::value_check::NativeValueTarget::new(target),
         max_cases: None,
         reported: None,
     };
