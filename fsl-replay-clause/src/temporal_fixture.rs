@@ -4,6 +4,7 @@ use fsl_replay_spine::spine::{
     default_accounting, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput,
     OverObject, SpineLimits, TraceInput,
 };
+use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -136,8 +137,29 @@ pub(crate) fn request_from_source(
 
 // This one package and source are checked against the original TC-1043
 // builders in fixed_input_tests. No external test module is linked into the
-// feature build. The package still passes through the real intake operation.
+// feature build. The dev test compares the neutral input to the adapter's
+// validated output. The source run performs its normal semantic admission.
 const PACKAGE: &str = "test/orders";
+
+pub(crate) fn fixed_packages() -> Result<ModelPackageInput, String> {
+    let bytes = include_bytes!("undefined_counter.json");
+    let length = u64::try_from(bytes.len()).map_err(|error| error.to_string())?;
+    filament_canonical::read(bytes, length).map_err(|error| error.to_string())?;
+    let document = ModelPackageDocument::from_value(
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())?,
+    );
+    document
+        .check_collection_maxima(u32::MAX)
+        .map_err(|error| format!("counter collection limit: {error:?}"))?;
+    if document.tree().pointer("/package/identity").and_then(serde_json::Value::as_str)
+        != Some(PACKAGE)
+    {
+        return Err("counter fixture has the wrong package identity".into());
+    }
+    let mut packages = ModelPackageInput::new();
+    packages.insert(PACKAGE.to_owned(), document, length).map_err(|error| error.to_string())?;
+    Ok(packages)
+}
 
 pub(crate) fn fixed_unit() -> String {
     format!(
@@ -156,9 +178,7 @@ fn try_request(
     values: &[i64],
 ) -> Result<ClauseRunRequest, String> {
     let text = fixed_unit();
-    let document = include_bytes!("undefined_counter.json");
-    let packages = fsl_model_intake::package_input([document.as_slice()])
-        .map_err(|error| format!("counter package intake failed: {error:?}"))?;
+    let packages = fixed_packages()?;
     // The profile declaration belongs to the header, before any clause.
     let header = "profile v = \"filament.value.complete/v1\";\n";
     if !text.contains(header) {
