@@ -64,11 +64,11 @@ pub use vocabulary::{
 
 use fsl_eval::simulation::model::{ContractExecutionSource, ContractStateError};
 
+use crate::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 use crate::refinement::{
     abstract_step_arguments, check_initial, check_step, initial_history, map_state, ConcreteStep,
     MappingFailure, RefinementPosition, StepVerdict, Undetermined,
 };
-use crate::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 
 /// The step-dependent parts of a [`ContractExecution`]; absent for an initial
 /// state.
@@ -941,9 +941,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             (Target::Simulation { row: Some(source) }, ContractObligation::SimulationStep) => {
                 let operation = self
                     .simulation
-                    .and_then(|simulation| {
-                        simulation.operations.get(*source).cloned().flatten()
-                    })
+                    .and_then(|simulation| simulation.operations.get(*source).cloned().flatten())
                     .ok_or_else(|| fault("a-simulation-row-is-an-operation-row"))?;
                 Some(self.context_key(&operation.declaring).map_err(stop)?)
             }
