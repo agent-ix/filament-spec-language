@@ -576,8 +576,8 @@ fn settle_closed(
         }
         Err(ClosedStop::Executions { limit }) => row_stopped_run(
             IncompleteCause::ResourceExhausted,
-            Some(super::limits::ReachedLimit {
-                limit: super::limits::ModelCheckLimit::MaxStates,
+            Some(fsl_replay_base::result::terminal_data::ReachedLimit {
+                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
                 value: u64::try_from(limit).unwrap_or(u64::MAX),
             }),
         ),
