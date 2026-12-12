@@ -76,6 +76,28 @@ struct PackageRule {
     no_build: bool,
 }
 
+/// The kind of a Cargo dependency, independent of feature/target activation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DependencyKind {
+    /// An ordinary library or binary dependency.
+    Normal,
+    /// A development dependency, also admitted by normal permission.
+    Dev,
+    /// A build dependency, requiring its own permission.
+    Build,
+}
+
+impl DependencyKind {
+    /// The spelling used by layering diagnostics.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Dev => "dev",
+            Self::Build => "build",
+        }
+    }
+}
+
 fn invalid(message: impl Into<Box<str>>) -> Error {
     Error::new(Code::LayeringPolicy, message)
 }
@@ -271,6 +293,42 @@ impl Policy {
         })
     }
 
+    /// Whether the existing policy permits this actual target and kind.
+    /// Normal permission also permits dev; build never inherits either.
+    /// An unknown source package is a policy error, not an empty allow-list.
+    #[implements("FR-059-AC-12", "FR-059-AC-15")]
+    pub fn permits_dependency(
+        &self,
+        package: &str,
+        target: &str,
+        kind: DependencyKind,
+    ) -> Result<bool> {
+        let rule = self
+            .packages
+            .iter()
+            .find(|rule| rule.name == package)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{package}: workspace package has no layering policy"
+                ))
+            })?;
+        Ok(match kind {
+            DependencyKind::Normal => {
+                rule.normal.iter().any(|name| name == target)
+                    || self.is_bottom_type_owner(target)
+                    || self.outside_product_tooling_allows(package, target)
+            }
+            DependencyKind::Dev => {
+                rule.normal
+                    .iter()
+                    .chain(&rule.dev)
+                    .any(|name| name == target)
+                    || self.is_bottom_type_owner(target)
+            }
+            DependencyKind::Build => !rule.no_build && rule.build.iter().any(|name| name == target),
+        })
+    }
+
     #[implements("FR-059-AC-12", "FR-059-AC-14", "FR-059-AC-15")]
     fn check(&self, metadata: &Value) -> Result<Vec<String>> {
         let malformed = || Error::new(Code::InvalidMetadata, "unexpected cargo metadata shape");
@@ -305,34 +363,22 @@ impl Policy {
             let mut normal = BTreeSet::new();
             for dependency in dependencies {
                 let target = dependency["name"].as_str().ok_or_else(malformed)?;
-                let (kind, permitted) = match dependency.get("kind") {
-                    Some(Value::Null) => {
-                        normal.insert(target);
-                        (
-                            "normal",
-                            rule.normal.iter().any(|name| name == target)
-                                || self.is_bottom_type_owner(target)
-                                || self.outside_product_tooling_allows(name, target),
-                        )
-                    }
-                    Some(Value::String(kind)) if kind == "dev" => (
-                        "dev",
-                        rule.normal
-                            .iter()
-                            .chain(&rule.dev)
-                            .any(|name| name == target)
-                            || self.is_bottom_type_owner(target),
-                    ),
-                    Some(Value::String(kind)) if kind == "build" => {
-                        ("build", rule.build.iter().any(|name| name == target))
-                    }
+                let kind = match dependency.get("kind") {
+                    Some(Value::Null) => DependencyKind::Normal,
+                    Some(Value::String(kind)) if kind == "dev" => DependencyKind::Dev,
+                    Some(Value::String(kind)) if kind == "build" => DependencyKind::Build,
                     _ => return Err(malformed()),
                 };
+                if kind == DependencyKind::Normal {
+                    normal.insert(target);
+                }
+                let permitted = self.permits_dependency(name, target, kind)?;
                 if (self.governed(target, &known) && !permitted)
-                    || (kind == "build" && rule.no_build)
+                    || (kind == DependencyKind::Build && rule.no_build)
                 {
                     findings.insert(format!(
-                        "{name} -> {target}: forbidden {kind} dependency (layer {})",
+                        "{name} -> {target}: forbidden {} dependency (layer {})",
+                        kind.as_str(),
                         rule.layer
                     ));
                 }
