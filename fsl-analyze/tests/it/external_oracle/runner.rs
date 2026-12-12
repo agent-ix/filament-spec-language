@@ -36,6 +36,15 @@ pub(crate) struct TcheckerPin {
     pub(crate) commit: String,
 }
 
+/// Describes only the configured source pin; it does not verify the local binary.
+#[implements("FR-1051-AC-34")]
+pub(crate) fn tchecker_source_evidence(pin: &TcheckerPin) -> String {
+    format!(
+        "oracle source revision as configured; local binary identity not verified: {}",
+        pin.commit
+    )
+}
+
 pub(crate) fn pins() -> Pins {
     toml::from_str(include_str!("pins.toml")).expect("pins.toml states every pin")
 }
@@ -555,6 +564,18 @@ fn tck_reach_does_not_require_a_local_binary_digest() {
         tck_reach(Path::new("/nonexistent/fsl-oracle")),
         Err(Failure::Absent(Tool::TckReach, _))
     ));
+}
+
+#[trace("FR-1051-AC-34")]
+#[test]
+fn tchecker_source_evidence_does_not_claim_binary_identity() {
+    let pin = TcheckerPin {
+        commit: "fa36f8aa26bc642510d92b56def4b6220845a588".to_owned(),
+    };
+    assert_eq!(
+        tchecker_source_evidence(&pin),
+        "oracle source revision as configured; local binary identity not verified: fa36f8aa26bc642510d92b56def4b6220845a588"
+    );
 }
 
 #[trace("FR-1051-AC-30")]
