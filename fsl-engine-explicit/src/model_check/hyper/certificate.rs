@@ -17,6 +17,71 @@ use fsl_replay::{
     ProductEvidence, ProductStateKey,
 };
 
+use super::{fault, Explored, ModelCheckRefusal, ProductStateId, Run};
+
+impl<'a> Run<'_, 'a> {
+    pub(super) fn certificates(
+        &self,
+        explored: &[Explored<'_, '_>],
+    ) -> Result<Vec<fsl_replay::ProductClosureCertificate>, ModelCheckRefusal> {
+        // FR-174's key-symmetry proof is uncertified: FR-163's certificate
+        // reconstructs copy-swap products, not key orbits or their stabilisers.
+        if self.symmetric {
+            return Ok(Vec::new());
+        }
+        let systems = self
+            .slots
+            .iter()
+            .map(|slot| &self.systems[*slot])
+            .collect::<Vec<_>>();
+        explored
+            .iter()
+            .map(|run| {
+                let members = run
+                    .graph
+                    .states()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, member)| {
+                        let state = run.state_at(ProductStateId(index))?;
+                        let key = (self.encode_product_key)(
+                            &run.product.key(&state),
+                            self.request.limits.identity,
+                        )?;
+                        Ok((key, state.property, member.findings.clone()))
+                    })
+                    .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
+                let edges = run
+                    .graph
+                    .edges()
+                    .iter()
+                    .map(|edge| {
+                        Ok::<_, ModelCheckRefusal>((
+                            edge.source.index(),
+                            edge.target.index(),
+                            run.graph
+                                .transition(edge)
+                                .cloned()
+                                .ok_or_else(|| fault("a-retained-edge-has-a-transition"))?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                product_certificate(fsl_replay::ProductEvidence {
+                    clause: self.request.clause,
+                    systems: &systems,
+                    instance: run.instance,
+                    members: &members,
+                    edges: &edges,
+                    automaton: &run.product.automaton(),
+                    reduction: run.reduced.then(|| self.copy.clone()),
+                    cancel: self.cancel,
+                })
+                .map_err(|_| fault("hyper-product-certificate"))
+            })
+            .collect()
+    }
+}
+
 /// A failure to construct producer evidence from the retained product.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ConstructionFailure {

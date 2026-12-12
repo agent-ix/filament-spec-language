@@ -113,7 +113,6 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::automaton::{
     translate, translate_counted, Atom, AutomatonError, AutomatonKind, Letter, PropertyAutomaton,
     StateId, SubjectKind,
@@ -3558,7 +3557,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         }
         let count = NonZeroUsize::new(self.bindings.len())
             .ok_or_else(|| fault("a-liveness-run-has-a-binding"))?;
-        let mut fold = InstanceFold::new(count);
+        let mut fold = fsl_engine_kernel::instance_records::InstanceFold::new(count);
         let mut explored = Vec::with_capacity(self.bindings.len());
         let mut reduced_refutation: Option<Box<TemporalCounterexample<Tr<S>>>> = None;
         for binding in self.bindings {

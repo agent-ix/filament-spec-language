@@ -99,7 +99,6 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_engine_kernel::instance_records::InstanceFold;
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
@@ -156,7 +155,7 @@ use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
-use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
+use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
 
@@ -1130,7 +1129,7 @@ fn first_refuted_instance<'a>(
 }
 
 /// FR-621 over a refutation `kept` and the search of the instances before
-/// its own, `earlier`, combined by the shared [`InstanceFold`] in canonical
+/// its own, `earlier`, combined by [`instance_records::InstanceFold`] in canonical
 /// order: an earlier refutation replaces the kept one, a cancellation
 /// overrides it, and an earlier instance that ends undecided does not
 /// discard it. The outcome counts the work of both searches.
@@ -1192,7 +1191,7 @@ fn combine_runs_with_earlier<'a>(
         | ModelCheckOutcome::StoppedShared { .. } => InstanceVerdict::NotProved(earlier),
     };
     let both = NonZeroUsize::MIN.saturating_add(1);
-    let mut fold = InstanceFold::new(both);
+    let mut fold = instance_records::InstanceFold::new(both);
     if fold.push(verdict) == FoldStep::Next {
         fold.push(InstanceVerdict::Refuted(kept));
     }
