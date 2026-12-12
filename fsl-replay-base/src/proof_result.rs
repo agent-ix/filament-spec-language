@@ -562,7 +562,7 @@ impl IncompleteCause {
         &self,
     ) -> Option<&fsl_foundation::semantic_incomplete::SemanticIncomplete> {
         match self {
-            Self::FamilySemanticIncomplete(cause) => Some(cause),
+            Self::FamilySemanticIncomplete(cause) => Some(cause.as_ref()),
             Self::RetainedFamilySemanticIncomplete(cause) => Some(cause.cause()),
             Self::SharedFamilySemanticIncomplete(cause) => Some(cause.as_ref()),
             _ => None,

@@ -262,7 +262,7 @@ pub(crate) fn member<'v>(map: &'v Map<String, Value>, name: &str) -> Result<&'v 
 
 /// The object a deserializer holds, refusing a member written twice, which a
 /// [`Value`] would silently keep once.
-fn unique_object<'de, D: Deserializer<'de>>(decoder: D) -> Result<Value, D::Error> {
+pub(crate) fn unique_object<'de, D: Deserializer<'de>>(decoder: D) -> Result<Value, D::Error> {
     struct Object;
     impl<'de> Visitor<'de> for Object {
         type Value = Value;

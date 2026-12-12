@@ -193,12 +193,12 @@ pub struct IdleTailUndecided {
 
 /// A reduced exact rational with FR-331's decimal-string JSON form.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct ExactRational(Rational);
+pub struct ExactRational(pub(crate) Rational);
 
 /// A semantic-incomplete cause retained in its original predicate outcome.
 #[derive(Debug)]
 pub struct RetainedClauseSemanticIncomplete {
-    source: std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>,
+    pub(crate) source: std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>,
 }
 
 /// FR-331's reason a run has no completed result.

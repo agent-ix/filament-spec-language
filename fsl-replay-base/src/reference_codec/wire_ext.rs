@@ -10,6 +10,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::StateKey;
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 /// Internal operations on [`StateLocus`] used by higher replay layers.
