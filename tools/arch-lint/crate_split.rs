@@ -1690,6 +1690,7 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
 }
 
 /// ADR-039 criterion 3's guards, for a plan that names its packages.
+#[implements("FR-059-AC-25")]
 fn widened_problems(root: &Path, policy: &Policy, table: &Table) -> Result<Vec<String>> {
     let ranks: BTreeMap<String, u8> = policy
         .crates
