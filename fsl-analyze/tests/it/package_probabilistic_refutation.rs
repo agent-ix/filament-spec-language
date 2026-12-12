@@ -363,9 +363,21 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             .register(descriptor.clone())
             .expect("registered backend");
     }
-    let selections: Vec<ItemSelection> =
-        serde_json::from_value(request["request"]["items"].clone())
-            .expect("actual item selections");
+    let selections = vec![ItemSelection {
+        claim: Some("TooLikely".to_owned()),
+        kind: Some("probabilistic-satisfaction".to_owned()),
+        probabilistic: Some(json!({"evidence": "exact"})),
+        probabilistic_input: Some(
+            fsl_analyze::analyze::document::ProbabilisticSelectionInput {
+                selection: Ok(fsl_analyze::analyze::document::ProbabilisticSelection {
+                    evidence: Some("exact".to_owned()),
+                    ..Default::default()
+                }),
+                stated_limits: Vec::new(),
+            },
+        ),
+        ..ItemSelection::default()
+    }];
     let binding = SubjectBinding {
         packages: compiled.packages(),
         snapshots: &snapshots,

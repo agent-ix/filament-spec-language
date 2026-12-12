@@ -21,14 +21,12 @@ use fsl_eval::simulation::{
 use fsl_foundation::{RequestIndex, Setting};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
-use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::{AnalyzeLimits, SubjectBinding};
 
 /// FR-634 `simulation.mode`.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SimulationMode {
     /// Enumerate the bounded behaviours breadth-first.
     Enumerate,
@@ -38,70 +36,21 @@ pub enum SimulationMode {
 
 /// FR-634's `simulation` member: the mode and its bounds, each a positive
 /// count. `seed` and `samples` belong to `sample` only.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SimulationSelection {
     /// `enumerate` or `sample`.
     pub mode: SimulationMode,
     /// The sampling seed.
-    #[serde(default)]
     pub seed: Option<u64>,
     /// How many traces a `sample` item draws.
-    #[serde(default, deserialize_with = "read_samples")]
     pub samples: Option<NonZeroU64>,
     /// The step bound: one trace's length for `sample`, the search horizon
     /// for `enumerate`.
-    #[serde(default, deserialize_with = "read_max_steps")]
     pub max_steps: Option<NonZeroU64>,
     /// The most distinct states the run visits.
-    #[serde(default, deserialize_with = "read_max_states")]
     pub max_states: Option<NonZeroU64>,
     /// The longest canonical state key, in octets, the run expands.
-    #[serde(default, deserialize_with = "read_max_state_key_bytes")]
     pub max_state_key_bytes: Option<NonZeroU64>,
-}
-
-/// Read a positive count member named `member`: a JSON integer from 1 to
-/// 2^53 - 1. Zero, or a larger value, refuses the whole request naming the
-/// member (FR-634: every bound is a positive count).
-fn positive<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-    member: &str,
-) -> Result<Option<NonZeroU64>, D::Error> {
-    const MAX_COUNT: u64 = 9_007_199_254_740_991;
-    let value = u64::deserialize(decoder)?;
-    if value > MAX_COUNT {
-        return Err(serde::de::Error::custom(format!(
-            "{member} {value} is not a count from 1 to {MAX_COUNT}"
-        )));
-    }
-    NonZeroU64::new(value).map(Some).ok_or_else(|| {
-        serde::de::Error::custom(format!("{member} 0 is not a count from 1 to {MAX_COUNT}"))
-    })
-}
-
-fn read_samples<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<NonZeroU64>, D::Error> {
-    positive(decoder, "simulation.samples")
-}
-
-fn read_max_steps<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<NonZeroU64>, D::Error> {
-    positive(decoder, "simulation.max_steps")
-}
-
-fn read_max_states<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<NonZeroU64>, D::Error> {
-    positive(decoder, "simulation.max_states")
-}
-
-fn read_max_state_key_bytes<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<NonZeroU64>, D::Error> {
-    positive(decoder, "simulation.max_state_key_bytes")
 }
 
 /// The published defaults the simulator applies to a bound the item leaves

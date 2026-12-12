@@ -928,11 +928,15 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
     registry
         .register(en6.clone())
         .expect("the real EN-6 descriptor");
-    let selections: Vec<ItemSelection> =
-        serde_json::from_value(json!([{"claim": "PairFp"}])).expect("a claim-only request");
-    let named: Vec<ItemSelection> =
-        serde_json::from_value(json!([{"claim": "PairFp", "backend": "en-6"}]))
-            .expect("an explicit EN-6 request");
+    let selections = vec![ItemSelection {
+        claim: Some("PairFp".to_owned()),
+        ..ItemSelection::default()
+    }];
+    let named = vec![ItemSelection {
+        claim: Some("PairFp".to_owned()),
+        backend: Some("en-6".to_owned()),
+        ..ItemSelection::default()
+    }];
     for (selections, backend_named) in [
         (Some(selections.as_slice()), false),
         (Some(named.as_slice()), true),
