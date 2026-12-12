@@ -41814,9 +41814,7 @@ origin	fsl-replay	method	model_check::replay::native_wire::NativeProtocolPrefixV
 baseline	fsl-replay	method	model_check::replay::native_wire::NativeProtocolPrefixView::wire_value_matches
 origin	fsl-replay	method	model_check::settle::CertificateChecker::as_str
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::into_cancelled_terminal
-baseline	fsl-replay	function	model_check::settle::cancelled_model_terminal	replaces	fsl-replay	method	model_check::settle::ModelCheckRecord::into_cancelled_terminal
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::into_terminal_retaining
-baseline	fsl-replay	function	model_check::settle::retain_model_terminal	replaces	fsl-replay	method	model_check::settle::ModelCheckRecord::into_terminal_retaining
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::move_load_buffering_diagnostics_to_terminal
 baseline	fsl-replay	function	model_check::settle::move_model_diagnostics_to_terminal	replaces	fsl-replay	method	model_check::settle::ModelCheckRecord::move_load_buffering_diagnostics_to_terminal
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::to_terminal_with_owner
