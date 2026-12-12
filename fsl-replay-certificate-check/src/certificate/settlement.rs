@@ -3,9 +3,10 @@
 
 use crate::certificate::closure::CertificateRejection;
 use crate::execute::refusal::ReplayRefusal;
-use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::OutputAdmissionFailure;
+use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+use ix_trace_rs::implements;
 
 /// A model-check settlement failure that preserves either the native stop or
 /// the complete certificate rejection when request-owned retention is refused.
@@ -70,15 +71,11 @@ impl ModelCheckSettlementError {
     }
 
     /// The original host-allocation request, when settlement preserved one.
+    #[implements("FR-286-AC-43")]
     pub fn native_allocation_requested(&self) -> Option<usize> {
         match self {
             Self::NativeConstruction(stop) => stop.allocation_requested,
-            Self::ReplayMaterialization(refusal) => match refusal.as_ref() {
-                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested } => {
-                    Some(*requested)
-                }
-                refusal => refusal.native_allocation_requested(),
-            },
+            Self::ReplayMaterialization(refusal) => refusal.native_allocation_requested(),
             Self::OutputAdmission { .. }
             | Self::ReplayRetention { .. }
             | Self::RunEndAdmission { .. } => None,

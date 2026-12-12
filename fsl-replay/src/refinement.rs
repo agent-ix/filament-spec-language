@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Protocol analysis adapters and the public refinement checker surface.
-mod protocol_witness;
-mod step_view;
-pub use protocol_witness::{RefinementWitness, RefinementWitnessError};
-pub use step_view::step_view_over;
-
-pub(crate) use fsl_replay_base::refinement::vocabulary;
-pub(crate) use fsl_replay_certificate_check::refinement::protocol_system;
+//! Public refinement checker surface.
 pub use fsl_replay_certificate_check::refinement::{
     abstract_class_covers, abstract_class_is_enabled_in, abstract_class_is_taken_along,
     abstract_class_is_taken_by, abstract_classes, abstract_step_arguments,

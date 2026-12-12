@@ -211,6 +211,7 @@ const CLASSES: Classes = Classes {
         "reference_codec/refusal.rs",
         "reference_codec.rs",
         "reference_codec/values.rs",
+        "protocol_witness.rs",
         "refinement_query/handoff.rs",
         "refinement_query.rs",
         "replay_model_input.rs",

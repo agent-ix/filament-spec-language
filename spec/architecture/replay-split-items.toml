@@ -2064,10 +2064,6 @@ item = "fsl_replay_certificate_check::proof_result::diagnostics::load_buffering_
 widened = "fsl-replay"
 
 [[item]]
-item = "fsl_replay_certificate_check::refinement::protocol_system::protocol_successors_cut_and_terminal"
-widened = "fsl-replay"
-
-[[item]]
 item = "fsl_replay_certificate_check::certificate::product::ProductInputs"
 widened = "fsl-replay"
 

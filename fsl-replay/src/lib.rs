@@ -611,6 +611,8 @@ use fsl_replay_base::product_action;
 mod proof_result;
 pub mod protocol_analysis;
 pub mod refinement;
+mod protocol_witness;
+pub use protocol_witness::{RefinementWitness, RefinementWitnessError};
 pub use refinement::data as refinement_data;
 pub use refinement::ClaimRef;
 mod refinement_query;
@@ -1320,7 +1322,7 @@ pub use refinement::{
     ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
     ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RequiredTemporalFairness,
+    RefinementSystems, RequiredTemporalFairness,
     SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex, StepResult, StepVerdict,
     StepViewRefusal, SubjectRefusal, Taken, Undetermined, UnsteppedConstruct,
 };

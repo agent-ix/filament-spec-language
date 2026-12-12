@@ -360,6 +360,9 @@ check-test-support-off:
 	cargo check --locked -p fsl-package-base --lib --bins
 	cargo check --locked -p fsl-qualification --lib --bins
 	cargo check --locked -p fsl-replay --lib --bins
+	cargo check --locked -p fsl-replay-base --lib --bins
+	cargo check --locked -p fsl-replay-certificate-check --lib --bins
+	cargo check --locked -p fsl-replay-spine --lib --bins
 	cargo check --locked -p fsl-semantics --lib --bins
 	cargo check --locked -p fsl-semantics-check --lib --bins
 	cargo check --locked -p fsl-semantics-library --lib --bins

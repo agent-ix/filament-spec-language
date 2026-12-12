@@ -3,17 +3,12 @@
 //! request's limits, the recompile of its source unit against its
 //! dependency input, and the recorded check modes it must reproduce.
 
-use fsl_replay_spine::spine::DependencyInputExt as _;
-use fsl_replay_base::limits::CallerLimitsExt as _;
-use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_base::request::ReplayRequestExt as _;
-use fsl_replay_base::request::package::ReplayPackageExt as _;
 use super::refusal::{DependencySelectionsCause, ReplayRefusal};
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::DefinitionSourceRef;
 use crate::limits::spine_limits::LimitAboveReader;
-use crate::limits::CallerLimits;
 use crate::limits::spine_limits::StageLimits;
+use crate::limits::CallerLimits;
 use crate::request::{ReplayPackage, ReplayRequest, ReplayRequestRefusal};
 use crate::spine::{
     self, CompileRefusal, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
@@ -23,6 +18,11 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::Setting;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::limits::CallerLimitsExt as _;
+use fsl_replay_base::request::package::ReplayPackageExt as _;
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_base::request::ReplayRequestExt as _;
+use fsl_replay_spine::spine::DependencyInputExt as _;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
@@ -164,119 +164,124 @@ pub struct Declaring<'a> {
 }
 
 mod unit {
-use super::*;
-/// The one source unit a spine run recompiles: its identity, the library name
-/// its nodes are keyed under, its display path and its bytes.
-pub struct SpineUnit<'a> {
-    pub identity: &'a SourceIdentity,
-    pub package: &'a LibraryName,
-    pub path: &'a str,
-    pub bytes: &'a [u8],
-}
+    use super::*;
+    /// The one source unit a spine run recompiles: its identity, the library name
+    /// its nodes are keyed under, its display path and its bytes.
+    pub struct SpineUnit<'a> {
+        /// Identity of the admitted source.
+        pub identity: &'a SourceIdentity,
+        /// Library name used to qualify the source nodes.
+        pub package: &'a LibraryName,
+        /// Display path for compiler diagnostics.
+        pub path: &'a str,
+        /// Bytes submitted to the spine.
+        pub bytes: &'a [u8],
+    }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "spine inputs plus selected temporal clocks"
-)]
-pub fn run_spine_with_temporal_selections_and_execution_points(
-    unit: SpineUnit<'_>,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    execution_points: &spine::StateClauseExecutionPoints,
-    temporal_selections: &[fsl_package_base::TemporalClockSelection],
-    integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
-    function_modes: Option<
-        &std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
-    >,
-    limits: SpineLimits,
-) -> Result<Recompiled, ReplayRefusal> {
-    let SpineUnit {
-        identity: unit,
-        package,
-        path,
-        bytes,
-    } = unit;
-    #[cfg(any(test, feature = "test-support"))]
-    SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
-    let cancel = Cancel::new();
-    let refusal = |failure: spine::FrontEndFailure| match failure {
-        fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(refusal, protocol_results)
-            if !protocol_results.protocol_results.is_empty() =>
-        {
-            ReplayRefusal::RecompileWithProtocolResults {
-                refusal: *refusal,
-                protocol_results: protocol_results.protocol_results,
-                pointer: None,
-            }
-        }
-        fsl_foundation::diagnostic::StageFailure::LimitWithPayload(limit, protocol_results)
-            if !protocol_results.protocol_results.is_empty() =>
-        {
-            ReplayRefusal::RecompileWithProtocolResults {
-                refusal: Box::new(CompileRefusal::Limit(limit)),
-                protocol_results: protocol_results.protocol_results,
-                pointer: None,
-            }
-        }
-        failure => match spine::refusal_or_fault(failure) {
-            Ok(refusal) => ReplayRefusal::Recompile {
-                refusal,
-                pointer: None,
-            },
-            Err(fault) => ReplayRefusal::Fault(fault),
-        },
-    };
-    let parsed = spine::parse_for_continuation(
-        &ParseRequest {
-            source: unit,
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "spine inputs plus selected temporal clocks"
+    )]
+    /// Recompile a single source with its authored clock and execution selections.
+    pub fn run_spine_with_temporal_selections_and_execution_points(
+        unit: SpineUnit<'_>,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        dependencies: &DependencyInput,
+        execution_points: &spine::StateClauseExecutionPoints,
+        temporal_selections: &[fsl_package_base::TemporalClockSelection],
+        integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
+        function_modes: Option<
+            &std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
+        >,
+        limits: SpineLimits,
+    ) -> Result<Recompiled, ReplayRefusal> {
+        let SpineUnit {
+            identity: unit,
+            package,
             path,
             bytes,
-        },
-        limits.source,
-        &cancel,
-    )
-    .map_err(refusal)?
-    .into_value();
-    let models = spine::select(&parsed, packages, limits.model, &cancel)
+        } = unit;
+        #[cfg(any(test, feature = "test-support"))]
+        SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
+        let cancel = Cancel::new();
+        let refusal = |failure: spine::FrontEndFailure| match failure {
+            fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(
+                refusal,
+                protocol_results,
+            ) if !protocol_results.protocol_results.is_empty() => {
+                ReplayRefusal::RecompileWithProtocolResults {
+                    refusal: *refusal,
+                    protocol_results: protocol_results.protocol_results,
+                    pointer: None,
+                }
+            }
+            fsl_foundation::diagnostic::StageFailure::LimitWithPayload(limit, protocol_results)
+                if !protocol_results.protocol_results.is_empty() =>
+            {
+                ReplayRefusal::RecompileWithProtocolResults {
+                    refusal: Box::new(CompileRefusal::Limit(limit)),
+                    protocol_results: protocol_results.protocol_results,
+                    pointer: None,
+                }
+            }
+            failure => match spine::refusal_or_fault(failure) {
+                Ok(refusal) => ReplayRefusal::Recompile {
+                    refusal,
+                    pointer: None,
+                },
+                Err(fault) => ReplayRefusal::Fault(fault),
+            },
+        };
+        let parsed = spine::parse_for_continuation(
+            &ParseRequest {
+                source: unit,
+                path,
+                bytes,
+            },
+            limits.source,
+            &cancel,
+        )
         .map_err(refusal)?
         .into_value();
-    let checked = spine::check_for_continuation(
-        spine::CheckSubject {
-            parsed: &parsed,
-            execution_points: Some(execution_points),
-        },
-        spine::UnitCheckOptions {
-            integer_division,
+        let models = spine::select(&parsed, packages, limits.model, &cancel)
+            .map_err(refusal)?
+            .into_value();
+        let checked = spine::check_for_continuation(
+            spine::CheckSubject {
+                parsed: &parsed,
+                execution_points: Some(execution_points),
+            },
+            spine::UnitCheckOptions {
+                integer_division,
+                temporal_selections,
+                ..spine::UnitCheckOptions::new(
+                    package.as_str().to_owned(),
+                    &models,
+                    dependencies,
+                    limits,
+                    &cancel,
+                )
+            },
+            function_modes,
+        )
+        .map_err(refusal)?
+        .into_value();
+        let emitted = spine::package_with_temporal_selections(
+            &checked,
             temporal_selections,
-            ..spine::UnitCheckOptions::new(
-                package.as_str().to_owned(),
-                &models,
-                dependencies,
-                limits,
-                &cancel,
-            )
-        },
-        function_modes,
-    )
-    .map_err(refusal)?
-    .into_value();
-    let emitted = spine::package_with_temporal_selections(
-        &checked,
-        temporal_selections,
-        limits.package,
-        &cancel,
-    )
-    .map_err(refusal)?
-    .into_value();
-    Ok(Recompiled {
-        checked,
-        emitted,
-        package: package.clone(),
-        packages: packages.clone(),
-        model_limits: limits.model,
-    })
-}
-
+            limits.package,
+            &cancel,
+        )
+        .map_err(refusal)?
+        .into_value();
+        Ok(Recompiled {
+            checked,
+            emitted,
+            package: package.clone(),
+            packages: packages.clone(),
+            model_limits: limits.model,
+        })
+    }
 }
 #[cfg(feature = "test-support")]
 pub use unit::{run_spine_with_temporal_selections_and_execution_points, SpineUnit};

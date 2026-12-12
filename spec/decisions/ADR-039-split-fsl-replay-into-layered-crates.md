@@ -165,19 +165,11 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    certificate rank holds checker code and these services only.
    `protocol_analysis` stays in the engine rank (QSL-4425): FR-1051 classes it
    as producer and out-of-scope code, and `protocol_analysis/settle.rs`
-   settles results without a checker. `refinement::protocol_witness` and
-   `refinement::step_view`, which name its types and which only producers use,
-   stay in the engine rank with it. FR-1051 still classes them as checker code
-   (`refinement/**`) until the rank-2 extraction reclasses them, together with
-   the two re-export pairs below: `step_view` names
-   `refinement::protocol_system`, so reclassing them is a change of its own.
-   Until `fsl-replay-engine`
-   is extracted, the two `pub use` lines of `refinement.rs` that re-export them
-   are the only upward references from the certificate rank. Measured on the
-   plan at acceptance: remapping the paths alone lowers `items_upward` from 428
-   to 411 but raises `upward` from 116 to 127, so the path rows in
-   `replay-split.toml` change in the same pull request as the code that moves
-   those types down, not before it.
+   settles results without a checker. The engine-rank producer `protocol_witness`
+   builds the protocol refinement record. The facade exports its witness
+   and error at the root. The protocol engine uses the step view in
+   `fsl-engine-kernel`. Removing the unused second implementation from
+   replay leaves no checker-to-engine re-export in `refinement.rs`.
 2. The protocol engine's edge to the replay engine rank stays open. Cut 1
    places `ReplayRefusal` and `CauseCodecError` at the certificate rank, below
    the engine; `protocol_analysis` stays at the engine rank. A base item that
@@ -191,8 +183,7 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
 
 The facade owns the 95 clause exports and the three protocol structure
 exports in its inline `spine` module. The rank-1 crate depends on neither
-higher module. The two remaining upward references in `refinement.rs`
-name three items and stay classified in the facade plan.
+higher module. The independent certificate root has no upward or sideways edges.
 
 ### Criteria for placing a boundary
 
