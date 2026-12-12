@@ -43,28 +43,32 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
             None => Capability::ProbabilisticSatisfaction,
         };
-        if selection.probabilistic.is_some() && kind != Capability::ProbabilisticSatisfaction {
+        if selection.probabilistic_input.is_some() && kind != Capability::ProbabilisticSatisfaction {
             return Ok(Resolution::Settled(super::super::invalid_value(
                 index,
                 name,
                 "probabilistic",
             )));
         }
-        let member = selection
-            .probabilistic
-            .clone()
-            .unwrap_or_else(|| serde_json::json!({}));
-        let probability =
-            match super::super::probabilistic_item(&member, EvidenceKind::Exact, false) {
-                Ok(settings) => settings,
-                Err(()) => {
-                    return Ok(Resolution::Settled(super::super::invalid_value(
-                        index,
-                        name,
-                        "probabilistic",
-                    )));
-                }
-            };
+        let default = super::super::ProbabilisticSelectionInput {
+            selection: Ok(super::super::ProbabilisticSelection::default()),
+            stated_limits: Vec::new(),
+        };
+        let probabilistic_input = selection.probabilistic_input.as_ref().unwrap_or(&default);
+        let probability = match super::super::probabilistic_item(
+            probabilistic_input,
+            EvidenceKind::Exact,
+            false,
+        ) {
+            Ok(settings) => settings,
+            Err(()) => {
+                return Ok(Resolution::Settled(super::super::invalid_value(
+                    index,
+                    name,
+                    "probabilistic",
+                )));
+            }
+        };
         if probability.evidence == EvidenceKind::Statistical {
             return Err(PackageRunError::Pending(super::PendingPackageFamily {
                 request_index: Some(index),

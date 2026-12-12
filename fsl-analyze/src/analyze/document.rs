@@ -63,20 +63,6 @@ pub use admitted::{AdmittedAnalyze, AnalyzeSelection, CompositionSettlementRefus
 /// The request document format FR-620 reads.
 pub const REQUEST_FORMAT: &str = fsl_foundation::wire_format::WireFormat::AnalyzeRequest.as_str();
 
-fn present_selection<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(decoder).map(Some)
-}
-
-fn present_json_value<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(decoder).map(Some)
-}
-
 /// FSpec FR-520's model subject `{initial_states, universes, proof_bounds}`:
 /// the snapshots the subject starts from and the snapshots whose complete
 /// populations are its universes.
@@ -991,6 +977,13 @@ impl RequestCount {
     fn value(self) -> Option<u64> {
         self.value
     }
+
+    /// The request count as a platform-sized value when it is in range.
+    #[must_use]
+    #[implements("FSpec-FR-520-AC-22")]
+    pub fn as_usize(self) -> Option<usize> {
+        self.value.and_then(|value| usize::try_from(value).ok())
+    }
 }
 
 impl<'de> Deserialize<'de> for RequestCount {
@@ -1185,182 +1178,56 @@ pub struct CheckLimitsSelection {
 
 /// One FSpec FR-520 analysis item, as a document writes it. Closed: an
 /// unknown member, and each member FSL computes, refuses the request.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields, try_from = "ItemSelectionWire")]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemSelection {
     /// The claim's declared name.
-    #[serde(default)]
     pub claim: Option<String>,
     /// The FSpec FR-290 kind, or `simulation`.
-    #[serde(default)]
     pub kind: Option<String>,
     /// The backend the caller names.
-    #[serde(default)]
     pub backend: Option<String>,
     /// Whether the aggregate counts the item; `true` when absent.
-    #[serde(default)]
     pub required: Option<bool>,
     /// FSpec FR-331 `temporal`.
-    #[serde(default)]
     pub temporal: Option<TemporalSelection>,
     /// FSpec FR-331 `probabilistic`.
-    #[serde(default)]
     pub probabilistic: Option<Value>,
+    /// The edge-decoded probabilistic selection, when the request carried one.
+    /// The raw member above is retained only for request echo; analysis
+    /// decisions use this typed value.
+    pub probabilistic_input: Option<ProbabilisticSelectionInput>,
     /// FSpec FR-331 `hybrid`.
-    #[serde(default)]
     pub hybrid: Option<Value>,
     /// FSpec FR-331 `check`.
-    #[serde(default)]
     pub check: Option<CheckSelection>,
     /// FSpec FR-331 `options`.
-    #[serde(default)]
     pub options: Option<BTreeMap<String, String>>,
     /// FSpec FR-382 `reductions`, over the unit's declarations (FR-623).
-    #[serde(default)]
     pub reductions: Option<Value>,
     /// FSpec FR-331 `correspondence`.
-    #[serde(default)]
     pub correspondence: Option<Value>,
     /// FSpec FR-331 `premises`.
-    #[serde(default)]
     pub premises: Option<Value>,
     /// FSpec FR-331 `assessed_root`.
-    #[serde(default, deserialize_with = "present_json_value")]
     pub assessed_root: Option<Value>,
     /// A `finite-replay` item's supplied trace.
-    #[serde(default)]
     pub trace: Option<DocumentSelection>,
     /// An FR-739 finite trace population for a finite hyper item.
-    #[serde(default)]
     pub traces: Option<DocumentSelection>,
     /// A `global-conformance` item's supplied FR-737 recording.
-    #[serde(default)]
     pub recording: Option<DocumentSelection>,
     /// The runtime-selected origin workflow key (FSpec FR-520-AC-22).
     pub execution_instance: Option<WorkflowInstanceKey>,
     /// Selected on-each workflow relationships (FSpec FR-520-AC-23).
     pub workflow_bindings: Option<RecordingWorkflowBindings>,
     /// FR-1046 receipt selectors, validated before document intake.
-    #[serde(default, deserialize_with = "present_json_value")]
     pub effect_decisions: Option<Value>,
     /// The activated population used to close a recording's fan-out scope.
-    #[serde(default, deserialize_with = "present_json_value")]
     pub population: Option<Value>,
     /// FR-896: `batch` or `incremental` assessment of a recording.
     pub assessment: Option<super::request::AssessmentMode>,
     /// A `simulation` item's settings (FR-634).
-    #[serde(default)]
     pub simulation: Option<super::SimulationSelection>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ItemSelectionWire {
-    #[serde(default)]
-    claim: Option<String>,
-    #[serde(default)]
-    kind: Option<String>,
-    #[serde(default)]
-    backend: Option<String>,
-    #[serde(default)]
-    required: Option<bool>,
-    #[serde(default)]
-    temporal: Option<TemporalSelection>,
-    #[serde(default)]
-    probabilistic: Option<Value>,
-    #[serde(default)]
-    hybrid: Option<Value>,
-    #[serde(default)]
-    check: Option<CheckSelection>,
-    #[serde(default)]
-    options: Option<BTreeMap<String, String>>,
-    #[serde(default)]
-    reductions: Option<Value>,
-    #[serde(default)]
-    correspondence: Option<Value>,
-    #[serde(default)]
-    premises: Option<Value>,
-    #[serde(default, deserialize_with = "present_json_value")]
-    assessed_root: Option<Value>,
-    #[serde(default)]
-    trace: Option<DocumentSelection>,
-    #[serde(default)]
-    traces: Option<DocumentSelection>,
-    #[serde(default)]
-    recording: Option<DocumentSelection>,
-    #[serde(default, deserialize_with = "present_json_value")]
-    effect_decisions: Option<Value>,
-    #[serde(default, deserialize_with = "present_selection")]
-    execution_instance: Option<WorkflowInstanceKey>,
-    #[serde(default, deserialize_with = "present_selection")]
-    workflow_bindings: Option<RecordingWorkflowBindings>,
-    #[serde(default, deserialize_with = "present_json_value")]
-    population: Option<Value>,
-    #[serde(default)]
-    assessment: Option<super::request::AssessmentMode>,
-    #[serde(default)]
-    simulation: Option<super::SimulationSelection>,
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("{message}")]
-struct ItemSelectionReadError {
-    message: &'static str,
-}
-
-impl TryFrom<ItemSelectionWire> for ItemSelection {
-    type Error = ItemSelectionReadError;
-
-    #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
-    fn try_from(wire: ItemSelectionWire) -> Result<Self, Self::Error> {
-        let protocol_analysis = matches!(
-            wire.kind.as_deref(),
-            Some("local-projection" | "realizability")
-        );
-        if !protocol_analysis {
-            if let Some(temporal) = wire.temporal.as_ref() {
-                if temporal.max_depth.is_some_and(|bound| {
-                    bound
-                        .value()
-                        .is_none_or(|value| usize::try_from(value).is_err())
-                }) {
-                    return Err(ItemSelectionReadError {
-                        message: "temporal.max_depth is out of range",
-                    });
-                }
-                if temporal.profile.is_some() || temporal.max_history.is_some() {
-                    return Err(ItemSelectionReadError {
-                        message:
-                            "a non-protocol item carries an unsupported protocol member or count",
-                    });
-                }
-            }
-        }
-        Ok(Self {
-            claim: wire.claim,
-            kind: wire.kind,
-            backend: wire.backend,
-            required: wire.required,
-            temporal: wire.temporal,
-            probabilistic: wire.probabilistic,
-            hybrid: wire.hybrid,
-            check: wire.check,
-            options: wire.options,
-            reductions: wire.reductions,
-            correspondence: wire.correspondence,
-            premises: wire.premises,
-            assessed_root: wire.assessed_root,
-            trace: wire.trace,
-            traces: wire.traces,
-            recording: wire.recording,
-            effect_decisions: wire.effect_decisions,
-            execution_instance: wire.execution_instance,
-            workflow_bindings: wire.workflow_bindings,
-            population: wire.population,
-            assessment: wire.assessment,
-            simulation: wire.simulation,
-        })
-    }
 }
 
 impl ItemSelection {
@@ -1502,47 +1369,143 @@ impl ItemSelection {
     }
 }
 
+/// An engine limit named in the request's probabilistic member.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProbabilisticLimitField {
+    /// Exact maximum states.
+    MaxStates,
+    /// Exact maximum transitions.
+    MaxTransitions,
+    /// Exact maximum automaton states.
+    MaxAutomatonStates,
+    /// Exact maximum iterations.
+    MaxIterations,
+    /// Exact precision bits.
+    PrecisionBits,
+    /// Exact maximum precision bits.
+    MaxPrecisionBits,
+    /// Exact maximum rational bits.
+    MaxRationalBits,
+    /// Exact maximum policy iterations.
+    MaxPolicyIterations,
+    /// Exact maximum witness paths.
+    MaxWitnessPaths,
+    /// Exact maximum clocks.
+    MaxClocks,
+    /// Exact maximum clock scale.
+    MaxClockScale,
+    /// Exact maximum clock cap.
+    MaxClockCap,
+    /// Statistical maximum samples.
+    MaxSamples,
+    /// Statistical maximum draws.
+    MaxDraws,
+    /// Statistical maximum cycle steps.
+    MaxCycleSteps,
+    /// Statistical maximum timed-sampling steps.
+    MaxSampleSteps,
+}
+
+/// The edge's result when decoding a request's probabilistic member.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProbabilisticSelectionInput {
+    /// The typed selection, or a marker to preserve item-local refusal.
+    pub selection: Result<ProbabilisticSelection, ()>,
+    /// Limit members named in the raw request, even if their values are
+    /// malformed. Engine-bound conflict detection depends on member presence.
+    pub stated_limits: Vec<ProbabilisticLimitField>,
+}
+
+/// The typed probabilistic request fields after edge decoding.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProbabilisticSelection {
+    /// The explicitly selected evidence kind.
+    pub evidence: Option<String>,
+    /// Statistical method selection.
+    pub method: Option<StatisticalMethodSelection>,
+    /// Statistical seed spelling.
+    pub seed: Option<String>,
+    /// Maximum number of witnesses.
+    pub max_witnesses: Option<u32>,
+    /// Worker count.
+    pub workers: Option<NonZeroU32>,
+    /// Timed-sampling selection.
+    pub timed_sampling: Option<TimedSamplingSelection>,
+    /// Limits parsed independently under both evidence-specific schemas.
+    pub limits: Option<ProbabilisticLimitsSelection>,
+}
+
+/// Both interpretations of the same request `limits` value. The claim may
+/// choose an evidence default only after it has been resolved in the core.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProbabilisticLimitsSelection {
+    /// Exact-probabilistic schema parse result.
+    pub exact: Result<ExactLimitsSelection, ()>,
+    /// Statistical schema parse result.
+    pub statistical: Result<StatisticalLimitsSelection, ()>,
+}
+
+/// Statistical method wire data, already decoded by the edge.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatisticalMethodSelection {
+    /// The method name as supplied.
+    pub kind: String,
+    /// The regenerative minimum cycle count.
+    pub min_cycles: Option<u64>,
+}
+
+/// Timed-sampling values, already decoded by the edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimedSamplingSelection {
+    /// Sampling quantum.
+    pub q: Option<u32>,
+    /// Maximum sampled steps.
+    pub max_sample_steps: Option<u64>,
+}
+
+/// Statistical limits in FR-191's request spelling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StatisticalLimitsSelection {
+    /// Maximum samples.
+    pub max_samples: Option<NonZeroU64>,
+    /// Maximum draws.
+    pub max_draws: Option<NonZeroU64>,
+    /// Maximum cycle steps.
+    pub max_cycle_steps: Option<NonZeroU64>,
+}
+
+/// Exact limits in FR-203's flat request spelling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExactLimitsSelection {
+    /// Maximum states.
+    pub max_states: Option<NonZeroU64>,
+    /// Maximum transitions.
+    pub max_transitions: Option<NonZeroU64>,
+    /// Maximum automaton states.
+    pub max_automaton_states: Option<NonZeroU64>,
+    /// Maximum iterations.
+    pub max_iterations: Option<NonZeroU64>,
+    /// Initial precision.
+    pub precision_bits: Option<NonZeroU32>,
+    /// Maximum precision.
+    pub max_precision_bits: Option<NonZeroU32>,
+    /// Maximum rational bit width.
+    pub max_rational_bits: Option<NonZeroU64>,
+    /// Maximum policy iterations.
+    pub max_policy_iterations: Option<NonZeroU64>,
+    /// Maximum witness paths.
+    pub max_witness_paths: Option<u64>,
+    /// Maximum clocks.
+    pub max_clocks: Option<NonZeroU64>,
+    /// Maximum clock scale.
+    pub max_clock_scale: Option<NonZeroU64>,
+    /// Maximum clock cap.
+    pub max_clock_cap: Option<NonZeroU64>,
+}
+
 /// FR-741's default `min_cycles` of the regenerative method a long-run
 /// fraction defaults to.
 const DEFAULT_MIN_CYCLES: u64 = 100;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ProbabilisticSelection {
-    #[serde(default)]
-    evidence: Option<String>,
-    #[serde(default)]
-    method: Option<StatisticalMethodSelection>,
-    #[serde(default)]
-    seed: Option<String>,
-    #[serde(default)]
-    max_witnesses: Option<u32>,
-    #[serde(default)]
-    workers: Option<NonZeroU32>,
-    #[serde(default)]
-    timed_sampling: Option<TimedSamplingSelection>,
-    /// The evidence kind's engine budgets, read once the kind is known.
-    #[serde(default)]
-    limits: Option<Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StatisticalMethodSelection {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    min_cycles: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TimedSamplingSelection {
-    #[serde(default)]
-    q: Option<u32>,
-    #[serde(default)]
-    max_sample_steps: Option<u64>,
-}
 
 impl TimedSamplingSelection {
     fn resolve(self) -> fsl_replay::statistical::TimedSampling {
@@ -1556,19 +1519,8 @@ impl TimedSamplingSelection {
 
 /// FR-191's `StatisticalLimits` members of `probabilistic.limits` (FR-741):
 /// each a positive count, the published default when absent.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StatisticalLimitsSelection {
-    #[serde(default)]
-    max_samples: Option<NonZeroU64>,
-    #[serde(default)]
-    max_draws: Option<NonZeroU64>,
-    #[serde(default)]
-    max_cycle_steps: Option<NonZeroU64>,
-}
-
 impl StatisticalLimitsSelection {
-    fn resolve(self) -> fsl_replay::statistical::StatisticalLimits {
+    fn resolve(&self) -> fsl_replay::statistical::StatisticalLimits {
         let defaults = fsl_replay::statistical::StatisticalLimits::default();
         fsl_replay::statistical::StatisticalLimits {
             max_samples: self
@@ -1586,37 +1538,8 @@ impl StatisticalLimitsSelection {
 /// in FSpec FR-411's flat spelling: the `model` members sit beside the
 /// solver members. Each is a positive count, the published default when
 /// absent.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ExactLimitsSelection {
-    #[serde(default)]
-    max_states: Option<NonZeroU64>,
-    #[serde(default)]
-    max_transitions: Option<NonZeroU64>,
-    #[serde(default)]
-    max_automaton_states: Option<NonZeroU64>,
-    #[serde(default)]
-    max_iterations: Option<NonZeroU64>,
-    #[serde(default)]
-    precision_bits: Option<NonZeroU32>,
-    #[serde(default)]
-    max_precision_bits: Option<NonZeroU32>,
-    #[serde(default)]
-    max_rational_bits: Option<NonZeroU64>,
-    #[serde(default)]
-    max_policy_iterations: Option<NonZeroU64>,
-    #[serde(default)]
-    max_witness_paths: Option<u64>,
-    #[serde(default)]
-    max_clocks: Option<NonZeroU64>,
-    #[serde(default)]
-    max_clock_scale: Option<NonZeroU64>,
-    #[serde(default)]
-    max_clock_cap: Option<NonZeroU64>,
-}
-
 impl ExactLimitsSelection {
-    fn resolve(self) -> Result<crate::exact_probabilistic::ExactProbLimits, ()> {
+    fn resolve(&self) -> Result<crate::exact_probabilistic::ExactProbLimits, ()> {
         let mut limits = crate::exact_probabilistic::ExactProbLimits::default();
         let count = |value: NonZeroU64| usize::try_from(value.get()).map_err(|_| ());
         if let Some(value) = self.max_states {
@@ -1667,14 +1590,12 @@ impl ExactLimitsSelection {
 /// budgets, each absent member at its published default. `long_run` selects
 /// the default method of a long-run fraction, `regenerative` with
 /// `min_cycles` 100 (FR-190).
-#[ix_trace_rs::string_edge]
 fn probabilistic_item(
-    value: &Value,
+    input: &ProbabilisticSelectionInput,
     default_evidence: EvidenceKind,
     long_run: bool,
 ) -> Result<super::ProbabilisticItem, ()> {
-    let selection: ProbabilisticSelection =
-        serde_json::from_value(value.clone()).map_err(|_| ())?;
+    let selection = input.selection.as_ref().map_err(|_| ())?;
     let evidence = selection
         .evidence
         .as_deref()
@@ -1689,32 +1610,30 @@ fn probabilistic_item(
             if selection.method.is_some() || selection.seed.is_some() || timed_sampling.is_some() {
                 return Err(());
             }
-            let limits = match selection.limits {
+            let limits = match selection.limits.as_ref() {
                 None => crate::exact_probabilistic::ExactProbLimits::default(),
-                Some(limits) => serde_json::from_value::<ExactLimitsSelection>(limits)
-                    .map_err(|_| ())?
-                    .resolve()?,
+                Some(limits) => limits.exact.as_ref().map_err(|_| ())?.resolve()?,
             };
             (None, None, None, super::ProbabilisticLimits::Exact(limits))
         }
         EvidenceKind::Statistical => {
-            let method = match selection.method {
+            let method = match selection.method.as_ref() {
                 None if long_run => fsl_replay::statistical::StatisticalMethod::Regenerative {
                     min_cycles: DEFAULT_MIN_CYCLES,
                 },
                 None => fsl_replay::statistical::StatisticalMethod::Okamoto,
-                Some(StatisticalMethodSelection { kind, min_cycles }) => match kind.as_str() {
-                    "okamoto" if min_cycles.is_none() => {
+                Some(method) => match method.kind.as_str() {
+                    "okamoto" if method.min_cycles.is_none() => {
                         fsl_replay::statistical::StatisticalMethod::Okamoto
                     }
-                    "sprt" if min_cycles.is_none() => {
+                    "sprt" if method.min_cycles.is_none() => {
                         fsl_replay::statistical::StatisticalMethod::Sprt
                     }
-                    "clopper-pearson" if min_cycles.is_none() => {
+                    "clopper-pearson" if method.min_cycles.is_none() => {
                         fsl_replay::statistical::StatisticalMethod::ClopperPearson
                     }
                     "regenerative" => fsl_replay::statistical::StatisticalMethod::Regenerative {
-                        min_cycles: min_cycles.ok_or(())?,
+                        min_cycles: method.min_cycles.ok_or(())?,
                     },
                     _ => return Err(()),
                 },
@@ -1730,11 +1649,9 @@ fn probabilistic_item(
                 "filament.simulation.sampler/v1",
             )
             .map_err(|_| ())?;
-            let limits = match selection.limits {
+            let limits = match selection.limits.as_ref() {
                 None => fsl_replay::statistical::StatisticalLimits::default(),
-                Some(limits) => serde_json::from_value::<StatisticalLimitsSelection>(limits)
-                    .map_err(|_| ())?
-                    .resolve(),
+                Some(limits) => limits.statistical.as_ref().map_err(|_| ())?.resolve(),
             };
             (
                 Some(method),
@@ -1755,6 +1672,55 @@ fn probabilistic_item(
         symmetry: Vec::new(),
         timed_sampling,
     })
+}
+
+fn resolve_probabilistic_input(
+    index: RequestIndex,
+    name: &str,
+    input: &ProbabilisticSelectionInput,
+    default_evidence: EvidenceKind,
+    long_run: bool,
+) -> Result<super::ProbabilisticItem, ResolvedItem> {
+    probabilistic_item(input, default_evidence, long_run)
+        .map_err(|()| invalid_value(index, name, "probabilistic"))
+}
+
+fn resolve_probabilistic_selection(
+    index: RequestIndex,
+    name: &str,
+    selection: &ItemSelection,
+    package: &CheckedPackage,
+    claim: &OccurrenceKey,
+    kind: Capability,
+) -> Result<Option<super::ProbabilisticItem>, ResolvedItem> {
+    if selection.probabilistic_input.is_some() && kind != Capability::ProbabilisticSatisfaction {
+        return Err(invalid_value(index, name, "probabilistic"));
+    }
+    let default = ProbabilisticSelectionInput {
+        selection: Ok(ProbabilisticSelection::default()),
+        stated_limits: Vec::new(),
+    };
+    let Some(input) = selection
+        .probabilistic_input
+        .as_ref()
+        .or((kind == Capability::ProbabilisticSatisfaction).then_some(&default))
+    else {
+        return Ok(None);
+    };
+    let checked = package.checker_record().probabilistic_claim_at(claim);
+    let default_evidence = match checked {
+        Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => {
+            EvidenceKind::Exact
+        }
+        _ => EvidenceKind::Statistical,
+    };
+    let long_run = checked.is_some_and(|checked| {
+        matches!(
+            checked.form(),
+            filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
+        )
+    });
+    resolve_probabilistic_input(index, name, input, default_evidence, long_run).map(Some)
 }
 
 /// One item as [`resolve_items`] resolved it.
@@ -2852,7 +2818,7 @@ fn resolve_one_at_occurrence_with_protocol_ordinals(
             }
             match kinds.as_slice() {
                 [kind] => *kind,
-                [] if selection.probabilistic.is_some()
+                [] if selection.probabilistic_input.is_some()
                     || package
                         .checked()
                         .probabilistic_model()
@@ -2924,34 +2890,11 @@ fn resolve_one_at_occurrence_with_protocol_ordinals(
         Err(refused) => return refused,
     };
     let record = own.iter().find(|record| record.kind() == kind);
-    if selection.probabilistic.is_some() && kind != Capability::ProbabilisticSatisfaction {
-        return invalid_value(index, name, "probabilistic");
-    }
-    let empty_member = json!({});
-    let probabilistic_member = selection
-        .probabilistic
-        .as_ref()
-        .or((kind == Capability::ProbabilisticSatisfaction).then_some(&empty_member));
-    let probabilistic = if let Some(value) = probabilistic_member {
-        let checked = package.checker_record().probabilistic_claim_at(&claim);
-        let default_evidence = match checked {
-            Some(checked) if fsl_semantics::check::claim_exact_only(checked.claim()) => {
-                EvidenceKind::Exact
-            }
-            _ => EvidenceKind::Statistical,
-        };
-        let long_run = checked.is_some_and(|checked| {
-            matches!(
-                checked.form(),
-                filament_checked::model::probabilistic::ProbForm::LongRunFraction { .. }
-            )
-        });
-        match probabilistic_item(value, default_evidence, long_run) {
-            Ok(item) => Some(item),
-            Err(()) => return invalid_value(index, name, "probabilistic"),
-        }
-    } else {
-        None
+    let probabilistic = match
+        resolve_probabilistic_selection(index, name, selection, package, &claim, kind)
+    {
+        Ok(item) => item,
+        Err(refused) => return refused,
     };
     // FR-967: options are checked after kind admission and the
     // inapplicable-kind rule, which `analyze` applies to an item whose kind
@@ -5608,11 +5551,6 @@ pub struct SettledRun {
 }
 
 impl SettledRun {
-    /// The canonical RFC 8785 bytes of the FR-621 document.
-    pub fn to_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
-        fsl_foundation::canonical_json::encode(&self.document)
-    }
-
     /// Strict-read this run's outcome bytes under its original replay limits.
     ///
     /// # Errors
@@ -7366,7 +7304,7 @@ fn write_run(
             }
         }
     }
-    let mut run = SettledRun {
+    let run = SettledRun {
         recording_settlements: outcome.recording_settlements,
         records,
         counterexamples,
@@ -7380,13 +7318,6 @@ fn write_run(
         diagnostic_grant: limits.diagnostics,
         diagnostic_items,
     };
-    if operation == fsl_replay::Operation::Prove {
-        let bytes = run.to_bytes().map_err(|_| AnalyzeDocumentError::Fault)?;
-        run.document = run
-            .read_outcome(&bytes)
-            .map_err(|_| AnalyzeDocumentError::Fault)?
-            .as_json();
-    }
     Ok(run)
 }
 
@@ -8515,6 +8446,67 @@ mod funded_projection_error_tests {
         assert!(matches!(
             outcome_item_document_error(fsl_replay::OutcomeItemError::MissingCounterexample),
             AnalyzeDocumentError::Fault
+        ));
+    }
+}
+
+#[cfg(test)]
+mod probabilistic_input_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// A malformed edge value follows the same item-level resolution path as
+    /// a malformed probabilistic selection from the request.
+    #[test]
+    fn invalid_typed_probabilistic_input_keeps_the_item_level_invalid_value() {
+        let resolved = resolve_probabilistic_input(
+            RequestIndex::new(3),
+            "P95",
+            &ProbabilisticSelectionInput {
+                selection: Err(()),
+                stated_limits: Vec::new(),
+            },
+            EvidenceKind::Statistical,
+            false,
+        );
+        let Err(ResolvedItem::Settled { claim_name, record }) = resolved else {
+            panic!("a malformed item member settles instead of entering analysis");
+        };
+        assert_eq!(claim_name.as_deref(), Some("P95"));
+        assert_eq!(record.value().category(), Category::Refusal);
+        assert!(record.settled_by_disposition());
+        assert_eq!(
+            record.diagnostic().map(|code| code.to_string()).as_deref(),
+            Some("invalid_runtime_input/invalid-value")
+        );
+        assert_eq!(
+            record
+                .diagnostic_detail()
+                .and_then(|detail| detail.get("member"))
+                .and_then(Value::as_str),
+            Some("probabilistic")
+        );
+    }
+
+    #[test]
+    #[trace("FR-741-AC-2")]
+    fn empty_typed_selection_keeps_claim_dependent_evidence_and_long_run_defaults() {
+        let empty = ProbabilisticSelectionInput {
+            selection: Ok(ProbabilisticSelection::default()),
+            stated_limits: Vec::new(),
+        };
+        let exact = probabilistic_item(&empty, EvidenceKind::Exact, false)
+            .expect("an omitted selection uses exact evidence for an exact-only claim");
+        assert_eq!(exact.evidence, EvidenceKind::Exact);
+
+        let long_run = probabilistic_item(&empty, EvidenceKind::Statistical, true)
+            .expect("the claim supplies the evidence default for a long-run form");
+        assert_eq!(long_run.evidence, EvidenceKind::Statistical);
+        assert!(matches!(
+            long_run.method,
+            Some(fsl_replay::statistical::StatisticalMethod::Regenerative {
+                min_cycles: DEFAULT_MIN_CYCLES
+            })
         ));
     }
 }

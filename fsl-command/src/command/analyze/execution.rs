@@ -17,6 +17,22 @@ use serde::Serialize;
 
 use super::RoutedItems;
 
+#[implements("FSpec-FR-833-AC-20")]
+pub(super) fn normalize(
+    mut run: fsl_analyze::analyze::document::SettledRun,
+) -> Result<
+    fsl_analyze::analyze::document::SettledRun,
+    fsl_analyze::analyze::document::AnalyzeDocumentError,
+> {
+    let bytes = crate::outcome_format::settled_run_bytes(&run)
+        .map_err(|_| fsl_analyze::analyze::document::AnalyzeDocumentError::Fault)?;
+    run.document = run
+        .read_outcome(&bytes)
+        .map_err(|_| fsl_analyze::analyze::document::AnalyzeDocumentError::Fault)?
+        .as_json();
+    Ok(run)
+}
+
 #[cfg(all(test, feature = "test-support"))]
 mod composition_authoring_tests;
 
@@ -691,7 +707,7 @@ mod recording_selection_meaning_tests {
     use serde_json::{json, Value};
 
     fn meaning(value: &Value) -> Vec<u8> {
-        let selection: ItemSelection = serde_json::from_value(value.clone()).unwrap();
+        let selection = super::super::super::wire::decode_item_selection(value.clone()).unwrap();
         filament_canonical::to_vec(&DeclaredMeaning::selected(&selection), Limits::new(1 << 20))
             .unwrap()
     }

@@ -54,6 +54,7 @@ mod reduction_item;
 pub(crate) mod reference_output;
 mod refinement_item;
 pub(crate) mod request;
+pub use request::AssessmentMode;
 pub(crate) use request::dependency_packages;
 mod schedule_item;
 mod settle_frames;
@@ -1219,38 +1220,76 @@ impl EngineBounds {
         {
             stated.push(S::SimulationMaxSteps);
         }
-        if let Some(probabilistic) = &item.probabilistic {
-            let limit = |member: &str| {
-                probabilistic
-                    .get("limits")
-                    .is_some_and(|limits| limits.get(member).is_some())
-            };
-            for (member, setting) in [
-                ("max_states", S::ExactProbMaxStates),
-                ("max_transitions", S::ExactProbMaxTransitions),
-                ("max_automaton_states", S::ExactProbMaxAutomatonStates),
-                ("max_iterations", S::ExactProbMaxIterations),
-                ("precision_bits", S::ExactProbPrecisionBits),
-                ("max_precision_bits", S::ExactProbMaxPrecisionBits),
-                ("max_rational_bits", S::ExactProbMaxRationalBits),
-                ("max_policy_iterations", S::ExactProbMaxPolicyIterations),
-                ("max_witness_paths", S::ExactProbMaxWitnessPaths),
-                ("max_clocks", S::ExactProbMaxClocks),
-                ("max_clock_scale", S::ExactProbMaxClockScale),
-                ("max_clock_cap", S::ExactProbMaxClockCap),
-                ("max_samples", S::StatisticalMaxSamples),
-                ("max_draws", S::StatisticalMaxDraws),
-                ("max_cycle_steps", S::StatisticalMaxCycleSteps),
+        if let Some(probabilistic) = &item.probabilistic_input {
+            for (field, setting) in [
+                (
+                    document::ProbabilisticLimitField::MaxStates,
+                    S::ExactProbMaxStates,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxTransitions,
+                    S::ExactProbMaxTransitions,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxAutomatonStates,
+                    S::ExactProbMaxAutomatonStates,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxIterations,
+                    S::ExactProbMaxIterations,
+                ),
+                (
+                    document::ProbabilisticLimitField::PrecisionBits,
+                    S::ExactProbPrecisionBits,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxPrecisionBits,
+                    S::ExactProbMaxPrecisionBits,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxRationalBits,
+                    S::ExactProbMaxRationalBits,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxPolicyIterations,
+                    S::ExactProbMaxPolicyIterations,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxWitnessPaths,
+                    S::ExactProbMaxWitnessPaths,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxClocks,
+                    S::ExactProbMaxClocks,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxClockScale,
+                    S::ExactProbMaxClockScale,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxClockCap,
+                    S::ExactProbMaxClockCap,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxSamples,
+                    S::StatisticalMaxSamples,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxDraws,
+                    S::StatisticalMaxDraws,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxCycleSteps,
+                    S::StatisticalMaxCycleSteps,
+                ),
+                (
+                    document::ProbabilisticLimitField::MaxSampleSteps,
+                    S::StatisticalMaxSampleSteps,
+                ),
             ] {
-                if limit(member) {
+                if probabilistic.stated_limits.contains(&field) {
                     stated.push(setting);
                 }
-            }
-            if probabilistic
-                .get("timed_sampling")
-                .is_some_and(|sampling| sampling.get("max_sample_steps").is_some())
-            {
-                stated.push(S::StatisticalMaxSampleSteps);
             }
         }
         stated
@@ -7198,6 +7237,37 @@ mod host_allocation_tests {
             assert!(bounds.set(Setting::IdentityInputBytes, bound));
             assert_eq!(bounds.temporal_item().limits.identity.input_bytes, bound);
         }
+    }
+
+}
+
+#[cfg(test)]
+mod probabilistic_engine_bounds_tests {
+    use super::{EngineBounds, Setting};
+    use crate::analyze::document::{
+        ItemSelection, ProbabilisticLimitField, ProbabilisticSelectionInput,
+    };
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[trace("FR-255-AC-25")]
+    #[test]
+    fn typed_probabilistic_limit_presence_still_conflicts_with_caller_bound() {
+        let item = ItemSelection {
+            probabilistic: Some(json!({"limits": {"max_states": "malformed"}})),
+            probabilistic_input: Some(ProbabilisticSelectionInput {
+                selection: Err(()),
+                stated_limits: vec![ProbabilisticLimitField::MaxStates],
+            }),
+            ..ItemSelection::default()
+        };
+
+        let mut bounds = EngineBounds::default();
+        assert!(bounds.set(Setting::ExactProbMaxStates, 100));
+        assert_eq!(
+            bounds.conflict(&[item]),
+            Some((0, Setting::ExactProbMaxStates))
+        );
     }
 }
 

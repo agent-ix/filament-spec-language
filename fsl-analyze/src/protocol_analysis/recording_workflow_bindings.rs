@@ -161,7 +161,6 @@ pub fn recording_assessment_native_prefixes<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analyze::document::ItemSelection;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -232,24 +231,5 @@ mod tests {
         .unwrap()
         .entries()
         .is_empty());
-    }
-
-    #[test]
-    #[trace("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
-    fn raw_selection_rejects_null_and_duplicate_members_at_every_carrier_level() {
-        for text in [
-            r#"{"execution_instance":null}"#,
-            r#"{"workflow_bindings":null}"#,
-            r#"{"workflow_bindings":{"authority":"A","authority":"B","entries":[]}}"#,
-            r#"{"workflow_bindings":{"authority":"A","entries":[],"entries":[]}}"#,
-            r#"{"workflow_bindings":{"authority":"A","entries":[{"observation":0,"observation":1,"activation":0,"instance":{"authority":"A","kind":"workflow-instance","identity":[1]}}]}}"#,
-            r#"{"workflow_bindings":{"authority":"A","entries":[{"observation":0,"activation":0,"instance":{"authority":"A","kind":"workflow-instance","identity":[1],"identity":[2]}}]}}"#,
-            r#"{"workflow_bindings":{"authority":"A","entries":[]},"workflow_bindings":{"authority":"A","entries":[]}}"#,
-        ] {
-            assert!(
-                serde_json::from_str::<ItemSelection>(text).is_err(),
-                "{text}"
-            );
-        }
     }
 }
