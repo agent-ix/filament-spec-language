@@ -33,6 +33,23 @@ pub(super) fn normalize(
     Ok(run)
 }
 
+#[implements("FSpec-FR-833-AC-20", "FR-1046-AC-4")]
+pub(super) fn normalize_then_bind(
+    mut run: fsl_analyze::analyze::document::SettledRun,
+    operation: fsl_replay::Operation,
+    items: &Option<Vec<ItemSelection>>,
+    documents: &DocumentProvision,
+) -> Result<
+    fsl_analyze::analyze::document::SettledRun,
+    fsl_analyze::analyze::document::AnalyzeDocumentError,
+> {
+    if operation == fsl_replay::Operation::Prove {
+        run = normalize(run)?;
+    }
+    run.bind_effect_decisions(items.as_deref().unwrap_or_default(), documents)?;
+    Ok(run)
+}
+
 #[cfg(all(test, feature = "test-support"))]
 mod composition_authoring_tests;
 

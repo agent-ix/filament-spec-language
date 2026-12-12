@@ -622,12 +622,12 @@ fn run_package_with<R>(
     let invoke = |execution: AdmittedAnalyze<'_, PackageRunError>| {
         visit(AnalyzeExecution {
             admitted: execution.map_settlement(|result| {
-                let mut settled = result
-                    .map_err(|failure| package_run_cause(failure, package.package().name()))?;
-                settled
-                    .bind_effect_decisions(items.as_deref().unwrap_or_default(), &documents)
-                    .map_err(document_cause)?;
-                Ok(settled)
+                result
+                    .map_err(|failure| package_run_cause(failure, package.package().name()))
+                    .and_then(|settled| {
+                        execution::normalize_then_bind(settled, operation, &items, &documents)
+                            .map_err(document_cause)
+                    })
             }),
             sources: crate::Sources::default(),
             cancel,
