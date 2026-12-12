@@ -228,6 +228,7 @@ pub fn protocol_replay_transitions(owner: &AbstractProtocolSystem<'_>) -> (u64, 
 }
 
 /// Record `expanded` more transitions as used by the replay.
+#[implements("FR-255-AC-30")]
 pub(crate) fn protocol_charge_replay_transitions(
     owner: &AbstractProtocolSystem<'_>,
     expanded: u64,
