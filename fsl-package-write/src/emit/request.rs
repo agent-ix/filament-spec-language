@@ -9,6 +9,7 @@ use ix_trace_rs::implements;
 #[derive(Default)]
 struct LatestEmission(RwLock<Option<Arc<Emission>>>);
 
+#[implements("FR-640-AC-16")]
 fn remember_emission(package: &CheckedPackage, emission: &Emission) {
     let cache = checked_data::writer_state::<LatestEmission>(package);
     *cache.0.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
@@ -16,6 +17,7 @@ fn remember_emission(package: &CheckedPackage, emission: &Emission) {
 }
 
 /// The last emission the writer recorded on this checked graph.
+#[implements("FR-640-AC-16", "FR-640-AC-17")]
 pub fn remembered_emission(package: &CheckedPackage) -> Option<Arc<Emission>> {
     let cache = checked_data::writer_state::<LatestEmission>(package);
     let held = cache.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -23,6 +25,7 @@ pub fn remembered_emission(package: &CheckedPackage) -> Option<Arc<Emission>> {
 }
 
 /// The declared package name when this graph has a remembered emission.
+#[implements("FR-640-AC-16")]
 pub fn emitted_package_name(package: &CheckedPackage) -> Option<&str> {
     remembered_emission(package).map(|_| package.checked().package_name())
 }
@@ -403,6 +406,7 @@ pub(super) fn emit_placed<P>(
 impl purpose::Run for Package<'_> {
     type Output<'p> = Result<Emission, EmitRefusal>;
 
+    #[implements("FR-640-AC-16")]
     fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
         let limits = request.limits;
         let regions = request.purpose.regions;
@@ -434,6 +438,7 @@ impl purpose::Run for Package<'_> {
     }
 
     #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    #[implements("FR-640-AC-16")]
     fn within<'p>(
         request: &EmitRequest<'_, Self>,
         operation: &mut SourceEmissionOperation<'p>,
@@ -459,6 +464,7 @@ impl purpose::Run for Package<'_> {
 impl purpose::Run for Dependency {
     type Output<'p> = Result<Emission, EmitRefusal>;
 
+    #[implements("FR-640-AC-16")]
     fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
         let mut selected = request.for_purpose(Package::default());
         selected.temporal_selections = Some(request.temporal_selections.unwrap_or_default());
@@ -468,6 +474,7 @@ impl purpose::Run for Dependency {
     }
 
     #[implements("FR-640-AC-17", "FSpec-FR-322-AC-666")]
+    #[implements("FR-640-AC-16")]
     fn within<'p>(
         request: &EmitRequest<'_, Self>,
         operation: &mut SourceEmissionOperation<'p>,

@@ -137,6 +137,7 @@ impl ClauseIdentity {
     /// [`ClauseRootRefusal`] when `package` does not declare `clause`, does
     /// not emit or read back, or the lookup does not find the clause's root;
     /// or `cancel` stopped the emission.
+    #[implements("FR-337-AC-5")]
     pub fn resolve(
         provide: ProvidePackage,
         package: &CheckedPackage,
@@ -181,6 +182,7 @@ impl ClauseIdentity {
     /// # Errors
     ///
     /// As [`Self::resolve`].
+    #[implements("FR-621-AC-31")]
     pub fn resolve_for_run(
         provide: ProvidePackage,
         simulation: &ModelSimulationRequest<'_>,

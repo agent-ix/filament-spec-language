@@ -18,6 +18,7 @@ use crate::{EmissionGraph, EmissionIdentity, EmitRefusal};
 #[doc(hidden)]
 pub mod checked_package {
     use alloc::{collections::BTreeMap, collections::BTreeSet, sync::Arc};
+    use ix_trace_rs::implements;
     use std::sync::Mutex;
 
     use fsl_semantics::{check::SourceCheckedGraph, library::LibraryName};
@@ -59,6 +60,7 @@ pub mod checked_package {
 
     /// Record the closure only while constructing a fresh package.
     /// An existing shared graph cannot acquire another link snapshot.
+    #[implements("FR-640-AC-17")]
     fn set_link_closure(
         package: &mut CheckedPackage,
         dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
@@ -105,6 +107,7 @@ pub mod checked_package {
     ///     fsl_package_base::internal::checked_package::remember_emission(package, other);
     /// }
     /// ```
+    #[implements("FR-640-AC-16", "FR-640-AC-17")]
     pub fn writer_state<T: Default + Send + Sync + 'static>(package: &CheckedPackage) -> Arc<T> {
         use std::any::TypeId;
         let key = TypeId::of::<T>();

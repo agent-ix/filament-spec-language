@@ -244,6 +244,7 @@ pub fn link_with_prepared(
 
 /// Reuse or emit complete bytes for the selected graph under its imported name.
 #[cfg(feature = "std")]
+#[implements("FR-640-AC-17")]
 fn check_dependency_emission(
     import: &Import,
     emit: EmitLimits,

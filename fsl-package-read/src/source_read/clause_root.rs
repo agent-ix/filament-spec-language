@@ -138,6 +138,7 @@ pub fn emitted_identity(
 ///
 /// # Errors
 /// Refuses a different occurrence, parameter or missing declaration clock.
+#[implements("FR-337-AC-5", "FR-621-AC-31")]
 pub fn retained_temporal_over(
     package: &fsl_package_base::CheckedPackage,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
