@@ -658,8 +658,14 @@ pub(crate) fn evaluated(outcome: Outcome<Value>) -> Result<Evaluated, InternalFa
 /// with `result_range` as its result bound, and its outcome is compared with
 /// the generated one on the proof projection.
 ///
+/// The caller projects the original evaluation meter into its accounting
+/// record after the operator runs and before its outcome is classified.
+///
 /// The only `Err` is a broken filament-exact invariant.
-pub(crate) fn compare(claim: &OperatorIdentity) -> Result<OperatorParityResult, InternalFault> {
+pub(crate) fn compare(
+    claim: &OperatorIdentity,
+    consumed: fn(&Meter) -> ScalarLimits,
+) -> Result<OperatorParityResult, InternalFault> {
     let generated = match &claim.generated {
         NativeOutcome::Completed(value) => ScalarOutcome::Value(Value::Integer(value.clone())),
         NativeOutcome::RefusedOutOfRange => ScalarOutcome::OutOfRange,
@@ -705,7 +711,7 @@ pub(crate) fn compare(claim: &OperatorIdentity) -> Result<OperatorParityResult, 
             &mut meter,
         ),
     };
-    let charges = crate::execute::consumed(&meter);
+    let charges = consumed(&meter);
     let exact = match evaluated(as_value(outcome))? {
         Evaluated::Outcome(exact) => exact,
         Evaluated::Incomplete(incomplete) => {

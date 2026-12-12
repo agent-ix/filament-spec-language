@@ -168,5 +168,5 @@ fn settle(
     check_node_operands(node, &claim.node, &claim.operation)?;
     verify_obligation(claim, request.obligation_identity())
         .map_err(|mismatch| ReplayRefusal::ScalarIdentity(Box::new(mismatch)))?;
-    compare(claim).map_err(ReplayRefusal::Fault)
+    compare(claim, super::consumed).map_err(ReplayRefusal::Fault)
 }
