@@ -2,7 +2,7 @@
 //! Native graph metadata and source identity across owner-funded retention.
 
 use super::super::*;
-use crate::model_check::limits::ReachedLimit;
+use crate::ReachedLimit;
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use ix_trace_rs::trace;

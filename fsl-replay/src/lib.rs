@@ -1370,8 +1370,10 @@ pub use refinement_query::{
 };
 
 pub use fsl_replay_base::model_check::counterexample::{
-    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
-    StepArgument, StepRejection, TerminalSuccessDirection,
+    MappingRowRef, ObjectKey, RefinementFailure, StepArgument, StepRejection,
+};
+pub use fsl_replay_base::model_check::counterexample::refinement::{
+    ObservationField, ObservationLabel, TerminalSuccessDirection,
 };
 pub use proof_result::refinement_values::RefinementTraceSettlement;
 pub use fsl_replay_base::refinement::protocol_system::vocabulary::AbstractProtocolSystem;
@@ -1493,7 +1495,7 @@ pub use probability_certificate::{
     LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument,
     OnEachInstances, OnEachOutcome, OnEachWindowActivation, OnEachWindowDocument,
     OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilityCertificateDocument,
-    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
+    ProbabilityCertificateLocus, ProbabilityCertificateRejection,
     ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityDocumentPathSegment,
     ProbabilityDocumentWireLocus, ProbabilityKeyAdmission, ProbabilityLimitReading,
