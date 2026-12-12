@@ -1409,6 +1409,13 @@ pub fn assess_recording(
     bytes: &[u8],
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    monitor_requirement: fn(
+        &fsl_package::CheckedPackage,
+        &str,
+        ValueType,
+        &[Value],
+        bool,
+    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     assess_recording_with_population(
         package,
@@ -1416,6 +1423,7 @@ pub fn assess_recording(
         None,
         selected_execution_instance,
         selected_workflow_bindings,
+        monitor_requirement,
     )
 }
 
@@ -1436,6 +1444,13 @@ pub fn assess_recording_incrementally(
     bytes: &[u8],
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    monitor_requirement: fn(
+        &fsl_package::CheckedPackage,
+        &str,
+        ValueType,
+        &[Value],
+        bool,
+    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let source = CheckedPackage::Source(package);
     let tables = join_tables_of(&source, None, bytes)?;
@@ -1446,6 +1461,7 @@ pub fn assess_recording_incrementally(
             None,
             prefix.to_string().as_bytes(),
             RecordingSelection {
+                monitor_requirement,
                 population: None,
                 capacities: &[],
                 compensation_limits: &compensation_limits,
@@ -1772,6 +1788,13 @@ pub fn assess_recording_with_population(
     population: Option<&[ActivatedRolePopulation]>,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    monitor_requirement: fn(
+        &fsl_package::CheckedPackage,
+        &str,
+        ValueType,
+        &[Value],
+        bool,
+    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     let compensation_limits = RecordingCompensationLimits::default();
     assess_with_input(
@@ -1779,6 +1802,7 @@ pub fn assess_recording_with_population(
         None,
         bytes,
         RecordingSelection {
+            monitor_requirement,
             population,
             capacities: &[],
             compensation_limits: &compensation_limits,
@@ -2477,6 +2501,7 @@ fn assess_admitted_input<'tables>(
     }: RecordingCharges<'_, '_>,
 ) -> Result<(RecordingAssessment, lifecycle::AdmittedRecording), RecordingRefusal> {
     let RecordingSelection {
+        monitor_requirement,
         population,
         capacities,
         compensation_limits,
@@ -2576,6 +2601,7 @@ fn assess_admitted_input<'tables>(
     check_recording_compensation_limits(protocol, &document, compensation_limits)?;
 
     let (mut obligations, finish_absence) = assess_obligations(
+        monitor_requirement,
         package,
         protocol,
         &document,
@@ -3936,6 +3962,13 @@ pub fn edge_publication_key(
 #[implements("FR-991-AC-4")]
 #[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn assess_obligations(
+    monitor_requirement: fn(
+        &fsl_package::CheckedPackage,
+        &str,
+        ValueType,
+        &[Value],
+        bool,
+    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -3954,7 +3987,13 @@ fn assess_obligations(
     compensation_window_obligations(protocol, document, &mut obligations, charge)?;
     await_window_obligations(protocol, document, &mut obligations, charge)?;
     compensation_registration_obligations(protocol, document, &mut obligations)?;
-    requirement_obligations(package, protocol, document, &mut obligations)?;
+    requirement_obligations(
+        monitor_requirement,
+        package,
+        protocol,
+        document,
+        &mut obligations,
+    )?;
     channel_premise_obligations(package, protocol, document, capacities, &mut obligations)?;
     let finish_absence = constraint_obligations(
         package,
@@ -5056,6 +5095,13 @@ fn compensation_registration_obligations(
 #[ix_trace_rs::string_edge]
 #[implements("FR-895-AC-8")]
 fn requirement_obligations(
+    monitor_requirement: fn(
+        &fsl_package::CheckedPackage,
+        &str,
+        ValueType,
+        &[Value],
+        bool,
+    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -5088,71 +5134,16 @@ fn requirement_obligations(
             if samples.is_empty() {
                 return None;
             }
-            let packages = fsl_semantics::model::intake::ModelPackageInput::new();
-            let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
-            let sources = [];
-            let request = fsl_monitor::monitor::MonitorRequest {
-                clauses: vec![fsl_monitor::monitor::MonitorClause {
-                    name: clause.clause().name().to_owned(),
-                    over: None,
-                }],
-                trace: fsl_monitor::monitor::MonitorTrace::Samples {
-                    subject,
-                    samples: &samples,
-                },
-                snapshots: &snapshots,
-                packages: &packages,
-                sources: &sources,
-                temporal_selections: &[],
-            };
-            let limits = fsl_monitor::monitor::MonitorLimits {
-                observation: fsl_semantics::model::observation::ObservationLimits::default(),
-                normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(
-                ),
-                accounting: ScalarLimits {
-                    integer_bits: u64::MAX,
-                    decimal_digits: u64::MAX,
-                    scale_expansion: u64::MAX,
-                    text_input_bytes: u64::MAX,
-                    text_scalars: u64::MAX,
-                    normalized_scalars: u64::MAX,
-                    unit_edges: u64::MAX,
-                    value_occurrences: u64::MAX,
-                    work_units: u64::MAX,
-                    result_units: u64::MAX,
-                    projection_bytes: u64::MAX,
-                },
-                max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
-                retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
-                retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
-            };
-            let outcome = fsl_monitor::monitor::monitor(
+            monitor_requirement(
                 package,
-                &request,
-                &limits,
-                &filament_exact::Cancel::new(),
+                clause.clause().name(),
+                subject,
+                &samples,
+                document.closure.state == "closed",
             )
-            .ok()?
-            .into_value();
-            outcome.records.first().map(|record| record.verdict)
         });
         let (verdict, cause) = match result {
-            Some(fsl_monitor::monitor::MonitorVerdict::Tested) => {
-                (RecordingVerdict::Satisfied, None)
-            }
-            Some(
-                fsl_monitor::monitor::MonitorVerdict::Violated
-                | fsl_monitor::monitor::MonitorVerdict::Undefined,
-            ) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
-            // False guards create no obligation: a closed recording has no
-            // continuation that could activate one, an open recording may.
-            Some(fsl_monitor::monitor::MonitorVerdict::Inactive) => {
-                if document.closure.state == "closed" {
-                    (RecordingVerdict::Satisfied, None)
-                } else {
-                    (RecordingVerdict::Pending, None)
-                }
-            }
+            Some(result) => result,
             _ if document.closure.state == "closed" => {
                 (RecordingVerdict::Violated, Some(RecordingCause::Missing))
             }
@@ -6498,6 +6489,13 @@ pub fn recording_assessment_package(
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     compensation_limits: &RecordingCompensationLimits,
+    monitor_requirement: fn(
+        &fsl_package::CheckedPackage,
+        &str,
+        ValueType,
+        &[Value],
+        bool,
+    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     if input.reference_budget().is_none() {
         return Err(RecordingRefusal::unavailable(
@@ -6509,6 +6507,7 @@ pub fn recording_assessment_package(
         selected_protocol,
         bytes,
         RecordingSelection {
+            monitor_requirement,
             population: None,
             capacities: &[],
             compensation_limits,

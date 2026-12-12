@@ -59,6 +59,7 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
         system.protocol_name(),
         bytes,
         RecordingSelection {
+            monitor_requirement: super::recording::monitor_requirement,
             population: None,
             capacities: &[],
             compensation_limits,
@@ -132,6 +133,7 @@ pub fn recording_assessment_native_prefixes<
         system.protocol_name(),
         bytes,
         RecordingSelection {
+            monitor_requirement: super::recording::monitor_requirement,
             population: None,
             capacities: &[],
             compensation_limits,

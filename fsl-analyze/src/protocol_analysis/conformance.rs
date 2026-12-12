@@ -447,6 +447,7 @@ fn recording_result(
             );
         }
         let selection = RecordingSelection {
+            monitor_requirement: super::recording::monitor_requirement,
             population: population.as_deref(),
             capacities: subject.map_or(capacities, |subject| subject.capacities.as_slice()),
             compensation_limits: &compensation_limits,
@@ -738,6 +739,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         form: "recording_native_assessment",
     };
     let selection = RecordingSelection {
+        monitor_requirement: super::recording::monitor_requirement,
         population,
         capacities,
         compensation_limits: limits,
@@ -3317,6 +3319,7 @@ fn replay_counterexample_in(
                     &subject.protocol,
                     recording,
                     RecordingSelection {
+                        monitor_requirement: super::recording::monitor_requirement,
                         population: None,
                         capacities: &subject.capacities,
                         compensation_limits: &compensation_limits,

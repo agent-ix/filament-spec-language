@@ -3,10 +3,157 @@
 
 pub use fsl_engine_protocol::protocol_analysis::recording::*;
 
+use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use fsl_engine_protocol::protocol_analysis::recording as producer;
 use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPackage;
+use fsl_engine_protocol::protocol_analysis::recording_request::{
+    ActivatedRolePopulation, RecordingCompensationLimits,
+};
 use ix_trace_rs::implements;
 use std::sync::Arc;
+
+/// Assess through the original engine and genuine temporal monitor binding.
+///
+/// # Errors
+/// Preserves the original recording admission and resource refusals.
+pub fn assess_recording(
+    package: &fsl_package::CheckedPackage,
+    bytes: &[u8],
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+) -> Result<RecordingAssessment, RecordingRefusal> {
+    producer::assess_recording(
+        package,
+        bytes,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        monitor_requirement,
+    )
+}
+
+/// Assess through the original engine and genuine temporal monitor binding.
+///
+/// # Errors
+/// Preserves the original recording admission and resource refusals.
+pub fn assess_recording_incrementally(
+    package: &fsl_package::CheckedPackage,
+    bytes: &[u8],
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
+    producer::assess_recording_incrementally(
+        package,
+        bytes,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        monitor_requirement,
+    )
+}
+
+/// Assess through the original engine and genuine temporal monitor binding.
+///
+/// # Errors
+/// Preserves the original recording admission and resource refusals.
+pub fn assess_recording_with_population(
+    package: &fsl_package::CheckedPackage,
+    bytes: &[u8],
+    population: Option<&[ActivatedRolePopulation]>,
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+) -> Result<RecordingAssessment, RecordingRefusal> {
+    producer::assess_recording_with_population(
+        package,
+        bytes,
+        population,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        monitor_requirement,
+    )
+}
+
+/// Assess through the original engine and genuine temporal monitor binding.
+///
+/// # Errors
+/// Preserves the original recording admission and resource refusals.
+#[cfg(feature = "test-support")]
+pub fn recording_assessment_package(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    selected_protocol: &str,
+    bytes: &[u8],
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    compensation_limits: &RecordingCompensationLimits,
+) -> Result<RecordingAssessment, RecordingRefusal> {
+    producer::recording_assessment_package(
+        input,
+        selected_protocol,
+        bytes,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        compensation_limits,
+        monitor_requirement,
+    )
+}
+
+/// Run the original temporal requirement monitor at the recording's call point.
+pub(super) fn monitor_requirement(
+    package: &fsl_package::CheckedPackage,
+    clause_name: &str,
+    subject: filament_exact::ValueType,
+    samples: &[filament_exact::Value],
+    closed: bool,
+) -> Option<(RecordingVerdict, Option<RecordingCause>)> {
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
+    let sources = [];
+    let request = fsl_monitor::monitor::MonitorRequest {
+        clauses: vec![fsl_monitor::monitor::MonitorClause {
+            name: clause_name.to_owned(),
+            over: None,
+        }],
+        trace: fsl_monitor::monitor::MonitorTrace::Samples { subject, samples },
+        snapshots: &snapshots,
+        packages: &packages,
+        sources: &sources,
+        temporal_selections: &[],
+    };
+    let limits = fsl_monitor::monitor::MonitorLimits {
+        observation: fsl_semantics::model::observation::ObservationLimits::default(),
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        accounting: filament_exact::ScalarLimits {
+            integer_bits: u64::MAX,
+            decimal_digits: u64::MAX,
+            scale_expansion: u64::MAX,
+            text_input_bytes: u64::MAX,
+            text_scalars: u64::MAX,
+            normalized_scalars: u64::MAX,
+            unit_edges: u64::MAX,
+            value_occurrences: u64::MAX,
+            work_units: u64::MAX,
+            result_units: u64::MAX,
+            projection_bytes: u64::MAX,
+        },
+        max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
+        retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
+        retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
+    };
+    let outcome =
+        fsl_monitor::monitor::monitor(package, &request, &limits, &filament_exact::Cancel::new())
+            .ok()?
+            .into_value();
+    match outcome.records.first()?.verdict {
+        fsl_monitor::monitor::MonitorVerdict::Tested => Some((RecordingVerdict::Satisfied, None)),
+        fsl_monitor::monitor::MonitorVerdict::Violated
+        | fsl_monitor::monitor::MonitorVerdict::Undefined => {
+            Some((RecordingVerdict::Violated, Some(RecordingCause::Unexpected)))
+        }
+        fsl_monitor::monitor::MonitorVerdict::Inactive if closed => {
+            Some((RecordingVerdict::Satisfied, None))
+        }
+        fsl_monitor::monitor::MonitorVerdict::Inactive => Some((RecordingVerdict::Pending, None)),
+        _ => None,
+    }
+}
 
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
 fn project_native_recording_value<
@@ -203,6 +350,7 @@ pub fn recording_assessment_decision(
         selected_protocol,
         bytes,
         RecordingSelection {
+            monitor_requirement: monitor_requirement,
             population,
             capacities,
             compensation_limits,
@@ -322,6 +470,7 @@ mod tests {
             "Flow",
             b"{}",
             RecordingSelection {
+                monitor_requirement: monitor_requirement,
                 population: None,
                 capacities: &[],
                 compensation_limits: &limits,
