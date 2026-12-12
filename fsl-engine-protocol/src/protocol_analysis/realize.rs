@@ -1124,6 +1124,7 @@ impl Game<'_, '_> {
     /// A forced refutation settles `refuted` only after its counterexample
     /// replays over the arena; a disagreeing replay is `inconclusive`
     /// (PA-20, ADR-018 SM-7).
+    #[implements("FR-573-AC-2", "FR-573-AC-3")]
     fn replayed(
         &self,
         key: &ProtocolAnalysisKey,

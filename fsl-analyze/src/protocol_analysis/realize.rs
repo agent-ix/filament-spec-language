@@ -8,6 +8,7 @@ use fsl_replay::protocol_analysis::{
     replay_realizability_counterexample, RealizabilityCounterexample, RealizabilityDisagreement,
     RunBudget,
 };
+use ix_trace_rs::implements;
 
 use super::{RealizabilityOutcome, RealizabilityRefusal, RealizabilityRequest};
 
@@ -16,6 +17,7 @@ use super::{RealizabilityOutcome, RealizabilityRefusal, RealizabilityRequest};
 /// # Errors
 ///
 /// Retains the engine's admission and cancellation refusals.
+#[implements("FR-276-AC-7")]
 pub fn realize(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
@@ -31,6 +33,8 @@ pub fn realize(
     )
 }
 
+#[implements("FR-621-AC-37")]
+#[implements("FR-276-AC-7")]
 pub(crate) fn realize_accounted(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
