@@ -95,8 +95,14 @@ pub fn check(
     rows: &[WidenedRow],
 ) -> Result<Vec<String>, String> {
     let packages = packages(root)?;
-    let mut problems = boundary::dependency_problems(&packages, facade, None)?;
-    problems.extend(check_items(&packages, facade, ranks, facade_ranks, rows)?);
+    let mut problems = boundary::dependency_problems(&packages.members, facade, None)?;
+    problems.extend(check_items(
+        &packages.members,
+        facade,
+        ranks,
+        facade_ranks,
+        rows,
+    )?);
     Ok(problems)
 }
 
@@ -110,7 +116,7 @@ pub fn check_widened(
     facade_ranks: &BTreeMap<Vec<String>, u8>,
     rows: &[WidenedRow],
 ) -> Result<Vec<String>, String> {
-    check_items(&packages(root)?, facade, ranks, facade_ranks, rows)
+    check_items(&packages(root)?.members, facade, ranks, facade_ranks, rows)
 }
 
 #[implements("FR-059-AC-25")]
@@ -277,7 +283,14 @@ fn follow(reexports: &BTreeMap<Vec<String>, Vec<String>>, path: &[String]) -> Ve
 
 struct Package {
     root: PathBuf,
+    manifest: String,
     dependencies: Vec<boundary::DependencyEdge>,
+    features: BTreeMap<String, Vec<String>>,
+}
+
+struct WorkspacePackages {
+    members: BTreeMap<String, Package>,
+    separate_build_features: bool,
 }
 
 fn manifest(path: &Path) -> Result<toml::Value, String> {
@@ -288,8 +301,9 @@ fn manifest(path: &Path) -> Result<toml::Value, String> {
 }
 
 #[implements("FR-059-AC-25")]
-fn packages(root: &Path) -> Result<BTreeMap<String, Package>, String> {
+fn packages(root: &Path) -> Result<WorkspacePackages, String> {
     let workspace = manifest(&root.join("Cargo.toml"))?;
+    let separate_build_features = boundary::separate_build_features(&workspace)?;
     let shared = workspace
         .get("workspace")
         .and_then(|workspace| workspace.get("dependencies"));
@@ -310,12 +324,15 @@ fn packages(root: &Path) -> Result<BTreeMap<String, Package>, String> {
         let path = member.join("Cargo.toml");
         let relative = path.strip_prefix(root).unwrap_or(&path);
         let dependencies = boundary::declared_dependencies(&value, shared, relative)?;
+        let features = boundary::declared_features(&value, relative)?;
         if packages
             .insert(
                 name.to_owned(),
                 Package {
                     root: member,
+                    manifest: relative.display().to_string(),
                     dependencies,
+                    features,
                 },
             )
             .is_some()
@@ -326,7 +343,10 @@ fn packages(root: &Path) -> Result<BTreeMap<String, Package>, String> {
             ));
         }
     }
-    Ok(packages)
+    Ok(WorkspacePackages {
+        members: packages,
+        separate_build_features,
+    })
 }
 
 fn sources(source_root: &Path) -> Result<Vec<Source>, String> {

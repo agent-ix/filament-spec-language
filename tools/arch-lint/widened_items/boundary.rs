@@ -10,6 +10,8 @@ use super::{packages, Package};
 use crate::layering::DependencyKind;
 use crate::reexports::{Form, Workspace};
 
+mod features;
+
 const FACADE: &str = "fsl-replay";
 const BASE: &str = "fsl-replay-base";
 const ENGINES: [&str; 8] = [
@@ -23,10 +25,15 @@ const ENGINES: [&str; 8] = [
     "fsl-engine-zone",
 ];
 
+#[derive(Clone)]
 pub(super) struct DependencyEdge {
+    alias: String,
     target: String,
     kind: DependencyKind,
     location: String,
+    features: BTreeSet<String>,
+    default_features: bool,
+    optional: bool,
 }
 
 type Permission<'a> = dyn Fn(&str, &str, DependencyKind) -> Result<bool, String> + 'a;
@@ -39,7 +46,7 @@ pub(super) struct OutsideSplitRoles<'a> {
 /// Check outside-package dependencies even when no widened-items file exists.
 #[implements("FR-059-AC-25")]
 pub fn check_outside_dependencies(root: &Path, facade: &str) -> Result<Vec<String>, String> {
-    dependency_problems(&packages(root)?, facade, None)
+    dependency_problems(&packages(root)?.members, facade, None)
 }
 
 /// Check all eight registered engine roots and their declared replay edges.
@@ -52,12 +59,16 @@ pub fn check_replay_boundary(
     permitted: &dyn Fn(&str, &str, DependencyKind) -> Result<bool, String>,
 ) -> Result<Vec<String>, String> {
     let packages = packages(root)?;
-    let missing = registration_problems(&packages);
+    let missing = registration_problems(&packages.members);
     if !missing.is_empty() {
         return Ok(missing);
     }
     let roles = OutsideSplitRoles { permitted };
-    let mut problems = dependency_problems(&packages, FACADE, Some(&roles))?;
+    let mut problems = dependency_problems(&packages.members, FACADE, Some(&roles))?;
+    problems.extend(features::problems(
+        &packages.members,
+        packages.separate_build_features,
+    )?);
     problems.extend(source_problems(root)?);
     Ok(problems)
 }
@@ -180,14 +191,151 @@ fn dependency_tables(
                     .ok_or_else(|| format!("{location}: package must be a nonempty string"))?,
                 None => alias,
             };
+            let mut features: BTreeSet<String> = string_list(
+                specification.get("features"),
+                &format!("{location}.features"),
+            )?
+            .into_iter()
+            .collect();
+            let inherited = declared.get("workspace").and_then(toml::Value::as_bool) == Some(true);
+            if inherited {
+                features.extend(string_list(
+                    declared.get("features"),
+                    &format!("{location}.features"),
+                )?);
+            }
+            let shared_default = boolean(
+                specification.get("default-features"),
+                &format!("{location}.default-features"),
+            )?
+            .unwrap_or(true);
+            let default_features = if inherited {
+                // Cargo does not let a member disable defaults that the
+                // workspace binding enables. A local true can add them.
+                shared_default
+                    || boolean(
+                        declared.get("default-features"),
+                        &format!("{location}.default-features"),
+                    )?
+                    .unwrap_or(false)
+            } else {
+                shared_default
+            };
+            let optional = boolean(declared.get("optional"), &format!("{location}.optional"))?
+                .unwrap_or(false);
             edges.push(DependencyEdge {
+                alias: alias.to_owned(),
                 target: target.to_owned(),
                 kind,
                 location,
+                features,
+                default_features,
+                optional,
             });
         }
     }
     Ok(())
+}
+
+#[implements("FR-059-AC-25")]
+pub(super) fn declared_features(
+    manifest: &toml::Value,
+    path: &Path,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let Some(features) = manifest.get("features") else {
+        return Ok(BTreeMap::new());
+    };
+    let features = features
+        .as_table()
+        .ok_or_else(|| format!("{}: features must be a table", path.display()))?;
+    features
+        .iter()
+        .map(|(name, values)| {
+            Ok((
+                name.clone(),
+                string_list(
+                    Some(values),
+                    &format!("{} [features].{name}", path.display()),
+                )?,
+            ))
+        })
+        .collect()
+}
+
+fn string_list(value: Option<&toml::Value>, location: &str) -> Result<Vec<String>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let values = value
+        .as_array()
+        .ok_or_else(|| format!("{location}: expected an array of feature names"))?;
+    values
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{location}: expected a nonempty feature name"))
+        })
+        .collect()
+}
+
+fn boolean(value: Option<&toml::Value>, location: &str) -> Result<Option<bool>, String> {
+    value
+        .map(|value| {
+            value
+                .as_bool()
+                .ok_or_else(|| format!("{location}: expected a boolean"))
+        })
+        .transpose()
+}
+
+#[implements("FR-059-AC-25")]
+pub(super) fn separate_build_features(manifest: &toml::Value) -> Result<bool, String> {
+    let workspace = manifest.get("workspace");
+    let package = manifest.get("package");
+    let resolver = workspace
+        .and_then(|workspace| workspace.get("resolver"))
+        .or_else(|| package.and_then(|package| package.get("resolver")));
+    if let Some(resolver) = resolver {
+        return match resolver.as_str() {
+            Some("1") => Ok(false),
+            Some("2" | "3") => Ok(true),
+            _ => Err(
+                "Cargo.toml: feature reachability cannot interpret the declared resolver"
+                    .to_owned(),
+            ),
+        };
+    }
+    let edition = package.and_then(|package| package.get("edition"));
+    let edition = if edition
+        .and_then(|edition| edition.get("workspace"))
+        .and_then(toml::Value::as_bool)
+        == Some(true)
+    {
+        Some(
+            workspace
+                .and_then(|workspace| workspace.get("package"))
+                .and_then(|package| package.get("edition"))
+                .ok_or_else(|| {
+                    "Cargo.toml: missing inherited root package edition for feature reachability"
+                        .to_owned()
+                })?,
+        )
+    } else {
+        edition
+    };
+    if edition.is_some_and(|edition| !edition.is_str()) {
+        return Err(
+            "Cargo.toml: root package edition must be a string for feature reachability".to_owned(),
+        );
+    }
+    match edition.and_then(toml::Value::as_str) {
+        Some("2021" | "2024") => Ok(true),
+        None | Some("2015" | "2018") => Ok(false),
+        _ => Err("Cargo.toml: feature reachability cannot infer the resolver from the root package edition".to_owned()),
+    }
 }
 
 #[implements("FR-059-AC-25")]

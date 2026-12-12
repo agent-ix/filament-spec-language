@@ -1514,6 +1514,9 @@ pub(crate) fn run(root: &Path, plan_path: &Path) -> Result<(String, bool)> {
         passed = false;
         report.push_str(&format!("  FAIL split dependency: {problem}\n"));
     }
+    if policy.source == "fsl-replay/src" {
+        report.push_str("  probability scenario feature boundary: declared workspace normal/build defaults and ordinary features; target conditions combined, external feature bodies not inspected\n");
+    }
     for (label, found, limit) in [
         ("upward", counts.upward.len(), ratchet.upward),
         ("sideways", counts.sideways.len(), ratchet.sideways),
@@ -1898,6 +1901,20 @@ paths = ["top"]
         assert!(!passed, "{report}");
         assert!(
             report.contains("fsl-engine-statistical -> fsl-replay: forbidden normal dependency"),
+            "{report}"
+        );
+        write(
+            dir.path(),
+            "fsl-engine-statistical/Cargo.toml",
+            "[package]\nname = \"fsl-engine-statistical\"\n",
+        );
+        write(dir.path(), "fsl-engine-probabilistic/Cargo.toml", "[package]\nname = \"fsl-engine-probabilistic\"\n[features]\ndefault = [\"test-support\"]\ntest-support = []\n");
+        let (report, passed) = run(dir.path()).unwrap();
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains(
+                "declared production feature path enables fsl-engine-probabilistic/test-support"
+            ),
             "{report}"
         );
         fs::remove_file(dir.path().join("fsl-engine-zone/src/lib.rs")).unwrap();
