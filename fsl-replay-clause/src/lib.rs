@@ -37,3 +37,6 @@ mod frame_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_clause_compile.rs"]
 mod clause_compile_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_history_fixture.rs"]
+mod history_fixture;

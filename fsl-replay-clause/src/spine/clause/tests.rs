@@ -37,6 +37,7 @@ use fsl_semantics::model::observation::{
 };
 use ix_trace_rs::trace;
 use serde_json::json;
+use crate::clause_request_fixture::config_version_invocation_selection;
 use crate::clause_compile_fixture::{compose, compiled};
 use crate::composition_fixture::ComposedUnit;
 use crate::nodes_fixture::{PACKAGE_IDENTITY, node_type, population_identity, domain_document,
@@ -1876,14 +1877,6 @@ fn config_version_invocation_snapshot(
 }
 
 
-/// A `ClauseSelection` naming `clause_name` (a precondition/postcondition)
-/// over the invocation at `label`.
-fn config_version_invocation_selection(clause_name: &str, label: DocumentRef) -> ClauseSelection {
-    ClauseSelection {
-        name: clause_name.to_owned(),
-        input: ClauseSelectionInput::Invocation { invocation: label },
-    }
-}
 
 /// `root` and `child`'s versions across an `attemptUpdate` invocation's pre
 /// and post snapshots. `root` need not be the same in both: a clause that

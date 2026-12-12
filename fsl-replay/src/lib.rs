@@ -1818,3 +1818,8 @@ mod clause_frame_outcome_tests;
 mod clause_compile_fixture;
 #[cfg(test)]
 mod clause_path_outcome_tests;
+#[cfg(test)]
+#[path = "../../tests/support/replay_history_fixture.rs"]
+mod history_fixture;
+#[cfg(test)]
+mod clause_witness_outcome_tests;

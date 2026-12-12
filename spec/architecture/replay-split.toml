@@ -281,6 +281,7 @@ paths = [
     "clause_function_outcome_tests",
     "clause_frame_outcome_tests",
     "clause_path_outcome_tests",
+    "clause_witness_outcome_tests",
 ]
 
 [[crates]]

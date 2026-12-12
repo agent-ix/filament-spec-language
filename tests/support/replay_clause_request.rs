@@ -199,3 +199,14 @@ pub(crate) fn at_most_one(one: &str) -> (String, fsl_semantics::model::intake::M
     );
     (unit, packages)
 }
+/// A `ClauseSelection` naming `clause_name` (a precondition/postcondition)
+/// over the invocation at `label`.
+pub(crate) fn config_version_invocation_selection(
+    clause_name: &str,
+    label: DocumentRef,
+) -> ClauseSelection {
+    ClauseSelection {
+        name: clause_name.to_owned(),
+        input: ClauseSelectionInput::Invocation { invocation: label },
+    }
+}
