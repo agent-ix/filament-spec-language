@@ -526,6 +526,7 @@ impl Candidate {
         )
     }
 
+    #[implements("FR-574-AC-4")]
     fn finish<O: ProjectionOperations>(
         self,
         operations: &O,
@@ -565,6 +566,7 @@ impl Candidate {
     }
 }
 
+#[implements("FR-570-AC-1")]
 fn witness<O: ProjectionOperations>(
     operations: &O,
     structure: &O::Structure,
