@@ -93,7 +93,7 @@ fn unit() -> Unit {
     )
     .expect("the unit selects")
     .into_value();
-    let checked = check(
+    let checked = check::<fsl_package::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
@@ -105,7 +105,7 @@ fn unit() -> Unit {
     )
     .expect("the selected Text law checks")
     .into_value();
-    let emitted = package(
+    let emitted = package::<fsl_package::UseEmissionBudget>(
         &checked,
         fsl_replay_spine::spine::PackageEmissionLimits::default(),
         &cancel,
@@ -315,7 +315,7 @@ impl Unit {
         )
         .unwrap();
         let packages = crate::replay_packages::package_input_for_wire(&wire);
-        let compiled = recompile(&decoded, &packages, &limits).unwrap();
+        let compiled = recompile::<fsl_package::UseEmissionBudget>(&decoded, &packages, &limits).unwrap();
         let site = locate(
             &compiled,
             crate::execute::function_target(&decoded, fsl_replay_base::target::ReplayEntry::Replay).unwrap(),
@@ -1326,7 +1326,7 @@ fn prepared(
     )
     .unwrap();
     let packages = crate::replay_packages::package_input_for_request(&request);
-    let compiled = recompile(&request, &packages, &limits).unwrap();
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, &packages, &limits).unwrap();
     let site = locate(
         &compiled,
         crate::execute::function_target(&request, fsl_replay_base::target::ReplayEntry::Replay).unwrap(),
