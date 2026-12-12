@@ -1507,10 +1507,10 @@ fn prepare_structural(
     )
 }
 
+use crate::protocol_analysis::ProducerNativeProtocolPrefixView;
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolSystem, RecordingRegistrationView, Status, StepKind,
 };
-use fsl_replay::protocol_analysis::ProducerNativeProtocolPrefixView;
 use fsl_replay::NativeProtocolPrefixRefusal;
 
 fn incomplete() -> NativeAuthority {
@@ -4048,7 +4048,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
         };
         return Ok(());
     }
-    let observed = fsl_replay::protocol_analysis::with_producer_native_protocol_prefix(
+    let observed = crate::protocol_analysis::with_producer_native_protocol_prefix(
         system,
         original,
         prepared.initial_state,
