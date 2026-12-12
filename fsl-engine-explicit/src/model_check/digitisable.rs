@@ -18,7 +18,7 @@ use filament_checked::model::temporal::UnaryTemporal;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_eval::simulation::model::{SearchItem, TimedSystem, EN1_DIGITAL};
-use fsl_replay::{not_digitisable_from_state_graph, NotDigitisable, NotDigitisableRule};
+use fsl_replay::{NotDigitisable, NotDigitisableRule};
 
 use ix_trace_rs::implements;
 
@@ -31,8 +31,12 @@ pub enum DigitalItem<'a, 's, 'm> {
         clause: &'a CheckedTemporalClause,
         facts: &'a fsl_semantics::source::TemporalClauseFacts,
     },
-    /// A state-graph claim with the span of its declaration.
-    StateGraph(&'a CheckedStateGraphClaim, Option<fsl_foundation::Span>),
+    /// A state-graph claim with its declaration span and refusal constructor.
+    StateGraph(
+        &'a CheckedStateGraphClaim,
+        Option<fsl_foundation::Span>,
+        fn(&CheckedStateGraphClaim, fsl_foundation::Span) -> Option<NotDigitisable>,
+    ),
 }
 
 /// An invariant the digitisation reading found broken.
@@ -91,7 +95,7 @@ pub fn digitisation_decline(
             clause,
             facts,
         } => (subject, clause, facts),
-        DigitalItem::StateGraph(claim, span) => {
+        DigitalItem::StateGraph(claim, span, decline) => {
             let item = match claim.form().view() {
                 StateGraphFormView::Possible { .. } => SearchItem::Possible,
                 StateGraphFormView::AlwaysPossible { .. } => SearchItem::AlwaysPossible,
@@ -103,9 +107,9 @@ pub fn digitisation_decline(
                 return Ok(None);
             }
             return match item {
-                SearchItem::AlwaysPossible | SearchItem::UniquePath => Ok(
-                    not_digitisable_from_state_graph(claim, span.ok_or(NO_SPAN)?),
-                ),
+                SearchItem::AlwaysPossible | SearchItem::UniquePath => {
+                    Ok(decline(claim, span.ok_or(NO_SPAN)?))
+                }
                 SearchItem::DigitisableTemporalClaim
                 | SearchItem::Possible
                 | SearchItem::DeadlockFreedom => Err(DigitalInvariant::AdmissionTable),
