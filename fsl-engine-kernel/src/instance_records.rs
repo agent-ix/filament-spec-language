@@ -1,5 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-621 selection of the instance record that settles a multi-instance item.
+//!
+//! Consumers of the base record can use its public failed-result constructor.
+//!
+//! ```
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn direct_base_failed_control() {
+//! use fsl_foundation::{BackendId, RequestIndex};
+//! use fsl_replay_base::proof_result::TerminalRecord;
+//!
+//! let _ = TerminalRecord::failed(RequestIndex::new(0), BackendId::new("backend"));
+//! # }
+//! # direct_base_failed_control();
+//! ```
+//!
+//! The base record's general constructor remains crate-private, including
+//! when a consumer tries to select a refuted result directly.
+//!
+//! ```compile_fail,E0624
+//! # use ix_trace_rs::trace;
+//! # #[trace("FR-289-AC-3")]
+//! # fn direct_base_constructor_is_private() {
+//! use fsl_foundation::{BackendId, RequestIndex};
+//! use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue};
+//!
+//! let _ = TerminalRecord::with_backend(
+//!     RequestIndex::new(0),
+//!     BackendId::new("backend"),
+//!     TerminalValue::Refuted,
+//! );
+//! # }
+//! # direct_base_constructor_is_private();
+//! ```
 
 use std::num::NonZeroUsize;
 
