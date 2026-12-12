@@ -2219,6 +2219,49 @@ mod tests {
     use std::fs;
     use std::io::Write;
 
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn nested_facade_usage_marks_the_defining_struct_used() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"provider\", \"consumer\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "provider/Cargo.toml",
+            "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write("provider/src/lib.rs", "pub mod contract_check;\n");
+        write(
+            "provider/src/contract_check.rs",
+            "mod vocabulary;\npub use vocabulary::ContractTargetData;\n",
+        );
+        write(
+            "provider/src/contract_check/vocabulary.rs",
+            "pub struct ContractTargetData;\n",
+        );
+        write("consumer/Cargo.toml", "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n");
+        write("consumer/src/lib.rs", "use provider::contract_check::ContractTargetData;\nfn consume(_: ContractTargetData) {}\n");
+
+        let current = scan_public_surface(root.path()).expect("source scan");
+        let target = ApiKey {
+            package: "provider".to_owned(),
+            kind: "struct".to_owned(),
+            path: "contract_check::vocabulary::ContractTargetData".to_owned(),
+        };
+        assert!(current.items.contains(&target), "definition is inventoried");
+        assert!(
+            !current.unused.contains_key(&target),
+            "a production consumer of the nested facade uses its definition: {:?}",
+            current.unused
+        );
+    }
+
     /// A moved item kept at its old path: `old::Item` now re-exports
     /// `new::Item`, whose row replaces the old one. The re-export adds no row,
     /// and the same re-export without the replacement row is reported.
