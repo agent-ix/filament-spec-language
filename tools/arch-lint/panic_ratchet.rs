@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
 use syn::{ext::IdentExt, visit::Visit};
 
-const CRATES: [&str; 10] = [
+const CRATES: [&str; 9] = [
     "fsl-semantics",
     "fsl-semantics-library",
     "fsl-semantics-check",
@@ -13,13 +13,23 @@ const CRATES: [&str; 10] = [
     "fsl-replay",
     "fsl-analyze",
     "fsl-package",
-    "fsl-package-read",
     "fsl-command",
     "fsl-export",
 ];
 // Charge moved replay sites to the original ceiling. Resolve test-only
 // module paths independently in each root.
-const REPLAY_SPLITS: [&str; 8] = ["fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check", "fsl-replay-engine", "fsl-replay-clause", "fsl-replay-settle", "fsl-replay-outcome", "fsl-replay-planner"];
+const REPLAY_SPLITS: [&str; 8] = [
+    "fsl-replay-base",
+    "fsl-replay-spine",
+    "fsl-replay-certificate-check",
+    "fsl-replay-engine",
+    "fsl-replay-clause",
+    "fsl-replay-settle",
+    "fsl-replay-outcome",
+    "fsl-replay-planner",
+];
+// Charge moved package sites to the original package ceiling.
+const PACKAGE_SPLITS: [&str; 3] = ["fsl-package-base", "fsl-package-read", "fsl-package-write"];
 const METRICS: [&str; 6] = [
     "unwrap_used",
     "expect_used",
@@ -127,7 +137,8 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
     let roots = CRATES
         .into_iter()
         .map(|name| (name, name))
-        .chain(REPLAY_SPLITS.into_iter().map(|name| ("fsl-replay", name)));
+        .chain(REPLAY_SPLITS.into_iter().map(|name| ("fsl-replay", name)))
+        .chain(PACKAGE_SPLITS.into_iter().map(|name| ("fsl-package", name)));
     for (budget, crate_name) in roots {
         let relative_root = format!("{crate_name}/src");
         let source_root = workspace_root.join(&relative_root);
@@ -142,8 +153,9 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
                 (path, module)
             })
             .collect();
-        let test_modules = crate::api_surface::cfg_test_module_declarations(&modules)
+        let mut test_modules = crate::api_surface::cfg_test_module_declarations(&modules)
             .map_err(|error| error.to_string())?;
+        test_modules.extend(test_only_module_declarations(&modules)?);
         let test_only_includes = test_only_include_files(&modules)?;
         let mut counts = Counts::default();
         for (path, module) in modules {
@@ -175,6 +187,50 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
         all.entry(budget.to_owned()).or_default().add(counts);
     }
     Ok(all)
+}
+
+fn test_only_module_declarations(
+    modules: &[(std::path::PathBuf, String)],
+) -> Result<std::collections::BTreeSet<String>, String> {
+    fn collect(items: &[syn::Item], prefix: &str, out: &mut std::collections::BTreeSet<String>) {
+        for item in items {
+            let syn::Item::Mod(module) = item else {
+                continue;
+            };
+            let path = if prefix.is_empty() {
+                module.ident.to_string()
+            } else {
+                format!("{prefix}::{}", module.ident)
+            };
+            if has_test_only_cfg(&module.attrs)
+                && !module
+                    .attrs
+                    .iter()
+                    .any(|attribute| attribute.path().is_ident("path"))
+            {
+                out.insert(path.clone());
+            }
+            if let Some((_, items)) = &module.content {
+                collect(items, &path, out);
+            }
+        }
+    }
+
+    let mut out = std::collections::BTreeSet::new();
+    for (path, module) in modules {
+        let parsed = match arch_lint::workspace::shared_syntax_path(path) {
+            Some(parsed) => parsed.map_err(|error| error.to_string())?,
+            None => {
+                let text = fs::read_to_string(path)
+                    .map_err(|error| format!("io: {error} ({})", path.display()))?;
+                syn::parse_file(&text)
+                    .map_err(|error| format!("source-parse: {error} ({})", path.display()))?
+                    .into()
+            }
+        };
+        collect(&parsed.items, module, &mut out);
+    }
+    Ok(out)
 }
 
 fn test_only_include_files(
@@ -214,7 +270,29 @@ struct IncludePathCollector<'a> {
 impl<'ast> Visit<'ast> for IncludePathCollector<'_> {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         let previous = self.in_test_module;
-        self.in_test_module |= arch_lint::walk::has_cfg_test(&item.attrs);
+        let test_only = has_test_only_cfg(&item.attrs);
+        self.in_test_module |= test_only;
+        if test_only {
+            if let Some(path) = item
+                .attrs
+                .iter()
+                .find(|attribute| attribute.path().is_ident("path"))
+                .and_then(|attribute| match &attribute.meta {
+                    syn::Meta::NameValue(value) => match &value.value {
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(path),
+                            ..
+                        }) => Some(path),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+            {
+                let path = self.parent.join(path.value());
+                let path = path.canonicalize().unwrap_or(path);
+                self.test_only.insert(path);
+            }
+        }
         syn::visit::visit_item_mod(self, item);
         self.in_test_module = previous;
     }
@@ -233,6 +311,38 @@ impl<'ast> Visit<'ast> for IncludePathCollector<'_> {
         }
         syn::visit::visit_macro(self, mac);
     }
+}
+
+fn has_test_only_cfg(attributes: &[syn::Attribute]) -> bool {
+    fn contains_test_support(meta: &syn::Meta) -> bool {
+        match meta {
+            syn::Meta::NameValue(value)
+                if value.path.is_ident("feature")
+                    && matches!(
+                        &value.value,
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(feature),
+                            ..
+                        }) if feature.value() == "test-support"
+                    ) =>
+            {
+                true
+            }
+            syn::Meta::List(list) => list
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .is_ok_and(|nested| nested.iter().any(contains_test_support)),
+            _ => false,
+        }
+    }
+
+    arch_lint::walk::has_cfg_test(attributes)
+        || attributes
+            .iter()
+            .filter(|attribute| attribute.path().is_ident("cfg"))
+            .filter_map(|attribute| attribute.parse_args::<syn::Meta>().ok())
+            .any(|meta| contains_test_support(&meta))
 }
 
 fn is_test_file(path: &Path) -> bool {
@@ -259,35 +369,35 @@ struct SiteCounter {
 
 impl<'ast> Visit<'ast> for SiteCounter {
     fn visit_file(&mut self, file: &'ast syn::File) {
-        if arch_lint::walk::has_cfg_test(&file.attrs) {
+        if has_test_only_cfg(&file.attrs) {
             return;
         }
         syn::visit::visit_file(self, file);
     }
 
     fn visit_item(&mut self, item: &'ast syn::Item) {
-        if item_attrs(item).is_some_and(arch_lint::walk::has_cfg_test) {
+        if item_attrs(item).is_some_and(has_test_only_cfg) {
             return;
         }
         syn::visit::visit_item(self, item);
     }
 
     fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
-        if impl_item_attrs(item).is_some_and(arch_lint::walk::has_cfg_test) {
+        if impl_item_attrs(item).is_some_and(has_test_only_cfg) {
             return;
         }
         syn::visit::visit_impl_item(self, item);
     }
 
     fn visit_trait_item(&mut self, item: &'ast syn::TraitItem) {
-        if trait_item_attrs(item).is_some_and(arch_lint::walk::has_cfg_test) {
+        if trait_item_attrs(item).is_some_and(has_test_only_cfg) {
             return;
         }
         syn::visit::visit_trait_item(self, item);
     }
 
     fn visit_foreign_item(&mut self, item: &'ast syn::ForeignItem) {
-        if foreign_item_attrs(item).is_some_and(arch_lint::walk::has_cfg_test) {
+        if foreign_item_attrs(item).is_some_and(has_test_only_cfg) {
             return;
         }
         syn::visit::visit_foreign_item(self, item);
@@ -308,7 +418,7 @@ impl<'ast> Visit<'ast> for SiteCounter {
     }
 
     fn visit_stmt_macro(&mut self, statement: &'ast syn::StmtMacro) {
-        if arch_lint::walk::has_cfg_test(&statement.attrs) {
+        if has_test_only_cfg(&statement.attrs) {
             return;
         }
         self.count_macro(&statement.mac);
@@ -473,7 +583,8 @@ fn parse_baseline(text: &str) -> Result<BTreeMap<&'static str, BTreeMap<String, 
 #[cfg(test)]
 mod tests {
     use super::{
-        check_with_baseline, parse_baseline, Counts, SiteCounter, CRATES, METRICS, REPLAY_SPLITS,
+        check_with_baseline, parse_baseline, Counts, SiteCounter, CRATES, METRICS, PACKAGE_SPLITS,
+        REPLAY_SPLITS,
     };
     use std::fs;
     use syn::visit::Visit;
@@ -488,7 +599,11 @@ mod tests {
 
     fn fixture(source: &str) -> TempDir {
         let root = tempfile::tempdir().expect("fixture directory");
-        for crate_name in CRATES.into_iter().chain(REPLAY_SPLITS) {
+        for crate_name in CRATES
+            .into_iter()
+            .chain(REPLAY_SPLITS)
+            .chain(PACKAGE_SPLITS)
+        {
             let src = root.path().join(crate_name).join("src");
             fs::create_dir_all(&src).expect("crate source directory");
             fs::write(
@@ -573,7 +688,17 @@ mod tests {
         assert_new_site_fails("fn f() { panic!(\"stop\"); }", "panic_macro");
 
         let root = fixture("");
-        for package in ["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check", "fsl-replay-engine", "fsl-replay-clause", "fsl-replay-settle", "fsl-replay-outcome", "fsl-replay-planner"] {
+        for package in [
+            "fsl-replay",
+            "fsl-replay-base",
+            "fsl-replay-spine",
+            "fsl-replay-certificate-check",
+            "fsl-replay-engine",
+            "fsl-replay-clause",
+            "fsl-replay-settle",
+            "fsl-replay-outcome",
+            "fsl-replay-planner",
+        ] {
             fs::write(
                 root.path().join(package).join("src/lib.rs"),
                 "fn f() { panic!(\"stop\"); }",
@@ -585,6 +710,33 @@ mod tests {
         assert_eq!(
             error.trim(),
             "FAIL fsl-replay panic_macro: 9 is above ratchet 0"
+        );
+    }
+
+    #[test]
+    fn package_split_sites_consume_the_original_package_budget() {
+        let root = fixture("");
+        for package in [
+            "fsl-package",
+            "fsl-package-base",
+            "fsl-package-read",
+            "fsl-package-write",
+        ] {
+            fs::write(
+                root.path().join(package).join("src/lib.rs"),
+                "fn f(value: Option<u8>) { let _ = value.expect(\"ok\"); }",
+            )
+            .expect("package source");
+        }
+        let baseline = zero_baseline().replace(
+            "[fsl-package]\nunwrap_used = 0\nexpect_used = 0",
+            "[fsl-package]\nunwrap_used = 0\nexpect_used = 1",
+        );
+        let failure = check_with_baseline(root.path(), &baseline)
+            .expect_err("split sites exceed the original package budget");
+        assert_eq!(
+            failure.trim(),
+            "FAIL fsl-package expect_used: 4 is above ratchet 1"
         );
     }
 
@@ -637,6 +789,36 @@ mod tests {
         .expect("test helper source");
         let baseline = zero_baseline();
         assert!(check_with_baseline(root.path(), &baseline).is_ok());
+    }
+
+    #[test]
+    fn feature_gated_test_support_code_does_not_consume_production_budget() {
+        let root = fixture(
+            "#[cfg(any(test, feature = \"test-support\"))] fn test_support_only(value: Option<u8>) { value.expect(\"fixture\"); panic!(\"fixture\"); }",
+        );
+        let source = root.path().join("fsl-package-read/src");
+        fs::write(
+            source.join("lib.rs"),
+            "#[cfg(feature = \"test-support\")] #[path = \"test_support.rs\"] mod tests;",
+        )
+        .expect("feature-gated module declaration");
+        fs::write(
+            source.join("test_support.rs"),
+            "fn fixture(value: Option<u8>) { value.expect(\"fixture\"); panic!(\"fixture\"); }",
+        )
+        .expect("test-support module source");
+        let writer = root.path().join("fsl-package-write/src");
+        fs::write(
+            writer.join("lib.rs"),
+            "#[cfg(any(test, feature = \"test-support\"))] mod test_support;",
+        )
+        .expect("feature-gated module declaration");
+        fs::write(
+            writer.join("test_support.rs"),
+            "fn fixture(value: Option<u8>) { value.unwrap(); value.expect(\"fixture\"); panic!(\"fixture\"); }",
+        )
+        .expect("feature-gated module source");
+        assert!(check_with_baseline(root.path(), &zero_baseline()).is_ok());
     }
 
     #[test]
