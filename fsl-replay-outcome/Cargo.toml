@@ -1,0 +1,57 @@
+[package]
+name = "fsl-replay-outcome"
+version = "0.2.4"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+
+[features]
+default = []
+test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
+filament-extraction = ["fsl-replay-clause/filament-extraction", "fsl-replay-spine/filament-extraction"]
+
+[dependencies]
+fsl-replay-base = { workspace = true }
+fsl-replay-spine = { workspace = true }
+fsl-replay-certificate-check = { workspace = true }
+fsl-replay-engine = { workspace = true }
+fsl-replay-clause = { workspace = true }
+fsl-replay-settle = { workspace = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+filament-exact = { workspace = true }
+filament-checked = { workspace = true }
+filament-contract-model = { workspace = true }
+filament-canonical = { workspace = true, features = ["serde_json"] }
+filament-semantic-value = { workspace = true }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-eval = { path = "../fsl-eval" }
+fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true, features = ["std"] }
+fsl-semantics = { path = "../fsl-semantics" }
+fsl-cst = { path = "../fsl-cst" }
+thiserror = "2.0.20"
+base64 = "0.22"
+serde_path_to_error = "0.1.20"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+
+[dev-dependencies]
+allocation-counter = "0.8.1"
+filament-eval = { workspace = true }
+filament-specification = { workspace = true }
+jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
+fsl-replay-base = { workspace = true, features = ["test-support"] }
+fsl-replay-spine = { workspace = true, features = ["test-support"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+# FR-063: `xtask seam-probe` builds this crate under `--cfg seam_probe --cfg
+# seam_probe_downstream --cfg seam_probe_eval_downstream`, which reports its
+# own seam, and the root crate adds `--cfg seam_probe_replay_downstream`,
+# which gives that seam its probe arm.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(seam_probe_eval_downstream)", "cfg(seam_probe_replay_downstream)", "cfg(kani)"] }
+
+[lints.clippy]
+all = "deny"

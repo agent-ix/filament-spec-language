@@ -2011,7 +2011,7 @@ mod tests {
             (
                 "Member",
                 "CompositionSourceMember",
-                "fsl-replay/src/planner/from_admitted.rs",
+                "fsl-replay-planner/src/planner/from_admitted.rs",
             ),
             ("ParsedSource", "FormsSource", "fsl-forms/src/cst.rs"),
             (
