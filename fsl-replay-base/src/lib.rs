@@ -181,6 +181,7 @@ pub mod model_check {
         pub mod vocabulary;
     }
     pub mod state_graph;
+    pub mod state_graph_certificate;
     pub mod subject_identity;
 }
 
@@ -312,7 +313,7 @@ use identity::{TracePosition};
 #[cfg(any(test, feature = "test-support"))]
 use model_check::hyper_counterexample::{HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined};
 #[cfg(any(test, feature = "test-support"))]
-use model_check::limits::{ModelCheckLimit, ReachedLimit};
+use result::terminal_data::{ModelCheckLimit, ReachedLimit};
 #[cfg(any(test, feature = "test-support"))]
 use fsl_foundation::{BackendId, RequestIndex};
 #[cfg(any(test, feature = "test-support"))]

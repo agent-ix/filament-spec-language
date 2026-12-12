@@ -3,8 +3,8 @@
 //! result names, and the settlement of their replay; the checker that finds
 //! them is `refinement`.
 
-use crate::model_check::limits::ReachedLimit;
 use crate::proof_result::assumption_witness::ProtocolAssumptionWitness;
+use crate::result::terminal_data::ReachedLimit;
 use crate::result::DisagreementCause;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::catalog::CatalogCode;
@@ -270,7 +270,6 @@ pub struct RetainedRefinementReplayParity {
 }
 
 impl RetainedRefinementReplayParity {
-
     /// Borrow the disagreement from the checked original settlement.
     #[implements("FR-630-AC-14")]
     pub fn cause(&self) -> &DisagreementCause {

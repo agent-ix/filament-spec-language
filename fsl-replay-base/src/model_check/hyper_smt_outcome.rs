@@ -22,8 +22,8 @@ use fsl_eval::smt::{Refusal, SmtEncodingLimits, SmtEncodingRefusal};
 use ix_trace_rs::implements;
 
 use crate::model_check::hyper_counterexample::HyperCounterexample;
-use crate::model_check::limits::ReachedLimit;
 use crate::model_check::subject_identity::SubjectIdentity;
+use crate::result::terminal_data::ReachedLimit;
 
 /// FR-315's request for one instance of an HP-2 clause.
 ///

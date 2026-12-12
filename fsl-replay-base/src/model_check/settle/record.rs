@@ -7,14 +7,14 @@ use fsl_foundation::budget::VerdictCancellation;
 use ix_trace_rs::implements;
 
 use crate::model_check::counterexample::TemporalCounterexample;
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::outcome::RunStats;
 use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel, Truth};
 use crate::proof_result::{
     RecordWarnings, SettlementBasis, StatedInstanceBound, StatedMemoryBound, TerminalValue,
 };
-use crate::shared_wire::diagnostic::RecordedDiagnosticStream;
+use crate::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::result::wire::fairness::StrongFairnessHint;
+use crate::shared_wire::diagnostic::RecordedDiagnosticStream;
 
 /// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
 /// of this crate construct one, so a `refuted` record always came from a

@@ -37,6 +37,8 @@ use crate::model_check::counterexample::ObservedTemporalKind;
 
 mod cause_codec;
 pub mod identity_admission;
+pub mod replay_values;
+pub mod terminal_data;
 pub mod wire;
 use crate::identity::TracePosition;
 pub use cause_codec::{validate_state_element, DecisiveWire};
@@ -793,7 +795,6 @@ impl TemporalDecisiveExt for TemporalDecisive {
 }
 
 impl SeparatingWitnessRecord {
-
     /// This record's own measured encoded size (FR-070-AC-7, FR-072-AC-5,
     /// ADR-031 SW-14): every variable-length member's byte length and a
     /// fixed width for each fixed-width one.
@@ -1493,9 +1494,9 @@ pub enum ReplayResult {
     /// An observed temporal counterexample result (FR-331).
     ObservedTemporal(ObservedTemporalResult),
     /// State-graph evidence replay (FR-170).
-    ModelGraph(crate::proof_result::graph_replay_values::GraphReplayResult),
+    ModelGraph(crate::result::replay_values::GraphReplayResult),
     /// A protocol analysis counterexample replay (ADR-036 PA-20).
-    ProtocolAnalysis(crate::proof_result::protocol_evidence::ProtocolReplayResult),
+    ProtocolAnalysis(crate::result::replay_values::ProtocolReplayResult),
     /// A hybrid counterexample replay of a claim selected by `state_clause`
     /// (FSpec FR-323-AC-47).
     Hybrid(HybridReplayResult),
@@ -1512,8 +1513,14 @@ pub struct HybridReplayResult {
 }
 
 #[doc(hidden)]
-pub fn hybrid_result(settlement: HybridReplaySettlement, counterexample_wire: Option<serde_json::Value>) -> HybridReplayResult {
-    HybridReplayResult { settlement, counterexample_wire }
+pub fn hybrid_result(
+    settlement: HybridReplaySettlement,
+    counterexample_wire: Option<serde_json::Value>,
+) -> HybridReplayResult {
+    HybridReplayResult {
+        settlement,
+        counterexample_wire,
+    }
 }
 #[doc(hidden)]
 pub fn hybrid_counterexample(result: &HybridReplayResult) -> Option<&serde_json::Value> {
@@ -1667,13 +1674,13 @@ impl ReplayResult {
             Self::Input(result) => result.category(),
             Self::ObservedTemporal(result) => result.category(),
             Self::ModelGraph(result) => match &result.settlement {
-                crate::proof_result::graph_replay_values::GraphReplaySettlement::Reproduced => {
+                crate::result::replay_values::GraphReplaySettlement::Reproduced => {
                     Category::Success
                 }
-                crate::proof_result::graph_replay_values::GraphReplaySettlement::Inconclusive(
-                    _,
-                ) => Category::Inconclusive,
-                crate::proof_result::graph_replay_values::GraphReplaySettlement::Stopped(_) => {
+                crate::result::replay_values::GraphReplaySettlement::Inconclusive(_) => {
+                    Category::Inconclusive
+                }
+                crate::result::replay_values::GraphReplaySettlement::Stopped(_) => {
                     Category::Incomplete
                 }
             },
@@ -1697,9 +1704,9 @@ impl ReplayResult {
             Self::Input(result) => result.disagreement(),
             Self::ObservedTemporal(_) | Self::ProtocolAnalysis(_) => None,
             Self::ModelGraph(result) => match &result.settlement {
-                crate::proof_result::graph_replay_values::GraphReplaySettlement::Inconclusive(
-                    cause,
-                ) => Some(cause),
+                crate::result::replay_values::GraphReplaySettlement::Inconclusive(cause) => {
+                    Some(cause)
+                }
                 _ => None,
             },
             Self::Hybrid(_) => None,
@@ -1859,8 +1866,6 @@ mod tests {
         assert_eq!(owner.output_bytes(), 0);
     }
 
-
-
     fn projected_test_fields() -> filament_semantic_value::catalog::projection::ProjectedFields {
         use filament_semantic_value::catalog::projection::{
             incomplete_fields_with_funding, FieldFormatter, ProjectedFields, ProjectionFailure,
@@ -1978,7 +1983,6 @@ mod tests {
         }
     }
 
-
     fn witness_cause(
         given: Option<SeparatingWitnessRecord>,
         derived: Option<SeparatingWitnessRecord>,
@@ -2057,7 +2061,6 @@ mod tests {
             "invalid_runtime_input".len() + "invalid-value".len() + "path".len() + "/x/y".len()
         );
     }
-
 
     /// FR-072-AC-1 (TC-189): a `Witness`-arm agreement settles
     /// `ReproducedWithEvaluatedWitness`, an `Input`-arm agreement settles

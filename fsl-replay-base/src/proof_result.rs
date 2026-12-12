@@ -10,10 +10,11 @@
 use fsl_semantics::check::NegotiationOutcome;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
-use crate::probability_certificate_data::ExactProbabilityCertificate;
 use crate::hybrid_replay::{HybridTrace, ReplayRecord};
-use crate::model_check::limits::ModelCheckLimit;
+use crate::model_check::bound::verdict::Decision;
+use crate::model_check::outcome::AppliedReduction;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
+use crate::probability_certificate_data::ExactProbabilityCertificate;
 use crate::product_action::ProbabilityProductKey;
 use crate::proof_result::bound_dimension::BoundDimension;
 use crate::proof_result::certificate_locus::CertificateLocus;
@@ -27,8 +28,10 @@ use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
 use crate::proof_result::scalar_agreement::ScalarAgreement;
 use crate::proof_result::solver_basis::{SolverHorizon, SolverMethod};
 use crate::reference_codec::{ReferenceOutput, ReferenceOutputError};
+use crate::result::terminal_data::{
+    ExactRational, IncompleteCause, RetainedClauseSemanticIncomplete,
+};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
-use crate::model_check::bound::verdict::Decision;
 use crate::shared_wire::diagnostic::{DiagnosticReadError, RecordedDiagnosticStream};
 use crate::statistical::verdict::StatisticalVerdict;
 use filament_checked::key::DeclarationKey;
@@ -60,7 +63,6 @@ pub mod closed_form_outcome;
 pub mod cross_check_vocabulary;
 pub mod failed_step;
 pub use basis_wire::serialize_bounded_solver;
-pub mod graph_replay_values;
 pub mod plugin_refusal;
 mod read_proof_cap;
 #[cfg(test)]
@@ -81,7 +83,6 @@ pub mod refinement_values;
 pub mod scalar_agreement;
 pub mod settling;
 pub mod solver_basis;
-pub mod state_graph_certificate;
 pub mod state_graph_record;
 pub mod verdict_label;
 pub mod warning_retention;
@@ -319,10 +320,6 @@ pub enum BoundsExploration {
     Partial,
 }
 
-/// A reduced exact rational with FR-331's decimal-string JSON form.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct ExactRational(Rational);
-
 impl ExactRational {
     /// Wrap a rational value for a terminal record.
     pub fn new(value: Rational) -> Self {
@@ -361,44 +358,6 @@ pub enum BoundsMethod {
         /// The number of completed sweeps.
         sweeps: u64,
     },
-}
-
-/// One reduction a [`ProofBasis::Reduced`] proof applied (FR-160).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-pub enum AppliedReduction {
-    /// Symmetry: the run's group, the keys the checked instance stands for,
-    /// and the stabiliser it ran under.
-    Symmetry {
-        /// The run's group, class by class.
-        groups: Vec<SymmetryClass>,
-        /// Every key of the checked instance's orbit; empty for an item with
-        /// no `over` binding.
-        orbit: Vec<String>,
-        /// The group the instance ran under.
-        stabiliser: Vec<SymmetryClass>,
-    },
-    /// Partial-order reduction with the proviso it was run under.
-    PartialOrder {
-        /// The cycle proviso.
-        proviso: Proviso,
-    },
-    /// FR-174 (ADR-023 CS-5): a hyper item run over the quotient by the
-    /// swaps of its copies of one model, which the compiler found the clause
-    /// to be symmetric under and no request selected.
-    CopySwap {
-        /// The classes of swappable trace variables, in quantifier order.
-        classes: Vec<Vec<String>>,
-    },
-}
-
-/// The cycle proviso of a partial-order reduction (ADR-021 POR-8).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Proviso {
-    /// A state with an ample-set successor already discovered is fully
-    /// expanded.
-    BreadthFirstRevisit,
 }
 
 /// Why a symmetry declaration does not admit its subject (FR-160).
@@ -570,12 +529,6 @@ impl SettlementBasis {
     }
 }
 
-/// A semantic-incomplete cause retained in its original predicate outcome.
-#[derive(Debug)]
-pub struct RetainedClauseSemanticIncomplete {
-    source: std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>,
-}
-
 impl RetainedClauseSemanticIncomplete {
     /// Accept only a semantic-incomplete source, returning any other source unchanged.
     #[implements("FSpec-FR-331-AC-87")]
@@ -600,66 +553,6 @@ impl RetainedClauseSemanticIncomplete {
             _ => unreachable!("the retained source variant was checked before construction"),
         }
     }
-}
-
-/// FR-331's reason a run has no completed result.
-#[derive(Debug)]
-pub enum IncompleteCause {
-    /// A family-specific semantic cause reported an incomplete result.
-    FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
-    /// The same original cause retained by its shared predicate outcome.
-    RetainedFamilySemanticIncomplete(RetainedClauseSemanticIncomplete),
-    /// An already shared native cause moved from the producing request.
-    SharedFamilySemanticIncomplete(
-        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
-    ),
-    /// The run exceeded its configured time budget.
-    TimedOut,
-    /// The run was cancelled before it produced a result.
-    Cancelled {
-        /// The caller-owned cancellation handle's FR-276 cause.
-        source: CancelCause,
-    },
-    /// The run exhausted a configured resource bound before completing.
-    ResourceExhausted,
-    /// FR-127: an EN-1 run reached one of its named limits before it
-    /// completed its method: the limit, the value it was set to, and so the
-    /// request member that raises it ([`ModelCheckLimit::setting`]).
-    LimitReached {
-        /// The limit reached.
-        limit: ModelCheckLimit,
-        /// The value the run used for it.
-        value: u64,
-        /// FR-191, FSpec FR-331: the sample count `N` a fixed-N statistical
-        /// method requires, set only by its preflight stop.
-        required: Option<Integer>,
-    },
-    /// FSpec FR-331: a bounded task-automaton search stopped at a choice it
-    /// cannot resolve (continuous demand or jitter, or a full job queue).
-    /// Wire cause `bounded-search-incomplete` with reason
-    /// `unresolved-dynamics`; a task search carries `task_search` evidence.
-    /// A digital state graph that stops at a protocol expression with no
-    /// value also settles it without frontier evidence.
-    UnresolvedDynamics,
-    /// FSpec FR-331: an exhaustive result closed without an accepted core
-    /// certificate, including an HP-1 relation or an FR-418 task product.
-    /// Wire cause `bounded-search-incomplete` with reason
-    /// `certificate-unchecked`; it carries no frontier evidence.
-    CertificateUnchecked,
-    /// FSpec FR-331: the required exact region MDP route cannot be built.
-    /// Wire cause `route-unavailable` with reason `region-mdp`.
-    RouteUnavailableRegionMdp,
-    /// FR-203: dyadic refinement exhausted its precision while the initial
-    /// value still straddled the claim threshold.
-    PrecisionBudget {
-        /// The lower endpoint.
-        lower: Box<ExactRational>,
-        /// The upper endpoint.
-        upper: Box<ExactRational>,
-    },
-    /// A statistical sample's reading over a dense idle tail is not decided
-    /// over every completion (FR-254; FSpec FR-420 "Undecided completions").
-    IdleTailUndecided(crate::statistical::claim::IdleTailUndecided),
 }
 
 impl IncompleteCause {
@@ -687,12 +580,11 @@ impl IncompleteCause {
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
             Self::PrecisionBudget { .. } => "precision-budget",
-            Self::IdleTailUndecided(_) => crate::statistical::claim::IdleTailUndecided::CAUSE,
+            Self::IdleTailUndecided(_) => crate::result::terminal_data::IdleTailUndecided::CAUSE,
             Self::RouteUnavailableRegionMdp => "route-unavailable",
             Self::UnresolvedDynamics | Self::CertificateUnchecked => "bounded-search-incomplete",
         }
     }
-
 }
 
 /// Internal operations on [`IncompleteCause`] used by higher replay layers.

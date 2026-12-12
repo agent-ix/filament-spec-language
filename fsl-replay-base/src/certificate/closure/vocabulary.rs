@@ -5,7 +5,8 @@ use crate::certificate::subject::{CheckedSubject, ProtocolCheckSubject};
 use crate::model_check::item::CheckItem;
 use crate::proof_result::certificate_locus::CertificateLocus;
 use crate::proof_result::certificate_rule::CertificateRule;
-use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound};
+use crate::proof_result::{InstanceBound, MemoryBound};
+use crate::result::terminal_data::IncompleteCause;
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_package_base::{PackageProvision, TemporalClockSelection};
 

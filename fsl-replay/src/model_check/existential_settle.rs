@@ -17,8 +17,8 @@ use super::settle::{
 use super::state_graph::{
     GraphEvidence, GraphUndefined, RunEnd, TrapClosure, WitnessPath, WitnessSource,
 };
-use crate::proof_result::graph_replay_values::GraphReplaySettlement;
 use crate::proof_result::SharedCertificateLocus;
+use crate::result::replay_values::GraphReplaySettlement;
 use crate::{
     Certification, IncompleteCause, InconclusiveCause, ProductClosureCheck, ProductClosureRefusal,
     ProductClosureRequest, ProofBasis, SettlementBasis, TerminalValue, UndefinedLocus,

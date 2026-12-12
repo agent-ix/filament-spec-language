@@ -6,10 +6,11 @@ use filament_semantic_value::catalog::InternalFault;
 
 use crate::certificate::simulation::vocabulary::SimulationCertificate;
 use crate::model_check::counterexample::TemporalCounterexample;
-use crate::model_check::limits::ReachedLimit;
 use crate::model_check::outcome::{ModelCheckOutcome, RunStats};
 use crate::proof_result::refinement_values::Undetermined;
-use crate::proof_result::{IncompleteCause, UnavailabilityCause};
+use crate::proof_result::UnavailabilityCause;
+use crate::result::terminal_data::IncompleteCause;
+use crate::result::terminal_data::ReachedLimit;
 
 /// Why the safety phase decided nothing (ADR-018 V-6).
 #[derive(Debug)]

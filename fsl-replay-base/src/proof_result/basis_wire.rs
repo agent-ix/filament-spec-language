@@ -2,6 +2,7 @@
 //! The single proof-basis wire frame, shared by native and funded projections.
 
 use super::*;
+use crate::model_check::outcome::AppliedReduction;
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]

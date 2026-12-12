@@ -9,11 +9,11 @@
 //! refusal codes, and runs its own ordered member checks over the type's
 //! `MEMBERS` first where its refusal order is specified.
 
-mod locus;
 mod dbm;
 pub mod diagnostic;
 mod diagnostic_measure;
 mod located_reason;
+mod locus;
 pub mod model_step;
 pub mod node_id_text;
 mod rational;
@@ -44,16 +44,12 @@ pub(crate) use diagnostic_measure::{
     measure_node as measure_diagnostic_node, Admission as DiagnosticNodeAdmission,
 };
 pub use located_reason::LocatedReason;
-pub use locus::{WireLocus, WireNode, WireNodeExt};
 pub(crate) use locus::WireOccurrence;
+pub use locus::{WireLocus, WireNode, WireNodeExt};
 pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};
-pub use transition::{
-    identity_from_wire, identity_octets,
-};
-pub use wire_values::{StateGraphInstance, TaskTransitionWire};
-pub(crate) use transition::{identity_digits, write_reference_identities,
-};
+pub(crate) use transition::{identity_digits, write_reference_identities};
+pub use transition::{identity_from_wire, identity_octets};
 pub use transition::{
     protocol_send_record_wire, protocol_transition_wire, typed_value_wire, TransitionIdentity,
 };
@@ -61,6 +57,8 @@ pub use transition::{
     protocol_send_record_wire_with_budget, protocol_transition_wire_with_budget,
     protocol_wire_from_native,
 };
+pub use transition::{task_source_transition_wire, TaskSourceTransitionWireError};
+pub use wire_values::{StateGraphInstance, TaskTransitionWire};
 
 /// The largest integer that RFC 8785 preserves exactly.
 pub(crate) const MAX_SAFE_COUNT: u64 = (1 << 53) - 1;

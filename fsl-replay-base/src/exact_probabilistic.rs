@@ -11,12 +11,12 @@ use ix_trace_rs::implements;
 use std::sync::Arc;
 
 use crate::model_check::counterexample::UndefinedEvaluation;
-use crate::model_check::limits::ModelCheckLimit;
-use crate::probability_certificate_data::ProbabilityCertificatePart;
 use crate::probability_certificate::document::vocabulary::ProbabilityDocumentError;
+use crate::probability_certificate_data::ProbabilityCertificatePart;
 use crate::product_action::{ProbabilityProductKey, ProductAction};
 use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
+use crate::result::terminal_data::ModelCheckLimit;
 
 /// Preserve the producer's error boundary without calling checker-monitor code.
 impl From<fsl_eval::automaton::QualifiedBoundedError> for ProbabilityWitnessError {
@@ -112,7 +112,6 @@ impl ExactProbBuildIssue {
         }
     }
 }
-
 
 /// An exact certificate rejection and the first canonical state at fault.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -230,7 +229,6 @@ pub struct ProbabilitySubsystemCertificate {
 }
 
 impl ProbabilitySubsystemCertificate {
-
     /// Canonical certificate bytes, independently checked again by native replay.
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes

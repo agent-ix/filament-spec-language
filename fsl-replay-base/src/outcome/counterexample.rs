@@ -4,8 +4,8 @@
 //! `TemporalCounterexample` over a model subject, and canonical assignments.
 
 use crate::outcome::locus::WireLocusExt as _;
-use crate::result::wire::fairness::FairnessReadExt as _;
 use crate::reference_codec::StateLocusExt as _;
+use crate::result::wire::fairness::FairnessReadExt as _;
 use crate::written_operation::OperationIdentities;
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
@@ -26,26 +26,26 @@ use std::any::{Any, TypeId};
 
 use super::undefined_reason;
 use crate::exact_probabilistic::{ProbabilisticCounterexample, ProbabilityUndefinedWitness};
+use crate::model_check::bound::ProbabilisticBound;
 use crate::model_check::counterexample::{
     ClosureStutter, CounterexampleKind, Lasso, LoopProofFailure, LoopProofObligation,
     ModelClauseCounterexample, ModelStep, Race, StepSite, TemporalCounterexample,
     UndefinedEvaluation, UndefinedLocus,
 };
-use crate::model_check::hyper_counterexample::HyperCounterexample;
-use crate::product_action::ProductAction;
-use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
-use crate::proof_result::refinement_values::{RefinementFailure, StepRejection};
 use crate::model_check::graph_evidence::{
     GraphArm, GraphBinding, GraphEvidenceDocument, GraphEvidenceTag, GraphInstanceDocument,
     GraphUndefinedDocument, GraphWhereDocument, GraphWitnessDocument, ModelPathDocument,
     ModelPathTag, PredicateLetter, UndefinedEvaluationTag,
 };
+use crate::model_check::hyper_counterexample::HyperCounterexample;
+use crate::product_action::ProductAction;
+use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
+use crate::proof_result::refinement_values::{RefinementFailure, StepRejection};
 use crate::shared_wire::model_step::{ModelStepRead, ModelTransitionRead, StepTag};
 use crate::shared_wire::{
     protocol_send_record_wire, protocol_transition_wire, StateLocus, TransitionIdentity,
     WireDefect, WireDefectKind,
 };
-use crate::model_check::bound::ProbabilisticBound;
 
 /// Why a counterexample has no wire spelling here.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -968,7 +968,6 @@ impl ModelCounterexampleWire {
     pub fn undefined_claim(&self) -> Option<&OccurrenceKey> {
         self.undefined_claim.as_ref()
     }
-
 }
 
 /// Internal operations on [`ModelCounterexampleWire`] used by higher replay layers.
@@ -1123,13 +1122,27 @@ pub trait ProtocolCounterexampleWireExt {
     fn bound(&self) -> bool;
 }
 impl ProtocolCounterexampleWireExt for ProtocolCounterexampleWire {
-    fn kind(&self) -> ProtocolWireKind { self.kind }
-    fn initial_state(&self) -> usize { self.initial_state }
-    fn steps(&self) -> &[ProtocolWireStep] { &self.steps }
-    fn stem(&self) -> usize { self.stem }
-    fn looped(&self) -> bool { self.looped }
-    fn terminal_stutter(&self) -> bool { self.terminal_stutter }
-    fn bound(&self) -> bool { self.bound }
+    fn kind(&self) -> ProtocolWireKind {
+        self.kind
+    }
+    fn initial_state(&self) -> usize {
+        self.initial_state
+    }
+    fn steps(&self) -> &[ProtocolWireStep] {
+        &self.steps
+    }
+    fn stem(&self) -> usize {
+        self.stem
+    }
+    fn looped(&self) -> bool {
+        self.looped
+    }
+    fn terminal_stutter(&self) -> bool {
+        self.terminal_stutter
+    }
+    fn bound(&self) -> bool {
+        self.bound
+    }
 }
 
 impl ProtocolCounterexampleWire {
@@ -1668,7 +1681,6 @@ pub(super) fn typed_reference(
 ) -> Result<Json, CounterexampleWireError> {
     crate::reference_codec::typed_reference(reference_value)
         .ok_or(CounterexampleWireError::Unspelled("object reference"))
-
 }
 
 /// `reference` in the engine's own spelling, its identity the key text.
@@ -2506,19 +2518,11 @@ fn zero_rational() -> Rational {
     Rational::from_integer(filament_exact::Integer::zero())
 }
 
-/// The written form of a source or model transition: FSpec FR-181's
-/// `{type, operation, receiver, arguments}`, with `operation` spelled by
-/// FR-120's one writer rule.
-///
-/// # Errors
-///
-/// [`CounterexampleWireError::Unspelled`] when the receiver or an argument
-/// text cannot be read as JSON.
-#[implements("FR-120-AC-40")]
+/// Preserve the outcome error vocabulary around the shared source-transition writer.
 pub fn task_source_transition_wire(
     identity: &ModelTransition,
 ) -> Result<Json, CounterexampleWireError> {
-    serde_json::to_value(TransitionIdentity::borrowed(identity))
+    crate::shared_wire::task_source_transition_wire(identity)
         .map_err(|_| CounterexampleWireError::Unspelled("source transition"))
 }
 
