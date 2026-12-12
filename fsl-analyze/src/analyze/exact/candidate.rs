@@ -16,6 +16,7 @@ pub(super) struct NativeProbabilityOperations;
 impl crate::exact_probabilistic::route::ProbabilityOperations for NativeProbabilityOperations {
     type Admission<'a> = NativeProbabilityAdmission<'a>;
 
+    #[implements("FR-204-AC-45")]
     fn admission<'a>(
         &self,
         meter: &'a mut filament_exact::Meter,
