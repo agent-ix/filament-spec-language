@@ -244,25 +244,8 @@ impl BarePackage<'_> {
                 BTreeMap::new(),
             ))));
         }
-        // A package with no serialized Clock type has no clock declaration
-        // table. Match PackageModelInput's existing admission: that one
-        // missing representation is an empty table; other failures still
-        // propagate.
-        let table = match self.clock_declaration_table() {
-            Ok(table) => table,
-            Err(AdmissionFailure::Refused(record))
-                if record.catalog.code() == "unknown_required_feature"
-                    && record.catalog.cause() == "unsupported-feature"
-                    && record.fields.get("reason").map(String::as_str)
-                        == Some("missing-type-representation") =>
-            {
-                fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable::default()
-            }
-            Err(failure) => return Err(failure),
-        };
-        let model = super::state_model::with_population_domains(
-            build(selected, &table)?,
-        );
+        let table = self.clock_declaration_table()?;
+        let model = super::state_model::with_population_domains(build(selected, &table)?);
         Ok(PreparedProtocolModel {
             owner: self.owner(),
             model,

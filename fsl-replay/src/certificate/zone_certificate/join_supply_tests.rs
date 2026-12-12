@@ -2,7 +2,7 @@
 //! The abstract join bundle is admitted against the checked package before
 //! the checker constructs its model input.
 
-use super::AbstractModelJoinSupply;
+use super::{bare_from_abstract_model_join_supply, AbstractModelJoinSupply};
 use fsl_package::V2ReadLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -125,6 +125,57 @@ fn fixture() -> Fixture {
     }
 }
 
+fn equality_fixture() -> Fixture {
+    const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        record Money { amount_minor: Integer; }\n\
+        record MoneyAlt { amount_minor: Integer; }\n\
+        union Shape { Empty, Circle(Integer), Rect(Integer, Integer) }\n\
+        function shape using v(): Shape pure { Shape::Empty }\n\
+        dimension Length;\n\
+        unit Meter: Length = rational(1, 1);\n\
+        function same using v(a: Text[0, 8; nfc], b: Text[0, 8; nfc]): Boolean pure { a = b }\n";
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = crate::DependencyInput::default();
+    let compiled = crate::compile_package(crate::CompileRequest::new(
+        crate::CompileUnit {
+            source: fsl_foundation::SourceIdentity::new("fixture", "equality"),
+            package_name: "fixture".to_owned(),
+            path: "equality.native",
+            bytes: SOURCE.as_bytes(),
+        },
+        &packages,
+        &dependencies,
+        crate::StageLimits::default(),
+        crate::ReplayLimits::default(),
+    ))
+    .expect("the equality source compiles");
+    let package = fsl_package::admit_checked_package(
+        compiled.package().bytes(),
+        &packages,
+        V2ReadLimits::fixture(),
+    )
+    .expect("the compiled package admits");
+    let mut join_budget = V2ReadLimits::fixture().native_join_budget();
+    let identities = fsl_package::identity_rows(compiled.emission(), &package, &mut join_budget)
+        .expect("identity rows");
+    let equality = fsl_package::equality_witness(compiled.emission(), &package, &mut join_budget)
+        .expect("equality rows");
+    assert_eq!(equality.applications().len(), 1, "fixture has one equality");
+    Fixture {
+        package,
+        supply: AbstractModelJoinSupply {
+            identities,
+            equality,
+        },
+    }
+}
+
+fn gate(fixture: &Fixture, supply: &AbstractModelJoinSupply) -> bool {
+    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    bare_from_abstract_model_join_supply::<()>(&fixture.package, supply, &mut budget).is_ok()
+}
+
 fn identity_file(fixture: &Fixture) -> serde_json::Value {
     let bytes = fixture
         .supply
@@ -143,63 +194,137 @@ fn read_identity_file(
     fsl_package::ReadIdentityRows::read(&bytes, &fixture.package, &mut budget)
 }
 
-#[trace("FR-531-AC-51")]
+// Retain every unrelated row. The smaller fixture has no model or
+// tuple rows, so its complete inventory round-trips through of_rows.
+#[trace("FR-245-AC-16")]
 #[test]
-fn missing_model_tuple_row_refuses_before_projection() {
-    let fixture = fixture();
-    let mut file: serde_json::Value = serde_json::from_slice(
-        &fixture
-            .supply
-            .identities
-            .to_bytes(&fixture.package)
-            .expect("identity fixture encodes"),
-    )
-    .expect("identity JSON parses");
-    let tuples = file["model_tuples"]
-        .as_array_mut()
-        .expect("model tuple array");
-    assert!(!tuples.is_empty(), "fixture has a selected model tuple");
-    tuples.pop();
-    let bytes = serde_json::to_vec(&file).expect("identity fixture reserializes");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let refusal = fsl_package::ReadIdentityRows::read(&bytes, &fixture.package, &mut budget)
-        .expect_err("the checked package requires its model tuple row");
-    assert!(matches!(
-        refusal,
-        fsl_package::IdentityFileRefusal::Native(error)
-            if error.code == filament_contract_model::ExactTypeProjectionErrorCode::IncompleteIdentityWitness
-    ));
+fn missing_foreign_duplicate_and_contradictory_source_rows_refuse() {
+    let fixture = equality_fixture();
+    let rows = &fixture.supply.identities;
+    let records = rows.source_records().to_vec();
+    let unions = rows.source_unions().to_vec();
+    let admits = |records, unions| {
+        let identities = fsl_package::ReadIdentityRows::of_rows(
+            &fixture.package,
+            vec![],
+            vec![],
+            records,
+            unions,
+        );
+        gate(
+            &fixture,
+            &AbstractModelJoinSupply {
+                identities,
+                equality: fixture.supply.equality.clone(),
+            },
+        )
+    };
+    assert!(admits(records.clone(), unions.clone()));
+    assert!(!admits(records[1..].to_vec(), unions.clone()));
+    assert!(!admits(records.clone(), vec![]));
+    let mut duplicate = unions.clone();
+    duplicate.push(unions[0].clone());
+    assert!(!admits(records.clone(), duplicate));
+
+    let mut foreign = records.clone();
+    foreign[0].structural_node = serde_json::from_value(json!({
+        "package": "foreign", "path": ["Money"], "ordinal": 0
+    }))
+    .expect("foreign node id");
+    assert!(!admits(foreign, unions.clone()));
+    let mut duplicate = records.clone();
+    duplicate.push(records[0].clone());
+    assert!(!admits(duplicate, unions.clone()));
+    let mut repeated_field = records.clone();
+    repeated_field[0]
+        .members
+        .push(records[0].members[0].clone());
+    assert!(!admits(repeated_field, unions.clone()));
+    let mut conflicting = records.clone();
+    conflicting[0].record_key = records[1].record_key.clone();
+    assert!(!admits(conflicting, unions));
 }
 
-#[trace("FR-531-AC-51")]
+#[trace("FR-245-AC-16", "FR-531-AC-51")]
 #[test]
-fn missing_model_union_row_refuses_before_projection() {
+fn missing_model_rows_or_source_tuple_refuse_before_model_intake() {
     let fixture = fixture();
-    let mut file: serde_json::Value = serde_json::from_slice(
-        &fixture
-            .supply
-            .identities
-            .to_bytes(&fixture.package)
-            .expect("identity fixture encodes"),
-    )
-    .expect("identity JSON parses");
-    let unions = file["model_unions"]
-        .as_array_mut()
-        .expect("model union array");
-    assert!(!unions.is_empty(), "fixture has a selected model union");
-    unions.pop();
-    let bytes = serde_json::to_vec(&file).expect("identity fixture reserializes");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let refusal = fsl_package::ReadIdentityRows::read(&bytes, &fixture.package, &mut budget)
-        .expect_err("the checked package requires its union row");
-    assert!(matches!(
-        refusal,
-        fsl_package::IdentityFileRefusal::Native(error)
-            if error.code == filament_contract_model::ExactTypeProjectionErrorCode::IncompleteIdentityWitness
-    ));
+    let file = identity_file(&fixture);
+    assert!(gate(&fixture, &fixture.supply));
+    for member in [
+        "declarations",
+        "fields",
+        "source_tuples",
+        "model_tuples",
+        "model_unions",
+    ] {
+        let mut changed = file.clone();
+        changed[member]
+            .as_array_mut()
+            .expect("row array")
+            .pop()
+            .expect("selected row");
+        match read_identity_file(&fixture, &changed) {
+            Ok(identities) => {
+                assert!(!matches!(member, "model_tuples" | "model_unions"));
+                let supply = AbstractModelJoinSupply {
+                    identities,
+                    equality: fixture.supply.equality.clone(),
+                };
+                assert!(!gate(&fixture, &supply), "missing {member}");
+            }
+            Err(fsl_package::IdentityFileRefusal::Native(error)) => {
+                assert_eq!(error.code, filament_contract_model::ExactTypeProjectionErrorCode::IncompleteIdentityWitness, "{member}");
+            }
+            Err(error) => panic!("unexpected refusal for {member}: {error:?}"),
+        }
+    }
 }
 
-#[trace("FR-531-AC-13")]
+#[trace("FR-245-AC-16")]
+#[test]
+fn equality_requires_complete_applications_facts_occurrences_and_units() {
+    let fixture = equality_fixture();
+    let rows = &fixture.supply.equality;
+    let applications = rows.applications().to_vec();
+    let facts = rows.facts().to_vec();
+    let units = rows.source_units().to_vec();
+    let admits = |applications, facts, units| {
+        let equality =
+            fsl_package::ReadEqualityRows::of_rows(&fixture.package, applications, facts, units);
+        gate(
+            &fixture,
+            &AbstractModelJoinSupply {
+                identities: fixture.supply.identities.clone(),
+                equality,
+            },
+        )
+    };
+    assert!(admits(applications.clone(), facts.clone(), units.clone()));
+    assert!(!admits(vec![], facts.clone(), units.clone()));
+    assert!(!admits(
+        applications.clone(),
+        facts[1..].to_vec(),
+        units.clone()
+    ));
+    assert!(!admits(applications.clone(), facts.clone(), vec![]));
+    let mut duplicate = applications.clone();
+    duplicate.push(applications[0].clone());
+    assert!(!admits(duplicate, facts.clone(), units.clone()));
+    let mut duplicate = facts.clone();
+    duplicate.push(facts[0].clone());
+    assert!(!admits(applications.clone(), duplicate, units.clone()));
+    let mut wrong_occurrence = applications.clone();
+    wrong_occurrence[0].occurrence.ordinal += 1;
+    assert!(!admits(wrong_occurrence, facts.clone(), units.clone()));
+    let mut unrelated = facts[0].clone();
+    unrelated.occurrence.ordinal += 1;
+    let mut extra = facts;
+    extra.push(unrelated);
+    assert!(!admits(applications, extra, units));
+}
+
+#[trace("FR-531-AC-13", "FR-245-AC-16")]
 #[test]
 fn a_well_formed_alternate_source_record_key_changes_the_admitted_mapping() {
     let fixture = fixture();
@@ -223,6 +348,10 @@ fn a_well_formed_alternate_source_record_key_changes_the_admitted_mapping() {
         fixture.supply.identities.declarations().len(),
         selected_model_records + selected_model_objects,
         "all selected model record and object declarations are carried"
+    );
+    assert!(
+        gate(&fixture, &fixture.supply),
+        "original source supply admits"
     );
     let mut declaration_file = identity_file(&fixture);
     let declarations = declaration_file["declarations"]
@@ -277,6 +406,10 @@ fn a_well_formed_alternate_source_record_key_changes_the_admitted_mapping() {
         identities,
         equality: fixture.supply.equality.clone(),
     };
+    assert!(
+        gate(&fixture, &supply),
+        "all other join inventory is complete"
+    );
     let mut budget = V2ReadLimits::fixture().native_join_budget();
     let bare = fsl_package::BarePackage::new(&fixture.package)
         .with_supply(

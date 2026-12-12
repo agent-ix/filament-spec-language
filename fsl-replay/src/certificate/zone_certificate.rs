@@ -128,8 +128,12 @@ use fsl_eval::simulation::model::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_package::{BarePackage, BareSupply, CheckedPackage, ReadEqualityRows, ReadIdentityRows};
-use fsl_package_base::{AnalysisEmission, EmitRefusal, EmittedPackage, PackageProvision};
+use fsl_package_base::{
+    AnalysisEmission, CheckedPackage, EmitRefusal, EmittedPackage, PackageProvision,
+};
+use fsl_package_read::{
+    equality_file::ReadEqualityRows, BarePackage, BareSupply, ReadIdentityRows,
+};
 use fsl_package_read::{read_import_view, resolve_state_graph_root, AdmittedPackages};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::library::LibraryName;
@@ -144,11 +148,11 @@ use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::IncompleteCause;
+use crate::refinement::read::vocabulary::RefinementRead;
 use crate::refinement::{
     check_initial, check_step, open_systems, CandidateStep, ConcreteStep, RefinementPosition,
     StepVerdict, SubjectRefusal, Taken,
 };
-use crate::refinement::read::vocabulary::RefinementRead;
 use crate::timed::{clock_constraints, follow_carries};
 
 #[cfg(test)]
@@ -199,12 +203,9 @@ pub struct AbstractPackageProvision {
 /// The identity and equality rows admitted beside an abstract package.
 ///
 /// These rows are data for the reader's joins. The zone checker validates
-/// them against the admitted package before model intake and uses them to
-/// associate source records with model identities and equality classes. The
-/// package bytes do not attest which otherwise well-formed row belongs to
-/// which record, so a wrong but valid association can change the model read
-/// by the claim and therefore its verdict. This is the same residual trust in
-/// producer-supplied sidecars that existed before the package-reader cut.
+/// them against the admitted package before opening the two models. The
+/// bytes cannot authenticate every key-to-record association. Both roles
+/// use the checker-owned declarations after the package identities match.
 #[derive(Clone)]
 pub struct AbstractModelJoinSupply {
     /// The exact identity rows supplied for the abstract package.
@@ -273,7 +274,7 @@ pub struct ZoneCertificateRequest<'a> {
     /// Package-route subjects return `Ok(None)`. A typed producer refusal is
     /// retained and consulted only by the refinement path that reads this
     /// provision; other certificate items preserve their existing result.
-    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
+    pub package_provision: Result<Option<PackageProvision>, fsl_package_read::ImportViewRefusal>,
     /// The alias of the model whose time source and timed model the
     /// subject is read under (FR-230).
     pub model: &'a str,
@@ -993,10 +994,6 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     // FR-245 "Refinement form": both packages recompiled, the part's
     // identity compared before any system is opened.
     let opened;
-    let abstract_provision;
-    let mut abstract_admitted;
-    let abstract_bare;
-    let abstract_model;
     let system;
     let (concrete, refined) = match request.item.clone() {
         CertifiedItem::Refinement {
@@ -1045,7 +1042,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &source_provision.closure,
             )
             .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))?;
-            abstract_provision = match abstract_package {
+            let abstract_provision = match abstract_package {
                 Ok(provision) => provision,
                 Err(refusal) => return Err(ZoneCertificateRefusal::Package(Box::new(refusal))),
             };
@@ -1065,7 +1062,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             }
             let abstract_name = LibraryName::new(abstract_provision.package.name())
                 .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-            abstract_admitted = AdmittedPackages::default();
+            let mut abstract_admitted = AdmittedPackages::default();
             read_import_view(
                 &abstract_provision.package,
                 abstract_provision.artifact_identity.clone(),
@@ -1085,25 +1082,16 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             )
             .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
             let mut join_budget = simulation.emit.read_limits().native_join_budget();
-            abstract_bare = bare_from_abstract_model_join_supply(
+            bare_from_abstract_model_join_supply(
                 abstract_checked,
                 &abstract_provision.join_supply,
                 &mut join_budget,
             )?;
-            abstract_model = fsl_eval::simulation::model::PackageModelInput::of_source_objects_with_native_budget(
-                &abstract_bare,
-                simulation.packages,
-                simulation.normalization,
-                &mut join_budget,
-            )
-            .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-            opened = open_systems(
-                &refinement,
-                &simulation,
-                &abstract_model,
-                abstract_initial.to_vec(),
-            )
-            .map_err(subject_refusal)?;
+            // The identities above establish that both roles name this same
+            // package. Reuse the checker-owned source declarations for both.
+            // A byte projection can omit the untimed side of a mixed model.
+            opened = open_systems(&refinement, &simulation, source, abstract_initial.to_vec())
+                .map_err(subject_refusal)?;
             (
                 &opened.concrete,
                 Some(Refined {
@@ -1343,6 +1331,9 @@ fn bare_from_abstract_model_join_supply<'p, O>(
             join_budget,
         )
         .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+    if !bare.has_refinement_supply(join_budget) {
+        return Err(ZoneCertificateRefusal::UnsupportedItem);
+    }
     Ok(bare)
 }
 

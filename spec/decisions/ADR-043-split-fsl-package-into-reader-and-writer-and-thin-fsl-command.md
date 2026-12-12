@@ -278,28 +278,25 @@ facade. Every site in the Context table is cut before the writer is extracted:
    restructure; a wire revision that adds that marker is the follow-up.
 5. **The abstract model's join rows are plain evidence.** A zone refinement
    also carries `AbstractModelJoinSupply`, containing only the emitted
-   identity and equality rows needed to join the admitted abstract package
-   into checker-owned model intake. The package bytes do not confirm that
-   these rows came from the same source operation as the package. The checker
-   joins the supplied rows against the admitted package and uses them only as
-   joins; it does not trust a producer-computed verdict or derived model.
-   Missing rows retain the existing deferred refusal of the reader or
-   projection that needs them; this boundary adds no whole-inventory
-   completeness refusal before model intake.
-   The package-native join rejects a model declaration row whose
-   `original_identity` differs from the admitted declaration at its held
-   structural node. It does accept a swap of the `record_key` values on two
-   held source-record rows when both keys are valid package nodes. That
-   producer-supplied association changes which record key the bare model
-   assigns to each source record and can change which model a claim reaches.
-   The checker validates the rows it joins, but the package does not
-   authenticate that this key-to-record association came from the source
-   operation that emitted the package. The two-row swap is
-   pinned by a test that shows the changed model-world mapping. This semantic
-   residual is separate from the accepted `RawSourceRef` diagnostic-
-   attribution choice above. Deriving these associations from a future wire
-   format that carries the required identities is the follow-up, not a writer
-   call from the checker.
+   identity and equality rows needed to link the source identities
+   to the admitted abstract package. The native joins check node references,
+   owners, forms and occurrences. The checker checks the row counts and
+   refuses missing or failed joins before opening either model. This rule
+   is local to refinement. Slot calls keep their deferred refusals.
+
+   The bytes cannot prove which source operation supplied the rows. For
+   example, changing a model declaration’s `original_identity` fails its
+   join, but swapping two valid source `record_key` values can succeed.
+   A bare world built from those rows associates each name with the other
+   record’s key. A consumer relying on that mapping could accept a claim
+   about the wrong record. The refinement checker can accept the swapped
+   evidence. Once the two admitted packages and refinement nodes match,
+   it opens both models from its own checked source. Thus the swap cannot
+   substitute a declaration in the system it checks. This also preserves
+   the untimed model’s attributes when a mixed package projects only the
+   timed side. The diagnostic-source choice above is independent of this
+   limitation. A future wire format could carry the associations needed
+   to derive both joins from the bytes.
 
 To agree on QSL-4425 before the rank-2 extraction:
 

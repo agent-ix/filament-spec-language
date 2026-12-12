@@ -353,17 +353,22 @@ impl Counter {
     }
 
     fn request(&self) -> CertificateRequest<'_> {
+        let subject =
+            checked_model_subject(&self.subject()).expect("the subject names its package");
+        let selections = fsl_replay::spine::RequestClocks::model_selections(&self.package)
+            .expect("the deep model selects its clock");
+        let package_provision = fsl_package::provide_package(
+            &self.package,
+            &selections,
+            subject.limits.emit,
+            &Cancel::new(),
+        )
+        .map(Some);
         CertificateRequest {
             temporal_clock_selections: &[],
-            subject: checked_model_subject(&self.subject()).expect("the subject names its package"),
+            subject,
             item: CheckItem::Clause { claim: &self.claim },
-            package_provision: fsl_package::provide_package(
-                &self.package,
-                &[],
-                self.subject().simulation.emit,
-                &filament_exact::Cancel::new(),
-            )
-            .map(Some),
+            package_provision,
             smt_encoding: Default::default(),
         }
     }

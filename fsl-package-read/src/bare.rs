@@ -15,11 +15,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ExactTypeProjection,
-    ExactTypeProjectionError, FunctionForm, NativeJoinBudget, RequirementItemRow,
-    ScalarTypeForm, SelectedExactDeclarationForm, SelectedExactDeclarationRow,
-    SelectedExactFieldRow, SelectedExactIdentities, SelectedExactIdentity, SelectedSourceObjectRow,
-    SelectedSourceObjects, SelectedSourceOperationRow, SelectedSourceOperations,
-    SelectedSourceRecordRow, SelectedSourceUnionRow,
+    ExactTypeProjectionError, FunctionForm, NativeJoinBudget, RequirementItemRow, ScalarTypeForm,
+    SelectedExactDeclarationForm, SelectedExactDeclarationRow, SelectedExactFieldRow,
+    SelectedExactIdentities, SelectedExactIdentity, SelectedSourceObjectRow, SelectedSourceObjects,
+    SelectedSourceOperationRow, SelectedSourceOperations, SelectedSourceRecordRow,
+    SelectedSourceUnionRow,
 };
 use filament_exact::{
     EffectiveId, MemberId, MemberOwner, NodeKey, Origin, OriginalDeclarationKey, Role, UnitId,
@@ -729,7 +729,9 @@ impl<'p> BarePackage<'p> {
 
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
-    pub fn equality_decisions(&self) -> &crate::reader_protocol_projection::EqualityDecisions {
+    pub fn equality_decisions(
+        &self,
+    ) -> &crate::reader_protocol_projection::EqualityDecisions {
         &self.equality
     }
 
@@ -2595,6 +2597,7 @@ mod model_enum;
 mod model_tuple;
 mod model_union;
 mod observation;
+mod refinement;
 pub use observation::PreparedProtocolModel;
 mod state_model;
 pub use state_model::{

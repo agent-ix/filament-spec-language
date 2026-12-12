@@ -497,7 +497,8 @@ fn open_systems_inner<'a>(
         meter: concrete.meter,
         emit: concrete.emit,
     };
-    let concrete_system = ModelSystem::over_model(concrete.clone(), concrete_model).map_err(admit)?;
+    let concrete_system =
+        ModelSystem::over_model(concrete.clone(), concrete_model).map_err(admit)?;
     let mut abstract_system =
         ModelSystem::over_model(abstract_request.clone(), abstract_model).map_err(admit)?;
     if mapped {
