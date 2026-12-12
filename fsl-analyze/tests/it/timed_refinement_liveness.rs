@@ -15,7 +15,9 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::timed_refinement::{analyzed, refinement, replay, replay_attempt, safety_request};
+use crate::timed_refinement::{
+    analyzed, certificate_request, obligation, refinement, replay, replay_attempt, safety_request,
+};
 use crate::timed_world::{document, refining, renamed_package, Refining, DENSE};
 
 /// FR-430-AC-5's `Req`: `send` with the precondition `not self.sent` (here
@@ -923,16 +925,27 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
     use fsl_replay::{Certification, ProofBasis, TerminalValue};
 
     let violated = polling(false, false);
-    assert!(matches!(
-        check(&violated).safety,
-        TimedSafetyOutcome::Holds { .. }
-    ));
+    let safety = check(&violated).safety;
+    let TimedSafetyOutcome::Holds { certificate, .. } = &safety else {
+        panic!("safety is proved: {safety:?}");
+    };
+    let checked = fsl_replay::check_zone_certificate(
+        certificate_request(&violated),
+        &obligation(&violated),
+        &fsl_replay::read_stored_certificate(certificate).expect("a stored zone matrix"),
+        fsl_replay::CertificateCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(checked, Ok(fsl_replay::ZoneCertificateVerdict::Accepted)),
+        "checker accepts the liveness route's safety certificate: {checked:?}"
+    );
     let record = analyzed(&violated);
     let terminal = record.terminal().expect("a terminal record");
     assert!(matches!(
         (*terminal.value()).native_value(),
         TerminalValue::Refuted
-    ));
+    ), "value={:?}, record={record:#?}", terminal.value().native_value());
     let counterexample = record.counterexample().expect("the replayed lasso");
     assert!(counterexample.lasso.is_some(), "{counterexample:?}");
     assert!(matches!(

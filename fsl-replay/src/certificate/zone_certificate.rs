@@ -199,8 +199,12 @@ pub struct AbstractPackageProvision {
 /// The identity and equality rows admitted beside an abstract package.
 ///
 /// These rows are data for the reader's joins. The zone checker validates
-/// them against the admitted package before model intake; they do not decide
-/// the certificate verdict or its identity.
+/// them against the admitted package before model intake and uses them to
+/// associate source records with model identities and equality classes. The
+/// package bytes do not attest which otherwise well-formed row belongs to
+/// which record, so a wrong but valid association can change the model read
+/// by the claim and therefore its verdict. This is the same residual trust in
+/// producer-supplied sidecars that existed before the package-reader cut.
 #[derive(Clone)]
 pub struct AbstractModelJoinSupply {
     /// The exact identity rows supplied for the abstract package.
@@ -1086,10 +1090,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &abstract_provision.join_supply,
                 &mut join_budget,
             )?;
-            abstract_model = fsl_eval::simulation::model::PackageModelInput::of(
+            abstract_model = fsl_eval::simulation::model::PackageModelInput::of_source_objects_with_native_budget(
                 &abstract_bare,
                 simulation.packages,
                 simulation.normalization,
+                &mut join_budget,
             )
             .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
             opened = open_systems(

@@ -87,8 +87,12 @@ pub(crate) fn free_delay_world(abstract_guard: &str) -> Refining {
 
 /// FR-245's request for checking a certificate of `world`'s one refinement.
 pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_> {
+    let mut concrete = world.concrete_request();
+    concrete.emit = concrete
+        .emit
+        .with_read(fsl_package::V2ReadLimits::fixture());
     ZoneCertificateRequest {
-        subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
+        subject: fsl_replay::checked_subject(&concrete, Vec::new())
             .expect("the zone subject names its package"),
         package_provision: Ok(Some(crate::timed_world::package_provision(
             &world.package,
@@ -108,37 +112,64 @@ pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_
 pub(crate) fn abstract_package_provision(world: &Refining) -> fsl_replay::AbstractPackageProvision {
     let package = &world.package;
     let limits = fsl_package::EmitLimits::fixture();
-    let selections =
-        fsl_replay::spine::RequestClocks::model_selections(package).unwrap_or_default();
-    let provision =
-        fsl_package::provide_package(package, &selections, limits, &filament_exact::Cancel::new())
-            .expect("the abstract package provision is available");
+    let selections = fsl_replay::spine::RequestClocks::model_selections(package)
+        .expect("the abstract package clock selections are available");
+    let provision = fsl_package::provide_package(
+        package,
+        &selections,
+        limits,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the abstract package provision is available");
     let fsl_package_base::AnalysisEmission::Complete(emission) = provision.emission else {
         panic!("the abstract package provision emits the package")
     };
-    let read = fsl_package::read_evaluation_emission(
+    let identity = fsl_semantics::library::LibraryName::new(emission.package().name())
+        .expect("the abstract package has a library identity");
+    let mut admitted = fsl_package::AdmittedPackages::default();
+    fsl_package::read_import_view(
         package,
         &emission,
-        fsl_semantics::library::LibraryName::new(emission.package().name())
-            .expect("the abstract package has a library identity"),
+        identity.clone(),
         world.packages(),
+        &mut admitted,
         limits.read_limits(),
         limits,
-        fsl_package::SourceWitnessSupplier::new(&emission),
     )
-    .expect("the abstract package reads back");
-    let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut join_budget)
+    .expect("the abstract package import view reads back");
+    let admitted_package = admitted
+        .package(&identity)
+        .expect("the abstract package is admitted");
+    let mut join_budget = limits
+        .read_limits()
+        .with_storage(1 << 24)
+        .native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, admitted_package, &mut join_budget)
         .expect("the abstract package identity rows read");
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut join_budget)
+    let equality = fsl_package::equality_witness(&emission, admitted_package, &mut join_budget)
         .expect("the abstract package equality rows read");
+    let supply = fsl_replay::AbstractModelJoinSupply {
+        identities,
+        equality,
+    };
+    let mut validation_budget = limits
+        .read_limits()
+        .with_storage(1 << 24)
+        .native_join_budget();
+    let bare = fsl_package::BarePackage::new(admitted_package)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &supply.identities,
+                equality: Some(&supply.equality),
+            },
+            &mut validation_budget,
+        )
+        .expect("the authentic abstract join supply validates");
+    assert!(bare.has_complete_model_supply());
     fsl_replay::AbstractPackageProvision {
         package: emission.package().clone(),
         artifact_identity: emission.artifact_identity().clone(),
-        join_supply: fsl_replay::AbstractModelJoinSupply {
-            identities,
-            equality,
-        },
+        join_supply: supply,
     }
 }
 

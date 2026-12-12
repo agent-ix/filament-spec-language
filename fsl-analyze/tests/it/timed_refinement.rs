@@ -1218,6 +1218,14 @@ fn analyzed_with_reference_budget(
         analyze_items, timed_refinement_item, Engines, TimedRefinementItem,
     };
     let mut request = safety_request(world);
+    // The independent checker now validates the carried abstract identity and
+    // equality rows under the caller's native-join storage allowance. Test
+    // that route with the finite published fixture allowance rather than the
+    // fixture's otherwise-zero fallback.
+    request.concrete.emit = request
+        .concrete
+        .emit
+        .with_read(fsl_package::V2ReadLimits::fixture());
     if let Some((budget, identity)) = reference_budget {
         request.concrete.input = request
             .concrete
