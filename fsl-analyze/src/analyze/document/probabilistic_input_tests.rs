@@ -30,7 +30,6 @@ pub(super) fn checked_package() -> CheckedPackage {
 }
 
 #[test]
-#[trace("FR-741-AC-2")]
 fn source_selection_does_not_treat_raw_only_probabilistic_input_as_absent() {
     let package = checked_package();
     let selection = ItemSelection {
@@ -61,7 +60,6 @@ fn source_selection_does_not_treat_raw_only_probabilistic_input_as_absent() {
 /// A malformed edge value follows the same item-level resolution path as
 /// a malformed probabilistic selection from the request.
 #[test]
-#[trace("FR-741-AC-2")]
 fn invalid_typed_probabilistic_input_keeps_the_item_level_invalid_value() {
     let resolved = resolve_probabilistic_input(
         RequestIndex::new(3),
