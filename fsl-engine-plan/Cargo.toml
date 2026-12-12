@@ -29,10 +29,6 @@ fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
 
-[[test]]
-name = "it"
-path = "tests/it/main.rs"
-
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
