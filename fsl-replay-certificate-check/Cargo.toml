@@ -9,7 +9,7 @@ description = "ADR-039 rank 2 independent certificate checking and replay reques
 
 [features]
 default = []
-test-support = ["fsl-package/test-support", "fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
+test-support = ["fsl-package-read/test-support", "fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
 
 [dependencies]
 fsl-replay-base = { workspace = true }
@@ -19,7 +19,6 @@ fsl-cst = { path = "../fsl-cst" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-foundation = { path = "../fsl-foundation" }
-fsl-package = { path = "../fsl-package" }
 fsl-package-read = { path = "../fsl-package-read" }
 fsl-package-base = { workspace = true, features = ["std"] }
 fsl-semantics = { path = "../fsl-semantics" }
@@ -49,7 +48,7 @@ fsl-model-intake = { path = "../fsl-model-intake" }
 filament-checked = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 filament-exact = { workspace = true, features = ["test-support"] }
-fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-package-read = { path = "../fsl-package-read", features = ["test-support"] }
 
 [lints.rust]
 unsafe_code = "forbid"

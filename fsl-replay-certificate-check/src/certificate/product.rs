@@ -115,7 +115,9 @@ pub type PackageHyperClosureRequest<'a> = ProductClosureRequest<'a>;
 #[doc(hidden)]
 pub trait ProductInputs<'a> {
     fn model_subjects(&self) -> Vec<ModelSubject<'a>>;
-    fn hyper_clause(&self) -> Result<std::borrow::Cow<'a, CheckedHyperClause>, ProductClosureRefusal>;
+    fn hyper_clause(
+        &self,
+    ) -> Result<std::borrow::Cow<'a, CheckedHyperClause>, ProductClosureRefusal>;
 }
 
 impl<'a> ProductInputs<'a> for ProductClosureRequest<'a> {
@@ -135,7 +137,6 @@ impl<'a> ProductInputs<'a> for ProductClosureRequest<'a> {
         admission::hyper_clause(&self.subject)
             .map_err(|_| ProductClosureRefusal::Input("checked-hyper-clause"))
     }
-
 }
 
 impl<'a> ProductClosureRequest<'a> {
@@ -179,9 +180,8 @@ pub fn check_model_relation_closure(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
-    let descriptor =
-        admission::relation_descriptor(&request.subject)
-            .map_err(|_| ProductClosureRefusal::Input("checked-relation"))?;
+    let descriptor = admission::relation_descriptor(&request.subject)
+        .map_err(|_| ProductClosureRefusal::Input("checked-relation"))?;
     let subjects = request.model_subjects();
     let first = request
         .subject

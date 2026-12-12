@@ -166,14 +166,6 @@ impl ReproducedProbabilityWitness {
 }
 
 /// A refutation reproduced by the qualified core. No caller can construct it.
-///
-/// ```compile_fail,E0451
-/// use fsl_replay::{ReproducedProbabilityWitness, ProbabilisticCounterexample};
-/// use filament_exact::Rational;
-/// fn forge(evidence: ProbabilisticCounterexample, mass: Rational) {
-///     let _ = ReproducedProbabilityWitness { evidence, mass };
-/// }
-/// ```
 #[derive(Clone, Debug)]
 pub struct ReproducedProbabilityWitness {
     evidence: ProbabilisticCounterexample,

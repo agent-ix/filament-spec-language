@@ -41,7 +41,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::smt::{
     RefinementCertificateRequest, RefinementQueryKind, SmtEncodingRefusal, SmtItem, SmtQueryKind,
 };
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
 use super::alethe::{read_proof, read_query, Proof, ProofOutcome, Query, Reading};

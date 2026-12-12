@@ -352,8 +352,7 @@ pub(crate) fn protocol_successors_and_terminal(
 /// [`protocol_successors_and_terminal`] with what a method bound (the
 /// memory bound, the live-instance bound) left of the state unexpanded.
 #[implements("FR-148-AC-11")]
-#[doc(hidden)]
-pub fn protocol_successors_cut_and_terminal(
+fn protocol_successors_cut_and_terminal(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
 ) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionStop> {

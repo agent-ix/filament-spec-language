@@ -928,7 +928,7 @@ fn inductive_row(
 ) -> Result<Row, HyperSettleRefusal> {
     let mut native_stop = None;
     let derived = with_hyper_replay(item, limits, cancel, |request| {
-        use fsl_replay_certificate_check::proof_result::diagnostics::{hyper_initials, HyperInitials};
+        use fsl_replay_certificate_check::settlement_diagnostics::{hyper_initials, HyperInitials};
         hyper_initials(&request.subject).and_then(|initials| {
             let universal_match = match initials {
                 HyperInitials::Empty => return Ok(row_inconclusive(InconclusiveCause::NoInitialState)),

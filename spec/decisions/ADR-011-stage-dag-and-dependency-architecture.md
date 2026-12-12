@@ -738,6 +738,12 @@ The crate graph in §7 illustrates the design; the policy is authoritative for
 allowed crate edges. Source-level construction and facade boundaries remain
 under FR-060, and qualified-core ambient-input checks remain under FR-284.
 
+Layer A remains below the command layer: no layer-A crate, including
+`fsl-monitor`, may depend on `fsl-command`. Offline `monitor_root` belongs to
+`fsl-analyze`; callers reach it through the higher-level analysis facade.
+`fsl-command` may depend on `fsl-analyze`, but the runtime monitor library
+does not depend upward on the command adapter.
+
 The root crate, `filament-spec-language`, keeps editor tooling and the remaining
 seam modules (§6.2), and builds no user binary (FR-287). `command` and
 `formal_source` live in `fsl-command`; the root defines and re-exports

@@ -15,7 +15,8 @@ use fixture::*;
 
 #[test]
 #[trace("FR-621-AC-34", "FR-621-AC-35", "FR-895-AC-58")]
-fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints() {
+fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
+) -> Result<(), crate::NativeProtocolPrefixRefusal> {
     // This is numeric representation admission, not a constructed native fact.
     let original: Value = serde_json::from_str(
         r#"{"items":[{"request_index":0,"payload":1.25},{"request_index":1,"payload":2.50}]}"#,
@@ -26,7 +27,7 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints() 
         serde_json::from_str(r#"{"ratio":1.125,"small":1e-7}"#).unwrap();
     let bytes = serde_json::to_vec(&candidate).unwrap();
     assert_eq!(
-        ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original),
+        ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original)?,
         candidate
     );
     let mut changed = candidate.clone();
@@ -87,19 +88,21 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints() 
         Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
             if pointer == "/items/2/payload"
     ));
+    Ok(())
 }
 
 #[test]
 #[trace("FR-621-AC-35", "FR-895-AC-57", "FR-895-AC-58")]
-fn mixed_item_number_reads_keep_original_admission_and_first_denial() {
+fn mixed_item_number_reads_keep_original_admission_and_first_denial(
+) -> Result<(), crate::NativeProtocolPrefixRefusal> {
     let original = json!({"items":[{},{"payload":2}]});
     let bytes = br#"{"items":[{"ratio":1.25,"small":1e-7},{"payload":2}]}"#;
     let measured = original_budget(1_000_000, 1_000_000);
-    ordinary(&measured, bytes, &original);
+    ordinary(&measured, bytes, &original)?;
     let spent = measured.0.lock().unwrap().consumed();
     assert!(spent.work > 0 && spent.storage > 0);
     let exact = original_budget(spent.work, spent.storage);
-    ordinary(&exact, bytes, &original);
+    ordinary(&exact, bytes, &original)?;
     assert_eq!(exact.0.lock().unwrap().consumed(), spent);
     for (work, storage, kind) in [
         (spent.work - 1, spent.storage, NativeJoinChargeKind::Work),
@@ -187,4 +190,5 @@ fn mixed_item_number_reads_keep_original_admission_and_first_denial() {
         assert_eq!(original_budget.0.lock().unwrap().consumed().work, 0);
         assert_eq!(original_budget.0.lock().unwrap().consumed().storage, 0);
     }
+    Ok(())
 }

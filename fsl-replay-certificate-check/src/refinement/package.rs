@@ -5,7 +5,8 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
 use fsl_eval::simulation::model::PackageModelInput;
-use fsl_package::{BarePackage, RefinementView};
+use fsl_package_read::bare::BarePackage;
+use fsl_package_read::refinement_view::RefinementView;
 use fsl_semantics::check::AbstractSide;
 use ix_trace_rs::implements;
 
@@ -452,31 +453,28 @@ step Impl::Counter::retryB -> stutter;
             source,
             serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
         );
-        let emitted = fsl_package::emit(
-            world.package(),
-            &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),
-        )
+        let emitted = fsl_replay_spine::spine::fixture_emission(world.package())
         .expect("the checked protocol package emits");
-        let read = fsl_package::read_evaluation_emission(
+        let read = fsl_package_read::source_read::read_evaluation_emission(
             world.package(),
             &emitted,
             fsl_semantics::library::LibraryName::new(emitted.package().name())
                 .expect("library identity"),
             world.package_provision(),
             fsl_package_base::V2ReadLimits::fixture(),
-            fsl_package_base::EmitLimits::fixture(),
-            fsl_package::SourceWitnessSupplier::new(&emitted),
+            &std::collections::BTreeMap::new(),
+            fsl_package_read::source_read::SourceWitnessSupplier::new(&emitted),
         )
         .expect("the protocol package reads");
         let admitted = read.admitted();
         let mut budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
-        let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget)
+        let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, &mut budget)
             .expect("original identities");
-        let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget)
+        let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, &mut budget)
             .expect("original equality");
         let bare = BarePackage::new(admitted)
             .with_supply(
-                fsl_package::BareSupply {
+                fsl_package_read::bare::BareSupply {
                     identities: &identities,
                     equality: Some(&equality),
                 },
@@ -489,7 +487,7 @@ step Impl::Counter::retryB -> stutter;
             ModelNormalizationLimits::default(),
         ) {
             Err(fsl_eval::simulation::model::PendingPackageForm::Form {
-                form: fsl_package::UnreadModelForm::State,
+                form: fsl_package_read::model_input_form::UnreadModelForm::State,
                 node,
             }) => node,
             _ => panic!("ordinary model intake must retain its typed unread-state boundary"),
@@ -501,31 +499,31 @@ step Impl::Counter::retryB -> stutter;
             .find(|node| node.semantic_form.as_ref() == "refinement")
             .expect("one refinement");
         let view =
-            fsl_package::AnalysisView::refinement(&bare, &node.node_id).expect("protocol view");
+            fsl_package_read::analysis_view::AnalysisView::refinement(&bare, &node.node_id).expect("protocol view");
         assert!(view.steps().iter().all(|row|
             row.source_node.as_ref() == view.objects().first().map(|object| &object.concrete_type)),
             "the compiler's catalogued operation rows retain their actual declaring model type, not a synthesized anchor");
-        let foreign_read = fsl_package::read_evaluation_emission(
+        let foreign_read = fsl_package_read::source_read::read_evaluation_emission(
             world.package(),
             &emitted,
             fsl_semantics::library::LibraryName::new(emitted.package().name())
                 .expect("same library identity"),
             world.package_provision(),
             fsl_package_base::V2ReadLimits::fixture(),
-            fsl_package_base::EmitLimits::fixture(),
-            fsl_package::SourceWitnessSupplier::new(&emitted),
+            &std::collections::BTreeMap::new(),
+            fsl_package_read::source_read::SourceWitnessSupplier::new(&emitted),
         )
         .expect("a separate bounded read of the same compiler emission");
         let foreign_bare = BarePackage::new(foreign_read.admitted())
             .with_supply(
-                fsl_package::BareSupply {
+                fsl_package_read::bare::BareSupply {
                     identities: &identities,
                     equality: Some(&equality),
                 },
                 &mut budget,
             )
             .expect("the separate read joins its authentic witnesses");
-        let foreign_view = fsl_package::AnalysisView::refinement(&foreign_bare, &node.node_id)
+        let foreign_view = fsl_package_read::analysis_view::AnalysisView::refinement(&foreign_bare, &node.node_id)
             .expect("same node ordinal and nominal refinement in the separate owner");
         let cancel = filament_exact::Cancel::new();
         for views in [&[][..], std::slice::from_ref(&foreign_view)] {
@@ -534,7 +532,7 @@ step Impl::Counter::retryB -> stutter;
                 &bare, views, world.package_provision(), ModelNormalizationLimits::default(),
                 &cancel, &mut budget,
             ), Err(fsl_eval::simulation::model::PendingPackageForm::Form {
-                form: fsl_package::UnreadModelForm::State, node,
+                form: fsl_package_read::model_input_form::UnreadModelForm::State, node,
             }) if node == unread_transition),
                 "unselected or foreign same-nominal rows cannot authorize a transition"
             );

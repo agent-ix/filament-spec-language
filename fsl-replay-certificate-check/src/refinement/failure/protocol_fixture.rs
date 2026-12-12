@@ -9,7 +9,7 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;

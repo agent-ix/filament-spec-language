@@ -56,8 +56,8 @@ use crate::proof_result::refinement_values::{
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
-use crate::refinement::Undetermined;
-use crate::refinement::{
+use fsl_replay_certificate_check::refinement::Undetermined;
+use fsl_replay_certificate_check::refinement::{
     LivenessHalf, ProtocolAssumptionWitness, RefinementOutcome, SafetyOutcome, SafetyUndecided,
 };
 
@@ -899,7 +899,9 @@ mod retained_replay_tests {
         });
         let reproduced = RetainedRefinementTraceSettlement::try_retain(
             RefinementTraceSettlement::Reproduced {
-                failure: crate::refinement::RefinementFailure::InitialNotAbstract { initial: 0 },
+                failure: fsl_replay_certificate_check::refinement::RefinementFailure::InitialNotAbstract {
+                    initial: 0,
+                },
                 mapped: Vec::new(),
             },
             &mut inline_owner,

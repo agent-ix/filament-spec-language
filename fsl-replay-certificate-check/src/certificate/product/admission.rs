@@ -81,7 +81,7 @@ pub(crate) fn relation_descriptor(
     request: &CheckedProductSubject<'_>,
 ) -> Result<fsl_eval::simulation::model::ModelRelationDescriptor, ReplayRefusal> {
     use fsl_eval::simulation::model::ModelRelationDescriptor;
-    use fsl_package::AnalysisView;
+    use fsl_package_read::analysis_view::AnalysisView;
     let first = request
         .subjects
         .first()
@@ -113,10 +113,10 @@ pub(crate) fn relation_descriptor(
                 .find(|row| {
                     package.node_key(&row.declaration).as_ref() == Some(request.claim.node())
                         && row.occurrence.ordinal == request.claim.origin().ordinal()
-                        && row.occurrence.role == fsl_package::CheckedOccurrenceRole::Claim
+                        && row.occurrence.role == filament_contract_model::CheckedOccurrenceRole::Claim
                 })
                 .ok_or_else(|| shape_error("claim does not select an admitted relation"))?;
-            let selected = fsl_package::ClaimOccurrence {
+            let selected = fsl_package_read::analysis_view::ClaimOccurrence {
                 declaration: row.declaration.clone(),
                 occurrence: row.occurrence.clone(),
             };

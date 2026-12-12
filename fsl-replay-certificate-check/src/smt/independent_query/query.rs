@@ -28,7 +28,7 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedNode;
 use filament_exact::Integer;
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_package::PackageTerminalDeclaration;
+use fsl_package_read::source_read::PackageTerminalDeclaration;
 
 use super::expression::{Reader, Sym, Views};
 use super::layout::{StateCopy, StateLayout, StateRef};
@@ -531,7 +531,7 @@ pub(crate) fn encode_smt_query(
     };
     // Row 15 `candidates`, then row 16 `out-of-fragment` of the reading.
     let first = first?;
-    let terminals = fsl_package::resolve_terminals(symbolic.package)
+    let terminals = fsl_package_read::source_read::resolve_terminals(symbolic.package)
         .map_err(|_| fault("the package's terminal nodes did not resolve"))?;
     Query {
         kind,
@@ -571,7 +571,7 @@ struct Query<'q, 'a> {
     limits: &'q SmtEncodingLimits,
     /// FR-411: the package's `terminal` declarations, read from its emitted
     /// `temporal`/`terminal` nodes.
-    terminals: Vec<fsl_package::PackageTerminal<'a>>,
+    terminals: Vec<fsl_package_read::source_read::PackageTerminal<'a>>,
 }
 
 impl Query<'_, '_> {

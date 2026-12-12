@@ -395,14 +395,15 @@ fn exact_probabilistic_and_certificate_paths_run_every_probability_check_module(
     for path in [
         "fsl-analyze/src/analyze/exact.rs",
         "fsl-analyze/src/analyze/exact/measure.rs",
-        "fsl-analyze/src/exact_probabilistic.rs",
-        "fsl-analyze/src/exact_probabilistic/build.rs",
+        "fsl-engine-probabilistic/src/exact_probabilistic.rs",
+        "fsl-engine-probabilistic/src/exact_probabilistic/build.rs",
         "fsl-replay/src/certificate.rs",
         "fsl-replay-certificate-check/src/certificate.rs",
         "fsl-replay/src/probability_certificate.rs",
         "fsl-replay-certificate-check/src/probability_certificate.rs",
-        "fsl-replay/src/exact_probabilistic.rs",
-        "fsl-replay/src/spine.rs",
+        "fsl-replay-base/src/exact_probabilistic.rs",
+        "fsl-replay/src/spine/call_site.rs",
+        "fsl-replay-spine/src/spine.rs",
         "fsl-semantics-check/src/check/probabilistic.rs",
         "fsl-semantics-check/src/check/probabilistic/model.rs",
         "fsl-semantics-check/src/check/mod.rs",
@@ -423,15 +424,16 @@ fn replay_surface_and_certificate_dependencies_run_every_probability_check_modul
         "fsl-replay-certificate-check/src/lib.rs",
         "fsl-replay/Cargo.toml",
         "fsl-replay-certificate-check/Cargo.toml",
-        "fsl-replay/src/product_action.rs",
-        "fsl-replay/src/identity.rs",
-        "fsl-replay/src/limits.rs",
+        "fsl-replay-base/src/product_action.rs",
+        "fsl-replay-base/src/identity.rs",
+        "fsl-replay-base/src/limits.rs",
         "fsl-replay/src/proof_result.rs",
         "fsl-replay/src/outcome.rs",
-        "fsl-replay/src/request.rs",
+        "fsl-replay/src/request/facade_tests.rs",
+        "fsl-replay-base/src/request.rs",
         "fsl-replay-certificate-check/src/request.rs",
         "fsl-replay/src/statistical.rs",
-        "fsl-replay/src/model_check/limits.rs",
+        "fsl-replay-base/src/model_check/limits.rs",
     ] {
         let recipe = plan(workspace_root(), &[path]);
         assert!(
@@ -443,7 +445,13 @@ fn replay_surface_and_certificate_dependencies_run_every_probability_check_modul
 
 #[test]
 fn unrelated_replay_paths_do_not_run_the_probability_check() {
-    let recipe = plan(workspace_root(), &["fsl-replay/src/refinement.rs"]);
+    let recipe = plan(
+        workspace_root(),
+        &[
+            "fsl-replay/src/refinement_query.rs",
+            "fsl-replay-certificate-check/src/refinement.rs",
+        ],
+    );
     assert!(!recipe
         .selectors
         .iter()
@@ -607,7 +615,7 @@ fn churn_regression_paths_select_their_exact_tagged_guards() {
     );
     let replay = plan(workspace_root(), &["fsl-replay/src/lib.rs"]);
     assert!(replay.selectors.iter().any(|selector| {
-        selector.package == "xtask"
+        selector.package == "arch-lint"
             && selector.target == TestTarget::Library
             && selector.filter.as_deref()
                 == Some("canonical_types::tests::replay_origin_reexport_names_exact_owner_path")
@@ -627,7 +635,7 @@ fn churn_regression_paths_select_their_exact_tagged_guards() {
     let model = plan(workspace_root(), &["fsl-eval/src/simulation/model.rs"]);
     assert!(model.selectors.iter().any(|selector| {
         selector.package == "fsl-analyze"
-            && selector.target == TestTarget::Integration("it_model_check".to_owned())
+            && selector.target == TestTarget::Integration("it_protocol".to_owned())
             && selector.filter.as_deref()
                 == Some("protocol_bounded_lasso::echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps")
             && selector.exact

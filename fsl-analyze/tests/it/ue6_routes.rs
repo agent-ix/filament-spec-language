@@ -467,7 +467,7 @@ fn ue6_model_system_refused_only_carries_no_undefined_contract() {
 
 // ---- source scan ----
 
-/// The source files of fsl-eval, fsl-analyze and fsl-replay under `src/`.
+/// Scan the evaluator, analyzer, explicit producer and every replay source root.
 fn sources() -> Vec<(String, String)> {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("a source directory") {
@@ -481,7 +481,15 @@ fn sources() -> Vec<(String, String)> {
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
-    for krate in ["fsl-eval", "fsl-analyze", "fsl-replay"] {
+    for krate in [
+        "fsl-eval",
+        "fsl-analyze",
+        "fsl-engine-explicit",
+        "fsl-replay",
+        "fsl-replay-base",
+        "fsl-replay-spine",
+        "fsl-replay-certificate-check",
+    ] {
         walk(&root.join(krate).join("src"), &mut files);
     }
     files.sort();
@@ -557,12 +565,21 @@ fn pair_functions(text: &str) -> Vec<String> {
 const UNIONS: &[(&str, &str)] = &[
     // Each of the six asks "is any conjunction undefined or refused", to
     // decide whether successors are known; none picks between the two.
-    ("fsl-analyze/src/model_check/liveness.rs", "successors"),
-    ("fsl-analyze/src/model_check/hyper/single.rs", "witness"),
+    (
+        "fsl-engine-explicit/src/model_check/liveness.rs",
+        "successors",
+    ),
+    (
+        "fsl-engine-explicit/src/model_check/hyper/single.rs",
+        "witness",
+    ),
     ("fsl-eval/src/hyper/product.rs", "leaves_successors_unknown"),
     ("fsl-eval/src/hyper/joint.rs", "stepping"),
     // Replay's own readers stay independent of the producers (FR-1051).
-    ("fsl-replay-certificate-check/src/certificate/state_graph.rs", "explore"),
+    (
+        "fsl-replay-certificate-check/src/certificate/state_graph.rs",
+        "explore",
+    ),
     (
         "fsl-replay-certificate-check/src/model_check/hyper_replay.rs",
         "drops_a_member",

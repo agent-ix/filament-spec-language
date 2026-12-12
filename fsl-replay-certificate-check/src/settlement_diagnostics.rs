@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Facts for protocol and hyper settlement over the checked owner. Only
 //! diagnostic values and typed stops cross the checker boundary.
-use crate::certificate::subject::{protocol_subject, subject_simulation, CheckedProductSubject, ProtocolCheckSubject};
+use crate::certificate::subject::{
+    protocol_subject, subject_simulation, CheckedProductSubject, ProtocolCheckSubject,
+};
 use crate::execute::ReplayRefusal;
 use crate::model_check::hyper_replay::subject::with_subjects;
-use fsl_replay_base::proof_result::RecordWarning;
 use filament_exact::{Value, ValueType};
 use fsl_eval::simulation::model::{ModelSystem, ProtocolDefinition};
-use fsl_eval::simulation::protocol::{load_buffering_shapes,package_load_buffering_shapes, PackageProtocolProgram, ProtocolRefusal};
-use fsl_eval::simulation::{ExpansionStop,TransitionSystem};
+use fsl_eval::simulation::protocol::{
+    load_buffering_shapes, package_load_buffering_shapes, PackageProtocolProgram, ProtocolRefusal,
+};
+use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
+use fsl_replay_base::proof_result::RecordWarning;
 
 /// Whether the admitted protocol carries a channel bound.
 #[doc(hidden)]
 pub fn has_channels(subject: &ProtocolCheckSubject<'_>) -> bool {
-    subject_simulation(&subject.model).input.protocol_definition(&subject.protocol)
+    subject_simulation(&subject.model)
+        .input
+        .protocol_definition(&subject.protocol)
         .is_some_and(|definition| match definition {
             ProtocolDefinition::Source(protocol) => !protocol.channels().is_empty(),
             ProtocolDefinition::Package(form) => !form.channels.is_empty(),
@@ -24,7 +30,8 @@ pub fn has_channels(subject: &ProtocolCheckSubject<'_>) -> bool {
 #[doc(hidden)]
 pub fn activates_on_each(subject: &ProtocolCheckSubject<'_>) -> bool {
     let input = subject_simulation(&subject.model).input;
-    input.protocol_definition(&subject.protocol)
+    input
+        .protocol_definition(&subject.protocol)
         .is_some_and(|definition| input.protocol_activates_on_each(&definition))
 }
 
@@ -86,7 +93,6 @@ pub fn load_buffering_warnings(
         .collect())
 }
 
-
 /// Initial-state facts required before an inductive hyper proof can settle.
 #[doc(hidden)]
 pub enum HyperInitials {
@@ -106,6 +112,8 @@ pub fn hyper_initials(subject: &CheckedProductSubject<'_>) -> Result<HyperInitia
                 Err(stop) => return Ok(HyperInitials::Stopped(stop)),
             }
         }
-        Ok(HyperInitials::Present { universal_match: fsl_semantics::source::has_universal_match(clause) })
+        Ok(HyperInitials::Present {
+            universal_match: fsl_semantics::source::has_universal_match(clause),
+        })
     })
 }

@@ -10,7 +10,7 @@ use fsl_replay_spine::spine::{
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::{source::Source, SourceIdentity};
-use fsl_package as pkg;
+use fsl_package_base as pkg;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// One unit through all four operations, over a handle nobody cancels: the

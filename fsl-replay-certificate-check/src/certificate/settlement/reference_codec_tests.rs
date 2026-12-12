@@ -17,7 +17,7 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
     use crate::{reference_fixture, ReferenceCodec};
     use filament_semantic_value::model_transition::ModelTransition;
     use fsl_eval::execution::{PrepareLimits, SuppliedBackends};
-    use fsl_package::ReferenceCatalog;
+    use fsl_package_read::reference_catalog::ReferenceCatalog;
     use fsl_semantics::model::intake::SelectedModels;
     use fsl_semantics::model::observation::{
         admit_current_snapshot, DocumentRef, ObservationLimits,

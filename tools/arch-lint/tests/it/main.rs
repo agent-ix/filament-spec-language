@@ -3,6 +3,7 @@
 
 mod checker_wire_imports;
 mod default_feature_lib;
+mod feature_restrictions;
 mod layering;
 mod read_errors;
 mod size_ratchet;

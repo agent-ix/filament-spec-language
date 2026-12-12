@@ -3,14 +3,15 @@
 
 #[path = "../../../../fsl-replay-certificate-check/src/model_check/replay/ordinary_item_fixture.rs"]
 mod fixture;
-use fixture::{ordinary, original_budget, LOCUS};
 use filament_exact::Cancel;
+use fixture::{ordinary, original_budget, LOCUS};
 use ix_trace_rs::trace;
 use serde_json::Value;
 
 #[test]
 #[trace("FR-621-AC-33", "FR-621-AC-35")]
-fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader() {
+fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
+) -> Result<(), fsl_replay_base::NativeProtocolPrefixRefusal> {
     use fsl_replay_settle::model_check::settle::{Execution, ResultLabel, Truth};
     let record = crate::StateGraphRecord {
         value: crate::TerminalValue::Refuted,
@@ -66,7 +67,7 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader() {
     let bytes = serde_json::to_vec(&candidate).unwrap();
     let shared = crate::read_outcome_document(&bytes)
         .expect("the original ordinary outcome reader admits these exact scalar values");
-    let actual = ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original);
+    let actual = ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original)?;
     assert_eq!(actual["items"][0], shared.items()[0]);
     assert_eq!(
         actual["items"][0]["ordinary_detail"],
@@ -87,4 +88,5 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader() {
         ),
         "the existing strict operation keeps its original contract"
     );
+    Ok(())
 }

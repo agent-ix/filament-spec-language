@@ -16,6 +16,7 @@
 //! An SMT temporal proof settles through [`settle_smt_proof`], which invokes
 //! FR-314's [`check_smt_proof`] only when the outcome carries a certificate.
 
+use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 use fsl_replay_base::model_check::outcome::UndecidedCauseExt as _;
 pub use crate::proof_result::verdict_label::Truth;
 pub(crate) use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
@@ -63,7 +64,7 @@ use crate::proof_result::{
     TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
 };
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_replay_certificate_check::proof_result::diagnostics;
+use fsl_replay_certificate_check::settlement_diagnostics as diagnostics;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ProtocolDefinition;
 use fsl_eval::simulation::protocol::{

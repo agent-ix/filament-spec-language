@@ -18,5 +18,5 @@ paths = [
     "certificate", "contract_check", "execute", "hybrid", "hybrid_replay",
     "model_check", "not_digitisable", "outcome", "probability_certificate",
     "probability_certificate_tests", "probability_certificate_wire",
-    "proof_result", "refinement", "request", "smt", "spine", "state_key", "trace_refusal",
+    "proof_result", "refinement", "request", "settlement_diagnostics", "smt", "spine", "state_key", "trace_refusal",
 ]

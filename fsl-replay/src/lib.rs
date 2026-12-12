@@ -461,6 +461,60 @@
 //!     let _ = scope.retain_value(value);
 //! }
 //! ```
+//!
+//! ## Checker evidence and settlement access
+//!
+//! Both refinement witness paths name the same types. A facade reader can
+//! inspect accepted probabilities, reproduced evidence and refusal codes.
+//!
+//! ```
+//! # use ix_trace_rs::trace;
+//! use fsl_replay::{ExactProbabilityAcceptance, ReproducedProbabilityWitness, ReplayRefusal};
+//! use fsl_replay::refinement::{RefinementWitness, RefinementWitnessError};
+//! #[trace("FR-059-AC-25")]
+//! fn inspect(a: &ExactProbabilityAcceptance, w: &ReproducedProbabilityWitness,
+//!            r: &ReplayRefusal, witness: RefinementWitness, error: RefinementWitnessError) {
+//!     let _: fsl_replay::RefinementWitness = witness;
+//!     let _: fsl_replay::RefinementWitnessError = error;
+//!     let _ = (a.value(), w.evidence(), w.mass(), r.code());
+//! }
+//! ```
+//!
+//! The checker alone owns the fields and the acceptance cannot be edited.
+//!
+//! ```compile_fail,E0616
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn private_value(a: &fsl_replay::ExactProbabilityAcceptance) {
+//!     let _ = &a.value;
+//! }
+//! ```
+//!
+//! ```compile_fail,E0594
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn alter(a: &mut fsl_replay::ExactProbabilityAcceptance) {
+//!     *a.value() = a.value().clone();
+//! }
+//! ```
+//!
+//! ```compile_fail,E0616
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn private_evidence(w: &fsl_replay::ReproducedProbabilityWitness) {
+//!     let _ = &w.evidence;
+//! }
+//! ```
+//!
+//! Settlement retains the physical request without adding a facade method.
+//!
+//! ```compile_fail,E0599
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn settlement_only(r: &fsl_replay::ReplayRefusal) {
+//!     let _ = r.native_allocation_requested();
+//! }
+//! ```
 
 #![forbid(unsafe_code)]
 
@@ -570,8 +624,6 @@ use fsl_replay_certificate_check::hybrid;
 #[cfg(test)]
 mod hybrid_outcome_tests;
 #[cfg(test)]
-mod probability_outcome_tests;
-#[cfg(test)]
 mod replay_funding_outcome_tests;
 #[cfg(test)]
 mod replay_complete_package_tests;
@@ -616,7 +668,15 @@ use fsl_replay_certificate_check::probability_certificate_wire;
 use fsl_replay_base::product_action;
 mod proof_result;
 pub use fsl_replay_engine::protocol_analysis;
-pub mod refinement;
+/// Public refinement paths for checker operations and producer witnesses.
+pub mod refinement {
+    mod checker;
+    pub use crate::protocol_witness::{RefinementWitness, RefinementWitnessError};
+    pub use checker::*;
+}
+
+mod protocol_witness;
+pub use protocol_witness::{RefinementWitness, RefinementWitnessError};
 pub use refinement::data as refinement_data;
 pub use refinement::ClaimRef;
 use fsl_replay_engine::refinement_query;
@@ -848,6 +908,8 @@ pub mod spine {
     pub(crate) mod spine_model;
     #[cfg(test)]
     use fsl_replay_base::outcome::front_end_refusal::LocatedAssemblyRefusal;
+    #[cfg(test)]
+    use fsl_package::ReferenceCatalog;
     #[cfg(test)]
     #[path = "../../../fsl-replay-spine/src/spine/carrier_fixture.rs"]
     pub(crate) mod reference_codec_tests;
@@ -1303,7 +1365,7 @@ pub use refinement::{
     ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
     ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RequiredTemporalFairness,
+    RefinementSystems, RequiredTemporalFairness,
     SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex, StepResult, StepVerdict,
     StepViewRefusal, SubjectRefusal, Taken, Undetermined, UnsteppedConstruct,
 };

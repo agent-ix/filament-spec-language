@@ -12,11 +12,12 @@ use filament_contract_model::{
     CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackageV2,
     NativeJoinBudget,
 };
-use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Setting;
-use fsl_package::{DependencyArtifact, Emission, EmitLimits, V2ReadLimits};
-use fsl_semantics::check::PackageDeclarations;
+use fsl_package_base::Emission;
+use fsl_package_base::V2ReadLimits;
+use fsl_package_read::dependency_artifact::DependencyArtifact;
 use ix_trace_rs::trace;
 use serde_json::Value;
 use std::sync::Arc;
@@ -46,43 +47,47 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}"
     );
-    let parser_context = fsl_cst::ParserContext::new();
-    let parsed = fsl_cst::parse(
-        &parser_context,
-        fsl_foundation::SourceIdentity::new("fixture", name),
-        "unit.native",
-        source.as_bytes(),
-        fsl_cst::SyntaxLimits::default(),
+    use crate::spine::{self, DependencyInput, ParseRequest, SpineLimits, UnitCheckOptions};
+
+    let identity = fsl_foundation::SourceIdentity::new("fixture", name);
+    let cancel = filament_exact::Cancel::new();
+    let limits = SpineLimits::default();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::default();
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &identity,
+            path: "unit.native",
+            bytes: source.as_bytes(),
+        },
+        limits.source,
+        &cancel,
     )
-    .expect("the source parses");
-    let declarations = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        name.to_owned(),
-        fsl_forms::build_unit(&parsed).expect("the unit forms"),
-        Vec::new(),
-        Vec::new(),
+    .expect("the source parses")
+    .into_value();
+    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+        .expect("the fixture selects its admitted inputs")
+        .into_value();
+    let dependencies = DependencyInput::default();
+    let checked = spine::check(
+        &parsed,
+        UnitCheckOptions {
+            check_mode: Some(CheckMode::Linked),
+            ..UnitCheckOptions::new(name.to_owned(), &models, &dependencies, limits, &cancel)
+        },
     )
-    .expect("the unit assembles");
-    let checked = fsl_package::CheckedPackage::link(
-        declarations
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-            )
-            .expect("the unit checks"),
-    );
-    let emission = fsl_package::emit(
-        &checked,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("the declarations emit");
-    let admitted = fsl_package::admit_checked_package(
-        emission.package().bytes(),
-        &fsl_semantics::model::intake::ModelPackageInput::default(),
-        read_limits(),
-    )
-    .expect("the emitted declarations admit");
+    .expect("the unit checks")
+    .into_value();
+    let emitted = spine::package(&checked, limits.package, &cancel)
+        .expect("the declarations emit")
+        .into_value();
+    let emission = emitted.emission().clone();
+    let admitted =
+        fsl_package_read::internal::test_support::package_admission::admit_checked_package(
+            emission.package().bytes(),
+            &fsl_semantics::model::intake::ModelPackageInput::default(),
+            read_limits(),
+        )
+        .expect("the emitted declarations admit");
     (emission, admitted)
 }
 
@@ -90,10 +95,11 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
 fn artifact(name: &str, declarations: &str) -> DependencyArtifact {
     let (emission, package) = emitted(name, declarations);
     let mut budget = join_budget();
-    let identities =
-        fsl_package::identity_rows(&emission, &package, &mut budget).expect("identity rows");
+    let identities = fsl_package_read::source_read::identity_rows(&emission, &package, &mut budget)
+        .expect("identity rows");
     let equality =
-        fsl_package::equality_witness(&emission, &package, &mut budget).expect("equality rows");
+        fsl_package_read::source_read::equality_witness(&emission, &package, &mut budget)
+            .expect("equality rows");
     DependencyArtifact {
         identity: package.name().to_owned(),
         bytes: emission.package().bytes().into(),
@@ -404,7 +410,7 @@ fn a_join_refusal_of_an_artifact_name_is_the_handoff_refusal() {
             "a repeated artifact name",
         ),
     ] {
-        let joined = fsl_package::BarePackage::new(&root.package)
+        let joined = fsl_package_read::bare::BarePackage::new(&root.package)
             .with_dependency_artifacts(&artifacts, &mut join_budget());
         let Err(refusal) = joined else {
             panic!("{case}: the join attached the artifacts");
@@ -438,8 +444,8 @@ fn assert_stage_limit(refusal: &ReplayRefusal, setting: Setting, bound: u64) {
 fn a_denied_native_join_charge_settles_as_a_stage_limit() {
     let artifact = library(2);
     let join = |budget: &mut NativeJoinBudget| {
-        fsl_package::BarePackage::new(&artifact.package).with_supply(
-            fsl_package::BareSupply {
+        fsl_package_read::bare::BarePackage::new(&artifact.package).with_supply(
+            fsl_package_read::bare::BareSupply {
                 identities: &artifact.identities,
                 equality: Some(&artifact.equality),
             },
@@ -481,7 +487,11 @@ fn a_denied_native_join_charge_settles_as_a_stage_limit() {
 fn a_denied_identity_row_charge_settles_as_a_stage_limit() {
     let artifact = library(2);
     let read = |budget: &mut NativeJoinBudget| {
-        fsl_package::ReadIdentityRows::read(&artifact.identity_bytes, &artifact.package, budget)
+        fsl_package_read::bare::ReadIdentityRows::read(
+            &artifact.identity_bytes,
+            &artifact.package,
+            budget,
+        )
     };
     let mut measure = join_budget();
     read(&mut measure).expect("the read on an ample budget");
@@ -495,7 +505,7 @@ fn a_denied_identity_row_charge_settles_as_a_stage_limit() {
     assert_stage_limit(&refusal, Setting::I2WorkUnits, need.work - 1);
 
     let malformed =
-        fsl_package::ReadIdentityRows::read(b"{", &artifact.package, &mut join_budget())
+        fsl_package_read::bare::ReadIdentityRows::read(b"{", &artifact.package, &mut join_budget())
             .expect_err("not JSON");
     let control = handoff_identities_refusal(malformed, &join_budget());
     assert!(matches!(control, ReplayRefusal::Fault(_)), "{control:?}");

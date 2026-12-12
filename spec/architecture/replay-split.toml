@@ -35,7 +35,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 0
 sideways = 0
-scc_modules = 10
+scc_modules = 9
 items_upward = 0
 items_sideways = 0
 
@@ -137,7 +137,7 @@ paths = [
     # The protocol, subject, candidate and abstract fairness class data of a
     # refinement. Fairness decisions remain independently implemented by the
     # checker and engines. The rest of `refinement` is the certificate rank,
-    # except `refinement::step_view` and `refinement::protocol_witness`.
+    # and the facade retains the protocol witness at engine rank.
     "refinement::vocabulary",
     # The stored data of the operation-contract arm. The rest of
     # `contract_check` is the certificate rank.
@@ -219,7 +219,7 @@ name = "engine"
 package = "fsl-replay-engine"
 rank = 3
 paths = [
-    "refinement_query", "refinement", "refinement::protocol_witness", "refinement::step_view",
+    "refinement_query", "refinement", "protocol_witness",
     "compile_entry", "composite", "execute", "instance_records",
     "model_check", "monitor_plan", "protocol_analysis",
     "scalar", "scalar_smt", "statistical", "value_check",

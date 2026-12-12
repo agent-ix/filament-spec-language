@@ -99,16 +99,16 @@ pub(crate) fn with_refinement_abstract_world<R>(
                 .map_err(|refusal| {
                     ProtocolSystemsRefusal::Package(Box::new(match refusal {
                         fsl_eval::simulation::model::PendingPackageForm::World(
-                            fsl_package::BareSelectionFailure::NativeJoin(failure),
+                            fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(failure),
                         ) => fsl_eval::simulation::model::PendingPackageForm::World(
-                            fsl_package::BareSelectionFailure::NativeJoin(
+                            fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
                                 failure.with_budget(&budget),
                             ),
                         ),
                         fsl_eval::simulation::model::PendingPackageForm::Reward(
-                            fsl_package::BareSelectionFailure::NativeJoin(failure),
+                            fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(failure),
                         ) => fsl_eval::simulation::model::PendingPackageForm::Reward(
-                            fsl_package::BareSelectionFailure::NativeJoin(
+                            fsl_package_read::bare_slot::BareSelectionFailure::NativeJoin(
                                 failure.with_budget(&budget),
                             ),
                         ),

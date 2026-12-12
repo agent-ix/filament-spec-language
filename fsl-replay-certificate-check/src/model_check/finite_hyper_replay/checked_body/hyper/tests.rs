@@ -220,9 +220,9 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
         fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
     let mut joins = read_limits.native_join_budget();
     let evidence =
-        fsl_package::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
+        fsl_package_read::internal::package_admission::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
             .expect("the actual selected domain supplies native admission evidence");
-    let admitted = fsl_package::admit_checked_package_with_catalog(
+    let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
         unit.emitted.bytes(),
         &evidence,
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
@@ -231,15 +231,15 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     )
     .expect("the genuine emitted package admits");
     let identities =
-        fsl_package::identity_rows(&unit.emitted_unit.emission(), &admitted, &mut joins)
+        fsl_package_read::source_read::identity_rows(&unit.emitted_unit.emission(), &admitted, &mut joins)
             .expect("the actual emission identity rows join");
     let equality =
-        fsl_package::equality_witness(&unit.emitted_unit.emission(), &admitted, &mut joins)
+        fsl_package_read::source_read::equality_witness(&unit.emitted_unit.emission(), &admitted, &mut joins)
             .expect("the actual equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_canonical_bytes(unit.emitted.bytes())
         .with_supply(
-            fsl_package::BareSupply {
+            fsl_package_read::bare::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },

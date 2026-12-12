@@ -90,7 +90,7 @@ pub enum ModelTraceRefusal {
         /// The fact not read yet.
         fact: &'static str,
         /// The node that carries it.
-        node: fsl_package::CheckedNodeId,
+        node: filament_contract_model::CheckedNodeId,
     },
     /// A typed counterexample over the model transition alphabet names a
     /// release-backed schedulability item, whose trace is over the task

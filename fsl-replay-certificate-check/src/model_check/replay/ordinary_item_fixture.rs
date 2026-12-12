@@ -14,7 +14,7 @@ pub(crate) const LOCUS: NativeJoinLocus = NativeJoinLocus {
 
 pub(crate) fn original_budget(work: u64, storage: u64) -> ReferenceBudget {
     (
-        Arc::new(Mutex::new(fsl_package::NativeJoinBudget::new(
+        Arc::new(Mutex::new(filament_contract_model::NativeJoinBudget::new(
             work, storage,
         ))),
         filament_semantic_value::identity_limits::IdentityLimits {
@@ -23,7 +23,11 @@ pub(crate) fn original_budget(work: u64, storage: u64) -> ReferenceBudget {
     )
 }
 
-pub(crate) fn ordinary(original: &ReferenceBudget, bytes: &[u8], output: &Value) -> Value {
+pub(crate) fn ordinary(
+    original: &ReferenceBudget,
+    bytes: &[u8],
+    output: &Value,
+) -> Result<Value, crate::NativeProtocolPrefixRefusal> {
     crate::materialize_recording_read_json_with_ordinary_items(
         original,
         &Cancel::new(),
@@ -33,5 +37,4 @@ pub(crate) fn ordinary(original: &ReferenceBudget, bytes: &[u8], output: &Value)
         &|position| position == 0,
         LOCUS,
     )
-    .expect("ordinary scalar leaves retain their original policy")
 }

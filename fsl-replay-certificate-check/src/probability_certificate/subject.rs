@@ -11,7 +11,7 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
     PopulationUniverse,
 };
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_package_base::ObligationIdentity;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
