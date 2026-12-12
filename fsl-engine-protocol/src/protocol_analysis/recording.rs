@@ -452,7 +452,7 @@ pub struct RecordingRefusal {
     position: Option<usize>,
     kind: RefusalKind,
     header_admitted: bool,
-    limit: Option<(fsl_replay_base::model_check::limits::ModelCheckLimit, u64)>,
+    limit: Option<(fsl_replay_base::result::terminal_data::ModelCheckLimit, u64)>,
     pointer: Option<String>,
     native: Option<RecordingNativeFailure>,
     native_catalog: Option<CatalogCode>,
@@ -695,7 +695,7 @@ impl RecordingRefusal {
     /// inputs; this settles `incomplete/limit-reached` with the configured
     /// ceiling, not as an invalid recording.
     fn limit_reached(
-        limit: fsl_replay_base::model_check::limits::ModelCheckLimit,
+        limit: fsl_replay_base::result::terminal_data::ModelCheckLimit,
         value: u64,
         observed: u64,
     ) -> Self {
@@ -1114,7 +1114,7 @@ impl RecordingRefusal {
 
     pub fn reached_limit(
         &self,
-    ) -> Option<(fsl_replay_base::model_check::limits::ModelCheckLimit, u64)> {
+    ) -> Option<(fsl_replay_base::result::terminal_data::ModelCheckLimit, u64)> {
         self.limit
     }
 }
@@ -2661,7 +2661,7 @@ fn check_recording_compensation_limits(
     document: &RecordingDocument,
     limits: &RecordingCompensationLimits,
 ) -> Result<(), RecordingRefusal> {
-    use fsl_replay_base::model_check::limits::ModelCheckLimit;
+    use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
     let check = |actual: usize,
                  supplied: Option<std::num::NonZeroU64>,

@@ -35,7 +35,6 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_package::protocol_view::ViewRefusal;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use fsl_replay_base::proof_result::protocol_causes::{
     InconclusiveCause, UnsupportedCause, UnsupportedSlug,
 };
@@ -54,6 +53,7 @@ use fsl_replay_base::protocol_analysis::structure::vocabulary::RunBudget;
 use fsl_replay_base::protocol_analysis::vocabulary::{
     AnalysisOutcome, PremiseRefusal, ProtocolAnalysisResult, RunLimit,
 };
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::profile::{unsupported_construct_for_profile, Profile};

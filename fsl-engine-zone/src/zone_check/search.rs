@@ -61,8 +61,8 @@ use fsl_replay_base::model_check::counterexample::{
     undefined_finding, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_base::model_check::outcome::AppliedReduction;
 use fsl_replay_base::model_check::outcome::ReductionCause;
-use fsl_replay_base::proof_result::AppliedReduction;
 
 use num_bigint::BigInt;
 

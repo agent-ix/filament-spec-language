@@ -24,9 +24,9 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_replay_base::certificate::closed_form::task_set::vocabulary::{
     ClosedFormScheduleClaim, ScheduleSubject,
 };
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use fsl_replay_base::proof_result::closed_form_outcome::ClosedFormOutcome;
-use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// FR-247's published default for `max_demand_points`: 2^20.
 pub const DEFAULT_MAX_DEMAND_POINTS: u64 = 1_048_576;

@@ -43,10 +43,10 @@ use fsl_replay_base::contract_check::vocabulary::{
     CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
     ContractCounterexampleDocument, ContractReplayRequest, ContractSimulationData, ContractSubject,
 };
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use fsl_replay_base::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay_base::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
 use fsl_replay_base::refinement::vocabulary::SubjectRefusal;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
