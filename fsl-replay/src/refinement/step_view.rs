@@ -21,6 +21,10 @@ use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKi
 use ix_trace_rs::implements;
 
 use super::protocol_system::AbstractProtocolSystem;
+use super::protocol_system::{
+    protocol_assumption_fairness, protocol_binder_record_bytes, protocol_initial,
+    protocol_state_key, protocol_successors_cut_and_terminal,
+};
 use super::vocabulary::{
     ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal, UnsteppedConstruct,
 };
@@ -46,7 +50,7 @@ pub fn step_view_over(
 ) -> Result<ProtocolStepView, StepViewRefusal> {
     let model = ModelSystem::new(subject.model.simulation.clone())
         .map_err(|failure| StepViewRefusal::Admission(Box::new(failure)))?;
-    let system = match AbstractProtocolSystem::new(model, subject) {
+    let system = match super::protocol_system::protocol_new(model, subject) {
         Ok(system) => system,
         Err(ProtocolRefusal::Unsupported(construct)) => {
             unstepped.push(UnsteppedConstruct::Construct(construct));
@@ -77,9 +81,7 @@ fn explore(
     let mut index: BTreeMap<Vec<u8>, StateIndex> = BTreeMap::new();
     let mut pending = VecDeque::new();
     let mut admit = |state, pending: &mut VecDeque<_>| -> Result<StateIndex, StepViewRefusal> {
-        let (key, _) = system
-            .state_key(&state)
-            .map_err(StepViewRefusal::Encoding)?;
+        let (key, _) = protocol_state_key(system, &state).map_err(StepViewRefusal::Encoding)?;
         if let Some(found) = index.get(&key) {
             return Ok(*found);
         }
@@ -92,7 +94,7 @@ fn explore(
         Ok(at)
     };
     let mut initial = Vec::new();
-    for state in system.initial() {
+    for state in protocol_initial(system) {
         initial.push(admit(
             state.map_err(StepViewRefusal::Protocol)?,
             &mut pending,
@@ -105,9 +107,8 @@ fn explore(
     // States are expanded in discovery order, so the steps are appended in
     // ascending source index.
     while let Some((at, state)) = pending.pop_front() {
-        let ((expansion, terminal), cut) = system
-            .successors_cut_and_terminal(&state)?
-            .ok_or(StepViewRefusal::Fault)?;
+        let ((expansion, terminal), cut) =
+            protocol_successors_cut_and_terminal(system, &state)?.ok_or(StepViewRefusal::Fault)?;
         if cut.memory || cut.instances {
             return Err(StepViewRefusal::Cut(at));
         }
@@ -131,7 +132,7 @@ fn explore(
         initial,
         final_states,
         steps,
-        assumptions: system.assumption_fairness()?,
+        assumptions: protocol_assumption_fairness(system)?,
     })
 }
 
@@ -194,7 +195,7 @@ fn step(
         kind: transition.kind(),
         node,
         channel,
-        record: system.binder_record_bytes(&transition)?,
+        record: protocol_binder_record_bytes(system, &transition)?,
         transition,
     })
 }

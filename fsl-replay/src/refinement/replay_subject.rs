@@ -202,11 +202,12 @@ fn read_opened<R: ReplayCompletion>(
     systems.concrete.cancel_plan_with(request.cancel);
     systems.abstract_system.cancel_plan_with(request.cancel);
     if let Some(protocol) = systems.abstract_protocol.as_ref() {
-        protocol.bound_replay_transitions(crate::certificate::timed_explore::widen(
-            request.limits.limits.max_transitions,
-        ));
+        protocol_bound_replay_transitions(
+            protocol,
+            crate::certificate::timed_explore::widen(request.limits.limits.max_transitions),
+        );
         if let Some(retained) = request.retained {
-            protocol.share_replay_retained(retained);
+            protocol_share_replay_retained(protocol, retained);
         }
     }
     let result = match read(refinement, &systems) {
@@ -228,7 +229,7 @@ fn read_opened<R: ReplayCompletion>(
     let transitions = systems
         .abstract_protocol
         .as_ref()
-        .map(|protocol| protocol.replay_transitions());
+        .map(|protocol| protocol_replay_transitions(protocol));
     Ok((result, transitions))
 }
 
@@ -490,3 +491,6 @@ mod cancellation_tests {
         }
     }
 }
+use super::protocol_system::{
+    protocol_bound_replay_transitions, protocol_replay_transitions, protocol_share_replay_retained,
+};

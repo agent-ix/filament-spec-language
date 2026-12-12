@@ -59,6 +59,7 @@ pub(crate) use front_end_report::{
     front_end_failure_report,
 };
 mod lifecycle;
+pub(crate) mod protocol_replay;
 #[cfg(feature = "filament-extraction")]
 mod native_fences;
 mod relationships;

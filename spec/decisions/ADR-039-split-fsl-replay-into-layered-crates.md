@@ -393,8 +393,18 @@ system's memory-model variant are base data. The sealed native read interfaces
 and `MappingTarget`, which borrows the data-only `MappingExpression` interface,
 also belong to base in `refinement::read::vocabulary`, with their stored-data
 implementations. Mapping and lifting rules, expression evaluation, input
-construction, subject selection and `AbstractProtocolSystem` stay above.
-`ReplayTransitions` takes its default from the spine and stays above. The
+construction and subject selection stay above. `AbstractProtocolSystem` and
+`ReplayTransitions` are stored data in `protocol_system::vocabulary`; only
+stored-reference getters accompany them. Protocol construction, execution,
+fairness, encoding and ledger mutation are checker-owned free functions in
+`protocol_system`. `ReplayTransitions` has no `Default` implementation:
+`spine::protocol_replay` supplies its default and fresh retained ledgers at
+rank 1, above the rank-0 storage and below the rank-2 checker callers. Its two
+exact non-member-deriving ledger services are recorded under FR-1051 B-11;
+the child is producer infrastructure, not a shared decision or codec exception.
+At extraction its crate-private service visibility is widened for those
+checker callers (criterion 3). The kernel retains its independent constructor,
+fairness and execution functions over the same storage. The
 `vocabulary` files of `refinement::{map, read, protocol_system}`, including the
 read vocabulary's native projection children, stay under `refinement/**` and
 remain FR-1051 checker code.

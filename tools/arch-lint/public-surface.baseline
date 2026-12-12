@@ -34699,11 +34699,10 @@ baseline	fsl-replay	enum	refinement::package::PackageRefinementRefusal
 origin	fsl-replay	enum	refinement::package::Target
 baseline	fsl-replay	enum	refinement::package::Target
 origin	fsl-replay	enum	refinement::protocol_system::ProtocolCandidate
-baseline	fsl-replay	enum	refinement::protocol_system::ProtocolCandidate
 origin	fsl-replay	enum	refinement::protocol_system::ProtocolSystemKind
-baseline	fsl-replay	enum	refinement::protocol_system::ProtocolSystemKind
+baseline	fsl-replay	enum	refinement::protocol_system::vocabulary::ProtocolSystemKind	replaces	fsl-replay	enum	refinement::protocol_system::ProtocolSystemKind
 origin	fsl-replay	enum	refinement::protocol_system::ReplayStop
-baseline	fsl-replay	enum	refinement::protocol_system::ReplayStop
+baseline	fsl-replay	enum	refinement::protocol_system::vocabulary::ReplayStop	replaces	fsl-replay	enum	refinement::protocol_system::ReplayStop
 origin	fsl-replay	enum	refinement::protocol_witness::RefinementWitnessError
 baseline	fsl-replay	enum	refinement::protocol_witness::RefinementWitnessError
 origin	fsl-replay	enum	refinement::read::MappingExpressionView
@@ -38339,29 +38338,25 @@ baseline	fsl-replay	field	refinement::package::RefinementPackageStep::source_nod
 origin	fsl-replay	field	refinement::package::RefinementPackageStep::target
 baseline	fsl-replay	field	refinement::package::RefinementPackageStep::target
 origin	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::inner
-baseline	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::inner
+baseline	fsl-replay	field	refinement::protocol_system::vocabulary::AbstractProtocolSystem::inner	replaces	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::inner
 origin	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::memory
-baseline	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::memory
+baseline	fsl-replay	field	refinement::protocol_system::vocabulary::AbstractProtocolSystem::memory	replaces	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::memory
 origin	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::protocol
-baseline	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::protocol
+baseline	fsl-replay	field	refinement::protocol_system::vocabulary::AbstractProtocolSystem::protocol	replaces	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::protocol
 origin	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::replay_transitions
-baseline	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::replay_transitions
+baseline	fsl-replay	field	refinement::protocol_system::vocabulary::AbstractProtocolSystem::replay_transitions	replaces	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::replay_transitions
 origin	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::required_temporal_fairness
-baseline	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::required_temporal_fairness
+baseline	fsl-replay	field	refinement::protocol_system::vocabulary::AbstractProtocolSystem::required_temporal_fairness	replaces	fsl-replay	field	refinement::protocol_system::AbstractProtocolSystem::required_temporal_fairness
 origin	fsl-replay	field	refinement::protocol_system::ProtocolAssumptionFairness::fairness
-baseline	fsl-replay	field	refinement::protocol_system::ProtocolAssumptionFairness::fairness
 origin	fsl-replay	field	refinement::protocol_system::ProtocolAssumptionFairness::required_temporal
-baseline	fsl-replay	field	refinement::protocol_system::ProtocolAssumptionFairness::required_temporal
 origin	fsl-replay	field	refinement::protocol_system::ReplayTransitions::consumed
-baseline	fsl-replay	field	refinement::protocol_system::ReplayTransitions::consumed
+baseline	fsl-replay	field	refinement::protocol_system::vocabulary::ReplayTransitions::consumed	replaces	fsl-replay	field	refinement::protocol_system::ReplayTransitions::consumed
 origin	fsl-replay	field	refinement::protocol_system::ReplayTransitions::max
-baseline	fsl-replay	field	refinement::protocol_system::ReplayTransitions::max
+baseline	fsl-replay	field	refinement::protocol_system::vocabulary::ReplayTransitions::max	replaces	fsl-replay	field	refinement::protocol_system::ReplayTransitions::max
 origin	fsl-replay	field	refinement::protocol_system::ReplayTransitions::retained
-baseline	fsl-replay	field	refinement::protocol_system::ReplayTransitions::retained
+baseline	fsl-replay	field	refinement::protocol_system::vocabulary::ReplayTransitions::retained	replaces	fsl-replay	field	refinement::protocol_system::ReplayTransitions::retained
 origin	fsl-replay	field	refinement::protocol_system::RequiredTemporalFairness::clause
-baseline	fsl-replay	field	refinement::protocol_system::RequiredTemporalFairness::clause
 origin	fsl-replay	field	refinement::protocol_system::RequiredTemporalFairness::constraint
-baseline	fsl-replay	field	refinement::protocol_system::RequiredTemporalFairness::constraint
 origin	fsl-replay	field	refinement::replay_subject::RefinementReplayRequest::abstract_protocol_binding
 baseline	fsl-replay	field	refinement::replay_subject::RefinementReplayRequest::abstract_protocol_binding
 origin	fsl-replay	field	refinement::replay_subject::RefinementReplayRequest::cancel
@@ -43320,53 +43315,31 @@ baseline	fsl-replay	method	refinement::package::PackageRefinement::read
 origin	fsl-replay	method	refinement::package::PackageRefinementRefusal::pending_fact
 baseline	fsl-replay	method	refinement::package::PackageRefinementRefusal::pending_fact
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::assumption_fairness
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::assumption_fairness
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_names
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_names
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_record_bytes
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_record_bytes
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_record_json
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_record_json
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::bound_replay_retained
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::bound_replay_retained
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::bound_replay_transitions
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::bound_replay_transitions
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::environment_fairness
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::environment_fairness
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::initial
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::initial
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::model
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::model
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::model_state
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::model_state
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::new
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::new
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::node_binder_types
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::node_binder_types
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::protocol
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::protocol
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::protocol_name
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::protocol_name
+baseline	fsl-replay	method	refinement::protocol_system::vocabulary::AbstractProtocolSystem::protocol_name	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::protocol_name
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::replay_retained
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::replay_retained
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::replay_transitions
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::replay_transitions
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::required_temporal_fairness
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::required_temporal_fairness
+baseline	fsl-replay	method	refinement::protocol_system::vocabulary::AbstractProtocolSystem::required_temporal_fairness	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::required_temporal_fairness
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::share_replay_retained
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::share_replay_retained
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::state_key
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::state_key
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::successors
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::successors
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::successors_and_terminal
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::successors_and_terminal
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::successors_cut_and_terminal
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::successors_cut_and_terminal
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::terminal_class
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::terminal_class
 origin	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::transition_key
-baseline	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::transition_key
 origin	fsl-replay	method	refinement::protocol_witness::RefinementWitness::deciding_node
 baseline	fsl-replay	method	refinement::protocol_witness::RefinementWitness::deciding_node
 origin	fsl-replay	method	refinement::protocol_witness::RefinementWitness::from_bytes
@@ -51745,59 +51718,32 @@ baseline	fsl-replay	reexport	refinement::data::AbstractClassData::is_taken_by
 origin	fsl-replay	reexport	refinement::data::AbstractClassData::operation
 baseline	fsl-replay	reexport	refinement::data::AbstractClassData::operation
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::assumption_fairness
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::assumption_fairness
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::binder_names
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::binder_names
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::binder_record_bytes
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::binder_record_bytes
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::binder_record_json
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::binder_record_json
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::bound_replay_retained
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::bound_replay_retained
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::bound_replay_transitions
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::bound_replay_transitions
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::environment_fairness
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::environment_fairness
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::initial
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::initial
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::inner
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::inner
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::memory
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::memory
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::model
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::model
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::model_state
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::model_state
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::new
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::new
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::node_binder_types
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::node_binder_types
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::protocol
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::protocol
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::protocol_name
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::protocol_name
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::replay_retained
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::replay_retained
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::replay_transitions
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::replay_transitions
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::required_temporal_fairness
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::required_temporal_fairness
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::share_replay_retained
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::share_replay_retained
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::state_key
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::state_key
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::successors
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::successors
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::successors_and_terminal
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::successors_and_terminal
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::successors_cut_and_terminal
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::successors_cut_and_terminal
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::terminal_class
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::terminal_class
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::transition_key
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::transition_key
 origin	fsl-replay	reexport	refinement::data::HistoryValues
 baseline	fsl-replay	reexport	refinement::data::HistoryValues
 origin	fsl-replay	reexport	refinement::data::HistoryValues::entries
@@ -51923,13 +51869,9 @@ baseline	fsl-replay	reexport	refinement::data::ReplayStop::Fault
 origin	fsl-replay	reexport	refinement::data::ReplayStop::Limit
 baseline	fsl-replay	reexport	refinement::data::ReplayStop::Limit
 origin	fsl-replay	reexport	refinement::data::ReplayTransitions
-baseline	fsl-replay	reexport	refinement::data::ReplayTransitions
 origin	fsl-replay	reexport	refinement::data::ReplayTransitions::consumed
-baseline	fsl-replay	reexport	refinement::data::ReplayTransitions::consumed
 origin	fsl-replay	reexport	refinement::data::ReplayTransitions::max
-baseline	fsl-replay	reexport	refinement::data::ReplayTransitions::max
 origin	fsl-replay	reexport	refinement::data::ReplayTransitions::retained
-baseline	fsl-replay	reexport	refinement::data::ReplayTransitions::retained
 origin	fsl-replay	reexport	refinement::data::StepMappingView
 baseline	fsl-replay	reexport	refinement::data::StepMappingView
 origin	fsl-replay	reexport	refinement::data::StepMappingView::Package
@@ -53598,13 +53540,11 @@ baseline	fsl-replay	struct	refinement::package::Population
 origin	fsl-replay	struct	refinement::package::RefinementPackageStep
 baseline	fsl-replay	struct	refinement::package::RefinementPackageStep
 origin	fsl-replay	struct	refinement::protocol_system::AbstractProtocolSystem
-baseline	fsl-replay	struct	refinement::protocol_system::AbstractProtocolSystem
+baseline	fsl-replay	struct	refinement::protocol_system::vocabulary::AbstractProtocolSystem	replaces	fsl-replay	struct	refinement::protocol_system::AbstractProtocolSystem
 origin	fsl-replay	struct	refinement::protocol_system::ProtocolAssumptionFairness
-baseline	fsl-replay	struct	refinement::protocol_system::ProtocolAssumptionFairness
 origin	fsl-replay	struct	refinement::protocol_system::ReplayTransitions
-baseline	fsl-replay	struct	refinement::protocol_system::ReplayTransitions
+baseline	fsl-replay	struct	refinement::protocol_system::vocabulary::ReplayTransitions	replaces	fsl-replay	struct	refinement::protocol_system::ReplayTransitions
 origin	fsl-replay	struct	refinement::protocol_system::RequiredTemporalFairness
-baseline	fsl-replay	struct	refinement::protocol_system::RequiredTemporalFairness
 origin	fsl-replay	struct	refinement::protocol_witness::RefinementWitness
 baseline	fsl-replay	struct	refinement::protocol_witness::RefinementWitness
 origin	fsl-replay	struct	refinement::replay_subject::RefinementReplayRequest
@@ -57734,23 +57674,20 @@ baseline	fsl-replay	variant	refinement::package::Target::ProtocolNode
 origin	fsl-replay	variant	refinement::package::Target::Stutter
 baseline	fsl-replay	variant	refinement::package::Target::Stutter
 origin	fsl-replay	variant	refinement::protocol_system::ProtocolCandidate::Ra
-baseline	fsl-replay	variant	refinement::protocol_system::ProtocolCandidate::Ra
 origin	fsl-replay	variant	refinement::protocol_system::ProtocolCandidate::Sc
-baseline	fsl-replay	variant	refinement::protocol_system::ProtocolCandidate::Sc
 origin	fsl-replay	variant	refinement::protocol_system::ProtocolCandidate::Tso
-baseline	fsl-replay	variant	refinement::protocol_system::ProtocolCandidate::Tso
 origin	fsl-replay	variant	refinement::protocol_system::ProtocolSystemKind::Ra
-baseline	fsl-replay	variant	refinement::protocol_system::ProtocolSystemKind::Ra
+baseline	fsl-replay	variant	refinement::protocol_system::vocabulary::ProtocolSystemKind::Ra	replaces	fsl-replay	variant	refinement::protocol_system::ProtocolSystemKind::Ra
 origin	fsl-replay	variant	refinement::protocol_system::ProtocolSystemKind::Sc
-baseline	fsl-replay	variant	refinement::protocol_system::ProtocolSystemKind::Sc
+baseline	fsl-replay	variant	refinement::protocol_system::vocabulary::ProtocolSystemKind::Sc	replaces	fsl-replay	variant	refinement::protocol_system::ProtocolSystemKind::Sc
 origin	fsl-replay	variant	refinement::protocol_system::ProtocolSystemKind::Tso
-baseline	fsl-replay	variant	refinement::protocol_system::ProtocolSystemKind::Tso
+baseline	fsl-replay	variant	refinement::protocol_system::vocabulary::ProtocolSystemKind::Tso	replaces	fsl-replay	variant	refinement::protocol_system::ProtocolSystemKind::Tso
 origin	fsl-replay	variant	refinement::protocol_system::ReplayStop::Cancelled
-baseline	fsl-replay	variant	refinement::protocol_system::ReplayStop::Cancelled
+baseline	fsl-replay	variant	refinement::protocol_system::vocabulary::ReplayStop::Cancelled	replaces	fsl-replay	variant	refinement::protocol_system::ReplayStop::Cancelled
 origin	fsl-replay	variant	refinement::protocol_system::ReplayStop::Fault
-baseline	fsl-replay	variant	refinement::protocol_system::ReplayStop::Fault
+baseline	fsl-replay	variant	refinement::protocol_system::vocabulary::ReplayStop::Fault	replaces	fsl-replay	variant	refinement::protocol_system::ReplayStop::Fault
 origin	fsl-replay	variant	refinement::protocol_system::ReplayStop::Limit
-baseline	fsl-replay	variant	refinement::protocol_system::ReplayStop::Limit
+baseline	fsl-replay	variant	refinement::protocol_system::vocabulary::ReplayStop::Limit	replaces	fsl-replay	variant	refinement::protocol_system::ReplayStop::Limit
 origin	fsl-replay	variant	refinement::protocol_witness::RefinementWitnessError::Canonical
 baseline	fsl-replay	variant	refinement::protocol_witness::RefinementWitnessError::Canonical
 origin	fsl-replay	variant	refinement::protocol_witness::RefinementWitnessError::Json

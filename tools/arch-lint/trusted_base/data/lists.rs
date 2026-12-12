@@ -55,6 +55,8 @@ pub(super) const B9_NATIVE_STATE: &[&str] = &[
 ];
 pub(super) const B10: &[&str] = &["fsl_eval_kernel::probabilistic::MonitorVerdict"];
 pub(super) const B11: &[&str] = &[
+    "fsl_replay::spine::protocol_replay::default_replay_transitions",
+    "fsl_replay::spine::protocol_replay::fresh_replay_retained",
     "fsl_replay::bounds::BoundExceeded::check",
     "fsl_replay::execute::recompile::recompile",
     "fsl_replay::execute::recompile::recompile_with_temporal_selections",

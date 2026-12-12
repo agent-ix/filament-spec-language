@@ -294,7 +294,7 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
     } else {
         model
     };
-    let protocol_system = super::protocol_system::AbstractProtocolSystem::new(model, &subject)
+    let protocol_system = super::protocol_system::protocol_new(model, &subject)
         .map_err(ProtocolSystemsRefusal::Protocol)?;
     systems.abstract_protocol = Some(protocol_system);
     Ok(systems)
@@ -418,7 +418,7 @@ pub fn with_protocol_systems_with_initial_limit<R>(
         model
     };
     systems.abstract_protocol = Some(
-        super::protocol_system::AbstractProtocolSystem::new_package(model, &subject)
+        super::protocol_system::protocol_new_package(model, &subject)
             .map_err(ProtocolSystemsRefusal::Protocol)?,
     );
     Ok(visit(systems))

@@ -56,6 +56,12 @@ use crate::refinement::map::{
     MappingRowRef, MappingUndetermined, StepArgument,
 };
 use crate::refinement::protocol_system::AbstractProtocolSystem;
+use crate::refinement::protocol_system::{
+    protocol_binder_names, protocol_binder_record_json, protocol_charge_replay_transitions,
+    protocol_initial, protocol_model, protocol_model_state, protocol_node_binder_types,
+    protocol_replay_retained, protocol_replay_transitions, protocol_state_key, protocol_successors,
+    protocol_successors_and_terminal, protocol_transition_key,
+};
 use crate::refinement::vocabulary::ProtocolCandidate;
 
 /// Builds a refinement-step fault.
@@ -380,7 +386,7 @@ pub fn check_protocol_initial(
     index: usize,
     concrete_initial: &ModelState,
 ) -> Result<StepResult, ProtocolRefusal> {
-    let (max, consumed) = protocol.replay_transitions();
+    let (max, consumed) = protocol_replay_transitions(protocol);
     let result = check_protocol_initial_with_transition_limit(
         refinement,
         concrete_system,
@@ -390,9 +396,9 @@ pub fn check_protocol_initial(
         concrete_initial,
         max,
         consumed,
-        Some(&protocol.replay_retained()),
+        Some(&protocol_replay_retained(protocol)),
     )?;
-    protocol.charge_replay_transitions(result.abstract_successors);
+    protocol_charge_replay_transitions(protocol, result.abstract_successors);
     Ok(result)
 }
 
@@ -438,9 +444,9 @@ pub fn check_protocol_initial_with_transition_limit(
             }
         };
     let mut roots = Vec::new();
-    for candidate in protocol.initial() {
+    for candidate in protocol_initial(protocol) {
         let candidate = candidate?;
-        let Some(state) = protocol.model_state(&candidate) else {
+        let Some(state) = protocol_model_state(protocol, &candidate) else {
             return Ok(StepResult {
                 verdict: refinement_step("candidate-belongs-to-admitted-system"),
                 abstract_successors: 0,
@@ -481,7 +487,7 @@ pub fn check_protocol_initial_with_transition_limit(
     }
     let mut model_states = Vec::with_capacity(candidates.len());
     for candidate in &candidates {
-        let Some(state) = protocol.model_state(candidate) else {
+        let Some(state) = protocol_model_state(protocol, candidate) else {
             return Ok(StepResult {
                 verdict: refinement_step("candidate-belongs-to-admitted-system"),
                 abstract_successors,
@@ -509,7 +515,7 @@ pub fn check_protocol_step(
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
 ) -> StepResult {
-    let (max, consumed) = protocol.replay_transitions();
+    let (max, consumed) = protocol_replay_transitions(protocol);
     let result = check_protocol_step_with_transition_limit(
         refinement,
         concrete_system,
@@ -519,9 +525,9 @@ pub fn check_protocol_step(
         step,
         max,
         consumed,
-        Some(&protocol.replay_retained()),
+        Some(&protocol_replay_retained(protocol)),
     );
-    protocol.charge_replay_transitions(result.abstract_successors);
+    protocol_charge_replay_transitions(protocol, result.abstract_successors);
     result
 }
 
@@ -648,7 +654,7 @@ pub fn check_protocol_step_with_transition_limit(
     let mut matching = Vec::new();
     let mut count = model_result.abstract_successors;
     for before in &pre.abstract_protocol_states {
-        let expansion = match protocol.successors(before) {
+        let expansion = match protocol_successors(protocol, before) {
             Ok(expansion) => expansion,
             Err(_) => {
                 return StepResult {
@@ -666,7 +672,7 @@ pub fn check_protocol_step_with_transition_limit(
             if !accepted.contains(application) {
                 continue;
             }
-            let Some(state) = protocol.model_state(&candidate) else {
+            let Some(state) = protocol_model_state(protocol, &candidate) else {
                 return StepResult {
                     verdict: refinement_step("candidate-belongs-to-admitted-system"),
                     abstract_successors: count,
@@ -722,10 +728,16 @@ pub fn check_protocol_step_with_transition_limit(
         .iter()
         .map(|path| path.endpoint().clone())
         .collect::<Vec<_>>();
-    candidates.sort_by_key(|candidate| protocol.state_key(candidate).ok().map(|(key, _)| key));
+    candidates.sort_by_key(|candidate| {
+        protocol_state_key(protocol, candidate)
+            .ok()
+            .map(|(key, _)| key)
+    });
     candidates.dedup_by(|later, earlier| {
-        protocol.state_key(later).ok().map(|(key, _)| key)
-            == protocol.state_key(earlier).ok().map(|(key, _)| key)
+        protocol_state_key(protocol, later).ok().map(|(key, _)| key)
+            == protocol_state_key(protocol, earlier)
+                .ok()
+                .map(|(key, _)| key)
     });
     if candidates.is_empty() {
         return StepResult {
@@ -737,7 +749,7 @@ pub fn check_protocol_step_with_transition_limit(
     }
     let mut model_states = Vec::with_capacity(candidates.len());
     for candidate in &candidates {
-        let Some(state) = protocol.model_state(candidate) else {
+        let Some(state) = protocol_model_state(protocol, candidate) else {
             return StepResult {
                 verdict: refinement_step("candidate-belongs-to-admitted-system"),
                 abstract_successors: count,
@@ -821,7 +833,7 @@ fn check_protocol_any_step(
     }
     let internal: std::collections::BTreeSet<&str> = refinement.abstract_internal_names().collect();
     for before in &pre.abstract_protocol_states {
-        let expansion = match protocol.successors(before) {
+        let expansion = match protocol_successors(protocol, before) {
             Ok(expansion) => expansion,
             Err(_) => {
                 return StepResult {
@@ -838,7 +850,7 @@ fn check_protocol_any_step(
             if internal.contains(class.as_str()) {
                 continue;
             }
-            let Some(state) = protocol.model_state(&candidate) else {
+            let Some(state) = protocol_model_state(protocol, &candidate) else {
                 return StepResult {
                     verdict: refinement_step("candidate-belongs-to-admitted-system"),
                     abstract_successors: count,
@@ -894,10 +906,16 @@ fn check_protocol_any_step(
         .iter()
         .map(|path| path.endpoint().clone())
         .collect::<Vec<_>>();
-    candidates.sort_by_key(|candidate| protocol.state_key(candidate).ok().map(|(key, _)| key));
+    candidates.sort_by_key(|candidate| {
+        protocol_state_key(protocol, candidate)
+            .ok()
+            .map(|(key, _)| key)
+    });
     candidates.dedup_by(|later, earlier| {
-        protocol.state_key(later).ok().map(|(key, _)| key)
-            == protocol.state_key(earlier).ok().map(|(key, _)| key)
+        protocol_state_key(protocol, later).ok().map(|(key, _)| key)
+            == protocol_state_key(protocol, earlier)
+                .ok()
+                .map(|(key, _)| key)
     });
     if candidates.is_empty() {
         return StepResult {
@@ -909,7 +927,7 @@ fn check_protocol_any_step(
     }
     let mut model_states = Vec::with_capacity(candidates.len());
     for candidate in &candidates {
-        let Some(state) = protocol.model_state(candidate) else {
+        let Some(state) = protocol_model_state(protocol, candidate) else {
             return StepResult {
                 verdict: refinement_step("candidate-belongs-to-admitted-system"),
                 abstract_successors: count,
@@ -995,7 +1013,7 @@ fn check_protocol_node_step(
         step,
         row,
         &resolved,
-        &protocol.node_binder_types(node),
+        &protocol_node_binder_types(protocol, node),
     ) {
         Ok(result) => result,
         Err(verdict) => {
@@ -1035,7 +1053,7 @@ fn check_protocol_node_step(
     };
     let mut matching = Vec::new();
     for before in &pre.abstract_protocol_states {
-        let expansion = match protocol.successors(before) {
+        let expansion = match protocol_successors(protocol, before) {
             Ok(expansion) => expansion,
             Err(_) => {
                 return StepResult {
@@ -1056,7 +1074,7 @@ fn check_protocol_node_step(
             ) {
                 continue;
             }
-            let Some(state) = protocol.model_state(&candidate) else {
+            let Some(state) = protocol_model_state(protocol, &candidate) else {
                 return StepResult {
                     verdict: refinement_step("candidate-belongs-to-admitted-system"),
                     abstract_successors: count,
@@ -1112,10 +1130,16 @@ fn check_protocol_node_step(
         .iter()
         .map(|path| path.endpoint().clone())
         .collect::<Vec<_>>();
-    candidates.sort_by_key(|candidate| protocol.state_key(candidate).ok().map(|(key, _)| key));
+    candidates.sort_by_key(|candidate| {
+        protocol_state_key(protocol, candidate)
+            .ok()
+            .map(|(key, _)| key)
+    });
     candidates.dedup_by(|later, earlier| {
-        protocol.state_key(later).ok().map(|(key, _)| key)
-            == protocol.state_key(earlier).ok().map(|(key, _)| key)
+        protocol_state_key(protocol, later).ok().map(|(key, _)| key)
+            == protocol_state_key(protocol, earlier)
+                .ok()
+                .map(|(key, _)| key)
     });
     if candidates.is_empty() {
         return StepResult {
@@ -1127,7 +1151,7 @@ fn check_protocol_node_step(
     }
     let mut model_states = Vec::with_capacity(candidates.len());
     for candidate in &candidates {
-        let Some(state) = protocol.model_state(candidate) else {
+        let Some(state) = protocol_model_state(protocol, candidate) else {
             return StepResult {
                 verdict: refinement_step("candidate-belongs-to-admitted-system"),
                 abstract_successors: count,
@@ -1225,8 +1249,7 @@ fn protocol_closure(
     let mut keyed = Vec::new();
     for trace in traces {
         let candidate = trace.endpoint().clone();
-        let (key, _) = system
-            .state_key(&candidate)
+        let (key, _) = protocol_state_key(system, &candidate)
             .map_err(|_| refinement_step("protocol-state-encodes"))?;
         keyed.push((key, candidate));
     }
@@ -1244,15 +1267,13 @@ fn make_protocol_trace(
     transitions: Vec<fsl_eval::simulation::protocol::ProtocolTransition>,
     candidates: Vec<ProtocolCandidate>,
 ) -> Result<ProtocolTrace, Box<StepVerdict>> {
-    let start_key = system
-        .state_key(&start)
+    let start_key = protocol_state_key(system, &start)
         .map_err(|_| Box::new(refinement_step("protocol-state-encodes")))?
         .0;
     let candidate_keys = candidates
         .iter()
         .map(|candidate| {
-            system
-                .state_key(candidate)
+            protocol_state_key(system, candidate)
                 .map(|(key, _)| key)
                 .map_err(|_| Box::new(refinement_step("protocol-state-encodes")))
         })
@@ -1349,8 +1370,7 @@ fn protocol_closure_traces(
         let mut closure_edges = std::collections::BTreeSet::new();
         let mut closure_paths = Vec::new();
         let seed_candidate = seed.candidates.last().unwrap_or(&seed.start);
-        let seed_key = system
-            .state_key(seed_candidate)
+        let seed_key = protocol_state_key(system, seed_candidate)
             .map_err(|_| Box::new(refinement_step("protocol-state-encodes")))?
             .0;
         closure_states
@@ -1372,9 +1392,8 @@ fn protocol_closure_traces(
                 .ok_or_else(|| Box::new(refinement_step("protocol-closure-queue-has-candidate")))?
                 .clone();
             if !expansions.contains_key(&key) {
-                let expansion = system
-                    .successors(state.as_ref())
-                    .map_err(|stop| Box::new(stop_verdict(system.model(), stop)))?;
+                let expansion = protocol_successors(system, state.as_ref())
+                    .map_err(|stop| Box::new(stop_verdict(protocol_model(system), stop)))?;
                 expanded = expanded
                     .saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
                 if expanded > remaining_transitions {
@@ -1400,11 +1419,9 @@ fn protocol_closure_traces(
                     if !internal.contains(class.as_str()) {
                         continue;
                     }
-                    let (post_key, _) = system
-                        .state_key(&post)
+                    let (post_key, _) = protocol_state_key(system, &post)
                         .map_err(|_| Box::new(refinement_step("protocol-state-encodes")))?;
-                    let transition_key = system
-                        .transition_key(&transition)
+                    let transition_key = protocol_transition_key(system, &transition)
                         .map_err(|_| Box::new(refinement_step("protocol-transition-encodes")))?;
                     let edge_key = (key.clone(), transition_key.clone(), post_key.clone());
                     let shared_transition = closure_transitions
@@ -1416,11 +1433,11 @@ fn protocol_closure_traces(
                         .or_insert_with(|| std::sync::Arc::new(post))
                         .clone();
                     if u64::try_from(closure_states.len()).unwrap_or(u64::MAX)
-                        > system.model().max_candidates()
+                        > protocol_model(system).max_candidates()
                     {
                         return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
                             limit: ModelCheckLimit::MaxCandidates,
-                            value: system.model().max_candidates(),
+                            value: protocol_model(system).max_candidates(),
                         })));
                     }
                     closure_successors.push((transition_key, shared_transition, shared_candidate));
@@ -1450,8 +1467,7 @@ fn protocol_closure_traces(
                 .get(&key)
                 .ok_or_else(|| Box::new(refinement_step("protocol-closure-expansion-is-cached")))?;
             for (transition_key, transition, post_candidate) in closure_successors {
-                let post_key = system
-                    .state_key(post_candidate.as_ref())
+                let post_key = protocol_state_key(system, post_candidate.as_ref())
                     .map_err(|_| Box::new(refinement_step("protocol-state-encodes")))?
                     .0;
                 if known.contains_key(&post_key) {
@@ -2012,8 +2028,7 @@ pub fn protocol_observation_label(
 ) -> Result<super::failure::ObservationLabel, InternalFault> {
     let step = protocol_class(protocol, transition)
         .ok_or_else(|| InternalFault::new("refinement-relation", "protocol-class-exists"))?;
-    let binder = protocol
-        .binder_record_json(transition)
+    let binder = protocol_binder_record_json(protocol, transition)
         .map_err(|_| InternalFault::new("refinement-relation", "protocol-binder-record-encodes"))?;
     let fields = match binder {
         None => Vec::new(),
@@ -2037,7 +2052,7 @@ pub fn protocol_observation_label(
                 })
                 .collect::<Result<Vec<_>, InternalFault>>()?,
             None => {
-                let names = protocol.binder_names(transition).ok_or_else(|| {
+                let names = protocol_binder_names(protocol, transition).ok_or_else(|| {
                     InternalFault::new("refinement-relation", "scalar-binder-has-checked-node")
                 })?;
                 let [field] = names.as_slice() else {
@@ -2143,8 +2158,7 @@ pub fn check_protocol_state_relations(
     let mut candidate_success = Vec::new();
     let mut expanded = 0_u64;
     for candidate in &position.abstract_protocol_states {
-        let Some((expansion, terminal)) = protocol
-            .successors_and_terminal(candidate)
+        let Some((expansion, terminal)) = protocol_successors_and_terminal(protocol, candidate)
             .map_err(ProtocolRelationError::Expansion)?
         else {
             return Err(ProtocolRelationError::Fault(InternalFault::new(
