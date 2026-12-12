@@ -582,6 +582,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
         "C-1",
     ),
     (
+        "fsl_replay::outcome::counterexample::read_protocol_step_owned_with_budget",
+        "C-1",
+    ),
+    (
         "fsl_replay::reference_codec::written_native_json_with_budget",
         "C-1",
     ),

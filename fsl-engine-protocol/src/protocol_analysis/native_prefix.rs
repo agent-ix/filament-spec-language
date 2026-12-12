@@ -94,6 +94,106 @@ pub struct ProducerNativeProtocolPrefixView<'p, M: MemoryModel> {
     transitions: &'p [ProtocolTransition],
     scope: &'p ProducerNativeProtocolPrefixScope<'p>,
 }
+
+/// Clone an immutable recording value under the producer's original controls.
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
+pub fn clone_recording_read_json(
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    value: &Json,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<Json, NativeProtocolPrefixRefusal> {
+    let scope = ProducerNativeProtocolPrefixScope {
+        original,
+        cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new(locus.form),
+        source: locus.source,
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.key(fsl_replay::clone_recording_json_with_budget(
+        value,
+        &mut ProducerNativeProtocolPrefixModelBudget(&scope),
+        cancel,
+    ))
+}
+
+/// Read a native node key from its original wire text using the producer's
+/// reference budget and cancellation owner.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
+pub fn read_native_protocol_node_key<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    text: &str,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<filament_exact::NodeKey, NativeProtocolPrefixRefusal> {
+    let actual_cancel = verify_producer_native_protocol_owner(system, original, cancel)?;
+    let scope = ProducerNativeProtocolPrefixScope {
+        original,
+        cancel: &actual_cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new(locus.form),
+        source: locus.source,
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.work(1)?;
+    if u64::try_from(text.len()).map_or(true, |bytes| bytes > original.1.input_bytes) {
+        return scope.remember(Err(NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Limit(
+                    fsl_foundation::diagnostic::LimitExceeded::new(
+                        fsl_foundation::Setting::IdentityInputBytes,
+                        original.1.input_bytes,
+                        text.len() as u128,
+                    ),
+                ),
+            ),
+        )));
+    }
+    let result = fsl_foundation::node_wire::node_key_from_text_with_budget(
+        text,
+        &mut ProducerNativeProtocolPrefixModelBudget(&scope),
+    );
+    scope.poll()?;
+    scope.remember(result.map_err(NativeProtocolPrefixRefusal::NodeWire))
+}
+
+/// Read and move an original native protocol step wrapper under the producer's
+/// reference budget and cancellation owner.
+#[implements("FR-217-AC-11", "FR-895-AC-56", "FR-895-AC-57")]
+pub fn read_native_protocol_step_owned<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    mut value: Json,
+    pointer: String,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<ProtocolWireStep, NativeProtocolPrefixRefusal> {
+    let actual_cancel = verify_producer_native_protocol_owner(system, original, cancel)?;
+    let scope = ProducerNativeProtocolPrefixScope {
+        original,
+        cancel: &actual_cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new(locus.form),
+        source: locus.source,
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.work(1)?;
+    let step = fsl_replay::read_protocol_step_owned_with_budget(
+        value,
+        pointer,
+        original.1,
+        &mut ProducerNativeProtocolPrefixModelBudget(&scope),
+        &actual_cancel,
+        &mut |units| scope.work(units),
+        &mut |parts, token| scope.joined_pointer(parts, token),
+        &mut || scope.poll(),
+    );
+    scope.remember(step)
+}
+
+#[implements("FR-217-AC-11", "FR-895-AC-57")]
 impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
     /// Compare a genuine native codec value with an admitted typed value under
     /// this original scope. Codec equality supplies no independent provenance.
