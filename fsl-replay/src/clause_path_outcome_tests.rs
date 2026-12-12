@@ -7,9 +7,9 @@ use crate::clause_request_fixture::{
 use filament_eval::FamilyOutcome;
 use filament_exact::Outcome;
 use fsl_replay_clause::spine::clause::{
-    run_clause, ClauseDisposition, ClauseRunReport, ClauseRunStage,
+    run_clause, ClauseDisposition, ClauseRunReport,
 };
-use fsl_replay_spine::spine::{CallOutcome, CallRefusal, ClauseRunSelection};
+use fsl_replay_spine::spine::{CallOutcome, CallRefusal, ClauseRunSelection, ClauseRunStage};
 use fsl_semantics::model::observation::{ClauseSelection, ClauseSelectionInput, SelectedAnchor};
 use ix_trace_rs::trace;
 /// The run item a clause run of `clause` builds from `report`, as JSON.

@@ -55,7 +55,7 @@ fn settled() -> ModelCheckRecord {
                 normalization: Default::default(),
                 observation: Default::default(),
                 expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 0 },
-                meter: ScalarLimits::default(),
+                meter: fsl_replay_base::limits::spine_limits::default_accounting(0),
                 emit: fsl_package::EmitLimits::fixture(),
             },
             proof_bounds: Vec::new(),

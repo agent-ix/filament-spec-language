@@ -3,6 +3,7 @@
 //! recompiled through the spine.
 
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
+mod function_target;
 use crate::execute::refusal::target_member_pointer;
 use filament_semantic_value::catalog::Category;
 use std::collections::BTreeMap;

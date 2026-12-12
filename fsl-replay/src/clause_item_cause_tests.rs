@@ -5,6 +5,7 @@ use super::*;
 use crate::clause_temporal_outcome_tests::item_json;
 use crate::temporal_input_fixture::{finite, lasso, report, Unit};
 use crate::{OutcomeItem, RequestIndex};
+use ix_trace_rs::trace;
 
 #[trace("FR-286-AC-4")]
 #[test]

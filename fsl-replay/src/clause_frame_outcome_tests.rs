@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole frame assertions spanning clause and outcome owners.
 use crate::clause_request_fixture::config_version_request;
-use crate::config_version_fixture::config_version_type;
+use crate::config_version_fixture::{config_version_type, config_version_population_identity};
 use crate::frame_fixture::{changed_version, frame_input, link_report, object, run};
-use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRunStage};
-use fsl_replay_spine::spine::CallOutcome;
+use fsl_replay_clause::spine::clause::{ClauseDisposition};
+use fsl_replay_spine::spine::{CallOutcome, ClauseRunStage};
 use fsl_semantics::model::observation::FrameChange;
 use ix_trace_rs::trace;
 /// TC-514 step 1 (FR-115-AC-1): changed-version, whose post changes only

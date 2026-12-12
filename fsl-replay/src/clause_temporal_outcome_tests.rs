@@ -2,7 +2,7 @@
 //! Whole temporal monitor assertions above clause and outcome owners.
 use super::*;
 use crate::temporal_input_fixture::{
-    assert_undecided, finite, ghost, lasso, outcome, report, timestamped, timestamped_named,
+    assert_undecided, assert_temporal_metadata, finite, ghost, lasso, outcome, report, timestamped, timestamped_named,
     timestamped_with, Unit,
 };
 use filament_semantic_value::catalog::Category;
@@ -10,6 +10,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRunReport};
 use fsl_replay_spine::spine::TemporalVerdict;
+use fsl_replay_spine::spine::default_accounting;
 use ix_trace_rs::trace;
 fn monitor_json(runs: &[(&str, &ClauseRunReport)]) -> (crate::OutcomeDocument, serde_json::Value) {
     let document = crate::OutcomeDocument::from_clause_runs(None, runs.iter().copied())

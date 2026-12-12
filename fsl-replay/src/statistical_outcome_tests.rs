@@ -23,6 +23,9 @@ use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_foundation::AccountingSetting;
 use ix_trace_rs::trace;
+use fsl_replay_base::shared_wire::bound::verdict::Decision;
+use fsl_replay_base::statistical::settle::vocabulary::UnsettledRefusal;
+use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 
 use super::*;
 use crate::outcome::{Operation, OutcomeDocument, OutcomeItem};

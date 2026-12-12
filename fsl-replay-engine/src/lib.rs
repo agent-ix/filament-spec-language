@@ -62,3 +62,7 @@ mod clause_compile_fixture;
 #[cfg(test)]
 #[path = "../../fsl-replay-clause/src/temporal_fixture.rs"]
 mod temporal_fixture;
+
+#[cfg(test)]
+#[path = "../../tests/support/replay_graph_fixture.rs"]
+mod graph_fixture;

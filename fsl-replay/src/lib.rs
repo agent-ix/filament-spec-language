@@ -1123,8 +1123,6 @@ pub use compile_entry::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
     compile_package,
 };
-#[cfg(test)]
-pub(crate) use composite::parity::{identity_tie, parity_preimage};
 pub use composite::{replay_composite_parity, settle_verified_shadow};
 pub use composite::{
     CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport,
@@ -1837,6 +1835,10 @@ mod clause_temporal_outcome_tests;
 
 #[cfg(test)]
 mod clause_malformed_trace_outcome_tests;
+
+#[cfg(test)]
+#[path = "../../tests/support/replay_graph_fixture.rs"]
+mod graph_fixture;
 #[cfg(test)]
 mod clause_item_cause_tests;
 #[cfg(test)]

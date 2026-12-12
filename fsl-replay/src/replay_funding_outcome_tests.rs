@@ -4,6 +4,7 @@
 use crate::{Code, ReplayRefusal};
 use filament_semantic_value::catalog::Category;
 use ix_trace_rs::trace;
+use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 /// A checked value copy retains its own funding failure without borrowing a
 /// proof-basis or codec-specific refusal label.
 #[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]

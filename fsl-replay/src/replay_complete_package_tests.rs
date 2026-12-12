@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Complete replay inputs are retained and natively admitted before evaluation.
 
-use crate::replay_execution::{proved, small, spine};
+use crate::replay_execution::{proved, small, spine, AUTHORITY, IDENTITY};
+use fsl_replay_base::result::ReplayResult;
+use fsl_replay_base::result::EvaluatedValue;
+use fsl_replay_spine::spine::CompileRefusal;
 use crate::replay_jobs::replay;
 use crate::{Code, ReplayLimits, ReplayRefusal};
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
@@ -218,7 +221,7 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
             pointer: None,
         },
     };
-    let located = locate_refinement_internals(&request, ordinary);
+    let located = fsl_replay_certificate_check::execute::recompile::locate_refinement_internals(&request, ordinary);
     assert_eq!(located.code(), code);
     assert_eq!(located.cause(), cause.as_deref());
     assert_eq!(located.pointer().as_deref(), Some(expected_pointer));

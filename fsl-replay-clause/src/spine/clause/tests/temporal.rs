@@ -29,29 +29,10 @@ use filament_exact::Identifier;
 use std::collections::BTreeMap;
 
 const OPERATIONS: &[&str] = &["noop"];
+use crate::temporal_input_fixture::assert_temporal_metadata;
 
 // These paired fixtures contain metadata verdicts; native causes require their
 // own funded source assertions rather than an equality implementation.
-fn assert_temporal_metadata(actual: &TemporalVerdict, expected: &TemporalVerdict) {
-    use TemporalVerdict::*;
-    match (actual, expected) {
-        (Inactive, Inactive) | (Holds, Holds) | (Pending, Pending) => {},
-        (Violated { at: a }, Violated { at: b }) |
-        (PendingNextEvent { at: a }, PendingNextEvent { at: b }) => assert_eq!(a, b),
-        (PendingWindow { at: a, deadline: ad }, PendingWindow { at: b, deadline: bd }) => assert_eq!((a, ad), (b, bd)),
-        (Indeterminate { at: a, reason: ar }, Indeterminate { at: b, reason: br }) => assert_eq!((a, ar), (b, br)),
-        (Undefined { at: a, cause: ac }, Undefined { at: b, cause: bc }) => assert_eq!((a, ac), (b, bc)),
-        (MissingFairnessPremise { constraint: a }, MissingFairnessPremise { constraint: b }) => assert_eq!(a, b),
-        (ActivationIncomplete { at: a, guard: ag }, ActivationIncomplete { at: b, guard: bg }) => assert_eq!((a, ag), (b, bg)),
-        (WindowLimitReached { limit: al, value: av, setting: as_ }, WindowLimitReached { limit: bl, value: bv, setting: bs }) => assert_eq!((al, av, as_), (bl, bv, bs)),
-        (ProgressLimitReached(a), ProgressLimitReached(b)) => assert_eq!(a, b),
-        (ExpansionLimitReached(a), ExpansionLimitReached(b)) => assert_eq!(a, b),
-        (Incomplete(a), Incomplete(b)) => assert_eq!(a, b),
-        (Cancelled(a), Cancelled(b)) => assert_eq!(a, b),
-        (actual, expected) => panic!("metadata verdicts differ or require a funded native assertion: actual={actual:?}, expected={expected:?}"),
-    }
-}
-
 
 
 
