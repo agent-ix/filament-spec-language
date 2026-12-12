@@ -2324,6 +2324,56 @@ mod tests {
         );
     }
 
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn constructing_a_facade_struct_uses_its_public_fields() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"provider\", \"consumer\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "provider/Cargo.toml",
+            "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            "provider/src/lib.rs",
+            "mod vocabulary;\npub use crate::vocabulary::Facts;\n",
+        );
+        write(
+            "provider/src/vocabulary.rs",
+            "pub struct Facts { pub value: bool }\n",
+        );
+        write("consumer/Cargo.toml", "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\" }\n");
+        write(
+            "consumer/src/lib.rs",
+            "fn produce() -> provider::Facts { provider::Facts { value: true } }\n",
+        );
+
+        let current = scan_public_surface(root.path()).expect("source scan");
+        for (kind, path) in [
+            ("field", "vocabulary::Facts::value"),
+            ("reexport", "Facts::value"),
+        ] {
+            let field = ApiKey {
+                package: "provider".to_owned(),
+                kind: kind.to_owned(),
+                path: path.to_owned(),
+            };
+            assert!(current.items.contains(&field), "field is inventoried");
+            assert!(
+                !current.unused.contains_key(&field),
+                "a production struct literal supplies this field: {:?}",
+                current.unused
+            );
+        }
+    }
+
     /// A moved item kept at its old path: `old::Item` now re-exports
     /// `new::Item`, whose row replaces the old one. The re-export adds no row,
     /// and the same re-export without the replacement row is reported.
