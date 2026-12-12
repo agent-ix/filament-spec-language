@@ -82,7 +82,7 @@ items.
   out of the leaf. `fsl-replay` reaches it through its existing `fsl-eval`
   dependency.
 - The replay request SHALL keep FR-071-AC-3 over that one type. Its
-  function-selection entry points (`ReplayRequest::decode` and
+  function-selection entry points (`decode_replay_request` and
   `ReplayRequestWire::replay_target`) take a `QualifiedName` value, never a
   `&str`, a `String` or an `impl Into<QualifiedName>`. `QualifiedName` SHALL
   implement no `From<&str>` and no `From<String>`, so no string converts into
@@ -218,7 +218,7 @@ Row n is checked by FR-273-AC-n.
 | FR-273-AC-37 | No module-level item at root `linking::composed::ParsedSource` exists in the FSL workspace, and the canonical-types gate reports no `identifier` finding for `ParsedSource` at its former path. | Test (TC-748) |
 | FR-273-AC-38 | No module-level item at root `checking::CheckedPackage<'a>` exists in the FSL workspace, and the canonical-types gate reports no `identifier` finding for `CheckedPackage` at its former path. | Test (TC-748) |
 | FR-273-AC-39 | No module-level item at root `protocol_artifact::native::EmittedPackage` exists in the FSL workspace, and the canonical-types gate reports no `identifier` finding for `EmittedPackage` at its former path. | Test (TC-748) |
-| FR-273-AC-40 | No module-level item `fsl_replay::identity::QualifiedName` exists; `fsl-replay`'s former uses name `fsl_eval::value::expression::family::QualifiedName`, which implements no `From<&str>` or `From<String>`; `ReplayRequest::decode` and `ReplayRequestWire::replay_target` take a `QualifiedName` value, and a string literal passed in the selection position fails to compile (FR-071-AC-3); and the canonical-types gate reports no `identifier` finding for `QualifiedName` in `fsl-replay`. | Test (TC-748) |
+| FR-273-AC-40 | No module-level item `fsl_replay::identity::QualifiedName` exists; `fsl-replay`'s former uses name `fsl_eval::value::expression::family::QualifiedName`, which implements no `From<&str>` or `From<String>`; `decode_replay_request` and `ReplayRequestWire::replay_target` take a `QualifiedName` value, and a string literal passed in the selection position fails to compile (FR-071-AC-3); and the canonical-types gate reports no `identifier` finding for `QualifiedName` in `fsl-replay`. | Test (TC-748) |
 | FR-273-AC-41 | No module-level item at root `runtime::input::QualifiedName` exists in the FSL workspace, and the canonical-types gate reports no `identifier` finding for `QualifiedName` at its former path. | Test (TC-748) |
 | FR-273-AC-42 | No module-level item at root `runtime::input::wire::QualifiedName` exists in the FSL workspace, and the canonical-types gate reports no `identifier` finding for `QualifiedName` at its former path. | Test (TC-748) |
 | FR-273-AC-43 | No module-level item at root `syntax::composed::QualifiedName` exists in the FSL workspace, and the canonical-types gate reports no `identifier` finding for `QualifiedName` at its former path. | Test (TC-748) |

@@ -166,7 +166,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
         documents,
     };
     assert!(
-        ReplayRequest::decode(wire.clone(), ReplayLimits::default()).is_ok(),
+        fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default()).is_ok(),
         "the request decodes: no unsupported-selection refusal"
     );
     for (generated, agrees) in [(4, true), (5, false)] {

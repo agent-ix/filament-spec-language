@@ -98,7 +98,7 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
         );
         let refusal = replay(
             fsl_replay::ReplayJob::new(
-                ReplayRequest::decode(wire.clone(), ReplayLimits::default()),
+                fsl_replay::decode_replay_request(wire.clone(), ReplayLimits::default()),
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
                 ReplayLimits::default(),
                 &mut output_owner,
@@ -111,7 +111,7 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
 
     let mut malformed = wire;
     malformed.backend.clear();
-    let admission = ReplayRequest::decode(malformed, ReplayLimits::default());
+    let admission = fsl_replay::decode_replay_request(malformed, ReplayLimits::default());
     assert!(matches!(
         admission,
         Err(fsl_replay::ReplayRequestRefusal::EmptyBackendIdentity)

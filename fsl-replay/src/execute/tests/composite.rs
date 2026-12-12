@@ -492,7 +492,7 @@ fn tc_921_a_stage_limits_counter_entry_sets_the_budget() {
     wire.accounting_limits.work_units = 10_000;
     wire.stage_limits
         .insert("accounting.work_units".to_owned(), nodes - 1);
-    let request = ReplayRequest::decode(wire.clone(), ReplayLimits::default()).expect("decodes");
+    let request = crate::request::decoder::decode(wire.clone(), ReplayLimits::default()).expect("decodes");
     assert_eq!(request.accounting_limits().work_units, nodes - 1);
     assert_eq!(
         request.accounting_limits().value_occurrences,
@@ -534,7 +534,7 @@ fn tc_921_an_accounting_stage_limit_stops_execution_without_a_value() {
     wire.accounting_limits.work_units = 10_000;
     wire.stage_limits
         .insert("accounting.work_units".to_owned(), 1);
-    let request = ReplayRequest::decode(wire.clone(), ReplayLimits::default()).expect("decodes");
+    let request = crate::request::decoder::decode(wire.clone(), ReplayLimits::default()).expect("decodes");
     assert_eq!(request.accounting_limits().work_units, 1);
     let result = replay(wire, ReplayLimits::default()).expect("the request is admitted");
 

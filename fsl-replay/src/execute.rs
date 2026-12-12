@@ -46,7 +46,9 @@ use crate::hybrid_replay::{
 };
 
 use crate::limits::CallerLimits;
-use crate::request::{ReplayRequest, ReplayRequestRefusal, ReplayRequestWire};
+use crate::request::{ReplayRequest, ReplayRequestRefusal};
+#[cfg(test)]
+use crate::request::decoder::ReplayRequestWire;
 use crate::result::{
     EvaluatedValue, HybridReplayRecord, HybridReplayResult, HybridReplaySettlement, InputArmResult,
     ObservedTemporalResult, ReplayResult, ReplayResultVerdict, WitnessArmResult, WitnessCheck,
@@ -258,7 +260,7 @@ fn producer_native_join_refusal(
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
-///     ReplayRequest::decode(wire, ReplayLimits::default()),
+///     fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
 ///     &mut output_admission,
@@ -349,7 +351,7 @@ fn producer_native_join_refusal(
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
-///     ReplayRequest::decode(wire, ReplayLimits::default()),
+///     fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
 ///     &mut output_admission,

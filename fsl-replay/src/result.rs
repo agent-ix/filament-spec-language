@@ -32,8 +32,8 @@ use fsl_package::CheckedPackage;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::counterexample::HybridCounterexample;
+use crate::hybrid_replay::{ExactRecord, ReplayRecord, StaticReplay};
 use crate::model_check::counterexample::ObservedTemporalKind;
-use crate::proof_result::hybrid_record::{ExactRecord, ReplayRecord, StaticReplay};
 
 mod cause_codec;
 pub(crate) mod identity_admission;

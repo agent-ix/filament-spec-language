@@ -24,21 +24,21 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 use crate::execute::ReplayRefusal;
 use crate::proof_result::scalar_agreement::{AgreedScalar, ScalarAgreement};
 use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
-use crate::request::ReplayRequestWire;
+use crate::request::decoder::ReplayRequestWire;
 use crate::result::{same_element, value_bytes};
 use crate::witness::ReplaySource;
 use fsl_foundation::QualifiedName;
 use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;
 
-pub(crate) mod operator;
 mod composite;
+pub(crate) mod operator;
 
-pub use operator::ScalarOperator;
 pub use composite::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,
     NativeCause, NativeParityObservation, Refinement, VerifiedShadow,
 };
+pub use operator::ScalarOperator;
 
 /// The outcome of one scalar evaluation, FSL's exact one or the generated
 /// code's: a value, a result outside the declared result range, or an

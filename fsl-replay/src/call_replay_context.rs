@@ -19,16 +19,16 @@ use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::spine::compile::CompileUnit;
 use crate::identity::PackageId;
 use crate::limits::CallerLimits;
 use crate::proof_result::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, ReplayRunToken,
 };
+use crate::request::decoder::ReplayRequestWire;
 use crate::spine::call_requirements::{
     associate, package_name_of, CallRequirement, CallRequirements,
 };
-use crate::request::ReplayRequestWire;
+use crate::spine::compile::CompileUnit;
 use crate::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal, RunRequest};
 use crate::witness::CanonicalAssignment;
 
@@ -347,8 +347,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::spine::call_site::value_identity::callable_parameter_keys;
     use crate::settle::plugin_counterexample_record;
+    use crate::spine::call_site::value_identity::callable_parameter_keys;
     use crate::spine::{self, default_accounting, ParseRequest};
     use crate::witness::WitnessValue;
     use crate::ReplayLimits;

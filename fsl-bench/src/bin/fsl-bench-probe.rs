@@ -436,7 +436,7 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
     #[cfg(not(feature = "counters"))]
     let (result, parse_calls) = (
         fsl_replay::replay(fsl_replay::ReplayJob::new(
-            fsl_replay::ReplayRequest::decode(request, limits),
+            fsl_replay::decode_replay_request(request, limits),
             &packages,
             limits,
             &mut output_owner,

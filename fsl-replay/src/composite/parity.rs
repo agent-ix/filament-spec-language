@@ -41,7 +41,8 @@ use crate::execute::ScalarIdentityMismatch;
 use crate::execute::{
     consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal,
 };
-use crate::request::{ReplayRequest, ReplayRequestWire};
+use crate::request::decoder::ReplayRequestWire;
+use crate::request::ReplayRequest;
 use crate::scalar::{
     scalar_agreement, CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome,
     FalsifiedParity, NativeParityObservation, OperandIdentity, OperandRefusal, Refinement,
@@ -68,7 +69,7 @@ fn prepare(
     replay_limits: ReplayLimits,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Prepared, ReplayRefusal> {
-    let request = ReplayRequest::decode(wire, replay_limits)?;
+    let request = crate::request::decoder::decode(wire, replay_limits)?;
     let function = function_target(&request, ReplayEntry::ReplayCompositeParity)?;
     let limits = request_limits(
         request.stage_limits(),

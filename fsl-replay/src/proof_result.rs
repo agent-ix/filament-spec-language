@@ -11,22 +11,21 @@ use fsl_semantics::check::NegotiationOutcome;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::exact_probabilistic::ExactProbabilityCertificate;
-use crate::hybrid::SolverMethod;
+use crate::hybrid_replay::{HybridTrace, ReplayRecord};
 use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};
 use crate::product_action::ProbabilityProductKey;
+use crate::proof_result::bound_dimension::BoundDimension;
 use crate::proof_result::certificate_locus::CertificateLocus;
 use crate::proof_result::certificate_rule::CertificateRule;
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
 use crate::proof_result::closed_form_outcome::ClosedFormOutcome;
-use crate::proof_result::hybrid_record::ReplayRecord;
-use crate::proof_result::hybrid_trace::HybridTrace;
 use crate::proof_result::native_prefix_refusal::{
     admit_recording_read_charge, NativeProtocolPrefixRefusal,
 };
 use crate::proof_result::refinement_values::RetainedRefinementReplayParity;
 use crate::proof_result::scalar_agreement::ScalarAgreement;
-use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};
+use crate::proof_result::solver_basis::{SolverHorizon, SolverMethod};
 use crate::reference_codec::{ReferenceOutput, ReferenceOutputError};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
 use crate::shared_wire::bound::verdict::Decision;
@@ -52,6 +51,7 @@ use std::collections::BTreeSet;
 pub(crate) mod assumption_witness;
 pub(crate) mod axes;
 mod basis_wire;
+pub(crate) mod bound_dimension;
 pub(crate) mod certificate_locus;
 pub(crate) mod certificate_refusals;
 pub(crate) mod certificate_rule;
@@ -60,8 +60,6 @@ pub(crate) mod closed_form_outcome;
 pub(crate) mod cross_check;
 pub(crate) mod cross_check_vocabulary;
 pub(crate) mod failed_step;
-pub(crate) mod hybrid_record;
-pub(crate) mod hybrid_trace;
 pub(crate) use basis_wire::serialize_bounded_solver;
 pub(crate) mod graph_replay_values;
 pub(crate) mod plugin;
@@ -72,6 +70,7 @@ mod read_proof_cap;
 #[cfg(test)]
 mod refusal_value_tests;
 mod retention;
+pub(crate) mod vocabulary;
 pub(crate) use read_proof_cap::RetainedProofView;
 pub(crate) use retention::shared_storage_bytes;
 pub use retention::RetainedUncertifiedProof;
@@ -94,16 +93,14 @@ pub(crate) use warning_retention::RecordWarning;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
 mod wire_members;
-pub use recorded_warning::{RecordedWarning, RecordedWarningView};
 pub use cross_check_vocabulary::CrossCheckRefused;
 pub(crate) use cross_check_vocabulary::{
     CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict, SmtCrossCheckTool,
 };
-pub use plugin_refusal::{
-    read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
-    ValueFault,
-};
+pub use plugin_refusal::{read_plugin_cause_kind, PluginInconclusiveRefused};
+pub use recorded_warning::{RecordedWarning, RecordedWarningView};
 pub use tool_failure::ToolFailure;
+pub use vocabulary::{FslOnlyCause, PluginResultRefusal, ValueFault};
 pub(crate) use wire_members::{child, first_undefined, name_order};
 
 /// The wire spelling of `replay-parity`, one definition for the cause's own
