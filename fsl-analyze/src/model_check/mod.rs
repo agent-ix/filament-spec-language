@@ -47,6 +47,7 @@ pub mod smt;
 
 /// Run the explicit state-graph producer and settle its native evidence through
 /// the replay map's certificate check before replaying decisive evidence.
+#[implements("FR-169-AC-1")]
 #[allow(
     clippy::result_large_err,
     reason = "the refusal preserves native settlement evidence and its original owner record"
@@ -73,6 +74,7 @@ pub fn check_and_settle_state_graph(
 
 /// Settle a native state-graph run through the replay map while retaining the
 /// producer's actual accounting metadata on success and refusal.
+#[implements("FR-169-AC-1")]
 #[implements("FR-621-AC-37")]
 #[allow(
     clippy::result_large_err,

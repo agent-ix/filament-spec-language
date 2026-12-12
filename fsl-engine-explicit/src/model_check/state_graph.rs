@@ -1147,6 +1147,7 @@ pub type StateGraphSettlement<R, S> =
 /// returns a different refusal.
 /// The optional deadlock-freedom result remains on `run` for its own FR-127
 /// settlement path.
+#[implements("FR-169-AC-1")]
 #[implements("FSpec-FR-331-AC-87")]
 #[allow(
     clippy::result_large_err,
@@ -1176,6 +1177,7 @@ pub fn check_and_settle_state_graph<R, S>(
 /// # Errors
 /// Returns the same native pipeline refusal as `check_and_settle_state_graph`.
 #[implements("FR-621-AC-37")]
+#[implements("FR-169-AC-1")]
 #[implements("FSpec-FR-331-AC-87")]
 #[allow(
     clippy::result_large_err,
@@ -1205,6 +1207,7 @@ pub fn check_and_settle_state_graph_with_accounting<R, S>(
 /// the failing replay callback. No partial instance result escapes as success.
 #[implements("FR-621-AC-25")]
 #[implements("FR-262-AC-14")]
+#[implements("FR-169-AC-1")]
 #[implements("FSpec-FR-331-AC-87")]
 #[allow(
     clippy::result_large_err,
