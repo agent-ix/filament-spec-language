@@ -401,3 +401,104 @@ macro_rules! sampled_fixture {
 sampled_fixture!(Service, NoWalk);
 sampled_fixture!(Coin, NoWalk);
 sampled_fixture!(Avail, AvailWalk);
+
+/// ADR-024 §7.2's `P95` at `c` milliseconds: `quantile 0.95 of M <= c`,
+/// reduced to `Pr(M <= c) >= 0.95` at `ι = 1/100`.
+fn p95() -> StatisticalClaim {
+    StatisticalClaim::quantile(
+        ratio(95, 100),
+        QuantileComparison::AtMost,
+        int(5),
+        confidence(ratio(1, 100)),
+    )
+    .expect("P95")
+}
+
+fn completed(outcome: StatisticalOutcome) -> StatisticalVerdict {
+    match outcome {
+        StatisticalOutcome::Completed(verdict) => *verdict,
+        other => panic!("expected a completed run, got {other:?}"),
+    }
+}
+
+/// ADR-024 §7.1's `NoFault`: `probability >= 0.999` at `ι = 1/2000`.
+fn no_fault() -> StatisticalClaim {
+    claim(
+        ClaimForm::Probability,
+        Comparison::AtLeast,
+        ratio(999, 1000),
+        ratio(1, 2000),
+    )
+}
+
+/// A bounded batch seam that returns the highest trace index first. The
+/// completion order is intentionally different from the logical merge order.
+struct WorkerSampler {
+    service: Service,
+    workers: usize,
+    balanced_p95: bool,
+    completion_batches: Vec<Vec<u64>>,
+}
+
+impl WorkerSampler {
+    fn service(workers: usize, threshold: i64) -> Self {
+        Self {
+            service: Service::new(threshold),
+            workers,
+            balanced_p95: false,
+            completion_batches: Vec::new(),
+        }
+    }
+
+    fn balanced_p95(workers: usize) -> Self {
+        Self {
+            service: Service::new(5),
+            workers,
+            balanced_p95: true,
+            completion_batches: Vec::new(),
+        }
+    }
+}
+
+impl BehaviourSampler for WorkerSampler {
+    type Walk = NoWalk;
+
+    fn sample_batch_width(&self) -> usize {
+        self.workers
+    }
+
+    fn sample(&mut self, test: &TestSubject, seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
+        let sample = if self.balanced_p95 {
+            let holds = trace % 20 != 19;
+            Sample::Measured {
+                holds,
+                value: MeasureValue::Value(int(if holds { 5 } else { 12 })),
+            }
+        } else {
+            self.service.read(test, seed, trace)?
+        };
+        Ok(Drawn {
+            sample,
+            steps: Vec::new(),
+            end: None,
+        })
+    }
+
+    fn sample_batch(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        traces: &[u64],
+    ) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
+        let completion_order: Vec<_> = traces.iter().rev().copied().collect();
+        self.completion_batches.push(completion_order.clone());
+        completion_order
+            .into_iter()
+            .map(|trace| (trace, self.sample(test, seed, trace)))
+            .collect()
+    }
+
+    fn walk(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> NoWalk {
+        NoWalk
+    }
+}
