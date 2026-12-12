@@ -34,12 +34,6 @@ use num_traits::Zero;
 
 use super::digital;
 
-#[cfg(test)]
-pub(super) mod native_test_operations;
-
-#[cfg(test)]
-use fsl_replay::ProbabilityKeyAdmission;
-
 /// The caller's native operations on each existing probability accounting view.
 ///
 /// A view borrows the supplied meter, cumulative storage and cancellation. The
@@ -624,5 +618,13 @@ fn holds_at_every_initial(
     Ok(true)
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod paid_delay_class_tests;
+
+#[cfg(feature = "test-support")]
+pub(super) fn run_private_scenario<'model, S: super::private_scenarios::Scenario<'model>>(
+    name: &str,
+    scenario: &mut S,
+) -> bool {
+    paid_delay_class_tests::run_scenario(name, scenario)
+}

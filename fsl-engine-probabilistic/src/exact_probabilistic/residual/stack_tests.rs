@@ -1387,10 +1387,14 @@ fn streamed_byte_order_equals_the_order_of_the_encoded_bytes() {
 /// `encode_bytes` write, and `jcs(encode)` is `encode_bytes` on the deep
 /// residual and on generated shallow ones.
 #[trace("FR-356-AC-11", "TC-902")]
-#[test]
-fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
-    use fsl_replay::{DigitalProductKeyInput, DigitalTail, RegionKey};
-
+#[cfg(feature = "test-support")]
+fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack<
+    'model,
+    S: crate::exact_probabilistic::private_scenarios::Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
+    let (digital_encode, region_encode) = scenario.encoders();
     for levels in [0, 1, 2, 5, 40, 333] {
         for sorted in [false, true] {
             let residual = pending_chain(levels, sorted);
@@ -1405,7 +1409,7 @@ fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
 
     std::thread::Builder::new()
         .stack_size(SMALL_STACK)
-        .spawn(|| {
+        .spawn(move || {
             let source = Source::Always(
                 Window::closed(0, 2),
                 Box::new(Source::Eventually(
@@ -1435,40 +1439,13 @@ fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
             drop(read);
 
             let monitor = monitor_key(&residual);
-            let product = fsl_replay::digital_probability_product_key(DigitalProductKeyInput {
-                binding: None,
-                discrete: json!([]),
-                unit: json!(["unit", "second"]),
-                scale: 1,
-                clocks: Vec::new(),
-                deadline: None,
-                tail: DigitalTail::Running,
-                monitor: Some(monitor.into()),
-                accumulator: None,
-                pending: None,
-                elapsed: None,
-                window: None,
-            })
-            .expect("the digital key encodes");
+            let product = digital_encode(monitor).expect("the digital key encodes");
             assert!(product
                 .as_bytes()
                 .windows(wrapped.len())
                 .any(|part| part == wrapped.as_slice()));
 
-            let key = RegionKey {
-                binding: None,
-                discrete: json!([]),
-                unit: json!(["unit", "second"]),
-                scale: 1,
-                clocks: Vec::new(),
-                claim_clocks: Vec::new(),
-                tail: DigitalTail::Running,
-                monitor: Some(monitor_key(&residual).into()),
-                accumulator: None,
-                pending: None,
-                corner: None,
-            };
-            let region = key.encode().expect("the region key encodes");
+            let region = region_encode(monitor_key(&residual)).expect("the region key encodes");
             assert!(region
                 .as_bytes()
                 .windows(wrapped.len())
@@ -1478,6 +1455,21 @@ fn a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack() {
         .expect("the thread starts")
         .join()
         .expect("no overflow or panic on a 512 KiB stack");
+}
+
+#[cfg(feature = "test-support")]
+pub(super) fn run_scenario<
+    'model,
+    S: crate::exact_probabilistic::private_scenarios::Scenario<'model>,
+>(
+    name: &str,
+    scenario: &mut S,
+) -> bool {
+    if name != "a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack" {
+        return false;
+    }
+    a_deep_monitor_key_is_keyed_and_dropped_on_a_small_stack(scenario);
+    true
 }
 
 /// The analyzer's own key encoders (`product_key`) take a 100,000-deep

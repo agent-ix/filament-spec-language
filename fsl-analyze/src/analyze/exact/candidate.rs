@@ -5,6 +5,7 @@ use super::*;
 use crate::exact_probabilistic::route::ProbabilityFunding;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
 use fsl_replay::ProbabilityKeyAdmission;
+use fsl_replay::{NativeGeneralLongRunControl, NativeRegionKey};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -16,6 +17,9 @@ mod canonical_vectors_tests;
 
 #[cfg(test)]
 mod native_reservation_observer;
+
+#[cfg(all(test, feature = "test-support"))]
+mod private_probability_scenarios;
 
 /// Supplies native operations on the accounting views the producer already uses.
 #[derive(Clone, Copy)]
@@ -148,6 +152,58 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<filament_canonical::Document, fsl_eval::simulation::model::ModelKeyError> {
         self.0.read_identity(bytes, identity)
+    }
+
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn ordinary_region_key(
+        &mut self,
+        key: &fsl_replay::RegionKey,
+        model: &[u8],
+        clocks: &[Vec<u8>],
+        binding: Option<&filament_exact::ObjectReference>,
+        unit: &filament_exact::NodeKey,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        key.encode_from_canonical_with_budget(
+            model,
+            clocks,
+            binding,
+            unit,
+            identity,
+            &mut self.0,
+            cancel,
+        )
+    }
+
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn pending_product_key(
+        &mut self,
+        key: &ProbabilityProductKey,
+        pending: &[u8],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        fsl_replay::pending_product_key_with_budget(key, pending, identity, &mut self.0, cancel)
+    }
+
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn activated_product_key(
+        &mut self,
+        key: &ProbabilityProductKey,
+        instance: &filament_exact::ObjectReference,
+        phase: fsl_replay_base::product_action::ActivationPhase,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        cancel: &Cancel,
+    ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
+        fsl_replay::activated_product_key_with_budget(
+            key,
+            instance,
+            phase,
+            identity,
+            &mut self.0,
+            cancel,
+        )
     }
 
     #[implements("FR-196-AC-28", "FR-204-AC-45")]

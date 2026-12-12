@@ -235,76 +235,17 @@ fn coarsen<'fund>(
     Ok(Some(clocks))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    #[trace("FR-204-AC-44", "FR-204-AC-45")]
-    #[test]
-    fn source_region_coarsening_orders_residues_before_native_fraction_classes() {
-        let region = Region::of(
-            &[7; 5],
-            &[
-                ClockPlace::Integer(1),
-                ClockPlace::Open {
-                    integer: 1,
-                    class: 1,
-                },
-                ClockPlace::Open {
-                    integer: 0,
-                    class: 1,
-                },
-                ClockPlace::Integer(2),
-                ClockPlace::Saturated,
-            ],
-        )
-        .unwrap();
-        let cancel = Cancel::new();
-        let mut meter = filament_exact::Meter::new(fsl_replay::AccountingLimits::default().0);
-        let mut storage = 0;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, u64::MAX, &cancel);
-        let clocks = coarsen(&region, &[4; 5], 2, &mut admission)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            clocks.iter().map(|clock| clock.place).collect::<Vec<_>>(),
-            vec![
-                ClockPlace::Open {
-                    integer: 0,
-                    class: 2
-                },
-                ClockPlace::Open {
-                    integer: 0,
-                    class: 3
-                },
-                ClockPlace::Open {
-                    integer: 0,
-                    class: 1
-                },
-                ClockPlace::Integer(1),
-                ClockPlace::Saturated,
-            ]
-        );
-    }
-
-    #[trace("FR-204-AC-44", "FR-204-AC-45")]
-    #[test]
-    fn source_region_coarsening_refuses_an_old_saturated_interval_crossing_source_boundaries() {
-        let region = Region::of(&[5], &[ClockPlace::Saturated]).unwrap();
-        let cancel = Cancel::new();
-        let mut meter = filament_exact::Meter::new(fsl_replay::AccountingLimits::default().0);
-        let mut storage = 0;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, u64::MAX, &cancel);
-        assert!(
-            coarsen(&region, &[4], 2, &mut admission).unwrap().is_none(),
-            "native x>4 spans source x/2<3 and x/2>3, so it has no single source place"
-        );
-        assert_eq!(
-            storage, 0,
-            "an unproved containment allocates no mapped geometry"
-        );
-    }
+#[cfg(feature = "test-support")]
+pub(super) fn run_scenario<
+    'model,
+    S: crate::exact_probabilistic::private_scenarios::Scenario<'model>,
+>(
+    name: &str,
+    scenario: &mut S,
+) -> bool {
+    tests::run_scenario(name, scenario)
 }
+
+#[cfg(feature = "test-support")]
+#[path = "source_region_tests.rs"]
+mod tests;

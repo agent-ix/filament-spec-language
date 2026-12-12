@@ -46,7 +46,11 @@ mod fair_interval;
 mod finite_horizon;
 pub mod manifest;
 pub mod plan;
+#[cfg(feature = "test-support")]
+mod private_scenarios;
 mod product_key;
+#[cfg(feature = "test-support")]
+pub use private_scenarios::assert_private_probability_scenario;
 mod region;
 pub mod reset_long_run;
 mod residual;
