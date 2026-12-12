@@ -142,7 +142,6 @@ use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep as FoldStep, InstanceVerdict,
 };
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::limits::spine_limits::default_accounting;
 use fsl_replay_base::limits::SmtRunLimits;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, LoopProofCounterexample, LoopProofFailure, LoopProofObligation,
@@ -161,8 +160,7 @@ use fsl_replay_base::proof_result::proof_certificate::{
     ClosureCertificate, ProductStateRef, ProofCertificate,
 };
 use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
