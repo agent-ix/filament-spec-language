@@ -17,7 +17,7 @@ use crate::scalar::operator::ScalarOperator;
 
 mod vocabulary;
 
-pub(crate) use vocabulary::{MalformedOperationReason, PackageReadRefusal};
+pub use vocabulary::{MalformedOperationReason, PackageReadRefusal};
 
 /// Why the package reference's `dependencies` refused (ADR-015 D-4 rules 1
 /// and 6).
