@@ -63,7 +63,26 @@ pub struct NativeRecordingOperations<M: fsl_eval::simulation::protocol::MemoryMo
         (),
         fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
     >,
+    /// Project an original workflow instance through its native identity owner.
+    pub project_workflow_instance: NativeRecordingProjection<M, WorkflowInstanceKey>,
+    /// Project an original role instance through the native fixed-shape owner.
+    pub project_role_instance: NativeRecordingProjection<M, RecordingRoleInstance>,
+    /// Project an original occurrence ordinal through the native fixed-shape owner.
+    pub project_occurrence_ordinal: NativeRecordingProjection<M, u64>,
+    /// Project closure premises through the native fixed-shape owner.
+    pub project_premises: NativeRecordingProjection<M, [RecordingPremise]>,
+    /// Project a compact observation index through the native fixed-shape owner.
+    pub project_compact_index: NativeRecordingProjection<M, usize>,
 }
+
+/// A borrowed, funded projection for one concrete recording value type.
+pub type NativeRecordingProjection<M, T: ?Sized> = fn(
+    NativeSubject<'_, '_, M>,
+    &T,
+) -> Result<
+    serde_json::Value,
+    fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+>;
 
 /// Required admission for raw recording reads that retain their original ledger.
 pub type RecordingReadCharge = fn(
@@ -2087,12 +2106,6 @@ fn prefix_population_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     let Some(population) = population else {
         return Ok(None);
     };
-    let NativeSubject {
-        system,
-        original,
-        cancel,
-        locus,
-    } = native;
     let mut charge = |kind, amount| {
         (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
     };
@@ -2115,12 +2128,10 @@ fn prefix_population_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
                     continue;
                 };
                 // The whole assessment already admitted this closed workflow key.
-                // Project the actual original typed key through its FixedShape owner;
+                // Project the actual original typed key through its native owner;
                 // retain that funded output by MOVE rather than cloning arbitrary Json.
-                let projected = fsl_replay::project_native_protocol_output(
-                    system, original, cancel, key, locus,
-                )
-                .map_err(RecordingRefusal::native_prefix_failure)?;
+                let projected = (operations.project_workflow_instance)(native, key)
+                    .map_err(RecordingRefusal::native_prefix_failure)?;
                 charge(K::Work, 96)?;
                 let object = offered.as_object().ok_or_else(|| {
                     RecordingRefusal::fault(

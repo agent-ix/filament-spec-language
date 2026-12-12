@@ -9,6 +9,25 @@ use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPac
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
+fn project_native_recording_value<
+    M: fsl_eval::simulation::protocol::MemoryModel,
+    T: filament_canonical::FixedShape + ?Sized,
+>(
+    native: NativeSubject<'_, '_, M>,
+    value: &T,
+) -> Result<
+    serde_json::Value,
+    fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+> {
+    fsl_replay::project_native_protocol_output(
+        native.system,
+        native.original,
+        native.cancel,
+        value,
+        native.locus,
+    )
+}
+
 fn native_recording_operations<M: fsl_eval::simulation::protocol::MemoryModel>(
 ) -> NativeRecordingOperations<M> {
     NativeRecordingOperations {
@@ -31,6 +50,14 @@ fn native_recording_operations<M: fsl_eval::simulation::protocol::MemoryModel>(
                 native.locus,
             )
         },
+        project_workflow_instance: project_native_recording_value::<
+            M,
+            fsl_foundation::WorkflowInstanceKey,
+        >,
+        project_role_instance: project_native_recording_value::<M, RecordingRoleInstance>,
+        project_occurrence_ordinal: project_native_recording_value::<M, u64>,
+        project_premises: project_native_recording_value::<M, [RecordingPremise]>,
+        project_compact_index: project_native_recording_value::<M, usize>,
     }
 }
 
@@ -401,5 +428,65 @@ mod tests {
                 assert_entry_keeps_first(native, &first);
             });
         }
+    }
+
+    #[test]
+    #[trace("FR-895-AC-57")]
+    fn native_recording_projection_operations_preserve_concrete_values() {
+        with_original(1_000_000, 1_000_000, |system, original, cancel| {
+            let native = NativeSubject {
+                system,
+                original,
+                cancel,
+                locus: NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(20),
+                    form: "recording-projection-operations",
+                },
+            };
+            let operations = native_recording_operations();
+            let workflow_instance = fsl_foundation::WorkflowInstanceKey::try_new(
+                "recording-test".to_owned(),
+                vec![0, 255, 128],
+            )
+            .expect("valid workflow instance key");
+            let role_instance = super::RecordingRoleInstance {
+                authority: "recording-test".to_owned(),
+                identity: "role-7".to_owned(),
+            };
+            let ordinal = 7_u64;
+            let premises = [super::RecordingPremise {
+                kind: super::RecordingPremiseKind::Branch,
+                instance: Some(workflow_instance.clone()),
+                node: "Flow::Main::Branch".to_owned(),
+                role_instance: Some(role_instance.clone()),
+            }];
+            let compact_index = 3_usize;
+
+            assert_eq!(
+                (operations.project_workflow_instance)(native, &workflow_instance)
+                    .expect("project workflow instance"),
+                serde_json::to_value(&workflow_instance).expect("serialize workflow instance")
+            );
+            assert_eq!(
+                (operations.project_role_instance)(native, &role_instance)
+                    .expect("project role instance"),
+                serde_json::to_value(&role_instance).expect("serialize role instance")
+            );
+            assert_eq!(
+                (operations.project_occurrence_ordinal)(native, &ordinal)
+                    .expect("project occurrence ordinal"),
+                serde_json::to_value(ordinal).expect("serialize occurrence ordinal")
+            );
+            assert_eq!(
+                (operations.project_premises)(native, premises.as_slice())
+                    .expect("project closure premises"),
+                serde_json::to_value(premises.as_slice()).expect("serialize closure premises")
+            );
+            assert_eq!(
+                (operations.project_compact_index)(native, &compact_index)
+                    .expect("project compact index"),
+                serde_json::to_value(compact_index).expect("serialize compact index")
+            );
+        });
     }
 }
