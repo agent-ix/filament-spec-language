@@ -556,7 +556,7 @@ pub fn read_analyze_record(
             refusal
         })?;
     if let Some(reached) = &result.limit_reached {
-        use fsl_replay_base::model_check::limits::ModelCheckLimit;
+        use fsl_replay_base::result::terminal_data::ModelCheckLimit;
         if reached.required.is_some() {
             return Err(fault(
                 "/cause/required",
@@ -584,7 +584,7 @@ pub fn read_analyze_record(
         result.record = TerminalRecord::incomplete(
             fsl_foundation::RequestIndex::new(index),
             result.backend.clone(),
-            fsl_replay_base::proof_result::IncompleteCause::LimitReached {
+            fsl_replay_base::result::terminal_data::IncompleteCause::LimitReached {
                 limit,
                 value: reached.value,
                 required: None,

@@ -8,7 +8,9 @@
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::proof_result::solver_basis::SolverMethod;
 use super::*;
-use fsl_replay_base::proof_result::{AppliedReduction, ExactBound, ExactEntry, ExactOrBounds, ExactRational};
+use fsl_replay_base::model_check::outcome::AppliedReduction;
+use fsl_replay_base::proof_result::{ExactBound, ExactEntry, ExactOrBounds};
+use fsl_replay_base::result::terminal_data::ExactRational;
 use filament_exact::{ObjectReference, ValueFundingRequest};
 use fsl_eval::simulation::{SampleProvenance, SymmetryClass};
 use fsl_foundation::budget::OutputAdmission;

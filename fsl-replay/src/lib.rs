@@ -1258,7 +1258,8 @@ pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
     ModelCheckItem, OwnedCheckItem, Translation,
 };
-pub use model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED};
+pub use model_check::limits::{meter_bound, DEFAULT_WITNESS_SEED};
+pub use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 pub use model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
