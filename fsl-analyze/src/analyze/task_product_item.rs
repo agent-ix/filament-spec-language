@@ -32,9 +32,10 @@
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::task::ScheduleClaim;
+use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
 use fsl_route::Mode;
@@ -943,7 +944,7 @@ fn prove<'a>(
         let graph = match crate::zone_check::explore_task_symbolic(
             &automaton,
             &budget,
-            <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
+            same_task_template_identity,
         ) {
             Ok(graph) => graph,
             Err(SymbolicStop::Uncertified | SymbolicStop::Missed) => {
@@ -1025,5 +1026,187 @@ fn prove<'a>(
         },
         certificate: Some(wire),
         native_certificate: Some(Box::new(read)),
+    }
+}
+
+/// Compare the producer's finite task identity without using checker decisions.
+fn same_task_template_identity(
+    left: &fsl_replay::TaskTransitionTemplate,
+    right: &fsl_replay::TaskTransitionTemplate,
+) -> bool {
+    let left_fields = (
+        left.action,
+        &left.task_set,
+        &left.task,
+        left.job_rank,
+        left.slot,
+        left.priority,
+    );
+    let right_fields = (
+        right.action,
+        &right.task_set,
+        &right.task,
+        right.job_rank,
+        right.slot,
+        right.priority,
+    );
+    if left_fields != right_fields || !same_task_source_identity(&left.release, &right.release) {
+        return false;
+    }
+    match (&left.source_transition, &right.source_transition) {
+        (Some(left), Some(right)) => same_task_source_identity(left, right),
+        (None, None) => true,
+        (Some(_), None) | (None, Some(_)) => false,
+    }
+}
+
+/// FR-120's package-free transition spellings identify the same operation.
+fn same_task_source_identity(left: &ModelTransition, right: &ModelTransition) -> bool {
+    left == right
+        || matches!(
+            (
+                fsl_replay::task_source_transition_wire(left),
+                fsl_replay::task_source_transition_wire(right),
+            ),
+            (Ok(left), Ok(right)) if left == right
+        )
+}
+
+#[cfg(test)]
+mod producer_identity_tests {
+    use super::{same_task_source_identity, same_task_template_identity};
+    use filament_semantic_value::model_transition::ModelTransition;
+    use fsl_foundation::task_transition::TaskTransitionAction;
+    use fsl_replay::TaskTransitionTemplate;
+    use ix_trace_rs::trace;
+
+    fn transition(operation: &str, arguments: Vec<String>) -> ModelTransition {
+        ModelTransition::new(
+            operation.to_owned(),
+            None,
+            arguments,
+            filament_canonical::Limits::new(u64::MAX),
+        )
+        .expect("canonical transition")
+    }
+
+    fn template(release: ModelTransition) -> TaskTransitionTemplate {
+        TaskTransitionTemplate {
+            action: TaskTransitionAction::Release,
+            task_set: "tasks".to_owned(),
+            task: "worker".to_owned(),
+            job_rank: 0,
+            slot: 0,
+            release,
+            source_transition: None,
+            priority: Some(1),
+        }
+    }
+
+    #[trace("FR-120-AC-40")]
+    #[test]
+    fn producer_identity_accepts_distinct_native_equal_wire_spellings() {
+        let declared = transition(r#"{"node":"ix://p/release","package":"p"}"#, vec![]);
+        let read = transition(r#""ix://p/release""#, vec![]);
+        assert_ne!(declared, read);
+        assert_eq!(
+            fsl_replay::task_source_transition_wire(&declared).expect("declared wire"),
+            fsl_replay::task_source_transition_wire(&read).expect("read wire"),
+        );
+        let mut left = template(declared.clone());
+        let mut right = template(read.clone());
+        assert!(same_task_template_identity(&left, &right));
+        assert!(same_task_template_identity(&right, &left));
+        left.source_transition = Some(declared);
+        right.source_transition = Some(read);
+        assert!(same_task_template_identity(&left, &right));
+        assert!(same_task_template_identity(&right, &left));
+    }
+
+    #[trace("FSpec-FR-418-AC-13")]
+    #[test]
+    fn producer_identity_distinguishes_every_finite_template_field() {
+        let base = template(transition(r#""release""#, vec![]));
+        let changes = [
+            TaskTransitionTemplate {
+                action: TaskTransitionAction::Complete,
+                ..base.clone()
+            },
+            TaskTransitionTemplate {
+                task_set: "other".to_owned(),
+                ..base.clone()
+            },
+            TaskTransitionTemplate {
+                task: "other".to_owned(),
+                ..base.clone()
+            },
+            TaskTransitionTemplate {
+                job_rank: 1,
+                ..base.clone()
+            },
+            TaskTransitionTemplate {
+                slot: 1,
+                ..base.clone()
+            },
+            TaskTransitionTemplate {
+                priority: Some(2),
+                ..base.clone()
+            },
+            TaskTransitionTemplate {
+                priority: None,
+                ..base.clone()
+            },
+        ];
+        assert!(same_task_template_identity(&base, &base));
+        for changed in changes {
+            assert!(!same_task_template_identity(&base, &changed));
+            assert!(!same_task_template_identity(&changed, &base));
+        }
+    }
+
+    #[trace("FR-120-AC-40", "FSpec-FR-418-AC-13")]
+    #[test]
+    fn producer_identity_keeps_operations_and_optional_source_presence() {
+        let first = transition(r#""release""#, vec![]);
+        let second = transition(r#""other""#, vec![]);
+        let absent = template(first.clone());
+        let different_release = template(second.clone());
+        assert!(!same_task_template_identity(&absent, &different_release));
+        let mut present = absent.clone();
+        present.source_transition = Some(first);
+        assert!(!same_task_template_identity(&absent, &present));
+        assert!(!same_task_template_identity(&present, &absent));
+        let mut other_source = present.clone();
+        other_source.source_transition = Some(second);
+        assert!(!same_task_template_identity(&present, &other_source));
+        assert!(!same_task_template_identity(&other_source, &present));
+    }
+
+    #[trace("FR-120-AC-40")]
+    #[test]
+    fn producer_identity_never_equates_failed_distinct_spellings() {
+        let deep = format!("{}0{}", "[".repeat(160), "]".repeat(160));
+        let deeper = format!("[{deep}]");
+        let failed = transition(r#""release""#, vec![deep]);
+        let other_failed = transition(r#""release""#, vec![deeper]);
+        let valid = transition(r#""release""#, vec![]);
+        assert!(fsl_replay::task_source_transition_wire(&failed).is_err());
+        assert!(fsl_replay::task_source_transition_wire(&other_failed).is_err());
+        assert_ne!(failed, other_failed);
+        assert!(!same_task_source_identity(&failed, &other_failed));
+        assert!(!same_task_source_identity(&other_failed, &failed));
+        assert!(!same_task_source_identity(&failed, &valid));
+        assert!(!same_task_source_identity(&valid, &failed));
+        assert!(same_task_source_identity(&failed, &failed));
+        let mut left = template(valid.clone());
+        let mut right = template(valid);
+        left.source_transition = Some(failed.clone());
+        right.source_transition = Some(other_failed.clone());
+        assert!(!same_task_template_identity(&left, &right));
+        left.release = failed;
+        right.release = other_failed;
+        left.source_transition = None;
+        right.source_transition = None;
+        assert!(!same_task_template_identity(&left, &right));
     }
 }
