@@ -24,7 +24,7 @@ pub mod checked_package {
     use fsl_semantics::{check::SourceCheckedGraph, library::LibraryName};
 
     use crate::{
-        CheckedPackage, DependencyPath, Emission, ResolvedDependency, UseEmissionBudgetState,
+        CheckedPackage, DependencyPath, ResolvedDependency, UseEmissionBudgetState,
     };
 
     /// The resolved dependency closure retained by a checked package.
@@ -56,22 +56,6 @@ pub mod checked_package {
             package: Arc::clone(&package),
             path: DependencyPath::Via { first, package },
         }
-    }
-
-    /// Record the closure only while constructing a fresh package.
-    /// An existing shared graph cannot acquire another link snapshot.
-    #[implements("FR-640-AC-17")]
-    fn set_link_closure(
-        package: &mut CheckedPackage,
-        dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
-        selections: BTreeMap<LibraryName, ResolvedDependency>,
-        dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
-        direct_imports: BTreeSet<LibraryName>,
-    ) {
-        package.dependencies = dependencies;
-        package.selections = selections;
-        package.dependency_emissions = dependency_emissions;
-        package.direct_imports = direct_imports;
     }
 
     /// Retain the original source-use owner on a package.
@@ -133,31 +117,25 @@ pub mod checked_package {
         value
     }
 
-    /// The linked checked graph and its admitted emission for one dependency.
-    pub fn linked_dependency<'a>(
-        package: &'a CheckedPackage,
-        identity: &fsl_semantics::library::LibraryName,
-    ) -> Option<(&'a SourceCheckedGraph, &'a Emission)> {
-        let selected = package.selections.get(identity)?;
-        Some((&selected.package.graph, package.dependency_emissions.get(identity)?.as_ref()))
+    /// Only the owner of the original private snapshot type can read it.
+    pub fn link_snapshot<T: 'static>(package: &CheckedPackage) -> Option<&T> {
+        package.link_snapshot.as_deref()?.downcast_ref()
     }
 
-    /// Build a checked package and attach its linked closure.
-    pub fn linked(
+    /// Store link data once, on a fresh package. A raw emission map is
+    /// never interpreted by base and cannot stand in for the writer's type.
+    pub fn linked<T: Send + Sync + 'static>(
         graph: SourceCheckedGraph,
         dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
         selections: BTreeMap<LibraryName, ResolvedDependency>,
-        dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
+        snapshot: T,
         direct_imports: BTreeSet<LibraryName>,
     ) -> CheckedPackage {
         let mut package = CheckedPackage::link(graph);
-        set_link_closure(
-            &mut package,
-            dependencies,
-            selections,
-            dependency_emissions,
-            direct_imports,
-        );
+        package.dependencies = dependencies;
+        package.selections = selections;
+        package.link_snapshot = Some(Arc::new(snapshot));
+        package.direct_imports = direct_imports;
         package
     }
 }

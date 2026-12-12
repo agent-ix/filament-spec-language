@@ -691,19 +691,14 @@ pub fn supply_closure(
     .supply(package, evidence)
 }
 
-/// One library of a closure: its checked package, and the emission the
-/// closure's root linked it at.
-type HeldLibrary<'p> = (&'p CheckedPackage, Option<&'p Emission>);
-
 /// Every library of `root`'s dependency closure, by recomputed library name,
 /// as `root` linked it.
 #[implements("FR-640-AC-17")]
-fn hold_closure<'p>(root: &'p CheckedPackage, held: &mut BTreeMap<LibraryName, HeldLibrary<'p>>) {
+fn hold_closure<'p>(root: &'p CheckedPackage, held: &mut BTreeMap<LibraryName, &'p CheckedPackage>) {
     let mut pending = vec![root];
     while let Some(package) = pending.pop() {
         for (id, dependency) in package.dependencies() {
-            let library = (&**dependency, root.dependency_emission(id));
-            if held.insert(id.clone(), library).is_none() {
+            if held.insert(id.clone(), dependency.as_ref()).is_none() {
                 pending.push(dependency);
             }
         }
@@ -713,7 +708,7 @@ fn hold_closure<'p>(root: &'p CheckedPackage, held: &mut BTreeMap<LibraryName, H
 /// One [`read_import_view`] call's reads: each package of the closure is
 /// admitted at most once.
 struct ClosureReader<'p> {
-    held: BTreeMap<LibraryName, HeldLibrary<'p>>,
+    held: BTreeMap<LibraryName, &'p CheckedPackage>,
     domain_packages: &'p fsl_semantics::model::intake::ModelPackageInput,
     admitted: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
     limits: V2ReadLimits,
@@ -798,7 +793,7 @@ impl ClosureReader<'_> {
             if self.admitted.contains_key(&identity) {
                 continue;
             }
-            let (held, _) =
+            let held =
                 *self
                     .held
                     .get(&identity)

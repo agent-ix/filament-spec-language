@@ -631,8 +631,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         self.composition_node(request_index)?;
         let mut graphs = fsl_replay::planner::DependencyGraphs::new();
         for identity in package.dependencies().keys() {
-            let emission = package
-                .dependency_emission(identity)
+            let emission = fsl_package::dependency_emission(package, identity)
                 .ok_or(CompositionSettlementRefusal::Selection)?;
             let graph = fsl_replay::planner::read_context_dependency_graph(
                 emission.package().bytes(),

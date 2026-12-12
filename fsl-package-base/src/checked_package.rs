@@ -18,9 +18,6 @@ use fsl_semantics::check::{
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
-#[cfg(feature = "std")]
-use crate::Emission;
-
 pub(crate) use crate::{EmitLimits, EmittedPackage};
 
 /// S4 in-process checked package (ADR-013 T-1): this package's own checked
@@ -103,12 +100,10 @@ pub struct CheckedPackage {
     /// names. [`LibraryName`]'s order is UTF-8 byte order, the order FR-322
     /// writes (ADR-015 D-3).
     pub(crate) selections: BTreeMap<LibraryName, ResolvedDependency>,
-    /// Each library of the closure as this package linked it: the emission
-    /// that library held at the link. This package's bytes and every closure
-    /// handed out with them come from these, so a library emitted again
-    /// later changes neither. Keyed as `selections`.
+    /// The linking owner's immutable snapshot. Only the owner can name
+    /// its type. Changing this package's abstraction never re-links imports.
     #[cfg(feature = "std")]
-    pub(crate) dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
+    pub(crate) link_snapshot: Option<Arc<dyn std::any::Any + Send + Sync>>,
     /// Identities named by this unit's imports. Kept separately because a
     /// direct identity may first be reached through another import's lock.
     /// Only `link_with` and the emitter read it, so it exists with `std`.
@@ -216,7 +211,7 @@ impl DebugWith for CheckedPackage {
             selections,
             // Each is an emission of a dependency written above.
             #[cfg(feature = "std")]
-                dependency_emissions: _,
+                link_snapshot: _,
             #[cfg(feature = "std")]
             direct_imports,
             #[cfg(feature = "std")]
@@ -363,7 +358,7 @@ impl CheckedPackage {
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
             #[cfg(feature = "std")]
-            dependency_emissions: BTreeMap::new(),
+            link_snapshot: None,
             #[cfg(feature = "std")]
             direct_imports: BTreeSet::new(),
             #[cfg(feature = "std")]
@@ -428,25 +423,6 @@ impl CheckedPackage {
     ) -> bool {
         self.abstraction()
             .is_some_and(|relation| relation.get(&AbstractionKey::Frame(operation)).is_some())
-    }
-
-    /// The emission of the library `identity` of this package's closure that
-    /// this package linked. A later emission of that library does not change
-    /// it.
-    #[cfg(feature = "std")]
-    #[implements("FR-640-AC-17")]
-    pub fn dependency_emission(&self, identity: &LibraryName) -> Option<&Emission> {
-        self.dependency_emissions.get(identity).map(AsRef::as_ref)
-    }
-
-    /// [`Self::dependency_emission`], with that library's checked graph.
-    #[cfg(feature = "std")]
-    pub(crate) fn linked_dependency(
-        &self,
-        identity: &LibraryName,
-    ) -> Option<(&SourceCheckedGraph, &Emission)> {
-        let selected = self.selections.get(identity)?;
-        Some((&selected.package.graph, self.dependency_emission(identity)?))
     }
 
     /// The checker-side record of this package (S3's stage output) -- the
@@ -600,7 +576,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
             source_use_owner: None,
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
-            dependency_emissions: BTreeMap::new(),
+            link_snapshot: None,
             direct_imports: BTreeSet::new(),
             writer_state: RwLock::default(),
         },
@@ -613,7 +589,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
                 Arc::new(dependency),
             )]),
             selections: BTreeMap::new(),
-            dependency_emissions: BTreeMap::new(),
+            link_snapshot: None,
             direct_imports: BTreeSet::new(),
             writer_state: RwLock::default(),
         },

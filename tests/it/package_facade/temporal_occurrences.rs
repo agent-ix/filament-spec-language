@@ -734,8 +734,7 @@ fn an_importer_keeps_the_library_emission_it_linked() {
         let bytes = fsl_package::emit(package, &fsl_package::EmitRequest::new(limits))
             .expect("the importer emits");
         assert_eq!(recorded(&bytes), "authority-first");
-        let held = package
-            .dependency_emission(&identity)
+        let held = fsl_package::dependency_emission(&package, &identity)
             .expect("the linked library");
         assert_eq!(authority(held), "authority-first");
         assert_eq!(held.package().bytes(), first.package().bytes());

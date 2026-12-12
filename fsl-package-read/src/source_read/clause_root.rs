@@ -185,22 +185,22 @@ pub fn retained_temporal_over(
                 && selection.trace.is_none()
         });
         let selection = matching.next().ok_or_else(unresolved)?;
-        let selected = match &selection.clock {
-            ClockConfiguration::EventPosition { .. } => {
-                TemporalProfile::EventPositionFalseExtension
-            }
-            ClockConfiguration::FixedSample { .. } => TemporalProfile::FixedSampleFalseExtension,
-            ClockConfiguration::TimestampedEvent { .. } => {
-                TemporalProfile::TimestampedEventFiniteWindow
-            }
-            ClockConfiguration::Timed { .. } => TemporalProfile::Timed,
-        };
         if matching.next().is_some()
-            || selected != profile
+            || Some(fsl_package_base::clock_kind(&selection.clock))
+                != fsl_package_base::profile_clock_kind(profile)
+            || fsl_package_base::clock_configuration_invalid_field(&selection.clock).is_some()
+            || !filament_semantic_value::selection::valid_selection_identity(node.clause().clock())
             || selection.definition.authority.as_ref() != "agent-ix"
             || selection.definition.identity.as_ref() != profile.identity()
         {
             return Err(unresolved());
+        }
+        if let ClockConfiguration::TimestampedEvent { timestamp_unit } = &selection.clock {
+            if fsl_semantics::source::duration_window_units(node.clause())
+                .any(|unit| !fsl_semantics::check::is_clock_unit_node(unit, timestamp_unit))
+            {
+                return Err(unresolved());
+            }
         }
     }
     Ok(node.over().clone())

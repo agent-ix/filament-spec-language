@@ -3994,8 +3994,7 @@ fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
                 ceiling(),
             )
             .expect("the fresh dependency emits during linking");
-            let linked = package
-                .dependency_emission(&identity)
+            let linked = crate::dependency_emission(&package, &identity)
                 .expect("link snapshot");
             let remembered = crate::remembered_emission(&dependency).expect("link emitted it");
             assert_eq!(linked.package().bytes(), remembered.package().bytes());

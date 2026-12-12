@@ -1437,7 +1437,7 @@ fn both_foreign_lookup_routes_reuse_linked_bytes_and_enforce_the_later_ceiling()
     let world = World::new();
     let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
     let identity = &world.producer.identity;
-    let linked = package.dependency_emission(identity).expect("linked bytes");
+    let linked = crate::dependency_emission(&package, identity).expect("linked bytes");
     let key = world
         .producer
         .package
@@ -1804,4 +1804,8 @@ fn a_raw_link_cannot_pair_a_dependency_with_another_graphs_bytes() {
     );
     let request = crate::EmitRequest::new(ceiling()).linked(&id);
     assert!(crate::emit(&forged, &request).is_none(), "unbound link was readable");
+    assert!(matches!(
+        provide_closure_emissions(&forged, ceiling(), None),
+        Err(ImportViewRefusal::Emission { package, refusal: None }) if package == id
+    ));
 }

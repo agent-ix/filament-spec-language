@@ -30,6 +30,18 @@ pub fn emitted_package_name(package: &CheckedPackage) -> Option<&str> {
     remembered_emission(package).map(|_| package.checked().package_name())
 }
 
+// Constructed only by link_with after unifying the selected graphs. An
+// arbitrary map supplied to base lacks this type, even with identical keys.
+pub(super) struct LinkSnapshot(pub(super) BTreeMap<LibraryName, Arc<Emission>>);
+
+/// The exact emission selected by this importer, independent of later emits.
+pub fn dependency_emission<'a>(
+    package: &'a CheckedPackage,
+    identity: &LibraryName,
+) -> Option<&'a Emission> {
+    checked_data::link_snapshot::<LinkSnapshot>(package)?.0.get(identity).map(AsRef::as_ref)
+}
+
 /// Places each occurrence `check` recorded at a source region.
 pub type RegionResolver<'a> = dyn Fn(&Location) -> Option<SourceRegion> + 'a;
 
@@ -497,10 +509,10 @@ impl purpose::Run for Linked<'_> {
 
     #[implements("FR-640-AC-17")]
     fn over<'p>(request: &EmitRequest<'_, Self>, package: &'p CheckedPackage) -> Self::Output<'p> {
-        let (graph, emission) = fsl_package_base::internal::checked_package::linked_dependency(
-            package,
-            request.purpose.identity,
-        )?;
+        let identity = request.purpose.identity;
+        let selected = checked_data::selections(package).get(identity)?;
+        let graph = checked_data::selected_package(selected).checker_record();
+        let emission = dependency_emission(package, identity)?;
         Some(remembered_within(emission, request.limits, graph))
     }
 
