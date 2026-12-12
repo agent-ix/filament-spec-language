@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg(test)]
-use crate::proof_result::{Certification, ProofBasis, TerminalValue, UnavailabilityCause};
+use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
+use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue, UnavailabilityCause};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 
 pub fn owner(bytes: u64) -> OutputAdmission {
@@ -20,8 +21,8 @@ pub fn uncertified_proof() -> TerminalValue {
     TerminalValue::Proved {
         basis: ProofBasis::Reduced {
             reductions: vec![
-                crate::model_check::outcome::AppliedReduction::PartialOrder {
-                    proviso: crate::model_check::outcome::Proviso::BreadthFirstRevisit,
+                AppliedReduction::PartialOrder {
+                    proviso: Proviso::BreadthFirstRevisit,
                 },
             ],
         },
@@ -31,7 +32,7 @@ pub fn uncertified_proof() -> TerminalValue {
 
 pub fn reduction_buffer(
     value: &TerminalValue,
-) -> *const crate::model_check::outcome::AppliedReduction {
+) -> *const AppliedReduction {
     let Some(ProofBasis::Reduced { reductions }) = value.proof_basis() else {
         panic!("the original proof keeps its reduced basis")
     };

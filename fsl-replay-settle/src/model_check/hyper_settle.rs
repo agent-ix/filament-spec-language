@@ -1223,7 +1223,7 @@ mod shared_family_tests {
 #[cfg(test)]
 mod holding_source_tests {
     use super::*;
-    use fsl_replay_base::proof_result::AppliedReduction;
+    use fsl_replay_base::model_check::outcome::AppliedReduction;
     use fsl_replay_base::model_check::hyper_outcome::HyperReducedScope;
     use fsl_replay_base::model_check::outcome::RunStats;
     use fsl_foundation::budget::OutputAdmissionLimits;
@@ -1413,7 +1413,7 @@ mod certified_proof_tests {
         });
         let original = TerminalValue::Proved {
             basis: ProofBasis::Reduced {
-                reductions: vec![fsl_replay_base::proof_result::AppliedReduction::CopySwap {
+                reductions: vec![fsl_replay_base::model_check::outcome::AppliedReduction::CopySwap {
                     classes: vec![vec!["original".to_owned()]],
                 }],
             },

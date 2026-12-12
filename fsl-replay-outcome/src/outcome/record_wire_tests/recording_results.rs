@@ -399,8 +399,9 @@ fn recording_disposition_serializes_its_diagnostic_in_the_record_and_reads_back(
 fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_context_for_accounting_omission(
 ) {
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_base::proof_result::{DeclineCode, IncompleteCause, ProofRefusalCause, TerminalRecord};
-    use fsl_replay_base::model_check::limits::ModelCheckLimit;
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalRecord};
+    use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
+
     use fsl_foundation::diagnostic::CatalogCode;
     let backend = || BackendId::new("fsl-analyze");
     let terminal = |cause| TerminalRecord::incomplete(RequestIndex::new(0), backend(), cause);

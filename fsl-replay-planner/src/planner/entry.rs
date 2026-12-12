@@ -47,10 +47,11 @@ use fsl_replay_certificate_check::proof_result::plugin_read::{
 };
 use fsl_replay_base::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
 use fsl_replay_base::proof_result::{
-    child, name_order, Certification, DeclineCode, IncompleteCause, InconclusiveCause,
+    child, name_order, Certification, DeclineCode, InconclusiveCause,
     PluginResultRefusal, ProofBasis, ProofRefusalCause, TerminalRecord, TerminalValue,
     UnavailabilityCause, ValueFault,
 };
+use fsl_replay_base::result::terminal_data::{IncompleteCause, IdleTailUndecided};
 
 /// Who produced an entry. FR-331's Certification table fixes `trusted` for a
 /// backend loaded as a plugin (FR-305), so the reader needs to know.
@@ -884,7 +885,7 @@ const INCOMPLETE: Table = &[
     ("bounded-search-incomplete", &["reason"], &[]),
     ("precision-budget", &["lower", "upper"], &[]),
     (
-        fsl_replay_base::statistical::claim::IdleTailUndecided::CAUSE,
+        IdleTailUndecided::CAUSE,
         &["reason", "state"],
         &[],
     ),

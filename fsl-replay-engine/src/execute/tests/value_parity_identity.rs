@@ -448,7 +448,7 @@ fn tc_1252_the_supplied_ceilings_bind_into_the_claim() {
     assert_eq!(limit.limit, 40);
     assert!(matches!(
         starved.terminal_value(),
-        TerminalValue::Incomplete(fsl_replay_base::proof_result::IncompleteCause::ResourceExhausted)
+        TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::ResourceExhausted)
     ));
     let mut starved_but_b = starved.claim().clone();
     assert_ne!(starved_but_b.supplied, wide.claim().supplied);

@@ -2006,7 +2006,7 @@ fn task_search_state_keys_are_unpadded_base64url() {
         .expect("an unpadded base64url key reads");
     assert!(matches!(
         read.record.value(),
-        fsl_replay_base::proof_result::TerminalValue::Incomplete(fsl_replay_base::proof_result::IncompleteCause::UnresolvedDynamics)
+        fsl_replay_base::proof_result::TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::UnresolvedDynamics)
     ));
     for refused in ["AQ==", "AQ+/", "a", "AR"] {
         assert_eq!(
@@ -2030,7 +2030,7 @@ fn a_certificate_unchecked_cause_reads_without_task_search_evidence() {
     let read = read_result_entry(&entry, 0, EntryOrigin::FirstParty).expect("the cause reads");
     assert!(matches!(
         read.record.value(),
-        TerminalValue::Incomplete(fsl_replay_base::proof_result::IncompleteCause::CertificateUnchecked)
+        TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::CertificateUnchecked)
     ));
     assert!(read.task_search.is_none());
 }
