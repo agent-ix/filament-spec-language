@@ -1,0 +1,33 @@
+[package]
+name = "fsl-replay-outcome"
+version = "0.2.4"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+
+[features]
+default = []
+test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
+filament-extraction = ["fsl-replay-clause/filament-extraction", "fsl-replay-spine/filament-extraction"]
+
+[dependencies]
+fsl-replay-base = { workspace = true }
+fsl-replay-spine = { workspace = true }
+fsl-replay-certificate-check = { workspace = true }
+fsl-replay-engine = { workspace = true }
+fsl-replay-clause = { workspace = true }
+fsl-replay-settle = { workspace = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+filament-exact = { workspace = true }
+filament-semantic-value = { workspace = true }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-semantics = { path = "../fsl-semantics" }
+fsl-cst = { path = "../fsl-cst" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+
+[dev-dependencies]
+fsl-replay-base = { workspace = true, features = ["test-support"] }
+fsl-replay-spine = { workspace = true, features = ["test-support"] }
+

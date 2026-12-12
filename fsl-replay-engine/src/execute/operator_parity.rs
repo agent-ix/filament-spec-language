@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-357: [`replay_operator_parity`], the replay facade's entry for an
+//! operator-level scalar-parity claim.
+//!
+//! The request carries the original proving context: the package's
+//! package name, sources and byte provision, as the call site of the
+//! enclosing function (which may be non-`Boolean`) named them. The replay
+//! recompiles that source by FR-098's rules, and
+//! requires the claim's scalar node to lie in the enclosing function's body
+//! and to be an application of the claim's operator. It never selects a function: no synthetic predicate or
+//! function obligation stands in for the operator.
+
+use super::ScalarIdentityMismatch;
+use fsl_semantics::model::intake::ModelPackageInput;
+
+use super::parity_identity::{parity_obligation, Domain, ParityArgument, ParityPreimage};
+use super::scalar_site::{applies, check_node_operands, in_body};
+use super::{function_target, lookup, recompile, request_limits, ReplayRefusal};
+use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
+use fsl_replay_base::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
+use crate::scalar::{
+    evaluated, scalar_agreement, Evaluated, GeneratedFault, NativeOutcome, OperandRefusal,
+    OperatorClaim, OperatorIdentity, ScalarClaim, ScalarOperation, ScalarOutcome,
+};
+use fsl_replay_base::target::ReplayEntry;
+use filament_exact::{
+    evaluate_integer_arithmetic, Incomplete, Integer, IntegerArithmetic, Meter, Outcome, ScalarLimits,
+    Value,
+};
+use filament_semantic_value::catalog::InternalFault;
+use fsl_package_base::ObligationIdentity;
+use ix_trace_rs::implements;
+
+/// What an operator-level replay found. None of these is a `Refuted`
+/// result.
+#[derive(Debug)]
+pub enum OperatorParityResult {
+    /// The exact outcome and the generated one differ on the proof
+    /// projection: a lowering defect, a generator fault
+    /// (`TerminalValue::Failed`).
+    Diverged {
+        /// The exact outcome.
+        exact: ScalarOutcome,
+        /// The generated outcome, on the proof projection.
+        generated: ScalarOutcome,
+        /// The accounting charges the evaluation incurred.
+        charges: ScalarLimits,
+    },
+    /// The exact outcome equals the generated one: the counterexample does
+    /// not reproduce, which is `inconclusive` with
+    /// `InconclusiveCause::ScalarAgrees`, a harness defect.
+    Agrees {
+        /// The claim and the outcome both sides reached.
+        agreement: ScalarAgreement,
+        /// The accounting charges the evaluation incurred.
+        charges: ScalarLimits,
+    },
+    /// The native run was incomplete or failed: a generated-artifact fault
+    /// (`TerminalValue::Failed`), settled without any comparison.
+    GeneratedFault(GeneratedFault),
+    /// An operand is outside its range, so no outcome is compared.
+    RefusedInput(OperandRefusal),
+    /// The exact evaluation reached a limit before it produced an outcome.
+    Incomplete(Box<Incomplete>),
+    /// The proving context did not recompile to the claim's package, or the
+    /// claim's node or operator is not that package's: refused before any
+    /// evaluation, as FR-098's identity checks refuse.
+    Refused(Box<ReplayRefusal>),
+}
+
+/// What an operator-level replay settled, with the full claim identity
+/// carried through unchanged on every outcome, a refusal included.
+#[derive(Debug)]
+pub struct OperatorParityReport {
+    claim: OperatorIdentity,
+    result: OperatorParityResult,
+}
+
+impl OperatorParityReport {
+    pub(crate) fn new(claim: OperatorIdentity, result: OperatorParityResult) -> Self {
+        Self { claim, result }
+    }
+
+    /// The claim identity the request and claim carried: the obligation,
+    /// scalar node, operator, operands with their ranges, result range,
+    /// limits and generated outcome. A consumer checks `claim()` equals the
+    /// claim it sent.
+    pub fn claim(&self) -> &OperatorIdentity {
+        &self.claim
+    }
+
+    /// The obligation identity the request carried.
+    pub fn obligation(&self) -> ObligationIdentity {
+        self.claim.obligation.clone()
+    }
+
+    /// What the replay found.
+    pub fn result(&self) -> &OperatorParityResult {
+        &self.result
+    }
+
+    /// The terminal value this report settles ([`OperatorParityResult::terminal_value`]).
+    pub fn terminal_value(&self) -> TerminalValue {
+        self.result.terminal_value()
+    }
+}
+
+impl OperatorParityResult {
+    /// The terminal value this result settles: `Failed` for a divergence or
+    /// a generated-artifact fault, `Inconclusive(ScalarAgrees)` for an
+    /// agreement, `Inconclusive(ReplayRefused)` with `invalid_runtime_input`
+    /// for a refused operand and `Incomplete` for a reached limit.
+    pub fn terminal_value(&self) -> TerminalValue {
+        match self {
+            Self::Diverged { .. } | Self::GeneratedFault(_) => TerminalValue::Failed,
+            Self::Agrees { agreement, .. } => {
+                TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement.clone()))
+            }
+            Self::RefusedInput(refusal) => {
+                TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(refusal.code()))
+            }
+            Self::Incomplete(_) => TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+            Self::Refused(refusal) => TerminalValue::from(&**refusal),
+        }
+    }
+}
+
+/// The comparison of an operator-level claim, once its proving context is
+/// admitted. Each operand is admitted against its range first (a miss is
+/// [`OperatorParityResult::RefusedInput`], with nothing evaluated); the
+/// filament-exact operator then runs on the operands under the claim's limits,
+/// with `result_range` as its result bound, and its outcome is compared with
+/// the generated one on the proof projection.
+///
+/// The only `Err` is a broken filament-exact invariant.
+#[implements("FR-357-AC-7", "FR-357-AC-8", "FR-357-AC-9", "FR-357-AC-10")]
+fn compare(claim: &OperatorIdentity) -> Result<OperatorParityResult, InternalFault> {
+    let generated = match &claim.generated {
+        NativeOutcome::Completed(value) => ScalarOutcome::Value(Value::Integer(value.clone())),
+        NativeOutcome::RefusedOutOfRange => ScalarOutcome::OutOfRange,
+        NativeOutcome::Undefined => ScalarOutcome::Undefined,
+        NativeOutcome::Incomplete => {
+            return Ok(OperatorParityResult::GeneratedFault(
+                GeneratedFault::Incomplete,
+            ))
+        }
+        NativeOutcome::ExecutionFault => {
+            return Ok(OperatorParityResult::GeneratedFault(
+                GeneratedFault::ExecutionFault,
+            ))
+        }
+    };
+    let (first, second) = claim.operation.operands();
+    for (index, operand) in std::iter::once(first).chain(second).enumerate() {
+        if !operand.admitted() {
+            return Ok(OperatorParityResult::RefusedInput(OperandRefusal { index }));
+        }
+    }
+    let mut meter = Meter::new(claim.limits);
+    let range = &claim.result_range;
+    let outcome = match &claim.operation {
+        ScalarOperation::Add { left, right } => evaluate_integer_arithmetic(
+            IntegerArithmetic::Add(&left.exact(), &right.exact()),
+            Some(range),
+            &mut meter,
+        ),
+        ScalarOperation::Subtract { left, right } => evaluate_integer_arithmetic(
+            IntegerArithmetic::Subtract(&left.exact(), &right.exact()),
+            Some(range),
+            &mut meter,
+        ),
+        ScalarOperation::Multiply { left, right } => evaluate_integer_arithmetic(
+            IntegerArithmetic::Multiply(&left.exact(), &right.exact()),
+            Some(range),
+            &mut meter,
+        ),
+        ScalarOperation::Negate { operand } => evaluate_integer_arithmetic(
+            IntegerArithmetic::Negate(&operand.exact()),
+            Some(range),
+            &mut meter,
+        ),
+    };
+    let charges = super::consumed(&meter);
+    let exact = match evaluated(as_value(outcome))? {
+        Evaluated::Outcome(exact) => exact,
+        Evaluated::Incomplete(incomplete) => {
+            return Ok(OperatorParityResult::Incomplete(incomplete))
+        }
+    };
+    Ok(if !exact.same_as(&generated) {
+        OperatorParityResult::Diverged {
+            exact,
+            generated,
+            charges,
+        }
+    } else {
+        OperatorParityResult::Agrees {
+            agreement: scalar_agreement(ScalarClaim::Operator(Box::new(claim.clone())), exact),
+            charges,
+        }
+    })
+}
+
+/// A kernel integer outcome as a kernel value outcome.
+fn as_value(outcome: Outcome<Integer>) -> Outcome<Value> {
+    match outcome {
+        Outcome::Completed(integer) => Outcome::Completed(Value::Integer(integer)),
+        Outcome::Undefined(undefined) => Outcome::Undefined(undefined),
+        Outcome::Refused(refusal) => Outcome::Refused(refusal),
+        Outcome::Incomplete(incomplete) => Outcome::Incomplete(incomplete),
+    }
+}
+
+/// FR-357: replay an operator-level claim.
+///
+/// `wire` is the original proving context: its package name, package
+/// reference, dependencies and byte provision are the call site's, its
+/// `function` replay target names the enclosing function (an undeclared name
+/// refuses [`ReplayRefusal::UnknownFunction`], and the scalar node must lie in
+/// that function's body), its
+/// `obligation_identity` is the obligation CG minted, and its `source` is
+/// not read. `claim` carries the scalar node, the operator and operands, the
+/// result range, the limits and the generated outcome. The returned report
+/// carries the full claim identity unchanged on every outcome, a refusal of
+/// the context included ([`OperatorParityReport::claim`]).
+/// `obligation_identity` is recomputed
+/// from the claim's ADR-013 O-09 preimage and a mismatch refuses
+/// [`ReplayRefusal::ScalarIdentity`]. `replay_limits` is `replay.input_bytes`,
+/// as [`crate::replay`](fn@crate::replay) takes it.
+pub fn replay_operator_parity(
+    wire: ReplayRequestWire,
+    packages: &ModelPackageInput,
+    claim: OperatorClaim,
+    replay_limits: ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> OperatorParityReport {
+    let obligation = wire.obligation_identity.clone();
+    let identity = claim.identity(obligation);
+    let request = match fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits) {
+        Ok(request) => request,
+        Err(refusal) => {
+            return OperatorParityReport::new(
+                identity,
+                OperatorParityResult::Refused(Box::new(refusal.into())),
+            );
+        }
+    };
+    let result = match settle(&request, packages, &identity, replay_limits, output_owner) {
+        Ok(result) => result,
+        Err(refusal) => OperatorParityResult::Refused(Box::new(refusal)),
+    };
+    OperatorParityReport::new(identity, result)
+}
+
+/// The identity ADR-013 O-09's preimage gives `claim`, which must be the
+/// request's `claimed` one. A preimage the encoder refuses gives no identity,
+/// so it refuses whatever `claimed` is.
+pub(super) fn verify_obligation(
+    claim: &OperatorIdentity,
+    claimed: ObligationIdentity,
+) -> Result<(), ScalarIdentityMismatch> {
+    let recomputed =
+        parity_obligation(&preimage_of(claim)).map_err(ScalarIdentityMismatch::Encoding)?;
+    if recomputed == claimed {
+        Ok(())
+    } else {
+        Err(ScalarIdentityMismatch::Obligation {
+            claimed,
+            recomputed,
+        })
+    }
+}
+
+/// The O-09 preimage of an operator claim: one range-domain argument per
+/// operand.
+pub(super) fn preimage_of(claim: &OperatorIdentity) -> ParityPreimage {
+    let (first, second) = claim.operation.operands();
+    ParityPreimage {
+        node: claim.node.clone(),
+        occurrence: claim.occurrence.clone(),
+        obligation_kind: claim.obligation_kind.clone(),
+        arguments: std::iter::once(first)
+            .chain(second)
+            .map(|operand| ParityArgument {
+                identity: operand.identity.clone(),
+                domain: Domain::Range(operand.range.clone()),
+            })
+            .collect(),
+    }
+}
+
+#[implements("FR-357-AC-11")]
+fn settle(
+    request: &ReplayRequest,
+    packages: &ModelPackageInput,
+    claim: &OperatorIdentity,
+    replay_limits: ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<OperatorParityResult, ReplayRefusal> {
+    let function_name = function_target(request, ReplayEntry::ReplayOperatorParity)?;
+    let limits = request_limits(
+        request.stage_limits(),
+        request.accounting_limits(),
+        replay_limits,
+    )?;
+    crate::execute::admit_function_source_observation(
+        request,
+        limits.observation,
+        &filament_exact::Cancel::new(),
+        output_owner,
+    )?;
+    let compiled = recompile(request, packages, &limits)?;
+    let package = compiled.package.clone();
+    let checked_graph = compiled.checked.package().checker_record();
+    let graph = checked_graph.semantic_graph();
+    let operator = claim.operation.operator();
+    let node = graph.node(claim.node.clone()).ok_or_else(|| {
+        ReplayRefusal::ScalarIdentity(Box::new(ScalarIdentityMismatch::Node {
+            node: claim.node.clone(),
+            package: package.clone(),
+        }))
+    })?;
+    if !applies(node, operator) {
+        return Err(ReplayRefusal::ScalarIdentity(Box::new(
+            ScalarIdentityMismatch::Operator {
+                node: claim.node.clone(),
+                operator,
+                package: package.clone(),
+            },
+        )));
+    }
+    let (_, function) = lookup(compiled.own(), function_name)?;
+    if !in_body(graph, function.identity(), node.key()) {
+        return Err(ReplayRefusal::ScalarIdentity(Box::new(
+            ScalarIdentityMismatch::Function {
+                node: claim.node.clone(),
+                function: function_name.clone(),
+                package: package.clone(),
+            },
+        )));
+    }
+    if checked_graph
+        .checked()
+        .occurrences()
+        .resolve(&node.key().clone(), &claim.occurrence)
+        .is_none()
+    {
+        return Err(ReplayRefusal::ScalarIdentity(Box::new(
+            ScalarIdentityMismatch::Occurrence {
+                node: claim.node.clone(),
+                occurrence: claim.occurrence.clone(),
+            },
+        )));
+    }
+    check_node_operands(node, &claim.node, &claim.operation)?;
+    verify_obligation(claim, request.obligation_identity())
+        .map_err(|mismatch| ReplayRefusal::ScalarIdentity(Box::new(mismatch)))?;
+    compare(claim).map_err(ReplayRefusal::Fault)
+}

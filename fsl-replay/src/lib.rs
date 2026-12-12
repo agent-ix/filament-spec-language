@@ -554,16 +554,16 @@ mod application;
 use fsl_replay_base::bounds;
 pub use fsl_replay_spine::backends;
 use fsl_replay_spine::build_inventory;
-mod call_replay_context;
+use fsl_replay_settle::call_replay_context;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
-pub mod canonical_atom;
+pub use fsl_replay_clause::canonical_atom;
 use fsl_replay_certificate_check::certificate;
-mod clause_evaluation;
-mod compile_entry;
-mod composite;
+use fsl_replay_clause::clause_evaluation;
+use fsl_replay_engine::compile_entry;
+use fsl_replay_engine::composite;
 pub use fsl_replay_certificate_check::contract_check;
 use fsl_replay_base::exact_probabilistic;
-mod execute;
+use fsl_replay_engine::execute;
 #[cfg(test)]
 use fsl_replay_base::heavy_test;
 use fsl_replay_certificate_check::hybrid;
@@ -574,12 +574,12 @@ mod probability_outcome_tests;
 use fsl_replay_certificate_check::hybrid_replay;
 use fsl_replay_base::id_text;
 use fsl_replay_base::identity;
-mod instance_records;
+use fsl_replay_engine::instance_records;
 use fsl_replay_base::limits;
 mod model_check;
 use fsl_replay_spine::replay_model_input;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
-mod scalar_smt;
+use fsl_replay_engine::scalar_smt;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
@@ -590,30 +590,30 @@ pub use model_check::digital_state_graph::{
 };
 pub use solver_status::SolverStatus;
 pub use task_transition::TaskTransitionTemplate;
-mod monitor_plan;
+use fsl_replay_engine::monitor_plan;
 use fsl_replay_certificate_check::not_digitisable;
 use fsl_replay_spine::object_environment;
 use fsl_replay_spine::object_reference_witness;
-pub mod outcome;
+pub use fsl_replay_outcome::outcome;
 
 /// FR-286: the typed refusal pairs produced by replay and its spine.
 pub use fsl_replay_base::CATALOG_PAIRS;
-pub mod plan_certificate;
+pub use fsl_replay_planner::plan_certificate;
 pub use certificate::plan::{
     check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
     PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
 };
 pub use fsl_replay_base::plan_certificate_transport;
-pub mod planner;
+pub use fsl_replay_planner::planner;
 use fsl_replay_certificate_check::probability_certificate;
 use fsl_replay_certificate_check::probability_certificate_wire;
 use fsl_replay_base::product_action;
 mod proof_result;
-pub mod protocol_analysis;
+pub use fsl_replay_engine::protocol_analysis;
 pub mod refinement;
 pub use refinement::data as refinement_data;
 pub use refinement::ClaimRef;
-mod refinement_query;
+use fsl_replay_engine::refinement_query;
 #[cfg(not(test))]
 use fsl_replay_certificate_check::request;
 #[cfg(test)]
@@ -629,7 +629,7 @@ mod request {
     mod facade_tests;
 }
 mod result;
-mod scalar;
+use fsl_replay_engine::scalar;
 /// Wire values shared by the replay readers and writers.
 pub mod shared_wire {
     pub(crate) use fsl_replay_base::shared_wire::{
@@ -746,7 +746,7 @@ pub mod spine {
         check_native_fences, CheckLimits, NativeFenceDiagnostic, NativeFenceReport,
         NativeFenceRequest, NativeFenceResult, NativeFenceUnit,
     };
-    pub(crate) mod clause;
+    pub(crate) use fsl_replay_clause::spine::clause;
     pub use clause::{
         admit_progress, assertion_json, assertion_of, authenticate_emission,
         authenticate_package_trace, clause_trace_binding, disposition_report, incomplete_json,
@@ -774,14 +774,14 @@ pub mod spine {
         TraceSubjectClauseRequest, ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome,
         ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
     };
-    pub(crate) mod protocol_premises;
+    pub(crate) use fsl_replay_engine::spine::protocol_premises;
     pub use protocol_premises::protocol_premises_from_view;
-    mod protocol_structure;
+    use fsl_replay_engine::spine::protocol_structure;
     pub use protocol_structure::{arena_names, replay_protocol_analysis, ProtocolReplayRefusal};
     #[cfg(test)]
     pub(crate) mod call_site;
-    mod native_result;
-    mod refinement;
+    use fsl_replay_clause::spine::native_result;
+    use fsl_replay_clause::spine::refinement;
     #[cfg(not(test))]
     use fsl_replay_spine::spine::bind;
     #[cfg(not(test))]
@@ -876,7 +876,7 @@ pub mod statistical;
 use fsl_replay_base::supplied_limits;
 use fsl_replay_base::target;
 use fsl_replay_base::timed;
-pub mod value_check;
+pub use fsl_replay_engine::value_check;
 use fsl_replay_base::witness;
 use fsl_replay_base::witness_entry_name;
 use fsl_replay_base::written_operation;
@@ -1608,52 +1608,7 @@ pub use scalar::{
 };
 pub use spine::clause::{DerivationRefusal, FrameReplayResult, StateClauseReplayResult};
 
-/// Decode a frame replay request before passing typed request data to the spine.
-#[implements("FR-116-AC-1")]
-pub fn replay_frame(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    envelope: &WitnessEnvelope<FrameCounterexample>,
-    replay_limits: ReplayLimits,
-) -> Result<FrameReplayResult, ReplayRefusal> {
-    let request = crate::request::decoder::decode(wire, replay_limits)?;
-    spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits)
-}
-
-/// Decode a state-clause replay request before passing typed request data to the spine.
-#[implements("FR-122-AC-1")]
-pub fn replay_state_clause(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    envelope: &WitnessEnvelope<StateClauseCounterexample>,
-    replay_limits: ReplayLimits,
-) -> Result<StateClauseReplayResult, ReplayRefusal> {
-    let request = crate::request::decoder::decode(wire, replay_limits)?;
-    spine::clause::state_clause_replay::replay_state_clause(
-        request,
-        packages,
-        envelope,
-        replay_limits,
-    )
-}
-
-/// Decode a state-clause request before deriving its settled witness.
-#[implements("FR-269-AC-1")]
-pub fn derive_state_clause_witness(
-    wire: ReplayRequestWire,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    envelope: &WitnessEnvelope<StateClauseCounterexample>,
-    replay_limits: ReplayLimits,
-) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    let request =
-        crate::request::decoder::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
-    spine::clause::derive_state_clause_witness_from_request(
-        request,
-        packages,
-        envelope,
-        replay_limits,
-    )
-}
+pub use fsl_replay_clause::{derive_state_clause_witness, replay_frame, replay_state_clause};
 pub use witness::{
     CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault, EnvelopeSource, FamilyPayload,
     FrameCounterexample, FrameOperation, MalformedTranscript, NoPayload, ObservedTemporalEnvelope,

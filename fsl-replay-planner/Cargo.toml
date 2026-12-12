@@ -1,0 +1,40 @@
+[package]
+name = "fsl-replay-planner"
+version = "0.2.4"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+
+[features]
+default = []
+test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
+
+[dependencies]
+fsl-replay-base = { workspace = true }
+fsl-replay-spine = { workspace = true }
+fsl-replay-outcome = { workspace = true }
+fsl-replay-certificate-check = { workspace = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+filament-exact = { workspace = true }
+filament-checked = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-contract-model = { workspace = true }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-package = { path = "../fsl-package" }
+fsl-eval = { path = "../fsl-eval" }
+fsl-package-base = { workspace = true, features = ["std"] }
+fsl-semantics = { path = "../fsl-semantics" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+thiserror = "2.0.20"
+num-bigint = "0.4.8"
+num-integer = "0.1.47"
+num-traits = "0.2.19"
+
+[dev-dependencies]
+fsl-replay-base = { workspace = true, features = ["test-support"] }
+fsl-replay-spine = { workspace = true, features = ["test-support"] }
+filament-checked = { workspace = true, features = ["test-support"] }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+
