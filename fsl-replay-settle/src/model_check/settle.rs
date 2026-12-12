@@ -2582,8 +2582,6 @@ mod retained_terminal_tests {
     }
 }
 
-#[cfg(test)]
-mod diagnostic_ownership_tests;
 
 /// A failed counterexample replay produced no terminal value.
 fn row_without_replay_value() -> Row {

@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original record ownership; no H-production or wire-projection oracle.
 
-use super::*;
+use fsl_replay_settle::model_check::settle::{model_terminal, try_map_model_diagnostics};
+use fsl_replay_base::model_check::settle::record::ModelCheckRecord;
+use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::proof_result::RecordWarning;
+use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::{BackendId, RequestIndex};
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use fsl_foundation::budget::{
     BudgetStop, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream, OutputAdmission,
@@ -17,18 +23,48 @@ type OriginalStream =
     DiagnosticWarningStream<ModelTransition, DiagnosticEvaluation<ReferenceOrigins>>;
 
 fn settled() -> ModelCheckRecord {
+    use fsl_replay_base::certificate::subject::vocabulary::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
+    use fsl_replay_certificate_check::certificate::closure::CertificateRequest;
+    let packages = fsl_semantics::model::intake::ModelPackageInput::default();
+    let composed = crate::composition_fixture::compose(
+        fsl_foundation::SourceIdentity::new("diagnostic", "bound-record"),
+        "bound-record.native",
+        b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n",
+        &packages,
+        &fsl_replay_spine::spine::DependencyInput::default(),
+        fsl_replay_spine::spine::SpineLimits::default(),
+    ).expect("the unconsulted certificate subject is genuinely checked");
+    let snapshots = Default::default();
+    // This empty-initial request cannot certify anything. BoundReached must
+    // settle before consulting it, just as the original panic checker did.
+    let certificate = CertificateRequest {
+        subject: CheckedSubject {
+            package: SubjectPackage::Source { package: &composed.package, read: None },
+            binding: SubjectBinding { packages: &packages, snapshots: &snapshots, initial: Vec::new(), universes: Vec::new() },
+            limits: SubjectRunLimits {
+                normalization: Default::default(), observation: Default::default(),
+                expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 0 },
+                meter: ScalarLimits::default(), emit: fsl_package::EmitLimits::fixture(),
+            },
+            proof_bounds: Vec::new(), reference_budget: None,
+        },
+        package_provision: Ok(None), temporal_clock_selections: &[],
+        item: fsl_replay_base::model_check::item::CheckItem::DeadlockFreedom,
+        smt_encoding: Default::default(),
+    };
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
         work_units: u64::MAX,
         output_bytes: u64::MAX,
     });
-    settle(
+    fsl_replay_settle::model_check::settle::settle_model_check(
         ModelCheckOutcome::<ModelTransition>::BoundReached {
             depth: 0,
             stats: RunStats::default(),
         },
         &ModelCheckLimits::default(),
+        &certificate,
         &mut owner,
-        |_, _| panic!("a bound-reached record checks no certificate"),
+        &Cancel::new(),
         |_, _| panic!("a bound-reached record replays no counterexample"),
     )
     .expect("a bound-reached record settles")
@@ -140,7 +176,7 @@ fn assert_original_denial(stream: &OriginalStream) {
 fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_denial() {
     let expected_model = settled();
     let mut expected_terminal =
-        super::model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
+        model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
             .expect("ordinary bound settlement");
     let expected_item = crate::OutcomeItem::from_terminal(&mut expected_terminal);
 
@@ -168,7 +204,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
         },
         usage: owner.usage(),
     };
-    let mut model = super::try_map_model_diagnostics(settled(), |previous| {
+    let mut model = try_map_model_diagnostics(settled(), |previous| {
         assert!(previous.is_none());
         Ok::<
             _,
@@ -182,7 +218,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
     assert_original_denial(model.load_buffering_diagnostics.as_ref().unwrap());
 
     owner.cancel(CancelCause::Deadline);
-    model = match super::try_map_model_diagnostics::<_, _, crate::RecordedDiagnosticStream, _>(
+    model = match try_map_model_diagnostics::<_, _, crate::RecordedDiagnosticStream, _>(
         model,
         |original| {
             let projection = owner.retain(1).expect_err("real later projection denial");
@@ -195,7 +231,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
     assert_original_denial(model.load_buffering_diagnostics.as_ref().unwrap());
 
     let mut native = None;
-    let model = super::try_map_model_diagnostics(model, |original| {
+    let model = try_map_model_diagnostics(model, |original| {
         native = original;
         Ok::<_, (Option<OriginalStream>, core::convert::Infallible)>(
             None::<crate::RecordedDiagnosticStream>,
@@ -204,7 +240,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
     .expect("move the field out; keep all original model verdict and evidence fields");
     assert_same_bound_model(&model, &expected_model);
 
-    let terminal = super::model_terminal(model, RequestIndex::new(0), BackendId::new("en-1"))
+    let terminal = model_terminal(model, RequestIndex::new(0), BackendId::new("en-1"))
         .expect("same main verdict conversion");
     let terminal = terminal
         .try_map_load_buffering_diagnostics(|previous| {
@@ -283,7 +319,7 @@ fn projected_record_capabilities_and_absence_are_preserved() {
 
     let expected = settled();
     assert!(expected.load_buffering_diagnostics.is_none());
-    let recovered = super::try_map_model_diagnostics(settled(), |original| {
+    let recovered = try_map_model_diagnostics(settled(), |original| {
         assert!(original.is_none());
         Ok::<
             _,
@@ -321,10 +357,10 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
     let model = settled();
     let expected_model = settled();
     let mut terminal =
-        super::model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
+        model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
             .expect("original terminal prepared before diagnostics");
     let mut expected_terminal =
-        super::model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
+        model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
             .expect("prepare the expected terminal independently");
     let mut item = crate::OutcomeItem::from_terminal(&mut terminal);
     let expected_item = crate::OutcomeItem::from_terminal(&mut expected_terminal);
@@ -384,7 +420,7 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
         usage: owner.usage(),
     };
     owner.cancel(CancelCause::Deadline);
-    let model = match super::try_map_model_diagnostics(model, |previous| {
+    let model = match try_map_model_diagnostics(model, |previous| {
         assert!(previous.is_none());
         Ok::<
             _,

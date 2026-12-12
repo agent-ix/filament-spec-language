@@ -1783,3 +1783,6 @@ mod redaction_tests {
             .any(|(name, _)| name == marker));
     }
 }
+
+#[cfg(test)]
+mod model_diagnostic_ownership_tests;
