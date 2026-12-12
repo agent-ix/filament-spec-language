@@ -2061,6 +2061,19 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         syn::visit::visit_expr_method_call(self, method);
     }
 
+    fn visit_expr_struct(&mut self, structure: &'ast syn::ExprStruct) {
+        if let Some(mut owner) = self.resolve_path(&structure.path) {
+            for field in &structure.fields {
+                if let syn::Member::Named(name) = &field.member {
+                    owner.path.push(name.to_string());
+                    self.references.insert(owner.clone());
+                    owner.path.pop();
+                }
+            }
+        }
+        syn::visit::visit_expr_struct(self, structure);
+    }
+
     fn visit_expr_field(&mut self, field: &'ast syn::ExprField) {
         if let syn::Member::Named(name) = &field.member {
             self.add_member_reference(&field.base, &name.to_string());
@@ -2239,7 +2252,7 @@ mod tests {
         write("provider/src/lib.rs", "pub mod contract_check;\n");
         write(
             "provider/src/contract_check.rs",
-            "mod vocabulary;\npub use vocabulary::ContractTargetData;\n",
+            "mod vocabulary;\npub use self::vocabulary::ContractTargetData;\n",
         );
         write(
             "provider/src/contract_check/vocabulary.rs",
@@ -2490,14 +2503,14 @@ mod tests {
         let paths: Vec<_> = unused.keys().map(|key| key.path.as_str()).collect();
         assert!(paths.contains(&"Unused"));
         assert!(paths.contains(&"Service::dormant"));
-        assert!(paths.contains(&"Metrics::dormant"));
-        assert!(paths.contains(&"Metrics::value"));
         assert!(paths.contains(&"TestOnly"));
         assert!(paths.contains(&"MacroUnused"));
         assert!(paths.contains(&"MacroUnused::Variant"));
         assert!(!paths.contains(&"Used"));
         assert!(!paths.contains(&"Service::called"));
         assert!(!paths.contains(&"Metrics::used"));
+        assert!(!paths.contains(&"Metrics::dormant"));
+        assert!(!paths.contains(&"Metrics::value"));
         assert!(!paths.contains(&"Hooks::called"));
         assert!(!paths.contains(&"PublicAlias"));
         assert!(!paths.contains(&"PublicAlias::works"));
