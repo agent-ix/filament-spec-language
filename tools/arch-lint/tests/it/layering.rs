@@ -716,6 +716,9 @@ fn semantics_cannot_depend_on_the_root_crate_even_for_tests() {
                 .as_str()
                 .is_some_and(|package| retained_packages.contains(&package))
         });
+    // The reduced Cargo workspace contains no module sources, so it must not
+    // carry repository-wide source-tree rules into this fixture either.
+    policy["module_rules"].as_array_mut().unwrap().clear();
     policy["external"]
         .as_array_mut()
         .unwrap()
