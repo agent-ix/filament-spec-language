@@ -283,6 +283,7 @@ pub mod statistical {
     }
     pub mod verdict;
     pub mod vocabulary;
+    pub mod wire;
     pub mod witness {
         pub mod vocabulary;
     }
