@@ -598,58 +598,7 @@ fn locate_output_limit(refusal: EmitRefusal, graph: &SourceCheckedGraph) -> Emit
 /// clause's [`NodeKey`], claim occurrence and optional quantified trace, so a
 /// reader finds a declaration's row without wire node identities (FR-522
 
-/// A protocol's result from checked-package emission (FR-383).
-#[derive(Debug)]
-pub enum ProtocolEmissionResult<'a> {
-    /// The declaration emitted its checked clause and owned nodes. The node
-    /// records retain structural operand ids, so a sibling protocol cannot
-    /// change their bytes by shifting package-level index segments.
-    Emitted {
-        /// The authored protocol declaration name.
-        declaration: String,
-        /// The structural identity of the emitted clause.
-        clause_key: NodeKey,
-        /// The protocol-owned semantic nodes in canonical package order,
-        /// with structural operand ids and no package-level index segments.
-        nodes: Vec<serde_json::Value>,
-    },
-    /// The declaration was refused during checking. Independent results are
-    /// retained alongside this refusal.
-    Refused {
-        /// The authored protocol declaration name.
-        declaration: String,
-        /// The declaration's index in the original source unit.
-        source_index: usize,
-        /// The span of the declaration's name.
-        declaration_span: fsl_foundation::Span,
-        /// The first typed refusal attributed to this declaration.
-        refusal: &'a fsl_semantics::check::SemanticCheckRefusal,
-    },
-    /// The protocol could not finish within its shared checking budget.
-    Incomplete {
-        /// The authored protocol declaration name.
-        declaration: String,
-        /// The typed S3 work-limit refusal.
-        limit: fsl_semantics::check::StageLimitCause,
-    },
-}
-
-/// The unit-level result of emitting independent protocol results.
-#[derive(Debug)]
-pub enum ProtocolEmissionAggregate<'a> {
-    /// Every protocol declaration emitted successfully.
-    Emitted,
-    /// At least one protocol was refused; no package is admitted.
-    Refused {
-        /// The first refused protocol's primary record.
-        primary: &'a fsl_semantics::check::SemanticCheckRefusal,
-    },
-    /// No protocol was refused, but at least one is incomplete.
-    Incomplete {
-        /// The first incomplete protocol's typed limit.
-        primary: fsl_semantics::check::StageLimitCause,
-    },
-}
+pub use fsl_package_base::internal::source::{ProtocolEmissionAggregate, ProtocolEmissionResult};
 
 /// Per-protocol results and the aggregate emission decision.
 pub struct ProtocolEmission<'a> {
@@ -10923,44 +10872,6 @@ pub fn hyper_wrapper(graph: &SourceCheckedGraph, hyper: &NodeKey) -> Result<Node
         .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)
 }
 
-fn canonical_clock_integer(value: &str) -> Option<i64> {
-    let parsed = value.parse::<i64>().ok()?;
-    (parsed.to_string() == value).then_some(parsed)
-}
-
-fn canonical_clock_number(
-    number: &filament_contract_model::ClockExactNumber,
-    positive: bool,
-) -> bool {
-    use filament_contract_model::ClockExactNumber;
-
-    match number {
-        ClockExactNumber::Integer { decimal } => {
-            canonical_clock_integer(decimal).is_some_and(|value| !positive || value > 0)
-        }
-        ClockExactNumber::Rational {
-            numerator,
-            denominator,
-        } => {
-            let Some(numerator) = canonical_clock_integer(numerator) else {
-                return false;
-            };
-            let Some(denominator) = canonical_clock_integer(denominator) else {
-                return false;
-            };
-            if denominator <= 0 || (positive && numerator <= 0) {
-                return false;
-            }
-            let mut left = numerator.unsigned_abs();
-            let mut right = denominator as u64;
-            while right != 0 {
-                (left, right) = (right, left % right);
-            }
-            left == 1
-        }
-    }
-}
-
 fn temporal_clock_invalid_field(
     clock_name: &str,
     clock: &filament_contract_model::ClockConfiguration,
@@ -10969,42 +10880,6 @@ fn temporal_clock_invalid_field(
         return Some("clock_name");
     }
     clock_configuration_invalid_field(clock)
-}
-
-/// The first member of `clock` that is empty, oversized, noncanonical or
-/// outside its declared range (a non-positive `period`, a non-reduced
-/// rational); `None` for a well-formed configuration.
-pub fn clock_configuration_invalid_field(
-    clock: &filament_contract_model::ClockConfiguration,
-) -> Option<&'static str> {
-    use filament_contract_model::ClockConfiguration;
-
-    let valid_name =
-        |value: &str| filament_semantic_value::selection::valid_selection_identity(value);
-    match clock {
-        ClockConfiguration::EventPosition { sequence_authority } => {
-            (!valid_name(sequence_authority)).then_some("sequence_authority")
-        }
-        ClockConfiguration::FixedSample {
-            epoch,
-            period,
-            unit,
-        } => {
-            if !canonical_clock_number(epoch, false) {
-                Some("epoch")
-            } else if !canonical_clock_number(period, true) {
-                Some("period")
-            } else if !valid_name(unit) {
-                Some("unit")
-            } else {
-                None
-            }
-        }
-        ClockConfiguration::TimestampedEvent { timestamp_unit } => {
-            (!valid_name(timestamp_unit)).then_some("timestamp_unit")
-        }
-        ClockConfiguration::Timed { unit } => (!valid_name(unit)).then_some("unit"),
-    }
 }
 
 /// Write the nominal dimension or unit node `nominal` a timed construct
@@ -13428,13 +13303,14 @@ mod value_validity_requirements;
 #[cfg(test)]
 pub(crate) mod tests;
 
-mod clock_selection;
 pub(crate) mod equality_reader;
 /// ADR-014 §4 (TC-440): FSL's extent classification agrees with
 /// IR's `requires-bound` at the pinned IR revision.
 #[cfg(test)]
 mod extent_agreement;
-pub use clock_selection::{clock_kind, is_model_binding_name, profile_clock_kind};
+pub use fsl_package_base::{
+    clock_configuration_invalid_field, clock_kind, is_model_binding_name, profile_clock_kind,
+};
 pub(crate) use fsl_package_base::internal::{IdentityRowSelection, RetainedNodes};
 pub(crate) use fsl_package_base::{
     Emission, EqualityFactWitness, EqualityFactWitnessRow, EqualityOperandTypeRole,
@@ -13653,6 +13529,7 @@ pub(crate) use use_locations::{
 mod monitor_plan;
 #[cfg(feature = "std")]
 mod provision;
+mod source_writer;
 #[cfg(feature = "std")]
 pub use provision::provide_package;
 pub(crate) mod protocol_locations;

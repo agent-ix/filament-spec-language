@@ -4,7 +4,7 @@
 
 pub use crate::outcome::call_site_refusal::OperationName;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_package::occurrence_source::UseSourceRefusal;
+use fsl_package_read::occurrence_source::UseSourceRefusal;
 
 /// FR-109's disposition stage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

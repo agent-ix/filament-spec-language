@@ -13,7 +13,8 @@
 
 use crate::spine::lifecycle::AdmittedModelsExt as _;
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageEvidence, CheckedPackageV2, CheckedParameterDeclarationError,
+    CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageEvidence,
+    CheckedPackageV2, CheckedParameterDeclarationError,
     CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError,
     CheckedScalarOperandRange,
 };
@@ -22,7 +23,7 @@ use filament_exact::{Cancel, Integer, Value, ValueType};
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_package::{checked_occurrence, CheckedPackage};
+use fsl_package_base::CheckedPackage;
 use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::state::CompositeBounds;
@@ -61,7 +62,7 @@ pub struct ScalarOccurrence {
 /// ceiling its emissions run under ([`super::SpineLimits::package`]). A refusal is an
 /// internal failure: the documents were admitted at I1 and the closure was
 /// linked at S4.
-pub fn admission_evidence(
+pub fn admission_evidence<W: super::SourceWriter>(
     models: &AdmittedModels,
     checked: &CheckedUnit,
     emitted: &EmittedUnit,
@@ -74,11 +75,13 @@ pub fn admission_evidence(
             .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
             .map_err(|_| fault("domain-package-documents-do-not-conflict"))?;
     }
-    fsl_package::supply_closure(
+    let emissions = W::dependencies(checked.package(), emit, None)
+        .map_err(|_| fault("dependency-closure-reads-back"))?;
+    fsl_package_read::source_read::supply_closure(
         checked.package(),
         models.packages(),
         imports,
-        emit,
+        &emissions,
         &mut evidence,
     )
     .map_err(|_| fault("dependency-closure-reads-back"))?;
@@ -459,7 +462,10 @@ fn locate(
                 if *function == call.function)
         })
         .ok_or_else(absent)?;
-    let checked_origin = checked_occurrence(origin).ok_or_else(absent)?;
+    let checked_origin = CheckedOccurrence {
+        role: CheckedOccurrenceRole::from_wire(origin.role().as_str()).ok_or_else(absent)?,
+        ordinal: origin.ordinal(),
+    };
     let application = wire.wire_id(&node).map_err(|_| not_a_node())?;
     Ok((application, checked_origin))
 }

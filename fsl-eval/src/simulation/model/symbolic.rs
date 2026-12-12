@@ -12,7 +12,7 @@ use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 
 use super::domain::Domain;
 use super::encode::{reference_enc, value_enc, Typing};

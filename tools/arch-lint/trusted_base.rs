@@ -160,6 +160,8 @@ pub(crate) struct Classes {
     /// Checker items inside producer files: `(file, item)`.
     pub(crate) checker_items: &'static [(&'static str, &'static str)],
     pub(crate) checker_crates: &'static [&'static str],
+    /// A producer binary root beside a checker library (target, workspace file).
+    pub(crate) producer_launchers: &'static [(&'static str, &'static str)],
     pub(crate) settling_files: &'static [&'static str],
     pub(crate) out_of_scope_files: &'static [&'static str],
     pub(crate) producer_files: &'static [&'static str],
@@ -302,7 +304,15 @@ impl Check<'_> {
         let package = self.index.package_of(module);
         let classes = &self.policy.classes;
         if !classes.by_file.contains(&package.name.as_str()) {
-            return self.crate_classes(package);
+            let mut owners = self.crate_classes(package);
+            let target = &self.index.targets[self.index.modules[module].target];
+            let file = self.index.file_of(module);
+            if owners == [Class::Checker]
+                && classes.producer_launchers.contains(&(target.ident.as_str(), file))
+            {
+                owners = vec![Class::Producer];
+            }
+            return owners;
         }
         let (file, in_source) = self.by_file_path(module, self.index.file_of(module));
         let mut found: Vec<Class> = [

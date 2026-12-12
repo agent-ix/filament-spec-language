@@ -28,8 +28,8 @@ pub(crate) fn refused(
     admission(code, cause, locus)
 }
 
-pub(crate) fn selection_failure(failure: fsl_package::SlotSelectionFailure) -> CallFailure {
-    use fsl_package::SlotSelectionFailure;
+pub(crate) fn selection_failure(failure: fsl_package_read::SlotSelectionFailure) -> CallFailure {
+    use fsl_package_read::SlotSelectionFailure;
     match failure {
         SlotSelectionFailure::MissingNode(key) => admission(
             "missing_declaration",

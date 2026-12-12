@@ -300,7 +300,7 @@ pub struct BindingWire {
     /// The clock binding name.
     pub clock: String,
     /// The clock configuration, in FR-640's form.
-    pub parameters: fsl_package::ClockConfiguration,
+    pub parameters: filament_contract_model::ClockConfiguration,
 }
 
 /// FR-641 `progressed`.

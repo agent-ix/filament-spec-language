@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use filament_checked::model::task::Workload;
 use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
@@ -396,7 +396,7 @@ impl World {
         max_candidates: u64,
     ) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::fixture(),
+            emit: fsl_package_base::EmitLimits::fixture(),
             input,
             packages: &self.packages,
             normalization: ModelNormalizationLimits::default(),

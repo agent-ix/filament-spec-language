@@ -82,7 +82,7 @@ fn prepare(
         &Cancel::new(),
         output_owner,
     )?;
-    let compiled = recompile(&request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
     let site = locate(
         &compiled,
         function,

@@ -347,7 +347,7 @@ mod tests {
         )
         .expect("I1 admits no model")
         .into_value();
-        check(
+        check::<fsl_package::UseEmissionBudget>(
             parsed,
             crate::spine::UnitCheckOptions::new(
                 "fixture".to_owned(),
@@ -836,7 +836,7 @@ mod tests {
         let dependencies = DependencyInput::default();
         let admitted = admit_parsed_unit_list(vec![a.clone(), b.clone()], &dependencies)
             .expect("distinct sources are admitted");
-        let units = check_units(
+        let units = check_units::<fsl_package::UseEmissionBudget>(
             &admitted,
             crate::spine::UnitCheckOptions::new(
                 "aggregate".to_owned(),

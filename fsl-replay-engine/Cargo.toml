@@ -8,6 +8,7 @@ license = "AGPL-3.0-or-later"
 
 [features]
 default = []
+filament-extraction = ["fsl-replay-spine/filament-extraction"]
 test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
 bench-counters = []
 

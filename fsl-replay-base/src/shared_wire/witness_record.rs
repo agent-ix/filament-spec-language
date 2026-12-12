@@ -14,7 +14,7 @@ use fsl_foundation::value_wire::{
     decode_element, encode_element, validate_boolean_element_shape, validate_element_shape,
     ValueWireContext,
 };
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;

@@ -8,9 +8,9 @@ license = "AGPL-3.0-or-later"
 description = "Source-backed exact probability certificate checker executable"
 
 [dependencies]
+fsl-package-base = { path = "../../fsl-package-base" }
 fsl-replay = { path = "../../fsl-replay" }
 fsl-cst = { path = "../../fsl-cst" }
-fsl-package = { path = "../../fsl-package" }
 fsl-foundation = { path = "../../fsl-foundation" }
 fsl-semantics = { path = "../../fsl-semantics" }
 fsl-eval = { path = "../../fsl-eval" }
@@ -23,6 +23,7 @@ serde_json = { version = "1.0.151", features = ["raw_value"] }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 
 [dev-dependencies]
+fsl-package = { path = "../../fsl-package" }
 filament-specification = { workspace = true }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 fsl-certificate-mutation = { path = "../../fsl-certificate-mutation" }
@@ -39,6 +40,10 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 all = "deny"
+
+[[bin]]
+name = "fsl-probability-check"
+path = "src/launcher.rs"
 
 [[test]]
 name = "it"

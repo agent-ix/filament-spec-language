@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::CheckedNodeId;
 use filament_exact::ObjectReference;
 use filament_semantic_value::value_path::ObservationIdentity;
-use fsl_package::protocol_view::PortRef;
+use fsl_package_read::protocol_view::PortRef;
 
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use crate::protocol_analysis::structure::vocabulary::ChoiceBasis;
@@ -77,7 +77,7 @@ pub enum LocalEventKind {
     /// A role-owned non-communication protocol step.
     ControlAction {
         /// The control operation.
-        operation: fsl_package::protocol_view::ControlOperation,
+        operation: fsl_package_read::protocol_view::ControlOperation,
         /// A repeat's authored bound, when present.
         maximum: Option<u64>,
         /// A timed await's closed window and clock, when present.

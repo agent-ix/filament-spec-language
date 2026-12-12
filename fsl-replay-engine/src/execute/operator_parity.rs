@@ -312,7 +312,7 @@ fn settle(
         &filament_exact::Cancel::new(),
         output_owner,
     )?;
-    let compiled = recompile(request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(request, packages, &limits)?;
     let package = compiled.package.clone();
     let checked_graph = compiled.checked.package().checker_record();
     let graph = checked_graph.semantic_graph();

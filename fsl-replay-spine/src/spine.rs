@@ -40,11 +40,28 @@ pub use filament_semantic_value::checking::CheckingLimits;
 use fsl_cst::CompleteDiagnostic;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::{SourceIdentity, Span};
-pub use fsl_package::{
+pub use fsl_package_base::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal,
 };
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
+
+/// A source producer whose closure evidence is consumed by the strict reader.
+pub trait SourceWriter:
+    fsl_package_base::internal::source::SourceWriter<
+        Admitted = fsl_package_read::AdmittedPackages,
+        ClosureError = fsl_package_read::ImportViewRefusal,
+    >
+{
+}
+
+impl<W> SourceWriter for W where
+    W: fsl_package_base::internal::source::SourceWriter<
+        Admitted = fsl_package_read::AdmittedPackages,
+        ClosureError = fsl_package_read::ImportViewRefusal,
+    >
+{
+}
 
 pub mod call_requirements;
 pub mod call_site;
@@ -88,7 +105,7 @@ pub use filament_fences::{
     check_fences, FenceArtifact, FenceArtifactMetadata, FenceCheckRequest, FenceDiagnostic,
     FenceReport, FenceResult, FilamentFenceCheckCause,
 };
-pub use fsl_package::checked_views::{
+pub use fsl_package_read::checked_views::{
     support_of as tl_support_of, Closure as TlClosure, Support as TlSupport, Target as TlTarget,
     Unmatched as TlUnmatched,
 };
@@ -234,6 +251,8 @@ pub struct ProfileUseResult {
 
 #[cfg(test)]
 mod composition_fixture;
+#[cfg(test)]
+mod source_owner_tests;
 #[cfg(test)]
 pub(crate) use composition_fixture::{
     compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit,
@@ -1347,10 +1366,12 @@ mod reference_codec_output_tests;
 pub mod reference_codec_tests;
 
 #[cfg(test)]
-use fsl_package::ReferenceCatalog;
+use fsl_package_read::reference_catalog::ReferenceCatalog;
 #[cfg(test)]
 mod carrier_fixture;
 
+#[cfg(feature = "test-support")]
+pub mod source_fixture;
 #[cfg(feature = "test-support")]
 pub mod timed_fixture;
 

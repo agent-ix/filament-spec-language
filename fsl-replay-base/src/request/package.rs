@@ -247,7 +247,7 @@ impl ReplayPackageExt for ReplayPackage {
                     required(row, "clock_name", &pointer)?,
                     &format!("{pointer}/clock_name"),
                 )?;
-                if fsl_package::is_model_binding_name(name) {
+                if fsl_package_base::is_model_binding_name(name) {
                     continue;
                 }
                 let at = format!("{pointer}/clock");
@@ -584,7 +584,7 @@ impl ReplayPackageAdmissionRefusal {
     pub fn code(&self) -> fsl_foundation::Code {
         match self {
             Self::Refused { refusal, .. } => {
-                fsl_package::checked_package_refusal_code(refusal.code)
+                fsl_package_read::checked_package_refusal_code(refusal.code)
             }
             Self::Catalog { .. } | Self::CatalogUnavailable(_) => {
                 fsl_foundation::Code::RuntimeInvariant
@@ -599,7 +599,7 @@ impl ReplayPackageAdmissionRefusal {
     #[must_use]
     pub fn limit(&self) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
         match self {
-            Self::Incomplete(incomplete) => Some(fsl_package::incomplete_limit(incomplete)),
+            Self::Incomplete(incomplete) => Some(fsl_package_read::internal::package_admission::incomplete_limit(incomplete)),
             _ => None,
         }
     }

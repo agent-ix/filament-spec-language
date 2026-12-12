@@ -225,6 +225,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
         .occurrence()
         .expect("the checked claim has an occurrence");
     let identity = StateGraphIdentity::resolve(
+        fsl_package::provide_package,
         checked.package(),
         &packages,
         claim,

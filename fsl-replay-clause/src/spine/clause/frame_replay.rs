@@ -165,7 +165,7 @@ pub(crate) fn replay_frame(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile(&request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().checker_record();

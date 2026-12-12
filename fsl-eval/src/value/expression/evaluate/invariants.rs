@@ -231,7 +231,7 @@ fn graph_machine<'a, 'meter>(
 }
 
 fn earlier_charge_controls<'a>(
-    package: &'a fsl_package::CheckedPackage,
+    package: &'a fsl_package_base::CheckedPackage,
     objects: &'a ObjectEnvironment,
     point: ChargePoint,
     action: impl for<'meter> FnMut(&mut CheckedMachine<'a, 'meter>) -> Result<(), Halt>,
@@ -304,7 +304,7 @@ fn finish_tasks(machine: &mut CheckedMachine<'_, '_>) -> Result<(), Halt> {
     Ok(())
 }
 
-fn checked_dispatch_package() -> fsl_package::CheckedPackage {
+fn checked_dispatch_package() -> fsl_package_base::CheckedPackage {
     checked_dispatch_package_with_candidate(filament_checked::construct::dispatch_candidate(
         0,
         Some(1),
@@ -314,7 +314,7 @@ fn checked_dispatch_package() -> fsl_package::CheckedPackage {
 
 fn checked_dispatch_package_with_candidate(
     candidate: filament_checked::model::dispatch::DispatchCandidate,
-) -> fsl_package::CheckedPackage {
+) -> fsl_package_base::CheckedPackage {
     use filament_checked::model::dispatch::DispatchOperation;
     use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm};
     use fsl_semantics::check::PackageDeclarations;
@@ -369,7 +369,7 @@ fn checked_dispatch_package_with_candidate(
         )];
         declarations
     };
-    fsl_package::CheckedPackage::link(
+    fsl_package_base::CheckedPackage::link(
         declarations
             .check(
                 CheckMode::Linked,
@@ -694,7 +694,7 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         })
         .expect("the literal span matches the body"),
     );
-    let library = fsl_package::CheckedPackage::link(
+    let library = fsl_package_base::CheckedPackage::link(
         declarations
             .check(
                 CheckMode::Linked,
@@ -706,7 +706,7 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
     let identity = LibraryName::new("fixture:callable").unwrap();
     let emission = fsl_package::emit(
         &library,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),
     )
     .unwrap();
     let view = fsl_package::read_import_view(
@@ -714,9 +714,9 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
         &emission,
         identity.clone(),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &mut fsl_package::AdmittedPackages::default(),
-        fsl_package::V2ReadLimits::fixture(),
-        fsl_package::EmitLimits::fixture(),
+        &mut fsl_package_read::AdmittedPackages::default(),
+        fsl_package_base::V2ReadLimits::fixture(),
+        fsl_package_base::EmitLimits::fixture(),
     )
     .unwrap();
     let callee = library
@@ -740,7 +740,7 @@ fn imported_callable_consumer_uses_a_real_emitted_and_admitted_library() {
             graph: library.shared_graph(),
         },
     );
-    let package = fsl_package::CheckedPackage::link(
+    let package = fsl_package_base::CheckedPackage::link(
         declarations
             .check(
                 CheckMode::Linked,
@@ -909,7 +909,7 @@ fn query_stop_provenance_rejects_a_missing_selected_position_at_the_real_quantif
             Expression::name("element"),
         ),
     ));
-    let package = fsl_package::CheckedPackage::link(
+    let package = fsl_package_base::CheckedPackage::link(
         declarations
             .check(
                 CheckMode::Linked,
@@ -1163,7 +1163,7 @@ fn both_ieee_profile_checks_and_conversion_operand_check_are_real_producers() {
         &crate::value::S6aRewardEvaluator,
     )
     .unwrap();
-    let package = fsl_package::CheckedPackage::link(graph);
+    let package = fsl_package_base::CheckedPackage::link(graph);
     probe_package!(
         "ieee-operation-rejected",
         m,
@@ -1240,7 +1240,7 @@ fn field_slot_and_record_constructor_fail_at_the_actual_application_sites() {
         &crate::value::S6aRewardEvaluator,
     )
     .unwrap();
-    let package = fsl_package::CheckedPackage::link(graph);
+    let package = fsl_package_base::CheckedPackage::link(graph);
     let record = body(|_| NodeKind::Record {
         declaration: key,
         slots: vec![RecordSlot::Absent],
@@ -1258,7 +1258,7 @@ fn field_slot_and_record_constructor_fail_at_the_actual_application_sites() {
 fn object_package(
     value_type: ValueType,
     presence: filament_exact::Presence,
-) -> fsl_package::CheckedPackage {
+) -> fsl_package_base::CheckedPackage {
     let (types, model) = admitted_owner_fixture(vec![
         filament_semantic_value::declaration::FieldDeclaration::new("edge", value_type, presence),
     ]);
@@ -1278,7 +1278,7 @@ fn object_package(
         &crate::value::S6aRewardEvaluator,
     )
     .unwrap();
-    fsl_package::CheckedPackage::link(graph)
+    fsl_package_base::CheckedPackage::link(graph)
 }
 
 /// QSL-1470 (FR-049-AC-2/AC-3): the machine's attribute read, which the
@@ -1616,7 +1616,7 @@ fn an_out_of_type_stored_value_is_refused_at_the_public_call_and_evaluate_entrie
         None,
         expression.clone(),
     ));
-    let package = fsl_package::CheckedPackage::link(
+    let package = fsl_package_base::CheckedPackage::link(
         declarations
             .check(
                 CheckMode::Linked,

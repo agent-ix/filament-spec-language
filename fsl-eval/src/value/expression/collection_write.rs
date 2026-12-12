@@ -81,7 +81,7 @@ enum Short {
 
 /// The write of `field` in `setup`'s clause, `written` its checked record.
 pub(super) fn evaluate(
-    package: &fsl_package::CheckedPackage,
+    package: &fsl_package_base::CheckedPackage,
     setup: &ClauseSetup<'_>,
     field: &str,
     written: &CheckedClockWritten,

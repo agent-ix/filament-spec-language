@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! B-11 compilation of supplied replay request units.
-use fsl_replay_spine::spine::DependencyInputExt as _;
-use fsl_semantics::library::LibraryName;
-use crate::spine::compile::{CompileRequest, CompileUnit};
-use crate::execute::recompile::{
-    request_limits, run_spine_with_temporal_selections_and_execution_points, Recompiled, SpineUnit,
-};
+use crate::execute::recompile::{compile_unit, request_limits, Recompiled, SpineUnit, UnitInputs};
 use crate::execute::ReplayRefusal;
+use crate::spine::compile::{CompileRequest, CompileUnit};
 use crate::spine::{self, EmittedUnit};
-use crate::{application::retain_compiled_closure, application::CheckedClosureCompilation, admitted::AdmittedRefusal, spine::DependencyInput, bounds::ReplayLimits, StageLimits};
+use crate::{
+    admitted::AdmittedRefusal, application::retain_compiled_closure,
+    application::CheckedClosureCompilation, bounds::ReplayLimits, spine::DependencyInput,
+    StageLimits,
+};
+use fsl_replay_spine::spine::DependencyInputExt as _;
+use fsl_replay_spine::spine::SourceWriter;
+use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 
 /// Compile the supplied unit through the spine's parse, select, check and
@@ -22,14 +25,31 @@ use fsl_semantics::model::intake::ModelPackageInput;
 /// [`ReplayRefusal::DependencyInput`] for a library that shares the unit's
 /// owner, and [`ReplayRefusal::LimitAboveReader`] for an S1 limit above the
 /// reader limit.
-pub fn compile_package(request: CompileRequest<'_>) -> Result<EmittedUnit, ReplayRefusal> {
-    Ok(recompile_request(request)?.emitted)
+pub fn compile_package<W: SourceWriter>(
+    request: CompileRequest<'_>,
+) -> Result<EmittedUnit, ReplayRefusal> {
+    Ok(recompile_request::<W>(request)?.emitted)
 }
 
 /// The one compile [`compile_package`] and the admission facade both
 /// run: the spine over the unit's bytes, keeping the checked unit.
 #[doc(hidden)]
-pub fn recompile_request(request: CompileRequest<'_>) -> Result<Recompiled, ReplayRefusal> {
+pub fn recompile_request<W: SourceWriter>(
+    request: CompileRequest<'_>,
+) -> Result<Recompiled, ReplayRefusal> {
+    with_inputs(request, |inputs| {
+        compile_unit(
+            inputs,
+            |subject, options| spine::check_for_continuation::<W>(subject, options, None),
+            spine::package_with_temporal_selections::<W>,
+        )
+    })
+}
+
+fn with_inputs(
+    request: CompileRequest<'_>,
+    compile: impl FnOnce(UnitInputs<'_>) -> Result<Recompiled, ReplayRefusal>,
+) -> Result<Recompiled, ReplayRefusal> {
     let CompileRequest {
         unit:
             CompileUnit {
@@ -56,8 +76,8 @@ pub fn recompile_request(request: CompileRequest<'_>) -> Result<Recompiled, Repl
         .map_err(ReplayRefusal::DependencyInput)?;
     let package = LibraryName::new(package_name).map_err(ReplayRefusal::InvalidPackageName)?;
     let no_points = spine::StateClauseExecutionPoints::new();
-    run_spine_with_temporal_selections_and_execution_points(
-        SpineUnit {
+    compile(UnitInputs {
+        unit: SpineUnit {
             identity: &source,
             package: &package,
             path,
@@ -65,23 +85,22 @@ pub fn recompile_request(request: CompileRequest<'_>) -> Result<Recompiled, Repl
         },
         packages,
         dependencies,
-        execution_points.unwrap_or(&no_points),
+        execution_points: execution_points.unwrap_or(&no_points),
         temporal_selections,
-        integer_division.copied(),
-        None,
-        limits.spine,
-    )
+        integer_division: integer_division.copied(),
+        limits: limits.spine,
+    })
 }
 
 /// Acquire and retain the checked closure from the one shared compilation path.
-pub fn acquire_checked_closure(
+pub fn acquire_checked_closure<W: SourceWriter>(
     unit: CompileUnit<'_>,
     packages: &ModelPackageInput,
     dependencies: &DependencyInput,
     limits: StageLimits,
     replay_limits: ReplayLimits,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = recompile_request(CompileRequest::new(
+    let compiled = recompile_request::<W>(CompileRequest::new(
         unit,
         packages,
         dependencies,
@@ -89,4 +108,39 @@ pub fn acquire_checked_closure(
         replay_limits,
     ))?;
     retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package)
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+    use fsl_replay_spine::spine::source_fixture::{fixture_continuation, fixture_package};
+
+    fn compile(request: CompileRequest<'_>) -> Result<Recompiled, ReplayRefusal> {
+        with_inputs(request, |inputs| {
+            compile_unit(inputs, fixture_continuation, fixture_package)
+        })
+    }
+
+    pub(crate) fn compile_package(
+        request: CompileRequest<'_>,
+    ) -> Result<EmittedUnit, ReplayRefusal> {
+        Ok(compile(request)?.emitted)
+    }
+
+    pub(crate) fn acquire_checked_closure(
+        unit: CompileUnit<'_>,
+        packages: &ModelPackageInput,
+        dependencies: &DependencyInput,
+        limits: StageLimits,
+        replay_limits: ReplayLimits,
+    ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
+        let compiled = compile(CompileRequest::new(
+            unit,
+            packages,
+            dependencies,
+            limits,
+            replay_limits,
+        ))?;
+        retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package)
+    }
 }

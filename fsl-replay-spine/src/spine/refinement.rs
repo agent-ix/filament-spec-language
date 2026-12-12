@@ -13,7 +13,7 @@ use std::borrow::Borrow;
 
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
-use fsl_package::ImportViewRefusal;
+use fsl_package_read::ImportViewRefusal;
 use fsl_semantics::model::intake::UnitIntakeCause;
 
 use super::{

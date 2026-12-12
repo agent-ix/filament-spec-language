@@ -9,7 +9,8 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, PackageModelInput, PopulationUniverse, ReferenceBudget,
 };
 use fsl_foundation::bound::ProofBound;
-use fsl_package::{CheckedPackage, EmitLimits, SourceRead};
+use fsl_package_base::{CheckedPackage, EmitLimits};
+use fsl_package_read::source_read::SourceRead;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};

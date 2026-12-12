@@ -20,7 +20,7 @@ use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::SuppliedBackends;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package::{BarePackage, BareSelectionFailure};
+use fsl_package_read::{BarePackage, BareSelectionFailure};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -115,7 +115,7 @@ pub struct PackageSourceAttributionFailure {
     /// The actual semantic location selected by evaluation.
     pub selector: filament_semantic_value::location::ExpressionLocation,
     /// The helper's original typed reason, without diagnostic normalization.
-    pub reason: fsl_package::occurrence_source::OccurrenceSourceRefusal,
+    pub reason: fsl_package_read::occurrence_source::OccurrenceSourceRefusal,
     /// The original budget denial, when a metered owner supplied one.
     pub budget_context: Option<fsl_foundation::diagnostic::BudgetDenial>,
 }
@@ -242,7 +242,7 @@ fn run_package_resolving(
     };
     let catalog = match (call.canonical_values, views, joins.as_deref_mut()) {
         (true, Some(models), Some(joins)) => Some(
-            fsl_package::ReferenceCatalog::from_admitted_call(package.package(), models, joins)
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_admitted_call(package.package(), models, joins)
                 .map_err(|cause| {
                     cancel.poll();
                     match cancel.tripped() {
@@ -514,7 +514,7 @@ mod tests {
         let selected = crate::spine::select(&parsed, &models, limits.model, &cancel)
             .expect("ConfigVersion model selection succeeds")
             .into_value();
-        let checked = crate::spine::check(
+        let checked = crate::spine::check::<fsl_package::UseEmissionBudget>(
             &parsed,
             crate::spine::UnitCheckOptions::new(
                 "config_version".to_owned(),
@@ -526,7 +526,7 @@ mod tests {
         )
         .expect("ConfigVersion source checks")
         .into_value();
-        let emitted = crate::spine::package(
+        let emitted = crate::spine::package::<fsl_package::UseEmissionBudget>(
             &checked,
             crate::spine::PackageEmissionLimits::default(),
             &cancel,
@@ -534,12 +534,12 @@ mod tests {
         .expect("ConfigVersion package emits")
         .into_value();
         let bytes = emitted.package().bytes();
-        let evidence = fsl_package::checked_package_evidence(&models, &BTreeMap::new())
+        let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(&models, &BTreeMap::new())
             .expect("the seed model is admissible evidence");
         let read_limits =
             fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
         let mut budget = read_limits.native_join_budget();
-        let admitted = fsl_package::admit_checked_package_with_catalog(
+        let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
             bytes,
             &evidence,
             &fsl_semantics::library::bundle::DefinitionCatalog::default(),
@@ -547,17 +547,17 @@ mod tests {
             &mut budget,
         )
         .expect("the emitted ConfigVersion bytes are admitted");
-        let empty_identities = fsl_package::ReadIdentityRows::of_rows(
+        let empty_identities = fsl_package_read::ReadIdentityRows::of_rows(
             &admitted,
             Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
         );
-        let bare = fsl_package::BarePackage::new(&admitted)
+        let bare = fsl_package_read::BarePackage::new(&admitted)
             .with_canonical_bytes(bytes)
             .with_supply(
-                fsl_package::BareSupply {
+                fsl_package_read::BareSupply {
                     identities: &empty_identities,
                     equality: None,
                 },
@@ -570,7 +570,7 @@ mod tests {
             crate::spine::default_accounting(10_000),
             SuppliedLimits::default(),
         );
-        let source_result = crate::spine::run(crate::RunRequest::new(
+        let source_result = crate::spine::run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
             crate::CompileUnit {
                 source: identity,
                 package_name: "config_version".to_owned(),
@@ -604,7 +604,7 @@ mod tests {
         };
         let package_result = package_run(&bare);
         assert!(
-            matches!(&package_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::PackageProjection(view) if view.reason() == &fsl_package::UnsupportedReason::MissingEqualityWitness)),
+            matches!(&package_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::PackageProjection(view) if view.reason() == &fsl_package_read::reader_protocol_projection::UnsupportedReason::MissingEqualityWitness)),
             "package route: {package_result:?}"
         );
         let Err(package_refusal) = package_result else {
@@ -614,19 +614,19 @@ mod tests {
 
         let mut aligned_budget = read_limits.native_join_budget();
         let equality =
-            fsl_package::equality_witness(&emitted.emission(), &admitted, &mut aligned_budget)
+            fsl_package_read::source_read::equality_witness(&emitted.emission(), &admitted, &mut aligned_budget)
                 .expect("the genuine emission supplies its equality witness");
-        let aligned_identities = fsl_package::ReadIdentityRows::of_rows(
+        let aligned_identities = fsl_package_read::ReadIdentityRows::of_rows(
             &admitted,
             selected.selected_models().exact_declaration_rows().to_vec(),
             selected.selected_models().exact_field_rows().to_vec(),
             Vec::new(),
             Vec::new(),
         );
-        let aligned_bare = fsl_package::BarePackage::new(&admitted)
+        let aligned_bare = fsl_package_read::BarePackage::new(&admitted)
             .with_canonical_bytes(bytes)
             .with_supply(
-                fsl_package::BareSupply {
+                fsl_package_read::BareSupply {
                     identities: &aligned_identities,
                     equality: Some(&equality),
                 },

@@ -28,7 +28,7 @@ use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{PopulationRef, SourceIdentity};
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -40,7 +40,7 @@ pub use crate::outcome::call_site_refusal::{
 use crate::spine::{self, DependencyInput, OperationName};
 use crate::FrameOperation;
 use fsl_foundation::QualifiedName;
-use fsl_package::{ModelIdentity, ObligationIdentity};
+use fsl_package_base::obligation_identity::{ModelIdentity, ObligationIdentity};
 use value_identity::{
     callable_parameter_keys, declaration_occurrence, value_parity_obligation,
     value_parity_preimage, ValueParityPreimage,
@@ -89,7 +89,7 @@ impl CallSiteContext {
 
     /// Locates a call site using this context's reused default grammar tables.
     #[implements("NFR-141-AC-10")]
-    pub fn call_site<S: CallSiteSelection>(
+    pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
         &self,
         source: SourceIdentity,
         unit: CallSiteUnit<'_>,
@@ -98,7 +98,7 @@ impl CallSiteContext {
         clocks: &spine::RequestClocks,
         selection: &S,
     ) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
-        call_site(
+        call_site::<W, _>(
             &self.parser,
             source,
             unit,
@@ -149,7 +149,7 @@ pub mod value_identity;
 mod sealed {
     use std::collections::BTreeMap;
 
-    use fsl_package::{CheckedPackage, EmittedPackage};
+    use fsl_package_base::{CheckedPackage, EmittedPackage};
     use fsl_semantics::library::LibraryName;
 
     use super::CallSiteRefusal;
@@ -338,7 +338,7 @@ pub struct ClauseSite {
 /// `clocks` selects nothing: a clause that needs a configuration refuses with
 /// the emitter's missing-selection error.
 #[implements("NFR-141-AC-10")]
-pub fn call_site<S: CallSiteSelection>(
+pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
     parser: &fsl_cst::ParserContext,
     source: SourceIdentity,
     unit: CallSiteUnit<'_>,
@@ -382,8 +382,8 @@ pub fn call_site<S: CallSiteSelection>(
     // FR-640: a library clause on a clock compiles under the `clocks` the
     // caller selects; with none, the unit and its libraries need no
     // selection, and a clause that does need one refuses as emission does.
-    let check_selections = spine::request_check_selections(clocks, &parsed);
-    let checked = spine::check(
+    let check_selections = spine::request_check_selections::<W>(clocks, &parsed);
+    let checked = spine::check::<W>(
         crate::spine::CheckSubject {
             parsed: &parsed,
             execution_points: Some(&Default::default()),
@@ -403,11 +403,11 @@ pub fn call_site<S: CallSiteSelection>(
     .map_err(refusal)?
     .into_value();
     let emitted = if clocks.is_empty() {
-        spine::package(&checked, limits.package, &cancel)
+        spine::package::<W>(&checked, limits.package, &cancel)
     } else {
-        let selections = spine::request_package_selections(clocks, &checked, &[&parsed])
+        let selections = spine::request_package_selections::<W>(clocks, &checked, &[&parsed])
             .map_err(|failure| Box::new(CallSiteRefusal::from(*failure)))?;
-        spine::package_with_temporal_selections(&checked, &selections, limits.package, &cancel)
+        spine::package_with_temporal_selections::<W>(&checked, &selections, limits.package, &cancel)
     }
     .map_err(refusal)?
     .into_value();

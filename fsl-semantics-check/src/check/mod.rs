@@ -165,7 +165,7 @@ pub(crate) mod ir;
 mod key_order;
 mod temporal_source;
 pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
-pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
+pub use temporal_source::{SourcePreparation, SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
 pub(crate) mod lowering;
 mod source_declarations;

@@ -16,7 +16,7 @@ use filament_checked::model::refinement::CheckedStepTarget;
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::simulation::model::PackageModelInput;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::{AbstractSide, AbstractStepClass};
 use fsl_semantics::source::SourceRefinement;
 use ix_trace_rs::implements;

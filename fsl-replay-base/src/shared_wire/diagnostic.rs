@@ -279,7 +279,7 @@ fn registered_native_pair(code: &str, cause: &str) -> bool {
         fsl_foundation::CATALOG_PAIRS,
         fsl_semantics::CATALOG_PAIRS,
         fsl_eval::CATALOG_PAIRS,
-        fsl_package::CATALOG_PAIRS,
+        fsl_package_read::CATALOG_PAIRS,
         CATALOG_PAIRS,
     ]
     .into_iter()

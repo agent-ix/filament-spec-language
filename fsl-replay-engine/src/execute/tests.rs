@@ -325,7 +325,7 @@ fn static_subject_after_recompile(wire: ReplayRequestWire) -> fsl_replay_spine::
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits).expect("request decodes");
     let caller = request_limits(request.stage_limits(), request.accounting_limits(), limits)
         .expect("request limits are valid");
-    let recompiled = recompile(
+    let recompiled = recompile::<fsl_package::UseEmissionBudget>(
         &request,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &caller,
@@ -666,7 +666,7 @@ fn recompile_wire(wire: ReplayRequestWire) -> Result<(), ReplayRefusal> {
         request.accounting_limits(),
         replay_limits,
     )?;
-    super::recompile(&request, &packages, &caller).map(|_| ())
+    super::recompile::<fsl_package::UseEmissionBudget>(&request, &packages, &caller).map(|_| ())
 }
 
 /// Exercise function semantics below the public source-authentication gate.
@@ -683,7 +683,7 @@ fn replay_function_control(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = super::recompile(&request, &packages, &caller)?;
+    let compiled = super::recompile::<fsl_package::UseEmissionBudget>(&request, &packages, &caller)?;
     super::replay_function(
         &request,
         &compiled,
@@ -717,7 +717,7 @@ fn function_control(wire: ReplayRequestWire) -> Result<FunctionControl, ReplayRe
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = super::recompile(&request, &packages, &caller)?;
+    let compiled = super::recompile::<fsl_package::UseEmissionBudget>(&request, &packages, &caller)?;
     let declaring = compiled.declaring(owner)?;
     let claim = super::function_claim(declaring, name, target)?;
     let selected = super::select(declaring, name, claim.kind())?;
@@ -967,7 +967,7 @@ fn tc_759_the_emitted_provision_recompiles_to_the_same_package() {
     let models = fsl_replay_spine::spine::select(&parsed, &packages, limits.model, &cancel)
         .expect("the unit selects")
         .into_value();
-    let checked = fsl_replay_spine::spine::check(
+    let checked = fsl_replay_spine::spine::check::<fsl_package::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
@@ -979,7 +979,7 @@ fn tc_759_the_emitted_provision_recompiles_to_the_same_package() {
     )
     .expect("the unit checks")
     .into_value();
-    let emitted = fsl_replay_spine::spine::package(
+    let emitted = fsl_replay_spine::spine::package::<fsl_package::UseEmissionBudget>(
         &checked,
         fsl_replay_spine::spine::PackageEmissionLimits::default(),
         &cancel,
@@ -1760,7 +1760,7 @@ fn transitive_only_library_source_reaches_replay() {
 fn call_site_with_a_dependency_input_keys_a_request_replay_accepts() {
     let importing = Importing::new();
     let locate = |dependencies: &fsl_replay_spine::spine::DependencyInput| {
-        fsl_replay_spine::spine::call_site::call_site(
+        fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new(AUTHORITY, IDENTITY),
             fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
@@ -1810,7 +1810,7 @@ fn locate_q_with_units(
         bytes: bytes.to_vec(),
     }])
     .expect("one library under one identity");
-    fsl_replay_spine::spine::call_site::call_site(
+    fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
         fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
@@ -1885,7 +1885,7 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
         &proved_source,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
-    let refusal = fsl_replay_spine::spine::call_site::call_site(
+    let refusal = fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         unit_source.clone(),
         fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, proved_source.as_bytes()),
@@ -1911,7 +1911,7 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
 
     // A unit with a syntax error: `Compile` carries the recompile's code.
     let broken = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}function {{\n");
-    let refusal = fsl_replay_spine::spine::call_site::call_site(
+    let refusal = fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         unit_source.clone(),
         fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, broken.as_bytes()),
@@ -1945,7 +1945,7 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
     let units_bytes = importing.units.as_bytes();
 
     // AC-4's `Import`: no dependency input, and no `dependencies` entry.
-    let refusal = fsl_replay_spine::spine::call_site::call_site(
+    let refusal = fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         unit_source,
         fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, importing.unit.as_bytes()),
@@ -2647,7 +2647,7 @@ fn parity_request(function: &str, bind: impl FnOnce(NodeKey) -> ReplaySource) ->
 /// (FR-484); a predicate has none and keeps a placeholder, since its value
 /// replay refuses before the identity is read.
 fn minted_identity(source: &str, function: &str) -> fsl_package_base::ObligationIdentity {
-    let site = fsl_replay_spine::spine::call_site::call_site(
+    let site = fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
         fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, source.as_bytes()),
@@ -4148,7 +4148,7 @@ fn tc_913_a_u64_field_model_recompiles_to_its_package() {
     .expect("the request's limits");
     let packages = crate::replay_packages::package_input_for_request(&request);
     let recompiled =
-        recompile(&request, &packages, &limits).expect("the byte provision recompiles");
+        recompile::<fsl_package::UseEmissionBudget>(&request, &packages, &limits).expect("the byte provision recompiles");
     assert_eq!(recompiled.package.as_str(), "fixture");
 }
 include!("storage_failure_test.rs");

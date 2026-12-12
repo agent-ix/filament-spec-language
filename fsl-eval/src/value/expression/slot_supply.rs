@@ -9,7 +9,7 @@ use ix_trace_rs::implements;
 /// The checked package and the slot selected through its view.
 pub(super) struct CheckedHost<'a, 'p, 's> {
     pub(super) package: &'a CheckedPackage,
-    pub(super) selected: &'a fsl_package::SelectedProtocolTerm<'p, 's>,
+    pub(super) selected: &'a fsl_package_read::evaluation_view::SelectedProtocolTerm<'p, 's>,
 }
 
 impl SlotHost for CheckedHost<'_, '_, '_> {
@@ -56,7 +56,7 @@ impl SlotHost for CheckedHost<'_, '_, '_> {
 
     fn observation_is_for_view(
         &self,
-        observation: &fsl_package::AdmittedProtocolObservation<'_>,
+        observation: &fsl_package_read::evaluation_view::AdmittedProtocolObservation<'_>,
     ) -> bool {
         observation.is_for_view(self.selected.root().view())
     }
@@ -96,7 +96,7 @@ pub(super) trait SlotHost {
     ) -> bool;
     fn observation_is_for_view(
         &self,
-        observation: &fsl_package::AdmittedProtocolObservation<'_>,
+        observation: &fsl_package_read::evaluation_view::AdmittedProtocolObservation<'_>,
     ) -> bool;
 }
 
