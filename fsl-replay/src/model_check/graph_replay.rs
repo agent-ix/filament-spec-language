@@ -37,7 +37,8 @@ use crate::model_check::graph_evidence_read::{
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::identity::{confirms_hyper, confirms_state_graph};
 use crate::model_check::replay::{
-    fault, handoff_identities_refusal, handoff_join_refusal, refused, ModelTraceRefusal,
+    admit_handoff_package, fault, handoff_identities_refusal, handoff_join_refusal, refused,
+    ModelTraceRefusal,
 };
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
@@ -379,7 +380,8 @@ pub fn replay_model_graph_from_package(
         .native_join_limits()
         .budget()
         .with_read_storage_limit(u64::MAX);
-    let (admitted, dependencies) = supply.admit_package(
+    let (admitted, dependencies) = admit_handoff_package(
+        supply,
         request.package().bytes(),
         packages,
         read_limits,
