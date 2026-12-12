@@ -43,6 +43,7 @@ pub use fsl_package::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, EmitRefusal,
 };
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
 
 mod clocks;
 pub(crate) mod call_requirements;
@@ -641,14 +642,15 @@ fn same_owner(first: &SourceIdentity, second: &SourceIdentity) -> bool {
     first.authority == second.authority && first.identity == second.identity
 }
 
-impl crate::outcome::OutcomeDiagnostic {
-    /// The public entry to the source-diagnostic projection in
-    /// the crate-private `project_source_diagnostic`. It lives in the
-    /// spine because it takes S1's pre-check diagnostic, which ADR-032 CK-3
-    /// keeps out of stage-entry parameters.
-    pub fn from_source_diagnostic(diagnostic: &CompleteDiagnostic) -> Self {
-        Self::project_source_diagnostic(diagnostic)
-    }
+/// The public entry to the source-diagnostic projection in
+/// the crate-private `project_source_diagnostic`. It lives in the
+/// spine because it takes S1's pre-check diagnostic, which ADR-032 CK-3
+/// keeps out of stage-entry parameters.
+#[implements("FR-286-AC-15")]
+pub fn from_source_diagnostic(
+    diagnostic: &CompleteDiagnostic,
+) -> crate::outcome::OutcomeDiagnostic {
+    crate::outcome::OutcomeDiagnostic::project_source_diagnostic(diagnostic)
 }
 
 #[cfg(test)]
