@@ -67,8 +67,7 @@ pub fn subsystem_from_reset_long_run(
     cancel: &Cancel,
 ) -> Result<ProbabilitySubsystemCertificate, ProbabilityDocumentError> {
     Ok(ProbabilitySubsystemCertificate::from_canonical_bytes(
-        write_reset_long_run_probability_certificate(document, limits, cancel)?
-            .into_boxed_slice(),
+        write_reset_long_run_probability_certificate(document, limits, cancel)?.into_boxed_slice(),
     ))
 }
 /// Encode a weighted long-run certificate without accepting it.

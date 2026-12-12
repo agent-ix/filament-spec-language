@@ -1107,11 +1107,10 @@ pub(super) fn run_in_scope(
         else {
             return broken();
         };
-        let subsystem =
-            match subsystem_from_bytes(&bytes, document_limits, cancel) {
-                Ok(subsystem) => subsystem,
-                Err(error) => return document_failure(error, subject),
-            };
+        let subsystem = match subsystem_from_bytes(&bytes, document_limits, cancel) {
+            Ok(subsystem) => subsystem,
+            Err(error) => return document_failure(error, subject),
+        };
         let mut witness = ProbabilisticCounterexample {
             item: document.certificate.identity.clone(),
             binding: data.reference.clone(),

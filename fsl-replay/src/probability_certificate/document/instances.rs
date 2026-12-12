@@ -5866,10 +5866,8 @@ mod tests {
     #[trace("FR-196-AC-18")]
     #[test]
     fn root_indexed_walk_charges_cumulative_key_storage() {
-        let first =
-            model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
-        let second =
-            model_state_product_key(None, super::super::tests::model_bytes(1)).unwrap();
+        let first = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
+        let second = model_state_product_key(None, super::super::tests::model_bytes(1)).unwrap();
         let states = BTreeMap::from([
             (first.clone(), active_state(Vec::new(), Some(true))),
             (second, active_state(Vec::new(), Some(false))),

@@ -209,13 +209,7 @@ pub(super) fn enumerate(
         let encoded = (|| {
             let bytes =
                 system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
-            model_product_key_with_budget(
-                binding,
-                &bytes,
-                identity,
-                &mut admission,
-                cancel,
-            )
+            model_product_key_with_budget(binding, &bytes, identity, &mut admission, cancel)
         })();
         encoded
             .map_err(|error| admission.refusal(error))

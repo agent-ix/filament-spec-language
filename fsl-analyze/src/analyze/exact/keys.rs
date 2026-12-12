@@ -761,14 +761,8 @@ mod tests {
         for binding in [None, Some(&reference)] {
             assert_eq!(
                 model_state_key(binding, MODEL.as_bytes(), limits(), &cancel).unwrap(),
-                fsl_replay::model_product_key(
-                    binding,
-                    MODEL.as_bytes(),
-                    None,
-                    limits(),
-                    &cancel,
-                )
-                .unwrap()
+                fsl_replay::model_product_key(binding, MODEL.as_bytes(), None, limits(), &cancel,)
+                    .unwrap()
             );
             assert_eq!(
                 formula_state_key(binding, MODEL.as_bytes(), &monitor(), limits(), &cancel)

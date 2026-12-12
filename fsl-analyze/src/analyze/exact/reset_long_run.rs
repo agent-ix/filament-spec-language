@@ -279,14 +279,11 @@ pub(super) fn run(
         None => return broken(),
     };
     if let Some((part, initial, state)) = failing {
-        let subsystem = match fsl_replay::subsystem_from_reset_long_run(
-            &document,
-            document_limits,
-            cancel,
-        ) {
-            Ok(subsystem) => subsystem,
-            Err(error) => return document_failure(error, subject),
-        };
+        let subsystem =
+            match fsl_replay::subsystem_from_reset_long_run(&document, document_limits, cancel) {
+                Ok(subsystem) => subsystem,
+                Err(error) => return document_failure(error, subject),
+            };
         let data = &parts[part];
         let Some(model) = source
             .initial

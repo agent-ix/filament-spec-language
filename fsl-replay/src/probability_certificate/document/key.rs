@@ -1708,8 +1708,7 @@ mod tests {
     {
         let cancel = Cancel::new();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        let key =
-            model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
+        let key = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
         let (rooted, _) = pending_funded(u64::MAX, &cancel, |budget| {
             reset_product_key_with_budget(&key, 1, 2, identity, budget, &cancel)
         });
@@ -1758,8 +1757,7 @@ mod tests {
     fn native_pending_substitution_retains_spent_prefix_and_original_cancellation() {
         let cancel = Cancel::new();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        let key =
-            model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
+        let key = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
         let pending =
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[]],[]]"#;
         let (first, required) = pending_funded(u64::MAX, &cancel, |budget| {

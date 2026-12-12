@@ -254,11 +254,7 @@ pub(super) fn refute(
         Some(request.work),
     )
     .and_then(|bytes| {
-        fsl_replay::subsystem_from_bytes(
-            &bytes,
-            request.document_limits,
-            request.cancel,
-        )
+        fsl_replay::subsystem_from_bytes(&bytes, request.document_limits, request.cancel)
     });
     let subsystem = match subsystem {
         Ok(subsystem) => subsystem,

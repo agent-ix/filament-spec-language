@@ -1417,12 +1417,8 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
     document.values[0].value = ratio(1, 7);
     let mut offered = token.evidence().clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::subsystem_from_measure_document(
-            &document,
-            document_limits(),
-            &Cancel::new(),
-        )
-        .unwrap(),
+        fsl_replay::subsystem_from_measure_document(&document, document_limits(), &Cancel::new())
+            .unwrap(),
     ));
     let replay = subject.replay_witness(
         &offered.item,
@@ -1656,12 +1652,8 @@ fn settle_mean_document(
         world.request(name, ModelCheckLimits::default()),
         move |witness| {
             witness.subsystem = Some(Box::new(
-                fsl_replay::subsystem_from_bytes(
-                    &bytes,
-                    document_limits(),
-                    &Cancel::new(),
-                )
-                .unwrap(),
+                fsl_replay::subsystem_from_bytes(&bytes, document_limits(), &Cancel::new())
+                    .unwrap(),
             ));
         },
     );
@@ -2709,12 +2701,8 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
         move |witness| {
             witness.scheduler = policy.clone();
             witness.subsystem = Some(Box::new(
-                fsl_replay::subsystem_from_bytes(
-                    &bytes,
-                    document_limits(),
-                    &Cancel::new(),
-                )
-                .unwrap(),
+                fsl_replay::subsystem_from_bytes(&bytes, document_limits(), &Cancel::new())
+                    .unwrap(),
             ));
         },
     );

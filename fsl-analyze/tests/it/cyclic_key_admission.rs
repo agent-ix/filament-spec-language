@@ -135,8 +135,7 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     let binding = claim_binding(&system, world.claim("Growth"))
         .unwrap()
         .unwrap();
-    let full =
-        fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap();
+    let full = fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap();
     let bound = u64::try_from(full.as_bytes().len()).unwrap();
     identity_error(
         admit(

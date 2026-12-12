@@ -286,12 +286,8 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         None,
     )
     .unwrap();
-    let subsystem = fsl_replay::subsystem_from_long_run(
-        &certificate,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
+    let subsystem =
+        fsl_replay::subsystem_from_long_run(&certificate, limits(), &Cancel::new()).unwrap();
     let initial = system
         .try_initial()
         .expect("the fixture native initial domain constructs")[0]
@@ -553,11 +549,9 @@ fn subsystem_certificate_production_uses_the_shared_work_scope() {
         )
         .unwrap()
         .0;
-    let initial = fsl_replay::model_state_product_key(
-        binding.as_ref().map(|bound| &bound.reference),
-        &raw,
-    )
-    .unwrap();
+    let initial =
+        fsl_replay::model_state_product_key(binding.as_ref().map(|bound| &bound.reference), &raw)
+            .unwrap();
     let values = [fsl_replay::ExactProbabilityValue {
         state: initial,
         value: Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
@@ -892,8 +886,7 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     let mut offered = found.clone();
     offered.item = claim_identity(world.claim("AtBound")).unwrap();
     offered.subsystem = Some(Box::new(
-        fsl_replay::subsystem_from_bytes(&proof, limits(), &Cancel::new())
-            .unwrap(),
+        fsl_replay::subsystem_from_bytes(&proof, limits(), &Cancel::new()).unwrap(),
     ));
     rejected(
         replay(&world, &offered),
@@ -1804,12 +1797,8 @@ fn scheduled_long_run(
         document.optimization,
         fsl_replay::LongRunOptimization::Minimum
     );
-    let subsystem = fsl_replay::subsystem_from_long_run(
-        &document,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
+    let subsystem =
+        fsl_replay::subsystem_from_long_run(&document, limits(), &Cancel::new()).unwrap();
     let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
     ProbabilisticCounterexample {
         item,
@@ -2082,12 +2071,8 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
         None,
     )
     .unwrap();
-    let subsystem = fsl_replay::subsystem_from_long_run(
-        &document,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
+    let subsystem =
+        fsl_replay::subsystem_from_long_run(&document, limits(), &Cancel::new()).unwrap();
     let mut scheduler = vec![
         (
             up_key.clone(),

@@ -4,7 +4,8 @@
 use super::*;
 
 use fsl_replay::{
-    LongRunPolicyChoice, ProbabilityWitnessError, ProbabilityWitnessReplay, ProductAction, ResetLongRunDocument, ResetLongRunRealization,
+    LongRunPolicyChoice, ProbabilityWitnessError, ProbabilityWitnessReplay, ProductAction,
+    ResetLongRunDocument, ResetLongRunRealization,
 };
 
 fn typed(document: &Value) -> ResetLongRunDocument {

@@ -19,7 +19,8 @@ use fsl_replay::{
     CertificateRequest, CertificateRule, CertifiedItem, ExactProbabilityCertificateCheck,
     ExactProbabilityValue, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
     ProbabilityCertificateDocument, ProbabilityCheckSubject, ProbabilityDocumentLimits,
-    ProbabilityObjective, ProbabilitySubjectInput, ProofCertificate, TemporalCertificateCheck, ZoneCertificate, ZoneCertificateRequest, ZoneCertificateVerdict,
+    ProbabilityObjective, ProbabilitySubjectInput, ProofCertificate, TemporalCertificateCheck,
+    ZoneCertificate, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::implements;

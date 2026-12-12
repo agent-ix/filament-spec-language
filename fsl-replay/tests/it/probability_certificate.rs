@@ -155,8 +155,8 @@ fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityPr
         )
         .expect("model key")
         .0;
-    let product = fsl_replay::model_state_product_key(None, &model_key)
-        .expect("the owner form is embedded");
+    let product =
+        fsl_replay::model_state_product_key(None, &model_key).expect("the owner form is embedded");
     (checker, product)
 }
 

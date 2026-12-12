@@ -911,12 +911,7 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
         "ranking": [{"state": encoded(&initial), "rank": 1}],
     });
     let malformed = fsl_foundation::canonical_json::encode(&malformed).unwrap();
-    let subsystem = fsl_replay::subsystem_from_bytes(
-        &malformed,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
+    let subsystem = fsl_replay::subsystem_from_bytes(&malformed, limits(), &Cancel::new()).unwrap();
     let witness = ProbabilisticCounterexample {
         item: item_identity,
         binding: Some(binding.reference),
