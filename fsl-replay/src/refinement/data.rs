@@ -8,7 +8,7 @@ pub use super::package::{
     OperationTarget as PackageOperationTarget, Population as PackagePopulation,
     RefinementPackageStep as PackageStep, Target as PackageTarget,
 };
-pub use super::protocol_system::{
+pub use super::protocol_system::vocabulary::{
     AbstractProtocolSystem as AbstractProtocolSystemData, ProtocolSystemKind, ReplayStop,
     ReplayTransitions,
 };

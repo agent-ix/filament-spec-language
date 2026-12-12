@@ -19,10 +19,9 @@ use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
-mod vocabulary;
-pub use self::vocabulary::{
-    AbstractProtocolSystem, ProtocolSystemKind, ReplayStop, ReplayTransitions,
-};
+pub(crate) mod vocabulary;
+use self::vocabulary::{AbstractProtocolSystem, ReplayTransitions};
+pub use self::vocabulary::{ProtocolSystemKind, ReplayStop};
 
 use super::vocabulary::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
 use crate::certificate::protocol_fairness::{fairness_set, FairnessInputs};
@@ -153,21 +152,25 @@ pub(crate) fn protocol_share_replay_retained(
     *owner.replay_transitions.retained.borrow_mut() = retained.clone();
 }
 
+test_support_public!(pub(crate),
 /// Bound the bytes the closure paths of one replay retain to `bytes`
 /// (`analysis.retained_bytes`), counting from none used. Call after
 /// [`Self::bound_replay_transitions`], which restores the default.
 #[implements("FR-255-AC-47")]
-pub fn protocol_bound_replay_retained(owner: &AbstractProtocolSystem<'_>, bytes: u64) {
+fn protocol_bound_replay_retained(owner: &AbstractProtocolSystem<'_>, bytes: u64) {
     *owner.replay_transitions.retained.borrow_mut() =
         crate::spine::protocol_replay::fresh_replay_retained(Some(bytes));
 }
+);
 
+test_support_public!(pub(crate),
 /// The `analysis.retained_bytes` allowance the closure paths of this
 /// replay are charged to. Clones share its total.
 #[must_use]
-pub fn protocol_replay_retained(owner: &AbstractProtocolSystem<'_>) -> Budget {
+fn protocol_replay_retained(owner: &AbstractProtocolSystem<'_>) -> Budget {
     owner.replay_transitions.retained.borrow().clone()
 }
+);
 
 /// Charge `expanded` transitions and `bytes` of retained closure state
 /// to the replay's allowance before they are stored.
@@ -203,14 +206,16 @@ pub(crate) fn protocol_charge_replay(
     }
 }
 
+test_support_public!(pub(crate),
 /// The total transition allowance of the replay and what it has used.
 #[must_use]
-pub fn protocol_replay_transitions(owner: &AbstractProtocolSystem<'_>) -> (u64, u64) {
+fn protocol_replay_transitions(owner: &AbstractProtocolSystem<'_>) -> (u64, u64) {
     (
         owner.replay_transitions.max.get(),
         owner.replay_transitions.consumed.get(),
     )
 }
+);
 
 /// Record `expanded` more transitions as used by the replay.
 pub(crate) fn protocol_charge_replay_transitions(
@@ -230,9 +235,10 @@ pub(crate) fn protocol_model<'a, 's>(owner: &'s AbstractProtocolSystem<'a>) -> &
     }
 }
 
+test_support_public!(pub(crate),
 /// Initial states of the abstract protocol, settled one at a time.
 #[implements("FR-148-AC-1")]
-pub fn protocol_initial<'a, 's>(
+fn protocol_initial<'a, 's>(
     owner: &'s AbstractProtocolSystem<'a>,
 ) -> Box<dyn Iterator<Item = Result<ProtocolCandidate, ProtocolRefusal>> + 's> {
     match &owner.inner {
@@ -253,6 +259,7 @@ pub fn protocol_initial<'a, 's>(
         ),
     }
 }
+);
 
 /// The model state embedded in one protocol candidate.
 pub(crate) fn protocol_model_state<'s>(
@@ -332,15 +339,17 @@ fn protocol_authored_fairness_set(
     }
 }
 
+test_support_public!(pub(crate),
 /// FR-148's specification environment assumptions: the protocol's
 /// derived scheduler and memory fairness members. Authored protocol
 /// constraints are supplied by the checked request when present.
 #[implements("FR-148-AC-6", "FR-148-AC-7", "FR-148-AC-10")]
-pub fn protocol_environment_fairness(
+fn protocol_environment_fairness(
     owner: &AbstractProtocolSystem<'_>,
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
     protocol_authored_fairness_set(owner, &[])
 }
+);
 
 /// FR-148's specification assumptions, including only operation-class
 /// fairness rows on clauses directly required by the selected protocol.
@@ -464,9 +473,10 @@ pub(crate) fn protocol_binder_record_json(
     }
 }
 
+test_support_public!(pub(crate),
 /// The full canonical key of one state, including protocol control and
 /// memory-model components.
-pub fn protocol_state_key(
+fn protocol_state_key(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
 ) -> Result<(Vec<u8>, fsl_eval::simulation::StateKey), EncodingRefusal> {
@@ -479,6 +489,7 @@ pub fn protocol_state_key(
         )),
     }
 }
+);
 
 /// Canonical identity bytes of one abstract protocol transition.
 pub(crate) fn protocol_transition_key(
@@ -492,10 +503,11 @@ pub(crate) fn protocol_transition_key(
     }
 }
 
+test_support_public!(pub(crate),
 /// Expand one candidate, preserving the transition IDs supplied by the
 /// admitted system.
 #[implements("FR-148-AC-1")]
-pub fn protocol_successors(
+fn protocol_successors(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
 ) -> Result<Expansion<ProtocolTransition, ProtocolCandidate, ModelFinding>, ExpansionStop> {
@@ -542,3 +554,4 @@ pub fn protocol_successors(
         ),
     }
 }
+);

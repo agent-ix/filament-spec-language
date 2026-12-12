@@ -55,7 +55,7 @@ use crate::refinement::map::{
     lift_value, map_state, object_of, EvalFailure, Lifting, MappedState, MappingFailure,
     MappingRowRef, MappingUndetermined, StepArgument,
 };
-use crate::refinement::protocol_system::AbstractProtocolSystem;
+use crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 use crate::refinement::protocol_system::{
     protocol_binder_names, protocol_binder_record_json, protocol_charge_replay_transitions,
     protocol_initial, protocol_model, protocol_model_state, protocol_node_binder_types,

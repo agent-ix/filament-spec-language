@@ -27,6 +27,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::refinement::protocol_system::{
+    protocol_assumption_fairness, protocol_charge_replay, protocol_environment_fairness,
+    protocol_initial, protocol_model, protocol_model_state, protocol_state_key,
+    protocol_successors, protocol_transition_key,
+};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
@@ -3317,8 +3322,3 @@ mod tests {
         );
     }
 }
-use crate::refinement::protocol_system::{
-    protocol_assumption_fairness, protocol_charge_replay, protocol_environment_fairness,
-    protocol_initial, protocol_model, protocol_model_state, protocol_state_key,
-    protocol_successors, protocol_transition_key,
-};

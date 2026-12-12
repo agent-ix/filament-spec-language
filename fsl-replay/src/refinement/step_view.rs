@@ -20,7 +20,7 @@ use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKind};
 use ix_trace_rs::implements;
 
-use super::protocol_system::AbstractProtocolSystem;
+use super::protocol_system::vocabulary::AbstractProtocolSystem;
 use super::protocol_system::{
     protocol_assumption_fairness, protocol_binder_record_bytes, protocol_initial,
     protocol_state_key, protocol_successors_cut_and_terminal,

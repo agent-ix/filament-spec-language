@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native subject bindings and checked-package admission for refinement replay.
 
+use super::protocol_system::{
+    protocol_bound_replay_transitions, protocol_replay_transitions, protocol_share_replay_retained,
+};
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::budget::Budget;
 use fsl_semantics::check::AbstractSide;
@@ -491,6 +494,3 @@ mod cancellation_tests {
         }
     }
 }
-use super::protocol_system::{
-    protocol_bound_replay_transitions, protocol_replay_transitions, protocol_share_replay_retained,
-};

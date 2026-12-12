@@ -27,10 +27,11 @@ pub(crate) use clock_enabled::ClockReadError;
 pub use clock_enabled::{loop_segments, Segment};
 pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
 // The values the base crate owns keep their `refinement` paths through the root.
+pub use self::protocol_system::vocabulary::AbstractProtocolSystem;
+#[cfg(feature = "test-support")]
 pub use self::protocol_system::{
     protocol_bound_replay_retained, protocol_environment_fairness, protocol_initial,
     protocol_replay_retained, protocol_replay_transitions, protocol_state_key, protocol_successors,
-    AbstractProtocolSystem,
 };
 pub use crate::proof_result::assumption_witness::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
@@ -73,7 +74,7 @@ pub use step::{
 /// Canonical abstract step class spelling for one admitted protocol
 /// transition, used by refinement observation and replay.
 pub fn protocol_transition_class(
-    system: &protocol_system::AbstractProtocolSystem<'_>,
+    system: &protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
 ) -> Option<String> {
     step::protocol_class(system, transition)

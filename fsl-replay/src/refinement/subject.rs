@@ -124,7 +124,7 @@ pub(crate) fn with_refinement_abstract_world<R>(
 
 /// The checker's model and protocol subjects.
 pub type RefinementSystems<'a> =
-    RefinementSystemsData<'a, super::protocol_system::AbstractProtocolSystem<'a>>;
+    RefinementSystemsData<'a, super::protocol_system::vocabulary::AbstractProtocolSystem<'a>>;
 
 /// Build both systems of `refinement`: the concrete one from `concrete`, the
 /// abstract one over `abstract_package` from `abstract_initial` and the

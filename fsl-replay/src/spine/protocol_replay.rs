@@ -5,7 +5,7 @@ use fsl_foundation::budget::Budget;
 use fsl_foundation::{Setting, SettingLimits};
 use ix_trace_rs::implements;
 
-use crate::refinement::data::ReplayTransitions;
+use crate::refinement::protocol_system::vocabulary::ReplayTransitions;
 
 /// At most one caller value, for `analysis.retained_bytes`.
 struct RetainedCaller(Option<u64>);

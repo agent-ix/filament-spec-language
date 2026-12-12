@@ -73106,3 +73106,5 @@ baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_prob
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
 # active fingerprint: 0x49e001716dea6003
+baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData
+baseline	fsl-replay	reexport	refinement::data::ReplayTransitions
