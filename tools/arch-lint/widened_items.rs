@@ -448,6 +448,7 @@ impl Collector<'_> {
 
 macro_rules! declared {
     ($($visit:ident: $item:ty, $name:ident . $($ident:ident).+;)*) => {$(
+        #[implements("FR-059-AC-25")]
         fn $visit(&mut self, item: &'ast $item) {
             if walk::test_only(&item.attrs) {
                 return;
@@ -464,6 +465,7 @@ macro_rules! declared {
 // declarations. Preserve that distinction while recording caller ownership.
 macro_rules! scoped {
     ($($visit:ident: $item:ty, $name:ident . $($ident:ident).+;)*) => {$(
+        #[implements("FR-059-AC-25")]
         fn $visit(&mut self, item: &'ast $item) {
             if walk::test_only(&item.attrs) {
                 return;
@@ -496,6 +498,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         visit_trait_item_type: syn::TraitItemType, item.ident;
     }
 
+    #[implements("FR-059-AC-25")]
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         if walk::test_only(&item.attrs) {
             return;
@@ -508,6 +511,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         self.module.pop();
     }
 
+    #[implements("FR-059-AC-25")]
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
         if walk::test_only(&item.attrs) {
             return;
