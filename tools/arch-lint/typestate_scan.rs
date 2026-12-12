@@ -636,7 +636,7 @@ pub const S3_ENTRY_NAMES: [&str; 6] = [
 /// layer 3 `fsl-semantics` and its `fsl-semantics-library` and
 /// `fsl-semantics-check` members, layer 4
 /// `fsl-package`, layer 5 `fsl-eval` and layer 6 `fsl-replay`.
-pub const LAYER_CRATES: [&str; 9] = [
+pub const LAYER_CRATES: [&str; 14] = [
     "fsl-semantics/src",
     "fsl-semantics-library/src",
     "fsl-semantics-check/src",
@@ -646,13 +646,18 @@ pub const LAYER_CRATES: [&str; 9] = [
     "fsl-replay-base/src",
     "fsl-replay-spine/src",
     "fsl-replay-certificate-check/src",
+    "fsl-replay-engine/src",
+    "fsl-replay-clause/src",
+    "fsl-replay-settle/src",
+    "fsl-replay-outcome/src",
+    "fsl-replay-planner/src",
 ];
 
 /// Every crate of the FSL build a "whole crate" criterion covers: the root
 /// crate and every workspace library crate. Not scanned: `xtask` and
 /// `tools/arch-lint` (developer tooling) and `fsl-bench` (the benchmark
 /// harness, which builds its fixture keys directly and ships nothing).
-pub const FSL_CRATES: [&str; 16] = [
+pub const FSL_CRATES: [&str; 21] = [
     "src",
     "fsl-foundation/src",
     "fsl-cst/src",
@@ -668,6 +673,11 @@ pub const FSL_CRATES: [&str; 16] = [
     "fsl-replay-base/src",
     "fsl-replay-spine/src",
     "fsl-replay-certificate-check/src",
+    "fsl-replay-engine/src",
+    "fsl-replay-clause/src",
+    "fsl-replay-settle/src",
+    "fsl-replay-outcome/src",
+    "fsl-replay-planner/src",
     "fsl-analyze/src",
 ];
 
@@ -933,7 +943,8 @@ mod tests {
     }
 
     /// TC-244 step 0's scan sees through an alias, a nested item and a
-    /// trait default method; and an out-parameter is its stated blind spot.
+    /// trait default method, including the extracted replay crates; and an
+    /// out-parameter is its stated blind spot.
     #[trace("TC-244", "FR-087-AC-2")]
     #[test]
     fn tc_244_scan_sees_aliased_and_nested_returners() {
@@ -954,6 +965,34 @@ mod tests {
             ["by_alias", "made", "nested"].map(str::to_owned).into(),
             "out_param is the documented blind spot"
         );
+        for replay_root in [
+            "fsl-replay/src",
+            "fsl-replay-base/src",
+            "fsl-replay-spine/src",
+            "fsl-replay-certificate-check/src",
+            "fsl-replay-engine/src",
+            "fsl-replay-clause/src",
+            "fsl-replay-settle/src",
+            "fsl-replay-outcome/src",
+            "fsl-replay-planner/src",
+        ] {
+            let root = tempfile::tempdir().expect("a temp dir");
+            for source_root in FSL_CRATES {
+                std::fs::create_dir_all(root.path().join(source_root)).expect("dirs");
+            }
+            std::fs::create_dir_all(root.path().join(replay_root)).expect("fixture dir");
+            let file = format!("{replay_root}/lib.rs");
+            std::fs::write(
+                root.path().join(&file),
+                "type Forged = CheckedPackage; pub fn by_alias() -> Forged { todo!() }",
+            )
+            .expect("write");
+            let expected = BTreeSet::from([(file.clone(), None, "by_alias".to_owned())]);
+            for dirs in [&FSL_CRATES[..], &LAYER_CRATES[..]] {
+                let items = scan(root.path(), dirs).expect("scan runs");
+                assert_eq!(stage_returners(&items), expected, "{replay_root}");
+            }
+        }
     }
 
     /// FR-087-AC-8 (TC-247 steps 1-3, 6 and 7; step 4 by field

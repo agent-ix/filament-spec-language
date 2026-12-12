@@ -110,7 +110,7 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations {
         package: &CheckedPackageV2,
         protocol: &filament_contract_model::CheckedNodeId,
     ) -> Result<ProtocolPremises, RealizabilityRefusal> {
-        fsl_replay::protocol_analysis::protocol_premises_from_view(package, protocol)
+        fsl_replay::spine::protocol_premises_from_view(package, protocol)
             .map_err(RealizabilityRefusal::Premises)
     }
 

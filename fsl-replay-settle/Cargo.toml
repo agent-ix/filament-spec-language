@@ -1,0 +1,51 @@
+[package]
+name = "fsl-replay-settle"
+version = "0.2.4"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+
+[features]
+default = []
+test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
+
+[dependencies]
+fsl-replay-base = { workspace = true }
+fsl-replay-spine = { workspace = true }
+fsl-replay-certificate-check = { workspace = true }
+fsl-replay-engine = { workspace = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+filament-exact = { workspace = true }
+filament-checked = { workspace = true }
+filament-semantic-value = { workspace = true }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-package = { path = "../fsl-package" }
+fsl-semantics = { path = "../fsl-semantics" }
+fsl-eval = { path = "../fsl-eval" }
+fsl-route = { path = "../fsl-route" }
+fsl-package-base = { workspace = true, features = ["std"] }
+filament-contract-model = { workspace = true }
+filament-eval = { workspace = true }
+filament-canonical = { workspace = true, features = ["serde_json"] }
+thiserror = "2.0.20"
+sha2 = "0.10.9"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+
+[dev-dependencies]
+fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-replay-base = { workspace = true, features = ["test-support"] }
+fsl-replay-spine = { workspace = true, features = ["test-support"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+# FR-063: `xtask seam-probe` builds this crate under `--cfg seam_probe --cfg
+# seam_probe_downstream --cfg seam_probe_eval_downstream`, which reports its
+# own seam, and the root crate adds `--cfg seam_probe_replay_downstream`,
+# which gives that seam its probe arm.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(seam_probe_eval_downstream)", "cfg(seam_probe_replay_downstream)", "cfg(kani)"] }
+
+[lints.clippy]
+all = "deny"

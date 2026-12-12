@@ -167,9 +167,9 @@ mod tests {
             ReplayLimits::default(),
         ))
         .expect("admitted");
-        let spine_runs = crate::execute::spine_run_count();
+        let spine_runs = fsl_replay_certificate_check::execute::recompile::spine_run_count();
         let acquired = acquire(&text, &input);
-        assert_eq!(crate::execute::spine_run_count(), spine_runs + 1);
+        assert_eq!(fsl_replay_certificate_check::execute::recompile::spine_run_count(), spine_runs + 1);
         assert_eq!(
             acquired.package().package().bytes(),
             expected.package().bytes()

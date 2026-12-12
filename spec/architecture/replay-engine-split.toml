@@ -1,0 +1,20 @@
+# ADR-039 rank-3 physical engine ownership.
+version = 1
+source = "fsl-replay-engine/src"
+
+[ratchet]
+upward = 0
+sideways = 0
+scc_modules = 4
+items_upward = 0
+items_sideways = 0
+
+[[crates]]
+name = "engine"
+package = "fsl-replay-engine"
+rank = 3
+paths = [
+    "compile_entry", "composite", "execute", "instance_records", "model_check",
+    "monitor_plan", "protocol_analysis", "protocol_witness", "refinement_query",
+    "scalar", "scalar_smt", "spine", "statistical", "value_check",
+]
