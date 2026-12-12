@@ -90,10 +90,7 @@ fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"]
 fsl-forms = { path = "../fsl-forms" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"
-fsl-definitional-reference = {
-    path = "../fsl-definitional-reference",
-    features = ["test-support"],
-}
+fsl-definitional-reference = { path = "../fsl-definitional-reference", features = ["test-support"] }
 # FR-1051: the external test oracles' pins file and the SHA-256 of a pinned
 # binary.
 semver = "1.0.28"
