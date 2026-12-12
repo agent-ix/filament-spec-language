@@ -1409,7 +1409,8 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
         Decision::Accepted,
         "P95 with SPRT should settle on the known service distribution"
     );
-    let mut serial = settle(serial).into_terminal(
+    let mut serial = fsl_replay::settle::statistical_terminal_record(
+        settle(serial),
         fsl_replay::RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-4"),
     );
@@ -1421,7 +1422,8 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
         parallel_request.workers = workers;
         let mut parallel_sampler = WorkerSampler::service(workers, 5);
         let parallel = run(parallel_request, &mut parallel_sampler);
-        let mut parallel = settle(parallel).into_terminal(
+        let mut parallel = fsl_replay::settle::statistical_terminal_record(
+            settle(parallel),
             fsl_replay::RequestIndex::new(0),
             fsl_foundation::BackendId::new("en-4"),
         );
@@ -1457,7 +1459,8 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     };
     assert_eq!(*required, Integer::from(9_210_341_u64));
     assert_eq!((partial.samples, partial.draws), (0, 0));
-    let mut serial_limited = settle(serial_limited).into_terminal(
+    let mut serial_limited = fsl_replay::settle::statistical_terminal_record(
+        settle(serial_limited),
         fsl_replay::RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-4"),
     );
@@ -1470,7 +1473,8 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
         limited_request.limits.max_samples = 1_000;
         let mut limited_sampler = WorkerSampler::service(workers, 5);
         let limited = run(limited_request, &mut limited_sampler);
-        let mut limited = settle(limited).into_terminal(
+        let mut limited = fsl_replay::settle::statistical_terminal_record(
+            settle(limited),
             fsl_replay::RequestIndex::new(0),
             fsl_foundation::BackendId::new("en-4"),
         );
@@ -1497,7 +1501,8 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
         panic!("expected the serial max-samples stop, got {serial_limited:?}");
     };
     assert_eq!((serial_partial.samples, serial_partial.draws), (100, 100));
-    let mut serial_limited = settle(serial_limited).into_terminal(
+    let mut serial_limited = fsl_replay::settle::statistical_terminal_record(
+        settle(serial_limited),
         fsl_replay::RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-4"),
     );
@@ -1525,7 +1530,8 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
         (parallel_partial.samples, parallel_partial.draws),
         (100, 100)
     );
-    let mut parallel_limited = settle(parallel_limited).into_terminal(
+    let mut parallel_limited = fsl_replay::settle::statistical_terminal_record(
+        settle(parallel_limited),
         fsl_replay::RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-4"),
     );
@@ -2533,10 +2539,16 @@ fn a_rejected_measurement_fails_the_gate_as_a_violation() {
         request(&two, &tests, StatisticalMethod::Sprt, &sampler),
         &mut Service::new(2),
     );
-    let mut accepted = settle(accepted)
-        .into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-4"));
-    let mut rejected = settle(rejected)
-        .into_terminal(RequestIndex::new(1), fsl_foundation::BackendId::new("en-4"));
+    let mut accepted = fsl_replay::settle::statistical_terminal_record(
+        settle(accepted),
+        RequestIndex::new(0),
+        fsl_foundation::BackendId::new("en-4"),
+    );
+    let mut rejected = fsl_replay::settle::statistical_terminal_record(
+        settle(rejected),
+        RequestIndex::new(1),
+        fsl_foundation::BackendId::new("en-4"),
+    );
 
     let both = OutcomeDocument::settled(
         Operation::Analyze,
@@ -2618,7 +2630,8 @@ fn an_undefined_sample_settles_measured_rejected() {
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
 
-    let mut terminal = record.into_terminal(
+    let mut terminal = fsl_replay::settle::statistical_terminal_record(
+        record,
         fsl_replay::RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-4"),
     );
