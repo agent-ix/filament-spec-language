@@ -24,11 +24,12 @@ pub mod manifest;
 use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 
+use filament_exact::{Integer, IntegerInterval};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::budget::BudgetStop;
 use fsl_replay::outcome::Stop;
 use fsl_replay::value_check::{
-    integers, ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckVerdict, ValueTarget,
+    ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckVerdict, ValueTarget,
 };
 use fsl_replay::{Cancel, Value, ValueCheckUnsupported};
 
@@ -195,6 +196,20 @@ struct Digit {
     first: Value,
     values: Box<dyn Iterator<Item = Value>>,
     current: Value,
+}
+
+/// The integer values of `interval`, in ascending order.
+fn integers(interval: &IntegerInterval) -> impl Iterator<Item = Integer> {
+    let upper = interval.upper().clone();
+    let mut next = Some(interval.lower().clone());
+    std::iter::from_fn(move || {
+        let current = next.take()?;
+        if current > upper {
+            return None;
+        }
+        next = Some(current.add(&Integer::one()));
+        Some(current)
+    })
 }
 
 /// The iterator over `domain`'s values, in order.
