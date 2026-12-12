@@ -58,7 +58,7 @@ impl ProtocolAnalysisCounterexample {
     /// Returns an error when a native member has no canonical wire spelling.
     pub fn to_wire(&self) -> Result<Value, CounterexampleWireError> {
         match self {
-            Self::Realizability(found) => found.to_wire(),
+            Self::Realizability(found) => realizability_counterexample_wire(found),
             Self::Projection(found) => projection_counterexample_wire(found),
         }
     }
@@ -120,52 +120,53 @@ fn body(evidence: Evidence<'_>) -> Result<Value, CounterexampleWireError> {
     .map_err(|_| CounterexampleWireError::Unspelled("protocol analysis counterexample"))
 }
 
-impl RealizabilityCounterexample {
-    /// Spell the full realizability counterexample, separately from FR-352's record.
-    ///
-    /// # Errors
-    /// Returns an error when a native member has no canonical wire spelling.
-    pub fn to_wire(&self) -> Result<Value, CounterexampleWireError> {
-        body(match self {
-            Self::IndistinguishableHistories {
-                key,
-                role,
-                history_a,
-                history_b,
-                action_a,
-                action_b,
-                obligation,
-                separating_witness,
-            } => Evidence::IndistinguishableHistories {
-                key: KeyWire::of(key),
-                role,
-                history_a: play(history_a)?,
-                history_b: play(history_b)?,
-                action_a: strategy_action(action_a),
-                action_b: strategy_action(action_b),
-                obligation,
-                separating_witness: witness(separating_witness)?,
-            },
-            Self::EnvironmentDefeat {
-                key,
-                defeats_per_branch,
-                obligation,
-                separating_witness,
-            } => Evidence::EnvironmentDefeat {
-                key: KeyWire::of(key),
-                defeats_per_branch: defeats_per_branch
-                    .iter()
-                    .map(|branch| {
-                        Ok(BranchWire {
-                            play: play(&branch.play)?,
-                        })
+/// Spell the full realizability counterexample, separately from FR-352's record.
+///
+/// # Errors
+/// Returns an error when a native member has no canonical wire spelling.
+#[implements("FR-286-AC-33", "FR-286-AC-34")]
+pub fn realizability_counterexample_wire(
+    found: &RealizabilityCounterexample,
+) -> Result<Value, CounterexampleWireError> {
+    body(match found {
+        RealizabilityCounterexample::IndistinguishableHistories {
+            key,
+            role,
+            history_a,
+            history_b,
+            action_a,
+            action_b,
+            obligation,
+            separating_witness,
+        } => Evidence::IndistinguishableHistories {
+            key: KeyWire::of(key),
+            role,
+            history_a: play(history_a)?,
+            history_b: play(history_b)?,
+            action_a: strategy_action(action_a),
+            action_b: strategy_action(action_b),
+            obligation,
+            separating_witness: witness(separating_witness)?,
+        },
+        RealizabilityCounterexample::EnvironmentDefeat {
+            key,
+            defeats_per_branch,
+            obligation,
+            separating_witness,
+        } => Evidence::EnvironmentDefeat {
+            key: KeyWire::of(key),
+            defeats_per_branch: defeats_per_branch
+                .iter()
+                .map(|branch| {
+                    Ok(BranchWire {
+                        play: play(&branch.play)?,
                     })
-                    .collect::<Result<_, CounterexampleWireError>>()?,
-                obligation,
-                separating_witness: witness(separating_witness)?,
-            },
-        })
-    }
+                })
+                .collect::<Result<_, CounterexampleWireError>>()?,
+            obligation,
+            separating_witness: witness(separating_witness)?,
+        },
+    })
 }
 
 /// Spell the full native projection decision, separately from FR-352's record.
