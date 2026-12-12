@@ -127,7 +127,7 @@ pub(crate) fn abstract_package_provision(world: &Refining) -> fsl_replay::Abstra
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("the abstract package reads back");
-    let mut join_budget = limits.read_limits().native_join_budget();
+    let mut join_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
     let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut join_budget)
         .expect("the abstract package identity rows read");
     let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut join_budget)
