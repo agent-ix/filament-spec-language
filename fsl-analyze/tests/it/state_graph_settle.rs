@@ -537,6 +537,7 @@ fn the_state_graph_request_constraint_reaches_instance_record_selection() {
 }
 
 #[test]
+#[trace("FR-621-AC-25")]
 fn read_proof_cap_shared_selects_the_trusted_premise() {
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use fsl_foundation::BackendId;
