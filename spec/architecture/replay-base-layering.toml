@@ -19,7 +19,7 @@ exact_normal = [
     "fsl-package-base", "fsl-semantics", "ix-trace-rs", "jsonschema",
     "serde", "serde_json", "thiserror",
 ]
-dev = ["filament-specification-qualification"]
+dev = ["filament-specification-qualification", "fsl-model-intake"]
 build = []
 
 [[module_rules]]

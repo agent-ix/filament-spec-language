@@ -11,7 +11,7 @@ description = "ADR-039 rank 0: replay envelopes, shared vocabulary and wire code
 # There is deliberately no empty library target before that move.
 [features]
 default = []
-test-support = ["fsl-package/test-support"]
+test-support = []
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
@@ -30,15 +30,15 @@ filament-semantic-value = { workspace = true }
 filament-walk = { workspace = true }
 base64 = "0.22"
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+serde_json = { version = "1.0.151", features = ["raw_value"] }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 thiserror = "2.0.20"
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
 filament-specification = { workspace = true }
-filament-checked = { workspace = true, features = ["test-support"] }
-filament-exact = { workspace = true, features = ["test-support"] }
+fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-package-base = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 
 [lints.rust]
