@@ -21,7 +21,7 @@ use ix_trace_rs::implements;
 
 pub(crate) mod vocabulary;
 use self::vocabulary::{AbstractProtocolSystem, ReplayTransitions};
-pub use self::vocabulary::{ProtocolSystemKind, ReplayStop};
+pub(crate) use self::vocabulary::{ProtocolSystemKind, ReplayStop};
 
 use super::vocabulary::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
 use crate::certificate::protocol_fairness::{fairness_set, FairnessInputs};
@@ -63,7 +63,11 @@ pub(crate) fn protocol_new_package<'a>(
 /// Open the selected protocol system using the model and bindings already
 /// admitted for the refinement's abstract subject.
 #[implements("FR-148-AC-6", "FR-148-AC-8")]
-pub(crate) fn protocol_new<'a>(
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "exported only through test-support facade")
+)]
+pub fn protocol_new<'a>(
     model: ModelSystem<'a>,
     subject: &ProtocolSubject<'a>,
 ) -> Result<AbstractProtocolSystem<'a>, ProtocolRefusal> {
@@ -156,6 +160,10 @@ pub(crate) fn protocol_share_replay_retained(
 /// (`analysis.retained_bytes`), counting from none used. Call after
 /// [`protocol_bound_replay_transitions`], which restores the default.
 #[implements("FR-255-AC-47")]
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "exported only through test-support facade")
+)]
 pub fn protocol_bound_replay_retained(owner: &AbstractProtocolSystem<'_>, bytes: u64) {
     *owner.replay_transitions.retained.borrow_mut() =
         crate::spine::protocol_replay::fresh_replay_retained(Some(bytes));
@@ -164,6 +172,10 @@ pub fn protocol_bound_replay_retained(owner: &AbstractProtocolSystem<'_>, bytes:
 /// The `analysis.retained_bytes` allowance the closure paths of this
 /// replay are charged to. Clones share its total.
 #[must_use]
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "exported only through test-support facade")
+)]
 pub fn protocol_replay_retained(owner: &AbstractProtocolSystem<'_>) -> Budget {
     owner.replay_transitions.retained.borrow().clone()
 }
@@ -204,6 +216,10 @@ pub(crate) fn protocol_charge_replay(
 
 /// The total transition allowance of the replay and what it has used.
 #[must_use]
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "exported only through test-support facade")
+)]
 pub fn protocol_replay_transitions(owner: &AbstractProtocolSystem<'_>) -> (u64, u64) {
     (
         owner.replay_transitions.max.get(),
@@ -231,6 +247,10 @@ pub(crate) fn protocol_model<'a, 's>(owner: &'s AbstractProtocolSystem<'a>) -> &
 
 /// Initial states of the abstract protocol, settled one at a time.
 #[implements("FR-148-AC-1")]
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "exported only through test-support facade")
+)]
 pub fn protocol_initial<'a, 's>(
     owner: &'s AbstractProtocolSystem<'a>,
 ) -> Box<dyn Iterator<Item = Result<ProtocolCandidate, ProtocolRefusal>> + 's> {
@@ -335,6 +355,10 @@ fn protocol_authored_fairness_set(
 /// derived scheduler and memory fairness members. Authored protocol
 /// constraints are supplied by the checked request when present.
 #[implements("FR-148-AC-6", "FR-148-AC-7", "FR-148-AC-10")]
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "exported only through test-support facade")
+)]
 pub fn protocol_environment_fairness(
     owner: &AbstractProtocolSystem<'_>,
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
@@ -344,7 +368,11 @@ pub fn protocol_environment_fairness(
 /// FR-148's specification assumptions, including only operation-class
 /// fairness rows on clauses directly required by the selected protocol.
 #[implements("FR-148-AC-6", "FR-148-AC-8")]
-pub(crate) fn protocol_assumption_fairness(
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "exported only through test-support facade")
+)]
+pub fn protocol_assumption_fairness(
     owner: &AbstractProtocolSystem<'_>,
 ) -> Result<Vec<ProtocolAssumptionFairness>, ProtocolFairnessError> {
     let mut members: Vec<_> = protocol_environment_fairness(owner)?
@@ -439,7 +467,11 @@ pub(crate) fn protocol_successors_cut_and_terminal(
 
 /// The protocol transition's complete binder record as FR-181's typed
 /// canonical bytes; `None` for a transition with no record binder.
-pub(crate) fn protocol_binder_record_bytes(
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "exported only through test-support facade")
+)]
+pub fn protocol_binder_record_bytes(
     owner: &AbstractProtocolSystem<'_>,
     transition: &ProtocolTransition,
 ) -> Result<Option<Vec<u8>>, ExpansionStop> {
@@ -465,6 +497,10 @@ pub(crate) fn protocol_binder_record_json(
 
 /// The full canonical key of one state, including protocol control and
 /// memory-model components.
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "exported only through test-support facade")
+)]
 pub fn protocol_state_key(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
@@ -494,6 +530,10 @@ pub(crate) fn protocol_transition_key(
 /// Expand one candidate, preserving the transition IDs supplied by the
 /// admitted system.
 #[implements("FR-148-AC-1")]
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "exported only through test-support facade")
+)]
 pub fn protocol_successors(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,

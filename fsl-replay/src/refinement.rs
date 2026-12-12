@@ -25,8 +25,9 @@ pub(crate) mod vocabulary;
 
 #[cfg(feature = "test-support")]
 pub use self::protocol_system::{
-    protocol_bound_replay_retained, protocol_environment_fairness, protocol_initial,
-    protocol_replay_retained, protocol_replay_transitions, protocol_state_key, protocol_successors,
+    protocol_assumption_fairness, protocol_binder_record_bytes, protocol_bound_replay_retained,
+    protocol_environment_fairness, protocol_initial, protocol_new, protocol_replay_retained,
+    protocol_replay_transitions, protocol_state_key, protocol_successors,
 };
 pub(crate) use clock_enabled::ClockReadError;
 pub use clock_enabled::{loop_segments, Segment};
