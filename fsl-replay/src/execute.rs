@@ -67,7 +67,7 @@ use fsl_semantics::model::observation::{
 };
 use std::collections::BTreeSet;
 
-use crate::request::call_site::value_identity::{callable_parameter_keys, declaration_occurrence};
+use crate::spine::call_site::value_identity::{callable_parameter_keys, declaration_occurrence};
 pub(crate) mod argument;
 mod object_environment;
 
@@ -799,7 +799,8 @@ fn replay_from_checked_package(
         .native_join_limits()
         .budget()
         .with_read_storage_limit(u64::MAX);
-    let (admitted, dependencies) = supply.admit_package(
+    let (admitted, dependencies) = crate::model_check::replay::admit_handoff_package(
+        supply,
         request.package().bytes(),
         packages,
         read_limits,

@@ -12,9 +12,9 @@ pub(crate) mod failure;
 mod history;
 mod liveness;
 pub(crate) mod map;
-mod outcome;
+pub(crate) mod outcome;
 pub(crate) mod package;
-mod protocol_system;
+pub(crate) mod protocol_system;
 mod protocol_witness;
 pub(crate) mod read;
 mod replay_subject;
@@ -23,6 +23,12 @@ mod step_view;
 pub(crate) mod subject;
 pub(crate) mod vocabulary;
 
+#[cfg(feature = "test-support")]
+pub use self::protocol_system::{
+    protocol_assumption_fairness, protocol_binder_record_bytes, protocol_bound_replay_retained,
+    protocol_environment_fairness, protocol_initial, protocol_new, protocol_replay_retained,
+    protocol_replay_transitions, protocol_state_key, protocol_successors,
+};
 pub(crate) use clock_enabled::ClockReadError;
 pub use clock_enabled::{loop_segments, Segment};
 pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
@@ -54,8 +60,9 @@ pub use map::{
     map_state, EvalFailure, HiddenSlot, MappedState, MappingFailure, MappingUndetermined,
 };
 pub use outcome::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};
-pub use package::{OpenArgumentRows, PackageRefinement, PackageRefinementRefusal};
-pub use protocol_system::AbstractProtocolSystem;
+pub use package::{
+    read_package_refinement, OpenArgumentRows, PackageRefinement, PackageRefinementRefusal,
+};
 pub(crate) use protocol_system::ReplayStop;
 pub(crate) use step::closure_path_node_bytes;
 pub use step::{
@@ -69,7 +76,7 @@ pub use step::{
 /// Canonical abstract step class spelling for one admitted protocol
 /// transition, used by refinement observation and replay.
 pub fn protocol_transition_class(
-    system: &protocol_system::AbstractProtocolSystem<'_>,
+    system: &protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
 ) -> Option<String> {
     step::protocol_class(system, transition)

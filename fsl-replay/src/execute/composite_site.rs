@@ -23,7 +23,7 @@ use super::refusal::fault;
 use super::scalar_site::{equality_operator, in_body};
 use super::ScalarIdentityMismatch;
 use super::{lookup, Recompiled, ReplayRefusal};
-use crate::request::call_site::value_identity::callable_parameter_keys;
+use crate::spine::call_site::value_identity::callable_parameter_keys;
 use fsl_foundation::QualifiedName;
 
 /// One operand of the claimed equality.

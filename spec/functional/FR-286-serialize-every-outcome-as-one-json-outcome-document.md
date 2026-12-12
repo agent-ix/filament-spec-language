@@ -364,7 +364,7 @@ writes, the category the items rank to, and `result` `null`.
 A lifecycle operation's outcome value.
 
 For a refusal before source admission, the driver uses
-`OutcomeDiagnostic::from_source_diagnostic(&fsl_cst::diagnostic::CompleteDiagnostic)`.
+`fsl_replay::spine::from_source_diagnostic(&fsl_cst::diagnostic::CompleteDiagnostic)`.
 This public producer-owned projection SHALL preserve the diagnostic's
 catalog code, typed cause tag, optional source region and human message.
 The projection SHALL obtain the `blank-label` payload from the source

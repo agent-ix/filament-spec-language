@@ -362,17 +362,19 @@ fn complete_carrier_bytes_bound_transitions_templates_and_scalar_certificates() 
         };
         let rational = || Rational::from_integer(Integer::one());
         let product =
-            crate::TaskProductCertificate::closed_no_release_product(vec![crate::TaskQueueBound {
-                task_set: template.task_set.clone(),
-                task: template.task.clone(),
-                arrival: crate::TaskArrivalKind::Periodic,
-                interarrival: rational(),
-                relative_deadline: rational(),
-                max_jitter: Rational::from_integer(Integer::zero()),
-                work_lower: rational(),
-                work_upper: rational(),
-                max_jobs: 1,
-            }])
+            crate::certificate::task_product::task_product_closed_no_release_product(vec![
+                crate::TaskQueueBound {
+                    task_set: template.task_set.clone(),
+                    task: template.task.clone(),
+                    arrival: crate::TaskArrivalKind::Periodic,
+                    interarrival: rational(),
+                    relative_deadline: rational(),
+                    max_jitter: Rational::from_integer(Integer::zero()),
+                    work_lower: rational(),
+                    work_upper: rational(),
+                    max_jobs: 1,
+                },
+            ])
             .unwrap();
         let mut certificate = crate::ZoneCertificate {
             obligation: (),
@@ -407,14 +409,19 @@ fn complete_carrier_bytes_bound_transitions_templates_and_scalar_certificates() 
         assert_complete_carrier_limit(codec, &template.to_wire().unwrap(), |scope| {
             scope.encode_task_template(&template)
         });
-        assert_complete_carrier_limit(codec, &product.to_wire().unwrap(), |scope| {
-            product
-                .to_wire_with_references(scope)
+        assert_complete_carrier_limit(
+            codec,
+            &crate::certificate::task_product::task_product_to_wire(&product).unwrap(),
+            |scope| {
+                crate::certificate::task_product::task_product_to_wire_with_references(
+                    &product, scope,
+                )
                 .map_err(|error| match error {
                     crate::TaskProductReferenceError::Reference(error) => error,
                     error => panic!("valid product shape: {error:?}"),
                 })
-        });
+            },
+        );
         assert_complete_carrier_limit(
             codec,
             &certificate.to_wire(identity.clone()).unwrap(),
