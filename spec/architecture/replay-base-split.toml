@@ -25,5 +25,5 @@ paths = [
     "request", "result", "shared_wire", "solver_status", "spine", "statistical",
     "supplied_limits", "target", "task_transition", "test_clock_reference",
     "test_support", "timed", "value_check", "witness", "witness_entry_name",
-    "written_operation",
+    "probability_certificate_data", "witness_payload", "written_operation",
 ]

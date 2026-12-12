@@ -715,7 +715,7 @@ pub mod shared_wire {
     };
     pub mod bound {
         pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
-        pub use fsl_replay_base::model_check::bound::verdict;
+        pub(crate) use fsl_replay_base::model_check::bound::verdict;
     }
     pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
     pub use fsl_replay_base::model_check::graph_evidence as graph_evidence;
