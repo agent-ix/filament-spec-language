@@ -250,17 +250,23 @@ impl<'ast> Visit<'ast> for DefinedNames {
 #[trace("TC-251", "FR-088-AC-5")]
 #[test]
 fn the_checker_own_name_resolution_functions_still_live_under_check() {
-    let path = workspace_root().join("fsl-semantics-check/src/check/mod.rs");
-    let source =
-        std::fs::read_to_string(&path).expect("fsl-semantics-check/src/check/mod.rs reads");
-    let parsed =
-        syn::parse_file(&source).expect("fsl-semantics-check/src/check/mod.rs parses as Rust");
+    let files = crate::support::workspace::rust_files_under(&[PathBuf::from(
+        "fsl-semantics-check/src/check",
+    )]);
     let mut names = DefinedNames(BTreeSet::new());
-    names.visit_file(&parsed);
+    for file in files {
+        let relative = file.to_string_lossy().replace('\\', "/");
+        let path = workspace_root().join(&file);
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{relative}: failed to read: {error}"));
+        let parsed = syn::parse_file(&source)
+            .unwrap_or_else(|error| panic!("{relative}: failed to parse as Rust: {error}"));
+        names.visit_file(&parsed);
+    }
     for function_name in ["callable", "function_identity", "function"] {
         assert!(
             names.0.contains(function_name),
-            "expected a defined `fn {function_name}` in fsl-semantics-check/src/check/mod.rs -- \
+            "expected a defined `fn {function_name}` in fsl-semantics-check/src/check/ -- \
              has the checker's own name resolution moved?"
         );
     }
