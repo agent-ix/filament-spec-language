@@ -1311,7 +1311,11 @@ pub fn read_protocol_step_owned_with_budget<
             pointer: format!("{pointer}/transition"),
         })
     })?;
-    work(12usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
+    work(12usize.saturating_mul(
+        (usize::BITS.saturating_sub(map.len().leading_zeros()) as usize)
+            .saturating_mul(2)
+            .saturating_add(1),
+    ))?;
     let send_record = map.remove("send_record");
     poll()?;
     Ok(ProtocolWireStep {
