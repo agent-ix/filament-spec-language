@@ -22,7 +22,7 @@ use fsl_replay::{
     CounterexampleKind, DelayBar, DisagreementCause, IncompleteCause, InconclusiveCause, Lasso,
     ModelCheckLimit, ModelStep, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
     ProofBasis, ReplayRefusal, ResultLabel, SettlementBasis, StepSite, TemporalCounterexample,
-    TerminalValue, UnavailabilityCause, ZoneCertificateVerdict,
+    TerminalValue, UnavailabilityCause,
 };
 use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::trace;
@@ -432,7 +432,6 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
             stats: ZoneStats::default(),
             non_zeno: None,
         },
-        ZoneCertificateVerdict::Accepted,
         Ok(settlement),
     );
     assert!(
@@ -476,7 +475,6 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
             stats: ZoneStats::default(),
             non_zeno: None,
         },
-        ZoneCertificateVerdict::Accepted,
         Ok(settlement),
     );
     assert!(record.value.incomplete_cause().is_some(), "{record:?}");
@@ -500,7 +498,7 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
         ZoneItem::Outcome(&outcome),
         &mut output_admission,
         &Cancel::new(),
-        |_| Ok(ZoneCertificateVerdict::Accepted),
+        || Err(fsl_replay::ZoneCertificateRefusal::UnsupportedItem),
         |payload, _output_owner| {
             replay_on(&world, payload, true, &ExplorationLimits::default()).map(replayed)
         },
@@ -591,19 +589,17 @@ fn a_violation_on_time_locked_behaviour_does_not_reproduce() {
     }
 }
 
-/// Settle `outcome` with the certificate check `check` and the replay
-/// `result`.
+/// A non-proof outcome never asks for certificate inputs.
 fn settle(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     outcome: &Outcome,
-    check: ZoneCertificateVerdict,
     result: Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> ZoneCheckRecord {
     settle_zone_check(
         ZoneItem::Outcome(outcome),
         output_owner,
         &Cancel::new(),
-        |_| Ok(check),
+        || Err(fsl_replay::ZoneCertificateRefusal::UnsupportedItem),
         |_, _output_owner| result.map(replayed),
     )
     .expect("the fixture native construction succeeds")
@@ -624,13 +620,18 @@ fn each_timed_verdict_row_settles_as_stated() {
 
     let four = rpc(4);
     let proof = claim(&four, ZoneCheckLimits::default(), &Cancel::new());
+    let mut settle_proof = |outcome: &Outcome, limits| {
+        settle_zone_check(
+            ZoneItem::Outcome(outcome),
+            &mut output_admission,
+            &Cancel::new(),
+            || crate::zone_search::proof_inputs(&four, limits),
+            |_, _| Err(fault()),
+        )
+        .expect("zone proof settlement")
+    };
     // V-1.
-    let record = settle(
-        &mut output_admission,
-        &proof,
-        ZoneCertificateVerdict::Accepted,
-        Err(fault()),
-    );
+    let record = settle_proof(&proof, Default::default());
     assert!(matches!(
         (record.value).native_value(),
         TerminalValue::Proved {
@@ -648,14 +649,12 @@ fn each_timed_verdict_row_settles_as_stated() {
     );
     assert_eq!(record.method, "zone-certified");
     // V-6, a rejected certificate.
-    let rule = CertificateRule::BadState;
-    let at = CertificateLocus::Entry { index: 0 };
-    let record = settle(
-        &mut output_admission,
-        &proof,
-        ZoneCertificateVerdict::Rejected(fsl_replay::CertificateRejection { rule, at }),
-        Err(fault()),
-    );
+    let mut missing_initials = proof.clone();
+    let ZoneCheckOutcome::Holds { certificate, .. } = &mut missing_initials else {
+        panic!("expected a safety proof");
+    };
+    certificate.initials.clear();
+    let record = settle_proof(&missing_initials, Default::default());
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule: actual_rule,
         at,
@@ -663,10 +662,10 @@ fn each_timed_verdict_row_settles_as_stated() {
     else {
         panic!("the original certificate rejection is retained");
     };
-    assert_eq!(*actual_rule, rule);
+    assert_eq!(*actual_rule, CertificateRule::Malformed);
     assert!(matches!(
         at.as_locus(),
-        CertificateLocus::Entry { index: 0 }
+        CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Initials)
     ));
     assert_eq!(
         (record.label, record.basis, record.value.category()),
@@ -677,22 +676,15 @@ fn each_timed_verdict_row_settles_as_stated() {
         )
     );
     // V-7, a stopped check.
-    let limit = IncompleteCause::LimitReached {
-        limit: ModelCheckLimit::ZoneMaxSymbolicStates,
-        value: 9,
-        required: None,
-    };
-    let record = settle(
-        &mut output_admission,
-        &proof,
-        ZoneCertificateVerdict::Stopped(limit),
-        Err(fault()),
-    );
+    let record = settle_proof(&proof, fsl_replay::CertificateCheckLimits {
+        max_certificate_edges: 1,
+        ..Default::default()
+    });
     assert!(matches!(
         record.value.incomplete_cause(),
         Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ZoneMaxSymbolicStates,
-            value: 9,
+            limit: ModelCheckLimit::CertificateMaxEdges,
+            value: 1,
             required: None,
         })
     ));
@@ -708,7 +700,6 @@ fn each_timed_verdict_row_settles_as_stated() {
     let record = settle(
         &mut output_admission,
         &refuted,
-        ZoneCertificateVerdict::Accepted,
         Ok(reproduced),
     );
     assert!(matches!(
@@ -732,7 +723,6 @@ fn each_timed_verdict_row_settles_as_stated() {
     let record = settle(
         &mut output_admission,
         &refuted,
-        ZoneCertificateVerdict::Accepted,
         Ok(ModelTraceSettlement::Inconclusive(cause)),
     );
     let TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
@@ -755,7 +745,6 @@ fn each_timed_verdict_row_settles_as_stated() {
     let record = settle(
         &mut output_admission,
         &refuted,
-        ZoneCertificateVerdict::Accepted,
         Err(refused),
     );
     assert!(matches!(
@@ -771,7 +760,7 @@ fn each_timed_verdict_row_settles_as_stated() {
         ZoneItem::Outcome(&cancelled),
         &mut output_admission,
         &cancel,
-        |_| Ok(ZoneCertificateVerdict::Accepted),
+        || Err(fsl_replay::ZoneCertificateRefusal::UnsupportedItem),
         |_, _output_owner| Err(fault()),
     )
     .expect("the fixture native construction succeeds");
@@ -834,7 +823,7 @@ fn a_timed_refutation_settles_through_its_replay() {
             ZoneItem::Outcome(outcome),
             &mut output_admission,
             &Cancel::new(),
-            |_| Ok(ZoneCertificateVerdict::Accepted),
+            || Err(fsl_replay::ZoneCertificateRefusal::UnsupportedItem),
             |payload, _output_owner| replay(&three, payload).map(replayed),
         )
         .expect("the fixture native construction succeeds")
@@ -877,7 +866,7 @@ fn a_timed_refutation_settles_through_its_replay() {
         ZoneItem::Outcome(&outcome),
         &mut output_admission,
         &Cancel::new(),
-        |_| Ok(ZoneCertificateVerdict::Accepted),
+        || Err(fsl_replay::ZoneCertificateRefusal::UnsupportedItem),
         |payload, _output_owner| {
             replay_on(&locked, payload, true, &ExplorationLimits::default()).map(replayed)
         },
@@ -920,7 +909,6 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
     let record = settle(
         &mut output_admission,
         &outcome,
-        ZoneCertificateVerdict::Accepted,
         Err(fault()),
     );
     assert!(matches!(
@@ -944,7 +932,7 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         ZoneItem::Unsupported(&disposed),
         &mut output_admission,
         &Cancel::new(),
-        |_| Ok(ZoneCertificateVerdict::Accepted),
+        || Err(fsl_replay::ZoneCertificateRefusal::UnsupportedItem),
         |_, _output_owner| Err(fault()),
     )
     .expect("the unsupported item settles without native construction failure");
@@ -965,7 +953,6 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
     let record = settle(
         &mut output_admission,
         &stopped,
-        ZoneCertificateVerdict::Accepted,
         Err(fault()),
     );
     let limit = record
@@ -1008,7 +995,7 @@ fn an_undefined_timed_evaluation_settles_refuted() {
         ZoneItem::Outcome(&outcome),
         &mut output_admission,
         &Cancel::new(),
-        |_| Ok(ZoneCertificateVerdict::Accepted),
+        || Err(fsl_replay::ZoneCertificateRefusal::UnsupportedItem),
         |payload, _output_owner| replay(&world, payload).map(replayed),
     )
     .expect("the fixture native construction succeeds");
@@ -1037,7 +1024,6 @@ fn an_undefined_timed_evaluation_settles_refuted() {
     let record = settle(
         &mut output_admission,
         &locked,
-        ZoneCertificateVerdict::Accepted,
         Err(fault()),
     );
     assert!(matches!(
@@ -1064,7 +1050,6 @@ fn a_window_short_of_data_settles_inconclusive() {
     let record = settle(
         &mut output_admission,
         &outcome,
-        ZoneCertificateVerdict::Accepted,
         Err(fault()),
     );
     assert!(matches!(
@@ -1474,8 +1459,7 @@ fn the_remaining_timed_rows_settle_as_stated() {
         let record = settle(
             &mut output_admission,
             &outcome,
-            ZoneCertificateVerdict::Accepted,
-            Err(fault()),
+                Err(fault()),
         );
         assert!(matches!(
             (record.value).native_value(),
@@ -1500,7 +1484,6 @@ fn the_remaining_timed_rows_settle_as_stated() {
     let record = settle(
         &mut output_admission,
         &refuted,
-        ZoneCertificateVerdict::Accepted,
         Ok(ModelTraceSettlement::Stopped {
             reached,
             count: Some(1),
@@ -1549,7 +1532,6 @@ fn the_remaining_timed_rows_settle_as_stated() {
     let record = settle(
         &mut output_admission,
         &deadlock,
-        ZoneCertificateVerdict::Accepted,
         Ok(ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None,
@@ -1772,7 +1754,6 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
     let record = settle(
         &mut output_admission,
         &stopped,
-        ZoneCertificateVerdict::Accepted,
         Err(fault()),
     );
     assert!(matches!(

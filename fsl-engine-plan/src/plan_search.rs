@@ -264,7 +264,7 @@ pub trait PlanCertificateChecker<E: std::fmt::Debug, T> {
     /// Check a moved, neutral transport produced by the certificate writer.
     fn check(
         &mut self,
-        system: &ModelSystem<'_>,
+        ledger: fsl_eval::simulation::model::plan_ledger::PlanLedger,
         transport: fsl_replay_base::plan_certificate_transport::PlanCertificateTransport,
         budget: Budget,
         cancel: &Cancel,
@@ -1774,7 +1774,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             self.request.limits,
         );
         let outcome = match self.checker.check(
-            self.system,
+            self.system.plan_ledger(),
             transport,
             self.budget.clone(),
             self.request.cancel,

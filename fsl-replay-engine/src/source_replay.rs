@@ -27,6 +27,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::{model::ReferenceBudget, protocol::ProtocolTransition};
 use fsl_package::UseEmissionBudget;
 use fsl_package_base::PackageProvision;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::{
     bounds::ReplayLimits,
     certificate::subject::vocabulary::ModelTraceSubject,
@@ -34,7 +35,6 @@ use fsl_replay_base::{
         counterexample::TemporalCounterexample,
         replay::vocabulary::{ModelTraceReplayResult, ProtocolTraceSubject},
     },
-    request::ReplayRequest,
     result::ReplayResult,
     target::ModelSubjectTarget,
     witness::{FamilyPayload, WitnessEnvelope},

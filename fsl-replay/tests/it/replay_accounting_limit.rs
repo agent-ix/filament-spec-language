@@ -162,7 +162,11 @@ fn execute_as_source(
         limits,
         &mut owner,
     ));
-    assert_eq!(owner.work_units(), 0, "job mismatch must precede observation admission: {result:?}");
+    assert_eq!(
+        owner.work_units(),
+        0,
+        "job mismatch must precede observation admission: {result:?}"
+    );
     result
 }
 
@@ -171,19 +175,36 @@ fn execute_as_source(
 fn replay_rejects_an_admission_over_the_job_limit_without_an_s1_override() {
     let wire = request(SOURCE, "p", 3);
     assert!(wire.stage_limits.is_empty());
-    let request = fsl_replay::decode_replay_request(wire, ReplayLimits::default()).expect("admitted");
+    let request =
+        fsl_replay::decode_replay_request(wire, ReplayLimits::default()).expect("admitted");
     let other = request.clone();
     assert!(fsl_replay::replay(fsl_replay::ReplayJob::new(
         Ok(other),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
-        &mut OutputAdmission::new(OutputAdmissionLimits { work_units: u64::MAX, output_bytes: u64::MAX }),
-    )).is_ok());
-    let result = execute_as_source(request, ReplayLimits::default().with_input_bytes(1));
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX
+        }),
+    ))
+    .is_ok());
+    let larger = ReplayLimits::default().with_input_bytes(u64::MAX);
     assert!(matches!(
-        result,
-        Err(ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::BoundExceeded(_)))
-    ), "{result:?}");
+        execute_as_source(request.clone(), larger),
+        Err(ReplayRefusal::Request(
+            fsl_replay::ReplayRequestRefusal::AdmissionMismatch
+        ))
+    ));
+    let result = execute_as_source(request, ReplayLimits::default().with_input_bytes(1));
+    assert!(
+        matches!(
+            result,
+            Err(ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::BoundExceeded(_)
+            ))
+        ),
+        "{result:?}"
+    );
 }
 
 #[trace("FR-071-AC-5", "FR-850-AC-1")]
@@ -192,11 +213,22 @@ fn replay_rejects_a_package_only_provision_on_the_source_route() {
     let mut wire = request(SOURCE, "p", 3);
     wire.byte_provision.clear();
     let limits = ReplayLimits::default();
-    assert!(matches!(fsl_replay::decode_replay_request(wire.clone(), limits),
-        Err(fsl_replay::ReplayRequestRefusal::IncompleteByteProvision { .. })));
-    let request = fsl_replay::decode_replay_request_package_route(wire, limits).expect("package admission");
+    assert!(matches!(
+        fsl_replay::decode_replay_request(wire.clone(), limits),
+        Err(fsl_replay::ReplayRequestRefusal::IncompleteByteProvision { .. })
+    ));
+    let request =
+        fsl_replay::decode_replay_request_package_route(wire, limits).expect("package admission");
     let result = execute_as_source(request, limits);
-    assert!(matches!(result, Err(ReplayRefusal::Request(_))), "{result:?}");
+    assert!(
+        matches!(
+            result,
+            Err(ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::AdmissionMismatch
+            ))
+        ),
+        "{result:?}"
+    );
 }
 
 /// TC-921 (FR-263-AC-5): accounting work exhaustion is an incomplete

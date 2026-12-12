@@ -150,7 +150,7 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64) {
         result_units: 1 << 30,
         projection_bytes: 1 << 30,
     };
-    let system = ModelSystem::new(ModelSimulationRequest {
+    let model = ModelSimulationRequest {
         input: ModelCheckInput::source(&package),
         packages: &packages,
         normalization: ModelNormalizationLimits::default(),
@@ -166,8 +166,9 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64) {
         },
         meter: limits,
         emit: fsl_package::EmitLimits::fixture(),
-    })
-    .expect("the checked counter subject admits");
+    };
+    let subject = fsl_replay::checked_subject(&model, Vec::new()).expect("checked subject");
+    let system = ModelSystem::new(model).expect("the checked counter subject admits");
     let initial = system
         .try_initial()
         .expect("the initial state constructs")
@@ -185,9 +186,9 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64) {
     let cancel = Cancel::new();
     let budget = Budget::from_settings(&IntakeLimits::default(), limits, &cancel);
     let result = check_plan_certificate(PlanCertificateCheckRequest {
-        package: &package,
+        subject: &subject,
         synthesis,
-        system: &system,
+        ledger: system.plan_ledger(),
         policies: Vec::new(),
         transport: PlanCertificateTransport {
             kind: CertificateKind::Closure,

@@ -42,7 +42,7 @@ use crate::execute::{
     consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal,
 };
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use crate::scalar::{
     scalar_agreement, CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome,
     FalsifiedParity, NativeParityObservation, OperandIdentity, OperandRefusal, Refinement,

@@ -18,7 +18,7 @@ use super::scalar_site::{applies, check_node_operands, in_body};
 use super::{function_target, lookup, recompile, request_limits, ReplayRefusal};
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
 use fsl_replay_base::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
 use crate::scalar::{

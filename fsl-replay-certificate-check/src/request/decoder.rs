@@ -5,7 +5,6 @@ use fsl_replay_base::identity::DefinitionSourceRefExt as _;
 use fsl_replay_base::limits::AccountingLimitsExt as _;
 use fsl_replay_base::limits::spine_limits::StageLimitsExt as _;
 use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_base::request::ReplayRequestExt as _;
 use fsl_replay_base::request::package::ReplayPackageExt as _;
 use fsl_replay_base::target::ReplayTargetMembersExt as _;
 use fsl_replay_base::witness::ReplaySourceExt as _;
@@ -27,7 +26,6 @@ use filament_semantic_value::supplied_stop::SuppliedLimits;
 use filament_semantic_value::value_path::InvocationDocumentRef;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::BackendId;
-use fsl_foundation::Code;
 use fsl_foundation::SettingName;
 use fsl_package_base::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
@@ -254,8 +252,219 @@ pub(super) fn measured_encoded_bytes(wire: &ReplayRequestWire) -> usize {
     bytes
 }
 
+/// FR-071/ADR-013 O-26: the admitted replay request. Every
+/// recompilation input is reachable only through [`ByteProvision::get`].
+///
+/// ```compile_fail,E0616
+/// use fsl_replay_certificate_check::request::ReplayRequest;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-071-AC-7")]
+/// fn reset(mut request: ReplayRequest) {
+///     request.encoded_input_bytes = 0;
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct ReplayRequest {
+    provision: Provision,
+    encoded_input_bytes: usize,
+    package: ReplayPackage,
+    package_name: String,
+    sources: Vec<DefinitionSourceRef>,
+    refinement_internals: Option<Vec<CheckedRefinementInternal>>,
+    dependencies: Vec<DependencyEntry>,
+    replay_target: Option<ReplayTarget>,
+    model_subject_target: Option<ModelSubjectTarget>,
+    over: Option<ReplayOverBinding>,
+    source: ReplaySource,
+    source_invocation: Option<InvocationDocumentRef>,
+    invocation: Option<InvocationDocumentRef>,
+    observation: Option<ObservationIdentity>,
+    /// The `validated-witness` certificate supplied with a hybrid replay.
+    hybrid_certificate: Option<serde_json::Value>,
+    profile_selections: Vec<ProfileSelection>,
+    obligation_identity: ObligationIdentity,
+    backend: BackendId,
+    state_environment: StateEnvironment,
+    accounting_limits: ScalarLimits,
+    stage_limits: StageLimits,
+    supplied_limits: SuppliedLimits,
+    object_environment: Option<ObjectEnvironmentRef>,
+    declared_domains: Vec<DeclaredDomain>,
+    byte_provision: ByteProvision,
+    replay_limits: ReplayLimits,
+}
+
+impl ReplayRequest {
+
+
+    /// The complete raw package retained for native admission before evaluation.
+    pub fn package(&self) -> &ReplayPackage {
+        &self.package
+    }
+
+    /// The request's input-size limit, retained from decode for every later
+    /// recompilation of this request.
+    pub fn limits(&self) -> ReplayLimits {
+        self.replay_limits
+    }
+
+    /// The proved package lock's supplied internal-step lists.
+    pub fn refinement_internals(&self) -> Option<&[CheckedRefinementInternal]> {
+        self.refinement_internals.as_deref()
+    }
+    /// The package manifest's top-level name this request replays.
+    pub fn package_name(&self) -> &str {
+        &self.package_name
+    }
+    /// The package's declared source references.
+    pub fn sources(&self) -> &[DefinitionSourceRef] {
+        &self.sources
+    }
+    /// The package reference's `dependencies`, in request order (FSpec
+    /// FR-323, ADR-015 D-4).
+    pub fn dependencies(&self) -> &[DependencyEntry] {
+        &self.dependencies
+    }
+    /// The replay target (FSpec FR-323), when this source selects through
+    /// one. A model-graph request selects its claim from the evidence
+    /// envelope identity. A present target is held as typed names only. No
+    /// constructor or decoder on this type ever accepts a bare `&str` or
+    /// `String` in a target position (FR-071-AC-3), and no `impl
+    /// From<&str>`/`impl From<String>` exists that could satisfy one
+    /// implicitly.
+    pub fn replay_target(&self) -> Option<&ReplayTarget> {
+        self.replay_target.as_ref()
+    }
+
+    /// The object selected for a temporal clause's `over` parameter, when
+    /// this is an observed temporal replay request (FR-331).
+    pub fn over(&self) -> Option<&ReplayOverBinding> {
+        self.over.as_ref()
+    }
+    /// The replay source: a witness transcript, canonical inputs, or a typed
+    /// observed-temporal or hybrid counterexample (FR-331).
+    pub fn source(&self) -> &ReplaySource {
+        &self.source
+    }
+    /// The certificate supplied with a hybrid replay, as the request wrote it.
+    pub fn hybrid_certificate(&self) -> Option<&serde_json::Value> {
+        self.hybrid_certificate.as_ref()
+    }
+    /// The semantic profile selections in effect for the proving run
+    /// (ADR-013 O-25/QC-8: one of the #231 envelope members O-26 carries
+    /// into the request). Each was validated against the closed known set
+    /// at decode time.
+    pub fn profile_selections(&self) -> &[ProfileSelection] {
+        &self.profile_selections
+    }
+    /// The obligation this request replays: the ADR-013 O-09 obligation
+    /// digest, as on the frame and state-clause paths (ADR-013 O-26).
+    pub fn obligation_identity(&self) -> ObligationIdentity {
+        self.obligation_identity.clone()
+    }
+    /// The backend that produced the originating counterexample.
+    pub fn backend(&self) -> &BackendId {
+        &self.backend
+    }
+    /// The scalar environment the replay starts from.
+    pub fn state_environment(&self) -> &StateEnvironment {
+        &self.state_environment
+    }
+    /// The accounting limits the replay run itself is charged against: the
+    /// wire's `accounting_limits` with each counter its `stage_limits` names
+    /// replaced by the entry (FR-255 Behavior 10).
+    pub fn accounting_limits(&self) -> ScalarLimits {
+        self.accounting_limits
+    }
+    /// The stage limits copied from the proving run, by setting.
+    pub fn stage_limits(&self) -> &StageLimits {
+        &self.stage_limits
+    }
+
+    /// The effective supplied-value helper ceilings (FSpec FR-323
+    /// `limits.supplied`): the request's own, or each published default when
+    /// the caller stated none. A defaulted request and one that states the
+    /// defaults are the same request.
+    pub fn supplied_limits(&self) -> SuppliedLimits {
+        self.supplied_limits
+    }
+    /// The snapshot document that supplies the call's object environment
+    /// (FR-071, FR-098), when the request names one. The request never
+    /// reads it: the executor admits it by FR-106.
+    pub fn object_environment(&self) -> Option<&ObjectEnvironmentRef> {
+        self.object_environment.as_ref()
+    }
+    /// The declared domains of the proving run: the caller-substituted
+    /// ADR-014 B-4 bounds the obligation was proved over (FR-071).
+    pub fn declared_domains(&self) -> &[DeclaredDomain] {
+        &self.declared_domains
+    }
+    /// The invocation reference selected by the replay source. This remains
+    /// separate from the product request's selected invocation so source
+    /// metadata survives minimization and request round trips.
+    pub fn source_invocation(&self) -> Option<&InvocationDocumentRef> {
+        self.source_invocation.as_ref()
+    }
+    /// The exact function invocation document selected by the product replay
+    /// request. Decode requires it to equal the source-selected reference.
+    pub fn invocation(&self) -> Option<&InvocationDocumentRef> {
+        self.invocation.as_ref()
+    }
+    /// The independently selected observation identity for function parameter paths (FSpec FR-207).
+    pub fn observation(&self) -> Option<&ObservationIdentity> {
+        self.observation.as_ref()
+    }
+    /// The source-keyed byte provision. The only way to reach a
+    /// recompilation input's bytes (FR-071-AC-2).
+    pub fn byte_provision(&self) -> &ByteProvision {
+        &self.byte_provision
+    }
+
+    /// Recheck the job after its cancellation poll, before either route consumes inputs.
+    pub fn validate_execution(
+        &self,
+        limits: ReplayLimits,
+        package_route: bool,
+    ) -> Result<(), ReplayRequestRefusal> {
+        BoundExceeded::check(self.encoded_input_bytes, limits)?;
+        if self.replay_limits != limits || (self.provision == Provision::Documents) != package_route {
+            return Err(ReplayRequestRefusal::AdmissionMismatch);
+        }
+        Ok(())
+    }
+
+    /// Include external artifact bytes against the original input bound.
+    pub fn check_external_package_bytes(
+        &self,
+        lengths: impl IntoIterator<Item = usize>,
+    ) -> Result<(), ReplayRequestRefusal> {
+        let actual = lengths
+            .into_iter()
+            .fold(self.encoded_input_bytes as u128, |total, length| {
+                total.saturating_add(length as u128)
+            });
+        if actual > u128::from(self.replay_limits.input_bytes) {
+            return Err(BoundExceeded {
+                bound: self.replay_limits.input_bytes,
+                actual,
+            }
+            .into());
+        }
+        Ok(())
+    }
+    pub(crate) fn external_package_allowance(&self) -> ExternalPackageBytes {
+        ExternalPackageBytes {
+            spent: self.encoded_input_bytes as u128,
+            bound: self.replay_limits.input_bytes,
+        }
+    }
+    pub(crate) fn model_subject_target(&self) -> Option<&ModelSubjectTarget> {
+        self.model_subject_target.as_ref()
+    }
+}
+
 /// Which sources a decoded request's byte provision must cover.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Provision {
     /// Every source the package and its dependencies name (FR-071-AC-5).
     Sources,
@@ -559,7 +768,8 @@ fn decode_with_target(
         }
     };
 
-    Ok(ReplayRequest::from_decoded_parts(fsl_replay_base::request::ReplayRequestParts {
+    Ok(ReplayRequest {
+        provision,
         encoded_input_bytes,
         package: wire.package,
         package_name,
@@ -585,7 +795,7 @@ fn decode_with_target(
         declared_domains: wire.declared_domains,
         byte_provision,
         replay_limits: limits,
-    }))
+    })
 }
 
 /// This request's members, in wire-packet shape, for round-tripping

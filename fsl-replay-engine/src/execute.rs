@@ -20,7 +20,6 @@
 //! ([`fsl_replay_base::result::ReplayResult`]).
 
 use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_base::request::ReplayRequestExt as _;
 use fsl_replay_base::result::ReplayResultExt as _;
 use fsl_replay_base::witness::WitnessExt as _;
 use filament_checked::model::capability::Capability;
@@ -50,7 +49,8 @@ use fsl_replay_certificate_check::hybrid_replay::{
 };
 
 use fsl_replay_base::limits::CallerLimits;
-use fsl_replay_base::request::{ReplayRequest, ReplayRequestRefusal};
+use fsl_replay_base::request::ReplayRequestRefusal;
+use fsl_replay_certificate_check::request::ReplayRequest;
 #[cfg(test)]
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_base::result::{
@@ -777,6 +777,7 @@ fn replay_from_checked_package(
         return Err(ReplayRefusal::Cancelled(cause));
     }
     let request = request.map_err(ReplayRefusal::Request)?;
+    request.validate_execution(replay_limits, true)?;
     let caller = request_limits(
         request.stage_limits(),
         request.accounting_limits(),
@@ -1127,6 +1128,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         return Err(ReplayRefusal::Cancelled(cause));
     }
     let request = request.map_err(ReplayRefusal::Request)?;
+    request.validate_execution(replay_limits, false)?;
     if matches!(request.source(), ReplaySource::ProtocolAnalysis(_)) {
         return Err(ReplayRefusal::WrongProtocolAnalysisEntry);
     }

@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_base::request::{ReplayRequest, ReplayRequestExt as _};
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::result::ReplayResult;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;

@@ -5,7 +5,7 @@ use fsl_replay_certificate_check::execute::{recompile::Recompiled, ReplayRefusal
 
 /// The request and its checked stage limits travel as one immutable input.
 pub(crate) type Compilation = (
-    fsl_replay_base::request::ReplayRequest,
+    fsl_replay_certificate_check::request::ReplayRequest,
     fsl_replay_base::limits::CallerLimits,
 );
 

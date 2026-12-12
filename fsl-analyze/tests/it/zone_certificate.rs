@@ -688,7 +688,7 @@ fn zone_loci_are_written_in_their_fr331_forms() {
     }
 }
 
-#[trace("FR-235-AC-2", "FR-245-AC-1")]
+#[trace("FR-235-AC-2")]
 #[test]
 fn a_missing_zone_successor_cannot_be_certified_by_the_caller() {
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -708,7 +708,7 @@ fn a_missing_zone_successor_cannot_be_certified_by_the_caller() {
         ZoneItem::Outcome(&tampered),
         &mut owner,
         &Cancel::new(),
-        |_| Ok(ZoneCertificateVerdict::Accepted),
+        || crate::zone_search::proof_inputs(&world, CertificateCheckLimits::default()),
         |_, _| Err(fault()),
     ).expect("settlement");
     assert!(matches!(
@@ -738,7 +738,7 @@ fn a_zone_proof_settles_through_the_core_checker() {
             ZoneItem::Outcome(outcome),
             &mut output_admission,
             &Cancel::new(),
-            |certificate| Ok(verdict(&world, certificate)),
+            || crate::zone_search::proof_inputs(&world, CertificateCheckLimits::default()),
             |_, _owner| Err(fault()),
         )
         .expect("the fixture native construction succeeds")
@@ -792,7 +792,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
             ZoneItem::Outcome(outcome),
             &mut output_admission,
             &Cancel::new(),
-            |certificate| Ok(verdict(&world, certificate)),
+            || crate::zone_search::proof_inputs(&world, CertificateCheckLimits::default()),
             |_, _owner| Err(fault()),
         )
         .expect("the fixture native construction succeeds")
@@ -1260,7 +1260,7 @@ fn a_refused_certificate_check_settles_stale_or_failed() {
             ZoneItem::Outcome(&proof),
             &mut output_admission,
             &Cancel::new(),
-            |_| Err(refusal),
+            || Err(refusal),
             |_, _owner| Err(fault()),
         )
         .expect("the fixture native construction succeeds")

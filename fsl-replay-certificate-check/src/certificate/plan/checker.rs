@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-local view of the base certificate transport.
 
-use filament_exact::{Cancel, Rational};
+use crate::certificate::subject::{subject_simulation, SubjectPackage};
+use filament_exact::{Cancel, Rational, ValueType};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem, SharedClauseOutcome};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::Budget;
@@ -247,26 +248,65 @@ pub fn check_plan_certificate(
     request: PlanCertificateCheckRequest<'_>,
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
     let PlanCertificateCheckRequest {
-        package,
+        subject,
         synthesis,
-        system,
+        ledger,
         policies,
         transport,
         budget,
         cancel,
         plan_value,
     } = request;
+    let invalid = |reason: &str| native_failure(PlanSearchError::CheckerInput(reason.to_owned()));
+    let SubjectPackage::Source { package, .. } = subject.package else {
+        return Err(invalid("a checked plan requires its source package"));
+    };
+    if !package
+        .checker_record()
+        .syntheses()
+        .iter()
+        .any(|owned| std::ptr::eq(owned, synthesis))
+        || policies.iter().any(|policy| {
+            !package
+                .checked()
+                .temporal_clauses()
+                .iter()
+                .any(|owned| std::ptr::eq(owned, *policy))
+        })
+    {
+        return Err(invalid("plan inputs belong to another checked package"));
+    }
+    let model = synthesis
+        .grammar_model()
+        .and_then(|alias| package.checked().model_package_identity(alias))
+        .ok_or_else(|| invalid("checked plan has no admitted model"))?;
+    let ValueType::Int(domain) = synthesis.domain() else {
+        return Err(invalid("checked plan requires an integer length domain"));
+    };
+    let lengths = domain
+        .lower()
+        .to_u64()
+        .zip(domain.upper().to_u64())
+        .and_then(|(min, max)| PlanLengths::new(min, max))
+        .ok_or_else(|| invalid("checked plan length domain is out of range"))?;
+    let scalar_limits = ledger.limits();
+    let mut input = subject_simulation(subject);
+    input.meter = scalar_limits;
+    let system = ModelSystem::over_model(input, model)
+        .map_err(|failure| invalid(&format!("checker model admission failed: {failure}")))?
+        .with_plan_ledger(ledger);
     system.cancel_plan_with(cancel);
-    let scalar_limits = system.meter_limits();
     let mut rules = super::reader::CheckedPlanReader::with_shared_meter(
         package,
         synthesis,
-        system,
+        &system,
         policies,
         scalar_limits,
     )
     .map_err(|error| native_failure(PlanSearchError::CheckerInput(error.to_string())))?;
-    check_with_rules(system, &mut rules, transport, budget, cancel, plan_value)
+    check_with_rules(
+        &system, &mut rules, lengths, transport, budget, cancel, plan_value,
+    )
 }
 
 /// Check the base transport through a checker-owned rule implementation.
@@ -275,17 +315,18 @@ pub fn check_plan_certificate(
 fn check_with_rules<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
+    lengths: PlanLengths,
     transport: PlanCertificateTransport,
     budget: Budget,
     cancel: &Cancel,
     plan_value: Option<&Rational>,
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
-    let Some(lengths) = PlanLengths::new(transport.config.min_length, transport.config.max_length)
-    else {
-        return Err(native_failure(PlanSearchError::CheckerInput(
-            "plan certificate has an invalid length domain".to_owned(),
-        )));
-    };
+    if PlanLengths::new(transport.config.min_length, transport.config.max_length) != Some(lengths) {
+        return Ok(PlanCertificateOutcome::Rejected {
+            rule: PlanCertificateRule::Closure,
+            entry: 0,
+        });
+    }
     if transport.config.max_state_key_bytes == 0 || transport.config.max_check_work == 0 {
         return Err(native_failure(PlanSearchError::CheckerInput(
             "plan certificate limits must be positive".to_owned(),
@@ -346,9 +387,7 @@ mod tests {
 
     use filament_exact::{Cancel, Rational, ScalarLimits};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use fsl_eval::simulation::model::{
-        ExpansionLimits, ModelSimulationRequest, PopulationUniverse,
-    };
+    use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
     use fsl_eval::simulation::TransitionSystem;
     use fsl_foundation::SourceIdentity;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -365,6 +404,10 @@ mod tests {
         CertificateKind, CertificateNodeKey, CertificateObjective, PlanCertificateCheckConfig,
         PlanCertificateEntry, PlanCertificateTransport,
     };
+
+    fn fixture_lengths() -> PlanLengths {
+        PlanLengths::new(0, 1).expect("the fixture's declared domain")
+    }
 
     fn default_checker_limits() -> PlanSearchLimits {
         PlanSearchLimits::default()
@@ -679,6 +722,38 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-755-AC-2", "FR-1051-AC-16")]
+    fn a_complete_closure_cannot_raise_the_checked_minimum() {
+        with_system("", |system, initial| {
+            let mut input = two_entry_transport(system, initial);
+            let limits = default_checker_limits();
+            let cancel = Cancel::new();
+            let check = |transport| {
+                let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
+                check_with_rules(
+                    system,
+                    &mut make_rules(system),
+                    fixture_lengths(),
+                    transport,
+                    budget,
+                    &cancel,
+                    None,
+                )
+                .expect("a closure verdict")
+            };
+            assert_eq!(check(input.clone()), PlanCertificateOutcome::Accepted);
+            input.config.min_length = 1;
+            assert_eq!(
+                check(input),
+                PlanCertificateOutcome::Rejected {
+                    rule: PlanCertificateRule::Closure,
+                    entry: 0,
+                }
+            );
+        });
+    }
+
+    #[test]
     #[trace("TC-2862", "FR-1012-AC-9")]
     fn independent_checker_reports_reachable_undefined_contract() {
         with_system(
@@ -690,8 +765,16 @@ mod tests {
                 let cancel = Cancel::new();
                 let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
                 let mut rules = make_rules(system);
-                let stop = check_with_rules(system, &mut rules, input, budget, &cancel, None)
-                    .expect_err("the checker reports the undefined reachable contract");
+                let stop = check_with_rules(
+                    system,
+                    &mut rules,
+                    fixture_lengths(),
+                    input,
+                    budget,
+                    &cancel,
+                    None,
+                )
+                .expect_err("the checker reports the undefined reachable contract");
                 assert!(matches!(
                     stop,
                     PlanCertificateCheckStop::ContractUndefined { clause, .. }
@@ -710,8 +793,16 @@ mod tests {
             let cancel = Cancel::new();
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system);
-            let outcome = check_with_rules(system, &mut rules, input, budget, &cancel, None)
-                .expect("a rejected certificate is a checker verdict");
+            let outcome = check_with_rules(
+                system,
+                &mut rules,
+                fixture_lengths(),
+                input,
+                budget,
+                &cancel,
+                None,
+            )
+            .expect("a rejected certificate is a checker verdict");
             assert_eq!(
                 outcome,
                 PlanCertificateOutcome::Rejected {
@@ -732,9 +823,15 @@ mod tests {
             let cancel = Cancel::new();
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system);
-            let Err(PlanCertificateCheckStop::NativeFailure(failure)) =
-                check_with_rules(system, &mut rules, input, budget, &cancel, None)
-            else {
+            let Err(PlanCertificateCheckStop::NativeFailure(failure)) = check_with_rules(
+                system,
+                &mut rules,
+                fixture_lengths(),
+                input,
+                budget,
+                &cancel,
+                None,
+            ) else {
                 panic!("zero transport limit must be refused as invalid checker input");
             };
             assert!(matches!(
@@ -757,8 +854,16 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system);
             assert_eq!(
-                check_with_rules(system, &mut rules, dropped, budget, &cancel, None)
-                    .expect("drop is a verdict"),
+                check_with_rules(
+                    system,
+                    &mut rules,
+                    fixture_lengths(),
+                    dropped,
+                    budget,
+                    &cancel,
+                    None
+                )
+                .expect("drop is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Closure,
                     entry: 0,
@@ -771,8 +876,16 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system);
             assert_eq!(
-                check_with_rules(system, &mut rules, forged_state, budget, &cancel, None)
-                    .expect("forged state is a verdict"),
+                check_with_rules(
+                    system,
+                    &mut rules,
+                    fixture_lengths(),
+                    forged_state,
+                    budget,
+                    &cancel,
+                    None
+                )
+                .expect("forged state is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Closure,
                     entry: 1,
@@ -784,8 +897,16 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system);
             assert_eq!(
-                check_with_rules(system, &mut rules, cycle, budget, &cancel, None)
-                    .expect("cycle is a verdict"),
+                check_with_rules(
+                    system,
+                    &mut rules,
+                    fixture_lengths(),
+                    cycle,
+                    budget,
+                    &cancel,
+                    None
+                )
+                .expect("cycle is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Closure,
                     entry: 0,
@@ -798,8 +919,16 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system);
             assert_eq!(
-                check_with_rules(system, &mut rules, accumulated, budget, &cancel, None)
-                    .expect("accumulated value is a verdict"),
+                check_with_rules(
+                    system,
+                    &mut rules,
+                    fixture_lengths(),
+                    accumulated,
+                    budget,
+                    &cancel,
+                    None
+                )
+                .expect("accumulated value is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Closure,
                     entry: 0,
@@ -817,6 +946,7 @@ mod tests {
                 check_with_rules(
                     system,
                     &mut rules,
+                    fixture_lengths(),
                     initial_value,
                     budget,
                     &cancel,
@@ -835,8 +965,16 @@ mod tests {
             let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
             let mut rules = make_rules(system);
             assert_eq!(
-                check_with_rules(system, &mut rules, policy_states, budget, &cancel, None)
-                    .expect("policy-state mutation is a verdict"),
+                check_with_rules(
+                    system,
+                    &mut rules,
+                    fixture_lengths(),
+                    policy_states,
+                    budget,
+                    &cancel,
+                    None
+                )
+                .expect("policy-state mutation is a verdict"),
                 PlanCertificateOutcome::Rejected {
                     rule: PlanCertificateRule::Initial,
                     entry: 0,

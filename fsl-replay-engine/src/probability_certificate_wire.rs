@@ -6,9 +6,8 @@ use crate::probability_certificate::{
     CompiledProbability, ProbabilityPreparation, ProbabilityRoute,
 };
 use filament_exact::Cancel;
-use fsl_replay_base::{
-    certificate::subject::vocabulary::ModelTraceSubject, request::ReplayRequest,
-};
+use fsl_replay_base::certificate::subject::vocabulary::ModelTraceSubject;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_certificate_check::{
     probability_certificate::{CertificateRole, ProbabilitySourceLimits},
     probability_certificate_wire::{CertificateCheck, ProbabilityCertificateWireError},
