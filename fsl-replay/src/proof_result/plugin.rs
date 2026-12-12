@@ -57,8 +57,7 @@ pub fn plugin_counterexample_record(
 
 #[cfg(test)]
 mod retained_cause_tests {
-    use super::super::plugin_refusal::FslOnlyCause;
-    use super::super::vocabulary::PluginResultRefusal;
+    use super::super::vocabulary::{FslOnlyCause, PluginResultRefusal};
     use super::super::ProofBasis;
     use super::*;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
