@@ -1528,6 +1528,17 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
     if spine_dir.is_dir() {
         collect_spine_files(&spine_dir, &mut files)?;
     }
+    for package in ["fsl-replay-engine", "fsl-replay-clause"] {
+        let source = fsl_replay_src.join(format!("../../{package}/src"));
+        let root = source.join("spine.rs");
+        if root.is_file() {
+            files.push(root);
+        }
+        let modules = source.join("spine");
+        if modules.is_dir() {
+            collect_spine_files(&modules, &mut files)?;
+        }
+    }
     files.sort();
     // FND-020: every scanned file's syntax tree, read and parsed once, so
     // the alias set below can be resolved across all of them together --
@@ -2597,6 +2608,28 @@ mod tests {
         let findings = spine_surface_fsl_eval_findings(dir.path()).unwrap();
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(findings[0].contains("re-export names a fsl_eval path"));
+
+        for package in ["fsl-replay-engine", "fsl-replay-clause"] {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), "fsl-replay/src/lib.rs", "pub mod spine;\n");
+            write(dir.path(), "fsl-replay/src/spine.rs", "pub fn run() {}\n");
+            write(
+                dir.path(),
+                &format!("{package}/src/spine.rs"),
+                "pub mod upper;\n",
+            );
+            let relative = format!("{package}/src/spine/upper.rs");
+            write(
+                dir.path(),
+                &relative,
+                "pub fn leaked() -> fsl_eval::value::QualifiedName { todo!() }\n",
+            );
+            let findings = spine_surface_fsl_eval_findings(&dir.path().join("fsl-replay/src"))
+                .unwrap();
+            assert_eq!(findings.len(), 1, "{package}: {findings:?}");
+            assert!(findings[0].contains(&relative), "{findings:?}");
+            assert!(findings[0].contains("leaked"), "{findings:?}");
+        }
     }
 
     /// FR-100-AC-8: a public function's *signature* naming a `fsl_eval`
