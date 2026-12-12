@@ -7,7 +7,8 @@
 //! `test/config-version` domain package.
 
 use super::*;
-use fsl_replay_spine::spine::{check, parse, select, ParseRequest};
+use fsl_replay_engine::spine::check;
+use fsl_replay_spine::spine::{parse, select, ParseRequest};
 use filament_exact::Cancel;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SettingLimits;

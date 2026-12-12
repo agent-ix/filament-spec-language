@@ -1678,11 +1678,11 @@ fn run_compiling(
             .into_value();
         let by_name = temporal_selections.is_empty();
         let check_selections = if by_name {
-            fsl_replay_spine::spine::request_check_selections(&request.clocks, &parsed)
+            fsl_replay_engine::spine::request_check_selections(&request.clocks, &parsed)
         } else {
             temporal_selections.to_vec()
         };
-        let checked = front_end::check_controlled(
+        let checked = front_end::check_controlled::<fsl_package::UseEmissionBudget>(
             front_end::CheckSubject::from(&parsed),
             front_end::UnitCheckOptions {
                 temporal_selections: &check_selections,
@@ -1702,12 +1702,12 @@ fn run_compiling(
         )?
         .into_value();
         let package_selections = if by_name {
-            fsl_replay_spine::spine::request_package_selections(&request.clocks, &checked, &[&parsed])
+            fsl_replay_engine::spine::request_package_selections(&request.clocks, &checked, &[&parsed])
                 .map_err(front_end::FrontEndFailure::Refused)?
         } else {
             temporal_selections.to_vec()
         };
-        let emitted = front_end::package_with_temporal_selections(
+        let emitted = fsl_replay_engine::spine::package_with_temporal_selections(
             &checked,
             &package_selections,
             request.limits.package,
@@ -1771,7 +1771,7 @@ fn run_compiling(
         &request.selection,
         ClauseRunSelection::Temporal { .. } | ClauseRunSelection::SampledTemporal { .. }
     ) {
-        let evidence = match fsl_replay_spine::spine::bind::admission_evidence(
+        let evidence = match fsl_replay_engine::spine::admission_evidence(
             &models,
             &checked,
             &emitted,
@@ -2582,8 +2582,8 @@ fn compile_program_parts(
             return Ok(Err(actual));
         }
         let models = front_end::select(&parsed, packages, limits.model, &cancel)?.into_value();
-        let check_selections = fsl_replay_spine::spine::request_check_selections(clocks, &parsed);
-        let checked = front_end::check(
+        let check_selections = fsl_replay_engine::spine::request_check_selections(clocks, &parsed);
+        let checked = fsl_replay_engine::spine::check(
             &parsed,
             fsl_replay_spine::spine::UnitCheckOptions {
                 temporal_selections: &check_selections,
@@ -2598,9 +2598,9 @@ fn compile_program_parts(
             },
         )?
         .into_value();
-        let package_selections = fsl_replay_spine::spine::request_package_selections(clocks, &checked, &[&parsed])
+        let package_selections = fsl_replay_engine::spine::request_package_selections(clocks, &checked, &[&parsed])
             .map_err(front_end::FrontEndFailure::Refused)?;
-        let emitted = front_end::package_with_temporal_selections(
+        let emitted = fsl_replay_engine::spine::package_with_temporal_selections(
             &checked,
             &package_selections,
             limits.package,
@@ -2628,7 +2628,7 @@ fn compile_program_parts(
     sources.push(checked.source().clone());
     sources.extend(checked.libraries().iter().cloned());
     let temporal_package = if needs_temporal {
-        let evidence = match fsl_replay_spine::spine::bind::admission_evidence(
+        let evidence = match fsl_replay_engine::spine::admission_evidence(
             &models,
             &checked,
             &emitted,

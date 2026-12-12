@@ -3786,7 +3786,8 @@ fn mixed_unit_clock_with_declarations(
     profiles: &str,
     declarations: &str,
 ) -> MixedUnitClock {
-    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+    use fsl_replay_engine::spine::check;
+    use fsl_replay_spine::spine::{parse, select, DependencyInput, ParseRequest, SpineLimits};
 
     let package = super::receiver_frames::fixture::PACKAGE;
     let mut document = super::receiver_frames::fixture::document(&[], &[]);
@@ -3886,7 +3887,8 @@ fn mixed_unit_clock_with_declarations(
 #[trace("TC-1267", "FR-337-AC-15")]
 #[test]
 fn the_spine_converts_a_duration_window_to_the_selected_clock_unit() {
-    use fsl_replay_spine::spine::{package_with_temporal_selections, PackageEmissionLimits};
+    use fsl_replay_engine::spine::package_with_temporal_selections;
+    use fsl_replay_spine::spine::PackageEmissionLimits;
 
     let MixedUnitClock {
         checked,
@@ -3954,6 +3956,7 @@ fn the_model_check_reemit_accepts_a_duration_window_in_another_unit() {
         panic!("one clause");
     };
     let identity = ClauseIdentity::resolve(
+        fsl_package::provide_package,
         package,
         &packages,
         node.clause(),
@@ -4027,6 +4030,7 @@ fn the_model_check_reemit_refuses_a_package_checked_without_the_clock_selection(
         panic!("one clause");
     };
     let refusal = ClauseIdentity::resolve(
+        fsl_package::provide_package,
         package,
         &packages,
         node.clause(),
@@ -4076,6 +4080,7 @@ fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
             ..fsl_package_base::V2ReadLimits::bounded(0)
         };
         ClauseIdentity::resolve(
+            fsl_package::provide_package,
             package,
             &packages,
             node.clause(),
@@ -4205,6 +4210,7 @@ fn item_path_reemits_in(library: &str) {
     };
     let cancel = filament_exact::Cancel::new();
     let with = item.instances_for(
+        fsl_package::provide_package,
         &subject,
         &system,
         &selections,
@@ -4217,7 +4223,7 @@ fn item_path_reemits_in(library: &str) {
         "the selections reach the re-emit: {:?}",
         with.err()
     );
-    let without = item.instances_for(&subject, &system, &[], &cancel, SubjectKind::Ordinary, 64);
+    let without = item.instances_for(fsl_package::provide_package, &subject, &system, &[], &cancel, SubjectKind::Ordinary, 64);
     assert!(
         matches!(
             without,
@@ -4600,6 +4606,7 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
         panic!("one clause");
     };
     let identity = ClauseIdentity::resolve(
+        fsl_package::provide_package,
         package,
         &packages,
         node.clause(),

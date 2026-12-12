@@ -158,6 +158,12 @@ impl EmittedPackage {
         })
     }
 
+    /// Whether these handles share the exact same encoded bytes allocation.
+    #[implements("FR-282-AC-20")]
+    pub fn same_output(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.bytes, &other.bytes)
+    }
+
     /// The emitted `filament.checked-package/v2` bytes.
     pub fn bytes(&self) -> &[u8] {
         self.bytes.as_slice()

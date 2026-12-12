@@ -228,7 +228,7 @@ mod tests {
                 refusal: NestedRefusal<'a>,
             },
             Limit(&'a super::LimitExceeded),
-            Omitted(&'a Vec<fsl_package::OmittedNode>),
+            Omitted(&'a Vec<fsl_package_base::OmittedNode>),
             Import {
                 refusal: &'a super::ImportRefusal,
                 region: &'a Option<super::SourceRegion>,

@@ -203,13 +203,13 @@ impl RunWithRequirements {
 /// no function of the package, is a `RunRefusal::Fault` of stage `spine-run`
 /// and invariant `requirement-owner-known`.
 #[implements("FR-621-AC-31")]
-pub fn run_with_requirements<T>(
+pub fn run_with_requirements<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
     read: impl FnOnce(&crate::spine::CheckedUnit, &CallRequirements) -> T,
 ) -> Result<(RunWithRequirements, T), Box<RunRefusal>> {
     let library_name = package_name_of(&request.unit.package_name)?;
     let call = request.call;
-    let (outcome, (requirements, read)) = crate::spine::run_reading_with_policy(
+    let (outcome, (requirements, read)) = crate::spine::run_reading_with_policy::<W, _>(
         request,
         crate::spine::CallEmissionPolicy::Requirements,
         |checked, _, _, selections| {
@@ -323,7 +323,7 @@ mod tests {
         )
         .expect("selects")
         .into_value();
-        let unit = spine::check(
+        let unit = spine::check::<fsl_package::UseEmissionBudget>(
             &parsed,
             crate::spine::UnitCheckOptions::new(
                 "fixture".to_owned(),

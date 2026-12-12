@@ -145,11 +145,11 @@ pub enum Unsupported {
     UnenumerableRecord,
     /// A checked package protocol operation this transition program does
     /// not step.
-    PackageControl(fsl_package::protocol_view::ControlOperation),
+    PackageControl(fsl_package_read::protocol_view::ControlOperation),
     /// A package control's correlation premises have no executable form yet.
     PackageCorrelation,
     /// Authored clause order is unavailable for a nonempty correlation group.
-    PackageCorrelationProvenance(fsl_package::UnavailableCorrelationProvenance),
+    PackageCorrelationProvenance(filament_contract_model::UnavailableCorrelationProvenance),
     /// A package repeat's loop proof has no executable package form yet.
     PackageRepeatProof,
     /// A package protocol declares a replicated role this program does not
@@ -189,7 +189,7 @@ pub enum ProtocolRefusal {
         /// The control's static declaration path.
         node: String,
         /// The original selection or projection failure, including its locus.
-        failure: Box<fsl_package::BareSelectionFailure>,
+        failure: Box<fsl_package_read::BareSelectionFailure>,
     },
     /// A package binder's exact type has its original projection refusal.
     #[error("package parameter type projection failed at {node:?}: {failure:?}")]
@@ -197,9 +197,9 @@ pub enum ProtocolRefusal {
         /// The package whose admitted binder is being read.
         package: String,
         /// The admitted binder whose type could not be projected.
-        node: fsl_package::CheckedNodeId,
+        node: filament_contract_model::CheckedNodeId,
         /// The original typed selection or projection refusal.
-        failure: Box<fsl_package::BareSelectionFailure>,
+        failure: Box<fsl_package_read::BareSelectionFailure>,
     },
     /// The request names a protocol that is not a protocol clause of the
     /// package (`invalid_runtime_input`/`invalid-value`).
@@ -282,7 +282,7 @@ impl ProtocolRefusal {
             Self::Encoding(EncodingRefusal::NoEncoding(_)) => Code::InvalidRuntimeInput,
             Self::PackageParameterType { failure, .. }
             | Self::PackageNodeFootprint { failure, .. } => match &**failure {
-                fsl_package::BareSelectionFailure::Slot(_) => Code::RuntimeInvariant,
+                fsl_package_read::BareSelectionFailure::Slot(_) => Code::RuntimeInvariant,
                 _ => Code::UnknownRequiredFeature,
             },
             Self::UnknownProtocol { .. }
@@ -309,7 +309,7 @@ impl ProtocolRefusal {
             Self::Encoding(EncodingRefusal::NoEncoding(_)) => "invalid-value",
             Self::PackageParameterType { failure, .. }
             | Self::PackageNodeFootprint { failure, .. } => match &**failure {
-                fsl_package::BareSelectionFailure::Slot(_) => "established-invariant-broken",
+                fsl_package_read::BareSelectionFailure::Slot(_) => "established-invariant-broken",
                 _ => "unsupported-feature",
             },
             Self::UnknownProtocol { .. }
@@ -1477,7 +1477,7 @@ pub fn check_package_protocol_bounds(
     capacities: &Capacities,
     position_limit: u64,
 ) -> Result<(), NotSimulated> {
-    use fsl_package::protocol_view::ControlOperation;
+    use fsl_package_read::protocol_view::ControlOperation;
     let mut domains = model.rooted_domains();
     for control in program.controls.values().filter(|control| {
         matches!(
@@ -2127,7 +2127,7 @@ pub fn definition_activates_on_each(
     match definition {
         ProtocolDefinition::Source(protocol) => activates_on_each(protocol),
         ProtocolDefinition::Package(form) => {
-            form.protocol.activation_kind() == fsl_package::protocol_view::ClauseActivation::Each
+            form.protocol.activation_kind() == fsl_package_read::protocol_view::ClauseActivation::Each
         }
     }
 }
@@ -3154,7 +3154,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         .get(&id)
                         .filter(|control| {
                             control.operation
-                                == fsl_package::protocol_view::ControlOperation::Attempt
+                                == fsl_package_read::protocol_view::ControlOperation::Attempt
                         })
                         .ok_or_else(unknown_target)?;
                     ProtocolTarget::AttemptNode {
@@ -3171,7 +3171,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         .get(&id)
                         .filter(|control| {
                             control.operation
-                                == fsl_package::protocol_view::ControlOperation::Parallel
+                                == fsl_package_read::protocol_view::ControlOperation::Parallel
                                 && control.branches.iter().any(|(name, _)| name == branch)
                         })
                         .ok_or_else(unknown_target)?;
@@ -3225,7 +3225,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         filament_checked::model::protocol::ProtocolNodeId::new(node.index());
                     let control = package.controls.get(&package_node).filter(|control| {
                         control.operation
-                            == fsl_package::protocol_view::ControlOperation::Attempt
+                            == fsl_package_read::protocol_view::ControlOperation::Attempt
                     });
                     let Some(control) = control else {
                         return Err(ProtocolFairnessError::UnknownProtocolTarget {
@@ -3244,7 +3244,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         filament_checked::model::protocol::ProtocolNodeId::new(parallel.index());
                     let control = package.controls.get(&package_node).filter(|control| {
                         control.operation
-                            == fsl_package::protocol_view::ControlOperation::Parallel
+                            == fsl_package_read::protocol_view::ControlOperation::Parallel
                             && control
                                 .branches
                                 .iter()
@@ -3279,11 +3279,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         }
 
         if package.form.protocol.scheduling()
-            != Some(fsl_package::protocol_view::Scheduling::Adversarial)
+            != Some(fsl_package_read::protocol_view::Scheduling::Adversarial)
         {
             members.push(ProtocolFairness::scheduler(ProtocolTarget::Root));
             for control in package.controls.values().filter(|control| {
-                control.operation == fsl_package::protocol_view::ControlOperation::Parallel
+                control.operation == fsl_package_read::protocol_view::ControlOperation::Parallel
             }) {
                 let parallel = control.path.join("/");
                 for (branch, _) in &control.branches {
@@ -3568,7 +3568,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-090-AC-27")]
     fn evaluate_package_loop_value(
         &self,
-        proof: &fsl_package::BareProtocolProof,
+        proof: &fsl_package_read::BareProtocolProof,
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
     ) -> Result<Result<Value, ProtocolLoopProofFailure>, ExpansionStop> {
@@ -3813,7 +3813,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         state: &ModelSimState,
     ) -> Result<
         filament_semantic_value::admission::ObservationAdmission<
-            fsl_package::AdmittedProtocolObservation<'static>,
+            fsl_package_read::evaluation_view::AdmittedProtocolObservation<'static>,
         >,
         ExpansionStop,
     > {
@@ -3853,12 +3853,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         &self,
         frame: Vec<Option<Value>>,
         observation: &filament_semantic_value::admission::ObservationAdmission<
-            fsl_package::AdmittedProtocolObservation<'_>,
+            fsl_package_read::evaluation_view::AdmittedProtocolObservation<'_>,
         >,
         slot: &crate::value::ProtocolSlot,
     ) -> Result<
         Vec<(
-            fsl_package::CheckedNodeId,
+            filament_contract_model::CheckedNodeId,
             crate::value::ProtocolSuppliedValue,
         )>,
         ExpansionStop,
@@ -3884,14 +3884,14 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     )]
     fn package_supplied_binders<'b>(
         &self,
-        binders: impl IntoIterator<Item = (&'b fsl_package::CheckedNodeId, Option<Value>)>,
+        binders: impl IntoIterator<Item = (&'b filament_contract_model::CheckedNodeId, Option<Value>)>,
         observation: &filament_semantic_value::admission::ObservationAdmission<
-            fsl_package::AdmittedProtocolObservation<'_>,
+            fsl_package_read::evaluation_view::AdmittedProtocolObservation<'_>,
         >,
         slot: &crate::value::ProtocolSlot,
     ) -> Result<
         Vec<(
-            fsl_package::CheckedNodeId,
+            filament_contract_model::CheckedNodeId,
             crate::value::ProtocolSuppliedValue,
         )>,
         ExpansionStop,
@@ -3918,14 +3918,14 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     )]
     fn package_binders_for_reads<'b>(
         &self,
-        binders: impl IntoIterator<Item = (&'b fsl_package::CheckedNodeId, Option<Value>)>,
+        binders: impl IntoIterator<Item = (&'b filament_contract_model::CheckedNodeId, Option<Value>)>,
         observation: &filament_semantic_value::admission::ObservationAdmission<
-            fsl_package::AdmittedProtocolObservation<'_>,
+            fsl_package_read::evaluation_view::AdmittedProtocolObservation<'_>,
         >,
         required: &BTreeSet<NodeKey>,
     ) -> Result<
         Vec<(
-            fsl_package::CheckedNodeId,
+            filament_contract_model::CheckedNodeId,
             crate::value::ProtocolSuppliedValue,
         )>,
         ExpansionStop,
@@ -3936,7 +3936,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         };
         let subject = self.package_subject.ok_or_else(broken)?;
         let package = self.package_program.as_ref().ok_or_else(broken)?;
-        let mut selected = BTreeMap::<NodeKey, (fsl_package::CheckedNodeId, Option<Value>)>::new();
+        let mut selected = BTreeMap::<NodeKey, (filament_contract_model::CheckedNodeId, Option<Value>)>::new();
         for (binder, value) in binders {
             let key = self.evaluator.package_node_key(binder).ok_or_else(broken)?;
             if !required.contains(&key) {
@@ -5553,8 +5553,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 /// origin, even when the same object belongs to an observed population.
 fn package_binder_value(
     value: Option<Value>,
-    binder: &fsl_package::CheckedNodeId,
-    over_binder: &fsl_package::CheckedNodeId,
+    binder: &filament_contract_model::CheckedNodeId,
+    over_binder: &filament_contract_model::CheckedNodeId,
     over: &ModelInstance,
 ) -> Result<crate::value::ProtocolSuppliedValue, ExpansionStop> {
     let mut references = Vec::new();

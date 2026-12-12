@@ -14,7 +14,7 @@ use filament_eval::CallFailure;
 use filament_exact::{Meter, NodeKey};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
-use fsl_package::protocol_view::{
+use fsl_package_read::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
     ProtocolExecutionView, ProtocolRoleModel, QueueCapacity,
 };
@@ -27,8 +27,8 @@ use crate::value::{ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue, 
 /// Typed checker premises selected from the admitted repeat itself.
 #[derive(Clone)]
 pub(super) struct PackageLoopProof {
-    pub(super) invariant: fsl_package::BareProtocolProof,
-    pub(super) variant: fsl_package::BareProtocolProof,
+    pub(super) invariant: fsl_package_read::BareProtocolProof,
+    pub(super) variant: fsl_package_read::BareProtocolProof,
 }
 
 /// One admitted package control in the normalized execution tree.
@@ -62,23 +62,23 @@ pub struct PackageControl {
     /// The admitted operation declaration's name.
     pub operation_name: Option<String>,
     /// The acting role node identity, including channel endpoint ownership.
-    pub role: Option<fsl_package::CheckedNodeId>,
+    pub role: Option<filament_contract_model::CheckedNodeId>,
     /// The FR-531 identity of the acting role node.
     pub role_key: Option<NodeKey>,
     /// The step's result or message-payload binder node identity.
-    pub binder: Option<fsl_package::CheckedNodeId>,
+    pub binder: Option<filament_contract_model::CheckedNodeId>,
     /// The FR-531 identity of the result or payload binder.
     pub binder_key: Option<NodeKey>,
     /// The admitted value type of the result or payload binder.
     pub binder_type: Option<filament_exact::ValueType>,
     /// The admitted channel selected by a send or receive.
-    pub(super) channel: Option<fsl_package::CheckedNodeId>,
+    pub(super) channel: Option<filament_contract_model::CheckedNodeId>,
     /// The admitted send selected by a receive's `of` member.
     pub(super) from: Option<ProtocolNodeId>,
     /// The attempt's explicit memory ordering.
     pub ordering: Option<filament_semantic_value::protocol::AccessOrdering>,
     /// The state clauses selected by the operation call's `contracts` member.
-    pub contracts: Vec<fsl_package::CheckedNodeId>,
+    pub contracts: Vec<filament_contract_model::CheckedNodeId>,
     /// The FR-531 identities of the selected state clauses.
     pub contract_keys: Vec<NodeKey>,
 }
@@ -92,7 +92,7 @@ pub(super) struct PackageJoin {
 
 /// An admitted channel and its queue premises, before subject binding.
 pub(super) struct PackageChannel {
-    pub(super) node: fsl_package::CheckedNodeId,
+    pub(super) node: filament_contract_model::CheckedNodeId,
     pub(super) name: String,
     pub(super) capacity: ChannelCapacity,
     pub(super) overflow: ChannelOverflow,
@@ -102,14 +102,14 @@ pub(super) struct PackageChannel {
 
 /// A FIFO key and its separate, level-zero payload binder.
 pub(super) struct PackageChannelKey {
-    pub(super) binder: fsl_package::CheckedNodeId,
+    pub(super) binder: filament_contract_model::CheckedNodeId,
     pub(super) slot: ProtocolSlot,
 }
 
 /// One authored premise, in source order, selecting canonical end slots.
 pub(super) struct PackageRelated<'a> {
     pub(super) relationship: filament_checked::key::DeclarationKey,
-    pub(super) authored: &'a fsl_package::ProtocolCorrelationRow,
+    pub(super) authored: &'a filament_contract_model::ProtocolCorrelationRow,
     pub(super) ends: [ProtocolSlot; 2],
 }
 
@@ -119,9 +119,9 @@ pub struct PackageRole {
     /// The role's name.
     pub name: String,
     /// The admitted role node.
-    pub node: fsl_package::CheckedNodeId,
+    pub node: filament_contract_model::CheckedNodeId,
     /// The selected model type node.
-    pub model: Option<fsl_package::CheckedNodeId>,
+    pub model: Option<filament_contract_model::CheckedNodeId>,
     /// The selected model type's effective identity.
     pub model_identity: Option<filament_exact::EffectiveId>,
     /// The FR-531 declaration identity of the selected model type.
@@ -134,7 +134,7 @@ pub struct PackageRole {
     pub replicated: bool,
     /// The declared replication maximum, when present.
     pub maximum: Option<u64>,
-    pub(super) binder: Option<fsl_package::CheckedNodeId>,
+    pub(super) binder: Option<filament_contract_model::CheckedNodeId>,
     pub(super) lifetime: PackageLifetime,
 }
 
@@ -146,7 +146,7 @@ pub(super) enum PackageLifetime {
 }
 
 pub(super) struct PackageActivation {
-    pub(super) binder: fsl_package::CheckedNodeId,
+    pub(super) binder: filament_contract_model::CheckedNodeId,
     pub(super) key: NodeKey,
     pub(super) value_type: filament_exact::ValueType,
     pub(super) guard: Option<ProtocolSlot>,
@@ -188,7 +188,7 @@ pub struct PackageProtocolProgram<'a> {
     /// The `run` root control.
     pub root: ProtocolNodeId,
     /// The checked `over` parameter node.
-    pub over: fsl_package::CheckedNodeId,
+    pub over: filament_contract_model::CheckedNodeId,
     /// The FR-531 identity of the `over` parameter node.
     pub over_key: NodeKey,
     /// The admitted value type of the `over` parameter.
@@ -206,7 +206,7 @@ pub struct PackageProtocolProgram<'a> {
     /// The admitted `finish` slot, when its constraint is present.
     pub finish: Option<ProtocolSlot>,
     /// The admitted `finish` result binder node.
-    pub finish_binder: fsl_package::CheckedNodeId,
+    pub finish_binder: filament_contract_model::CheckedNodeId,
     /// The FR-531 identity of the finish result binder.
     pub finish_binder_key: NodeKey,
     /// The admitted value type of the finish result binder.
@@ -225,16 +225,16 @@ pub(super) enum PackageTerminal {
 
 pub(super) struct PackageCapture {
     pub(super) name: String,
-    pub(super) binder: fsl_package::CheckedNodeId,
+    pub(super) binder: filament_contract_model::CheckedNodeId,
     pub(super) value_type: filament_exact::ValueType,
     pub(super) initializer: ProtocolSlot,
 }
 
 pub(super) fn member<'t>(
-    term: &'t fsl_package::CheckedTerm,
+    term: &'t filament_contract_model::CheckedTerm,
     name: &str,
-) -> Option<&'t fsl_package::CheckedTerm> {
-    use fsl_package::CheckedTerm;
+) -> Option<&'t filament_contract_model::CheckedTerm> {
+    use filament_contract_model::CheckedTerm;
     let members = match term {
         CheckedTerm::Application { arguments, .. } => arguments,
         CheckedTerm::Aggregate { members, .. } => members,
@@ -272,7 +272,7 @@ fn channels(
                 let binder = member(&channel.body, "ordering")
                     .and_then(|ordering| member(ordering, "binder"))
                     .and_then(|term| match term {
-                        fsl_package::CheckedTerm::Reference { target } => Some(target),
+                        filament_contract_model::CheckedTerm::Reference { target } => Some(target),
                         _ => None,
                     })
                     .ok_or_else(absent)?;
@@ -339,16 +339,16 @@ pub enum PackageProgramRefusal {
     Memory(#[from] MemorySelectionRefusal),
     /// The package form lacks a model-evaluator identity for a referenced node.
     #[error("the package has no evaluator identity for node {0:?}")]
-    MissingIdentity(fsl_package::CheckedNodeId),
+    MissingIdentity(filament_contract_model::CheckedNodeId),
     /// A binder's exact type could not be read from the admitted package.
     #[error("package parameter type projection failed at {node:?}: {failure:?}")]
     ParameterType {
         /// The package whose admitted binder is being read.
         package: String,
         /// The admitted binder whose type could not be projected.
-        node: fsl_package::CheckedNodeId,
+        node: filament_contract_model::CheckedNodeId,
         /// The original typed selection or projection refusal.
-        failure: Box<fsl_package::BareSelectionFailure>,
+        failure: Box<fsl_package_read::BareSelectionFailure>,
     },
     /// The evaluator cannot expose the admitted binders of a selected slot.
     #[error("the package has no admitted binder inventory for slot {node:?}.{member}")]
@@ -365,16 +365,16 @@ pub enum PackageProgramRefusal {
     #[error("unsupported_construct/not-yet-implemented: package correlation at {node:?}")]
     Correlation {
         /// The admitted control whose `related` group is nonempty.
-        node: fsl_package::CheckedNodeId,
+        node: filament_contract_model::CheckedNodeId,
     },
     /// Nonempty correlation lacks the producer's authored clause evidence.
     #[error(transparent)]
-    CorrelationProvenance(fsl_package::UnavailableCorrelationProvenance),
+    CorrelationProvenance(filament_contract_model::UnavailableCorrelationProvenance),
     /// A repeat carries proof expressions without executable package readers.
     #[error("unsupported_construct/not-yet-implemented: package repeat proof at {node:?}")]
     RepeatProof {
         /// The admitted repeat whose proof is nonempty.
-        node: fsl_package::CheckedNodeId,
+        node: filament_contract_model::CheckedNodeId,
     },
     /// A replicated role's lifetime needs a package evaluator or scope form.
     #[error(
@@ -382,7 +382,7 @@ pub enum PackageProgramRefusal {
     )]
     RoleLifetime {
         /// The admitted role node.
-        node: fsl_package::CheckedNodeId,
+        node: filament_contract_model::CheckedNodeId,
         /// The admitted lifetime, `scope` or `until`.
         lifetime: String,
     },
@@ -394,7 +394,7 @@ pub enum PackageProgramRefusal {
     MissingOperation(ProtocolNodeId),
     /// An attempt's role is absent from the package protocol.
     #[error("the package protocol has no role node {0:?}")]
-    MissingRole(fsl_package::CheckedNodeId),
+    MissingRole(filament_contract_model::CheckedNodeId),
 }
 
 impl<'a> PackageProtocolProgram<'a> {
@@ -467,13 +467,13 @@ impl<'a> PackageProtocolProgram<'a> {
                     .iter()
                     .find(|node| &node.node_id == id)
                     .and_then(|node| match &node.body {
-                        fsl_package::CheckedTerm::Application { arguments, .. } => {
+                        filament_contract_model::CheckedTerm::Application { arguments, .. } => {
                             arguments.iter().find_map(|argument| match argument {
-                                fsl_package::CheckedTerm::Binding { name, value, .. }
+                                filament_contract_model::CheckedTerm::Binding { name, value, .. }
                                     if &**name == "mode" =>
                                 {
                                     match value.literal_read().map(|literal| literal.value) {
-                                        Some(fsl_package::CheckedLiteralValue::Text(mode)) => {
+                                        Some(filament_contract_model::CheckedLiteralValue::Text(mode)) => {
                                             Some(mode)
                                         }
                                         _ => None,
@@ -504,7 +504,7 @@ impl<'a> PackageProtocolProgram<'a> {
             .ok_or_else(|| {
                 PackageProgramRefusal::MissingIdentity(form.protocol.clause().clone())
             })?;
-        let Some(fsl_package::CheckedTerm::Aggregate {
+        let Some(filament_contract_model::CheckedTerm::Aggregate {
             members: capture_rows,
             ..
         }) = member(&clause.body, "captures")
@@ -517,7 +517,7 @@ impl<'a> PackageProtocolProgram<'a> {
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                let Some(fsl_package::CheckedTerm::Reference { target: binder }) =
+                let Some(filament_contract_model::CheckedTerm::Reference { target: binder }) =
                     member(row, "binder")
                 else {
                     return Err(PackageProgramRefusal::MissingIdentity(
@@ -533,7 +533,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 let name = member(&binder_node.body, "name")
                     .and_then(|term| term.literal_read())
                     .and_then(|literal| match literal.value {
-                        fsl_package::CheckedLiteralValue::Text(name) => Some(name.to_owned()),
+                        filament_contract_model::CheckedLiteralValue::Text(name) => Some(name.to_owned()),
                         _ => None,
                     })
                     .ok_or_else(|| PackageProgramRefusal::MissingIdentity(binder.clone()))?;
@@ -576,7 +576,7 @@ impl<'a> PackageProtocolProgram<'a> {
         {
             let absent = || PackageProgramRefusal::MissingIdentity(control.node.node_id.clone());
             let body = &control.node.body;
-            let Some(fsl_package::CheckedTerm::Aggregate { members: proof, .. }) =
+            let Some(filament_contract_model::CheckedTerm::Aggregate { members: proof, .. }) =
                 member(body, "proof")
             else {
                 return Err(absent());
@@ -594,18 +594,18 @@ impl<'a> PackageProtocolProgram<'a> {
                 };
                 Some(super::program::LoopProof::Package(Box::new(
                     PackageLoopProof {
-                        invariant: select(fsl_package::ProtocolProofKind::Invariant)?,
-                        variant: select(fsl_package::ProtocolProofKind::Variant)?,
+                        invariant: select(fsl_package_read::ProtocolProofKind::Invariant)?,
+                        variant: select(fsl_package_read::ProtocolProofKind::Variant)?,
                     },
                 )))
             };
             let reference = |name| match member(body, name) {
-                Some(fsl_package::CheckedTerm::Reference { target }) => {
+                Some(filament_contract_model::CheckedTerm::Reference { target }) => {
                     id_by_node.get(target).copied().ok_or_else(absent)
                 }
                 _ => Err(absent()),
             };
-            let Some(fsl_package::CheckedTerm::Aggregate {
+            let Some(filament_contract_model::CheckedTerm::Aggregate {
                 members: maximum, ..
             }) = member(body, "maximum")
             else {
@@ -614,14 +614,14 @@ impl<'a> PackageProtocolProgram<'a> {
             let max = match maximum.as_slice() {
                 [] => None,
                 [maximum] => match maximum.literal_read().map(|literal| literal.value) {
-                    Some(fsl_package::CheckedLiteralValue::Integer(value)) => {
+                    Some(filament_contract_model::CheckedLiteralValue::Integer(value)) => {
                         Some(value.to_string().parse::<u64>().map_err(|_| absent())?)
                     }
                     _ => return Err(absent()),
                 },
                 _ => return Err(absent()),
             };
-            let Some(fsl_package::CheckedTerm::Aggregate {
+            let Some(filament_contract_model::CheckedTerm::Aggregate {
                 members: exhausted, ..
             }) = member(body, "exhausted")
             else {
@@ -629,7 +629,7 @@ impl<'a> PackageProtocolProgram<'a> {
             };
             let exhausted = match exhausted.as_slice() {
                 [] => None,
-                [fsl_package::CheckedTerm::Reference { target }] => {
+                [filament_contract_model::CheckedTerm::Reference { target }] => {
                     Some(*id_by_node.get(target).ok_or_else(absent)?)
                 }
                 _ => return Err(absent()),
@@ -637,7 +637,7 @@ impl<'a> PackageProtocolProgram<'a> {
             let post_test = match member(body, "test") {
                 None => false,
                 Some(test) => match test.literal_read().map(|literal| literal.value) {
-                    Some(fsl_package::CheckedLiteralValue::Text("post")) => true,
+                    Some(filament_contract_model::CheckedLiteralValue::Text("post")) => true,
                     _ => return Err(absent()),
                 },
             };
@@ -663,7 +663,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 .map_err(|_| {
                     PackageProgramRefusal::MissingIdentity(form.protocol.clause().clone())
                 })?;
-            let edge_to = |kind: EdgeKind, from: &fsl_package::CheckedNodeId, port: Port| {
+            let edge_to = |kind: EdgeKind, from: &filament_contract_model::CheckedNodeId, port: Port| {
                 relation
                     .edges()
                     .iter()
@@ -696,7 +696,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 );
             }
         }
-        let path_parent = |control: &fsl_package::protocol_view::ProtocolControlView<'_>| {
+        let path_parent = |control: &fsl_package_read::protocol_view::ProtocolControlView<'_>| {
             form.controls
                 .iter()
                 .filter(|candidate| {
@@ -720,7 +720,7 @@ impl<'a> PackageProtocolProgram<'a> {
                     | ControlOperation::Effect
                     | ControlOperation::Event
             ) {
-                let Some(fsl_package::CheckedTerm::Aggregate { members, .. }) =
+                let Some(filament_contract_model::CheckedTerm::Aggregate { members, .. }) =
                     member(&control.node.body, "related")
                 else {
                     return Err(PackageProgramRefusal::MissingIdentity(
@@ -730,10 +730,10 @@ impl<'a> PackageProtocolProgram<'a> {
                 let clauses = admitted
                     .protocol_correlation_clauses(&control.node.node_id)
                     .map_err(|failure| match failure {
-                        fsl_package::ProtocolCorrelationReadError::Unavailable(cause) => {
+                        filament_contract_model::ProtocolCorrelationReadError::Unavailable(cause) => {
                             PackageProgramRefusal::CorrelationProvenance(cause)
                         }
-                        fsl_package::ProtocolCorrelationReadError::NotAnEligibleControl => {
+                        filament_contract_model::ProtocolCorrelationReadError::NotAnEligibleControl => {
                             PackageProgramRefusal::UnknownControl
                         }
                     })?;
@@ -743,7 +743,7 @@ impl<'a> PackageProtocolProgram<'a> {
                         || PackageProgramRefusal::MissingIdentity(control.node.node_id.clone());
                     let index = usize::try_from(clause.canonical_index).map_err(|_| missing())?;
                     let record = members.get(index).ok_or_else(missing)?;
-                    let fsl_package::CheckedTerm::Reference { target, .. } =
+                    let filament_contract_model::CheckedTerm::Reference { target, .. } =
                         member(record, "relationship").ok_or_else(missing)?
                     else {
                         return Err(missing());
@@ -754,7 +754,7 @@ impl<'a> PackageProtocolProgram<'a> {
                         .iter()
                         .find(|node| &node.node_id == target)
                         .ok_or_else(missing)?;
-                    let Some(fsl_package::CheckedNodeOwner::Model { identity, node }) =
+                    let Some(filament_contract_model::CheckedNodeOwner::Model { identity, node }) =
                         relationship.owner.as_ref()
                     else {
                         return Err(missing());
@@ -1274,7 +1274,7 @@ impl<'a> PackageProtocolProgram<'a> {
                         member(replication, name)
                             .and_then(|term| term.literal_read())
                             .and_then(|literal| match literal.value {
-                                fsl_package::CheckedLiteralValue::Text(text) => Some(text),
+                                filament_contract_model::CheckedLiteralValue::Text(text) => Some(text),
                                 _ => None,
                             })
                     };
@@ -1296,7 +1296,7 @@ impl<'a> PackageProtocolProgram<'a> {
                     if text("population").is_none_or(str::is_empty) || role.maximum.is_none() {
                         return Err(absent());
                     }
-                    let Some(fsl_package::CheckedTerm::Reference {
+                    let Some(filament_contract_model::CheckedTerm::Reference {
                         target: role_binder,
                     }) = member(replication, "binder")
                     else {
@@ -1524,10 +1524,10 @@ impl<'a> PackageProtocolProgram<'a> {
     /// checks them against the selected slot.
     pub fn supply<'obs>(
         &self,
-        binders: impl IntoIterator<Item = (fsl_package::CheckedNodeId, ProtocolSuppliedValue)>,
+        binders: impl IntoIterator<Item = (filament_contract_model::CheckedNodeId, ProtocolSuppliedValue)>,
         observation: Option<
             &'obs filament_semantic_value::admission::ObservationAdmission<
-                fsl_package::AdmittedProtocolObservation<'obs>,
+                fsl_package_read::evaluation_view::AdmittedProtocolObservation<'obs>,
             >,
         >,
     ) -> Result<ProtocolSupply<'obs>, PackageProgramRefusal> {
@@ -1553,10 +1553,10 @@ impl<'a> PackageProtocolProgram<'a> {
     pub fn supply_for_slot<'obs>(
         &self,
         slot: &ProtocolSlot,
-        binders: impl IntoIterator<Item = (fsl_package::CheckedNodeId, ProtocolSuppliedValue)>,
+        binders: impl IntoIterator<Item = (filament_contract_model::CheckedNodeId, ProtocolSuppliedValue)>,
         observation: Option<
             &'obs filament_semantic_value::admission::ObservationAdmission<
-                fsl_package::AdmittedProtocolObservation<'obs>,
+                fsl_package_read::evaluation_view::AdmittedProtocolObservation<'obs>,
             >,
         >,
     ) -> Result<ProtocolSupply<'obs>, PackageProgramRefusal> {
@@ -1659,7 +1659,7 @@ impl<'a> PackageProtocolProgram<'a> {
 impl PackageProtocolProgram<'_> {
     /// The protocol node of the control that the package node `node` is.
     #[must_use]
-    pub fn protocol_node_of(&self, node: &fsl_package::CheckedNodeId) -> Option<ProtocolNodeId> {
+    pub fn protocol_node_of(&self, node: &filament_contract_model::CheckedNodeId) -> Option<ProtocolNodeId> {
         self.form
             .controls
             .iter()

@@ -26,19 +26,19 @@ use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
 
 use crate::bounds::ReplayLimits;
+use crate::certificate::package_binding::{confirms_hyper, confirms_state_graph};
 use crate::certificate::subject::{ModelTraceSubject, TimedReplay};
 use crate::certificate::zone_certificate::{
     check_state_graph_certificate, read_stored_certificate, CertifiedItem,
     StateGraphCertificateDecision, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
-use crate::execute::recompile::{recompile_with_temporal_selections, request_limits};
+use crate::execute::recompile::request_limits;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::ModelStep;
 use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
-use crate::certificate::package_binding::{confirms_hyper, confirms_state_graph};
 use crate::model_check::replay::{
     admit_handoff_package, fault, handoff_identities_refusal, handoff_join_refusal, refused,
     ModelTraceRefusal,
@@ -46,7 +46,6 @@ use crate::model_check::replay::{
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };
-use fsl_replay_base::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::request::decoder::ReplayRequestWire;
 use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
@@ -54,63 +53,36 @@ use crate::witness::ReplaySource;
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
 use fsl_package_base::PackageProvision;
+use fsl_replay_base::proof_result::graph_replay_values::{
+    GraphReplayResult, GraphReplaySettlement,
+};
 use fsl_semantics::model::intake::ModelPackageInput;
 
-/// Replay a model-graph evidence request through FR-120's `ModelSystem`.
-/// Claim identity comes from the model-graph envelope, not a generic
-/// `ReplayTarget` member.
-pub fn replay_model_graph(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    provision: &PackageProvision,
-    replay_limits: ReplayLimits,
-) -> Result<crate::result::ReplayResult, ReplayRefusal> {
-    replay_model_graph_with_temporal_selections(
-        wire,
-        packages,
-        subject,
-        &[],
-        provision,
-        replay_limits,
-    )
+/// Checker-owned inputs for a source graph replay.
+pub struct GraphInput<'a> {
+    compilation: (ReplayRequest, crate::limits::CallerLimits),
+    packages: &'a ModelPackageInput,
+    subject: &'a ModelTraceSubject,
+    provision: &'a PackageProvision,
+    cancel: &'a Cancel,
 }
 
-/// Replay a model-graph witness while recompiling with explicit temporal clock
-/// selections for every configured clause in the checked package.
-pub fn replay_model_graph_with_temporal_selections(
-    wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
-    provision: &PackageProvision,
-    replay_limits: ReplayLimits,
-) -> Result<crate::result::ReplayResult, ReplayRefusal> {
-    replay_model_graph_with_cancel_and_temporal_selections(
-        wire,
-        packages,
-        subject,
-        temporal_clock_selections,
-        provision,
-        replay_limits,
-        &Cancel::new(),
-    )
+impl AsRef<(ReplayRequest, crate::limits::CallerLimits)> for GraphInput<'_> {
+    fn as_ref(&self) -> &(ReplayRequest, crate::limits::CallerLimits) {
+        &self.compilation
+    }
 }
 
-/// [`replay_model_graph_with_temporal_selections`] with the caller's
-/// cancellation handle.
-#[implements("FR-170-AC-5", "FR-170-AC-7")]
-#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
-#[implements("FR-1051-AC-4")]
-pub fn replay_model_graph_with_cancel_and_temporal_selections(
+/// Validate the graph envelope before the producer recompiles the request.
+#[implements("FR-170-AC-4")]
+pub fn preflight_graph<'a>(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
-    provision: &PackageProvision,
+    packages: &'a ModelPackageInput,
+    subject: &'a ModelTraceSubject,
+    provision: &'a PackageProvision,
     replay_limits: ReplayLimits,
-    cancel: &Cancel,
-) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    cancel: &'a Cancel,
+) -> Result<GraphInput<'a>, ReplayRefusal> {
     let request = crate::request::decoder::decode(wire, replay_limits)?;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
         return Err(ReplayRefusal::WrongModelGraphSource);
@@ -132,14 +104,56 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         });
     }
 
-    let caller = request_limits(
+    let limits = request_limits(
         request.stage_limits(),
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled =
-        recompile_with_temporal_selections(&request, packages, &caller, temporal_clock_selections)?;
-    let package = compiled.checked.package();
+    Ok(GraphInput {
+        compilation: (request, limits),
+        packages,
+        subject,
+        provision,
+        cancel,
+    })
+}
+
+/// Independently verify a graph envelope over checked semantic data.
+///
+/// A different request cannot replace the graph that passed envelope admission.
+///
+/// ```compile_fail,E0616
+/// # use ix_trace_rs::trace;
+/// use fsl_replay_certificate_check::model_check::graph_replay::{GraphInput, check_graph};
+/// use fsl_package_base::CheckedPackage;
+/// #[trace("FR-170-AC-4")]
+/// fn replace_graph<'a>(
+///     mut input: GraphInput<'a>,
+///     other: GraphInput<'a>,
+///     package: &CheckedPackage,
+/// ) {
+///     input.compilation = other.compilation;
+///     let _ = check_graph(input, package);
+/// }
+/// ```
+#[implements("FR-170-AC-4", "FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-1051-AC-4", "FR-1051-AC-20")]
+pub fn check_graph(
+    input: GraphInput<'_>,
+    package: &fsl_package_base::CheckedPackage,
+) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    let GraphInput {
+        subject,
+        provision,
+        cancel,
+        packages,
+        compilation,
+    } = input;
+    let (request, caller) = &compilation;
+    let ReplaySource::ModelGraph(envelope) = request.source() else {
+        return Err(ReplayRefusal::WrongModelGraphSource);
+    };
+    let envelope = envelope.as_ref();
     if envelope.claim_node() != envelope.occurrence_key().node() {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "occurrence_key",
@@ -164,7 +178,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         let confirmed = confirms_state_graph(
             package,
             provision,
-            &compiled.packages,
+            packages,
             claim,
             envelope.occurrence_key(),
             cancel,
@@ -180,7 +194,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         let confirmed = confirms_hyper(
             package,
             provision,
-            &compiled.packages,
+            packages,
             clause,
             envelope.occurrence_key(),
             cancel,
@@ -197,7 +211,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     let documents = request.byte_provision().snapshots();
     let simulation = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(package),
-        packages: &compiled.packages,
+        packages,
         normalization: caller.spine.model,
         snapshots: &documents,
         initial: subject.initial.clone(),
@@ -391,8 +405,9 @@ pub fn replay_model_graph_from_package(
         read_limits,
         &mut budget,
     )?;
-    let identities = fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
-        .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
+    let identities =
+        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
+            .map_err(|refusal| handoff_identities_refusal(refusal, &budget))?;
     let equality = supply
         .equality
         .map(|bytes| fsl_package_read::equality_file::ReadEqualityRows::read(bytes, &admitted))
@@ -426,7 +441,7 @@ pub fn replay_model_graph_from_package(
     let documents = request.byte_provision().snapshots();
     let simulation = ModelSimulationRequest {
         input: input.input(),
-        packages: packages,
+        packages,
         normalization: caller.spine.model,
         snapshots: &documents,
         initial: subject.initial.clone(),

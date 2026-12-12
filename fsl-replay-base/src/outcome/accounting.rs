@@ -9,7 +9,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_foundation::RequestIndex;
-use fsl_package::CheckedNodeId;
+use filament_contract_model::CheckedNodeId;
 use serde::{Deserialize, Serialize};
 
 use crate::proof_result::settling::retained_warning_count;

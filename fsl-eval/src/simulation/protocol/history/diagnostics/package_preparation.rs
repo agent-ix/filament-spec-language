@@ -401,8 +401,8 @@ fn same_anchor(
 fn copy_selector(
     descriptor: &ProtocolSlot,
     budget: &mut dyn DiagnosticValueAdmission,
-) -> Result<fsl_package::ProtocolSlotDescriptor, ObservationPreparationError> {
-    Ok(fsl_package::ProtocolSlotDescriptor::new(
+) -> Result<fsl_package_read::ProtocolSlotDescriptor, ObservationPreparationError> {
+    Ok(fsl_package_read::ProtocolSlotDescriptor::new(
         copy_node(&descriptor.node, budget)?,
         copy_preparation_text(&descriptor.member, budget)?,
         descriptor.index,
@@ -425,20 +425,20 @@ fn copy_slot(
 fn copy_clause(
     original: &StateClauseEntry,
     budget: &mut dyn DiagnosticValueAdmission,
-) -> Result<fsl_package::BareStateClauseDeclaration, ObservationPreparationError> {
+) -> Result<fsl_package_read::BareStateClauseDeclaration, ObservationPreparationError> {
     let name = copy_preparation_text(&original.name, budget)?;
     let identity = copy_node(&original.identity, budget)?;
     let role = copy_preparation_text(original.claim.role().as_str(), budget)?;
     let claim = Origin::new(Role::new(role), original.claim.ordinal());
     let context = copy_effective(&original.context, budget)?;
     let operation = match &original.operation {
-        Some((declaring, operation)) => Some(fsl_package::BareFrameOperation {
+        Some((declaring, operation)) => Some(fsl_package_read::BareFrameOperation {
             declaring: copy_effective(declaring, budget)?,
             operation: copy_preparation_text(operation, budget)?,
         }),
         None => None,
     };
-    Ok(fsl_package::BareStateClauseDeclaration {
+    Ok(fsl_package_read::BareStateClauseDeclaration {
         name,
         identity,
         claim,
@@ -521,8 +521,8 @@ fn observation(original: ObservationPreparationError) -> SetupStop {
 /// NodeKey/descriptor/enum classes through these original products.
 #[implements("FR-226-AC-13")]
 fn collect_equality_inputs<'package>(
-    package: &'package fsl_package::BarePackage<'_>,
-    projection: &fsl_package::ReaderProtocolProjection,
+    package: &'package fsl_package_read::BarePackage<'_>,
+    projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     owner: &DiagnosticBudget,
     kept: &mut Vec<&'package filament_semantic_value::declaration::AdmittedEqualityDecision>,
 ) -> Result<(), SetupStop> {

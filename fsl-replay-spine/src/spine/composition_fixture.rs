@@ -104,7 +104,7 @@ pub fn compose_in_mode(
         let models = select_units(&admitted, packages, limits.model, limits.source, &cancel)
             .map_err(refusal)?
             .into_value();
-        check_units_controlled(
+        check_units_controlled::<fsl_package::UseEmissionBudget>(
             &admitted,
             UnitCheckOptions {
                 check_mode: Some(check_mode),
@@ -127,7 +127,7 @@ pub fn compose_in_mode(
         .next()
         .expect("one admitted unit checks to one unit")
     } else {
-        check(
+        check::<fsl_package::UseEmissionBudget>(
             &parsed,
             fsl_replay_spine::spine::UnitCheckOptions::new(
                 "fixture".to_owned(),
@@ -140,7 +140,7 @@ pub fn compose_in_mode(
         .map_err(refusal)?
         .into_value()
     };
-    let emitted = package(&checked, limits.package, &cancel)
+    let emitted = package::<fsl_package::UseEmissionBudget>(&checked, limits.package, &cancel)
         .map_err(refusal)?
         .into_value();
     record_declarations(checked.package());

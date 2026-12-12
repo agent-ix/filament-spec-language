@@ -435,18 +435,23 @@ fn tc_186_byte_provision_is_source_keyed_complete_and_bounded() {
 #[test]
 fn dependency_internal_strings_are_bounded_before_request_retention() {
     let source = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction f using v(): Boolean pure { true }\n";
-    let located = crate::call_site(
-        &fsl_cst::ParserContext::new(),
+    let unit = crate::spine::compose(
         fsl_foundation::SourceIdentity::new("registry", "pkg-a"),
-        crate::CallSiteUnit::new("fixture", "unit.native", source),
+        "unit.native",
+        source,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &crate::DependencyInput::default(),
-        &crate::RequestClocks::default(),
-        &QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
+        crate::spine::SpineLimits::default(),
     )
     .expect("the complete package comes from genuine source compilation");
+    let site = fsl_replay_spine::spine::call_site::locate_in_checked(
+        &unit.checked,
+        "fixture",
+        &QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
+    )
+    .expect("the checked function is present");
     let mut absent = wire(1);
-    absent.package = ReplayPackage::read(&located.package, u64::MAX).unwrap();
+    absent.package = ReplayPackage::read(unit.emitted.bytes(), u64::MAX).unwrap();
     absent.profile_selections.clear();
     absent.stage_limits.clear();
     absent.state_environment = StateEnvironment::default();
@@ -454,9 +459,9 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
     absent.source = ReplaySource::Input(Vec::new());
     absent.replay_target = RequestTargetWire::function(
         QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
-        located.site.declaration.clone(),
+        site.declaration.clone(),
     );
-    absent.obligation_identity = located.site.obligation_identity().clone();
+    absent.obligation_identity = site.obligation_identity().clone();
     absent.byte_provision[0].2 = source.to_vec();
     let (entry, _) = dependency("test/a", 1);
     let dependency_bytes = source.to_vec();

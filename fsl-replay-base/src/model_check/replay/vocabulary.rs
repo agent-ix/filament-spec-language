@@ -105,7 +105,7 @@ pub struct ModelTraceReplayResult {
 #[derive(Clone, Copy, Debug)]
 pub struct HandoffSupply<'s> {
     /// The retained unique dependency artifacts in admission order, with each owner's witnesses.
-    pub dependencies: &'s [fsl_package::DependencyArtifact],
+    pub dependencies: &'s [fsl_package_read::dependency_artifact::DependencyArtifact],
     /// The bytes of `identities.json`.
     pub identities: &'s [u8],
     /// The bytes of `equality.json`, when present.

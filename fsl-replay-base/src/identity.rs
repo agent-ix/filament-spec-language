@@ -267,7 +267,7 @@ impl PackageId {
     pub(crate) fn from_identity(identity: &str) -> Self {
         Self {
             identity: identity.into(),
-            version: fsl_package::CHECKED_PACKAGE_V2.into(),
+            version: filament_contract_model::CHECKED_PACKAGE_V2.into(),
         }
     }
 
@@ -296,12 +296,12 @@ impl PackageId {
 /// Internal operations on [`PackageId`] used by higher replay layers.
 #[doc(hidden)]
 pub trait PackageIdExt: Sized {
-    fn from_checked_package(package: &fsl_package::CheckedPackage) -> Self;
+    fn from_checked_package(package: &fsl_package_base::CheckedPackage) -> Self;
 }
 
 impl PackageIdExt for PackageId {
     #[implements("FR-404-AC-1", "FR-404-AC-5")]
-    fn from_checked_package(package: &fsl_package::CheckedPackage) -> Self {
+    fn from_checked_package(package: &fsl_package_base::CheckedPackage) -> Self {
         Self::from_identity(package.checked().package_name())
     }
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Cross-crate construction access for the package writer and reader.
 
+pub mod source;
+
 use alloc::vec::Vec;
 use filament_checked::model::temporal::TemporalProfile;
 use std::collections::BTreeMap;

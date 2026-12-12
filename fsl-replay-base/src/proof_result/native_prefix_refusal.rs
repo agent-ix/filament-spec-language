@@ -152,7 +152,7 @@ fn charge_original_budget(
 ) -> Result<(), NativeProtocolPrefixRefusal> {
     use NativeProtocolPrefixRefusal as Refusal;
 
-    let stop = |budget: &fsl_package::NativeJoinBudget| {
+    let stop = |budget: &filament_contract_model::NativeJoinBudget| {
         if let Some(denied) = budget.first_unpaid() {
             Some(Refusal::Budget {
                 denied,

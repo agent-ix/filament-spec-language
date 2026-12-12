@@ -8,7 +8,9 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey};
 use filament_exact::NodeKey;
-use fsl_package::{BareWorld, ReaderProtocolProjection, RefinementRowRefusal};
+use fsl_package_read::BareWorld;
+use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
+use fsl_package_read::refinement_view::RefinementRowRefusal;
 use fsl_semantics::check::AbstractSide;
 
 /// Why no package refinement execution definition could be published.

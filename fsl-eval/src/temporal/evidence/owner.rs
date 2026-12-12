@@ -14,7 +14,7 @@ use filament_observation::{
     ScopeKind, ScopeSelection, SubjectIdentity, SubjectKind, ValueState, Visibility,
 };
 use filament_semantic_value::catalog::InternalFault;
-use fsl_package::{CheckedNodeId, ClockConfiguration, ClockExactNumber};
+use filament_contract_model::{CheckedNodeId, ClockConfiguration, ClockExactNumber};
 use serde_json::{json, Map, Value};
 use sha2::{Digest as _, Sha256};
 
@@ -27,7 +27,7 @@ use crate::temporal::position::TemporalPosition;
 use crate::temporal::window::AggregateSample;
 
 const VALUE_TYPE: &str = "fsl-eval/trace-position/1";
-const PACKAGE_REVISION: &str = fsl_package::CHECKED_PACKAGE_V2;
+const PACKAGE_REVISION: &str = filament_contract_model::CHECKED_PACKAGE_V2;
 
 mod activation;
 mod completeness;

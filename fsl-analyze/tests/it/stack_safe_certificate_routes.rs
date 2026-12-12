@@ -287,6 +287,7 @@ impl Counter {
     fn identity_limits(&self, system: &ModelSystem<'_>) -> ModelCheckLimits {
         assert_identity_state_bound(&self.clause);
         let identity = ClauseIdentity::resolve_for_run(
+            fsl_package::provide_package,
             &self.subject().simulation,
             &self.package,
             &self.clause,

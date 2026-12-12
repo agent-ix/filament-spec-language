@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::diagnostic::Code;
-use fsl_package::protocol_view::{ControlOperation, ProtocolExecutionView};
+use fsl_package_read::protocol_view::{ControlOperation, ProtocolExecutionView};
 
 use crate::simulation::model::ProtocolDefinition;
 
@@ -125,7 +125,7 @@ impl ResolvedMemory {
             .iter()
             .filter(|control| control.operation == ControlOperation::Parallel)
             .collect();
-        let scoped = |control: &fsl_package::protocol_view::ProtocolControlView<'_>| {
+        let scoped = |control: &fsl_package_read::protocol_view::ProtocolControlView<'_>| {
             std::iter::once(protocol.name.as_str())
                 .chain(control.path.iter().map(String::as_str))
                 .collect::<Vec<_>>()
@@ -248,7 +248,7 @@ impl ResolvedMemory {
             .iter()
             .filter(|control| control.operation == ControlOperation::Parallel)
             .collect();
-        let scoped = |control: &fsl_package::protocol_view::ProtocolControlView<'_>| {
+        let scoped = |control: &fsl_package_read::protocol_view::ProtocolControlView<'_>| {
             std::iter::once(protocol.name.as_str())
                 .chain(control.path.iter().map(String::as_str))
                 .collect::<Vec<_>>()

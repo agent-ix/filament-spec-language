@@ -14,12 +14,12 @@ use ix_trace_rs::implements;
 /// One node handle in the package-owned admitted projection.
 #[derive(Clone, Copy)]
 pub(crate) struct ReaderNode<'arena> {
-    projection: &'arena fsl_package::ReaderProtocolProjection,
+    projection: &'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     index: usize,
 }
 
 impl<'arena> ReaderNode<'arena> {
-    pub(crate) fn root(projection: &'arena fsl_package::ReaderProtocolProjection) -> Self {
+    pub(crate) fn root(projection: &'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection) -> Self {
         Self {
             projection,
             index: projection.root(),
@@ -74,7 +74,7 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn reader_point(self) -> Option<(&'arena fsl_package::ReaderProtocolProjection, usize)> {
+    fn reader_point(self) -> Option<(&'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection, usize)> {
         Some((self.projection, self.index))
     }
 
@@ -171,9 +171,9 @@ impl<'arena> fsl_semantics::model::footprint::ReadNode<'arena> for ReaderNode<'a
 /// One state clause of the package, its declaration and projected body.
 pub(crate) struct ProjectedClause {
     /// The clause's declaration row.
-    pub declaration: fsl_package::BareStateClauseDeclaration,
+    pub declaration: fsl_package_read::BareStateClauseDeclaration,
     /// The clause's body as evaluator nodes.
-    pub clause: fsl_package::BareStateClause,
+    pub clause: fsl_package_read::BareStateClause,
 }
 
 fn clause_body<'p>(
@@ -306,7 +306,7 @@ pub(crate) fn package_constraint_reads(
 ///
 /// As [`package_operation_footprint`].
 pub(crate) fn package_term_reads(
-    projection: &fsl_package::ReaderProtocolProjection,
+    projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     receivers: &[usize],
@@ -329,7 +329,7 @@ pub(crate) fn package_term_reads(
 /// As [`package_operation_footprint`].
 #[implements("FR-337-AC-14")]
 pub(crate) fn package_guard_reads(
-    projection: &fsl_package::ReaderProtocolProjection,
+    projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     receivers: &[usize],
@@ -350,7 +350,7 @@ pub(crate) fn package_guard_reads(
 /// MA-1 reads of an admitted protocol constraint. `receivers` contains only
 /// frame slots whose binder is the protocol's actual `over` parameter.
 pub(crate) fn package_node_reads(
-    projection: &fsl_package::ReaderProtocolProjection,
+    projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     name: &str,
@@ -369,7 +369,7 @@ pub(crate) fn package_node_reads(
 /// Original admitted ReaderNode static rules using borrowed native binder
 /// metadata and the caller's actual diagnostic admission.
 pub(crate) fn package_node_reads_diagnostic(
-    projection: &fsl_package::ReaderProtocolProjection,
+    projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     name: &str,
@@ -692,7 +692,7 @@ fn footprint_effective_equal(
 /// object binder ranging over its complete declaring universe.
 #[implements("FR-216-AC-6")]
 pub(crate) fn package_slot_reads(
-    projection: &fsl_package::ReaderProtocolProjection,
+    projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     model: &fsl_semantics::model::state::StateModel,
     name: &str,

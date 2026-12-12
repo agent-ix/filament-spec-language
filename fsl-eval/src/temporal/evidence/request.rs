@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use fsl_package::{
+use filament_contract_model::{
     CheckedNodeId, CheckedOccurrence, CheckedSelection, CheckedSourceMapEntry, TemporalBinding,
 };
 

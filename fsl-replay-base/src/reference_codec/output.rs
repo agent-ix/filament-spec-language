@@ -12,16 +12,16 @@ use std::sync::Arc;
 pub enum ReferenceOutputError {
     /// The exact package clause form projection retained its owner refusal.
     #[error(transparent)]
-    UseForm(Box<fsl_package::BareClauseFormRefusal>),
+    UseForm(Box<fsl_package_read::BareClauseFormRefusal>),
     /// The original invocation ledger cannot be borrowed after poisoning.
     #[error("the original invocation native-join ledger is unavailable")]
     BudgetUnavailable,
     /// Original admitted consuming-use/source reader refusal.
     #[error(transparent)]
-    UseSource(#[from] Box<fsl_package::occurrence_source::UseSourceRefusal>),
+    UseSource(#[from] Box<fsl_package_read::occurrence_source::UseSourceRefusal>),
     /// The genuine runtime's structural/native declaration join refused.
     #[error(transparent)]
-    Catalog(#[from] fsl_package::ReferenceCatalogError),
+    Catalog(#[from] fsl_package_read::reference_catalog::ReferenceCatalogError),
     /// The shared typed reference conversion refused.
     #[error(transparent)]
     Codec(#[from] ReferenceCodecError),
@@ -46,11 +46,11 @@ impl ReferenceOutputError {
         let (code, cause) = match self {
             Self::UseSource(_) => unreachable!("handled above"),
             Self::UseForm(cause) => {
-                use fsl_package::BareClauseFormRefusal as Form;
+                use fsl_package_read::BareClauseFormRefusal as Form;
                 match cause.as_ref() {
                     Form::Use(error) => return error.catalog_code(),
                     Form::Native(error) => {
-                        return fsl_package::occurrence_source::UseSourceRefusal::Native(*error)
+                        return fsl_package_read::occurrence_source::UseSourceRefusal::Native(*error)
                             .catalog_code()
                     }
                     Form::Allocation(_) | Form::NativeAllocation { .. } => (
@@ -147,7 +147,7 @@ pub fn with_model_output_context<T>(
             .map_err(|_| ReferenceOutputError::BudgetUnavailable)?;
         let model = system.reference_model();
         if let Some(source) = system.input().reference_source_owner() {
-            fsl_package::ReferenceCatalog::from_checked_model(source, model, &mut budget)?
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_model(source, model, &mut budget)?
         } else {
             let owner =
                 system
@@ -157,7 +157,7 @@ pub fn with_model_output_context<T>(
                         reason: ReferenceFailure::ForeignCatalog,
                         pointer: String::new(),
                     })?;
-            fsl_package::ReferenceCatalog::from_bare_model(owner.package(), model, &mut budget)?
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_bare_model(owner.package(), model, &mut budget)?
         }
     };
     let codec = super::ReferenceCodec::new(&catalog, system)?;

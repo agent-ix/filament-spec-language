@@ -247,7 +247,7 @@ fn settle(
         &Cancel::new(),
         output_owner,
     )?;
-    let compiled = recompile(&request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
     let package = compiled.checked.package();
     let call = select(compiled.own(), function, Claim::ValueParity)?;
     check_identity(&request, package, &call, function)?;

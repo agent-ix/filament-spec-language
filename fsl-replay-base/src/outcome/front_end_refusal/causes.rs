@@ -5,7 +5,7 @@
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
 use fsl_foundation::{Code, Setting, SyntaxLimit};
-use fsl_package::ImportViewRefusal;
+use fsl_package_read::ImportViewRefusal;
 use fsl_semantics::check::{AssemblyCause, CheckCause, RefinementCause};
 
 use super::{CompileRefusal, ImportRefusal};

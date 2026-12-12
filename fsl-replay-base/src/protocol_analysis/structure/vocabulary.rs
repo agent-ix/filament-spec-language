@@ -4,7 +4,7 @@
 //! structure and answering questions of it stay in the parent module.
 
 use filament_contract_model::CheckedNodeId;
-use fsl_package::protocol_view::PortRef;
+use fsl_package_read::protocol_view::PortRef;
 
 use crate::proof_result::protocol_evidence::Action;
 use crate::protocol_analysis::artifact::vocabulary::{JoinPolicy, OutstandingPolicy};
@@ -85,7 +85,7 @@ pub enum GlobalEventKind {
     /// A role-owned protocol control that does not communicate or branch.
     Control {
         /// The control operation.
-        operation: fsl_package::protocol_view::ControlOperation,
+        operation: fsl_package_read::protocol_view::ControlOperation,
         /// Its owning role, when the control has one.
         owner: Option<CheckedNodeId>,
         /// A repeat's authored bound, when present.

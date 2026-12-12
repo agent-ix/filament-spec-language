@@ -109,7 +109,7 @@ impl ResolvedSubject<'_> {
 /// requested, `occurrence-unknown` when `requested` names none of them.
 pub(super) fn select_occurrence<'a, 'p>(
     occurrences: &'a [super::request::SubjectOccurrence<'p>],
-    requested: Option<&fsl_package::CheckedOccurrence>,
+    requested: Option<&filament_contract_model::CheckedOccurrence>,
 ) -> Result<&'a super::request::SubjectOccurrence<'p>, CallFailure> {
     match (requested, occurrences) {
         (Some(key), rows) => rows
@@ -150,7 +150,7 @@ fn resolve<'p>(
         occurrence_key,
         subject: ResultSubject {
             package_identity: subject.package_identity.clone(),
-            package_version: fsl_package::CHECKED_PACKAGE_V2.to_owned(),
+            package_version: filament_contract_model::CHECKED_PACKAGE_V2.to_owned(),
             clause: subject.declaration.clone(),
             occurrence: chosen.occurrence.clone(),
             source_map: chosen.source_map.clone(),
@@ -1461,12 +1461,12 @@ fn admit_trace(
         };
     }
     let unit = match &facts.authenticated.clock {
-        fsl_package::ClockConfiguration::TimestampedEvent { timestamp_unit } => {
+        filament_contract_model::ClockConfiguration::TimestampedEvent { timestamp_unit } => {
             timestamp_unit.to_string()
         }
-        fsl_package::ClockConfiguration::EventPosition { .. }
-        | fsl_package::ClockConfiguration::FixedSample { .. }
-        | fsl_package::ClockConfiguration::Timed { .. } => String::new(),
+        filament_contract_model::ClockConfiguration::EventPosition { .. }
+        | filament_contract_model::ClockConfiguration::FixedSample { .. }
+        | filament_contract_model::ClockConfiguration::Timed { .. } => String::new(),
     };
     TimestampedTrace::admit_uncertain(
         clause_facts.name(),

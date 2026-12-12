@@ -25,12 +25,12 @@ pub fn protocol_step_position(
         // A step read names a protocol by its declaration index, which
         // counts the refused declarations `protocols()` leaves out.
         ProtocolDefinition::Source(_) => {
-            fsl_package::CheckedPackage::protocol_order(input.source_package()?)
+            fsl_package_base::CheckedPackage::protocol_order(input.source_package()?)
                 .iter()
                 .position(|name| name == protocol_name)?
         }
         ProtocolDefinition::Package(_) => {
-            fsl_package::protocol_view::protocol_index(input.admitted_package()?, protocol_name)?
+            fsl_package_read::protocol_view::protocol_index(input.admitted_package()?, protocol_name)?
         }
     };
     let control_index = |path: &str| match &definition {

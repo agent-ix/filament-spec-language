@@ -426,6 +426,20 @@ function f using v(x: Integer): Integer pure { x }\n";
             originating_obligation: wrong_obligation.clone(),
             ..result
         };
+        // Change only the result identity, leaving the selected item and claim intact.
+        assert!(matches!(
+            fsl_replay::check_closed_form(
+                request.clone(),
+                &Default::default(),
+                &obligation,
+                &claim,
+                &wrong_result,
+                &cancel,
+            ),
+            Err(fsl_replay::CertificateRefusal::ObligationIdentityMismatch {
+                item, result, claim,
+            }) if item == obligation && result == wrong_obligation && claim == obligation,
+        ));
         assert!(matches!(
             fsl_replay::check_closed_form(
                 request.clone(),

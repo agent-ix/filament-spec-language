@@ -3,7 +3,7 @@
 //! view reads from the package").
 //!
 //! A checked package gives its scope and function table. A package read from
-//! its bytes alone gives a [`fsl_package::BareWorld`]: the record
+//! its bytes alone gives a [`fsl_package_read::BareWorld`]: the record
 //! declarations the identity rows and nodes give, and nothing from a source
 //! scope. The machine reads declarations only through this type.
 
@@ -14,7 +14,7 @@ use filament_checked::CheckedGraph;
 use filament_exact::{EffectiveId, NodeKey};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
-use fsl_package::BareWorld;
+use fsl_package_read::BareWorld;
 
 /// The declarations one body evaluates against.
 #[derive(Clone, Copy)]

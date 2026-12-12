@@ -139,7 +139,7 @@ fn checked_source(path: &str, text: &str) -> front_end::CheckedUnit {
     )
     .expect("selects")
     .into_value();
-    front_end::check(
+    front_end::check::<fsl_package::UseEmissionBudget>(
         &parsed,
         crate::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
@@ -504,7 +504,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
             default_accounting(work_units),
             Default::default(),
         );
-        let ran = run(crate::RunRequest::new(
+        let ran = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
             crate::CompileUnit {
                 source: SourceIdentity::new("agent-ix", "execution-seam"),
                 package_name: "fixture".to_owned(),
@@ -1332,7 +1332,7 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
             Default::default(),
         );
         call.backend = ExecutionBackendChoice::Jit;
-        run(crate::RunRequest {
+        run::<fsl_package::UseEmissionBudget>(crate::RunRequest {
             integer_division: None,
             profile_catalog: None,
             execution: Some(crate::backends::ExecutionSupply {
@@ -1422,7 +1422,7 @@ fn run_with_backends_projects_fields_and_propagates_same_meter_exhaustion() {
             Default::default(),
         );
         call.backend = ExecutionBackendChoice::Jit;
-        run(crate::RunRequest {
+        run::<fsl_package::UseEmissionBudget>(crate::RunRequest {
             integer_division: None,
             profile_catalog: None,
             execution: Some(crate::backends::ExecutionSupply {
@@ -1562,7 +1562,7 @@ fn the_interpreter_runs_seven_by_default() {
         Default::default(),
     );
     assert_eq!(call.backend, ExecutionBackendChoice::Interpreter);
-    let outcome = run(crate::RunRequest::new(
+    let outcome = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         crate::CompileUnit {
             source: SourceIdentity::new("agent-ix", "execution-seam"),
             package_name: "fixture".to_owned(),
@@ -1619,7 +1619,7 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
         Default::default(),
     );
     call.backend = ExecutionBackendChoice::Jit;
-    let refusal = run(crate::RunRequest::new(
+    let refusal = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         crate::CompileUnit {
             source: SourceIdentity::new("agent-ix", "execution-seam"),
             package_name: "fixture".to_owned(),
@@ -1731,7 +1731,7 @@ fn only_the_chosen_supplied_backend_prepares() {
         Default::default(),
     );
     call.backend = ExecutionBackendChoice::Jit;
-    let outcome = run(crate::RunRequest {
+    let outcome = run::<fsl_package::UseEmissionBudget>(crate::RunRequest {
         integer_division: None,
         profile_catalog: None,
         execution: Some(crate::backends::ExecutionSupply {

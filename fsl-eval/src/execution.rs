@@ -48,7 +48,7 @@
 //!
 //! ```
 //! use fsl_eval::execution::{ExecutionBackend, Interpreter, PrepareLimits};
-//! use fsl_package::CheckedPackage;
+//! use fsl_package_base::CheckedPackage;
 //! use filament_exact::Cancel;
 //! fn checked(backend: Interpreter, package: &CheckedPackage, cancel: &Cancel) {
 //!     let _ = backend.prepare(package, &[], &PrepareLimits::default(), cancel);
@@ -112,7 +112,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::{Setting, SettingLimits};
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::implements;
