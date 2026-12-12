@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-109: `fsl_replay::spine::run_clause`, the spine's clause-run
-//! entry beside [`super::call::run`]'s function-run entry (ADR-011 §5).
+//! entry beside [`fsl_replay_spine::spine::call::run`]'s function-run entry (ADR-011 §5).
 //!
 //! Compiles a `1-draft` unit through the spine ([`super::compile`]),
 //! resolves one state clause or one Boolean function run as a claim by
@@ -8,7 +8,7 @@
 //! `fsl_semantics::model::observation`), evaluates through S6a (FR-107's
 //! `evaluate_clause`, or `CheckedPackage::call` for a `Function`
 //! selection) and returns one [`ClauseRunReport`]: a typed disposition.
-//! Reuses FR-100's outcome mapping ([`super::call::convert_outcome`]) by
+//! Reuses FR-100's outcome mapping ([`fsl_replay_spine::spine::call::convert_outcome`]) by
 //! reference, rather than restating it.
 
 use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
@@ -299,11 +299,11 @@ pub struct TemporalValuation {
     /// The valuation over the supplied trace; `None` when the trace is an
     /// empty finite trace, which asks for the clause alone, or a lasso beside a
     /// profile that does not read one.
-    pub positions: Option<crate::spine_eval_api::SpineEvalObservedValuation>,
+    pub positions: Option<fsl_replay_spine::spine_eval_api::SpineEvalObservedValuation>,
     /// FR-931 `cross_evaluate.initial`: the valuation of every (instance,
     /// behaviour) closed trace of the model subject a snapshot builds;
     /// `None` for a supplied trace.
-    pub behaviours: Option<crate::BehaviourValuations>,
+    pub behaviours: Option<fsl_replay_certificate_check::model_check::replay::BehaviourValuations>,
 }
 
 impl TemporalValuation {
@@ -313,8 +313,8 @@ impl TemporalValuation {
     pub(crate) fn from_node(
         node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
         graph: &SourceCheckedGraph,
-        positions: Option<crate::spine_eval_api::SpineEvalObservedValuation>,
-        behaviours: Option<crate::BehaviourValuations>,
+        positions: Option<fsl_replay_spine::spine_eval_api::SpineEvalObservedValuation>,
+        behaviours: Option<fsl_replay_certificate_check::model_check::replay::BehaviourValuations>,
     ) -> Self {
         let clause = node.clause();
         let mut checked_conditions = Vec::new();
@@ -1087,7 +1087,7 @@ pub struct ClauseRunReport {
     pub witness: Option<SeparatingWitnessRecord>,
     /// FR-122's typed state-clause counterexample, retaining the selected
     /// observation with its witness for a refuted invariant or operation rule.
-    pub state_clause_counterexample: Option<crate::StateClauseCounterexample>,
+    pub state_clause_counterexample: Option<fsl_replay_base::witness::StateClauseCounterexample>,
     /// The admitted before/after field slots for an unauthorized frame write,
     /// retained for the FR-286 outcome item's frame witness.
     pub frame_field_values: Option<(String, String)>,
@@ -1106,12 +1106,12 @@ pub struct ClauseRunReport {
     /// temporal `violation`, a `Completed(false)` or an `Undefined` that is
     /// a violation, built from what the entry ran; `None` for every other
     /// report.
-    pub counterexample: Option<crate::ClauseRunCounterexample>,
+    pub counterexample: Option<fsl_replay_base::model_check::counterexample::ClauseRunCounterexample>,
     /// FR-330 Outputs, FR-283: the decisive information of a temporal
     /// violation (`Completed(false)`) whose deciding `holds` atom FR-107's
     /// evaluator decides, beside `counterexample` and never inside it;
     /// `None` for every other report. FR-267 does not write it.
-    pub decisive: Option<crate::TemporalDecisive>,
+    pub decisive: Option<fsl_replay_base::result::TemporalDecisive>,
     /// The exact temporal profile and clock selected by the checked package
     /// when a clock-bearing trace was authenticated.
     pub authenticated_temporal_selection: Option<AuthenticatedTemporalSelection>,
@@ -1274,8 +1274,8 @@ impl ClauseRunReport {
     /// verdict, the execution from the finite-window assessment or whether
     /// evaluation completed, the truth from the verdict, and the settlement
     /// from `basis`. The category does not decide any of them.
-    pub fn axes(&self) -> crate::OutcomeAxes {
-        use crate::{ActivationAxis, ExecutionAxis, TruthAxis};
+    pub fn axes(&self) -> fsl_replay_base::proof_result::axes::OutcomeAxes {
+        use fsl_replay_base::proof_result::axes::{ActivationAxis, ExecutionAxis, TruthAxis};
         let activation = match self.disposition.semantic() {
             ClauseDisposition::Temporal(TemporalVerdict::Inactive) => ActivationAxis::Inactive,
             ClauseDisposition::UseSource { .. }
@@ -1350,7 +1350,7 @@ impl ClauseRunReport {
                 }
             }),
         };
-        crate::OutcomeAxes {
+        fsl_replay_base::proof_result::axes::OutcomeAxes {
             activation,
             execution,
             truth,
@@ -2012,7 +2012,7 @@ pub struct ProgramBatchCallOutcome {
     /// The per-item call outcome.
     pub outcome: CallOutcome,
     /// FR-395 requirement items available for command-layer settlement.
-    pub requirements: Option<crate::CallRequirements>,
+    pub requirements: Option<fsl_replay_spine::spine::call_requirements::CallRequirements>,
 }
 
 /// Results from one whole-request compilation, including the checked unit
@@ -2030,7 +2030,7 @@ pub struct ProgramBatchOutcome {
 /// Evaluation results of one admitted value-invariant selection.
 pub struct ValueInvariantsBatchOutcome {
     /// The ordered evaluation result for each reached invariant/value pair.
-    pub evaluation: crate::spine_eval_api::SpineEvalValueInvariantEvaluation,
+    pub evaluation: fsl_replay_spine::spine_eval_api::SpineEvalValueInvariantEvaluation,
     /// FR-106 admission usage for this selection.
     pub admission_usage: fsl_semantics::model::observation::AdmissionUsage,
 }
@@ -2317,7 +2317,7 @@ fn run_program_batch_with_compile(
                 .and_then(|outcome| {
                     let requirements = if include_requirements {
                         Some(
-                            crate::call_requirements_for(&compiled.program.checked, &call)?
+                            fsl_replay_spine::spine::call_requirements::call_requirements_for(&compiled.program.checked, &call)?
                                 .with_temporal_selections(
                                     compiled.program.temporal_selections.clone(),
                                 ),
@@ -2500,7 +2500,7 @@ pub fn run_value_invariants<'m>(
         &fsl_semantics::model::observation::ValueInvariantObservations,
         &mut Meter,
     ) -> Result<
-        crate::spine_eval_api::SpineEvalValueInvariantEvaluation,
+        fsl_replay_spine::spine_eval_api::SpineEvalValueInvariantEvaluation,
         ValueInvariantsBatchFailure,
     >,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
@@ -2585,10 +2585,10 @@ fn compile_program_parts(
         let check_selections = super::request_check_selections(clocks, &parsed);
         let checked = front_end::check(
             &parsed,
-            crate::spine::UnitCheckOptions {
+            fsl_replay_spine::spine::UnitCheckOptions {
                 temporal_selections: &check_selections,
                 clocks: Some(clocks),
-                ..crate::spine::UnitCheckOptions::new(
+                ..fsl_replay_spine::spine::UnitCheckOptions::new(
                     package_name.clone(),
                     &models,
                     dependencies,
@@ -3499,7 +3499,7 @@ fn settle_state_clause_report(
         }
     }
     if report.disposition.truth() == Some(false) {
-        report.state_clause_counterexample = Some(crate::StateClauseCounterexample {
+        report.state_clause_counterexample = Some(fsl_replay_base::witness::StateClauseCounterexample {
             observation: selection.input.clone(),
             witness: report.witness.clone(),
         });
@@ -3803,7 +3803,7 @@ fn evaluate_operation_contracts(
 fn select_function_claim<'checked>(
     run: &CompiledRun<'checked>,
     name: &str,
-) -> Result<super::call::Selected<'checked>, Box<ClauseDisposition>> {
+) -> Result<fsl_replay_spine::spine::call::Selected<'checked>, Box<ClauseDisposition>> {
     let package = run.package;
     let sources = run.sources;
     let selected = select(package, name).map_err(|refusal| {
@@ -3895,10 +3895,10 @@ fn run_canonical_function(
         relationship_navigation: None,
     });
     let mut meter = Meter::new(run.accounting).with_cancel(cancel.clone());
-    let outcome = super::call::with_admitted_call(
+    let outcome = fsl_replay_spine::spine::call::with_admitted_call(
         run.package,
         models,
-        super::call::CallSources {
+        fsl_replay_spine::spine::call::CallSources {
             package_name: run.package_name,
             packages: run.packages,
             model_limits: run.model_limits,
@@ -4041,7 +4041,7 @@ fn run_function(
             (value_type, value)
         {
             if let Some(population) = form.get("population").and_then(serde_json::Value::as_str) {
-                environment = match super::call::bind_snapshot_population(
+                environment = match fsl_replay_spine::spine::call::bind_snapshot_population(
                     environment,
                     models,
                     population,
@@ -4137,7 +4137,7 @@ fn run_function(
         bound.push(converted);
     }
 
-    if let Err(refusal) = super::call::admit_evaluated_unit_bounds(
+    if let Err(refusal) = fsl_replay_spine::spine::call::admit_evaluated_unit_bounds(
         &fsl_semantics::model::state::CompositeBounds::of(models.iter().map(|model| &model.view)),
         package.checked().scope().types(),
         selected.parameters,

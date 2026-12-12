@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::spine::clause::ClauseRunReport;
-use crate::spine::{
+use fsl_replay_spine::spine::{
     read_native_run_result, write_clause_run_result, NativeRunReadError, NativeRunResult,
 };
 use serde_json::{json, Value as Json};
@@ -265,8 +265,8 @@ fn a_value_invariant_item_names_its_package_and_no_claim() {
         .expect("a compiled run binds");
     let usage = fsl_semantics::model::observation::AdmissionUsage::default();
     let item = |package_id| {
-        crate::spine::item_run_result_value(
-            &crate::spine::ItemRunOutcome::Settled(true),
+        fsl_replay_spine::spine::item_run_result_value(
+            &fsl_replay_spine::spine::ItemRunOutcome::Settled(true),
             &usage,
             package_id,
         )

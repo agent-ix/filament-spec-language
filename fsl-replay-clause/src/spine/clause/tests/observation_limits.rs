@@ -26,11 +26,11 @@ fn limited_item(limits: ObservationLimits) -> Value {
 #[trace("FR-255-AC-1", "FR-255-AC-2", "FR-255-AC-3", "FR-255-AC-4")]
 #[test]
 fn input_byte_limit_has_one_name_and_item_result_shape() {
-    let wire: crate::spine::ObservationLimitsWire = serde_json::from_value(json!({
+    let wire: fsl_replay_spine::spine::ObservationLimitsWire = serde_json::from_value(json!({
         "document_bytes": LIMIT
     }))
     .expect("the request member uses ObservationLimits' document_bytes field");
-    let request_limits = crate::spine::ObservationLimitsWire::resolve(Some(&wire))
+    let request_limits = fsl_replay_spine::spine::ObservationLimitsWire::resolve(Some(&wire))
         .expect("the request limit resolves");
 
     let mut caller_limits = ObservationLimits::default();
@@ -60,7 +60,7 @@ fn input_byte_limit_has_one_name_and_item_result_shape() {
 #[trace("FR-255-AC-3")]
 #[test]
 fn the_request_field_maps_to_the_input_bytes_setting_name() {
-    let refusal = serde_json::from_value::<crate::spine::ObservationLimitsWire>(json!({
+    let refusal = serde_json::from_value::<fsl_replay_spine::spine::ObservationLimitsWire>(json!({
         "input_bytes": LIMIT
     }))
     .err()

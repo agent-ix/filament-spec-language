@@ -4,7 +4,7 @@
 #[trace("TC-1702", "FR-650-AC-24")]
 fn a_function_claim_argument_beyond_its_unit_bound_refuses() {
     let evaluate = |magnitude: &str| {
-        let model = crate::spine::bounded_record_fixture(
+        let model = fsl_replay_spine::spine::bounded_record_fixture(
             "function span using v(r: M::Span): Boolean pure { true }",
         );
         let label = DocumentRef {
@@ -65,7 +65,7 @@ fn a_function_claim_argument_beyond_its_unit_bound_refuses() {
         panic!("4 ms refuses before the call: {beyond:?}");
     };
     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);
-    let crate::spine::RunRefusal::Argument {
+    let fsl_replay_spine::spine::RunRefusal::Argument {
         position: 0,
         defect,
     } = refusal.as_ref()

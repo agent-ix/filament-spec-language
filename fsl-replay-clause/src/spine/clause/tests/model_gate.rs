@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::spine::{CompileRefusal, SuppliedLibrary};
+use fsl_replay_spine::spine::{CompileRefusal, SuppliedLibrary};
 use filament_checked::model::operation::OperationKey;
 use fsl_semantics::check::{
     AbstractionKey, AbstractionRefusal, AssemblyCause, AssemblyError, AuthoredBinding, CheckCause,
@@ -90,7 +90,7 @@ fn compile(
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (header, packages) = header(profiles, "");
     let unit = format!("{header}{declarations}\n");
-    let compiled = crate::spine::compose(
+    let compiled = fsl_replay_spine::spine::compose(
         source(),
         "gate.native",
         unit.as_bytes(),
@@ -298,7 +298,7 @@ fn compile_importing(
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (header, packages) = header(unit_profiles, "import \"test/lib\" as l;\n");
     let unit = format!("{header}{unit_declarations}\n");
-    let compiled = crate::spine::compose(
+    let compiled = fsl_replay_spine::spine::compose(
         source(),
         "gate.native",
         unit.as_bytes(),

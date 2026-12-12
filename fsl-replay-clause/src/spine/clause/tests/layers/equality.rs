@@ -110,7 +110,7 @@ fn model_compile(
          profile v = {layer:?};\nmodel M = {PACKAGE_IDENTITY:?};\n\
          {declarations}"
     );
-    let compiled = crate::spine::compose(
+    let compiled = fsl_replay_spine::spine::compose(
         source(),
         "equality.native",
         text.as_bytes(),

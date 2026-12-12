@@ -15,7 +15,7 @@
 
 use super::frame::identifier;
 use super::*;
-use crate::spine::OperationName;
+use fsl_replay_spine::spine::OperationName;
 use crate::FrameOperation;
 use crate::{
     call_site, CallSite, CallSiteRefusal, ClauseName, ClauseSite, NodeKey, OccurrenceKey,
@@ -610,7 +610,7 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
                 .expect("the invocation is set"),
             &observation,
         ));
-    let replayed = crate::replay_with_fixture_packages(wire, crate::ReplayLimits::default())
+    let replayed = crate::replay_packages::replay_with_fixture_packages(wire, crate::ReplayLimits::default())
         .expect_err("no domain package is provided");
     assert!(
         matches!(replayed, crate::ReplayRefusal::Recompile { .. }),

@@ -12,7 +12,7 @@ use super::{
     RefusalCause, RunClassification,
 };
 use crate::spine::clause::ClauseRunReport;
-use crate::spine::ClauseDisposition;
+use crate::spine::clause::ClauseDisposition;
 
 impl ClassifiableClauseRun for ClauseRunReport {
     fn run_classification(&self) -> RunClassification {

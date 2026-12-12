@@ -11,7 +11,7 @@ use super::frame::identifier;
 use super::frame_replay::unit_for;
 use super::state_clause_replay;
 use super::*;
-use crate::spine::{CallOutcome, CallRefusal, OperationName};
+use fsl_replay_spine::spine::{CallOutcome, CallRefusal, OperationName};
 use crate::{call_site, CallSite, CallSiteRefusal, OperationSite, QualifiedName};
 use filament_exact::{Integer, ValueType};
 
@@ -1234,7 +1234,7 @@ fn the_node_meter_trips_at_a_later_declared_precondition_before_any_postconditio
         limits,
     )
     .expect_err("the unit is refused");
-    let crate::spine::CompileRefusal::Limit(limit) = &*refused else {
+    let fsl_replay_spine::spine::CompileRefusal::Limit(limit) = &*refused else {
         panic!("expected the stage limit, got {refused:?}");
     };
     assert!(format!("{limit:?}").contains("S3Nodes"), "{limit:?}");

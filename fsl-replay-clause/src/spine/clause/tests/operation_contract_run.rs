@@ -149,7 +149,7 @@ fn assert_contract_violation(report: &super::super::ClauseRunReport, kind: &str)
         "the violation names the operation: {disposition:?}"
     );
 
-    let bytes = crate::spine::write_clause_run_result(report).expect("the violation serializes");
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(report).expect("the violation serializes");
     let document: serde_json::Value = serde_json::from_slice(&bytes).expect("valid result JSON");
     let contract = &document["disposition"]["operation_contract"];
     let operation = format!("ix://{CONFIG_VERSION_PACKAGE_IDENTITY}/ConfigVersion/attemptUpdate");
@@ -175,8 +175,8 @@ fn assert_contract_violation(report: &super::super::ClauseRunReport, kind: &str)
     assert_eq!(contract["location"]["origin"]["position"], 0);
     assert_eq!(contract["location"]["path"], json!([]));
     assert!(matches!(
-        crate::spine::read_native_run_result(&bytes),
-        Ok(crate::spine::NativeRunResult::Clause(_))
+        fsl_replay_spine::spine::read_native_run_result(&bytes),
+        Ok(fsl_replay_spine::spine::NativeRunResult::Clause(_))
     ));
 }
 

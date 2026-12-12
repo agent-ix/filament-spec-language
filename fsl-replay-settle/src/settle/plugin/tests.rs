@@ -965,7 +965,7 @@ fn settle(
 ) -> TerminalRecord {
     match context.request(key, bounds, &plugin(), assignments) {
         Ok(wire) => {
-            let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
+            let replayed = crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
             plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed)
         }
         Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
@@ -1007,7 +1007,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     assert!(wire.object_environment.is_none());
     assert_eq!(wire.byte_provision.len(), 1);
     assert_eq!(wire.byte_provision[0].2, SOURCE.as_bytes());
-    let replayed = crate::replay_with_fixture_packages(wire.clone(), ReplayLimits::default());
+    let replayed = crate::replay_packages::replay_with_fixture_packages(wire.clone(), ReplayLimits::default());
     let Ok(ReplayResult::Input(arm)) = &replayed else {
         panic!("expected an input replay, got {replayed:?}");
     };
@@ -1337,11 +1337,11 @@ fn tc_774_the_request_carries_the_emit_limit_and_replay_emits_under_it() {
         .request(&p, &[bound_at(p_x.clone())], &plugin(), input(p_x, 0))
         .expect("a function-contract item");
     assert_eq!(wire.stage_limits.get("emit.output_bytes"), Some(&raised));
-    crate::replay_with_fixture_packages(wire.clone(), ReplayLimits::default())
+    crate::replay_packages::replay_with_fixture_packages(wire.clone(), ReplayLimits::default())
         .expect("the raised limit replays");
 
     wire.stage_limits.insert("emit.output_bytes".to_owned(), 1);
-    let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
+    let replayed = crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
     let Err(crate::ReplayRefusal::Recompile { refusal, .. }) = &replayed else {
         panic!("the recompile emits under the request's bound: {replayed:?}");
     };
@@ -1513,7 +1513,7 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
             }));
     }
     let ReplayResult::Input(result) =
-        crate::replay_with_fixture_packages(wire, ReplayLimits::default()).unwrap()
+        crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default()).unwrap()
     else {
         panic!("the genuine multi-source function replays");
     };

@@ -40,7 +40,7 @@ use super::super::{
 };
 use super::{ClauseRefusal, ClauseState, ClauseTraceKind};
 use fsl_replay_base::proof_result::SettlementBasis;
-use crate::spine::trace_input::TraceInput;
+use fsl_replay_spine::spine::trace_input::TraceInput;
 
 /// What a snapshot state read of its positions besides the tape.
 #[derive(Clone, Debug, Default)]
@@ -92,7 +92,7 @@ impl<'a> ClauseState<'a> {
             package_name: self.package.emitted_package_name().unwrap_or_default(),
             sources: self.open.sources,
             progress_capacity: self.open.limits.covered_positions,
-            emit: crate::spine::PackageEmissionLimits::default().emit(),
+            emit: fsl_replay_spine::spine::PackageEmissionLimits::default().emit(),
         }
     }
 
@@ -370,7 +370,7 @@ impl<'a> ClauseState<'a> {
         run: &CompiledRun<'_>,
         atom: DecisiveAtom,
         meter: &mut Meter,
-    ) -> Result<Option<crate::TemporalDecisive>, Box<ClauseDisposition>> {
+    ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>> {
         let failure = |invariant: &'static str| {
             Box::new(ClauseDisposition::EvaluateFault(
                 filament_semantic_value::catalog::InternalFault::new("temporal", invariant),

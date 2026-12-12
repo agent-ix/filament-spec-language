@@ -84,7 +84,7 @@ impl fmt::Debug for ClauseDisposition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spine::{CallOutcome, CallValue};
+    use fsl_replay_spine::spine::{CallOutcome, CallValue};
     use filament_contract_model::CheckedUseLocationSlot;
     use filament_semantic_value::catalog::Category;
     use ix_trace_rs::trace;
@@ -226,8 +226,8 @@ mod tests {
     #[test]
     #[trace("FR-356-AC-14", "FR-643-AC-12")]
     fn native_construction_extraction_keeps_the_leaf_through_consuming_slots() {
-        use crate::spine::NativeConstructionFailure as ClauseOutcome;
-        use crate::spine::TemporalTraceRefusal;
+        use fsl_replay_spine::spine::NativeConstructionFailure as ClauseOutcome;
+        use fsl_replay_spine::spine::TemporalTraceRefusal;
 
         for depth in [0, 1, 4] {
             let mut disposition = ClauseDisposition::TemporalRefusal(
@@ -261,7 +261,7 @@ mod tests {
     #[test]
     #[trace("FR-356-AC-14")]
     fn owned_extraction_keeps_fault_admission_and_original_progress_payloads() {
-        use crate::spine::ProgressRefusal;
+        use fsl_replay_spine::spine::ProgressRefusal;
         use fsl_foundation::progress::{ContradictedDimension, ProgressContradiction};
         use filament_semantic_value::catalog::InternalFault;
         use fsl_semantics::model::observation::AdmissionFailure;

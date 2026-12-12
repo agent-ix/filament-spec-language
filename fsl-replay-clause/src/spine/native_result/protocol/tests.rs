@@ -9,9 +9,9 @@ use filament_contract_model::CheckedNodePathSegment;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::spine::{ProtocolAnalysisSettlement, ProtocolAnalysisRecord, NativeRunReadError, ProtocolAnalysisKind, ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry};
+use fsl_replay_spine::spine::{ProtocolAnalysisSettlement, ProtocolAnalysisRecord, NativeRunReadError, ProtocolAnalysisKind, ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry};
 use crate::protocol_analysis::{ProtocolAnalysisKey, SettleProtocolAnalysis as _};
-use crate::result::SeparatingWitnessRecord;
+use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::proof_result::SettlementBasis;
 use filament_contract_model::CheckedNodeId;
@@ -22,7 +22,7 @@ use crate::protocol_analysis::{
     RunLimit, UnsupportedCause, UnsupportedSlug,
 };
 use fsl_replay_base::shared_wire::node_id_text::node_text;
-use crate::spine::{read_native_run_result, NativeRunResult};
+use fsl_replay_spine::spine::{read_native_run_result, NativeRunResult};
 use crate::{ModelCheckLimit, ObservationIdentity};
 
 fn id(name: &str) -> CheckedNodeId {

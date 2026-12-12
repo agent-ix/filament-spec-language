@@ -112,13 +112,13 @@ pub fn run_trace_subject_clause(
         let models = front_end::select(&parsed, &request.packages, request.limits.model, &cancel)?
             .into_value();
         let checked = front_end::check(
-            crate::spine::CheckSubject {
+            fsl_replay_spine::spine::CheckSubject {
                 parsed: &parsed,
-                execution_points: Some(&crate::spine::StateClauseExecutionPoints::new()),
+                execution_points: Some(&fsl_replay_spine::spine::StateClauseExecutionPoints::new()),
             },
-            crate::spine::UnitCheckOptions {
+            fsl_replay_spine::spine::UnitCheckOptions {
                 temporal_selections: &temporal_selections,
-                ..crate::spine::UnitCheckOptions::new(
+                ..fsl_replay_spine::spine::UnitCheckOptions::new(
                     request.package_name.clone(),
                     &models,
                     &request.dependencies,
@@ -232,7 +232,7 @@ pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> Cl
         package_name: request.package.emitted_package_name().unwrap_or_default(),
         sources: request.sources,
         progress_capacity: 0,
-        emit: crate::spine::PackageEmissionLimits::default().emit(),
+        emit: fsl_replay_spine::spine::PackageEmissionLimits::default().emit(),
     };
     run_subject(
         &run,
@@ -579,7 +579,7 @@ pub(crate) fn subject_report(
             node.identity().clone(),
             Origin::new(Role::new("expression"), atom),
         );
-        report.decisive = Some(crate::TemporalDecisive::aggregate(
+        report.decisive = Some(fsl_replay_base::result::TemporalDecisive::aggregate(
             occurrence,
             position,
             filament_semantic_value::value_path::ObservationIdentity {
@@ -1632,13 +1632,13 @@ mod tests {
             .expect("no models selected")
             .into_value();
         let checked = front_end::check(
-            crate::spine::CheckSubject {
+            fsl_replay_spine::spine::CheckSubject {
                 parsed: &parsed,
-                execution_points: Some(&crate::spine::StateClauseExecutionPoints::new()),
+                execution_points: Some(&fsl_replay_spine::spine::StateClauseExecutionPoints::new()),
             },
-            crate::spine::UnitCheckOptions {
+            fsl_replay_spine::spine::UnitCheckOptions {
                 temporal_selections: &[],
-                ..crate::spine::UnitCheckOptions::new(
+                ..fsl_replay_spine::spine::UnitCheckOptions::new(
                     "fixture".to_owned(),
                     &models,
                     &super::super::super::DependencyInput::default(),
@@ -1696,13 +1696,13 @@ mod tests {
             .expect("model selected")
             .into_value();
         let checked = front_end::check(
-            crate::spine::CheckSubject {
+            fsl_replay_spine::spine::CheckSubject {
                 parsed: &parsed,
-                execution_points: Some(&crate::spine::StateClauseExecutionPoints::new()),
+                execution_points: Some(&fsl_replay_spine::spine::StateClauseExecutionPoints::new()),
             },
-            crate::spine::UnitCheckOptions {
+            fsl_replay_spine::spine::UnitCheckOptions {
                 temporal_selections: &[],
-                ..crate::spine::UnitCheckOptions::new(
+                ..fsl_replay_spine::spine::UnitCheckOptions::new(
                     "fixture".to_owned(),
                     &models,
                     &super::super::super::DependencyInput::default(),
@@ -1741,7 +1741,7 @@ mod tests {
             subject,
             samples,
             limits: super::super::super::SpineLimits::default(),
-            accounting: crate::spine::default_accounting(crate::spine::DEFAULT_WORK_UNITS),
+            accounting: fsl_replay_spine::spine::default_accounting(fsl_replay_spine::spine::DEFAULT_WORK_UNITS),
         }
     }
 
@@ -2009,7 +2009,7 @@ mod tests {
             subject,
             samples: vec![Value::Boolean(true)],
             limits: super::super::super::SpineLimits::default(),
-            accounting: crate::spine::default_accounting(crate::spine::DEFAULT_WORK_UNITS),
+            accounting: fsl_replay_spine::spine::default_accounting(fsl_replay_spine::spine::DEFAULT_WORK_UNITS),
         };
         let report = run_trace_subject_clause(request).expect("request reports");
         assert_eq!(

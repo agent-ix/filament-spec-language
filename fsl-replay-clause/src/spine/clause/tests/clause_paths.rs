@@ -7,7 +7,7 @@ use super::clause_set::{admit, documents, Documents};
 use super::frame_replay::{config_version_unit, unit_for, Unit};
 use super::*;
 use crate::spine::clause::ClauseRunReport;
-use crate::spine::{CallOutcome, CallRefusal};
+use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
 use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
@@ -329,7 +329,7 @@ fn report(disposition: ClauseDisposition) -> ClauseRunReport {
 
 fn sum_out_of_domain_report() -> ClauseRunReport {
     let compiled = super::compiled();
-    let mapped = crate::spine::call::convert_outcome(
+    let mapped = fsl_replay_spine::spine::call::convert_outcome(
         filament_eval::Evaluation {
             outcome: FamilyOutcome::Evaluated(Outcome::Undefined(
                 filament_exact::Undefined::SumOutOfDomain,

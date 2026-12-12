@@ -22,14 +22,15 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_eval::value::{ClauseEvaluation, StopReport};
 
 use fsl_replay_base::proof_result::SettlementBasis;
-use crate::result::SeparatingWitnessRecord;
-use crate::{
-    bounds::ReplayLimits,
-    execute::separation_refusal,
-    result::SeparationRefusal,
-    spine::{CallOutcome, CallValue, ClauseDisposition},
-    ReplayRefusal, ReplayRequest, StateClauseCounterexample, WitnessEnvelope,
-};
+use fsl_replay_base::result::SeparatingWitnessRecord;
+use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_engine::execute::separation_refusal;
+use fsl_replay_base::result::SeparationRefusal;
+use fsl_replay_spine::spine::{CallOutcome, CallValue};
+use crate::spine::clause::ClauseDisposition;
+use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
+use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_base::witness::{StateClauseCounterexample, WitnessEnvelope};
 use fsl_foundation::Code;
 use fsl_semantics::model::observation::OutOfRange;
 use std::borrow::Cow;
@@ -242,7 +243,7 @@ mod tests {
         );
         let range_violation = OutOfRange {
             object: filament_exact::ObjectReference::new(
-                filament_exact::UniverseId::new(crate::fixture_node(1)),
+                filament_exact::UniverseId::new(fsl_replay_base::test_support::fixture_node(1)),
                 object_type.clone(),
                 filament_exact::ObjectId::new("child").unwrap(),
             ),

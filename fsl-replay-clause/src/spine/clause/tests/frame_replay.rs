@@ -8,7 +8,7 @@
 
 use super::frame::{identifier, object, snapshot};
 use super::*;
-use crate::spine::OperationName;
+use fsl_replay_spine::spine::OperationName;
 use crate::{
     ClaimedChange, DisagreementCause, FamilyPayload, FrameCounterexample, FrameIdentityMismatch,
     FrameOperation, FrameReplayResult, ProfileSelection, ReplayRefusal, ReplayRequestRefusal,
@@ -27,7 +27,7 @@ fn replay_frame(
     envelope: &WitnessEnvelope<FrameCounterexample>,
     limits: crate::ReplayLimits,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::replay_frame(wire, &packages, envelope, limits)
 }
 
@@ -78,14 +78,14 @@ pub(super) fn unit_for_with_function_modes(
     function_modes: &std::collections::BTreeMap<String, CheckMode>,
 ) -> Unit {
     let packages = fsl_model_intake::package_input([domain_document.as_slice()]).unwrap();
-    let compiled = crate::spine::compose_in_mode(
+    let compiled = fsl_replay_spine::spine::compose_in_mode(
         source(),
         IDENTITY,
         unit.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-        crate::spine::ComposeModes {
+        fsl_replay_spine::spine::ComposeModes {
             check_mode: Some(CheckMode::Linked),
             function_modes,
         },
@@ -342,7 +342,7 @@ pub(super) fn request_from_package(
         invocation: None,
         observation: None,
         source_invocation: None,
-        obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
+        obligation_identity: crate::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(2), None, 0),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
         accounting_limits: default_accounting(1_000_000),
@@ -409,7 +409,7 @@ pub(super) fn packet<P: FamilyPayload>(
 ) -> WitnessPacket<P> {
     WitnessPacket {
         obligation_identity: Some(crate::ObligationIdentity::new(
-            crate::fixture_node(1),
+            fsl_replay_base::test_support::fixture_node(1),
             None,
             0,
         )),

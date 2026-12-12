@@ -44,7 +44,7 @@ pub struct PackageStateClauseRequest<'a, 'p> {
     pub package: &'a fsl_package::BarePackage<'p>,
     /// The package's model-check input: its types, operations, model
     /// selections and clock tables.
-    pub input: &'a crate::PackageModelCheckInput<'a>,
+    pub input: &'a fsl_replay_spine::replay_model_input::PackageModelCheckInput<'a>,
     /// The domain packages the package selects.
     pub packages: &'a ModelPackageInput,
     /// The limits admission re-normalizes the domain packages under.
@@ -176,7 +176,7 @@ pub fn run_package_state_clause(
                 Ok(evaluation) => {
                     consequent_source_events =
                         derive_consequent_source_events(request.package, projection, &evaluation);
-                    match crate::model_check::derive_package_separating_witness(
+                    match fsl_replay_engine::model_check::derivation::derive_package_separating_witness(
                         projection,
                         &evaluation,
                     ) {

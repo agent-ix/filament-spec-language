@@ -14,7 +14,7 @@
 //! settles an FR-072 result on the envelope's arm.
 
 use fsl_replay_base::request::ByteProvisionExt as _;
-use crate::execute::ClauseIdentityMismatch;
+use fsl_replay_engine::execute::ClauseIdentityMismatch;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -30,22 +30,22 @@ use ix_trace_rs::implements;
 
 use super::{check_clause_admitted, ClauseCheck, CompiledRun};
 use fsl_replay_base::bounds::ReplayLimits;
-use crate::execute::{
+use fsl_replay_engine::execute::{
     check_envelope_target, clone_witness_with_funding, consumed, recompile, request_limits,
     separate, separating_records_equal_with_funding, separation_refusal, settle_separation,
     stopped_reason, wrong_target, Recompiled, ReplayRefusal, SeparationOutcome,
 };
-use crate::identity::DefinitionSourceRef;
+use fsl_replay_base::identity::DefinitionSourceRef;
 use fsl_replay_base::request::ReplayRequest;
-use crate::result::{
+use fsl_replay_base::result::{
     DecidingElement, EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict,
     SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessArmResult, WitnessCheck,
     WitnessFailure,
 };
-use crate::spine::{convert_outcome, CallOutcome, CallRefusal, CallValue, ClauseDisposition};
+use fsl_replay_spine::spine::{convert_outcome, CallOutcome, CallRefusal, CallValue, ClauseDisposition};
 use fsl_replay_base::target::{ReplayEntry, TargetMember};
 use fsl_replay_base::witness::{EnvelopeSource, StateClauseCounterexample};
-use crate::WitnessEnvelope;
+use fsl_replay_base::witness::WitnessEnvelope;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{Meter, Outcome};
 use filament_semantic_value::catalog::Category;

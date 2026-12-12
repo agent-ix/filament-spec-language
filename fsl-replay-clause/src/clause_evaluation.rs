@@ -25,11 +25,12 @@ use fsl_semantics::model::observation::{
     SnapshotValue,
 };
 
-use crate::spine::{
-    run_clause, CallIncomplete, CallOutcome, CallValue, ClauseDisposition, ClauseRunRefusal,
+use fsl_replay_spine::spine::{
+    CallIncomplete, CallOutcome, CallValue,
     ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage, DependencyInput,
     SpineLimits, SuppliedObservation,
 };
+use crate::spine::clause::{run_clause, ClauseDisposition, ClauseRunRefusal};
 use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
 use ix_trace_rs::implements;
 
@@ -343,8 +344,8 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
                 }))
             }
             CallOutcome::Refused(refusal) => {
-                let (crate::spine::CallRefusal::Record { code, .. }
-                | crate::spine::CallRefusal::Family { code, .. }) = &refusal;
+                let (fsl_replay_spine::spine::CallRefusal::Record { code, .. }
+                | fsl_replay_spine::spine::CallRefusal::Family { code, .. }) = &refusal;
                 coded(stage, category, code.code(), code.cause())
             }
             CallOutcome::Completed(_) => unreachable_disposition(),
@@ -520,7 +521,7 @@ mod tests {
                 }),
                 limits: SpineLimits::default(),
                 observation_limits: ObservationLimits::default(),
-                accounting: crate::spine::default_accounting(1_000_000),
+                accounting: fsl_replay_spine::spine::default_accounting(1_000_000),
             };
             let modes = BTreeMap::from([("quotient".to_owned(), CheckMode::Kernel)]);
             let report = crate::spine::clause::run_clause_with_function_modes(request, &[], &modes)
@@ -577,7 +578,7 @@ mod tests {
     #[trace("TC-1274", "FR-491-AC-7")]
     #[test]
     fn an_input_refusal_settles_by_its_cause() {
-        use crate::spine::RunRefusal;
+        use fsl_replay_spine::spine::RunRefusal;
         let dangling = settle(ClauseDisposition::ArgumentRefusal(Box::new(
             RunRefusal::DanglingReference { position: 0 },
         )));

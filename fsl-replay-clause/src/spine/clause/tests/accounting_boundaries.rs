@@ -2,7 +2,7 @@
 //! FR-255 accounting-boundary details across calls, temporal rules and state rules.
 
 use super::*;
-use crate::spine::{CallIncomplete, TemporalVerdict};
+use fsl_replay_spine::spine::{CallIncomplete, TemporalVerdict};
 use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
 
 fn state_rule_report(work_units: u64) -> crate::spine::clause::ClauseRunReport {
@@ -54,7 +54,7 @@ fn state_rule_accounting_cause_names_counter_bound_and_setting_like_call_and_tem
     assert_eq!(state["cause"]["kind"], "resource_exhausted");
 
     let record = reached();
-    let mut call_outcome = crate::spine::CallOutcome::Incomplete(CallIncomplete {
+    let mut call_outcome = fsl_replay_spine::spine::CallOutcome::Incomplete(CallIncomplete {
         record: record.clone(),
         location: None,
     });

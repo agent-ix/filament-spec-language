@@ -5,7 +5,7 @@
 //! from the compiled package, with the unit's source, the domain package and
 //! the observation documents in the byte provision.
 
-use crate::execute::refusal::target_member_pointer;
+use fsl_replay_engine::execute::refusal::target_member_pointer;
 use super::frame::object;
 use super::frame_replay::{
     config_version_unit, packet, request, unit_for, wire, witness_source, Unit, IDENTITY,
@@ -28,7 +28,7 @@ fn replay_state_clause(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     limits: crate::ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::replay_state_clause(wire, &packages, envelope, limits)
 }
 
@@ -37,7 +37,7 @@ fn derive_state_clause_witness(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     limits: crate::ReplayLimits,
 ) -> Result<Option<crate::SeparatingWitnessRecord>, crate::DerivationRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::derive_state_clause_witness(wire, &packages, envelope, limits)
 }
 

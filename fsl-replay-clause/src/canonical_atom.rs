@@ -147,7 +147,7 @@ pub struct CanonicalRows {
 }
 
 impl CanonicalRows {
-    pub(crate) fn from_valuation(valuation: &crate::spine::TemporalValuation) -> Self {
+    pub(crate) fn from_valuation(valuation: &crate::spine::clause::TemporalValuation) -> Self {
         Self {
             declarations: valuation.canonical_declarations.clone(),
             functions: valuation.canonical_functions.clone(),
@@ -1270,7 +1270,7 @@ pub(crate) fn unit_identity(key: &NodeKey) -> Result<String, CanonicalAtomError>
 /// Build labels solely from the retained checked source conditions and their
 /// positional clause binders. Source slices are deliberately not involved.
 pub fn source_labels(
-    valuation: &crate::spine::TemporalValuation,
+    valuation: &crate::spine::clause::TemporalValuation,
 ) -> Result<BTreeMap<filament_checked::model::temporal::FormulaNodeId, String>, CanonicalAtomError>
 {
     let clause = &valuation.clause;

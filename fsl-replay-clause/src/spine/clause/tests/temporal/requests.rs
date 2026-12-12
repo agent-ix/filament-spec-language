@@ -36,9 +36,9 @@ pub(in crate::spine::clause::tests) fn report(request: ClauseRunRequest) -> Clau
         )
         .expect("a well-formed request always reports");
     }
-    crate::spine::run_clause(crate::spine::ClauseRun {
+    fsl_replay_spine::spine::run_clause(crate::spine::clause::ClauseRun {
         temporal_selections: &temporal_selections,
-        ..crate::spine::ClauseRun::from(request)
+        ..crate::spine::clause::ClauseRun::from(request)
     })
     .expect("a well-formed request always reports")
 }

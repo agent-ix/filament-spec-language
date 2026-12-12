@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 
 use super::*;
-use crate::spine::{
+use fsl_replay_spine::spine::{
     read_native_run_result, write_clause_run_result, NativeRunReadError, NativeRunResult,
     TemporalIndeterminateReason,
 };
@@ -32,7 +32,7 @@ fn with_disposition(disposition: ClauseDisposition) -> ClauseRunReport {
     timestamped_trace_mut(&mut request)
         .window
         .missing_valuations
-        .push(crate::spine::TimestampedMissingValuation {
+        .push(fsl_replay_spine::spine::TimestampedMissingValuation {
             position: 1,
             atom: 1,
         });
@@ -131,7 +131,7 @@ fn the_indeterminate_and_incomplete_rows_match_their_fspec_rows() {
     read(&activation).expect("the activation row reads");
 
     let limited = document(&with_disposition(ClauseDisposition::Temporal(
-        TemporalVerdict::ProgressLimitReached(crate::spine::ProgressLimitReached {
+        TemporalVerdict::ProgressLimitReached(fsl_replay_spine::spine::ProgressLimitReached {
             limit: "node count",
             value: 4,
             setting: "progress.covered_positions",
@@ -208,7 +208,7 @@ fn temporal_rows_restore_verdicts_and_refuse_mismatched_members() {
         TemporalVerdict::PendingWindow { at: 0, deadline: 5 },
         TemporalVerdict::PendingNextEvent { at: 3 },
         TemporalVerdict::ActivationIncomplete { at: 1, guard },
-        TemporalVerdict::ProgressLimitReached(crate::spine::ProgressLimitReached {
+        TemporalVerdict::ProgressLimitReached(fsl_replay_spine::spine::ProgressLimitReached {
             limit: "node count",
             value: 4,
             setting: "progress.covered_positions",
@@ -312,7 +312,7 @@ fn limit_values_read_decimal_strings_and_refuse_other_encodings() {
             value: 2,
             setting: "monitor.max_window_values",
         },
-        TemporalVerdict::ProgressLimitReached(crate::spine::ProgressLimitReached {
+        TemporalVerdict::ProgressLimitReached(fsl_replay_spine::spine::ProgressLimitReached {
             limit: "node count",
             value: 4,
             setting: "progress.covered_positions",
@@ -363,7 +363,7 @@ fn limit_values_read_decimal_strings_and_refuse_other_encodings() {
 #[trace("FSpec-TC-1485", "FSpec-FR-352-AC-16", "FSpec-FR-352-AC-17")]
 #[test]
 fn progress_contradictions_read_exact_refusals() {
-    use crate::spine::ProgressRefusal;
+    use fsl_replay_spine::spine::ProgressRefusal;
     use fsl_foundation::progress::{ContradictedDimension, ProgressContradiction};
 
     let contradiction = ProgressContradiction {
@@ -456,7 +456,7 @@ fn a_condition_refusal_reads_its_position_and_catalog_outcome() {
     };
     assert!(matches!(
         record.temporal(),
-        Some(crate::spine::TemporalRecord::ConditionRefused { position: 2 })
+        Some(fsl_replay_spine::spine::TemporalRecord::ConditionRefused { position: 2 })
     ));
     assert_eq!(record.temporal().expect("row").kind(), "condition-refused");
     assert!(record.temporal().expect("row").verdict().is_none());

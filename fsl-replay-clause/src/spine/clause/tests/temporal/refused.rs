@@ -9,7 +9,7 @@
 //! `outside-domain` with `expected` `Int[0, 0]`.
 
 use super::*;
-use crate::spine::{CallOutcome, CallRefusal};
+use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
 
 /// The refusal record the clause run reported, asserted to be the kernel's
 /// `integer_out_of_domain` record for `Int[0, 0]` with the atom's locus, and

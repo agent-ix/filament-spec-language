@@ -6,7 +6,7 @@
 
 use super::frame::identifier;
 use super::*;
-use crate::spine::{CallOutcome, OperationName};
+use fsl_replay_spine::spine::{CallOutcome, OperationName};
 use fsl_semantics::model::observation::{AdmissionFailure, FrameChange};
 
 #[path = "../../../../../fsl-semantics/tests/support/receiver_frames.rs"]

@@ -1357,7 +1357,7 @@ pub(crate) fn evaluate(
 /// extracted ADR-011 §6.1 layer crate's `src/`: `fsl-foundation`
 /// (ADR-011 §7.3 X-2), `fsl-cst` (X-3), `fsl-source` (X-4), `fsl-forms`
 /// (X-5), `fsl-semantics` (X-6, with its check member crate), `fsl-package` (X-7), `fsl-eval` (X-8), `fsl-route` (X-9),
-/// the three replay crates (X-10) and `fsl-analyze` (X-12, layer A).
+/// the nine replay-family crates (X-10) and `fsl-analyze` (X-12, layer A).
 /// Each module path is relative to its own crate's
 /// `src/`, so `check` (T12-G) names `fsl-semantics-check`'s module. Each later
 /// layer crate joins this list when it is extracted.
@@ -1381,6 +1381,11 @@ pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
             "fsl-replay-base/src",
             "fsl-replay-spine/src",
             "fsl-replay-certificate-check/src",
+            "fsl-replay-engine/src",
+            "fsl-replay-clause/src",
+            "fsl-replay-settle/src",
+            "fsl-replay-outcome/src",
+            "fsl-replay-planner/src",
             "fsl-analyze/src",
         ]
         .into_iter()
@@ -1755,6 +1760,11 @@ mod tests {
             "fsl-replay-base/src",
             "fsl-replay-spine/src",
             "fsl-replay-certificate-check/src",
+            "fsl-replay-engine/src",
+            "fsl-replay-clause/src",
+            "fsl-replay-settle/src",
+            "fsl-replay-outcome/src",
+            "fsl-replay-planner/src",
             "fsl-analyze/src",
         ] {
             fs::create_dir_all(root.join(relative)).unwrap();
@@ -2141,7 +2151,7 @@ mod tests {
 
     /// tc_arch_lint_api_surface_018 (ADR-011 §7.3 X-10, X-4,
     /// X-5, X-6, X-9): a `Role::Fsl` rule
-    /// scans the three replay roots, `fsl-source/src/`, `fsl-forms/src/`,
+    /// scans the nine replay-family roots, `fsl-source/src/`, `fsl-forms/src/`,
     /// `fsl-semantics/src/` and `fsl-route/src/` too, the same way tc_arch_lint_api_surface_014/016
     /// cover `fsl-foundation/src/` and `fsl-cst/src/`. Each crate gets its
     /// own checkout so one crate's violation cannot stand in for the other's.
@@ -2152,6 +2162,12 @@ mod tests {
             ("fsl-replay/src/execute.rs", "execute"),
             ("fsl-replay-base/src/identity.rs", "identity"),
             ("fsl-replay-spine/src/application.rs", "application"),
+            ("fsl-replay-certificate-check/src/check.rs", "check"),
+            ("fsl-replay-engine/src/execute.rs", "execute"),
+            ("fsl-replay-clause/src/clause.rs", "clause"),
+            ("fsl-replay-settle/src/settle.rs", "settle"),
+            ("fsl-replay-outcome/src/outcome.rs", "outcome"),
+            ("fsl-replay-planner/src/planner.rs", "planner"),
             ("fsl-source/src/preflight.rs", "preflight"),
             ("fsl-forms/src/dispatch.rs", "dispatch"),
             (
@@ -2192,6 +2208,11 @@ mod tests {
             "fsl-replay-base/src",
             "fsl-replay-spine/src",
             "fsl-replay-certificate-check/src",
+            "fsl-replay-engine/src",
+            "fsl-replay-clause/src",
+            "fsl-replay-settle/src",
+            "fsl-replay-outcome/src",
+            "fsl-replay-planner/src",
             "fsl-analyze/src",
             "fsl-source/src",
             "fsl-forms/src",

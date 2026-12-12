@@ -7,8 +7,8 @@
 use super::frame::{frame_input, object, run};
 use super::*;
 use crate::spine::clause::ClauseRunReport;
-use crate::spine::ImportRefusal;
-use crate::spine::{
+use fsl_replay_spine::spine::ImportRefusal;
+use fsl_replay_spine::spine::{
     classify_clause_run, classify_compile, classify_refusal, CompileRefusal, ReachedLimit,
     RefinementClass, RefusalCause, RunRefusal, SuppliedLibrary,
 };
@@ -58,7 +58,7 @@ fn location() -> Location {
 
 fn check(causes: Vec<CheckCause>) -> CompileRefusal {
     CompileRefusal::Check {
-        refusals: crate::spine::CheckRefusals::at_first(
+        refusals: fsl_replay_spine::spine::CheckRefusals::at_first(
             causes
                 .into_iter()
                 .map(|cause| SemanticCheckRefusal {
@@ -491,7 +491,7 @@ fn assert_run(
     report: &ClauseRunReport,
     class: RefinementClass,
     stage: ClauseRunStage,
-) -> crate::spine::RunClassification {
+) -> fsl_replay_spine::spine::RunClassification {
     let classified = classify_clause_run(report);
     assert_eq!(
         (classified.classification.class, classified.stage),

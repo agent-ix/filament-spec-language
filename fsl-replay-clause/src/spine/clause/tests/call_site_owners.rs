@@ -10,7 +10,7 @@
 
 use super::frame::identifier;
 use super::*;
-use crate::spine::OperationName;
+use fsl_replay_spine::spine::OperationName;
 use crate::{
     call_site, CallSite, CallSiteRefusal, DeclineCode, FrameOperation, OperationSite,
     ProofRefusalCause, QualifiedName, TerminalValue,

@@ -10,7 +10,7 @@ use fsl_package::{
 use fsl_semantics::model::intake::ModelPackageInput;
 
 use super::temporal::TemporalAuthentication;
-use crate::spine::SpineLimits;
+use fsl_replay_spine::spine::SpineLimits;
 
 /// A checked package emitted with the caller's clock selections and strictly
 /// read back: the `temporal_bindings` rows and the admitted package a

@@ -17,10 +17,10 @@ use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::receiver_frames::{counter, fixture, snapshot, unit_and_packages};
 use super::*;
-use crate::execute::{run_spine_with_temporal_selections_and_execution_points, SpineUnit};
+use fsl_replay_engine::execute::{run_spine_with_temporal_selections_and_execution_points, SpineUnit};
 use fsl_replay_base::proof_result::SettlementBasis;
 use crate::spine::clause::ClauseRunReport;
-use crate::spine::{OverObject, TemporalTraceRefusal, TemporalVerdict, TraceInput};
+use fsl_replay_spine::spine::{OverObject, TemporalTraceRefusal, TemporalVerdict, TraceInput};
 use crate::ReplayRequestWire;
 use filament_exact::Identifier;
 use std::collections::BTreeMap;
@@ -526,8 +526,8 @@ impl Unit {
 
 /// The binding a trace of the `Window` clause asserts (FR-522): its profile,
 /// clock name and clock parameters.
-fn finite_window_binding() -> crate::spine::TraceBinding {
-    crate::spine::TraceBinding {
+fn finite_window_binding() -> fsl_replay_spine::spine::TraceBinding {
+    fsl_replay_spine::spine::TraceBinding {
         profile: "filament.temporal.timestamped-event.finite-window/v1".to_owned(),
         clock_name: "model-steps".to_owned(),
         parameters: fsl_package::ClockConfiguration::TimestampedEvent {
@@ -538,7 +538,7 @@ fn finite_window_binding() -> crate::spine::TraceBinding {
 
 /// The binding a trace of a progressed clause asserts (FR-522): the profile
 /// and clock name the unit's clause is checked under.
-fn progressed_binding(unit: Unit) -> crate::spine::TraceBinding {
+fn progressed_binding(unit: Unit) -> fsl_replay_spine::spine::TraceBinding {
     let (profile, clock_name, parameters) = match unit {
         Unit::FixedEventually | Unit::FixedAlways | Unit::FixedHugeReach | Unit::FixedEach => (
             "filament.temporal.fixed-sample.false-extension/v1",
@@ -561,7 +561,7 @@ fn progressed_binding(unit: Unit) -> crate::spine::TraceBinding {
             },
         ),
     };
-    crate::spine::TraceBinding {
+    fsl_replay_spine::spine::TraceBinding {
         profile: profile.to_owned(),
         clock_name: clock_name.to_owned(),
         parameters,
@@ -611,7 +611,7 @@ fn timestamped_named(
                 observations: labels
                     .iter()
                     .zip(stamps)
-                    .map(|(document, stamp)| crate::spine::TimestampedObservation {
+                    .map(|(document, stamp)| fsl_replay_spine::spine::TimestampedObservation {
                         document: document.clone(),
                         stamp: *stamp,
                         order_key: None,
@@ -628,7 +628,7 @@ fn timestamped_named(
                     scope: fsl_foundation::progress::ProgressClosure::Closed,
                     execution: fsl_foundation::progress::ProgressClosure::Closed,
                 },
-                window: Box::new(crate::spine::TimestampedWindow {
+                window: Box::new(fsl_replay_spine::spine::TimestampedWindow {
                     binding: Some(finite_window_binding()),
                     authoritative_origin: true,
                     cover: None,
@@ -704,7 +704,7 @@ fn request(
 #[trace("FR-255-AC-16", "FR-096-AC-10")]
 #[test]
 fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
-    use crate::spine::{run_clause_batch, ClauseRunBatchOutcome, CompileRefusal};
+    use fsl_replay_spine::spine::{run_clause_batch, ClauseRunBatchOutcome, CompileRefusal};
     use fsl_foundation::setting::Setting;
 
     for batch in [false, true] {
@@ -728,7 +728,7 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
                     }
                 }
             } else {
-                crate::spine::run_clause(request).expect("the source is nonempty")
+                fsl_replay_spine::spine::run_clause(request).expect("the source is nonempty")
             };
             let ClauseDisposition::Compile(refusal) = report.disposition.semantic() else {
                 panic!(
@@ -762,7 +762,7 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
                 }
             }
         } else {
-            crate::spine::run_clause(request).expect("the source is nonempty")
+            fsl_replay_spine::spine::run_clause(request).expect("the source is nonempty")
         };
         assert!(
             matches!(
@@ -836,7 +836,7 @@ fn a_complete_empty_snapshot_wins_over_a_later_bad_snapshot_in_the_whole_trace()
         snapshot(&documents[2], "pre", &[counter("c1", 2)]),
     );
 
-    let report = crate::spine::run_clause(request).expect("the whole trace reports");
+    let report = fsl_replay_spine::spine::run_clause(request).expect("the whole trace reports");
     let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &report.disposition else {
         panic!(
             "the complete empty population is the first refusal: {:?}",
@@ -867,7 +867,7 @@ fn a_later_bad_snapshot_wins_over_an_unbound_over_in_the_whole_trace() {
         snapshot(&documents[1], "pre", &[counter("c1", 1)]),
     );
 
-    let report = crate::spine::run_clause(request).expect("the whole trace reports");
+    let report = fsl_replay_spine::spine::run_clause(request).expect("the whole trace reports");
     let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &report.disposition else {
         panic!(
             "the later snapshot is the first refusal: {:?}",
@@ -1002,7 +1002,7 @@ fn replay_observed(
         wire,
         temporal_selections,
     } = input;
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: wire.accounting_limits.work_units,
@@ -1430,7 +1430,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     };
     let mut packet = envelope.to_packet().expect("external target encodes");
     packet.source = Some(crate::EnvelopeSource::Input(Vec::new()));
-    let envelope = crate::WitnessEnvelope::<crate::ObservedTemporalCounterexample>::reconstruct(
+    let envelope = fsl_replay_base::witness::WitnessEnvelope::<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>::reconstruct(
         packet,
         crate::ReplayLimits::default(),
     )
@@ -1584,8 +1584,8 @@ fn observed_replay_request(
     let path = "counter-temporal.native";
     let temporal_selections = temporal_clock_selections(&source_identity, path, &source_bytes);
     let package_name = fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
-    let dependencies = crate::spine::DependencyInput::default();
-    let execution_points = crate::spine::StateClauseExecutionPoints::new();
+    let dependencies = fsl_replay_spine::spine::DependencyInput::default();
+    let execution_points = fsl_replay_spine::spine::StateClauseExecutionPoints::new();
     let compiled = run_spine_with_temporal_selections_and_execution_points(
         SpineUnit {
             identity: &source_identity,
@@ -1599,7 +1599,7 @@ fn observed_replay_request(
         &temporal_selections,
         None,
         (!function_modes.is_empty()).then_some(&function_modes),
-        crate::spine::SpineLimits::default(),
+        fsl_replay_spine::spine::SpineLimits::default(),
     )
     .expect("the temporal fixture compiles with its explicit clock selection");
     let package = compiled.checked.package();
@@ -1679,7 +1679,7 @@ fn observed_replay_request(
             }
         }
     };
-    let payload = crate::ObservedTemporalCounterexample {
+    let payload = fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample {
         prefix: document_refs,
         loop_start,
         fairness: clause_node.clause().fairness().to_vec(),
@@ -1699,7 +1699,7 @@ fn observed_replay_request(
         kind,
         trace_position: fsl_eval::temporal::TemporalPosition::new(position),
     };
-    let packet = WitnessPacket::<crate::ObservedTemporalCounterexample> {
+    let packet = WitnessPacket::<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample> {
         obligation_identity: Some(wire.obligation_identity.clone()),
         occurrence_key: Some(occurrence),
         clause_node: Some(node),
@@ -1727,7 +1727,7 @@ fn observed_replay_request(
 
 fn rewrite_observed_payload(
     wire: ObservedReplayInput,
-    rewrite: impl FnOnce(&mut crate::ObservedTemporalCounterexample),
+    rewrite: impl FnOnce(&mut fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample),
 ) -> ObservedReplayInput {
     rewrite_observed_packet(wire, |packet| {
         rewrite(
@@ -1741,14 +1741,14 @@ fn rewrite_observed_payload(
 
 fn rewrite_observed_packet(
     mut wire: ObservedReplayInput,
-    rewrite: impl FnOnce(&mut crate::WitnessPacket<crate::ObservedTemporalCounterexample>),
+    rewrite: impl FnOnce(&mut crate::WitnessPacket<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>),
 ) -> ObservedReplayInput {
     let crate::ReplaySource::ObservedTemporal(envelope) = &wire.source else {
         unreachable!("the helper constructs an observed source");
     };
     let mut packet = envelope.to_packet().expect("external target encodes");
     rewrite(&mut packet);
-    let envelope = crate::WitnessEnvelope::<crate::ObservedTemporalCounterexample>::reconstruct(
+    let envelope = fsl_replay_base::witness::WitnessEnvelope::<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>::reconstruct(
         packet,
         crate::ReplayLimits::default(),
     )
@@ -1960,7 +1960,7 @@ fn a_fairness_premise_over_a_supplied_trace_is_unsupported() {
 #[trace("TC-1269", "FR-109-AC-13")]
 #[test]
 fn a_temporal_run_refuses_consequent_events_typed() {
-    use crate::spine::{ConsequentEventRefusal, ConsequentSourceEvents};
+    use fsl_replay_spine::spine::{ConsequentEventRefusal, ConsequentSourceEvents};
     let held = report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]));
     assert_eq!(held.disposition.truth(), Some(true));
     assert_eq!(
@@ -2129,7 +2129,7 @@ fn timestamped_windows_pending_and_decisive_witnesses() {
             assert_eq!(actual_at, &(0));
             assert_eq!(
                 actual_reason,
-                &(crate::spine::TemporalIndeterminateReason::IncompleteInput)
+                &(fsl_replay_spine::spine::TemporalIndeterminateReason::IncompleteInput)
             );
         }
         actual => panic!("expected Indeterminate, got {actual:?}"),
@@ -2151,7 +2151,7 @@ fn timestamped_windows_pending_and_decisive_witnesses() {
             assert_eq!(actual_at, &(0));
             assert_eq!(
                 actual_reason,
-                &(crate::spine::TemporalIndeterminateReason::IncompleteInput)
+                &(fsl_replay_spine::spine::TemporalIndeterminateReason::IncompleteInput)
             );
         }
         actual => panic!("expected Indeterminate, got {actual:?}"),
@@ -2172,7 +2172,7 @@ fn timestamped_windows_pending_and_decisive_witnesses() {
             assert_eq!(actual_at, &(0));
             assert_eq!(
                 actual_reason,
-                &(crate::spine::TemporalIndeterminateReason::IncompleteInput)
+                &(fsl_replay_spine::spine::TemporalIndeterminateReason::IncompleteInput)
             );
         }
         actual => panic!("expected Indeterminate, got {actual:?}"),
@@ -2236,7 +2236,7 @@ fn timestamped_profile_and_trace_shape_must_match() {
             trace: TraceInput::Timestamped {
                 observations: labels
                     .iter()
-                    .map(|document| crate::spine::TimestampedObservation {
+                    .map(|document| fsl_replay_spine::spine::TimestampedObservation {
                         document: document.clone(),
                         stamp: 0,
                         order_key: None,
@@ -2253,7 +2253,7 @@ fn timestamped_profile_and_trace_shape_must_match() {
                     scope: fsl_foundation::progress::ProgressClosure::Closed,
                     execution: fsl_foundation::progress::ProgressClosure::Closed,
                 },
-                window: Box::new(crate::spine::TimestampedWindow {
+                window: Box::new(fsl_replay_spine::spine::TimestampedWindow {
                     binding: Some(finite_window_binding()),
                     authoritative_origin: true,
                     cover: None,
@@ -2293,7 +2293,7 @@ fn finite_window_report_preserves_pending_and_indeterminate_exit_classes() {
 
     let indeterminate = || TemporalVerdict::Indeterminate {
         at: 0,
-        reason: crate::spine::TemporalIndeterminateReason::MissingValuation {
+        reason: fsl_replay_spine::spine::TemporalIndeterminateReason::MissingValuation {
             position: 1,
             atom: "holds(c.value > 0)".to_owned(),
             instance: None,
@@ -2301,9 +2301,9 @@ fn finite_window_report_preserves_pending_and_indeterminate_exit_classes() {
         },
     };
     let outcomes = [indeterminate(), TemporalVerdict::Violated { at: 0 }];
-    assert_eq!(crate::spine::temporal_batch_exit_code(&outcomes), 10);
+    assert_eq!(fsl_replay_spine::spine::temporal_batch_exit_code(&outcomes), 10);
     let outcomes = [indeterminate(), TemporalVerdict::Holds];
-    assert_eq!(crate::spine::temporal_batch_exit_code(&outcomes), 11);
+    assert_eq!(fsl_replay_spine::spine::temporal_batch_exit_code(&outcomes), 11);
 }
 
 /// FR-501-AC-9 (TC-1295): counter-tick cover comparisons preserve the
@@ -2389,7 +2389,7 @@ fn timestamped_counter_cover_uses_half_open_boundary_rules() {
             assert_eq!(actual_at, &(0));
             assert_eq!(
                 actual_reason,
-                &(crate::spine::TemporalIndeterminateReason::StraddlesBound)
+                &(fsl_replay_spine::spine::TemporalIndeterminateReason::StraddlesBound)
             );
         }
         actual => panic!("expected Indeterminate, got {actual:?}"),
@@ -2416,7 +2416,7 @@ fn timestamped_counter_cover_uses_half_open_boundary_rules() {
             assert_eq!(actual_at, &(0));
             assert_eq!(
                 actual_reason,
-                &(crate::spine::TemporalIndeterminateReason::StraddlesBound)
+                &(fsl_replay_spine::spine::TemporalIndeterminateReason::StraddlesBound)
             );
         }
         actual => panic!("expected Indeterminate, got {actual:?}"),
@@ -2441,7 +2441,7 @@ fn timestamped_missing_and_conflicting_atom_readings_are_indeterminate() {
         trace
             .window
             .missing_valuations
-            .push(crate::spine::TimestampedMissingValuation {
+            .push(fsl_replay_spine::spine::TimestampedMissingValuation {
                 position: 1,
                 atom: 1,
             });
@@ -2457,7 +2457,7 @@ fn timestamped_missing_and_conflicting_atom_readings_are_indeterminate() {
             assert_eq!(actual_at, &(0));
             assert_eq!(
                 actual_reason,
-                &(crate::spine::TemporalIndeterminateReason::MissingValuation {
+                &(fsl_replay_spine::spine::TemporalIndeterminateReason::MissingValuation {
                     position: 1,
                     atom: "holds(c.value > 0)".to_owned(),
                     instance: None,
@@ -2488,7 +2488,7 @@ fn timestamped_missing_and_conflicting_atom_readings_are_indeterminate() {
     let conflicting = report(timestamped(&[0, 2, 2, 5], &[0, 1, 0, 0], 5, Some(5)));
     let conflict = TemporalVerdict::Indeterminate {
         at: 0,
-        reason: crate::spine::TemporalIndeterminateReason::ConflictingValuation {
+        reason: fsl_replay_spine::spine::TemporalIndeterminateReason::ConflictingValuation {
             position: 1,
             atom: "holds(c.value > 0)".to_owned(),
         },
@@ -2685,7 +2685,7 @@ fn order_sensitive_equal_stamps_require_one_authority_and_sort_by_key() {
     fn set_keys(request: &mut ClauseRunRequest, keys: &[(&str, i64)]) {
         let trace = timestamped_trace_mut(request);
         for (position, (authority, key)) in trace.positions.iter_mut().zip(keys) {
-            position.order_key = Some(crate::spine::TimestampedOrderKey {
+            position.order_key = Some(fsl_replay_spine::spine::TimestampedOrderKey {
                 authority: (*authority).to_owned(),
                 key: *key,
             });
@@ -2748,7 +2748,7 @@ fn timestamped_past_windows_respect_history_cutoff() {
             assert_eq!(actual_at, &(0));
             assert_eq!(
                 actual_reason,
-                &(crate::spine::TemporalIndeterminateReason::MissingHistory)
+                &(fsl_replay_spine::spine::TemporalIndeterminateReason::MissingHistory)
             );
         }
         actual => panic!("expected Indeterminate, got {actual:?}"),
@@ -2829,23 +2829,23 @@ fn program_source_bytes(request: &mut ClauseRunRequest) -> &mut Vec<u8> {
 }
 
 /// The spine's form of an evaluator cover.
-fn spine_cover(cover: fsl_eval::temporal::ClockCover) -> crate::spine::TimestampedCover {
+fn spine_cover(cover: fsl_eval::temporal::ClockCover) -> fsl_replay_spine::spine::TimestampedCover {
     match cover {
-        fsl_eval::temporal::ClockCover::Exact => crate::spine::TimestampedCover::Exact,
+        fsl_eval::temporal::ClockCover::Exact => fsl_replay_spine::spine::TimestampedCover::Exact,
         fsl_eval::temporal::ClockCover::Counter { uncertainty } => {
-            crate::spine::TimestampedCover::Counter { uncertainty }
+            fsl_replay_spine::spine::TimestampedCover::Counter { uncertainty }
         }
         fsl_eval::temporal::ClockCover::Bounded { uncertainty } => {
-            crate::spine::TimestampedCover::Bounded { uncertainty }
+            fsl_replay_spine::spine::TimestampedCover::Bounded { uncertainty }
         }
     }
 }
 
 /// The parts of a request's timestamped trace a test changes.
 struct TsMut<'a> {
-    positions: &'a mut Vec<crate::spine::TimestampedObservation>,
+    positions: &'a mut Vec<fsl_replay_spine::spine::TimestampedObservation>,
     progress: &'a mut fsl_foundation::progress::ProgressAssertion,
-    window: &'a mut crate::spine::TimestampedWindow,
+    window: &'a mut fsl_replay_spine::spine::TimestampedWindow,
 }
 
 /// The timestamped trace of `request`, by part.
@@ -2887,7 +2887,7 @@ fn timestamped_changed(
     request
 }
 
-fn window_report(report: &ClauseRunReport) -> crate::spine::FiniteWindowReport {
+fn window_report(report: &ClauseRunReport) -> crate::spine::clause::FiniteWindowReport {
     snapshot_window_report(
         report
             .finite_window
@@ -2899,22 +2899,22 @@ fn window_report(report: &ClauseRunReport) -> crate::spine::FiniteWindowReport {
 /// Assertion metadata only; the retained evaluator cause is never projected or copied.
 fn snapshot_window_report(
     view: &crate::spine::clause::FiniteWindowReportView,
-) -> crate::spine::FiniteWindowReport {
+) -> crate::spine::clause::FiniteWindowReport {
     use crate::spine::clause::{FiniteWindowAssessment, FiniteWindowReportView};
-    use crate::spine::TimestampedCover;
+    use fsl_replay_spine::spine::TimestampedCover;
     match view {
         FiniteWindowReportView::Owned(report) => report.clone(),
         FiniteWindowReportView::Shared(report) => {
             let evaluation = report.evaluation.as_inner();
             let premises = &evaluation.premises;
-            crate::spine::FiniteWindowReport {
+            crate::spine::clause::FiniteWindowReport {
                 basis: view.basis(),
                 support: evaluation
                     .support
                     .iter()
                     .map(|pair| {
                         let atom = pair.atom;
-                        crate::spine::FiniteWindowSupport {
+                        crate::spine::clause::FiniteWindowSupport {
                             position: pair.position.index(),
                             atom: report
                                 .atom_names
@@ -2926,7 +2926,7 @@ fn snapshot_window_report(
                     .collect(),
                 atom_regions: report.atom_regions.clone(),
                 named_atom_region: report.named_atom_region.clone(),
-                premises: crate::spine::FiniteWindowPremises {
+                premises: fsl_replay_spine::spine::FiniteWindowPremises {
                     scope: premises.scope.into(),
                     execution: premises.execution.into(),
                     assessment: match premises.assessment {
@@ -3085,7 +3085,7 @@ fn timestamped_report_gives_basis_and_decision_support() {
 #[trace("TC-1295", "FR-501-AC-15", "FR-043-AC-10")]
 #[test]
 fn timestamped_report_keeps_four_independent_dimensions() {
-    use crate::spine::FiniteWindowAssessment as Assessment;
+    use fsl_replay_spine::spine::FiniteWindowAssessment as Assessment;
     use fsl_foundation::progress::{
         ProgressClosure as Closure, ProgressCompleteness as Completeness,
     };
@@ -3148,7 +3148,7 @@ fn timestamped_report_keeps_four_independent_dimensions() {
             assert_eq!(actual_at, &(0));
             assert_eq!(
                 actual_reason,
-                &(crate::spine::TemporalIndeterminateReason::IncompleteInput)
+                &(fsl_replay_spine::spine::TemporalIndeterminateReason::IncompleteInput)
             );
         }
         actual => panic!("expected Indeterminate, got {actual:?}"),
@@ -3180,7 +3180,7 @@ fn clause_run_document_carries_four_independent_axes() {
     };
     let written = |report: &ClauseRunReport| -> serde_json::Value {
         serde_json::from_slice(
-            &crate::spine::write_clause_run_result(report).expect("the record writes"),
+            &fsl_replay_spine::spine::write_clause_run_result(report).expect("the record writes"),
         )
         .expect("the record is JSON")
     };
@@ -3254,7 +3254,7 @@ fn timestamped_result_identity_follows_every_input() {
     record(
         "cover",
         timestamped_changed(base(), |trace| {
-            trace.window.cover = Some(crate::spine::TimestampedCover::Counter { uncertainty: 0 });
+            trace.window.cover = Some(fsl_replay_spine::spine::TimestampedCover::Counter { uncertainty: 0 });
         }),
     );
     record(
@@ -3280,7 +3280,7 @@ fn timestamped_result_identity_follows_every_input() {
     record(
         "order key",
         timestamped_changed(base(), |trace| {
-            trace.positions[2].order_key = Some(crate::spine::TimestampedOrderKey {
+            trace.positions[2].order_key = Some(fsl_replay_spine::spine::TimestampedOrderKey {
                 authority: "A".to_owned(),
                 key: 1,
             });
@@ -3441,7 +3441,7 @@ fn timestamped_until_over_one_authority_is_the_same_reversed() {
             .into_bytes();
         timestamped_changed(request, |trace| {
             for (index, position) in trace.positions.iter_mut().enumerate() {
-                position.order_key = Some(crate::spine::TimestampedOrderKey {
+                position.order_key = Some(fsl_replay_spine::spine::TimestampedOrderKey {
                     authority: "ledger".to_owned(),
                     key: i64::try_from(index).unwrap(),
                 });
@@ -3470,7 +3470,7 @@ fn timestamped_mixed_authorities_have_one_canonical_order() {
                 let keys = [Some(("A", 1)), Some(("A", 2)), Some(("B", 1)), None];
                 for (position, key) in trace.positions.iter_mut().zip(keys) {
                     position.order_key =
-                        key.map(|(authority, key)| crate::spine::TimestampedOrderKey {
+                        key.map(|(authority, key)| fsl_replay_spine::spine::TimestampedOrderKey {
                             authority: authority.to_owned(),
                             key,
                         });
@@ -3493,7 +3493,7 @@ fn timestamped_mixed_authorities_have_one_canonical_order() {
             trace
                 .window
                 .missing_valuations
-                .push(crate::spine::TimestampedMissingValuation {
+                .push(fsl_replay_spine::spine::TimestampedMissingValuation {
                     position: u64::try_from(b1).unwrap(),
                     atom: 1,
                 });
@@ -3505,7 +3505,7 @@ fn timestamped_mixed_authorities_have_one_canonical_order() {
             outcome(&canonical),
             TemporalVerdict::Indeterminate {
                 at: 0,
-                reason: crate::spine::TemporalIndeterminateReason::MissingValuation {
+                reason: fsl_replay_spine::spine::TemporalIndeterminateReason::MissingValuation {
                     position: 2,
                     ..
                 },
@@ -3662,7 +3662,7 @@ fn strict_readback_temporal_run_retains_authenticated_selection() {
 }
 
 /// `unit`'s `Sample` clause over a progressed trace asserting `binding`.
-fn progressed_sample(unit: Unit, binding: crate::spine::TraceBinding) -> ClauseRunRequest {
+fn progressed_sample(unit: Unit, binding: fsl_replay_spine::spine::TraceBinding) -> ClauseRunRequest {
     let mut request = finite(unit, "Sample", &[0, 1, 0]);
     let ClauseRunSelection::Temporal { trace, .. } = &mut request.selection else {
         panic!("a temporal selection");
@@ -3678,7 +3678,7 @@ fn progressed_sample(unit: Unit, binding: crate::spine::TraceBinding) -> ClauseR
             scope: fsl_foundation::progress::ProgressClosure::Open,
             execution: fsl_foundation::progress::ProgressClosure::Open,
         },
-        lower_boundary: crate::spine::ProgressLowerBoundary::AuthoritativeOrigin,
+        lower_boundary: fsl_replay_spine::spine::ProgressLowerBoundary::AuthoritativeOrigin,
         binding,
     };
     request
@@ -3879,7 +3879,7 @@ fn timestamped_possibility_lift_settles_independent_of_an_absent_valuation() {
         trace
             .window
             .missing_valuations
-            .push(crate::spine::TimestampedMissingValuation {
+            .push(fsl_replay_spine::spine::TimestampedMissingValuation {
                 position: 0,
                 atom: 1,
             });
@@ -3912,7 +3912,7 @@ fn timestamped_possibility_lift_settles_independent_of_an_absent_valuation() {
             assert_eq!(actual_at, &(0));
             assert_eq!(
                 actual_reason,
-                &(crate::spine::TemporalIndeterminateReason::MissingHistory)
+                &(fsl_replay_spine::spine::TemporalIndeterminateReason::MissingHistory)
             );
         }
         actual => panic!("expected Indeterminate, got {actual:?}"),
@@ -3954,7 +3954,7 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
             panic!("expected a temporal verdict, got {:?}", run.disposition);
         };
         assert_eq!(
-            crate::spine::temporal_batch_outcome([verdict]),
+            fsl_replay_spine::spine::temporal_batch_outcome([verdict]),
             Some((*label, *exit))
         );
     }
@@ -3968,7 +3968,7 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
         })
         .collect();
     let pick = |indices: &[usize]| {
-        crate::spine::temporal_batch_exit_code(indices.iter().map(|index| verdicts[*index]))
+        fsl_replay_spine::spine::temporal_batch_exit_code(indices.iter().map(|index| verdicts[*index]))
     };
     assert_eq!(pick(&[1, 3]), 10);
     assert_eq!(pick(&[0, 3]), 11);
@@ -4067,7 +4067,7 @@ fn timestamped_watermark_at_the_deadline_settles() {
             assert_eq!(actual_at, &(0));
             assert_eq!(
                 actual_reason,
-                &(crate::spine::TemporalIndeterminateReason::IncompleteInput)
+                &(fsl_replay_spine::spine::TemporalIndeterminateReason::IncompleteInput)
             );
         }
         actual => panic!("expected Indeterminate, got {actual:?}"),
@@ -4078,7 +4078,7 @@ fn with_progress(
     mut request: ClauseRunRequest,
     watermark: u64,
     completeness: fsl_foundation::progress::ProgressCompleteness,
-    carried: &crate::spine::ProgressLedger,
+    carried: &fsl_replay_spine::spine::ProgressLedger,
 ) -> ClauseRunRequest {
     let ClauseRunSelection::Temporal { trace, ledger, .. } = &mut request.selection else {
         panic!("a temporal selection");
@@ -4095,7 +4095,7 @@ fn with_progress(
             scope: fsl_foundation::progress::ProgressClosure::Open,
             execution: fsl_foundation::progress::ProgressClosure::Open,
         },
-        lower_boundary: crate::spine::ProgressLowerBoundary::AuthoritativeOrigin,
+        lower_boundary: fsl_replay_spine::spine::ProgressLowerBoundary::AuthoritativeOrigin,
         binding: progressed_binding(Unit::Bounded),
     };
     *ledger = Some(carried.clone());
@@ -4105,13 +4105,13 @@ fn with_progress(
 /// A ledger returned by an accepted `run_clause` progress request.
 fn retained_ledger() -> (
     fsl_foundation::progress::LedgerBinding,
-    crate::spine::ProgressLedger,
+    fsl_replay_spine::spine::ProgressLedger,
 ) {
     let report = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
         fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
-        &crate::spine::ProgressLedger::new(),
+        &fsl_replay_spine::spine::ProgressLedger::new(),
     ));
     let ledger = report
         .ledger
@@ -4126,7 +4126,7 @@ fn retained_ledger() -> (
 
 fn with_ledger(
     mut request: ClauseRunRequest,
-    carried: &crate::spine::ProgressLedger,
+    carried: &fsl_replay_spine::spine::ProgressLedger,
 ) -> ClauseRunRequest {
     let ClauseRunSelection::Temporal { ledger, .. } = &mut request.selection else {
         panic!("a temporal selection");
@@ -4214,7 +4214,7 @@ fn run_clause_returns_the_updated_ledger_and_preserves_it_on_regression() {
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
         fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
-        &crate::spine::ProgressLedger::new(),
+        &fsl_replay_spine::spine::ProgressLedger::new(),
     ));
     // FR-330-AC-10: a progressed event-position request evaluates (FR-504)
     // and returns its ledger; it is never `ProfileNotEvaluated`. The clause
@@ -4283,8 +4283,8 @@ fn covered_positions_over_the_setting_report_incomplete_with_the_limit_fields() 
         scope: fsl_foundation::progress::ProgressClosure::Open,
         execution: fsl_foundation::progress::ProgressClosure::Open,
     };
-    let disposition = crate::spine::admit_progress(
-        &crate::spine::ProgressLedger::new(),
+    let disposition = fsl_replay_spine::spine::admit_progress(
+        &fsl_replay_spine::spine::ProgressLedger::new(),
         &binding,
         assertion,
         &positions,
@@ -4342,8 +4342,8 @@ fn the_covered_positions_capacity_counts_every_binding_of_the_ledger() {
             fsl_foundation::progress::ProgressCompleteness::Incomplete,
         )
     };
-    let held = crate::spine::admit_progress(
-        &crate::spine::ProgressLedger::new(),
+    let held = fsl_replay_spine::spine::admit_progress(
+        &fsl_replay_spine::spine::ProgressLedger::new(),
         &first,
         incomplete(),
         &[observed("a0", 0), observed("a1", 1)],
@@ -4352,7 +4352,7 @@ fn the_covered_positions_capacity_counts_every_binding_of_the_ledger() {
     .expect("two positions fit a capacity of three");
     let before = held.clone();
 
-    let disposition = crate::spine::admit_progress(
+    let disposition = fsl_replay_spine::spine::admit_progress(
         &held,
         &second,
         incomplete(),
@@ -4372,7 +4372,7 @@ fn the_covered_positions_capacity_counts_every_binding_of_the_ledger() {
     assert_eq!(held, before, "the ledger is unchanged");
 
     let accepted =
-        crate::spine::admit_progress(&held, &second, incomplete(), &[observed("b0", 0)], 3)
+        fsl_replay_spine::spine::admit_progress(&held, &second, incomplete(), &[observed("b0", 0)], 3)
             .expect("three covered positions fit a capacity of three");
     assert_eq!(accepted.len(), 2);
 }
@@ -4391,8 +4391,8 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
             fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         )
     };
-    let held = crate::spine::admit_progress(
-        &crate::spine::ProgressLedger::new(),
+    let held = fsl_replay_spine::spine::admit_progress(
+        &fsl_replay_spine::spine::ProgressLedger::new(),
         &binding,
         complete(),
         &[observed("p1", 80)],
@@ -4401,7 +4401,7 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
     .expect("the first assertion");
 
     let refused =
-        crate::spine::admit_progress(&held, &binding, complete(), &[observed("p2", 80)], 1_000)
+        fsl_replay_spine::spine::admit_progress(&held, &binding, complete(), &[observed("p2", 80)], 1_000)
             .expect_err("another identity at a stamp the retained assertion covered");
     let contradiction = (*refused)
         .into_progress_refusal()
@@ -4415,7 +4415,7 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
         Some("Completeness")
     );
 
-    crate::spine::admit_progress(&held, &binding, complete(), &[observed("p1", 80)], 1_000)
+    fsl_replay_spine::spine::admit_progress(&held, &binding, complete(), &[observed("p1", 80)], 1_000)
         .expect("the covered identity at the covered stamp is accepted");
 }
 
@@ -4442,7 +4442,7 @@ fn a_refused_request_returns_the_ledger_it_supplied() {
     };
     assert_eq!(regressed.ledger, Some(ledger));
 
-    let empty = crate::spine::ProgressLedger::new();
+    let empty = fsl_replay_spine::spine::ProgressLedger::new();
     let mut request = with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
@@ -4488,7 +4488,7 @@ fn a_finite_trace_and_a_lasso_report_no_authenticated_selection() {
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
         fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
-        &crate::spine::ProgressLedger::new(),
+        &fsl_replay_spine::spine::ProgressLedger::new(),
     ));
     assert!(progressed.authenticated_temporal_selection.is_some());
 }
@@ -4604,7 +4604,7 @@ fn a_finite_window_undefined_on_each_guard_retains_its_cause_and_locus() {
                 assert_eq!(actual_at, &(0), "closed={closed}");
                 assert_eq!(
                     actual_cause,
-                    &(crate::spine::TemporalUndefinedCause::Kernel(
+                    &(fsl_replay_spine::spine::TemporalUndefinedCause::Kernel(
                         filament_exact::Undefined::DivisionByZero,
                     )),
                     "closed={closed}"
@@ -4614,7 +4614,7 @@ fn a_finite_window_undefined_on_each_guard_retains_its_cause_and_locus() {
         };
         assert_eq!(window.disposition.exit_code(), 10);
         assert_eq!(window.disposition.truth(), None);
-        let crate::ClauseRunCounterexample::Observed(counterexample) = window
+        let fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(counterexample) = window
             .counterexample
             .as_ref()
             .expect("undefined guard evidence")
@@ -4642,7 +4642,7 @@ fn a_finite_window_undefined_on_each_guard_retains_its_cause_and_locus() {
 #[trace("TC-1295", "FR-330-AC-9")]
 #[test]
 fn timestamped_progress_is_admitted_into_the_ledger() {
-    let with_ledger_and_watermark = |watermark: u64, carried: &crate::spine::ProgressLedger| {
+    let with_ledger_and_watermark = |watermark: u64, carried: &fsl_replay_spine::spine::ProgressLedger| {
         let mut request = timestamped(&[0, 2, 5], &[0, 1, 0], 100, Some(100));
         let trace = timestamped_trace_mut(&mut request);
         trace.progress.watermark = watermark;
@@ -4654,7 +4654,7 @@ fn timestamped_progress_is_admitted_into_the_ledger() {
     };
     let first = report(with_ledger_and_watermark(
         100,
-        &crate::spine::ProgressLedger::new(),
+        &fsl_replay_spine::spine::ProgressLedger::new(),
     ));
     assert!(matches!(outcome(&first), TemporalVerdict::Holds));
     let retained = first
@@ -4741,12 +4741,12 @@ fn two_clauses_with_one_body_keep_separate_progress_bindings() {
     ));
     let after = renamed.ledger.expect("the renamed clause is accepted");
     let keys =
-        |ledger: &crate::spine::ProgressLedger| ledger.bindings().cloned().collect::<Vec<_>>();
+        |ledger: &fsl_replay_spine::spine::ProgressLedger| ledger.bindings().cloned().collect::<Vec<_>>();
     assert_eq!(keys(&after), keys(&updated));
 }
 
 /// `Bounded` asserting a watermark below the 100 it retained: refused.
-fn report_of_progress(ledger: &crate::spine::ProgressLedger) -> ClauseRunReport {
+fn report_of_progress(ledger: &fsl_replay_spine::spine::ProgressLedger) -> ClauseRunReport {
     let report = report(with_progress(
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         60,
@@ -4883,7 +4883,7 @@ fn the_undefined_label_is_written_only_for_the_undefined_category() {
         frame_field_values: None,
         disposition,
         usage: super::super::ClauseRunUsage::default(),
-        consequent_source_events: crate::spine::ConsequentSourceEvents::Unavailable,
+        consequent_source_events: crate::spine::clause::ConsequentSourceEvents::Unavailable,
         finite_window: None,
         counterexample: None,
         decisive: None,
@@ -4893,7 +4893,7 @@ fn the_undefined_label_is_written_only_for_the_undefined_category() {
     };
     let insufficient = synthetic(ClauseDisposition::Temporal(TemporalVerdict::Undefined {
         at: 3,
-        cause: crate::spine::TemporalUndefinedCause::InsufficientData {
+        cause: fsl_replay_spine::spine::TemporalUndefinedCause::InsufficientData {
             atom: 0,
             count: 1,
             min_count: 2,
@@ -4930,7 +4930,7 @@ fn synthetic_report(disposition: ClauseDisposition) -> ClauseRunReport {
         frame_field_values: None,
         disposition,
         usage: super::super::ClauseRunUsage::default(),
-        consequent_source_events: crate::spine::ConsequentSourceEvents::Unavailable,
+        consequent_source_events: crate::spine::clause::ConsequentSourceEvents::Unavailable,
         finite_window: None,
         counterexample: None,
         decisive: None,
@@ -4992,7 +4992,7 @@ fn violated_undefined_and_insufficient_data_items_carry_their_record_members() {
 
     let insufficient = synthetic_report(ClauseDisposition::Temporal(TemporalVerdict::Undefined {
         at: 0,
-        cause: crate::spine::TemporalUndefinedCause::InsufficientData {
+        cause: fsl_replay_spine::spine::TemporalUndefinedCause::InsufficientData {
             atom: 0,
             count: 1,
             min_count: 2,
@@ -5068,7 +5068,7 @@ fn incomplete_unsupported_and_declined_rows_carry_their_labels_and_causes() {
 #[trace("TC-770", "FR-286-AC-9")]
 #[test]
 fn every_indeterminate_reason_is_spelled_as_the_result_report_spells_it() {
-    use crate::spine::TemporalIndeterminateReason as Reason;
+    use fsl_replay_spine::spine::TemporalIndeterminateReason as Reason;
     let reasons = [
         Reason::MissingValuation {
             position: 1,
@@ -5099,7 +5099,7 @@ fn every_indeterminate_reason_is_spelled_as_the_result_report_spells_it() {
         ));
         let item = item_json("W", &run);
         let record: serde_json::Value = serde_json::from_slice(
-            &crate::spine::write_clause_run_result(&run).expect("the record writes"),
+            &fsl_replay_spine::spine::write_clause_run_result(&run).expect("the record writes"),
         )
         .expect("the record is JSON");
         let mut cause = item["cause"].clone();
@@ -5181,7 +5181,7 @@ fn a_violation_without_its_counterexample_is_a_record_error() {
     assert!(matches!(
         crate::OutcomeDocument::from_clause_runs(None, [("V", &run)]),
         Err(crate::ClauseRunNotAnItem::Record(error))
-            if matches!(error.as_ref(), crate::spine::NativeRunResultError::Counterexample)
+            if matches!(error.as_ref(), fsl_replay_spine::spine::NativeRunResultError::Counterexample)
     ));
 }
 
@@ -5266,9 +5266,9 @@ fn a_temporal_violation_carries_its_decisive_information() {
             .counterexample
             .as_ref()
             .map(|counterexample| match counterexample {
-                crate::ClauseRunCounterexample::Observed(observed) =>
+                fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(observed) =>
                     observed.trace_position.index(),
-                crate::ClauseRunCounterexample::Model(model) => model.trace_position.index(),
+                fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Model(model) => model.trace_position.index(),
             }),
         Some(2)
     );
@@ -5328,7 +5328,7 @@ fn a_temporal_violation_carries_its_decisive_information() {
     assert!(item_json("Decisive", &held).get("decisive").is_none());
 
     // FR-267-AC-19: the written record holds no `decisive` anywhere.
-    let written = crate::spine::write_clause_run_result(&forall).expect("the record writes");
+    let written = fsl_replay_spine::spine::write_clause_run_result(&forall).expect("the record writes");
     let written = String::from_utf8(written).expect("UTF-8");
     assert!(!written.contains("decisive\""), "{written}");
 
@@ -5340,26 +5340,26 @@ fn a_temporal_violation_carries_its_decisive_information() {
         2
     );
     assert!(value["disposition"]["temporal"].get("decisive").is_none());
-    let crate::spine::NativeRunResult::Clause(record) =
-        crate::spine::read_native_run_result(written.as_bytes()).expect("the result reads")
+    let fsl_replay_spine::spine::NativeRunResult::Clause(record) =
+        fsl_replay_spine::spine::read_native_run_result(written.as_bytes()).expect("the result reads")
     else {
         panic!("a clause result");
     };
-    let Some(crate::spine::TemporalRecord::Violated { position, .. }) = record.temporal() else {
+    let Some(fsl_replay_spine::spine::TemporalRecord::Violated { position, .. }) = record.temporal() else {
         panic!("a violated temporal result");
     };
     assert_eq!(*position, 2);
     let decoded_verdict = record
         .temporal()
-        .and_then(crate::spine::TemporalRecord::verdict)
+        .and_then(fsl_replay_spine::spine::TemporalRecord::verdict)
         .expect("the violated record retains its verdict");
     assert_temporal_metadata(&decoded_verdict, outcome(&forall));
-    let Some(crate::spine::TemporalRecord::Violated { counterexample, .. }) = record.temporal()
+    let Some(fsl_replay_spine::spine::TemporalRecord::Violated { counterexample, .. }) = record.temporal()
     else {
         unreachable!("the temporal result was checked above");
     };
     assert_eq!(counterexample.trace_position(), 2);
-    let crate::ClauseRunCounterexample::Observed(expected) = forall
+    let fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(expected) = forall
         .counterexample
         .as_ref()
         .expect("the report counterexample")
@@ -5395,7 +5395,7 @@ fn a_temporal_violation_carries_its_decisive_information() {
 
     let mut injected = value;
     injected["disposition"]["temporal"]["decisive"] = serde_json::json!({});
-    let error = match crate::spine::read_native_run_result(
+    let error = match fsl_replay_spine::spine::read_native_run_result(
         &serde_json::to_vec(&injected).expect("JSON bytes"),
     ) {
         Err(error) => error,
@@ -5482,7 +5482,7 @@ fn every_trace_shape_reads_decisive_information_at_its_decisive_observation() {
         finite(Unit::Bounded, "Bounded", &[0, 1, 2]),
         100,
         fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
-        &crate::spine::ProgressLedger::new(),
+        &fsl_replay_spine::spine::ProgressLedger::new(),
     ));
     match outcome(&progressed) {
         TemporalVerdict::Violated { at: actual_at } => {
@@ -5496,7 +5496,7 @@ fn every_trace_shape_reads_decisive_information_at_its_decisive_observation() {
         finite(Unit::DescentBounded, "Each", &[0, 1, 2]),
         100,
         fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
-        &crate::spine::ProgressLedger::new(),
+        &fsl_replay_spine::spine::ProgressLedger::new(),
     ));
     match outcome(&progressed_each) {
         TemporalVerdict::Violated { at: actual_at } => {
@@ -5676,7 +5676,7 @@ fn a_lasso_position_wraps_into_its_loop() {
 /// the one naming the reader accepts until the IR clock-unit-node resolution
 /// is ruled on (QSL-1662).
 struct MixedUnitClock {
-    checked: crate::spine::CheckedUnit,
+    checked: fsl_replay_spine::spine::CheckedUnit,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     selections: Vec<fsl_package_base::TemporalClockSelection>,
     millisecond: String,
@@ -5702,7 +5702,7 @@ fn mixed_unit_clock_with_declarations(
     profiles: &str,
     declarations: &str,
 ) -> MixedUnitClock {
-    use crate::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+    use fsl_replay_spine::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
 
     let package = super::receiver_frames::fixture::PACKAGE;
     let mut document = super::receiver_frames::fixture::document(&[], &[]);
@@ -5764,17 +5764,17 @@ fn mixed_unit_clock_with_declarations(
         .expect("I1 admits the package")
         .into_value();
     let checked = check(
-        crate::spine::CheckSubject {
+        fsl_replay_spine::spine::CheckSubject {
             parsed: &parsed,
             execution_points: Some(&BTreeMap::new()),
         },
-        crate::spine::UnitCheckOptions {
+        fsl_replay_spine::spine::UnitCheckOptions {
             temporal_selections: if checked_with_selections {
                 &selections
             } else {
                 &[]
             },
-            ..crate::spine::UnitCheckOptions::new(
+            ..fsl_replay_spine::spine::UnitCheckOptions::new(
                 library.to_owned(),
                 &models,
                 &DependencyInput::default(),
@@ -5802,7 +5802,7 @@ fn mixed_unit_clock_with_declarations(
 #[trace("TC-1267", "FR-337-AC-15")]
 #[test]
 fn the_spine_converts_a_duration_window_to_the_selected_clock_unit() {
-    use crate::spine::{package_with_temporal_selections, PackageEmissionLimits};
+    use fsl_replay_spine::spine::{package_with_temporal_selections, PackageEmissionLimits};
 
     let MixedUnitClock {
         checked,
@@ -6182,8 +6182,8 @@ fn event_path_forwards_clock_in(library: &str) {
             name: "Window".to_owned(),
             trace: TraceInput::Timestamped {
                 observations: (0..=3)
-                    .map(|stamp| crate::spine::TimestampedObservation {
-                        document: crate::spine::sample_position(r#"{"v":{"integer":"0"}}"#),
+                    .map(|stamp| fsl_replay_spine::spine::TimestampedObservation {
+                        document: fsl_replay_spine::spine::sample_position(r#"{"v":{"integer":"0"}}"#),
                         stamp,
                         order_key: None,
                     })
@@ -6196,8 +6196,8 @@ fn event_path_forwards_clock_in(library: &str) {
                     scope: fsl_foundation::progress::ProgressClosure::Closed,
                     execution: fsl_foundation::progress::ProgressClosure::Closed,
                 },
-                window: Box::new(crate::spine::TimestampedWindow {
-                    binding: Some(crate::spine::TraceBinding {
+                window: Box::new(fsl_replay_spine::spine::TimestampedWindow {
+                    binding: Some(fsl_replay_spine::spine::TraceBinding {
                         profile: "filament.temporal.timestamped-event.finite-window/v1".to_owned(),
                         clock_name: "plant-ms".to_owned(),
                         parameters: fsl_package::ClockConfiguration::TimestampedEvent {
@@ -6217,9 +6217,9 @@ fn event_path_forwards_clock_in(library: &str) {
         accounting: default_accounting(1_000_000),
         clocks: Default::default(),
     };
-    let with = crate::spine::run_clause(crate::spine::ClauseRun {
+    let with = fsl_replay_spine::spine::run_clause(crate::spine::clause::ClauseRun {
         temporal_selections: &selections,
-        ..crate::spine::ClauseRun::from(request())
+        ..crate::spine::clause::ClauseRun::from(request())
     })
     .expect("the event request is formed");
     assert!(
@@ -6250,9 +6250,9 @@ fn event_path_forwards_clock_in(library: &str) {
         .as_ref();
     assert_eq!(actual_library, library);
 
-    let without = crate::spine::run_clause(crate::spine::ClauseRun {
+    let without = fsl_replay_spine::spine::run_clause(crate::spine::clause::ClauseRun {
         temporal_selections: &[],
-        ..crate::spine::ClauseRun::from(request())
+        ..crate::spine::clause::ClauseRun::from(request())
     })
     .expect("the event request is formed without a selected clock");
     let ClauseDisposition::Compile(failure) = &without.disposition else {
@@ -6313,7 +6313,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
     assert!(text.contains(header));
     let text = text.replacen(header, &format!("{header}{}", Unit::Safety.profile()), 1);
     let text = format!("{text}{}", Unit::Safety.clauses());
-    let unit = crate::spine::compose(
+    let unit = fsl_replay_spine::spine::compose(
         fsl_foundation::SourceIdentity::new("test", "empty-model-closure"),
         "empty-model-closure.native",
         text.as_bytes(),

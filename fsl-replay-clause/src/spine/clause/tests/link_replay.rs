@@ -23,7 +23,7 @@ fn replay_frame(
     envelope: &WitnessEnvelope<FrameCounterexample>,
     limits: crate::ReplayLimits,
 ) -> Result<FrameReplayResult, crate::ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::replay_frame(wire, &packages, envelope, limits)
 }
 

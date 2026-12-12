@@ -4,7 +4,7 @@
 //! frame modifies exactly `versionNumber` and creates and deletes nothing.
 
 use super::*;
-use crate::spine::{CallOutcome, CallRefusal, OperationName};
+use fsl_replay_spine::spine::{CallOutcome, CallRefusal, OperationName};
 use filament_exact::Identifier;
 use fsl_semantics::model::observation::{
     AdmissionFailure, AdmissionRecord, FrameChange, FrameWitness,
@@ -288,7 +288,7 @@ fn native_result_two_round_trips_complete_frame_witness() {
         let mut expected = base.clone();
         expected.change = change;
         report.disposition = ClauseDisposition::FrameViolation(Box::new(expected.clone()));
-        let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+        let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["disposition"]["category"], "violation");
         assert_eq!(value["disposition"]["truth"], false);
@@ -302,8 +302,8 @@ fn native_result_two_round_trips_complete_frame_witness() {
         assert_eq!(wire["invocation"]["identity"], expected.invocation.identity);
         assert_eq!(wire["pre"]["identity"], expected.pre.identity);
         assert_eq!(wire["post"]["identity"], expected.post.identity);
-        let crate::spine::NativeRunResult::Clause(read) =
-            crate::spine::read_native_run_result(&bytes).unwrap()
+        let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+            fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
         else {
             panic!("clause result")
         };
@@ -324,11 +324,11 @@ fn native_result_two_frame_refuses_top_level_separating_witness() {
         &[object("root", 1, None), object("child", 2, None)],
         |_| {},
     ));
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     value["basis"] = json!("decisive-counterexample");
     value["witness"] = super::witness::decisive_witness_wire();
-    let error = crate::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
+    let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
         .err()
         .expect("frame violation must refuse a top-level separating witness");
     assert!(error.to_string().contains("basis"), "{error}");
@@ -346,7 +346,7 @@ fn native_result_two_refuses_broken_frame_witness_members() {
         &[object("root", 1, None), object("child", 2, None)],
         |_| {},
     ));
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let valid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let path = ["disposition", "refusal", "frame_witness"];
     for member in [
@@ -361,7 +361,7 @@ fn native_result_two_refuses_broken_frame_witness_members() {
         let mut edited = valid.clone();
         let witness = &mut edited[path[0]][path[1]][path[2]];
         witness.as_object_mut().unwrap().remove(member);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
             .err()
             .expect("missing frame member must refuse");
         assert!(
@@ -375,7 +375,7 @@ fn native_result_two_refuses_broken_frame_witness_members() {
             .as_object_mut()
             .unwrap()
             .remove(member);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
             .err()
             .expect("missing change member must refuse");
         assert!(error.to_string().contains("change"), "{member}: {error}");
@@ -411,7 +411,7 @@ fn native_result_two_refuses_broken_frame_witness_members() {
     for (name, edit) in edits {
         let mut edited = valid.clone();
         edit(&mut edited);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
             .err()
             .expect("malformed frame witness must refuse");
         assert!(
@@ -425,18 +425,18 @@ fn native_result_two_refuses_broken_frame_witness_members() {
         .unwrap()
         .remove("frame_witness");
     assert!(
-        crate::spine::read_native_run_result(&serde_json::to_vec(&missing).unwrap())
+        fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&missing).unwrap())
             .err()
             .expect("missing frame witness must refuse")
             .to_string()
             .contains("frame_witness")
     );
 
-    let other_bytes = crate::spine::write_clause_run_result(&run(changed_version())).unwrap();
+    let other_bytes = fsl_replay_spine::spine::write_clause_run_result(&run(changed_version())).unwrap();
     let mut other: serde_json::Value = serde_json::from_slice(&other_bytes).unwrap();
     other["disposition"]["refusal"] = valid["disposition"]["refusal"].clone();
     assert!(
-        crate::spine::read_native_run_result(&serde_json::to_vec(&other).unwrap())
+        fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&other).unwrap())
             .err()
             .expect("frame witness on success must refuse")
             .to_string()
@@ -535,7 +535,7 @@ fn native_result_two_round_trips_a_link_change() {
         let ClauseDisposition::FrameViolation(expected) = &report.disposition else {
             panic!("frame violation")
         };
-        let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+        let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["disposition"]["category"], "violation");
         assert_eq!(value["disposition"]["truth"], false);
@@ -555,8 +555,8 @@ fn native_result_two_round_trips_a_link_change() {
                 "modifies": [{"package": "orders", "node": "Pump/backup"}],
             })
         );
-        let crate::spine::NativeRunResult::Clause(read) =
-            crate::spine::read_native_run_result(&bytes).unwrap()
+        let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+            fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
         else {
             panic!("clause result")
         };
@@ -572,7 +572,7 @@ fn native_result_two_refuses_broken_link_changes() {
     use fsl_semantics::model::observation::LinkDifference;
 
     let bytes =
-        crate::spine::write_clause_run_result(&link_report(LinkDifference::Removed)).unwrap();
+        fsl_replay_spine::spine::write_clause_run_result(&link_report(LinkDifference::Removed)).unwrap();
     let valid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     type Edit = (String, Box<dyn Fn(&mut serde_json::Value)>);
     let mut edits: Vec<Edit> = Vec::new();
@@ -639,7 +639,7 @@ fn native_result_two_refuses_broken_link_changes() {
     for (name, edit) in &edits {
         let mut edited = valid.clone();
         edit(&mut edited);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
             .err()
             .expect("a broken link change must refuse");
         assert!(

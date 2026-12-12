@@ -70,10 +70,10 @@ use super::NativeConstructionFailure;
 use super::{
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, ConsequentSourceEvents, TemporalVerdict,
 };
-use crate::spine::progress::{
+use fsl_replay_spine::spine::progress::{
     ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressLedger, ProgressLowerBoundary,
 };
-use crate::spine::trace_input::{
+use fsl_replay_spine::spine::trace_input::{
     indexed_sample, sample_index, LateInputs, OverObject, TimedObservation, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
     TraceBinding, TraceInput,
@@ -326,7 +326,7 @@ pub struct ClauseState<'a> {
     seen: Vec<Seen>,
     timed_stamps: Vec<ExactRational>,
     through: Option<ExactRational>,
-    tape: crate::spine_eval_api::SpineEvalLetterTape,
+    tape: fsl_replay_spine::spine_eval_api::SpineEvalLetterTape,
     /// The samples held by value, by position.
     values: BTreeMap<u64, Value>,
     /// The positions held by value because a reading there did not reduce.
@@ -341,7 +341,7 @@ pub struct ClauseState<'a> {
     /// The positions seen and the progress the latest report read.
     evaluated: Option<(usize, Option<ProgressAssertion>)>,
     /// The carried evaluation of a streamed reading.
-    stream: Option<crate::spine_eval_api::SpineEvalClauseStream>,
+    stream: Option<fsl_replay_spine::spine_eval_api::SpineEvalClauseStream>,
     /// The position at which a streamed reading stopped, held by value so
     /// its stop is read again for each report.
     stop: Option<(u64, Value)>,
@@ -353,16 +353,16 @@ pub struct ClauseState<'a> {
     /// The last atom a trace-subject stream read short of data.
     undefined_atom: Option<usize>,
     /// The first undefined reading a trace-subject stream met.
-    first_undefined: Option<crate::spine_eval_api::SpineEvalFirstUndefined>,
+    first_undefined: Option<fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined>,
     /// The canonical text of each record sample held by value, by
     /// position, for a state that cites its samples by index.
     texts: BTreeMap<u64, String>,
     /// FR-820: the carried finite-window evaluation of the report's run over
     /// a `Progressed` or `Timestamped` trace.
-    window: RefCell<crate::spine_eval_api::SpineEvalCarriedWindow>,
+    window: RefCell<fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow>,
     /// FR-820: the carried finite-window evaluation of FR-504's open-scope
     /// reading, which `decided` reports.
-    open_window: RefCell<crate::spine_eval_api::SpineEvalCarriedWindow>,
+    open_window: RefCell<fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow>,
     /// The snapshot document the latest advance added, which a restore
     /// removes again.
     fresh_snapshot: Option<DocumentRef>,
@@ -370,7 +370,7 @@ pub struct ClauseState<'a> {
     objects: snapshot::SnapshotRead,
     /// The decisive atom of a snapshot state's activation violated for
     /// good, once its descent found it.
-    snapshot_cache: RefCell<Option<(u64, Option<crate::spine_eval_api::SpineEvalDecisiveAtom>)>>,
+    snapshot_cache: RefCell<Option<(u64, Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>)>>,
     /// FR-820: what the report's runs admitted of the trace and the ledger.
     admission: RefCell<CarriedAdmission>,
     /// FR-820: what FR-504's open-scope runs admitted of the trace.
@@ -400,24 +400,24 @@ pub struct ClauseMark {
     ledger: Option<ProgressLedger>,
     report: Arc<ClauseRunReport>,
     evaluated: Option<(usize, Option<ProgressAssertion>)>,
-    stream: Option<crate::spine_eval_api::SpineEvalClauseStream>,
+    stream: Option<fsl_replay_spine::spine_eval_api::SpineEvalClauseStream>,
     stop: Option<(u64, Value)>,
     exhausted: Option<filament_exact::Incomplete>,
     atom_values: BTreeMap<(usize, u64), Option<bool>>,
     undefined_atom: Option<usize>,
-    first_undefined: Option<crate::spine_eval_api::SpineEvalFirstUndefined>,
+    first_undefined: Option<fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined>,
     texts: BTreeMap<u64, String>,
     /// A `Timestamped` state's positions since the last evaluation, which an
     /// evaluation puts in canonical order.
     tail: Option<(
         usize,
         Vec<Seen>,
-        Vec<crate::spine_eval_api::SpineEvalTapeEntry>,
+        Vec<fsl_replay_spine::spine_eval_api::SpineEvalTapeEntry>,
     )>,
-    window: crate::spine_eval_api::SpineEvalCarriedWindow,
-    open_window: crate::spine_eval_api::SpineEvalCarriedWindow,
+    window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
+    open_window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
     objects: snapshot::SnapshotRead,
-    snapshot_cache: Option<(u64, Option<crate::spine_eval_api::SpineEvalDecisiveAtom>)>,
+    snapshot_cache: Option<(u64, Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>)>,
     admission: AdmissionMark,
     open_admission: AdmissionMark,
 }
@@ -514,7 +514,7 @@ pub fn incomplete_of(value: &Json) -> Option<filament_exact::Incomplete> {
 /// FR-330-AC-18: the identity of the record sample at `index`, its index.
 fn index_reference(index: u64) -> DocumentRef {
     DocumentRef {
-        authority: crate::spine::SAMPLE_AUTHORITY.to_owned(),
+        authority: fsl_replay_spine::spine::SAMPLE_AUTHORITY.to_owned(),
         identity: index.to_string(),
     }
 }
@@ -1001,7 +1001,7 @@ impl<'a> ClauseState<'a> {
         reference: DocumentRef,
         absent: &[u64],
     ) -> Result<DocumentRef, ClauseRefusal> {
-        if !self.indexed() || reference.authority != crate::spine::SAMPLE_AUTHORITY {
+        if !self.indexed() || reference.authority != fsl_replay_spine::spine::SAMPLE_AUTHORITY {
             return Ok(reference);
         }
         // FR-993: a progress-carrying trace's ledger entry carries the
@@ -2053,7 +2053,7 @@ impl<'a> ClauseState<'a> {
                 let Some(position) = tail.get_mut(*index) else {
                     continue;
                 };
-                if position.reference.authority == crate::spine::SAMPLE_AUTHORITY {
+                if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY {
                     let place = first.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
                     // FR-993: a `Timestamped` trace carries progress, so its
                     // ledger entry carries the fingerprint.
@@ -2297,7 +2297,7 @@ impl<'a> ClauseState<'a> {
             .zip(self.tape.entries())
             .skip(from)
             .filter(|(position, entry)| {
-                position.reference.authority == crate::spine::SAMPLE_AUTHORITY
+                position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY
                     && matches!(entry, TapeEntry::Read(_))
             })
             .count();
@@ -2828,13 +2828,13 @@ fn letter_of(value: &Json) -> Option<TapeLetter> {
 fn capture_json(value: &Value) -> Option<Json> {
     match value {
         Value::Timestamp(stamp) => Some(json!({"timestamp": stamp.nanoseconds().to_string()})),
-        value => crate::result::encode_state_value(value).map(Json::String),
+        value => fsl_replay_base::result::encode_state_value(value).map(Json::String),
     }
 }
 
 fn capture_of(package: &fsl_package::CheckedPackage, value: &Json) -> Option<Value> {
     match value {
-        Json::String(element) => crate::result::decode_state_value(package, element),
+        Json::String(element) => fsl_replay_base::result::decode_state_value(package, element),
         Json::Object(object) if object.len() == 1 => {
             let text = object.get("timestamp")?.as_str()?;
             filament_exact::Timestamp::from_canonical_text(text)
@@ -2897,7 +2897,7 @@ mod tests {
         );
         declarations.types = TypeEnvironment::new(
             [CompositeDeclaration::new(
-                crate::fixture_node(8),
+                fsl_replay_base::test_support::fixture_node(8),
                 "CaptureFixture",
                 CompositeShape::Record(vec![FieldDeclaration::new(
                     "flag",
@@ -2947,7 +2947,7 @@ mod tests {
     #[test]
     fn enum_decimal_and_timestamp_captures_round_trip() {
         let package = package();
-        let variant = VariantId::new(crate::fixture_node(7), "busy").expect("a variant has a name");
+        let variant = VariantId::new(fsl_replay_base::test_support::fixture_node(7), "busy").expect("a variant has a name");
         let values = [
             Value::Enum(EnumMember::new(variant, 1)),
             Value::Decimal(Decimal::new(Integer::from(-1250_i64), 2)),

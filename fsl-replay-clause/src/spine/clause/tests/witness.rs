@@ -13,10 +13,10 @@ use super::frame_replay::{
     config_version_unit, packet, unit_for, unit_for_with_function_modes, witness_source, Unit,
 };
 use super::*;
-use crate::execute::{separate, settle_separation, stopped_reason, SeparationOutcome};
+use fsl_replay_engine::execute::{separate, settle_separation, stopped_reason, SeparationOutcome};
 use crate::model_check::{derive_separating_witness, Derived};
 use fsl_replay_base::proof_result::SettlementBasis;
-use crate::result::{DecidingElement, SeparatingWitnessRecord};
+use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord};
 use crate::{
     CauseCodecError::ValueWire, DisagreementCause, InputSettlement, ObservationIdentity,
     ReplayRefusal, ReplayResult, ReplayResultVerdict, ReplaySource, RuntimeValuePath,
@@ -39,7 +39,7 @@ pub(super) fn records_equal(
     match (actual, expected) {
         (None, None) => true,
         (Some(actual), Some(expected)) => {
-            crate::execute::separating_records_equal_with_funding(actual, expected, owner)
+            fsl_replay_engine::execute::separating_records_equal_with_funding(actual, expected, owner)
                 .expect("the fixture comparison stays within its supplied output owner")
         }
         _ => false,
@@ -196,7 +196,7 @@ fn replay_state_clause(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     limits: crate::ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::replay_state_clause(wire, &packages, envelope, limits)
 }
 
@@ -205,7 +205,7 @@ fn derive_state_clause_witness(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     limits: crate::ReplayLimits,
 ) -> Result<Option<SeparatingWitnessRecord>, crate::DerivationRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
+    let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::derive_state_clause_witness(wire, &packages, envelope, limits)
 }
 
@@ -783,11 +783,11 @@ fn assert_snapshot_refusal(
     let report = run_with_snapshot_edit(edit);
     assert_eq!(
         report.disposition.stage(),
-        crate::spine::ClauseRunStage::Admit
+        fsl_replay_spine::spine::ClauseRunStage::Admit
     );
     // A current snapshot refuses as `SnapshotAdmission`, which keeps the
     // document labels for FR-663's locus.
-    let crate::spine::ClauseDisposition::SnapshotAdmission {
+    let crate::spine::clause::ClauseDisposition::SnapshotAdmission {
         failure: fsl_semantics::model::observation::AdmissionFailure::Refused(record),
         ..
     } = &report.disposition
@@ -805,15 +805,15 @@ fn assert_snapshot_refusal(
     assert_eq!(record.fields.get("field").map(String::as_str), Some(member));
     assert_eq!(record.fields.get("path").map(String::as_str), Some(path));
 
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         value.pointer("/disposition/refusal/fields/path"),
         Some(&json!(path)),
         "the native result retains the snapshot JSON pointer for {cause}"
     );
-    let read = crate::spine::read_native_run_result(&bytes).unwrap();
-    let crate::spine::NativeRunResult::Clause(read) = read else {
+    let read = fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap();
+    let fsl_replay_spine::spine::NativeRunResult::Clause(read) = read else {
         panic!("the report must read as a clause-run document");
     };
     assert_eq!(
@@ -888,13 +888,13 @@ fn snapshot_admission_refusal_witnesses_name_object_member_and_path() {
     let report = run("AllBelow", Snapshot::Low, "child");
     assert_ne!(
         report.disposition.stage(),
-        crate::spine::ClauseRunStage::Admit
+        fsl_replay_spine::spine::ClauseRunStage::Admit
     );
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert!(value.pointer("/disposition/refusal").is_none());
-    let read = crate::spine::read_native_run_result(&bytes).unwrap();
-    let crate::spine::NativeRunResult::Clause(read) = read else {
+    let read = fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap();
+    let fsl_replay_spine::spine::NativeRunResult::Clause(read) = read else {
         panic!("the report must read as a clause-run document");
     };
     assert!(read.fields().is_none());
@@ -914,7 +914,7 @@ fn a_refused_field_value_locus_names_the_object_and_the_member() {
         let report = run_with_snapshot_edit(|document| {
             document["populations"][0]["objects"][0]["fields"]["versionNumber"] = value;
         });
-        let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+        let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
         let result: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(result["disposition"]["refusal"]["cause"], cause, "{result}");
         assert_eq!(
@@ -940,7 +940,7 @@ fn a_refused_field_value_locus_names_the_object_and_the_member() {
             .unwrap()
             .push(duplicate);
     });
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let result: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         result["disposition"]["refusal"]["locus"],
@@ -960,7 +960,7 @@ fn a_refused_field_value_locus_names_the_object_and_the_member() {
 
 pub(super) fn decisive_witness_wire() -> serde_json::Value {
     let report = run("AllBelow", Snapshot::High, "mid");
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     value["witness"].clone()
 }
@@ -971,7 +971,7 @@ pub(super) fn decisive_witness_wire() -> serde_json::Value {
 #[test]
 fn native_result_two_reader_rejects_invalid_witness_scalar_and_path() {
     let report = run("AllBelow", Snapshot::High, "mid");
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let valid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     for (member, edit) in [
         ("deciding_element", 0),
@@ -999,7 +999,7 @@ fn native_result_two_reader_rejects_invalid_witness_scalar_and_path() {
                 subject["universe"] = json!("bad-digest");
             }
         }
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
             .err()
             .expect("malformed witness scalar or path must refuse");
         assert!(error.to_string().contains(member), "{member}: {error}");
@@ -1028,7 +1028,7 @@ fn native_result_two_writes_decisive_closed_and_unavailable_reports() {
             false,
         ),
     ] {
-        let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+        let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
         let document = filament_canonical::read(&bytes, u64::MAX).unwrap();
         assert_eq!(
             bytes,
@@ -1047,8 +1047,8 @@ fn native_result_two_writes_decisive_closed_and_unavailable_reports() {
                 report.disposition.truth().unwrap()
             );
         }
-        let read = crate::spine::read_native_run_result(&bytes).unwrap();
-        let crate::spine::NativeRunResult::Clause(read) = read else {
+        let read = fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap();
+        let fsl_replay_spine::spine::NativeRunResult::Clause(read) = read else {
             panic!("the report must read as a clause-run document");
         };
         assert_eq!(read.basis(), basis);
@@ -1072,7 +1072,7 @@ fn native_result_two_writes_decisive_closed_and_unavailable_reports() {
 #[test]
 fn native_result_two_one_declared_type_round_trips_the_writer_bytes() {
     let report = run("AllBelow", Snapshot::Low, "child");
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     assert_eq!(
         crate::spine::native_result::reencode_clause_document(&bytes),
         bytes
@@ -1088,8 +1088,8 @@ fn native_result_two_one_declared_type_round_trips_the_writer_bytes() {
         })
     );
     assert_eq!(value["basis"], "closed-scope");
-    let crate::spine::NativeRunResult::Clause(read) =
-        crate::spine::read_native_run_result(&bytes).unwrap()
+    let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+        fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
     else {
         panic!("a clause-run document");
     };
@@ -1105,17 +1105,17 @@ fn native_result_two_one_declared_type_round_trips_the_writer_bytes() {
 #[test]
 fn native_result_two_declared_type_refuses_an_injected_member_and_label() {
     let report = run("AllBelow", Snapshot::Low, "child");
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     value["disposition"]["injected"] = serde_json::json!(1);
     let injected = fsl_foundation::canonical_json::encode(&value).unwrap();
-    assert!(crate::spine::read_native_run_result(&injected).is_err());
+    assert!(fsl_replay_spine::spine::read_native_run_result(&injected).is_err());
     let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     value["format"] = serde_json::json!("native-run-result/3");
     let relabelled = fsl_foundation::canonical_json::encode(&value).unwrap();
     assert!(matches!(
-        crate::spine::read_native_run_result(&relabelled),
-        Err(crate::spine::NativeRunReadError::UnsupportedFormat(_))
+        fsl_replay_spine::spine::read_native_run_result(&relabelled),
+        Err(fsl_replay_spine::spine::NativeRunReadError::UnsupportedFormat(_))
     ));
 }
 
@@ -1125,7 +1125,7 @@ fn native_result_two_declared_type_refuses_an_injected_member_and_label() {
 #[test]
 fn native_result_two_refuses_null_for_each_absent_optional_member() {
     let report = run("AllBelow", Snapshot::Low, "child");
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let valid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     for member in [
         "support",
@@ -1148,7 +1148,7 @@ fn native_result_two_refuses_null_for_each_absent_optional_member() {
         let mut value = valid.clone();
         value[member] = serde_json::Value::Null;
         let bytes = fsl_foundation::canonical_json::encode(&value).unwrap();
-        let error = crate::spine::read_native_run_result(&bytes)
+        let error = fsl_replay_spine::spine::read_native_run_result(&bytes)
             .err()
             .unwrap_or_else(|| panic!("`null` for {member} must refuse"));
         assert!(error.to_string().contains(member), "{member}: {error}");
@@ -1166,29 +1166,29 @@ fn item_run_result_category_follows_the_catalog_code() {
         ("invalid_runtime_input", "wrong-role-mapping", "refusal"),
         ("incomplete_population", "incomplete-scope", "incomplete"),
     ] {
-        let outcome = crate::spine::ItemRunOutcome::Unadmitted {
+        let outcome = fsl_replay_spine::spine::ItemRunOutcome::Unadmitted {
             code: code.to_owned(),
             cause: cause.to_owned(),
             fields: std::collections::BTreeMap::new(),
         };
-        let value = crate::spine::item_run_result_value(&outcome, &usage, None).unwrap();
+        let value = fsl_replay_spine::spine::item_run_result_value(&outcome, &usage, None).unwrap();
         assert_eq!(value["disposition"]["category"], expected, "{code}");
         let bytes = fsl_foundation::canonical_json::encode(&value).unwrap();
-        let crate::spine::NativeRunResult::Clause(read) =
-            crate::spine::read_native_run_result(&bytes).unwrap()
+        let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+            fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
         else {
             panic!("expected a clause record");
         };
         assert_eq!((read.stage(), read.category()), ("admit", expected));
     }
-    let unknown = crate::spine::ItemRunOutcome::Unadmitted {
+    let unknown = fsl_replay_spine::spine::ItemRunOutcome::Unadmitted {
         code: "not_a_catalog_code".to_owned(),
         cause: "x".to_owned(),
         fields: std::collections::BTreeMap::new(),
     };
     assert!(matches!(
-        crate::spine::item_run_result_value(&unknown, &usage, None),
-        Err(crate::spine::NativeRunResultError::UnknownCatalogCode(code)) if code == "not_a_catalog_code"
+        fsl_replay_spine::spine::item_run_result_value(&unknown, &usage, None),
+        Err(fsl_replay_spine::spine::NativeRunResultError::UnknownCatalogCode(code)) if code == "not_a_catalog_code"
     ));
 }
 
@@ -1201,11 +1201,11 @@ fn native_result_two_reader_rejects_category_verdict_mismatch() {
         (run("AllBelow", Snapshot::Low, "child"), false),
         (run("AllBelow", Snapshot::High, "mid"), true),
     ] {
-        let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+        let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
         let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         value["disposition"]["truth"] = json!(wrong_value);
         value["disposition"]["outcome"]["value"]["value"] = json!(wrong_value);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
             .err()
             .expect("a mismatched category and completion must refuse");
         assert!(error.to_string().contains("disposition.outcome"), "{error}");
@@ -1219,10 +1219,10 @@ fn native_result_two_reader_rejects_category_verdict_mismatch() {
 #[test]
 fn native_result_two_member_inventory_refuses_independent_edits() {
     let report = run("AllBelow", Snapshot::High, "mid");
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let valid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let crate::spine::NativeRunResult::Clause(read) =
-        crate::spine::read_native_run_result(&bytes).unwrap()
+    let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+        fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
     else {
         panic!("clause result")
     };
@@ -1231,7 +1231,7 @@ fn native_result_two_member_inventory_refuses_independent_edits() {
     assert_eq!(read.truth(), Some(false));
     assert!(matches!(
         read.outcome(),
-        Some(crate::spine::NativeRunOutcome::Boolean(false))
+        Some(fsl_replay_spine::spine::NativeRunOutcome::Boolean(false))
     ));
     assert_eq!(read.basis(), "decisive-counterexample");
     assert!(read.has_witness());
@@ -1297,7 +1297,7 @@ fn native_result_two_member_inventory_refuses_independent_edits() {
             json!([])
         };
         for (edit, value) in [("deleted", deleted), ("null", null), ("wrong", wrong)] {
-            let error = crate::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
+            let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
                 .err()
                 .expect("assigned member mutation must refuse");
             assert!(
@@ -1316,15 +1316,15 @@ fn native_result_two_writer_refuses_inconsistent_basis_and_witness() {
     let mut decisive = run("AllBelow", Snapshot::High, "mid");
     decisive.witness = None;
     assert!(matches!(
-        crate::spine::write_clause_run_result(&decisive),
-        Err(crate::spine::NativeRunResultError::BasisWitness)
+        fsl_replay_spine::spine::write_clause_run_result(&decisive),
+        Err(fsl_replay_spine::spine::NativeRunResultError::BasisWitness)
     ));
 
     let mut closed = run("AllBelow", Snapshot::Low, "child");
     closed.witness = run("AllBelow", Snapshot::High, "mid").witness;
     assert!(matches!(
-        crate::spine::write_clause_run_result(&closed),
-        Err(crate::spine::NativeRunResultError::BasisWitness)
+        fsl_replay_spine::spine::write_clause_run_result(&closed),
+        Err(fsl_replay_spine::spine::NativeRunResultError::BasisWitness)
     ));
 }
 
@@ -1375,7 +1375,7 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
             "segments": [{"body_start": 0, "body_end": 1, "original_start": 0, "original_end": 1}]
         }
     });
-    let mut record: crate::spine::ExtractionRecord =
+    let mut record: fsl_replay_spine::spine::ExtractionRecord =
         serde_json::from_value(expected.clone()).unwrap();
     record.outcome.availability.reason = Some("partial".to_owned());
     record.outcome.diagnostics = vec![SemanticDiagnostic {
@@ -1397,13 +1397,13 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
 
     let report = run("AllBelow", Snapshot::High, "mid");
     let bytes =
-        crate::spine::write_clause_run_result_for_with_extraction(&report, None, Some(record))
+        fsl_replay_spine::spine::write_clause_run_result_for_with_extraction(&report, None, Some(record))
             .unwrap();
     let written: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(written["extraction"], expected);
 
-    let crate::spine::NativeRunResult::Clause(read) =
-        crate::spine::read_native_run_result(&bytes).unwrap()
+    let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+        fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
     else {
         panic!("expected a clause record");
     };
@@ -1414,8 +1414,8 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
         .as_object_mut()
         .unwrap()
         .remove("targetSpan");
-    let crate::spine::NativeRunResult::Clause(read) =
-        crate::spine::read_native_run_result(&serde_json::to_vec(&absent).unwrap()).unwrap()
+    let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+        fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&absent).unwrap()).unwrap()
     else {
         panic!("expected the record without optional targetSpan");
     };
@@ -1430,7 +1430,7 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
         let mut invalid = written.clone();
         invalid["extraction"]["outcome"]["diagnostics"][0]["targetSpan"] = target;
         let Err(error) =
-            crate::spine::read_native_run_result(&serde_json::to_vec(&invalid).unwrap())
+            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&invalid).unwrap())
         else {
             panic!("invalid optional targetSpan must refuse");
         };
@@ -1443,7 +1443,7 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
 #[trace("TC-109", "FR-267-AC-17")]
 #[test]
 fn native_result_two_refuses_an_extraction_map_with_no_segments() {
-    let record: crate::spine::ExtractionRecord = serde_json::from_value(json!({
+    let record: fsl_replay_spine::spine::ExtractionRecord = serde_json::from_value(json!({
         "original": {"authority": "agent-ix", "identity": "ix://agent-ix/spec", "path": "spec.md", "bytes": []},
         "body": {"authority": "agent-ix", "identity": "body", "document": "Body", "bytes": []},
         "binding": {"clause": "check", "package": "fixture/package"},
@@ -1454,14 +1454,14 @@ fn native_result_two_refuses_an_extraction_map_with_no_segments() {
     .unwrap();
     let report = run("AllBelow", Snapshot::High, "mid");
     let bytes =
-        crate::spine::write_clause_run_result_for_with_extraction(&report, None, Some(record))
+        fsl_replay_spine::spine::write_clause_run_result_for_with_extraction(&report, None, Some(record))
             .unwrap();
-    assert!(crate::spine::read_native_run_result(&bytes).is_ok());
+    assert!(fsl_replay_spine::spine::read_native_run_result(&bytes).is_ok());
 
     let mut document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     document["extraction"]["map"]["segments"] = json!([]);
     let edited = serde_json::to_vec(&document).unwrap();
-    let Err(error) = crate::spine::read_native_run_result(&edited) else {
+    let Err(error) = fsl_replay_spine::spine::read_native_run_result(&edited) else {
         panic!("an empty segment array must be refused");
     };
     assert!(
@@ -1476,7 +1476,7 @@ fn native_result_two_refuses_an_extraction_map_with_no_segments() {
 #[test]
 fn native_result_two_reader_refuses_witness_basis_and_version_edits() {
     let report = run("AllBelow", Snapshot::High, "mid");
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let valid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     type WireEdit = (&'static str, fn(&mut serde_json::Value));
     let edits: &[WireEdit] = &[
@@ -1509,7 +1509,7 @@ fn native_result_two_reader_refuses_witness_basis_and_version_edits() {
     for (member, edit) in edits {
         let mut value = valid.clone();
         edit(&mut value);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
             .err()
             .expect("the edited document must refuse");
         assert!(
@@ -1532,9 +1532,9 @@ fn native_result_two_reader_keeps_deciding_element_beyond_128_levels() {
     );
     let unit = witness_unit();
     let report = run("AllBelow", Snapshot::High, "mid");
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
-    let crate::spine::NativeRunResult::Clause(original) =
-        crate::spine::read_native_run_result(&bytes).unwrap()
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
+    let fsl_replay_spine::spine::NativeRunResult::Clause(original) =
+        fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
     else {
         panic!("clause")
     };
@@ -1552,8 +1552,8 @@ fn native_result_two_reader_keeps_deciding_element_beyond_128_levels() {
     }
     value["witness"]["deciding_element"] = element;
     let bytes = serde_json::to_vec(&value).unwrap();
-    let crate::spine::NativeRunResult::Clause(read) =
-        crate::spine::read_native_run_result(&bytes).unwrap()
+    let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+        fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
     else {
         panic!("clause")
     };
@@ -1576,7 +1576,7 @@ fn native_result_two_command_details_keep_deep_wire_diagnostic() {
         "code":"runtime_invariant", "cause":"wrong-cause",
         "message":"broken", "details":details, "basis":"unavailable"
     });
-    let error = crate::spine::read_native_run_result(&serde_json::to_vec(&envelope).unwrap())
+    let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&envelope).unwrap())
         .err()
         .expect("the wrong catalog cause must refuse");
     assert!(error.to_string().contains("cause"), "{error}");
@@ -1587,7 +1587,7 @@ fn native_result_two_command_details_keep_deep_wire_diagnostic() {
 #[trace("TC-742", "FR-267-AC-9")]
 #[test]
 fn native_result_two_retains_refused_outcome_members() {
-    use crate::spine::{CallOutcome, CallRefusal};
+    use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::location::{
         ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -1597,7 +1597,7 @@ fn native_result_two_retains_refused_outcome_members() {
     report.disposition = ClauseDisposition::Evaluate(CallOutcome::Refused(CallRefusal::Record {
         code: CatalogCode::new("integer_out_of_domain", "outside-domain"),
         fields: BTreeMap::from([("expected", "Int[0, 9]".to_owned())]),
-        locus: Some(crate::spine::CallLocus {
+        locus: Some(fsl_replay_spine::spine::CallLocus {
             file: "fixture.native".to_owned(),
             span: fsl_foundation::LocatedSpan {
                 start: fsl_foundation::Position {
@@ -1615,7 +1615,7 @@ fn native_result_two_retains_refused_outcome_members() {
         location: Some(Location::at(Origin::Expression, &[2, 1])),
     }));
     report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         value["disposition"]["outcome"],
@@ -1627,14 +1627,14 @@ fn native_result_two_retains_refused_outcome_members() {
             "location":{"origin":{"kind":"expression"},"path":[2,1]}
         })
     );
-    let crate::spine::NativeRunResult::Clause(read) =
-        crate::spine::read_native_run_result(&bytes).unwrap()
+    let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+        fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
     else {
         panic!("expected clause result")
     };
     assert!(read.has_outcome_location());
     assert!(read.has_outcome_locus());
-    let Some(crate::spine::NativeRunOutcome::Refused {
+    let Some(fsl_replay_spine::spine::NativeRunOutcome::Refused {
         code,
         cause,
         fields,
@@ -1659,7 +1659,7 @@ fn native_result_two_retains_refused_outcome_members() {
     assert_eq!(read.outcome_location().unwrap().path, [2, 1]);
     assert!(matches!(
         &read.outcome_location().unwrap().origin,
-        crate::spine::CallOrigin::Expression
+        fsl_replay_spine::spine::CallOrigin::Expression
     ));
     for edit in ["fields", "locus", "location"] {
         let mut mutated = value.clone();
@@ -1667,7 +1667,7 @@ fn native_result_two_retains_refused_outcome_members() {
             .as_object_mut()
             .unwrap()
             .insert(edit.into(), serde_json::Value::Null);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&mutated).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&mutated).unwrap())
             .err()
             .unwrap();
         assert!(
@@ -1681,14 +1681,14 @@ fn native_result_two_retains_refused_outcome_members() {
             .as_object_mut()
             .unwrap()
             .remove(removed);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&mutated).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&mutated).unwrap())
             .err()
             .expect("an assigned outcome member cannot be deleted");
         assert!(error.to_string().contains(removed), "{removed}: {error}");
     }
     let mut fabricated = value.clone();
     fabricated["disposition"]["outcome"]["cause"] = json!("fabricated-cause");
-    let error = crate::spine::read_native_run_result(&serde_json::to_vec(&fabricated).unwrap())
+    let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&fabricated).unwrap())
         .err()
         .expect("a kernel refusal must retain its catalog cause");
     assert!(error.to_string().contains("cause"), "{error}");
@@ -1704,7 +1704,7 @@ fn native_result_two_retains_internal_fault() {
         filament_semantic_value::catalog::InternalFault::new("evaluate", "broken-map"),
     );
     report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         value["disposition"]["internal_fault"],
@@ -1714,14 +1714,14 @@ fn native_result_two_retains_internal_fault() {
     );
     assert!(value["disposition"].get("outcome").is_none());
     assert!(matches!(
-        crate::spine::read_native_run_result(&bytes),
-        Ok(crate::spine::NativeRunResult::Clause(_))
+        fsl_replay_spine::spine::read_native_run_result(&bytes),
+        Ok(fsl_replay_spine::spine::NativeRunResult::Clause(_))
     ));
     value["disposition"]["internal_fault"]
         .as_object_mut()
         .unwrap()
         .remove("invariant");
-    assert!(crate::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap()).is_err());
+    assert!(fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap()).is_err());
 }
 
 /// FR-267-AC-9: selection failures retain the FR-109 refusal record.
@@ -1729,7 +1729,7 @@ fn native_result_two_retains_internal_fault() {
 #[test]
 fn native_result_two_retains_selection_refusal_record() {
     let report = run("Missing", Snapshot::Low, "child");
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(value["disposition"]["stage"], "select");
     assert_eq!(
@@ -1739,8 +1739,8 @@ fn native_result_two_retains_selection_refusal_record() {
     assert_eq!(value["disposition"]["refusal"]["cause"], "missing-name");
     assert!(value["disposition"].get("code").is_none());
     assert!(matches!(
-        crate::spine::read_native_run_result(&bytes),
-        Ok(crate::spine::NativeRunResult::Clause(_))
+        fsl_replay_spine::spine::read_native_run_result(&bytes),
+        Ok(fsl_replay_spine::spine::NativeRunResult::Clause(_))
     ));
     for member in ["cause", "fields"] {
         let mut edited = value.clone();
@@ -1748,7 +1748,7 @@ fn native_result_two_retains_selection_refusal_record() {
             .as_object_mut()
             .unwrap()
             .remove(member);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
             .err()
             .unwrap();
         assert!(error.to_string().contains(member), "{member}: {error}");
@@ -1758,13 +1758,13 @@ fn native_result_two_retains_selection_refusal_record() {
         .as_object_mut()
         .unwrap()
         .remove("name");
-    let error = crate::spine::read_native_run_result(&serde_json::to_vec(&missing_name).unwrap())
+    let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&missing_name).unwrap())
         .err()
         .expect("selection's assigned name must not disappear");
     assert!(error.to_string().contains("fields"), "{error}");
     let mut wrong_category = value.clone();
     wrong_category["disposition"]["category"] = json!("unsupported");
-    let error = crate::spine::read_native_run_result(&serde_json::to_vec(&wrong_category).unwrap())
+    let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&wrong_category).unwrap())
         .err()
         .expect("selection category must follow its catalog code");
     assert!(error.to_string().contains("category"), "{error}");
@@ -1776,7 +1776,7 @@ fn native_result_two_retains_selection_refusal_record() {
 #[test]
 fn native_result_two_retains_compile_limit_fields() {
     let mut report = run("AllBelow", Snapshot::Low, "child");
-    report.disposition = ClauseDisposition::Compile(Box::new(crate::spine::CompileRefusal::Limit(
+    report.disposition = ClauseDisposition::Compile(Box::new(fsl_replay_spine::spine::CompileRefusal::Limit(
         fsl_foundation::diagnostic::LimitExceeded::new(
             fsl_foundation::Setting::S3Nodes,
             5,
@@ -1784,7 +1784,7 @@ fn native_result_two_retains_compile_limit_fields() {
         ),
     )));
     report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let fields = &value["disposition"]["refusal"]["fields"];
     assert_eq!(
@@ -1794,8 +1794,8 @@ fn native_result_two_retains_compile_limit_fields() {
             "actual":"18446744073709551616", "setting":"s3.nodes"
         })
     );
-    let crate::spine::NativeRunResult::Clause(read) =
-        crate::spine::read_native_run_result(&bytes).unwrap()
+    let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+        fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
     else {
         panic!("clause")
     };
@@ -1809,7 +1809,7 @@ fn native_result_two_retains_compile_limit_fields() {
             .as_object_mut()
             .unwrap()
             .remove(member);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
             .err()
             .expect("missing compile limit field must refuse");
         assert!(error.to_string().contains("fields"), "{member}: {error}");
@@ -1817,7 +1817,7 @@ fn native_result_two_retains_compile_limit_fields() {
     for member in ["kind", "bound", "actual", "setting"] {
         let mut edited = value.clone();
         edited["disposition"]["refusal"]["fields"][member] = json!(7);
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
             .err()
             .expect("wrongly typed compile limit field must refuse");
         assert!(error.to_string().contains("fields"), "{member}: {error}");
@@ -2085,11 +2085,11 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
         Some(occurrence(&unit, "EqualsAll", &[], Operator::Binary))
     );
     let operands = equals.operands.as_ref().expect("comparison operands");
-    assert!(crate::result::same_element(
+    assert!(fsl_replay_base::result::same_element(
         &operands[0],
         &Value::Boolean(false)
     ));
-    assert!(crate::result::same_element(
+    assert!(fsl_replay_base::result::same_element(
         &operands[1],
         &Value::Boolean(true)
     ));
@@ -2269,8 +2269,8 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
         ])
     );
     let operands = or_all.operands.as_ref().expect("comparison operands");
-    assert!(crate::result::same_element(&operands[0], &integer(600)));
-    assert!(crate::result::same_element(&operands[1], &integer(0)));
+    assert!(fsl_replay_base::result::same_element(&operands[0], &integer(600)));
+    assert!(fsl_replay_base::result::same_element(&operands[1], &integer(0)));
     assert!(or_all.quantifier.is_none());
 }
 
@@ -2520,11 +2520,11 @@ fn tc_741_corpus_and_function_reports_carry_their_basis() {
                 .expect("the decisive report has a witness record");
             assert_eq!(record.deciding_comparison, Some(comparison.clone()));
             let operands = record.operands.as_ref().expect("comparison operands");
-            assert!(crate::result::same_element(
+            assert!(fsl_replay_base::result::same_element(
                 &operands[0],
                 &integer(parent_version)
             ));
-            assert!(crate::result::same_element(
+            assert!(fsl_replay_base::result::same_element(
                 &operands[1],
                 &integer(child_version)
             ));
@@ -2592,11 +2592,11 @@ fn tc_741_corpus_and_function_reports_carry_their_basis() {
                 .expect("the decisive report has a witness record");
             assert_eq!(record.deciding_comparison, Some(version_comparison.clone()));
             let operands = record.operands.as_ref().expect("comparison operands");
-            assert!(crate::result::same_element(
+            assert!(fsl_replay_base::result::same_element(
                 &operands[0],
                 &integer(post_version)
             ));
-            assert!(crate::result::same_element(
+            assert!(fsl_replay_base::result::same_element(
                 &operands[1],
                 &integer(pre_version)
             ));
@@ -2764,8 +2764,8 @@ fn parent_implication_witness_is_independent_of_the_fixture_runner() {
         .expect("the violating comparison has a witness");
     assert_eq!(witness.decision_path, Some(vec![implication, comparison]));
     let operands = witness.operands.as_ref().expect("comparison operands");
-    assert!(crate::result::same_element(&operands[0], &integer(3)));
-    assert!(crate::result::same_element(&operands[1], &integer(2)));
+    assert!(fsl_replay_base::result::same_element(&operands[0], &integer(3)));
+    assert!(fsl_replay_base::result::same_element(&operands[1], &integer(2)));
 }
 
 /// TC-741 step 3 (FR-266-AC-3): a `Frame` violation carries `closed-scope`
@@ -2933,7 +2933,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         Some((native_record)),
         &mut comparison_owner
     ));
-    let native_bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let native_bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let native: serde_json::Value = serde_json::from_slice(&native_bytes).unwrap();
     let encoded = |record: &SeparatingWitnessRecord| {
         let wire = fsl_replay_base::shared_wire::witness_record::RecordWire::of(record).unwrap();
@@ -3031,11 +3031,11 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         .operands
         .as_ref()
         .expect("comparison operands");
-    assert!(crate::result::same_element(
+    assert!(fsl_replay_base::result::same_element(
         &version_operands[0],
         &integer(4)
     ));
-    assert!(crate::result::same_element(
+    assert!(fsl_replay_base::result::same_element(
         &version_operands[1],
         &integer(3)
     ));
@@ -3053,7 +3053,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         Some(&version_record),
         &mut comparison_owner
     ));
-    let version_bytes = crate::spine::write_clause_run_result(&version_report).unwrap();
+    let version_bytes = fsl_replay_spine::spine::write_clause_run_result(&version_report).unwrap();
     let version_native: serde_json::Value = serde_json::from_slice(&version_bytes).unwrap();
     let version_native_witness = filament_canonical::to_vec(
         &version_native["witness"],
@@ -3892,14 +3892,14 @@ fn assert_count_refusal_fails_the_domain_step() {
         function z using v(x: Integer): Zero pure { count<Zero>(m in ints(sequence[x]): m > 0) }\n\
         function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure { xs }\n\
         invariant RefusedDomain using v on Config::ConfigVersion at current { forall(n in ints(sequence[0, z(self.versionNumber)]): n < 500) }\n";
-    let compiled = crate::spine::compose_in_mode(
+    let compiled = fsl_replay_spine::spine::compose_in_mode(
         source(),
         "witness.native",
         text.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-        crate::spine::ComposeModes {
+        fsl_replay_spine::spine::ComposeModes {
             check_mode: Some(CheckMode::Linked),
             function_modes: &BTreeMap::from([("z".to_owned(), CheckMode::Kernel)]),
         },
@@ -4410,7 +4410,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
             Value::Quantity(Quantity::new(
                 rational(1, 1),
                 UnitId::compound(vec![(
-                    crate::fixture_node(5),
+                    fsl_replay_base::test_support::fixture_node(5),
                     filament_exact::Integer::from(1_i64),
                 )]),
             )),
@@ -4419,7 +4419,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         (
             "enum",
             Value::Enum(filament_exact::EnumMember::new(
-                crate::spine::fixture_ids::variant(9),
+                fsl_replay_spine::spine::fixture_ids::variant(9),
                 1,
             )),
         ),
@@ -4475,7 +4475,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         (
             "reference",
             Value::Reference(ObjectReference::new(
-                crate::spine::fixture_ids::universe(2),
+                fsl_replay_spine::spine::fixture_ids::universe(2),
                 object_type,
                 ObjectId::new("root".to_owned()).unwrap(),
             )),
@@ -4770,7 +4770,7 @@ fn tc_744_a_refusal_reads_only_catalog_spellings() {
         assert!(
             matches!(
                 DisagreementCause::from_json(&document.to_string(), package, None),
-                Err(crate::CauseCodecError::Spelling(_))
+                Err(fsl_replay_base::result::CauseCodecError::Spelling(_))
             ),
             "{member} = {value}"
         );
@@ -4804,8 +4804,8 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
         ..all_below_record(&unit)
     };
     let object = filament_exact::ObjectReference::new(
-        crate::spine::fixture_ids::universe(2),
-        crate::spine::fixture_ids::effective(3),
+        fsl_replay_spine::spine::fixture_ids::universe(2),
+        fsl_replay_spine::spine::fixture_ids::effective(3),
         filament_exact::ObjectId::new(long).unwrap(),
     );
     let mut object_record = all_below_record(&unit);
@@ -4842,7 +4842,7 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
             output_bytes: 16_777_216,
         },
     );
-    use crate::result::CauseCodecError;
+    use fsl_replay_base::result::CauseCodecError;
     let unit = codec_unit();
     let package = &unit.compiled.package;
     let violation = ReplayResultVerdict::from_category(Category::Violation);
@@ -4877,7 +4877,7 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
         quantifier: None,
         deciding_element: DecidingElement::Protocol(node.clone()),
         index: None,
-        trace_position: Some(crate::identity::TracePosition::new("2".to_owned())),
+        trace_position: Some(fsl_replay_base::identity::TracePosition::new("2".to_owned())),
         ..state.clone()
     };
     let text = cause(protocol.clone()).to_json(None).unwrap();
@@ -5087,8 +5087,8 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
     let equality = occurrence(&unit, "MatchesParent", &[1], Operator::Binary);
     assert_eq!(record.deciding_comparison, Some(equality.clone()));
     let operands = record.operands.as_ref().expect("comparison operands");
-    assert!(crate::result::same_element(&operands[0], &integer(600)));
-    assert!(crate::result::same_element(&operands[1], &integer(0)));
+    assert!(fsl_replay_base::result::same_element(&operands[0], &integer(600)));
+    assert!(fsl_replay_base::result::same_element(&operands[1], &integer(0)));
     assert_eq!(
         record.decision_path,
         Some(vec![
@@ -5221,7 +5221,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
     request.snapshots = snapshots;
     request.accounting = default_accounting(1_000_000);
     let report = run_clause(request).expect("the comparison clause runs");
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         wire["witness"]["deciding_comparison"]["node_id"],
@@ -5233,7 +5233,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         2
     );
     let refuses_member = |invalid: serde_json::Value, member: &str| {
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&invalid).unwrap())
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&invalid).unwrap())
             .err()
             .expect("a malformed comparison witness member is refused");
         assert!(error.to_string().contains(member), "{member}: {error}");
@@ -5251,8 +5251,8 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
     let mut has_quantifier = wire.clone();
     has_quantifier["witness"]["quantifier"] = has_quantifier["witness"]["decision_path"][0].clone();
     refuses_member(has_quantifier, "quantifier");
-    let crate::spine::NativeRunResult::Clause(read) =
-        crate::spine::read_native_run_result(&bytes).unwrap()
+    let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
+        fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap()
     else {
         panic!("the report reads as a clause result");
     };
@@ -5282,7 +5282,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         matches!(derive(&unit, "AtLeastParent", Snapshot::High, "mid"), Some(Derived {
             basis: SettlementBasis::DecisiveWitness,
             record: Some(record),
-        }) if record.operands.as_ref().is_some_and(|operands| crate::result::same_element(&operands[0], &integer(600)) && crate::result::same_element(&operands[1], &integer(0))) && record.deciding_element == DecidingElement::Value(Value::Boolean(true))),
+        }) if record.operands.as_ref().is_some_and(|operands| fsl_replay_base::result::same_element(&operands[0], &integer(600)) && fsl_replay_base::result::same_element(&operands[1], &integer(0))) && record.deciding_element == DecidingElement::Value(Value::Boolean(true))),
         "AtLeastParent over high ends at its `>=` and is a decisive witness"
     );
     // With no parent the walk ends at `present(self.parent)`, a call.

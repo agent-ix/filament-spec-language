@@ -5,10 +5,10 @@
 mod family_incomplete_call_wire_tests {
     use fsl_replay_base::proof_result::SettlementBasis;
     use crate::spine::clause::ClauseRunReport;
-    use crate::spine::{
+    use fsl_replay_spine::spine::{
         read_native_run_result, write_clause_run_result, NativeRunOutcome, NativeRunResult,
     };
-    use crate::spine::{
+    use fsl_replay_spine::spine::{
         CallIncomplete, CallOutcome, CallRefusal, ClauseDisposition, ClauseRunUsage,
     };
     use filament_exact::{ChargePoint, Incomplete, LimitKind};
@@ -39,8 +39,8 @@ mod family_incomplete_call_wire_tests {
     #[test]
     #[trace("FR-644-AC-7")]
     fn public_disposition_changes_include_refusal_fields_and_ignore_usage() {
-        use crate::spine::IdentityEncodingRefusal as EncodingRefusal;
-        use crate::spine::TemporalTraceRefusal;
+        use fsl_replay_spine::spine::IdentityEncodingRefusal as EncodingRefusal;
+        use fsl_replay_spine::spine::TemporalTraceRefusal;
         use fsl_foundation::diagnostic::LimitExceeded;
         let refused = |bound, actual| {
             report(ClauseDisposition::TemporalRefusal(
@@ -56,12 +56,12 @@ mod family_incomplete_call_wire_tests {
         usage_only.usage.trace_positions = 3;
         usage_only.usage.evaluation_admissions = 7;
         assert!(
-            crate::spine::same_clause_run_disposition(&before, &usage_only, None)
+            fsl_replay_spine::spine::same_clause_run_disposition(&before, &usage_only, None)
                 .expect("valid public reports")
         );
         let changed = refused(10, 11);
         assert!(
-            !crate::spine::same_clause_run_disposition(&before, &changed, None)
+            !fsl_replay_spine::spine::same_clause_run_disposition(&before, &changed, None)
                 .expect("valid public refusal fields")
         );
         let before_wire: serde_json::Value = serde_json::from_slice(
@@ -89,8 +89,8 @@ mod family_incomplete_call_wire_tests {
     #[test]
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
     fn identity_encoding_refusals_keep_resource_fields_in_native_results() {
-        use crate::spine::IdentityEncodingRefusal as EncodingRefusal;
-        use crate::spine::TemporalTraceRefusal;
+        use fsl_replay_spine::spine::IdentityEncodingRefusal as EncodingRefusal;
+        use fsl_replay_spine::spine::TemporalTraceRefusal;
         use fsl_foundation::diagnostic::LimitExceeded;
         let cases = [
             (
@@ -208,8 +208,8 @@ mod family_incomplete_call_wire_tests {
 }
 
 mod execution_refusal_tests {
-    use crate::spine::call_location_fixture::location;
-    use crate::spine::RunRefusal;
+    use fsl_replay_spine::spine::call_location_fixture::location;
+    use fsl_replay_spine::spine::RunRefusal;
     use filament_eval::{
         ExecutionBackendChoice, PrepareLimitReached, PrepareSetting, UnsupportedCause,
         UnsupportedEntry, UntranslatableConstruct,
@@ -236,10 +236,10 @@ mod execution_refusal_tests {
             authenticated_temporal_selection: None,
             refused_at: None,
             ledger: None,
-            disposition: crate::spine::ClauseDisposition::ArgumentRefusal(Box::new(refusal)),
+            disposition: crate::spine::clause::ClauseDisposition::ArgumentRefusal(Box::new(refusal)),
         };
         let fields = |refusal: RunRefusal| -> serde_json::Value {
-            let bytes = crate::spine::write_clause_run_result(&report(refusal)).expect("writes");
+            let bytes = fsl_replay_spine::spine::write_clause_run_result(&report(refusal)).expect("writes");
             let document: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
             document["disposition"]["refusal"].clone()
         };

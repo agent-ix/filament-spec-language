@@ -20,9 +20,9 @@ use super::{
     NativeRunResultError,
 };
 use fsl_replay_base::shared_wire::witness_record::RecordWire;
-use crate::spine::clause::{run_correction, ClauseRunReport};
-use crate::spine::{
-    ClauseDisposition, ClauseRunSelection, TemporalIndeterminateReason as Reason,
+use crate::spine::clause::{run_correction, ClauseDisposition, ClauseRunReport};
+use fsl_replay_spine::spine::{
+    ClauseRunSelection, TemporalIndeterminateReason as Reason,
     TemporalUndefinedCause, TemporalVerdict,
 };
 
@@ -76,7 +76,7 @@ impl ClauseItemSource for ClauseRunReport {
                     .decisive
                     .as_ref()
                     .map(|decisive| {
-                        crate::result::DecisiveWire::of(decisive)
+                        fsl_replay_base::result::DecisiveWire::of(decisive)
                             .and_then(|wire| Ok(serde_json::to_value(wire)?))
                     })
                     .transpose()?,
@@ -191,11 +191,11 @@ fn check_report(
 ) -> Result<(), NativeRunResultError> {
     if matches!(
         report.counterexample,
-        Some(crate::ClauseRunCounterexample::Model(_))
+        Some(fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Model(_))
     ) && !matches!(
         selection,
         Some(ClauseRunSelection::Temporal {
-            trace: crate::spine::TraceInput::Model { .. },
+            trace: fsl_replay_spine::spine::TraceInput::Model { .. },
             ..
         })
     ) {
@@ -249,7 +249,7 @@ fn write_document(
     let ledger = report
         .ledger
         .as_ref()
-        .map(|ledger| crate::spine::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
+        .map(|ledger| fsl_replay_spine::spine::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
         .transpose()?;
     let window = report.finite_window.as_ref();
     // FR-526: the result's place in its correction chain, settled from the
@@ -266,7 +266,7 @@ fn write_document(
     let binding = report.binding.as_deref().filter(|_| {
         !matches!(
             report.disposition.stage(),
-            crate::spine::ClauseRunStage::Compile
+            fsl_replay_spine::spine::ClauseRunStage::Compile
         )
     });
     let document = ClauseRunDocument {
@@ -308,7 +308,7 @@ fn write_document(
         support: window
             .map(|window| -> Result<Vec<SupportWire>, NativeRunResultError> {
                 match window {
-                    crate::spine::FiniteWindowReportView::Owned(window) => Ok(window
+                    crate::spine::clause::FiniteWindowReportView::Owned(window) => Ok(window
                         .support
                         .iter()
                         .map(|pair| SupportWire {
@@ -316,24 +316,24 @@ fn write_document(
                             atom: pair.atom.clone(),
                         })
                         .collect()),
-                    crate::spine::FiniteWindowReportView::Shared(window) => {
+                    crate::spine::clause::FiniteWindowReportView::Shared(window) => {
                         let owner = output_owner
                             .as_deref_mut()
-                            .ok_or(crate::CauseCodecError::OutputAdmissionUnavailable)?;
+                            .ok_or(fsl_replay_base::result::CauseCodecError::OutputAdmissionUnavailable)?;
                         let evaluation = window.evaluation.as_inner();
                         let bytes = evaluation
                             .support
                             .len()
                             .checked_mul(std::mem::size_of::<SupportWire>())
-                            .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+                            .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
                         owner
                             .admit_output_materialization(bytes)
-                            .map_err(crate::CauseCodecError::OutputAdmission)?;
+                            .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
                         let mut support = Vec::with_capacity(evaluation.support.len());
                         for pair in &evaluation.support {
                             owner
                                 .admit_work(1)
-                                .map_err(crate::CauseCodecError::OutputAdmission)?;
+                                .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
                             let atom = window
                                 .atom_names
                                 .get(&filament_checked::model::temporal::FormulaNodeId::from_arena_index(
@@ -342,7 +342,7 @@ fn write_document(
                                 .ok_or(NativeRunResultError::Counterexample)?;
                             owner
                                 .admit_output_materialization(atom.len())
-                                .map_err(crate::CauseCodecError::OutputAdmission)?;
+                                .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
                             support.push(SupportWire {
                                 position: pair.position.index(),
                                 atom: atom.clone(),
@@ -367,7 +367,7 @@ fn write_document(
         admitted_late: window
             .filter(|window| {
                 window.correction().is_some_and(|correction| {
-                    matches!(correction.relation, crate::spine::RunRelation::Superseding(_))
+                    matches!(correction.relation, fsl_replay_spine::spine::RunRelation::Superseding(_))
                 }) || !window.admitted_late().is_empty()
             })
             .map(|window| {
@@ -390,7 +390,7 @@ fn write_document(
     if let Some(owner) = output_owner.as_deref_mut() {
         owner
             .admit_output_bytes(json.len())
-            .map_err(crate::CauseCodecError::OutputAdmission)
+            .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)
             .map_err(NativeRunResultError::Witness)?;
     }
     let parsed = filament_canonical::read(&json, u64::MAX)?;
@@ -399,7 +399,7 @@ fn write_document(
     if let Some(owner) = output_owner.as_deref_mut() {
         owner
             .admit_output_bytes(canonical.len())
-            .map_err(crate::CauseCodecError::OutputAdmission)
+            .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)
             .map_err(NativeRunResultError::Witness)?;
     }
     Ok(canonical)

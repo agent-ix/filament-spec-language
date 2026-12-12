@@ -42,19 +42,19 @@ use super::{
     TemporalVerdict,
 };
 use fsl_replay_base::proof_result::SettlementBasis;
-use crate::spine::progress::{
+use fsl_replay_spine::spine::progress::{
     LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,
     ProgressLedger, ProgressLedgerEntry, ProgressLowerBoundary, Refusal,
 };
-use crate::spine::temporal_verdict::{
+use fsl_replay_spine::spine::temporal_verdict::{
     trace_refusal, verdict, FiniteWindowAssessment, SharedWindowEvaluation,
 };
-use crate::spine::trace_input::{
+use fsl_replay_spine::spine::trace_input::{
     observation_identity, ordered_timestamped_positions, sample_index, OverObject, Timestamped,
     TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TraceBinding,
     TraceInput,
 };
-use crate::spine::SAMPLE_AUTHORITY;
+use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 
 mod package_selection;
 mod package_window;
@@ -320,7 +320,7 @@ pub(crate) type SnapshotRecord<'a> =
         &CompiledRun<'_>,
         DecisiveAtom,
         &mut Meter,
-    ) -> Result<Option<crate::TemporalDecisive>, Box<ClauseDisposition>>;
+    ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>>;
 
 /// FR-820: what a carried snapshot state read of its trace once, in place of
 /// admitting every snapshot again.
@@ -669,7 +669,7 @@ fn authenticate_binding(
     subject: &fsl_package::checked_views::TemporalSubjectView<'_>,
     occurrence: u64,
     package: &filament_contract_model::CheckedPackageV2,
-) -> Result<crate::spine::AuthenticatedTemporalSelection, Box<ClauseDisposition>> {
+) -> Result<crate::spine::clause::AuthenticatedTemporalSelection, Box<ClauseDisposition>> {
     let model_time = admitted_model_time_binding(package, subject)?;
     let Some(binding) = binding.or(model_time.as_ref()) else {
         return Err(Box::new(refused("invalid-value", BTreeMap::new())));
@@ -704,7 +704,7 @@ fn authenticate_binding(
         }
         Box::new(refused("invalid-value", fields))
     })?;
-    Ok(crate::spine::AuthenticatedTemporalSelection {
+    Ok(crate::spine::clause::AuthenticatedTemporalSelection {
         declaration: authenticated.declaration,
         source_regions: subject.source_span().regions.clone(),
         profile: authenticated.profile,
@@ -730,7 +730,7 @@ fn authenticate_bare_timed(
     package: &filament_contract_model::CheckedPackageV2,
     name: &str,
     trace: &TraceInput,
-) -> Result<Option<crate::spine::AuthenticatedTemporalSelection>, Box<ClauseDisposition>> {
+) -> Result<Option<crate::spine::clause::AuthenticatedTemporalSelection>, Box<ClauseDisposition>> {
     let (binding, derive) = match trace {
         TraceInput::Timed { binding, .. } => (binding.as_ref(), binding.is_none()),
         TraceInput::Progressed { binding, .. } => (Some(binding), false),
@@ -776,7 +776,7 @@ fn authenticate_trace(
     site: ClauseSite<'_>,
     trace: &TraceInput,
     authentication: Option<TemporalAuthentication<'_>>,
-) -> Result<Option<crate::spine::AuthenticatedTemporalSelection>, Box<ClauseDisposition>> {
+) -> Result<Option<crate::spine::clause::AuthenticatedTemporalSelection>, Box<ClauseDisposition>> {
     let node = site.node;
     let clause = node.clause();
     // FR-645: a trace kind the clause's profile does not read refuses at stage
@@ -983,7 +983,7 @@ pub(crate) fn run_package_temporal_over(
         // FR-516: the capacity is the system setting
         // `progress.covered_positions` (FR-255), not a request member.
         progress_capacity: request.bounds.covered_positions,
-        emit: crate::spine::PackageEmissionLimits::default().emit(),
+        emit: fsl_replay_spine::spine::PackageEmissionLimits::default().emit(),
     };
     run_temporal_meter(
         &run,
@@ -1014,7 +1014,7 @@ pub struct PackageSampledRequest<'a> {
     /// The existing covered-position limit for the whole ledger admission.
     pub progress_capacity: u64,
     /// The evaluator selected for this package's checked forms.
-    pub evaluator: crate::PackageEvaluator<'a>,
+    pub evaluator: fsl_replay_spine::replay_model_input::PackageEvaluator<'a>,
     /// The temporal clause's declared name.
     pub name: &'a str,
     /// The package form of the clause and its node's key; `None` when the
@@ -1143,7 +1143,7 @@ fn package_samples_from<'a>(
 /// activation.
 pub fn run_package_valuation(
     request: &PackageSampledRequest<'_>,
-) -> Result<crate::spine::ObservedValuation, Box<ClauseRunReport>> {
+) -> Result<fsl_replay_spine::spine::ObservedValuation, Box<ClauseRunReport>> {
     let (clause, key, samples, shape) = package_samples(request)?;
     let evaluator_clause = clause;
     let mut meter = Meter::new(request.accounting);
@@ -1883,7 +1883,7 @@ fn run_temporal_meter(
         finished.counterexample = model
             .counterexample
             .map(Box::new)
-            .map(crate::ClauseRunCounterexample::Model);
+            .map(fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Model);
         return finished;
     }
     let Some(shape) = trace.shape() else {
@@ -2893,7 +2893,7 @@ fn run_finite_window_core<E>(
             .map(|(index, position)| {
                 (
                     window_observation(position),
-                    crate::spine::trace_input::interval_at(late, *index),
+                    fsl_replay_spine::spine::trace_input::interval_at(late, *index),
                 )
             })
             .collect(),
@@ -3277,12 +3277,12 @@ fn with_decisive(
     source: &DecisiveRun<'_>,
     search: Option<DecisiveSearch>,
     disposition: ClauseDisposition,
-    counterexample: Option<crate::ObservedTemporalCounterexample>,
+    counterexample: Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
     meter: &mut Meter,
 ) -> (
     ClauseDisposition,
-    Option<crate::ObservedTemporalCounterexample>,
-    Option<crate::TemporalDecisive>,
+    Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
+    Option<fsl_replay_base::result::TemporalDecisive>,
 ) {
     with_decisive_by(
         search,
@@ -3304,12 +3304,12 @@ pub(crate) fn with_decisive_by<C>(
     record: impl FnOnce(
         DecisiveAtom,
         &mut Meter,
-    ) -> Result<Option<crate::TemporalDecisive>, Box<ClauseDisposition>>,
+    ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>>,
     meter: &mut Meter,
 ) -> (
     ClauseDisposition,
     Option<C>,
-    Option<crate::TemporalDecisive>,
+    Option<fsl_replay_base::result::TemporalDecisive>,
 ) {
     let stopped = |disposition| (disposition, None, None);
     let atom = match search {
@@ -3352,7 +3352,7 @@ fn decisive_record(
     source: &DecisiveRun<'_>,
     atom: DecisiveAtom,
     meter: &mut Meter,
-) -> Result<Option<crate::TemporalDecisive>, Box<ClauseDisposition>> {
+) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>> {
     let DecisiveRun {
         run,
         node,
@@ -3416,7 +3416,7 @@ pub(super) fn decisive_over(
     objects: &ObjectEnvironment,
     observation: filament_semantic_value::value_path::ObservationIdentity,
     meter: &mut Meter,
-) -> Result<Option<crate::TemporalDecisive>, Box<ClauseDisposition>> {
+) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>> {
     use filament_eval::FamilyOutcome;
     use filament_exact::{Outcome, Value};
     let fault = |invariant: &'static str| {
@@ -3465,11 +3465,11 @@ pub(super) fn decisive_over(
         .get(&source_atom.index())
         .map(|(body, slots)| (body.root(), *slots))
         .ok_or_else(|| fault("decisive-atom-has-a-condition"))?;
-    let stop = crate::model_check::decisive_stop(condition, &evaluation)
+    let stop = fsl_replay_engine::model_check::derivation::decisive_stop(condition, &evaluation)
         .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
     let decisive = match stop {
-        Some(report) => crate::TemporalDecisive::from_stop(report),
-        None => crate::TemporalDecisive::undecided(
+        Some(report) => fsl_replay_base::result::TemporalDecisive::from_stop(report),
+        None => fsl_replay_base::result::TemporalDecisive::undecided(
             evaluation
                 .receiver_path()
                 .cloned()
@@ -3510,7 +3510,7 @@ fn with_counterexample(
     undefined: Option<FirstUndefined>,
 ) -> (
     ClauseDisposition,
-    Option<crate::ObservedTemporalCounterexample>,
+    Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
 ) {
     let needed = matches!(
         &disposition,
@@ -3563,7 +3563,7 @@ fn counterexample(
     trace: &TraceInput,
     disposition: &ClauseDisposition,
     undefined: Option<FirstUndefined>,
-) -> Option<crate::ObservedTemporalCounterexample> {
+) -> Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample> {
     use crate::{ObservedTemporalCounterexample, ObservedTemporalKind, ObservedTemporalStep};
     let documents: Vec<&DocumentRef> = trace.documents().collect();
     // FR-330-AC-18: a record sample is cited by its index in the trace, a
@@ -3721,7 +3721,7 @@ fn finite_window_report_named<E>(
         fsl_eval::temporal::Premises,
         fsl_eval::temporal::ResultIdentity,
     ),
-    key: crate::spine::evidence_ledger::EvidenceKey,
+    key: fsl_replay_spine::spine::evidence_ledger::EvidenceKey,
     names: &dyn Fn(filament_checked::model::temporal::FormulaNodeId) -> Result<String, E>,
 ) -> Result<FiniteWindowReport, E> {
     use fsl_eval::temporal::{Assessment, Basis, ClockCover, LowerBoundary};
@@ -3776,7 +3776,7 @@ fn finite_window_report_named<E>(
 fn evidence_key(
     run: &CompiledRun<'_>,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
-) -> Result<crate::spine::evidence_ledger::EvidenceKey, Box<RunRefusal>> {
+) -> Result<fsl_replay_spine::spine::evidence_ledger::EvidenceKey, Box<RunRefusal>> {
     let clause = fsl_foundation::node_wire::node_key_to_text(node.identity()).map_err(|_| {
         Box::new(RunRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
@@ -3785,7 +3785,7 @@ fn evidence_key(
             ),
         ))
     })?;
-    Ok(crate::spine::evidence_ledger::EvidenceKey::new(
+    Ok(fsl_replay_spine::spine::evidence_ledger::EvidenceKey::new(
         run.package_name.to_owned(),
         clause,
         node.claim().role().as_str().to_owned(),
@@ -4128,7 +4128,7 @@ pub struct FiniteWindowReport {
     pub correction: Option<super::correction::CorrectionRecord>,
     /// FR-975: the obligation instance the result is of, the key of its
     /// evidence ledger entry.
-    pub key: crate::spine::evidence_ledger::EvidenceKey,
+    pub key: fsl_replay_spine::spine::evidence_ledger::EvidenceKey,
 }
 
 /// A finite-window report that retains a carried terminal instead of copying it.
@@ -4163,7 +4163,7 @@ pub struct SharedFiniteWindowReport {
     /// This report's correction-chain record, when settled.
     pub correction: Option<super::correction::CorrectionRecord>,
     /// The obligation instance whose evidence this report retains.
-    pub key: crate::spine::evidence_ledger::EvidenceKey,
+    pub key: fsl_replay_spine::spine::evidence_ledger::EvidenceKey,
 }
 
 impl FiniteWindowReportView {
@@ -4213,7 +4213,7 @@ impl FiniteWindowReportView {
     }
 
     /// The obligation instance of this report.
-    pub fn key(&self) -> &crate::spine::evidence_ledger::EvidenceKey {
+    pub fn key(&self) -> &fsl_replay_spine::spine::evidence_ledger::EvidenceKey {
         match self {
             Self::Owned(report) => &report.key,
             Self::Shared(report) => &report.key,
@@ -4346,7 +4346,7 @@ mod package_admission_tests {
                     report.disposition.stage(),
                     super::super::ClauseRunStage::Admit
                 );
-                let bytes = crate::spine::write_clause_run_result(report.as_ref())
+                let bytes = fsl_replay_spine::spine::write_clause_run_result(report.as_ref())
                     .expect("the admission report writes");
                 let wire: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
                 assert_eq!(
@@ -4362,7 +4362,7 @@ mod package_admission_tests {
                     serde_json::json!(record.fields)
                 );
                 assert!(wire["disposition"]["refusal"].get("locus").is_none());
-                crate::spine::read_native_run_result(&bytes).expect("the result reads");
+                fsl_replay_spine::spine::read_native_run_result(&bytes).expect("the result reads");
             }
         }
     }

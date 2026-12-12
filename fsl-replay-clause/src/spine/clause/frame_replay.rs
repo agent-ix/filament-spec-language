@@ -13,7 +13,7 @@
 //! settles an FR-072 result on the envelope's arm.
 
 use fsl_replay_base::request::ByteProvisionExt as _;
-use crate::execute::FrameIdentityMismatch;
+use fsl_replay_engine::execute::FrameIdentityMismatch;
 use filament_checked::model::operation::CheckedOperationFrame;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -26,20 +26,20 @@ use ix_trace_rs::implements;
 
 use super::{check_frame, CompiledRun, FrameCheck};
 use fsl_replay_base::bounds::ReplayLimits;
-use crate::execute::{
+use fsl_replay_engine::execute::{
     charges, check_envelope_target, recompile, wrong_target, MalformedOperationReason,
     ReplayRefusal,
 };
-use crate::identity::DefinitionSourceRef;
+use fsl_replay_base::identity::DefinitionSourceRef;
 use fsl_replay_base::request::ReplayRequest;
-use crate::result::{
+use fsl_replay_base::result::{
     EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, WitnessArmResult,
     WitnessCheck,
 };
-use crate::spine::{CallOutcome, CallValue, ClauseDisposition, OperationName};
+use fsl_replay_spine::spine::{CallOutcome, CallValue, ClauseDisposition, OperationName};
 use fsl_replay_base::target::{ReplayEntry, ReplayTarget, TargetMember};
 use fsl_replay_base::witness::{ClaimedChange, EnvelopeSource, FrameCounterexample, FrameOperation};
-use crate::WitnessEnvelope;
+use fsl_replay_base::witness::WitnessEnvelope;
 use filament_semantic_value::catalog::Category;
 
 /// FR-116 Outputs: an FR-072 result on the envelope's arm, with the
@@ -159,7 +159,7 @@ pub(crate) fn replay_frame(
     };
     check_envelope_target(&request, envelope.replay_target())?;
     check_envelope(envelope).map_err(ReplayRefusal::FrameIdentity)?;
-    let limits = crate::execute::request_limits(
+    let limits = fsl_replay_engine::execute::request_limits(
         request.stage_limits(),
         request.accounting_limits(),
         replay_limits,

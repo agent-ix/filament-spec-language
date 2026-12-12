@@ -21,11 +21,11 @@ use serde::ser::SerializeSeq;
 use serde::{Serialize, Serializer};
 
 use super::{ClauseRunReport, FiniteWindowReportView};
-use crate::spine::evidence_ledger::{
+use fsl_replay_spine::spine::evidence_ledger::{
     CorrectionRefusal, EvidenceKey, EvidenceLedgerFile, LedgerResult, RunRelation,
     EVIDENCE_LEDGER_FORMAT, LINEAGE_CEILING,
 };
-use crate::spine::{ClauseRunSelection, NativeRunResultError, TraceInput};
+use fsl_replay_spine::spine::{ClauseRunSelection, NativeRunResultError, TraceInput};
 
 /// FR-526: a finite-window result's place in its correction chain.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -146,7 +146,7 @@ fn correction(
     // SHA-256's textual spelling is seven prefix bytes and two bytes per digest byte.
     owner
         .admit_output_materialization(7 + 2 * 32)
-        .map_err(crate::CauseCodecError::OutputAdmission)?;
+        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
     let result_identity =
         fsl_eval::temporal::correction_identity(input, relation.kind(), relation.predecessor())
             .map_err(|_| CorrectionRefusal::of("result-identity", "relation"))?
@@ -232,7 +232,7 @@ pub(crate) fn run_correction<'a>(
         return Ok(None);
     };
     let late = &input.late;
-    let owner = owner.ok_or(crate::CauseCodecError::OutputAdmissionUnavailable)?;
+    let owner = owner.ok_or(fsl_replay_base::result::CauseCodecError::OutputAdmissionUnavailable)?;
     correction(
         window,
         &late.relation,
@@ -248,7 +248,7 @@ fn admit_text(text: &str, owner: &mut OutputAdmission) -> Result<(), NativeRunRe
     admit_comparison(text, "", owner)?;
     owner
         .admit_output_materialization(text.len())
-        .map_err(crate::CauseCodecError::OutputAdmission)?;
+        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
     Ok(())
 }
 
@@ -263,10 +263,10 @@ fn admit_comparison(
         .checked_add(right.len())
         .and_then(|bytes| bytes.checked_add(1))
         .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+        .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
     owner
         .admit_work(bytes)
-        .map_err(crate::CauseCodecError::OutputAdmission)?;
+        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
     Ok(())
 }
 
@@ -285,14 +285,14 @@ fn compare_key(
     }
     owner
         .admit_work(1)
-        .map_err(crate::CauseCodecError::OutputAdmission)?;
+        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
     let order = left.ordinal().cmp(&right.ordinal());
     if order != Ordering::Equal {
         return Ok(order);
     }
     owner
         .admit_work(1)
-        .map_err(crate::CauseCodecError::OutputAdmission)?;
+        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
     Ok(match (left.trigger(), right.trigger()) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
@@ -438,10 +438,10 @@ fn serialized_work(
     };
     let result = serde_json::to_writer(&mut counter, value);
     if let Some(denial) = counter.denial {
-        return Err(crate::CauseCodecError::OutputAdmission(denial).into());
+        return Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(denial).into());
     }
     if counter.overflow {
-        return Err(crate::CauseCodecError::PathAdmissionSizeOverflow.into());
+        return Err(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow.into());
     }
     result?;
     Ok(counter.bytes)
@@ -463,10 +463,10 @@ fn admit_identity_work(
     let work = u64::try_from(bytes)
         .ok()
         .and_then(|bytes| bytes.checked_add(7 + 2 * 32))
-        .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+        .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
     owner
         .admit_work(work)
-        .map_err(crate::CauseCodecError::OutputAdmission)?;
+        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
     Ok(())
 }
 
@@ -477,20 +477,20 @@ fn materialize_ledger(
 ) -> Result<serde_json::Value, NativeRunResultError> {
     let bytes = serialized_work(projected, owner)?;
     let work =
-        u64::try_from(bytes).map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+        u64::try_from(bytes).map_err(|_| fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
     owner
         .admit_work(work)
-        .map_err(crate::CauseCodecError::OutputAdmission)?;
+        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
     owner
         .admit_output_materialization(bytes)
-        .map_err(crate::CauseCodecError::OutputAdmission)?;
+        .map_err(fsl_replay_base::result::CauseCodecError::OutputAdmission)?;
     Ok(serde_json::to_value(projected)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spine::read_evidence_ledger;
+    use fsl_replay_spine::spine::read_evidence_ledger;
     use ix_trace_rs::trace;
 
     fn entry(package: &str, lineage: u64) -> serde_json::Value {
@@ -538,7 +538,7 @@ mod tests {
         assert!(matches!(
             materialize_ledger(&projection, &mut denied),
             Err(NativeRunResultError::Witness(
-                crate::CauseCodecError::OutputAdmission(
+                fsl_replay_base::result::CauseCodecError::OutputAdmission(
                     fsl_foundation::budget::OutputAdmissionFailure::Work { limit: 0, .. }
                 )
             ))
@@ -561,7 +561,7 @@ mod tests {
         assert_eq!(owner.output_bytes(), u64::try_from(bytes).unwrap());
         assert!(matches!(
             materialize_ledger(&projection, &mut owner),
-            Err(NativeRunResultError::Witness(crate::CauseCodecError::OutputAdmission(
+            Err(NativeRunResultError::Witness(fsl_replay_base::result::CauseCodecError::OutputAdmission(
                 fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed, .. }
             ))) if consumed == u64::try_from(bytes).unwrap()
         ));

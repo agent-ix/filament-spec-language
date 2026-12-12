@@ -28,6 +28,8 @@ fsl-eval = { path = "../fsl-eval" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-cst = { path = "../fsl-cst" }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+serde = { version = "1.0.228", features = ["derive"] }
+filament-canonical = { workspace = true, features = ["serde_json"] }
 thiserror = "2.0.20"
 fsl-source = { path = "../fsl-source", optional = true }
 

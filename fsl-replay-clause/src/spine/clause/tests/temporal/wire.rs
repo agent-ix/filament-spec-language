@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 
 use super::*;
-use crate::spine::{
+use fsl_replay_spine::spine::{
     read_native_run_result, write_clause_run_result, IndeterminateReasonRead, NativeRunResult,
     TemporalIndeterminateReason, TemporalRecord,
 };
@@ -25,7 +25,7 @@ fn document(report: &ClauseRunReport) -> Value {
     serde_json::from_slice(&bytes).expect("the document is JSON")
 }
 
-fn read(value: &Value) -> Result<crate::spine::ClauseRunRecord, String> {
+fn read(value: &Value) -> Result<fsl_replay_spine::spine::ClauseRunRecord, String> {
     match read_native_run_result(&serde_json::to_vec(value).expect("JSON")) {
         Ok(NativeRunResult::Clause(record)) => Ok(*record),
         Ok(NativeRunResult::CommandError(_)) => Err("command error".to_owned()),
@@ -171,7 +171,7 @@ fn a_budget_stop_names_its_bound_and_setting() {
         let record = read(stopped).expect("the written record reads back");
         assert!(matches!(
             record.outcome(),
-            Some(crate::spine::NativeRunOutcome::Incomplete {
+            Some(fsl_replay_spine::spine::NativeRunOutcome::Incomplete {
                 limit: "work_units",
                 value: Some("0"),
                 setting: Some("accounting.work_units"),
@@ -236,7 +236,7 @@ fn a_candidate_bound_stop_names_its_bound_and_setting() {
     let record = read(&stopped).expect("the written record reads back");
     assert!(matches!(
         record.outcome(),
-        Some(crate::spine::NativeRunOutcome::Incomplete {
+        Some(fsl_replay_spine::spine::NativeRunOutcome::Incomplete {
             limit: "max_candidates",
             value: Some("1"),
             setting: Some("expansion.max_candidates"),
@@ -299,7 +299,7 @@ fn a_lasso_violation_writes_its_observed_counterexample() {
         panic!("a violated row");
     };
     assert_eq!(*position, 0);
-    let crate::ClauseRunCounterexample::Observed(expected) =
+    let fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(expected) =
         violation.counterexample.as_ref().expect("a counterexample")
     else {
         panic!("an observed counterexample");
@@ -690,7 +690,7 @@ fn missing_valuation(watermark: u64) -> ClauseRunReport {
     trace
         .window
         .missing_valuations
-        .push(crate::spine::TimestampedMissingValuation {
+        .push(fsl_replay_spine::spine::TimestampedMissingValuation {
             position: 1,
             atom: 1,
         });
@@ -841,7 +841,7 @@ fn finite_window_rows_round_trip_and_each_edit_refuses() {
     assert_eq!(activation["disposition"]["category"], "incomplete");
 
     let limited = round_trips(&with_disposition(ClauseDisposition::Temporal(
-        TemporalVerdict::ProgressLimitReached(crate::spine::ProgressLimitReached {
+        TemporalVerdict::ProgressLimitReached(fsl_replay_spine::spine::ProgressLimitReached {
             limit: "node count",
             value: 4,
             setting: "progress.covered_positions",
@@ -940,7 +940,7 @@ fn temporal_limit_values_are_canonical_decimal_strings() {
     ));
 
     let progress = round_trips(&with_disposition(ClauseDisposition::Temporal(
-        TemporalVerdict::ProgressLimitReached(crate::spine::ProgressLimitReached {
+        TemporalVerdict::ProgressLimitReached(fsl_replay_spine::spine::ProgressLimitReached {
             limit: "node count",
             value: 4,
             setting: "progress.covered_positions",
@@ -982,7 +982,7 @@ fn temporal_limit_values_are_canonical_decimal_strings() {
 #[trace("TC-1160", "FR-267-AC-18")]
 #[test]
 fn a_progress_contradiction_round_trips_its_typed_dimensions() {
-    let with_watermark = |watermark: u64, carried: &crate::spine::ProgressLedger| {
+    let with_watermark = |watermark: u64, carried: &fsl_replay_spine::spine::ProgressLedger| {
         let mut request = timestamped(&[0, 2, 5], &[0, 1, 0], 100, Some(100));
         timestamped_trace_mut(&mut request).progress.watermark = watermark;
         let ClauseRunSelection::Temporal { ledger, .. } = &mut request.selection else {
@@ -991,7 +991,7 @@ fn a_progress_contradiction_round_trips_its_typed_dimensions() {
         *ledger = Some(carried.clone());
         request
     };
-    let first = report(with_watermark(100, &crate::spine::ProgressLedger::new()));
+    let first = report(with_watermark(100, &fsl_replay_spine::spine::ProgressLedger::new()));
     let retained = first.ledger.expect("an accepted request keeps its ledger");
     let refused = report(with_watermark(60, &retained));
     let ClauseDisposition::ProgressContradiction(refusal) = &refused.disposition else {
@@ -1038,7 +1038,7 @@ fn insufficient_data_window_limit_and_family_undefined_rows_round_trip() {
     let insufficient = round_trips(&with_disposition(ClauseDisposition::Temporal(
         TemporalVerdict::Undefined {
             at: 0,
-            cause: crate::spine::TemporalUndefinedCause::InsufficientData {
+            cause: fsl_replay_spine::spine::TemporalUndefinedCause::InsufficientData {
                 atom: 0,
                 count: 1,
                 min_count: 5,
@@ -1125,14 +1125,14 @@ fn insufficient_data_window_limit_and_family_undefined_rows_round_trip() {
     };
     absent.disposition = ClauseDisposition::Temporal(TemporalVerdict::Undefined {
         at: 2,
-        cause: crate::spine::TemporalUndefinedCause::Family(record.clone()),
+        cause: fsl_replay_spine::spine::TemporalUndefinedCause::Family(record.clone()),
     });
     let Some(crate::ObservedTemporalKind::UndefinedEvaluation { cause, .. }) = absent
         .counterexample
         .as_mut()
         .and_then(|counterexample| match counterexample {
-            crate::ClauseRunCounterexample::Observed(observed) => Some(&mut observed.kind),
-            crate::ClauseRunCounterexample::Model(_) => None,
+            fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(observed) => Some(&mut observed.kind),
+            fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Model(_) => None,
         })
     else {
         panic!("an undefined-evaluation counterexample");
@@ -1185,7 +1185,7 @@ fn an_undefined_on_each_guard_writes_its_guard_locus() {
             outcome(&guarded),
             TemporalVerdict::Undefined {
                 at: 0,
-                cause: crate::spine::TemporalUndefinedCause::Kernel(_)
+                cause: fsl_replay_spine::spine::TemporalUndefinedCause::Kernel(_)
             }
         ),
         "{:?}",
@@ -1208,8 +1208,8 @@ fn an_undefined_on_each_guard_writes_its_guard_locus() {
     };
     assert_eq!(
         counterexample.undefined_locus(),
-        Some(&crate::spine::UndefinedLocusRead::Guard(
-            crate::spine::GuardRead::OnEach
+        Some(&fsl_replay_spine::spine::UndefinedLocusRead::Guard(
+            fsl_replay_spine::spine::GuardRead::OnEach
         ))
     );
     refuses(

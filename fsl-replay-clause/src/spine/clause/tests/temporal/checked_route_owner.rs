@@ -11,7 +11,7 @@
 //! stamps 0, 2, 5 and trace **B** is 0, 1, 0.
 
 use super::*;
-use crate::spine::{FiniteWindowSupport, TemporalIndeterminateReason, TemporalTraceRefusal};
+use fsl_replay_spine::spine::{FiniteWindowSupport, TemporalIndeterminateReason, TemporalTraceRefusal};
 use fsl_foundation::progress::ProgressCompleteness;
 
 const STAMPS: [u64; 3] = [0, 2, 5];
@@ -47,11 +47,11 @@ fn remove_valuation(mut request: ClauseRunRequest, position: u64) -> ClauseRunRe
     };
     window
         .missing_valuations
-        .push(crate::spine::TimestampedMissingValuation { position, atom: 1 });
+        .push(fsl_replay_spine::spine::TimestampedMissingValuation { position, atom: 1 });
     request
 }
 
-fn window_report(report: &ClauseRunReport) -> crate::spine::FiniteWindowReport {
+fn window_report(report: &ClauseRunReport) -> crate::spine::clause::FiniteWindowReport {
     snapshot_window_report(
         report
             .finite_window
@@ -209,7 +209,7 @@ fn a_trace_of_the_wrong_shape_for_the_profile_is_refused_at_admit() {
                 observations: labels
                     .iter()
                     .zip(STAMPS)
-                    .map(|(document, stamp)| crate::spine::TimestampedObservation {
+                    .map(|(document, stamp)| fsl_replay_spine::spine::TimestampedObservation {
                         document: document.clone(),
                         stamp,
                         order_key: None,
@@ -221,7 +221,7 @@ fn a_trace_of_the_wrong_shape_for_the_profile_is_refused_at_admit() {
                     scope: fsl_foundation::progress::ProgressClosure::Closed,
                     execution: fsl_foundation::progress::ProgressClosure::Closed,
                 },
-                window: Box::new(crate::spine::TimestampedWindow {
+                window: Box::new(fsl_replay_spine::spine::TimestampedWindow {
                     binding: Some(finite_window_binding()),
                     authoritative_origin: true,
                     cover: None,
@@ -315,7 +315,7 @@ fn a_timestamped_listing_out_of_stamp_order_is_evaluated_in_canonical_order() {
 fn an_over_budget_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
     let alone = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
     let mut starved = finite(Unit::OwnerReach, "Reach", &[0, 1, 2]);
-    starved.accounting = crate::spine::default_accounting(0);
+    starved.accounting = fsl_replay_spine::spine::default_accounting(0);
     let starved = report(starved);
     let alongside = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
 
@@ -338,7 +338,7 @@ fn an_over_budget_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
 fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
     let first = report(with_ledger(
         window_over(&[0, 1, 2], 100, Some(100)),
-        &crate::spine::ProgressLedger::new(),
+        &fsl_replay_spine::spine::ProgressLedger::new(),
     ));
     let retained = first
         .ledger

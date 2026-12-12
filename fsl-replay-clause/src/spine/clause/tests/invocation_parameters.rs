@@ -12,7 +12,7 @@
 
 use super::frame::{identifier, object, snapshot};
 use super::*;
-use crate::spine::OperationName;
+use fsl_replay_spine::spine::OperationName;
 use fsl_semantics::model::observation::{AdmissionFailure, FrameChange};
 
 const BUMP_CLAUSES: &str = "\

@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::spine::{classify_refusal, CompileRefusal, RefinementClass};
+use fsl_replay_spine::spine::{classify_refusal, CompileRefusal, RefinementClass};
 use fsl_foundation::Code;
 use fsl_semantics::check::{AssemblyCause, AssemblyError};
 use fsl_semantics::value::{always_roles, HeaderLayer, LayerForm};
@@ -49,7 +49,7 @@ fn compile(
     declarations: &str,
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (unit, packages) = unit(profiles, declarations);
-    let compiled = crate::spine::compose(
+    let compiled = fsl_replay_spine::spine::compose(
         source(),
         "layers.native",
         unit.as_bytes(),
@@ -262,7 +262,7 @@ fn a_layer_refusal_is_prohibited() {
     assert_eq!(classified.class, RefinementClass::Prohibited);
     assert_eq!(
         classified.causes,
-        [crate::spine::RefusalCause {
+        [fsl_replay_spine::spine::RefusalCause {
             code: Code::UnsupportedConstruct,
             cause: Some("declaration-form"),
             limit: None,

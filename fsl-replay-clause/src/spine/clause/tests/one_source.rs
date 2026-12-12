@@ -7,7 +7,7 @@
 //! `test/config-version` domain package.
 
 use super::*;
-use crate::spine::{check, parse, select, ParseRequest};
+use fsl_replay_spine::spine::{check, parse, select, ParseRequest};
 use filament_exact::Cancel;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SettingLimits;
@@ -39,8 +39,8 @@ fn produce(
 ) -> (
     String,
     Result<
-        fsl_foundation::diagnostic::Staged<crate::spine::CheckedUnit>,
-        crate::spine::FrontEndFailure,
+        fsl_foundation::diagnostic::Staged<fsl_replay_spine::spine::CheckedUnit>,
+        fsl_replay_spine::spine::FrontEndFailure,
     >,
 ) {
     produce_under(profile, declarations, SpineLimits::default())
@@ -54,8 +54,8 @@ fn produce_under(
 ) -> (
     String,
     Result<
-        fsl_foundation::diagnostic::Staged<crate::spine::CheckedUnit>,
-        crate::spine::FrontEndFailure,
+        fsl_foundation::diagnostic::Staged<fsl_replay_spine::spine::CheckedUnit>,
+        fsl_replay_spine::spine::FrontEndFailure,
     >,
 ) {
     let document = config_version_domain_document_with_operations(Vec::new());
@@ -85,7 +85,7 @@ fn produce_under(
         .into_value();
     let checked = check(
         &parsed,
-        crate::spine::UnitCheckOptions::new(
+        fsl_replay_spine::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
             &models,
             &DependencyInput::default(),
@@ -118,7 +118,7 @@ fn a_hyper_clause_stops_at_an_s3_node_bound_of_one() {
 
 /// The checked clause refusals of a unit the producer refused.
 fn causes(
-    refused: crate::spine::FrontEndFailure,
+    refused: fsl_replay_spine::spine::FrontEndFailure,
 ) -> Vec<fsl_semantics::check::RetainedCheckRefusal> {
     let StageFailure::Refused(refusal) = refused else {
         panic!("a refusal, not {refused:?}");

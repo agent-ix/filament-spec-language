@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Translate higher clause decisions to native wire values.
 
-use super::{CallLocation, CallLocusRecord, FieldValue, Located, RefusalLocus, RunSpan};
-use super::{CallOutcome, CallRefusal, CallValue, ClauseDisposition};
-use super::{CompileRefusal, RunRefusal};
-use crate::outcome::OutcomeLocus;
-use crate::result::wire::temporal::TemporalWire;
+use fsl_replay_spine::spine::{CallLocation, CallLocusRecord, FieldValue, Located, RefusalLocus, RunSpan};
+use fsl_replay_spine::spine::{CallOutcome, CallRefusal, CallValue};
+use crate::spine::clause::ClauseDisposition;
+use fsl_replay_spine::spine::{CompileRefusal, RunRefusal};
+use fsl_replay_base::outcome::locus::OutcomeLocus;
+use fsl_replay_base::result::wire::temporal::TemporalWire;
 use fsl_foundation::diagnostic::{Code, Locus};
 use fsl_replay_spine::spine::call::RunRefusalExt as _;
 use fsl_replay_spine::spine::native_result::wire::{
@@ -25,7 +26,7 @@ mod clause_report;
 trait ClauseDispositionWire: Sized {
     fn of(
         value: &ClauseDisposition,
-        counterexample: Option<&crate::ClauseRunCounterexample>,
+        counterexample: Option<&fsl_replay_base::model_check::counterexample::ClauseRunCounterexample>,
         selection: Option<&super::ClauseRunSelection>,
         refused_at: Option<u64>,
         output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
@@ -38,7 +39,7 @@ impl ClauseDispositionWire for Disposition {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn of(
         value: &ClauseDisposition,
-        counterexample: Option<&crate::ClauseRunCounterexample>,
+        counterexample: Option<&fsl_replay_base::model_check::counterexample::ClauseRunCounterexample>,
         selection: Option<&super::ClauseRunSelection>,
         refused_at: Option<u64>,
         mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
@@ -249,14 +250,14 @@ impl ClauseDispositionWire for Disposition {
                     }
                     RunRefusal::Reference(error) => {
                         let fields = match error.as_ref() {
-                            crate::reference_codec::ReferenceCodecError::Normalization {
+                            fsl_replay_base::reference_codec::ReferenceCodecError::Normalization {
                                 cause,
                                 ..
                             } => {
                                 fsl_semantics::model::observation::normalization_limit_record(cause)
                                     .fields
                             }
-                            crate::reference_codec::ReferenceCodecError::Native {
+                            fsl_replay_base::reference_codec::ReferenceCodecError::Native {
                                 cause, ..
                             } => match cause {
                                 fsl_semantics::model::observation::AdmissionFailure::Refused(
@@ -269,16 +270,16 @@ impl ClauseDispositionWire for Disposition {
                                     BTreeMap::new()
                                 }
                             },
-                            crate::reference_codec::ReferenceCodecError::HelperUnavailable {
+                            fsl_replay_base::reference_codec::ReferenceCodecError::HelperUnavailable {
                                 ..
                             }
-                            | crate::reference_codec::ReferenceCodecError::IdentityCopy {
+                            | fsl_replay_base::reference_codec::ReferenceCodecError::IdentityCopy {
                                 ..
                             }
-                            | crate::reference_codec::ReferenceCodecError::Universe { .. }
-                            | crate::reference_codec::ReferenceCodecError::Transition { .. }
-                            | crate::reference_codec::ReferenceCodecError::Refused { .. }
-                            | crate::reference_codec::ReferenceCodecError::Key { .. } => {
+                            | fsl_replay_base::reference_codec::ReferenceCodecError::Universe { .. }
+                            | fsl_replay_base::reference_codec::ReferenceCodecError::Transition { .. }
+                            | fsl_replay_base::reference_codec::ReferenceCodecError::Refused { .. }
+                            | fsl_replay_base::reference_codec::ReferenceCodecError::Key { .. } => {
                                 BTreeMap::new()
                             }
                         };
@@ -496,15 +497,15 @@ impl ClauseDispositionWire for Disposition {
                         .map(|fields| {
                             let owner = output_owner
                                 .as_deref_mut()
-                                .ok_or(crate::CauseCodecError::OutputAdmissionUnavailable)?;
-                            crate::projected_fields_json(fields, owner)
+                                .ok_or(fsl_replay_base::result::CauseCodecError::OutputAdmissionUnavailable)?;
+                            fsl_replay_base::result::projected_fields_json(fields, owner)
                         })
                         .transpose()
                         .map_err(NativeRunResultError::Witness)?;
                     let value_path = cause
                         .source_value_path()
                         .map(|path| {
-                            crate::runtime_value_path_json(path, output_owner.as_deref_mut())
+                            fsl_replay_base::result::runtime_value_path_json(path, output_owner.as_deref_mut())
                         })
                         .transpose()?;
                     result.outcome = Some(Outcome::FamilyIncomplete {

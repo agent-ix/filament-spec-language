@@ -10,7 +10,7 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_foundation::source::provenance::SourceRegion;
 
-use crate::spine::ClauseRunStage;
+use fsl_replay_spine::spine::ClauseRunStage;
 
 /// A refusal of the shape or the fit of a supplied trace (FR-645).
 #[derive(Clone, Debug)]
@@ -61,7 +61,7 @@ impl TraceRefusal {
 #[cfg(test)]
 mod timed_tests {
     use super::{ClauseRunStage, TraceRefusal};
-    use crate::spine::{
+    use fsl_replay_spine::spine::{
         pending_report, read_native_run_result, write_clause_run_result, ClauseDisposition,
         NativeRunResult,
     };
@@ -91,7 +91,7 @@ mod timed_tests {
                 message: message.to_owned(),
                 locus: None,
             }));
-            report.basis = crate::SettlementBasis::Unavailable;
+            report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
             let bytes = write_clause_run_result(&report).unwrap();
             let mut document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(

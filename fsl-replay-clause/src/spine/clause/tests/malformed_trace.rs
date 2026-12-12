@@ -15,7 +15,7 @@ fn timed_clause_over_snapshots_has_a_specific_item_message() {
     use fsl_semantics::check::{CheckCause, SemanticCheckRefusal, TemporalCause};
 
     let refusal = CompileRefusal::Check {
-        refusals: crate::spine::CheckRefusals::at_first(
+        refusals: fsl_replay_spine::spine::CheckRefusals::at_first(
             vec![SemanticCheckRefusal {
                 location: ExpressionLocation::root(ExpressionOwner::Expression),
                 cause: Box::new(CheckCause::Temporal(Edge::new(
@@ -36,7 +36,7 @@ fn timed_clause_over_snapshots_has_a_specific_item_message() {
         frame_field_values: None,
         disposition: ClauseDisposition::Compile(Box::new(refusal)),
         usage: super::super::ClauseRunUsage::default(),
-        consequent_source_events: crate::spine::ConsequentSourceEvents::Unavailable,
+        consequent_source_events: crate::spine::clause::ConsequentSourceEvents::Unavailable,
         finite_window: None,
         counterexample: None,
         decisive: None,

@@ -44,8 +44,8 @@ use super::{
     ClauseRunSource, ClauseRunStage, ProgramBatchItemResult, ProgramBatchSelection,
     ProgramCompilationRequest, ValueInvariantsBatchRequest,
 };
-use crate::spine::Call;
-use crate::spine::{
+use fsl_replay_spine::spine::Call;
+use fsl_replay_spine::spine::{
     default_accounting, CompileRefusal, ComposedUnit, DependencyInput, SpineLimits, SuppliedLibrary,
 };
 
@@ -59,8 +59,8 @@ fn compose(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
-) -> Result<ComposedUnit, Box<crate::spine::CompileRefusal>> {
-    let original = crate::spine::compose(
+) -> Result<ComposedUnit, Box<fsl_replay_spine::spine::CompileRefusal>> {
+    let original = fsl_replay_spine::spine::compose(
         identity.clone(),
         path,
         bytes,
@@ -95,7 +95,7 @@ fn compose(
         formatted,
         "{path}: private fixture second-pass bytes",
     );
-    crate::spine::compose(
+    fsl_replay_spine::spine::compose(
         formatted_identity,
         path,
         formatted.as_bytes(),
@@ -355,7 +355,7 @@ fn no_cycle_selection(label: DocumentRef, self_key: &str) -> ClauseSelection {
 /// (FR-107), so one arbitrary universe for the whole environment suffices.
 fn node_reference(node_effective: EffectiveId, key: &str) -> ObjectReference {
     ObjectReference::new(
-        crate::spine::fixture_ids::universe(7),
+        fsl_replay_spine::spine::fixture_ids::universe(7),
         node_effective,
         ObjectId::new(key.to_owned()).expect("non-empty key"),
     )
@@ -854,7 +854,7 @@ fn tc_792_native_argument_refusal_preserves_typed_fields() {
     let mut report = run_clause(request).expect("the fixture compiles");
     report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
     report.disposition =
-        ClauseDisposition::ArgumentRefusal(Box::new(crate::spine::RunRefusal::Admission {
+        ClauseDisposition::ArgumentRefusal(Box::new(fsl_replay_spine::spine::RunRefusal::Admission {
             position: 2,
             refusal: fsl_semantics::model::normalize::ModelRefusal {
                 code: fsl_foundation::diagnostic::Code::ForeignReference,
@@ -865,7 +865,7 @@ fn tc_792_native_argument_refusal_preserves_typed_fields() {
                 detail: "foreign type".to_owned(),
             },
         }));
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         value["disposition"]["refusal"]["fields"],
@@ -1155,7 +1155,7 @@ fn integer_function_claim_refusal_round_trips_with_typed_diagnostic() {
         })
     );
 
-    let native = crate::spine::write_clause_run_result(&report).expect("the refusal serializes");
+    let native = fsl_replay_spine::spine::write_clause_run_result(&report).expect("the refusal serializes");
     let value: serde_json::Value = serde_json::from_slice(&native).expect("valid result JSON");
     assert_eq!(
         value["disposition"]["refusal"]["fields"],
@@ -1169,8 +1169,8 @@ fn integer_function_claim_refusal_round_trips_with_typed_diagnostic() {
     );
     assert!(
         matches!(
-            crate::spine::read_native_run_result(&native),
-            Ok(crate::spine::NativeRunResult::Clause(_))
+            fsl_replay_spine::spine::read_native_run_result(&native),
+            Ok(fsl_replay_spine::spine::NativeRunResult::Clause(_))
         ),
         "the strict reader accepts the typed selection refusal"
     );
@@ -1199,7 +1199,7 @@ fn unknown_function_claim_refusal_round_trips_with_name() {
     );
     let report = run_clause(request).expect("the claim selection is formed");
 
-    let native = crate::spine::write_clause_run_result(&report).expect("the refusal serializes");
+    let native = fsl_replay_spine::spine::write_clause_run_result(&report).expect("the refusal serializes");
     let value: serde_json::Value = serde_json::from_slice(&native).expect("valid result JSON");
     assert_eq!(
         value["disposition"]["refusal"]["fields"],
@@ -1207,8 +1207,8 @@ fn unknown_function_claim_refusal_round_trips_with_name() {
     );
     assert!(
         matches!(
-            crate::spine::read_native_run_result(&native),
-            Ok(crate::spine::NativeRunResult::Clause(_))
+            fsl_replay_spine::spine::read_native_run_result(&native),
+            Ok(fsl_replay_spine::spine::NativeRunResult::Clause(_))
         ),
         "the strict reader accepts the unknown function selection"
     );
@@ -1246,10 +1246,10 @@ fn boolean_function_claim_round_trips_as_tested() {
     let item = serde_json::to_value(item).expect("the tested item serializes");
     assert!(item.get("diagnostic").is_none());
 
-    let native = crate::spine::write_clause_run_result(&report).expect("the result serializes");
+    let native = fsl_replay_spine::spine::write_clause_run_result(&report).expect("the result serializes");
     assert!(matches!(
-        crate::spine::read_native_run_result(&native),
-        Ok(crate::spine::NativeRunResult::Clause(_))
+        fsl_replay_spine::spine::read_native_run_result(&native),
+        Ok(fsl_replay_spine::spine::NativeRunResult::Clause(_))
     ));
 }
 
@@ -1337,7 +1337,7 @@ fn run_clause_writes_the_caller_budget_fields_of_a_compile_ceiling() {
     };
     let refusal_of = |request: ClauseRunRequest| {
         let report = run_clause(request).unwrap();
-        let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+        let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["disposition"]["stage"], "compile");
         value["disposition"]["refusal"].clone()
@@ -3717,12 +3717,12 @@ fn run_clause_refuses_an_extracted_body_declaring_two_clauses() {
 fn run_clause_batch_refuses_an_extracted_body_declaring_two_clauses() {
     let (mut request, _) = no_cycle_request(&[("a", None)]);
     request.source = ClauseRunSource::Extracted(extracted::two_clause_body());
-    match crate::spine::run_clause_batch(vec![request]).expect("one compilation") {
-        crate::spine::ClauseRunBatchOutcome::CompileRefusal(report) => assert!(matches!(
+    match fsl_replay_spine::spine::run_clause_batch(vec![request]).expect("one compilation") {
+        crate::spine::clause::ClauseRunBatchOutcome::CompileRefusal(report) => assert!(matches!(
             report.disposition,
             ClauseDisposition::ExtractionClauseCount { actual: 2 }
         )),
-        crate::spine::ClauseRunBatchOutcome::Reports(_) => {
+        crate::spine::clause::ClauseRunBatchOutcome::Reports(_) => {
             panic!("the batch must refuse at compile")
         }
     }
@@ -3734,7 +3734,7 @@ fn run_clause_batch_refuses_an_extracted_body_declaring_two_clauses() {
 #[test]
 fn run_trace_subject_clause_refuses_an_extracted_body_declaring_two_clauses() {
     let (_, packages) = unit_and_packages();
-    let report = crate::spine::run_trace_subject_clause(crate::spine::TraceSubjectClauseRequest {
+    let report = fsl_replay_spine::spine::run_trace_subject_clause(fsl_replay_spine::spine::TraceSubjectClauseRequest {
         source: ClauseRunSource::Extracted(extracted::two_clause_body()),
         package_name: "fixture".to_owned(),
         packages,
@@ -5342,8 +5342,8 @@ fn tc_792_a_reference_completion_is_not_a_clause_truth() {
     report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
     report.disposition = ClauseDisposition::Evaluate(super::CallOutcome::Completed(
         super::CallValue::Reference(filament_exact::ObjectReference::new(
-            crate::spine::fixture_ids::universe(1),
-            crate::spine::fixture_ids::effective(2),
+            fsl_replay_spine::spine::fixture_ids::universe(1),
+            fsl_replay_spine::spine::fixture_ids::effective(2),
             filament_exact::ObjectId::new("o").unwrap(),
         )),
     ));
@@ -5353,7 +5353,7 @@ fn tc_792_a_reference_completion_is_not_a_clause_truth() {
     );
     assert_eq!(report.disposition.truth(), None);
 
-    let bytes = crate::spine::write_clause_run_result(&report).unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let disposition = &value["disposition"];
     assert_eq!(disposition["category"], "internal-failure");

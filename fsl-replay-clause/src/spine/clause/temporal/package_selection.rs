@@ -63,7 +63,7 @@ pub enum PackageSelectionNotRead {
     /// The original run refusal, retaining its call stage and source identity.
     Run(Box<super::RunRefusal>),
     /// Attribution is unavailable beside the original evaluated result.
-    Attribution(Box<crate::spine::PackageAtomAttributionFailure>),
+    Attribution(Box<fsl_replay_spine::spine::PackageAtomAttributionFailure>),
 }
 
 impl PackageSelectionNotRead {
@@ -84,7 +84,7 @@ pub struct PackageSnapshotRequest<'a, 'p> {
     pub package: &'a fsl_package::BarePackage<'p>,
     /// The package's model-check input, which holds its evaluator, its types
     /// and its model selections.
-    pub input: &'a crate::PackageModelCheckInput<'a>,
+    pub input: &'a fsl_replay_spine::replay_model_input::PackageModelCheckInput<'a>,
     /// The temporal clause's declared name.
     pub name: &'a str,
     /// The package form of the clause and its node's key; `None` when the
@@ -518,7 +518,7 @@ fn ledger_progress_refusal(
 fn finished(
     disposition: ClauseDisposition,
     (meter, admitted): (&Meter, AdmissionUsage),
-    counterexample: Option<crate::ObservedTemporalCounterexample>,
+    counterexample: Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
     refused_at: Option<u64>,
 ) -> ClauseRunReport {
     let mut finished = report(disposition, ClauseRunUsage::from_meter(meter, admitted));
@@ -718,7 +718,7 @@ fn run_model(
     let (disposition, _, decisive) = super::with_decisive_by(
         violated.then_some(decisive).flatten(),
         disposition,
-        None::<crate::ObservedTemporalCounterexample>,
+        None::<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
         |atom, meter| {
             // A state with no object conforming to the parameter under the key
             // gives no reference to read the atom over, so there is no
@@ -757,7 +757,7 @@ fn run_model(
     let mut report = finished(disposition, (&meter, admitted), None, None);
     report.counterexample = counterexample
         .map(Box::new)
-        .map(crate::ClauseRunCounterexample::Model);
+        .map(fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Model);
     report.decisive = decisive;
     Ok(report)
 }
@@ -780,7 +780,7 @@ pub(super) fn decisive_over(
     objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
     observation: ObservationIdentity,
     meter: &mut Meter,
-) -> Result<Option<crate::TemporalDecisive>, DecisiveUseRefusal> {
+) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, DecisiveUseRefusal> {
     use filament_eval::FamilyOutcome;
     use filament_exact::{Outcome, Value};
     if !matches!(
@@ -856,11 +856,11 @@ pub(super) fn decisive_over(
         }
     }
     let term = context.project_holds(atom.atom.index())?;
-    let stop = crate::model_check::decisive_package_stop(term.projection(), &evaluation)
+    let stop = fsl_replay_engine::model_check::derivation::decisive_package_stop(term.projection(), &evaluation)
         .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
     let decisive = match stop {
-        Some(report) => crate::TemporalDecisive::from_stop(report),
-        None => crate::TemporalDecisive::undecided(
+        Some(report) => fsl_replay_base::result::TemporalDecisive::from_stop(report),
+        None => fsl_replay_base::result::TemporalDecisive::undecided(
             evaluation
                 .receiver_path()
                 .cloned()
@@ -888,9 +888,9 @@ impl From<PackageSelectionNotRead> for DecisiveUseRefusal {
 /// Keep the original typed attribution outside the semantic witness callback;
 /// its caller returns the refusal before publishing any witness result.
 pub(super) fn retain_decisive_use(
-    result: Result<Option<crate::TemporalDecisive>, DecisiveUseRefusal>,
+    result: Result<Option<fsl_replay_base::result::TemporalDecisive>, DecisiveUseRefusal>,
     failure: &mut Option<PackageSelectionNotRead>,
-) -> Result<Option<crate::TemporalDecisive>, Box<ClauseDisposition>> {
+) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, Box<ClauseDisposition>> {
     match result {
         Ok(decisive) => Ok(decisive),
         Err(DecisiveUseRefusal::Disposition(disposition)) => Err(disposition),

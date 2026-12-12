@@ -18,7 +18,7 @@ use ix_trace_rs::implements;
 
 use super::package_selection::PackageSelectionNotRead;
 use super::{ClauseDisposition, RunRefusal, TemporalVerdict, TraceInput, WindowRun};
-use crate::spine::PackageAtomAttributionFailure;
+use fsl_replay_spine::spine::PackageAtomAttributionFailure;
 
 pub(super) struct Context<'a, 'p> {
     pub package: &'a fsl_package::BarePackage<'p>,
@@ -645,7 +645,7 @@ impl<'a, 'p> Context<'a, 'p> {
                             admitted_late: Vec::new(),
                             unmatched_admissions: Vec::new(),
                             correction: None,
-                            key: crate::spine::evidence_ledger::EvidenceKey::new(
+                            key: fsl_replay_spine::spine::evidence_ledger::EvidenceKey::new(
                                 self.package.package().name().to_owned(),
                                 key,
                                 self.claim.origin().role().as_str().to_owned(),
@@ -677,7 +677,7 @@ impl<'a, 'p> Context<'a, 'p> {
                 evaluation.premises,
                 evaluation.identity,
             ),
-            crate::spine::evidence_ledger::EvidenceKey::new(
+            fsl_replay_spine::spine::evidence_ledger::EvidenceKey::new(
                 self.package.package().name().to_owned(),
                 key,
                 self.claim.origin().role().as_str().to_owned(),
