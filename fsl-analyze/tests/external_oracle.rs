@@ -142,11 +142,15 @@ fn tck_reach_agrees_with_each_exported_hand_answer() {
     let pin = external_oracle::runner::pins().tchecker;
     assert_eq!(
         pin.commit, "fa36f8aa26bc642510d92b56def4b6220845a588",
-        "tck-reach upstream source commit"
+        "tck-reach configured source revision"
+    );
+    println!(
+        "{}",
+        external_oracle::runner::tchecker_source_evidence(&pin)
     );
     let program = std::env::var_os("TCK_REACH")
         .map(std::path::PathBuf::from)
-        .expect("tck-reach: set TCK_REACH to the pinned source-built binary");
+        .expect("tck-reach: set TCK_REACH to the executable to cross-check");
 
     for case in cases {
         let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{}.tck", case.name));

@@ -170,7 +170,7 @@ backend-agreement:
 # `test = false`, so workspace and all-feature test runs do not execute tools.
 external-oracle:
 	TCK_REACH="$(TCK_REACH)" STORM_DOCKER="$(STORM_DOCKER)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test external_oracle storm_agrees_with_each_exported_hand_value -- --test-threads=4
-	TCK_REACH="$(TCK_REACH)" STORM_DOCKER="$(STORM_DOCKER)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test external_oracle tck_reach_agrees_with_each_exported_hand_answer -- --test-threads=4
+	TCK_REACH="$(TCK_REACH)" STORM_DOCKER="$(STORM_DOCKER)" CARGO_TARGET_DIR="$(WORKSPACE_ROOT)/target" ix-build run --owner "$(IX_BUILD_OWNER)" --ticket QSL-3502 --class block -- cargo test --locked --jobs 4 --package fsl-analyze --test external_oracle tck_reach_agrees_with_each_exported_hand_answer -- --test-threads=4 --nocapture
 
 # FR-080-AC-2: denies the inventory/linkme/ctor crates outright
 # (deny.toml), so a future contributor cannot repopulate the registry through
