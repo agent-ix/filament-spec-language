@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-400-AC-5 for the moved `DeclarationKey` and `AdmittedIntegerDivision`:
-//! the old `fsl_semantics::` paths do not resolve, and the new owner's do.
+//! the old owner paths do not resolve, and the new owners' paths do.
 //!
 //! The proof that an old path fails to compile is the `compile_fail`
 //! doctests in `model::key` and `value::definition`, which `cargo test --doc`
@@ -52,8 +52,8 @@ fn the_moved_item_paths_are_pinned_as_unresolvable_with_a_compiling_new_owner() 
             "../fsl-semantics-value/src/value/definition.rs",
             "E0432",
             vec![
-                "use fsl_semantics::value::AdmittedIntegerDivision;",
-                "use fsl_semantics::value::definition::AdmittedIntegerDivision;",
+                "use fsl_semantics_value::value::AdmittedIntegerDivision;",
+                "use fsl_semantics_value::value::definition::AdmittedIntegerDivision;",
             ],
             "use filament_checked::integer_division::AdmittedIntegerDivision;",
         ),
