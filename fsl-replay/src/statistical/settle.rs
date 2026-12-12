@@ -442,6 +442,7 @@ fn predicate_record(outcome: &ClauseOutcome) -> Option<StatisticalRecord> {
 #[cfg(test)]
 mod tests {
     use filament_exact::{CancelCause, Integer, Rational, ScalarLimits};
+    use filament_semantic_value::catalog::Category;
     use filament_semantic_value::catalog::InternalFault;
     use filament_semantic_value::model_transition::ModelTransition;
     use filament_semantic_value::selection::DefinitionRef;
@@ -451,7 +452,6 @@ mod tests {
 
     use super::*;
     use crate::outcome::{Operation, OutcomeDocument, OutcomeItem};
-    use filament_semantic_value::catalog::Category;
     use crate::statistical::{
         ClaimForm, Coverage, StatisticalBasis, StatisticalConfidence, StatisticalLimit,
         StatisticalMethod, StatisticalProvenance, StatisticalVerdict, TestResult, UndecidedCause,

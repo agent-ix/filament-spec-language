@@ -71,10 +71,9 @@ pub fn serve_items(
     items
         .into_iter()
         .map(|item| {
-            serve_request(item.request, cancel)
-                .map(|record| {
-                    statistical_terminal_record(record, item.index, BackendId::new(BACKEND_ID))
-                })
+            serve_request(item.request, cancel).map(|record| {
+                statistical_terminal_record(record, item.index, BackendId::new(BACKEND_ID))
+            })
         })
         .collect()
 }
