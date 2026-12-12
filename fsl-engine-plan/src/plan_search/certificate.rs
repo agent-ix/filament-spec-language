@@ -18,26 +18,33 @@ use super::{
     Search,
 };
 
-/// Production checker adapter bound to the checked package and synthesis
-/// declaration. This lives at the analyzer/replay boundary; replay's planner
-/// reader remains independent of the rank-2 checker.
+/// Checker adapter bound to the checked package, synthesis declaration and
+/// caller-selected independent checker. Checking borrows the admitted search
+/// model and shares its meter.
 pub struct CheckedPackagePlanCertificateChecker<'a> {
     package: &'a CheckedPackage,
     synthesis: &'a CheckedSynthesis,
     policies: Vec<&'a TemporalClauseNode>,
+    checker: for<'r> fn(
+        fsl_replay::PlanCertificateCheckRequest<'r>,
+    ) -> Result<fsl_replay::PlanCertificateOutcome, fsl_replay::PlanCertificateCheckStop>,
 }
 
 impl<'a> CheckedPackagePlanCertificateChecker<'a> {
-    /// Bind independent checking to the checked package and synthesis.
+    /// Bind the caller's independent checker to the checked package and synthesis.
     pub fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
         policies: Vec<&'a TemporalClauseNode>,
+        checker: for<'r> fn(
+            fsl_replay::PlanCertificateCheckRequest<'r>,
+        ) -> Result<fsl_replay::PlanCertificateOutcome, fsl_replay::PlanCertificateCheckStop>,
     ) -> Self {
         Self {
             package,
             synthesis,
             policies,
+            checker,
         }
     }
 }
@@ -51,7 +58,7 @@ impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> 
         cancel: &Cancel,
         plan_value: Option<&Rational>,
     ) -> Result<CertificateOutcome, PlanStopCause> {
-        fsl_replay::check_plan_certificate(fsl_replay::PlanCertificateCheckRequest {
+        (self.checker)(fsl_replay::PlanCertificateCheckRequest {
             package: self.package,
             synthesis: self.synthesis,
             system,

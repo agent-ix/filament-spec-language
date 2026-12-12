@@ -278,8 +278,8 @@ pub struct PlanSearchRequest<'r> {
     pub fault: Option<&'r PlanFault>,
 }
 
-/// The rank-3 dispatch boundary from the certificate writer to an independent
-/// checker. Production callers use [`CheckedPackagePlanCertificateChecker`];
+/// Dispatch from the certificate writer to a caller-selected independent checker.
+/// Production callers bind their checker through [`CheckedPackagePlanCertificateChecker`];
 /// test-only implementations must be selected explicitly.
 pub trait PlanCertificateChecker {
     /// Check a moved, neutral transport produced by the certificate writer.

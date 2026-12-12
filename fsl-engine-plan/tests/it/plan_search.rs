@@ -409,6 +409,7 @@ fn search_source_for_populations<R: PlanRules>(
         &world.package,
         &world.package.checker_record().syntheses()[0],
         policies,
+        fsl_replay::check_plan_certificate,
     );
     search(system, rules, &mut checker, request)
 }

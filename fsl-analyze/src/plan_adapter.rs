@@ -651,6 +651,7 @@ pub fn execute_plan_with<T, E>(
         package,
         synthesis,
         policies.clone(),
+        fsl_replay::check_plan_certificate,
     );
     system.cancel_plan_with(cancel);
     let (rules, result) = search_plan(
