@@ -19,7 +19,7 @@ use crate::proof_result::plugin_read::{
     read_plugin_assignments, read_plugin_basis, read_plugin_certification,
     read_plugin_inconclusive_cause,
 };
-use crate::proof_result::plugin_replay::{
+use crate::settle::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
 };
 use crate::proof_result::*;

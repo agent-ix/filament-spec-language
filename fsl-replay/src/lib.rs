@@ -1031,7 +1031,7 @@ pub use limits::model_check_limits::ProbabilityDocumentIoLimits;
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
 pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
-pub use proof_result::plugin_replay::ReplayRunToken;
+pub use settle::plugin_replay::ReplayRunToken;
 pub use spine::call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
     RunWithRequirements,
@@ -1443,11 +1443,11 @@ pub use proof_result::plugin_read::{
     read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
     read_plugin_inconclusive_cause_over,
 };
-pub use proof_result::plugin_replay::{
+pub use settle::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
 };
 pub use proof_result::scalar_agreement::ScalarAgreement;
-pub use proof_result::settlement::HyperTerminalRetentionError;
+pub use settle::settlement::HyperTerminalRetentionError;
 pub use proof_result::warning_retention::RecordWarning;
 pub use proof_result::{
     read_backend_provider_envelope, read_backend_provider_envelope_with_diagnostics,

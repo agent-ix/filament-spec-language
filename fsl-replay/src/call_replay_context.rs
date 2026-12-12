@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::identity::PackageId;
 use crate::limits::CallerLimits;
-use crate::proof_result::plugin_replay::{
+use crate::settle::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, ReplayRunToken,
 };
 use crate::request::decoder::ReplayRequestWire;

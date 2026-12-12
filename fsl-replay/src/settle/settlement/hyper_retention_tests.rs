@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Box and native-source custody at the hyper terminal retention boundary.
 
-use super::super::*;
+use crate::proof_result::*;
 use crate::model_check::hyper_outcome::BoundCovers;
 use crate::model_check::hyper_settle::{LimitOrigin, UsedLimit};
-use crate::model_check::limits::ReachedLimit;
+use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
-use crate::proof_result::settlement::{HyperTerminalRetentionError, TerminalRecordSettlement};
+use crate::settle::settlement::{HyperTerminalRetentionError, TerminalRecordSettlement};
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use ix_trace_rs::trace;
 use std::sync::Arc;

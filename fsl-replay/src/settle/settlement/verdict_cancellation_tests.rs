@@ -2,8 +2,10 @@
 //! Diagnostic custody when an owning verdict is cancelled or cross-checked.
 
 use crate::settle::cross_check::TerminalRecordCrossCheck;
-use super::super::diagnostic_transport_tests::grant;
-use super::super::*;
+use crate::proof_result::diagnostic_transport_tests::grant;
+use crate::proof_result::*;
+use filament_exact::CancelCause;
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_foundation::budget::{
     DiagnosticCause, DiagnosticStop, DiagnosticWarningStream, VerdictCancellation,
 };

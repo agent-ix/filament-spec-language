@@ -7,8 +7,8 @@ use filament_exact::ObjectReference;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
-use super::settling::{invalid_not_markov, refuted_record, settled_record, SettledEvidence};
-use super::{
+use crate::proof_result::settling::{invalid_not_markov, refuted_record, settled_record, SettledEvidence};
+use crate::proof_result::{
     BoundsExploration, BoundsMethod, Certification, ExactBound, ExactEntry, ExactOrBounds,
     ExactRational, Extremum, ProofBasis, TerminalRecord, TerminalRecordRefusal, TerminalValue,
 };

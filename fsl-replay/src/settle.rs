@@ -5,10 +5,12 @@ use ix_trace_rs::implements;
 
 pub(crate) mod cross_check;
 pub(crate) mod plugin;
+pub(crate) mod plugin_replay;
+pub(crate) mod settlement;
 
 pub use cross_check::TerminalRecordCrossCheck;
 pub use plugin::plugin_counterexample_record;
-pub use crate::proof_result::settlement::{ProofBasisSettlement, TerminalRecordSettlement};
+pub use settlement::{ProofBasisSettlement, TerminalRecordSettlement};
 pub use crate::result::wire::replay::replay_result_function_json;
 pub use crate::statistical::settle::vocabulary::UnsettledRefusal;
 pub use crate::statistical::settle::{

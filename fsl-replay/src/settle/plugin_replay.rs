@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
-use super::settling::{settled_record, SettledEvidence};
-use super::{InconclusiveCause, TerminalRecord, TerminalValue};
+use crate::proof_result::settling::{settled_record, SettledEvidence};
+use crate::proof_result::{InconclusiveCause, TerminalRecord, TerminalValue};
 use crate::execute::{process_provider_obligation, BoundEntries};
 use crate::identity::{DeclaredDomain, DefinitionSourceRef};
 use crate::limits::spine_limits::is_replay_wire_stage_setting;
