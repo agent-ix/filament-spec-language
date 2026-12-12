@@ -14,6 +14,7 @@ use serde_json::Value as Json;
 #[path = "../support/world.rs"]
 mod shared_world;
 
+mod timed_probability_checker;
 #[path = "../support/timed_world.rs"]
 mod timed_world;
 

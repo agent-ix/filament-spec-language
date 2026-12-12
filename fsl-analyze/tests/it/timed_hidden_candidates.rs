@@ -987,7 +987,7 @@ fn timed_hidden_a_landing_lock_is_judged_after_the_delay() {
     node.automaton_state = reserved;
     // The undelayed landing zone: x at most 2.
     let two = Integer::from_big(forged.scale.as_big() + forged.scale.as_big());
-    crate::timed_world::edit_zone(&mut forged.nodes[landed].zone, |zone| {
+    crate::timed_zone_checker::edit_zone(&mut forged.nodes[landed].zone, |zone| {
         zone.constrain(1, 0, &two, false).expect("a clock");
     });
     assert!(

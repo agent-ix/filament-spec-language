@@ -50,6 +50,7 @@ use crate::counter::{
 mod certificate_boundary_cases;
 mod false_claim;
 mod forged_readings;
+mod production_capture_lane_tests;
 // QSL-4021 W: Codegen differential is held until QSL-4148 restores the aligned Y edge.
 #[cfg(any())]
 mod smt_proof_settlement;

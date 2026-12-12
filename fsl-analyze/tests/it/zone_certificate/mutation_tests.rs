@@ -146,22 +146,23 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
     let over = system
         .written_reference(parameter.object().clone(), &instance)
         .expect("the written call reference");
-    let graph = crate::zone_check::explore_timed_state_graph(
+    let graph = fsl_engine_zone::zone_check::explore_timed_state_graph(
         &timed,
-        crate::zone_check::ZoneCheckLimits::default(),
+        fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
         &Cancel::new(),
     )
     .expect("the timed state graph is explored");
-    let decision = crate::zone_check::decide_timed_state_graph(
+    let decision = fsl_engine_zone::zone_check::decide_timed_state_graph(
         &timed,
         &graph,
         claim,
         Some(&over),
-        crate::zone_check::ZoneCheckLimits::default(),
+        fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
         &Cancel::new(),
     )
     .expect("the timed state graph claim is decided");
-    let crate::zone_check::TimedStateGraphDecision::Holds { ef_nodes, .. } = decision else {
+    let fsl_engine_zone::zone_check::TimedStateGraphDecision::Holds { ef_nodes, .. } = decision
+    else {
         panic!("fixture claim {claim_name} must hold");
     };
     let form = match claim.form().view() {
@@ -174,7 +175,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
         kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
         reductions: Default::default(),
     };
-    let certificate = crate::zone_check::state_graph_certificate(
+    let certificate = fsl_engine_zone::zone_check::state_graph_certificate(
         &timed,
         &graph,
         obligation.clone(),
@@ -251,10 +252,8 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
             },
         })
     };
-    let verdict_of_with_provision = |
-        certificate: &ZoneCertificate<ItemObligation<()>>,
-        package_provision,
-    | {
+    let verdict_of_with_provision = |certificate: &ZoneCertificate<ItemObligation<()>>,
+                                     package_provision| {
         check_zone_certificate(
             ZoneCertificateRequest {
                 subject: fsl_replay::checked_subject(&(world.request()), Vec::new())

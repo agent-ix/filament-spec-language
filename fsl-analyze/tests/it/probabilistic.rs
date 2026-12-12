@@ -73,6 +73,7 @@ mod state_probabilistic_replay;
 )]
 #[path = "../support/statistical_witness_wire_fixtures.rs"]
 mod statistical_witness_wire;
+mod timed_probability_checker;
 #[path = "../support/timed_world.rs"]
 mod timed_world;
 mod ue6_exact;

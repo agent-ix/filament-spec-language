@@ -64,6 +64,7 @@ fn world() -> crate::timed_world::World {
 /// Seed QSL-3478, reference half: from both clocks at zero
 /// the reference's region quotient reaches an enabled `zero`, and after
 /// `first` at 1/2 ms (clocks `x = 0`, `y = 1/2`) it reaches none.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_3478_the_reference_region_quotient_finds_the_trap() {
     let world = world();
@@ -134,23 +135,25 @@ fn settle(claim_name: &str) -> Settled {
     let over = system
         .written_reference(parameter.object().clone(), &instance)
         .expect("the written call reference");
-    let graph = crate::zone_check::explore_timed_state_graph(
+    let graph = fsl_engine_zone::zone_check::explore_timed_state_graph(
         &timed,
-        crate::zone_check::ZoneCheckLimits::default(),
+        fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
         &Cancel::new(),
     )
     .expect("the timed state graph is explored");
-    let decision = crate::zone_check::decide_timed_state_graph(
+    let decision = fsl_engine_zone::zone_check::decide_timed_state_graph(
         &timed,
         &graph,
         claim,
         Some(&over),
-        crate::zone_check::ZoneCheckLimits::default(),
+        fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
         &Cancel::new(),
     )
     .expect("the timed state graph claim is decided");
     let (refuted, honest_nodes) = match decision {
-        crate::zone_check::TimedStateGraphDecision::Refuted { ef_nodes, .. } => (true, ef_nodes),
+        fsl_engine_zone::zone_check::TimedStateGraphDecision::Refuted { ef_nodes, .. } => {
+            (true, ef_nodes)
+        }
         _ => (false, Vec::new()),
     };
     let form = match claim.form().view() {
@@ -164,7 +167,7 @@ fn settle(claim_name: &str) -> Settled {
         reductions: Default::default(),
     };
     let check = |ef_nodes: &[usize]| {
-        let certificate = crate::zone_check::state_graph_certificate(
+        let certificate = fsl_engine_zone::zone_check::state_graph_certificate(
             &timed,
             &graph,
             obligation.clone(),
@@ -234,6 +237,7 @@ fn seed_qsl_3478_always_possible_forgery_is_rejected() {
 /// claim violated. This is not a forgery: a `UniquePath` certificate carries
 /// no `ef_nodes`, so the certificate here is the only one there is and the
 /// checker's decision does not depend on anything it claims.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_3478_unique_path_is_decided_violated() {
     let settled = settle("OnlyWay");

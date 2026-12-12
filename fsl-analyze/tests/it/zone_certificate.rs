@@ -6,6 +6,9 @@
 //! The certificates are the zone search's own; each tampering edits one
 //! part of a valid certificate.
 
+mod false_claim_tests;
+mod mutation_tests;
+
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
 use fsl_eval::simulation::model::TimedSystem;
@@ -67,7 +70,7 @@ fn a_safety_certificate_rejects_an_unexpected_non_zeno_member() {
 /// lowered by 1000, stored as given and so not its own closure.
 fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
     let mut forged = certificate.clone();
-    let zone = crate::timed_world::zone_of(&forged.nodes[target].zone);
+    let zone = crate::timed_zone_checker::zone_of(&forged.nodes[target].zone);
     let dim = zone.dim();
     let mut bounds = Vec::new();
     let mut lowered = false;
@@ -86,7 +89,7 @@ fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
     }
     assert!(lowered, "a zone with a finite bound");
     forged.nodes[target].zone = fsl_replay::StoredZone::new(dim, bounds).expect("dim * dim bounds");
-    assert!(!crate::timed_world::zone_of(&forged.nodes[target].zone).is_canonical());
+    assert!(!crate::timed_zone_checker::zone_of(&forged.nodes[target].zone).is_canonical());
     forged
 }
 
@@ -386,7 +389,7 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         .expect("an edge out of the initial node")
         .to;
     shrunk.nodes[send].zone =
-        crate::timed_world::stored_of(&Zone::zero(shrunk.nodes[send].zone.dim()));
+        crate::timed_zone_checker::stored_of(&Zone::zero(shrunk.nodes[send].zone.dim()));
     assert_verdict(
         &(verdict(&world, &shrunk)),
         &(rejected(
@@ -867,7 +870,7 @@ fn a_deadlock_is_not_hidden_by_coverage() {
     certificate.obligation.kind = ObligationKind::DeadlockFreedom;
     let scale = certificate.scale.clone();
     for listed in &mut certificate.nodes {
-        crate::timed_world::edit_zone(&mut listed.zone, |zone| {
+        crate::timed_zone_checker::edit_zone(&mut listed.zone, |zone| {
             zone.constrain(1, 0, &scale, false).expect("a clock");
         });
     }
