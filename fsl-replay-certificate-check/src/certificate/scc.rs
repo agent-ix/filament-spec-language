@@ -69,7 +69,7 @@ use fsl_replay_base::proof_result::proof_certificate::ProductStateRef;
 pub(crate) use fsl_replay_base::proof_result::proof_certificate::{
     Component, ComponentCertificate, ComponentWitness,
 };
-use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 /// Which pass of the component traversal a charged step belongs to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

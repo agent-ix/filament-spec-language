@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use filament_exact::Value;
 use fsl_eval::simulation::model::ModelSystem;
 
-use crate::proof_result::refinement_values::ObjectKey;
+use crate::model_check::counterexample::ObjectKey;
 
 /// The value of each history field of each object of a concrete state
 /// (FR-138 `HistoryValues`), sorted by object key and field.

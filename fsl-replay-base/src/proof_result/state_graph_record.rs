@@ -10,9 +10,10 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
-use crate::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
+use crate::proof_result::{SettlementBasis, TerminalValue};
+use crate::result::terminal_data::IncompleteCause;
+use crate::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 /// How an exploration ended (FR-167).
 #[derive(Debug)]
@@ -101,7 +102,8 @@ impl GraphUndefined {
     /// do; a family record's `fields` are not on the wire.
     #[must_use]
     pub fn has_cause(&self, found: &UndefinedCause) -> bool {
-        crate::outcome::undefined_reason(&self.cause) == crate::outcome::undefined_reason(found)
+        crate::shared_wire::diagnostic::undefined_reason(&self.cause)
+            == crate::shared_wire::diagnostic::undefined_reason(found)
     }
 }
 

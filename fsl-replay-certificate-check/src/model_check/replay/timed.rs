@@ -38,7 +38,7 @@ use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
 };
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::certificate::timed_explore::{explore, widen, Closure};
 use crate::timed::model_constants;
 

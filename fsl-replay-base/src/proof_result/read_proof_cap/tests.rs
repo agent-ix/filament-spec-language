@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native source identity, effective certification, and byte-read cap refusal.
 
-use crate::proof_result::retention::RetainedUncertifiedProofExt as _;
 use super::*;
-use crate::proof_result::{AppliedReduction, IncompleteCause, InconclusiveCause};
+use crate::model_check::outcome::AppliedReduction;
+use crate::proof_result::retention::RetainedUncertifiedProofExt as _;
+use crate::proof_result::InconclusiveCause;
+use crate::result::terminal_data::IncompleteCause;
 use crate::{BackendId, RequestIndex};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use ix_trace_rs::trace;

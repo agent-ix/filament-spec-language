@@ -6,7 +6,7 @@ use filament_exact::Cancel;
 use fsl_foundation::diagnostic::FaultEnvelope;
 use ix_trace_rs::implements;
 
-use crate::model_check::limits::ModelCheckLimit;
+use crate::ModelCheckLimit;
 use crate::{
     CertificateCheckLimits, IncompleteCause, ProofFormat, RefinementSmtCertificate, RefutedQuery,
 };

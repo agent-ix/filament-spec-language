@@ -30,7 +30,7 @@ use fsl_replay_base::outcome::locus::WireLocusExt as _;
 use fsl_replay_base::outcome::locus::WireNodeExt as _;
 use fsl_replay_base::proof_result::IncompleteCauseExt as _;
 use fsl_replay_base::proof_result::RetainedUncertifiedProofExt as _;
-use fsl_replay_base::shared_wire::bound::verdict::UndecidedCauseExt as _;
+use fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt as _;
 pub use crate::proof_result::RecordingObservationStorage;
 /// Public accounting types.
 pub mod accounting {
@@ -56,7 +56,7 @@ pub(crate) use fsl_replay_base::outcome::locus;
 pub use self::locus::{DocumentObjectLocus, OutcomeLocus, WireLocus, WireNode};
 use fsl_replay_base::outcome::locus::hex_bytes;
 pub(crate) use locus::snapshot_admission_locus;
-pub(crate) use fsl_replay_base::outcome::statistical_wire;
+pub(crate) use fsl_replay_base::statistical::wire as statistical_wire;
 pub use self::statistical_wire::statistical_verdict_wire;
 pub(crate) use fsl_replay_base::outcome::wire_values;
 pub use self::wire_values::{StateGraphInstance, TaskTransitionWire};
@@ -103,13 +103,16 @@ pub use counterexample::{
     protocol_temporal_wire, read_model_counterexample_wire, read_protocol_counterexample,
     read_protocol_step, read_protocol_step_owned, read_task_temporal_counterexample,
     read_task_temporal_document, read_temporal_counterexample, read_temporal_counterexample_in,
-    replay_model_trace_document, sampled_witness_wire, state_key_wire,
+    replay_model_trace_document, state_key_wire,
     task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
     task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire,
     temporal_wire_from_initial, test_trace_wire, CounterexampleWireError, ModelCounterexampleWire,
     ProbabilisticValueSchema, ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire,
-    ProtocolWireStep, ReadCounterexample, SampledSpelling, TaskProductCounterexampleDocument,
-    TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessDeclarations,
+    ProtocolWireStep, ReadCounterexample, TaskProductCounterexampleDocument,
+    TemporalCounterexampleReadRefusal, TraceAlphabet,
+};
+pub use fsl_replay_base::statistical::wire::{
+    sampled_witness_wire, SampledSpelling, WitnessDeclarations,
 };
 
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon};

@@ -20,6 +20,20 @@ use crate::written_operation::WrittenOperation;
 
 const KIND: &str = "transition";
 
+/// Failure to encode a source transition's canonical wire identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("the counterexample's source transition has no wire spelling")]
+pub struct TaskSourceTransitionWireError;
+
+/// Encode a source transition with FR-120's one canonical writer.
+#[implements("FR-120-AC-40")]
+pub fn task_source_transition_wire(
+    identity: &ModelTransition,
+) -> Result<Value, TaskSourceTransitionWireError> {
+    serde_json::to_value(TransitionIdentity::borrowed(identity))
+        .map_err(|_| TaskSourceTransitionWireError)
+}
+
 /// The digits of FSpec FR-181's `identity` for the object identity `identity`,
 /// `None` for an empty identity, which has no spelling. The one writer of the
 /// spelling; a budgeted caller admits `2 * identity.len()` bytes before

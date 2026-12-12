@@ -100,7 +100,7 @@ mod qsl_2204_tc1070;
 
 pub(super) use self::timed::timed_prefix;
 
-pub use crate::shared_wire::fairness::StrongFairnessHint;
+pub use fsl_replay_base::result::wire::fairness::StrongFairnessHint;
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay};
@@ -115,7 +115,8 @@ use crate::request::decoder::ReplayRequestWire;
 use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::target::{ModelSubjectTarget, ReplayTarget};
-use crate::witness::{FamilyPayload, WitnessEnvelope};
+use crate::witness::WitnessEnvelope;
+use fsl_replay_base::witness_payload::FamilyPayload;
 
 use fsl_replay_base::model_check::replay::vocabulary;
 pub use vocabulary::{

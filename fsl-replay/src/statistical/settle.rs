@@ -19,7 +19,8 @@ use super::{
     Decision, OnEachRead, StatisticalLimit, StatisticalOutcome, StatisticalRefusal,
     StatisticalStop, StatisticalUnsupported, UndecidedCause,
 };
-use crate::model_check::limits::{meter_bound, ModelCheckLimit};
+use crate::model_check::limits::meter_bound;
+use crate::ModelCheckLimit;
 use crate::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
 use crate::proof_result::{
     IncompleteCause, InconclusiveCause, StatisticalRequestRefusal, TerminalRecord, TerminalValue,

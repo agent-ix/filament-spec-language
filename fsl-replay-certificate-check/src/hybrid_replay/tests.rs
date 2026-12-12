@@ -820,15 +820,17 @@ mod settlement {
         BoundDimension, HybridSettlement, SolverCoverage, SolverHorizon, SolverMethod,
         SolverOutcome, SolverResult,
     };
-    use crate::model_check::limits::ModelCheckLimit;
+    use crate::ModelCheckLimit;
     use crate::proof_result::plugin_read::{
         read_first_party_solver_basis, read_plugin_hybrid_counterexample,
         read_plugin_inconclusive_cause_over,
     };
     use crate::proof_result::{
-        AppliedReduction, Certification, IncompleteCause, InconclusiveCause, PluginResultRefusal,
-        ProofBasis, Proviso, TerminalRecord, TerminalValue, ValueFault,
+        Certification, InconclusiveCause, PluginResultRefusal, ProofBasis, TerminalRecord,
+        TerminalValue, ValueFault,
     };
+    use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
+    use fsl_replay_base::result::terminal_data::IncompleteCause;
     use crate::result::{DisagreementCause, HybridTraceDisagreement};
     use filament_exact::LimitKind;
     use fsl_foundation::{BackendId, RequestIndex};

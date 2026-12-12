@@ -16,8 +16,33 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::Arc;
 
 use super::TransitionIdentity;
-use crate::outcome::WireLocus;
+use crate::shared_wire::WireLocus;
 use fsl_foundation::{Code, RequestIndex};
+
+/// The kernel's FR-100 kebab-case spelling of an undefined reason.
+#[doc(hidden)]
+pub fn kernel_undefined_reason(reason: filament_exact::Undefined) -> &'static str {
+    use filament_exact::Undefined;
+    match reason {
+        Undefined::DivisionByZero => "division-by-zero",
+        Undefined::IeeeNotFinite => "ieee-not-finite",
+        Undefined::EmptyReduction => "empty-reduction",
+        Undefined::NoneValue => "none-value",
+        Undefined::NoElement => "no-element",
+        Undefined::SumOutOfDomain => "sum-out-of-domain",
+        Undefined::MalformedNumber => "malformed-number",
+    }
+}
+
+/// The canonical reason spelling for an undefined value.
+pub fn undefined_reason(cause: &fsl_eval::temporal::UndefinedCause) -> &'static str {
+    use fsl_eval::temporal::UndefinedCause;
+    match cause {
+        UndefinedCause::Kernel(reason) => kernel_undefined_reason(reason.clone()),
+        UndefinedCause::Family(record) => record.reason.as_str(),
+        UndefinedCause::InsufficientData(_) => "insufficient-data",
+    }
+}
 
 pub use fsl_foundation::budget::{DiagnosticItemContext, DiagnosticReadContext};
 

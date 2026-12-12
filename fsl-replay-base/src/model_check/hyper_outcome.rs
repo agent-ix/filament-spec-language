@@ -11,9 +11,11 @@
 use filament_checked::model::hyper::HyperForm;
 
 use crate::model_check::hyper_counterexample::HyperCounterexample;
-use crate::model_check::limits::ReachedLimit;
+use crate::model_check::outcome::AppliedReduction;
 use crate::model_check::outcome::{RunStats, UndecidedCause};
-use crate::proof_result::{AppliedReduction, IncompleteCause, SymmetryBrokenCause};
+use crate::proof_result::SymmetryBrokenCause;
+use crate::result::terminal_data::IncompleteCause;
+use crate::result::terminal_data::ReachedLimit;
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::ReductionKind;
 

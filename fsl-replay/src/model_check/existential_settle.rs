@@ -17,8 +17,8 @@ use super::settle::{
 use super::state_graph::{
     GraphEvidence, GraphUndefined, RunEnd, TrapClosure, WitnessPath, WitnessSource,
 };
-use crate::proof_result::graph_replay_values::GraphReplaySettlement;
 use crate::proof_result::SharedCertificateLocus;
+use crate::result::replay_values::GraphReplaySettlement;
 use crate::{
     Certification, IncompleteCause, InconclusiveCause, ProductClosureCheck, ProductClosureRefusal,
     ProductClosureRequest, ProofBasis, SettlementBasis, TerminalValue, UndefinedLocus,
@@ -576,8 +576,8 @@ fn settle_closed(
         }
         Err(ClosedStop::Executions { limit }) => row_stopped_run(
             IncompleteCause::ResourceExhausted,
-            Some(super::limits::ReachedLimit {
-                limit: super::limits::ModelCheckLimit::MaxStates,
+            Some(fsl_replay_base::result::terminal_data::ReachedLimit {
+                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
                 value: u64::try_from(limit).unwrap_or(u64::MAX),
             }),
         ),

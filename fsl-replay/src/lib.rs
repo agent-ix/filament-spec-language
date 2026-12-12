@@ -693,20 +693,25 @@ mod scalar;
 /// Wire values shared by the replay readers and writers.
 pub mod shared_wire {
     pub(crate) use fsl_replay_base::shared_wire::{
-        bound, diagnostic, fairness, identity_from_wire, identity_octets, kernel_diagnostic_fields,
+        diagnostic, identity_from_wire, identity_octets, kernel_diagnostic_fields,
         kernel_diagnostic_pair, model_step, request_clocks, validate_diagnostic_context,
-        witness_record, SAMPLE_AUTHORITY,
+        SAMPLE_AUTHORITY,
     };
     pub use fsl_replay_base::shared_wire::{
-        graph_evidence, join_pointer_with, node_id_text, protocol_send_record_wire,
+        join_pointer_with, node_id_text, protocol_send_record_wire,
         protocol_send_record_wire_with_budget, protocol_transition_wire,
         protocol_transition_wire_with_budget, protocol_wire_from_native, state_key_from_text,
-        state_key_text, typed_value_wire, BoundForm, DbmBound, DiagnosticItemContext,
+        state_key_text, typed_value_wire, DbmBound, DiagnosticItemContext,
         DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
-        DiagnosticStreamReservation, DiagnosticWhere, LocatedReason, ProbabilisticBound,
-        RationalObject, RecordedDiagnosticCause, RecordedDiagnosticStream, StateLocus,
-        TransitionIdentity, WireDefect, WireDefectKind,
+        DiagnosticStreamReservation, DiagnosticWhere, LocatedReason, RationalObject,
+        RecordedDiagnosticCause, RecordedDiagnosticStream, StateLocus, TransitionIdentity,
+        WireDefect, WireDefectKind,
     };
+    pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
+    pub(crate) mod bound {
+        pub(crate) use fsl_replay_base::model_check::bound::verdict;
+    }
+    pub use fsl_replay_base::model_check::graph_evidence;
 }
 pub use shared_wire::diagnostic::output_admission_catalog;
 pub use shared_wire::{
@@ -912,13 +917,17 @@ pub mod spine {
     #[path = "../../../fsl-replay-spine/src/spine/composition_fixture.rs"]
     mod composition_fixture;
     #[cfg(test)]
-    pub(crate) use composition_fixture::{compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit};
+    pub(crate) use composition_fixture::{
+        compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit,
+    };
     pub(crate) use fsl_replay_base::{
         limits::spine_limits::ExternalPackageBytes,
         outcome::label::kernel_undefined_reason,
+        result::wire::fairness::fairness_wire,
         result::wire::temporal::{replay_locus_wire, replay_outcome_wire, ReasonWire},
-        shared_wire::fairness::fairness_wire,
     };
+    #[cfg(test)]
+    pub(crate) use fsl_replay_spine::spine::call::{run_compiled, CallSources};
     pub(crate) use fsl_replay_spine::spine::{
         call::{convert_outcome, run_reading},
         lifecycle::{
@@ -926,10 +935,6 @@ pub mod spine {
         },
         native_result::{item_record, temporal::undefined_cause},
         run_value::unit_bound_defect,
-    };
-    #[cfg(test)]
-    pub(crate) use fsl_replay_spine::spine::{
-        call::{run_compiled, CallSources},
     };
 }
 use fsl_replay_spine::spine_eval_api;
@@ -986,10 +991,10 @@ pub(crate) fn replay_with_fixture_packages(
     ))
 }
 
+pub use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
 pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
 pub use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 pub use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
-pub use crate::proof_result::certificate_refusals::TaskProductWireError;
 pub use crate::proof_result::claim_forms::ClosedFormAnalysis;
 pub use crate::proof_result::closed_form_outcome::{
     AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, DemandWitness, HighModeMiss, JobIterates,
@@ -999,7 +1004,6 @@ pub use crate::proof_result::proof_certificate::{
     ClosureCertificate, Component, ComponentCertificate, ComponentWitness, ProductStateRef,
     ProofCertificate,
 };
-pub use crate::proof_result::state_graph_certificate::StateGraphCertificate;
 pub use crate::reference_codec::{
     TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
@@ -1094,6 +1098,7 @@ pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
+pub use fsl_replay_base::reference_codec::TaskProductWireError;
 pub use fsl_replay_spine::application::{
     ApplicationBeginRefusal, ApplicationEnvironment, ApplicationRegistry, CallableLookupRefusal,
     CallableSelection, CheckedApplicationProgress, CheckedApplicationSession,
@@ -1241,7 +1246,7 @@ pub use model_check::hyper_smt_outcome::{
     HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult, SmtMethod,
 };
 pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
-pub use proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
+pub use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
 pub use settle::exact_probabilistic::ExactProbBuildRecord;
 pub use spine::compile::{CompileRequest, CompileUnit};
@@ -1256,6 +1261,7 @@ pub mod replay {
 pub use crate::proof_result::verdict_label::CertificateChecker;
 pub use crate::proof_result::verdict_label::Execution;
 pub use crate::proof_result::verdict_label::ResultLabel;
+pub use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 pub use limits::model_check_limits::{
     ExactProbLimit, ExactProbLimits, ModelCheckLimits, DEFAULT_EXACT_PROB_MAX_CLOCKS,
     DEFAULT_EXACT_PROB_MAX_CLOCK_CAP, DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE,
@@ -1272,7 +1278,7 @@ pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
     ModelCheckItem, OwnedCheckItem, Translation,
 };
-pub use model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED};
+pub use model_check::limits::{meter_bound, DEFAULT_WITNESS_SEED};
 pub use model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
@@ -1362,10 +1368,13 @@ pub use refinement_query::{
     RefinementQueryRequest, RefinementQuerySubject, RefinementUniverse,
 };
 
-pub use proof_result::refinement_values::{
-    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
-    RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
+pub use fsl_replay_base::model_check::counterexample::{
+    MappingRowRef, ObjectKey, RefinementFailure, StepArgument, StepRejection,
 };
+pub use fsl_replay_base::model_check::counterexample::refinement::{
+    ObservationField, ObservationLabel, TerminalSuccessDirection,
+};
+pub use proof_result::refinement_values::RefinementTraceSettlement;
 pub use fsl_replay_base::refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 pub use fsl_replay_base::refinement::read::vocabulary::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
@@ -1410,12 +1419,14 @@ pub use crate::proof_result::cross_check_vocabulary::CrossCheckRun;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckVerdict;
 pub use crate::proof_result::cross_check_vocabulary::SmtCrossCheckTool;
 pub use exact_probabilistic::{
-    ExactProbabilityCertificate, ExactProbabilityValue, ProbabilisticCounterexample,
-    ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityWitnessPath,
-    ProbabilityWitnessStep,
+    ProbabilisticCounterexample, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
+    ProbabilityWitnessPath, ProbabilityWitnessStep,
 };
 pub use filament_contract_model::{std001_code, Std001Code};
 pub use fsl_foundation::{BackendId, Code, RequestIndex};
+pub use fsl_replay_base::probability_certificate_data::{
+    ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificatePart,
+};
 pub use instance_records::{Combined, InstanceRecordStep, InstanceVerdict};
 pub use not_digitisable::{
     digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable, NotDigitisableRule,
@@ -1483,7 +1494,7 @@ pub use probability_certificate::{
     LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument,
     OnEachInstances, OnEachOutcome, OnEachWindowActivation, OnEachWindowDocument,
     OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilityCertificateDocument,
-    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
+    ProbabilityCertificateLocus, ProbabilityCertificateRejection,
     ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentError,
     ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityDocumentPathSegment,
     ProbabilityDocumentWireLocus, ProbabilityKeyAdmission, ProbabilityLimitReading,

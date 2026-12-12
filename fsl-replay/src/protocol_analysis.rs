@@ -18,13 +18,16 @@ pub use crate::proof_result::protocol_causes::{
 };
 pub use crate::proof_result::protocol_evidence::{
     Action, DecisionKind, DecisionOwner, Direction, ProjectionCounterexample, ProjectionDecision,
-    ProtocolAnalysisEvidence, ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement,
+    ProtocolAnalysisEvidence,
 };
 pub use crate::proof_result::protocol_key::{
     AnalyzerIdentity, Bounds, BoundsDraft, CapacityPremise, ChannelPremise, ChoicePremise,
     DeliveryPremise, KeyReadError, LossPremise, MissingMember, OrderingPremise, OverflowPremise,
     ProjectionBoundsDraft, ProjectionKey, ProjectionKeyDraft, ProtocolAnalysisKey,
     ProtocolPremises, RealizabilityKey, RealizabilityKeyDraft,
+};
+pub use crate::result::replay_values::{
+    ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement,
 };
 
 use filament_contract_model::CheckedSemanticNodeV2;
@@ -350,8 +353,8 @@ mod artifact;
 mod counterexample;
 mod realizability_replay;
 mod settle;
-pub use settle::SettleProtocolAnalysis;
 use fsl_replay_base::protocol_analysis::strategy;
+pub use settle::SettleProtocolAnalysis;
 mod structure;
 pub use crate::spine::protocol_premises::protocol_premises_from_view;
 pub use artifact::*;

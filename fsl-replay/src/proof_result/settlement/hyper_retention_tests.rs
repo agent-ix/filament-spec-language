@@ -4,7 +4,7 @@
 use super::super::*;
 use crate::model_check::hyper_outcome::BoundCovers;
 use crate::model_check::hyper_settle::{LimitOrigin, UsedLimit};
-use crate::model_check::limits::ReachedLimit;
+use crate::ReachedLimit;
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
 use crate::proof_result::settlement::{HyperTerminalRetentionError, TerminalRecordSettlement};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};

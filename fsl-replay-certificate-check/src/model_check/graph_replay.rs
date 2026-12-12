@@ -37,7 +37,7 @@ use crate::model_check::counterexample::ModelStep;
 use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::certificate::package_binding::{confirms_hyper, confirms_state_graph};
 use crate::model_check::replay::{
     admit_handoff_package, fault, handoff_identities_refusal, handoff_join_refusal, refused,
@@ -46,9 +46,9 @@ use crate::model_check::replay::{
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };
-use fsl_replay_base::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::request::decoder::ReplayRequestWire;
 use crate::request::ReplayRequest;
+use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::witness::ReplaySource;
 use crate::written_operation::OperationIdentities;

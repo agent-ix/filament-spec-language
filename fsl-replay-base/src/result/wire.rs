@@ -40,10 +40,12 @@ use super::{
 use crate::hybrid_replay::counterexample::{HybridCounterexample, HybridCounterexampleKind};
 use filament_semantic_value::catalog::Category;
 
+pub mod fairness;
 pub mod temporal;
+pub mod witness_record;
 #[cfg(test)]
 mod value;
-use crate::shared_wire::witness_record::{present, ElementSlot, Elements, RecordWire};
+use crate::result::wire::witness_record::{present, ElementSlot, Elements, RecordWire};
 use fsl_foundation::value_wire::{decode_element, ValueWireContext};
 
 /// A [`CauseCodecError::Shape`] refusal.

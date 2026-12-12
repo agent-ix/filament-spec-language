@@ -36,7 +36,8 @@ use crate::execute::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedSite,
 };
-use crate::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
+use crate::model_check::limits::meter_bound;
+use crate::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{ModelTraceEnd, ModelTraceRefusal, ModelTraceRun};
 use crate::model_check::trace_engine::evaluate_model_trace;
 use crate::spine::{OverObject, TemporalUndefinedCause, TemporalVerdict, TraceInput};

@@ -40,7 +40,7 @@ pub enum ModelTransitionRead {
     /// The existing closed, typed source-operation identity.
     Transition(ModelTransition),
     /// FSpec FR-181's task-transition identity.
-    Task(Box<crate::outcome::TaskTransitionWire>),
+    Task(Box<crate::shared_wire::TaskTransitionWire>),
     /// The one terminal stutter identity, which carries no other members.
     TerminalStutter,
 }

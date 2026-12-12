@@ -29,14 +29,14 @@ use crate::model_check::hyper_smt_outcome::{
     HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult,
 };
 use crate::limits::model_check_limits::ModelCheckLimits;
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use crate::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::ModelTraceSettlement;
 use crate::model_check::settle::{
     row_failed, row_incomplete, row_inconclusive, row_proof, row_proved, row_refused, row_refuted,
     row_stopped_run, row_unsupported, Execution, ResultLabel, Row, Truth, EXPLICIT_STATE,
     K_INDUCTION,
 };
-use crate::witness::FamilyPayload;
+use fsl_replay_base::witness_payload::FamilyPayload;
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::Cancel;
 use fsl_eval::simulation::TransitionSystem;

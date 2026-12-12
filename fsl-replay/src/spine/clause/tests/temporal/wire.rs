@@ -219,7 +219,7 @@ fn a_budget_stop_names_its_bound_and_setting() {
 #[test]
 fn a_candidate_bound_stop_names_its_bound_and_setting() {
     let stopped = document(&with_disposition(ClauseDisposition::Temporal(
-        TemporalVerdict::ExpansionLimitReached(crate::model_check::limits::ReachedLimit {
+        TemporalVerdict::ExpansionLimitReached(crate::ReachedLimit {
             limit: crate::ModelCheckLimit::MaxCandidates,
             value: 1,
         }),

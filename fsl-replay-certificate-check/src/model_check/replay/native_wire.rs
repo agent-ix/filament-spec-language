@@ -13,7 +13,7 @@
 
 use fsl_replay_base::outcome::counterexample::ProtocolCounterexampleWireExt as _;
 use fsl_replay_base::outcome::counterexample::ModelCounterexampleWireExt as _;
-use fsl_replay_base::shared_wire::StateLocusExt as _;
+use fsl_replay_base::reference_codec::StateLocusExt as _;
 use super::*;
 use crate::limits::CallerLimits;
 use crate::model_check::counterexample::{ModelStep, StepSite};
@@ -2084,7 +2084,7 @@ impl SeparatingWitnessRecordWire for crate::SeparatingWitnessRecord {
             cancel,
             self,
             locus,
-            crate::shared_wire::witness_record::ProtocolWitnessWire::recording,
+            fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::recording,
             |wire, writer| wire.encode_recording_into(writer),
         )
     }

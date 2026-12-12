@@ -11,7 +11,8 @@ use crate::exact_probabilistic::ExactProbBuildIssue;
 use crate::proof_result::TerminalRecord;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_eval::simulation::model::RegionCause;
-use crate::model_check::limits::{meter_bound, ModelCheckLimit};
+use crate::model_check::limits::meter_bound;
+use crate::ModelCheckLimit;
 use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue, UnavailabilityCause};
 use crate::statistical::SubjectLimits;
 

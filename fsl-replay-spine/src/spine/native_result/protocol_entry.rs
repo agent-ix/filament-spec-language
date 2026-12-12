@@ -14,9 +14,10 @@ use super::NativeRunReadError;
 use crate::proof_result::protocol_causes::{self, UnsupportedSlug};
 use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
     UnavailabilityCause,
 };
+use crate::result::terminal_data::IncompleteCause;
 use crate::result::CauseCodecError;
 use crate::shared_wire::node_id_text::{node_text, read_node_text, NodeTextError};
 
