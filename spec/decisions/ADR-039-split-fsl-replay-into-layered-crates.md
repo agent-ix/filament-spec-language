@@ -382,8 +382,8 @@ verdicts (with the owned operations of `ParameterDomain`), the
 `not_digitisable` member with its strict reading, and the task-product key are
 base data. The fold, record selection, target selection, `ReproducedViolation`
 and the digitisation rules stay above. `NotDigitisable::of_state_graph` is an
-inherent method on a base type; it becomes a free function when the crates are
-extracted.
+inherent method on a base type; it becomes the rank-2 free function
+`not_digitisable_from_state_graph`.
 
 **Projection records below the engines.** The projection artifacts' records,
 the assessed-root draft and the global structure's run limits, event kinds,
