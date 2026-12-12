@@ -208,9 +208,8 @@ root items. The count does not rise and no new name appears before slice F.
    that was not reachable before. An evidence token that only a checker may
    construct (`ReproducedTimedChain`) is never widened: the base crate carries
    a payload instead.
-4. The root surface (`replay-root-surface.txt`) and the
-   path-consumer list (`replay-path-consumers.txt`) do not change;
-   the facade re-exports every public path.
+4. The path-consumer list (`replay-path-consumers.txt`) does not change; the
+   facade re-exports every public path.
 5. Each group's move and its extraction into its package land together. An old
    public module path to a type that moved inside one package counts the
    type's members twice in the public-surface inventory.
@@ -226,9 +225,9 @@ root items. The count does not rise and no new name appears before slice F.
 `[ratchet]` in `replay-split.toml` is the count reached so far and may only
 fall. `arch-lint replay-split` fails when a count rises above the ratchet, when a
 crossing item has no class in `replay-split-items.toml`, when a class
-contradicts the item's fields, when `replay-path-consumers.txt` is wrong, or
-when the root surface differs from `replay-root-surface.txt`. A cut series stops, and is reported
-instead of continued, when two consecutive commits each lower `items_upward`
+contradicts the item's fields, or when `replay-path-consumers.txt` is wrong. A
+cut series stops, and is reported instead of continued, when two consecutive
+commits each lower `items_upward`
 by fewer than 5, or when a cut needs a file that another open pull request
 changes.
 

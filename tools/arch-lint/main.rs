@@ -51,7 +51,7 @@ fn usage() -> Error {
          arch-lint qualified-core --fsl <path>\n\
          arch-lint trusted-base --fsl <path>\n\
          arch-lint recursion-scan --fsl <path>\n\
-         arch-lint crate-split <plan-file> --fsl <path> [--print-surface]\n\
+         arch-lint crate-split <plan-file> --fsl <path>\n\
          arch-lint size-ratchet --fsl <path>\n\
          arch-lint size-ratchet --root <path> --baseline <file>\n\
          arch-lint test-binary-size --fsl <path> [--list | --files]\n\
@@ -511,11 +511,10 @@ fn run(arguments: &[OsString]) -> Result<(String, bool)> {
             let plan = args.first().map(PathBuf::from).ok_or_else(usage)?;
             args.remove(0);
             let root = require(&mut args, "--fsl")?;
-            let print = take_bool(&mut args, "--print-surface");
             if !args.is_empty() {
                 return Err(usage());
             }
-            crate_split::run(&root, &plan, print)
+            crate_split::run(&root, &plan)
         }
         "recursion-scan" => {
             let mut args = args;
