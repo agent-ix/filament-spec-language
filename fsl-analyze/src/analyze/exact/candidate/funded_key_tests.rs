@@ -8,7 +8,10 @@ use filament_exact::{
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelKeyError;
-use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit};
+use fsl_replay::{
+    GeneralLongRunControl, ProbabilityDocumentError, ProbabilityDocumentLimit,
+    ProbabilityDocumentLimits, Schedule,
+};
 use ix_trace_rs::trace;
 
 fn world(laws: &str) -> crate::timed_world::World {
@@ -151,4 +154,134 @@ fn native_admission_retains_the_first_denial_until_consumed() {
     ));
     drop(admission);
     assert_eq!(storage, 19);
+}
+
+fn native_controls() -> Vec<GeneralLongRunControl> {
+    use crate::exact_probabilistic::elapsed_region::long_run as kernel;
+    use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
+
+    let world = crate::timed_world::general_original_share_world(
+        false,
+        ">= rational(1, 10)",
+        "<= rational(1, 4)",
+    );
+    let cancel = Cancel::new();
+    let work = WorkScope::new(crate::timed_world::METER);
+    let system =
+        ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
+    let timed = TimedSystem::new(&system, "M").unwrap();
+    let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Upper");
+    let reference = world.reference("c");
+    let instance = system
+        .claim_bindings(&claim.over().unwrap().1)
+        .unwrap()
+        .into_instances()
+        .pop()
+        .unwrap();
+    let limits = ProbabilityDocumentLimits::for_exact(
+        &crate::exact_probabilistic::ExactProbLimits::default(),
+        system.meter_limits(),
+    );
+    let mut meter = work.meter();
+    let mut storage = 23;
+    let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
+        &mut meter,
+        &mut storage,
+        limits.storage_bytes,
+        &cancel,
+    );
+    let grid = kernel::derive_grid(
+        &timed,
+        claim,
+        &crate::exact_probabilistic::ExactProbLimits::default(),
+        &cancel,
+        &mut admission,
+    )
+    .unwrap();
+    let source = kernel::every_free_native(
+        kernel::SourceSubject {
+            timed: &timed,
+            claim,
+            instance: Some(instance),
+            binding: Some(&reference),
+            activation: None,
+            grid: &grid,
+        },
+        limits,
+        &cancel,
+        admission,
+    )
+    .expect("the original complete Given and tied source");
+    source
+        .product
+        .states
+        .iter()
+        .map(|state| {
+            GeneralLongRunControl::from_key(
+                state
+                    .certificate_state
+                    .as_ref()
+                    .expect("a genuine native source key"),
+                limits,
+            )
+            .expect("the original typed control in the public source key")
+        })
+        .collect()
+}
+
+#[trace("FR-196-AC-31", "FR-204-AC-45")]
+#[test]
+fn genuine_native_fire_copy_stops_at_late_tie_without_refunding_given_prefix() {
+    let controls = native_controls();
+    let fire = controls
+        .iter()
+        .find(|control| {
+            matches!(control, GeneralLongRunControl::Fire { given, tie, .. }
+                if given.len() == 3 && tie.len() == 3)
+        })
+        .expect("a genuine complete Fire control");
+    let GeneralLongRunControl::Fire {
+        ready, given, tie, ..
+    } = fire
+    else {
+        unreachable!()
+    };
+    let fire_before = fire.to_json().unwrap();
+    let original_given = controls
+        .iter()
+        .find(|control| {
+            matches!(control, GeneralLongRunControl::Given { ready: old, given: rows, .. }
+                if old == ready && rows == given)
+        })
+        .expect("a genuine Given counterpart with the same complete prefix");
+    let work = WorkScope::new(crate::timed_world::METER);
+    let cancel = Cancel::new();
+    let mut meter = work.meter();
+    let mut storage = 31;
+    {
+        let mut admission =
+            NativeProbabilityOperations.admission(&mut meter, &mut storage, 1 << 30, &cancel);
+        let copied = admission
+            .clone_general_control(original_given, IdentityLimits::default())
+            .map_err(|error| admission.refusal(error))
+            .unwrap();
+        assert_eq!(copied.to_json().unwrap(), original_given.to_json().unwrap());
+    }
+    let given_spent = storage;
+    let mut storage = 31;
+    let mut admission =
+        NativeProbabilityOperations.admission(&mut meter, &mut storage, given_spent, &cancel);
+    let result = admission
+        .clone_general_control(fire, IdentityLimits::default())
+        .map_err(|error| admission.refusal(error));
+    assert!(matches!(result, Err(ProbabilityDocumentError::Limit {
+        limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
+    }) if bound == given_spent && actual == given_spent
+        + u64::try_from(tie.len() * std::mem::size_of::<Schedule>()).unwrap()));
+    drop(admission);
+    assert_eq!(
+        storage, given_spent,
+        "all genuine Given fields were copied before the denied tie allocation"
+    );
+    assert_eq!(fire.to_json().unwrap(), fire_before);
 }
