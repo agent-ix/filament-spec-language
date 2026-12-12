@@ -58,7 +58,7 @@ impl<K: Ord, V> SourceMap<K, V> {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn is_empty(&self) -> bool {
         self.len() == 0
     }

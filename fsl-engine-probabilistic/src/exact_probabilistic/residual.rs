@@ -80,7 +80,7 @@ pub(super) struct Window {
 
 impl Window {
     /// A closed interval `[lower, upper]`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn closed(lower: u64, upper: u64) -> Self {
         Self {
             lower,

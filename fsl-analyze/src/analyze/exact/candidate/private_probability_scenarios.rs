@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Named native setups for assertions that belong to private producer algorithms.
+#![cfg(all(test, feature = "test-support"))]
 
 use super::NativeProbabilityOperations;
 use crate::timed_world::{self, World};
