@@ -2,7 +2,9 @@
 //! Native caller operations retain their original accounting and codec owners.
 
 use super::{NativeProbabilityAdmission, NativeProbabilityOperations};
-use crate::exact_probabilistic::route::{FundedProbability, ProbabilityOperations};
+use crate::exact_probabilistic::route::{
+    FundedProbability, ProbabilityFunding, ProbabilityOperations,
+};
 use filament_exact::{
     Cancel, CancelCause, Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, WorkScope,
 };
@@ -184,7 +186,7 @@ fn native_controls() -> Vec<GeneralLongRunControl> {
     );
     let mut meter = work.meter();
     let mut storage = 23;
-    let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
+    let mut admission = NativeProbabilityOperations.admission(
         &mut meter,
         &mut storage,
         limits.storage_bytes,

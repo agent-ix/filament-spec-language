@@ -81,7 +81,7 @@ pub struct TimedRoots {
 /// timed view so the activation-prefix traversal and each inner window product
 /// share the same package admission and model expansion.
 #[doc(hidden)]
-pub fn build_digital_from_timed_roots(
+pub fn build_digital_from_timed_roots<N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -89,6 +89,7 @@ pub fn build_digital_from_timed_roots(
     cancel: &filament_exact::Cancel,
     decided: Option<bool>,
     roots: TimedRoots,
+    operations: &N,
 ) -> Result<ProbBuild, ProductRefusal> {
     digital::build_with_starts(
         system,
@@ -102,13 +103,14 @@ pub fn build_digital_from_timed_roots(
             binding: Some(roots.binding),
             activation_frontier: false,
         },
+        operations,
     )
 }
 
 /// Explore a workload product only until each on-each activation, retaining
 /// the exact timed state and product key of every first activation root.
 #[doc(hidden)]
-pub fn build_activation_frontier(
+pub fn build_activation_frontier<N: route::ProbabilityOperations>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: fsl_replay::ClaimRef<'_>,
@@ -116,6 +118,7 @@ pub fn build_activation_frontier(
     cancel: &filament_exact::Cancel,
     starts: Vec<fsl_eval::simulation::model::TimedState>,
     binding: (ModelInstance, filament_exact::ObjectReference),
+    operations: &N,
 ) -> Result<ProbBuild, ProductRefusal> {
     digital::build_with_starts(
         system,
@@ -129,6 +132,7 @@ pub fn build_activation_frontier(
             binding: Some(binding),
             activation_frontier: true,
         },
+        operations,
     )
 }
 
@@ -312,9 +316,8 @@ pub use unbounded::{
 pub use unbounded::{
     charge_refinement_work, decide_always_with_budget, decide_delay_long_run_mdp,
     decide_expected_reward_with_budget, decide_general_delay_long_run_mdp,
-    decide_long_run_mdp_with_budget_and_meter,
-    decide_proper_terminal, decide_reachability_with_budget, decide_until_with_budget, Graph,
-    SolveControl,
+    decide_long_run_mdp_with_budget_and_meter, decide_proper_terminal,
+    decide_reachability_with_budget, decide_until_with_budget, Graph, SolveControl,
 };
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,

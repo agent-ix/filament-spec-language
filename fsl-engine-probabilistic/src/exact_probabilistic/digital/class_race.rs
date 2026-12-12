@@ -6,7 +6,7 @@ use super::*;
 use crate::exact_probabilistic::class_rows::Chain;
 use fsl_replay::{ClassDelta, FreeDelay};
 
-impl Builder<'_, '_, '_> {
+impl<N: ProbabilityOperations> Builder<'_, '_, '_, N> {
     #[implements("FR-204-AC-11", "FR-877-AC-22")]
     fn class_work(&self) -> Step<()> {
         self.poll()?;
@@ -39,7 +39,7 @@ impl Builder<'_, '_, '_> {
             .checked_add(retained)
             .is_none_or(|bytes| bytes > self.max_working_bytes)
         {
-            return Err(Self::stopped(
+            return Err(stopped(
                 ModelCheckLimit::CertificateMaxWorkingBytes,
                 usize::try_from(self.max_working_bytes).unwrap_or(usize::MAX),
             ));
@@ -149,7 +149,7 @@ impl Builder<'_, '_, '_> {
         let chain = Chain::try_walk(&start, |region, count| -> Step<bool> {
             self.poll()?;
             if count >= self.max_states {
-                return Err(Self::stopped(
+                return Err(stopped(
                     ModelCheckLimit::ExactProbMaxStates,
                     self.max_states,
                 ));
@@ -284,7 +284,7 @@ impl Builder<'_, '_, '_> {
             |count| -> Step<()> {
                 self.poll()?;
                 if count >= self.max_states {
-                    return Err(Self::stopped(
+                    return Err(stopped(
                         ModelCheckLimit::ExactProbMaxStates,
                         self.max_states,
                     ));
@@ -335,7 +335,7 @@ impl Builder<'_, '_, '_> {
             for row in &classes {
                 self.poll()?;
                 if rows >= self.max_states {
-                    return Err(Self::stopped(
+                    return Err(stopped(
                         ModelCheckLimit::ExactProbMaxStates,
                         self.max_states,
                     ));

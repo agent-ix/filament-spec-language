@@ -23,6 +23,7 @@ use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive};
 
+use super::route::ProbabilityOperations;
 use super::{ExactProbLimits, ProductRefusal, ProductStop};
 
 mod expand;
@@ -118,14 +119,15 @@ pub struct Source {
     pub retained_bytes: u64,
 }
 
-struct Admission<'a> {
+struct Admission<'a, N: ProbabilityOperations> {
+    operations: &'a N,
     limits: &'a ExactProbLimits,
     cancel: &'a Cancel,
     meter: &'a mut Meter,
     retained: u64,
 }
 
-impl Admission<'_> {
+impl<N: ProbabilityOperations> Admission<'_, N> {
     fn step(&mut self) -> BuildResult<()> {
         if self.cancel.poll() {
             if let Some(cause) = self.cancel.tripped() {
@@ -176,13 +178,14 @@ fn limit(limit: ModelCheckLimit, value: u64) -> BuildError {
 }
 
 #[implements("FR-203-AC-29")]
-fn key(
+fn key<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-    budget: &mut Admission<'_>,
+    budget: &mut Admission<'_, N>,
 ) -> BuildResult<Vec<u8>> {
+    let operations = budget.operations;
     let cancel = budget.cancel;
-    let mut admission = ProbabilityKeyAdmission::new(
+    let mut admission = operations.admission(
         budget.meter,
         &mut budget.retained,
         budget.limits.document.storage_bytes,
@@ -211,13 +214,14 @@ pub fn timed_error(error: TimedStop) -> BuildError {
 #[implements("FR-204-AC-42", "FR-204-AC-43", "FR-204-AC-44", "FR-204-AC-45")]
 #[implements("FR-480-AC-22")]
 #[implements("FR-204-AC-48")]
-pub fn source(
+pub fn source<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     subject: &filament_checked::model::probabilistic::ModelSubjectRef,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut Meter,
+    operations: &N,
 ) -> BuildResult<Source> {
     if timed.timed_model().is_none() {
         // a declared timed model is required.
@@ -241,6 +245,7 @@ pub fn source(
         return Err(BuildError::OutsideStage);
     }
     let mut budget = Admission {
+        operations,
         limits,
         cancel,
         meter,
@@ -303,7 +308,7 @@ pub fn source(
             return Err(ProductRefusal::PredicateShared(evaluation).into());
         }
         let actions = {
-            let mut admission = ProbabilityKeyAdmission::new(
+            let mut admission = operations.admission(
                 budget.meter,
                 &mut budget.retained,
                 limits.document.storage_bytes,
@@ -530,10 +535,10 @@ pub fn source(
 /// Canonical field dependency closure, independently derived from source
 /// declarations. Every placement of a retained field is handled by its owner.
 #[implements("FR-204-AC-48", "FR-196-AC-26")]
-fn observed_fields(
+fn observed_fields<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Admission<'_>,
+    budget: &mut Admission<'_, N>,
 ) -> BuildResult<Vec<bool>> {
     budget.reserve(timed.model().clocks().len())?;
     let mut retained = vec![false; timed.model().clocks().len()];
@@ -576,12 +581,12 @@ fn observed_fields(
     Ok(retained)
 }
 
-fn intern(
+fn intern<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     model: ModelSimState,
     source: &mut Source,
     known: &mut BTreeMap<Vec<u8>, usize>,
-    budget: &mut Admission<'_>,
+    budget: &mut Admission<'_, N>,
 ) -> BuildResult<usize> {
     let key = key(system, &model, budget)?;
     if let Some(id) = known.get(&key) {
@@ -658,7 +663,7 @@ fn admissible(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-43")]
 #[implements("FR-204-AC-48")]
-fn law_at(
+fn law_at<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     action: &Action,
@@ -668,7 +673,7 @@ fn law_at(
     delay: &Rational,
     source: &mut Source,
     known: &mut BTreeMap<Vec<u8>, usize>,
-    budget: &mut Admission<'_>,
+    budget: &mut Admission<'_, N>,
 ) -> BuildResult<Option<Vec<Draw>>> {
     let clocks = ClockValuation::new(vec![delay.clone(); timed.places().len()]);
     let mut result = Vec::new();
@@ -767,11 +772,11 @@ pub fn data_prefix(full: &ModelTransition, data: &ModelTransition) -> bool {
 }
 
 #[implements("FR-196-AC-25")]
-fn scheduled_identities(
+fn scheduled_identities<N: ProbabilityOperations>(
     system: &ModelSystem<'_>,
     action: &Action,
     steps: &[GuardedStep],
-    budget: &mut Admission<'_>,
+    budget: &mut Admission<'_, N>,
 ) -> BuildResult<Vec<ModelTransition>> {
     let mut identities = BTreeSet::new();
     for step in steps {
@@ -827,9 +832,9 @@ fn same_law(left: &[Draw], right: &[Draw]) -> bool {
 }
 
 #[implements("FR-196-AC-27", "FR-204-AC-45")]
-fn scale_and_caps(
+fn scale_and_caps<N: ProbabilityOperations>(
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Admission<'_>,
+    budget: &mut Admission<'_, N>,
 ) -> BuildResult<(u64, Vec<u64>)> {
     let constants = super::model_constraints::model_constraints(timed);
     let mut scale = BigInt::one();

@@ -496,10 +496,185 @@ mod tests {
         assert_eq!(encoded.as_bytes(), expected);
     }
 
+    fn fixed_vectors(kind: &str) -> &'static [Value] {
+        static CORPUS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+        let corpus = CORPUS.get_or_init(|| {
+            serde_json::from_str(include_str!("product_key/canonical_vectors.json"))
+                .expect("the fixed canonical corpus is JSON")
+        });
+        let vectors = corpus[kind]
+            .as_array()
+            .expect("the named fixture grid exists");
+        let count = match kind {
+            "digital" => 21,
+            "region" => 24,
+            _ => panic!("unknown fixture grid: {kind}"),
+        };
+        assert_eq!(vectors.len(), count, "complete {kind} fixture grid");
+        vectors
+    }
+
+    fn fixture_number(value: &Value) -> u64 {
+        value.as_u64().expect("fixture integer fits u64")
+    }
+
+    fn fixture_optional(value: &Value) -> Option<Value> {
+        (!value.is_null()).then(|| value.clone())
+    }
+
+    fn fixture_tail(value: &Value) -> DigitalTail {
+        match value.as_str().expect("fixture tail is a string") {
+            "running" => DigitalTail::Running,
+            "idle-ready" => DigitalTail::IdleReady,
+            "idle-delayed" => DigitalTail::IdleDelayed,
+            "idle-entry" => DigitalTail::IdleEntry,
+            other => panic!("unknown fixture tail: {other}"),
+        }
+    }
+
+    fn fixed_digital_input(vector: &Value) -> DigitalProductKeyInput {
+        let input = &vector["input"];
+        DigitalProductKeyInput {
+            binding: fixture_optional(&input["binding"]),
+            discrete: input["discrete"].clone(),
+            unit: input["unit"].clone(),
+            scale: fixture_number(&input["scale"]),
+            clocks: input["clocks"]
+                .as_array()
+                .expect("fixture clocks are an array")
+                .iter()
+                .map(|clock| fsl_replay::DigitalClockKey {
+                    identity: clock[0].clone(),
+                    value: fixture_number(&clock[1]),
+                    cap: fixture_number(&clock[2]),
+                })
+                .collect(),
+            deadline: input["deadline"]
+                .as_array()
+                .map(|clock| fsl_replay::DigitalDeadlineKey {
+                    limit: fixture_number(&clock[0]),
+                    elapsed: fixture_number(&clock[1]),
+                }),
+            tail: fixture_tail(&input["tail"]),
+            monitor: fixture_optional(&input["monitor"]).map(MonitorMember::new),
+            accumulator: fixture_optional(&input["accumulator"]),
+            pending: fixture_optional(&input["pending"]),
+            elapsed: input["elapsed"]
+                .as_array()
+                .map(|clock| (fixture_number(&clock[0]), clock[1].as_u64())),
+            window: input["window"]
+                .as_array()
+                .map(|clock| (fixture_number(&clock[0]), fixture_number(&clock[1]))),
+        }
+    }
+
+    fn fixture_place(value: &Value) -> fsl_replay::ClockPlace {
+        match value[0].as_str().expect("fixture place has a tag") {
+            "integer" => fsl_replay::ClockPlace::Integer(fixture_number(&value[1])),
+            "open" => fsl_replay::ClockPlace::Open {
+                integer: fixture_number(&value[1]),
+                class: u32::try_from(fixture_number(&value[2]))
+                    .expect("fixture fraction class fits u32"),
+            },
+            "saturated" => fsl_replay::ClockPlace::Saturated,
+            other => panic!("unknown fixture place: {other}"),
+        }
+    }
+
+    fn fixed_region_input(vector: &Value) -> RegionKey {
+        let input = &vector["input"];
+        RegionKey {
+            binding: fixture_optional(&input["binding"]),
+            discrete: input["discrete"].clone(),
+            unit: input["unit"].clone(),
+            scale: fixture_number(&input["scale"]),
+            clocks: input["clocks"]
+                .as_array()
+                .expect("fixture clocks are an array")
+                .iter()
+                .map(|clock| fsl_replay::RegionClock {
+                    identity: clock[0].clone(),
+                    cap: fixture_number(&clock[1]),
+                    place: fixture_place(&clock[2]),
+                })
+                .collect(),
+            claim_clocks: input["claim_clocks"]
+                .as_array()
+                .expect("fixture claim clocks are an array")
+                .iter()
+                .map(
+                    |clock| match clock[0].as_str().expect("fixture claim has a tag") {
+                        "deadline" => ClaimClock::Deadline {
+                            limit: fixture_number(&clock[1]),
+                            place: fixture_place(&clock[2]),
+                        },
+                        "elapsed" => ClaimClock::Elapsed {
+                            window: fixture_number(&clock[1]),
+                            place: (!clock[2].is_null()).then(|| fixture_place(&clock[2])),
+                        },
+                        "commit" => ClaimClock::Commit {
+                            bound: fixture_number(&clock[1]),
+                            place: fixture_place(&clock[2]),
+                        },
+                        other => panic!("unknown fixture claim clock: {other}"),
+                    },
+                )
+                .collect(),
+            tail: fixture_tail(&input["tail"]),
+            monitor: fixture_optional(&input["monitor"]).map(MonitorMember::new),
+            accumulator: fixture_optional(&input["accumulator"]),
+            pending: fixture_optional(&input["pending"]),
+            corner: (!input["corner"].is_null()).then(|| fsl_replay::Corner {
+                coordinates: input["corner"]["coordinates"]
+                    .as_array()
+                    .expect("fixture coordinates are an array")
+                    .iter()
+                    .map(fixture_number)
+                    .collect(),
+                ticks_per_unit: fixture_number(&input["corner"]["ticks_per_unit"]),
+            }),
+        }
+    }
+
+    fn assert_fixed_outcome(
+        actual: Result<ProbabilityProductKey, ExactProbabilityGraphError>,
+        vector: &Value,
+    ) {
+        let name = vector["name"].as_str().expect("fixture has a name");
+        match &vector["expected"] {
+            Value::String(bytes) => {
+                let key =
+                    actual.unwrap_or_else(|error| panic!("{name}: expected bytes, got {error:?}"));
+                assert_eq!(key.as_bytes(), bytes.as_bytes(), "{name}");
+            }
+            Value::Null => assert!(
+                actual.is_err(),
+                "{name}: expected rejection, got {actual:?}"
+            ),
+            _ => panic!("{name}: expected outcome must be bytes or rejection"),
+        }
+    }
+
     /// Both encoders agree on every input of a small grid: the same bytes, or
     /// a refusal from each. The analyzer's encoders are independent of
     /// `fsl_replay`'s, so this fails when either changes alone.
     fn same_digital(name: &str, input: impl Fn() -> DigitalProductKeyInput) {
+        let original = input();
+        let matches: Vec<_> = fixed_vectors("digital")
+            .iter()
+            .filter(|vector| vector["name"] == name && fixed_digital_input(vector) == original)
+            .collect();
+        assert_eq!(
+            matches.len(),
+            1,
+            "{name}: exact original input in fixed corpus"
+        );
+        let vector = matches[0];
+        assert_fixed_outcome(digital(fixed_digital_input(vector)), vector);
+        assert_fixed_outcome(
+            fsl_replay::digital_probability_product_key(fixed_digital_input(vector)),
+            vector,
+        );
         match (
             digital(input()),
             fsl_replay::digital_probability_product_key(input()),
@@ -515,6 +690,18 @@ mod tests {
     }
 
     fn same_region(name: &str, key: &RegionKey) {
+        let matches: Vec<_> = fixed_vectors("region")
+            .iter()
+            .filter(|vector| vector["name"] == name && fixed_region_input(vector) == *key)
+            .collect();
+        assert_eq!(
+            matches.len(),
+            1,
+            "{name}: exact original input in fixed corpus"
+        );
+        let vector = matches[0];
+        assert_fixed_outcome(region(fixed_region_input(vector)), vector);
+        assert_fixed_outcome(fixed_region_input(vector).encode(), vector);
         match (region(key.clone()), key.encode()) {
             (Ok(analyzer), Ok(checker)) => {
                 assert_eq!(analyzer.as_bytes(), checker.as_bytes(), "{name}");
@@ -688,8 +875,11 @@ mod tests {
                 }),
             ),
         ];
+        assert_eq!(cases.len(), 18);
+        let mut executions = 0;
         for (name, input) in &cases {
             same_digital(name, input);
+            executions += 1;
         }
         for tail in [
             DigitalTail::IdleReady,
@@ -700,7 +890,9 @@ mod tests {
                 tail,
                 ..digital_input()
             });
+            executions += 1;
         }
+        assert_eq!(executions, 21, "all original digital executions");
     }
 
     fn region_clock(
@@ -989,6 +1181,7 @@ mod tests {
                 },
             ),
         ];
+        assert_eq!(keys.len(), 24, "all original region executions");
         for (name, key) in &keys {
             same_region(name, key);
         }

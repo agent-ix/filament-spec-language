@@ -14,6 +14,7 @@ use ix_trace_rs::implements;
 use super::super::Geometry;
 use super::{admitted_urgent, law_cell, Builder, Error, Law, Position};
 use crate::exact_probabilistic::region::Region;
+use crate::exact_probabilistic::route::FundedProbability;
 
 /// Legal proposal regions of one original full Schedule. Each region was
 /// derived using all native positive current draws and all feasible posts.
@@ -24,12 +25,10 @@ pub(super) struct Window {
     pub(super) regions: Vec<Region>,
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     /// The original Fire and its due set, including through the public
     /// current-argument intermediate. Never replace Fire by the last post.

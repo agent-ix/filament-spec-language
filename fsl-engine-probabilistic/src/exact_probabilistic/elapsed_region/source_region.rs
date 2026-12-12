@@ -16,14 +16,14 @@ impl SourceGraph {
         reason = "Borrow the existing model, grid, region and original admission owners."
     )]
     #[implements("FR-204-AC-44", "FR-204-AC-45", "FR-877-AC-12", "FR-877-AC-17")]
-    pub(super) fn is_locked_region_admitted(
+    pub(super) fn is_locked_region_admitted<'fund>(
         &self,
         timed: &TimedSystem<'_, '_>,
         model: &ModelSimState,
         grid: &long_run::Grid,
         region: &Region,
         live: &[usize],
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl FundedProbability<'fund>,
     ) -> Result<Option<bool>, ProductRefusal> {
         let Some(source_grid) = &self.source_grid else {
             return Ok(None);

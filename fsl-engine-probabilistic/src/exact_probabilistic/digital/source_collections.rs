@@ -128,8 +128,8 @@ impl<K: Ord, V> SourceMap<K, V> {
             key,
             value,
             &mut (),
-            |_, units| Builder::source_collection_work(admission, units),
-            |_, values, additional| Builder::reserve_source_capacity(admission, values, additional),
+            |_, units| source_collection_work(admission, units),
+            |_, values, additional| reserve_source_capacity(admission, values, additional),
             |_, left, right| compare(left, right),
         )
     }
@@ -176,7 +176,7 @@ impl<K: Ord, V> SourceMap<K, V> {
         self.remove_by_with(
             key,
             &mut (),
-            |_, units| Builder::source_collection_work(admission, units),
+            |_, units| source_collection_work(admission, units),
             |_, left, right| compare(left, right),
         )
     }
@@ -238,7 +238,7 @@ impl<K: Ord, V> SourceMap<K, V> {
         match self {
             Self::Legacy(values) => values.clear(),
             Self::Admitted(values) => {
-                Builder::source_collection_work(admission, Some(values.len()))?;
+                source_collection_work(admission, Some(values.len()))?;
                 values.clear();
             }
         }
@@ -324,205 +324,201 @@ impl<K: Ord + std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for SourceMap
     }
 }
 
-impl Builder<'_, '_, '_> {
-    #[implements("FR-204-AC-45")]
-    pub(super) fn source_collection_work(
-        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
-        units: Option<usize>,
-    ) -> Step<()> {
-        let Some(admission) = admission else {
-            return Ok(());
-        };
-        let mut admission = admission.borrow_mut();
-        let units = units
-            .and_then(|units| u64::try_from(units).ok())
-            .ok_or_else(|| Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
-        admission
-            .work(units)
-            .map_err(|_| Self::admission_denied(&mut admission))
-    }
+#[implements("FR-204-AC-45")]
+pub(super) fn source_collection_work(
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    units: Option<usize>,
+) -> Step<()> {
+    let Some(admission) = admission else {
+        return Ok(());
+    };
+    let mut admission = admission.borrow_mut();
+    let units = units
+        .and_then(|units| u64::try_from(units).ok())
+        .ok_or_else(|| admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+    admission
+        .work(units)
+        .map_err(|_| admission_denied(&mut admission))
+}
 
-    #[implements("FR-204-AC-45")]
-    pub(super) fn source_bytes_compare(
-        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
-        left: &[u8],
-        right: &[u8],
-    ) -> Step<Ordering> {
-        Self::source_collection_work(admission, left.len().min(right.len()).checked_add(1))?;
-        Ok(left.cmp(right))
-    }
+#[implements("FR-204-AC-45")]
+pub(super) fn source_bytes_compare(
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    left: &[u8],
+    right: &[u8],
+) -> Step<Ordering> {
+    source_collection_work(admission, left.len().min(right.len()).checked_add(1))?;
+    Ok(left.cmp(right))
+}
 
-    #[implements("FR-204-AC-45")]
-    pub(super) fn source_keys_compare(
-        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
-        left: &ProbKey,
-        right: &ProbKey,
-    ) -> Step<Ordering> {
-        if admission.is_some() {
-            // SourceGraph::source fixes Labels and one unbound binding;
-            // certificate_key forbids Pending. These are checks on our own
-            // emitted keys, never an external query's eligibility test.
-            for key in [left, right] {
-                Self::source_collection_work(admission, Some(1))?;
-                if key.binding.is_some() {
-                    return Err(fault("admitted-source-keys-have-no-claim-controls").into());
-                }
-                Self::source_collection_work(admission, Some(1))?;
-                if key.activation_binding.is_some() {
-                    return Err(fault("admitted-source-keys-have-no-claim-controls").into());
-                }
-                Self::source_collection_work(admission, Some(1))?;
-                if key.monitor.is_some() {
-                    return Err(fault("admitted-source-keys-have-no-claim-controls").into());
-                }
-                Self::source_collection_work(admission, Some(1))?;
-                if key.accumulator.is_some() {
-                    return Err(fault("admitted-source-keys-have-no-claim-controls").into());
-                }
-                Self::source_collection_work(admission, Some(1))?;
-                if key.pending.is_some() {
-                    return Err(fault("admitted-source-keys-have-no-claim-controls").into());
-                }
+#[implements("FR-204-AC-45")]
+pub(super) fn source_keys_compare(
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    left: &ProbKey,
+    right: &ProbKey,
+) -> Step<Ordering> {
+    if admission.is_some() {
+        // SourceGraph::source fixes Labels and one unbound binding;
+        // certificate_key forbids Pending. These are checks on our own
+        // emitted keys, never an external query's eligibility test.
+        for key in [left, right] {
+            source_collection_work(admission, Some(1))?;
+            if key.binding.is_some() {
+                return Err(fault("admitted-source-keys-have-no-claim-controls").into());
             }
-            // The compared variable payload is the model byte slice. Fixed
-            // absent controls require one key-comparator visit, as in the
-            // existing byte owner (prefix bytes plus its terminating visit).
-            Self::source_collection_work(
-                admission,
-                left.model.len().min(right.model.len()).checked_add(1),
-            )?;
+            source_collection_work(admission, Some(1))?;
+            if key.activation_binding.is_some() {
+                return Err(fault("admitted-source-keys-have-no-claim-controls").into());
+            }
+            source_collection_work(admission, Some(1))?;
+            if key.monitor.is_some() {
+                return Err(fault("admitted-source-keys-have-no-claim-controls").into());
+            }
+            source_collection_work(admission, Some(1))?;
+            if key.accumulator.is_some() {
+                return Err(fault("admitted-source-keys-have-no-claim-controls").into());
+            }
+            source_collection_work(admission, Some(1))?;
+            if key.pending.is_some() {
+                return Err(fault("admitted-source-keys-have-no-claim-controls").into());
+            }
         }
-        // Keep the declared comparator, including all of its fields. The
-        // certificate member is intentionally absent from ProbKey::Ord.
-        Ok(left.cmp(right))
+        // The compared variable payload is the model byte slice. Fixed
+        // absent controls require one key-comparator visit, as in the
+        // existing byte owner (prefix bytes plus its terminating visit).
+        source_collection_work(
+            admission,
+            left.model.len().min(right.model.len()).checked_add(1),
+        )?;
     }
+    // Keep the declared comparator, including all of its fields. The
+    // certificate member is intentionally absent from ProbKey::Ord.
+    Ok(left.cmp(right))
+}
 
-    #[implements("FR-204-AC-45")]
-    pub(super) fn reserve_source_queue_capacity<T>(
-        admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
-        values: &mut VecDeque<T>,
-        additional: usize,
-    ) -> Step<()> {
-        let Some(admission) = admission else {
-            return Ok(());
-        };
-        {
-            let mut admission = admission.borrow_mut();
-            admission
-                .work(1)
-                .map_err(|_| Self::admission_denied(&mut admission))?;
-        }
-        let mut reserve = |bytes: Option<usize>| -> Step<()> {
-            let mut admission = admission.borrow_mut();
-            let bytes = bytes
-                .and_then(|bytes| u64::try_from(bytes).ok())
-                .ok_or_else(|| {
-                    Self::admission_error(admission.refusal(ModelKeyError::SizeOverflow))
-                })?;
-            admission
-                .work(bytes)
-                .map_err(|_| Self::admission_denied(&mut admission))?;
-            admission
-                .reserve_storage(bytes)
-                .map_err(|_| Self::admission_denied(&mut admission))
-        };
-        Self::reserve_source_queue_capacity_with(
-            values,
-            additional,
-            &mut Some((&mut reserve, &mut |error| {
-                Self::admission_error(admission.borrow_mut().refusal(error))
-            })),
-        )
+#[implements("FR-204-AC-45")]
+pub(super) fn reserve_source_queue_capacity<T>(
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    values: &mut VecDeque<T>,
+    additional: usize,
+) -> Step<()> {
+    let Some(admission) = admission else {
+        return Ok(());
+    };
+    {
+        let mut admission = admission.borrow_mut();
+        admission
+            .work(1)
+            .map_err(|_| admission_denied(&mut admission))?;
     }
+    let mut reserve = |bytes: Option<usize>| -> Step<()> {
+        let mut admission = admission.borrow_mut();
+        let bytes = bytes
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(|| admission_error(admission.refusal(ModelKeyError::SizeOverflow)))?;
+        admission
+            .work(bytes)
+            .map_err(|_| admission_denied(&mut admission))?;
+        admission
+            .reserve_storage(bytes)
+            .map_err(|_| admission_denied(&mut admission))
+    };
+    reserve_source_queue_capacity_with(
+        values,
+        additional,
+        &mut Some((&mut reserve, &mut |error| {
+            admission_error(admission.borrow_mut().refusal(error))
+        })),
+    )
+}
 
-    /// The same queue growth operation with borrowed original admission.
-    #[implements("FR-204-AC-45")]
-    pub(super) fn reserve_source_queue_capacity_with<T, E>(
-        values: &mut VecDeque<T>,
-        additional: usize,
-        capacity: &mut SourceCapacity<'_, E>,
-    ) -> Result<(), E> {
-        let Some((reserve, failure)) = capacity.as_mut() else {
-            return Ok(());
-        };
-        let Some(needed) = values.len().checked_add(additional) else {
-            reserve(None)?;
-            return Err(failure(ModelKeyError::SizeOverflow));
-        };
-        if needed > values.capacity() {
-            let target = values
-                .capacity()
-                .checked_mul(2)
-                .map_or(needed, |n| n.max(needed));
-            let bytes = target.checked_mul(std::mem::size_of::<T>());
-            reserve(bytes)?;
-            let bytes = bytes.ok_or_else(|| failure(ModelKeyError::SizeOverflow))?;
-            values
-                .try_reserve_exact(target - values.len())
-                .map_err(|_| {
-                    failure(ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
-                    ))
-                })?;
-        }
-        Ok(())
+/// The same queue growth operation with borrowed original admission.
+#[implements("FR-204-AC-45")]
+pub(super) fn reserve_source_queue_capacity_with<T, E>(
+    values: &mut VecDeque<T>,
+    additional: usize,
+    capacity: &mut SourceCapacity<'_, E>,
+) -> Result<(), E> {
+    let Some((reserve, failure)) = capacity.as_mut() else {
+        return Ok(());
+    };
+    let Some(needed) = values.len().checked_add(additional) else {
+        reserve(None)?;
+        return Err(failure(ModelKeyError::SizeOverflow));
+    };
+    if needed > values.capacity() {
+        let target = values
+            .capacity()
+            .checked_mul(2)
+            .map_or(needed, |n| n.max(needed));
+        let bytes = target.checked_mul(std::mem::size_of::<T>());
+        reserve(bytes)?;
+        let bytes = bytes.ok_or_else(|| failure(ModelKeyError::SizeOverflow))?;
+        values
+            .try_reserve_exact(target - values.len())
+            .map_err(|_| {
+                failure(ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                ))
+            })?;
     }
+    Ok(())
+}
 
+#[implements("FR-204-AC-45")]
+pub(super) fn source_sort_usizes(
+    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    values: &mut [usize],
+) -> Step<()> {
+    if admission.is_none() {
+        values.sort_unstable();
+        return Ok(());
+    }
     #[implements("FR-204-AC-45")]
-    pub(super) fn source_sort_usizes(
+    fn sift(
         admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
         values: &mut [usize],
+        mut root: usize,
+        end: usize,
     ) -> Step<()> {
-        if admission.is_none() {
-            values.sort_unstable();
-            return Ok(());
-        }
-        #[implements("FR-204-AC-45")]
-        fn sift(
-            admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
-            values: &mut [usize],
-            mut root: usize,
-            end: usize,
-        ) -> Step<()> {
-            loop {
-                Builder::source_collection_work(admission, Some(1))?;
-                let Some(child) = root.checked_mul(2).and_then(|at| at.checked_add(1)) else {
-                    break;
-                };
-                if child >= end {
-                    break;
-                }
-                let mut largest = root;
-                Builder::source_collection_work(admission, Some(1))?;
-                if values[largest] < values[child] {
-                    largest = child;
-                }
-                if child + 1 < end {
-                    Builder::source_collection_work(admission, Some(1))?;
-                    if values[largest] < values[child + 1] {
-                        largest = child + 1;
-                    }
-                }
-                if largest == root {
-                    break;
-                }
-                Builder::source_collection_work(admission, Some(1))?;
-                values.swap(root, largest);
-                root = largest;
+        loop {
+            source_collection_work(admission, Some(1))?;
+            let Some(child) = root.checked_mul(2).and_then(|at| at.checked_add(1)) else {
+                break;
+            };
+            if child >= end {
+                break;
             }
-            Ok(())
-        }
-        let length = values.len();
-        for root in (0..length / 2).rev() {
-            sift(admission, values, root, length)?;
-        }
-        for end in (1..length).rev() {
-            Self::source_collection_work(admission, Some(1))?;
-            values.swap(0, end);
-            sift(admission, values, 0, end)?;
+            let mut largest = root;
+            source_collection_work(admission, Some(1))?;
+            if values[largest] < values[child] {
+                largest = child;
+            }
+            if child + 1 < end {
+                source_collection_work(admission, Some(1))?;
+                if values[largest] < values[child + 1] {
+                    largest = child + 1;
+                }
+            }
+            if largest == root {
+                break;
+            }
+            source_collection_work(admission, Some(1))?;
+            values.swap(root, largest);
+            root = largest;
         }
         Ok(())
     }
+    let length = values.len();
+    for root in (0..length / 2).rev() {
+        sift(admission, values, root, length)?;
+    }
+    for end in (1..length).rev() {
+        source_collection_work(admission, Some(1))?;
+        values.swap(0, end);
+        sift(admission, values, 0, end)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -543,7 +539,7 @@ mod tests {
         left: &usize,
         right: &usize,
     ) -> Step<Ordering> {
-        Builder::source_collection_work(admission, Some(1))?;
+        source_collection_work(admission, Some(1))?;
         Ok(left.cmp(right))
     }
 
@@ -647,8 +643,7 @@ mod tests {
                 .unwrap_err();
             let mut queue: VecDeque<usize> = VecDeque::new();
             let queue_error =
-                Builder::reserve_source_queue_capacity(Some(&admission), &mut queue, 1)
-                    .unwrap_err();
+                reserve_source_queue_capacity(Some(&admission), &mut queue, 1).unwrap_err();
             for error in [error, queue_error] {
                 match (case, error) {
                     (

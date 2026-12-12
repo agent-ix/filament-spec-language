@@ -29,7 +29,6 @@ use fsl_eval::simulation::model::{
     workload_mean_time, ClaimForm, DelayClass, ModelSystem, PredicateReading, ReadFrom,
     RouteConditions, TimedSystem,
 };
-use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use num_traits::Zero;
 
@@ -58,9 +57,7 @@ pub trait ProbabilityOperations {
 /// Implementations retain the original meter, cumulative storage, cancellation
 /// handle and first refusal. The producer supplies geometry and physical sums;
 /// the caller supplies their native encoding and copying operations.
-pub trait FundedProbability<'a>:
-    fsl_eval::simulation::model::ModelRestoreBudget + filament_canonical::Reservation
-{
+pub trait ProbabilityFunding<'a>: fsl_eval::simulation::model::ModelRestoreBudget {
     /// The original cancellation handle, independent of this mutable borrow.
     fn cancel(&self) -> &'a Cancel;
 
@@ -69,13 +66,6 @@ pub trait FundedProbability<'a>:
 
     /// Reserve storage against the cumulative prefix.
     fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied>;
-
-    /// Encode identity events under the same caller admission.
-    fn encode_identity(
-        &mut self,
-        value: &impl filament_canonical::Encode,
-        identity: IdentityLimits,
-    ) -> Result<Vec<u8>, ModelKeyError>;
 
     /// Read canonical identity bytes under the same caller admission.
     fn read_identity(
@@ -92,6 +82,16 @@ pub trait FundedProbability<'a>:
         &mut self,
         error: fsl_eval::simulation::model::ModelKeyExpansionError,
     ) -> fsl_replay::ProbabilityDocumentError;
+}
+
+/// Native codecs and copies on the same funded view as the producer's model work.
+pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
+    /// Encode identity events under the same caller admission.
+    fn encode_identity(
+        &mut self,
+        value: &impl filament_canonical::Encode,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, ModelKeyError>;
 
     /// Encode a delay accumulator from the producer's physical sums.
     fn digital_key_with_delay(
@@ -208,7 +208,7 @@ pub(super) fn delay_class(
 pub(super) fn delay_class_with_admission(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut dyn ProbabilityFunding<'_>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     delay_class_in(system, claim, Some(admission))
 }
@@ -217,7 +217,7 @@ pub(super) fn delay_class_with_admission(
 fn delay_class_in(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-    mut admission: Option<&mut ProbabilityKeyAdmission<'_>>,
+    mut admission: Option<&mut dyn ProbabilityFunding<'_>>,
 ) -> Result<Option<DelayClass>, super::ProductRefusal> {
     if let Some(admission) = admission.as_deref_mut() {
         admission.work(1).map_err(|_| {

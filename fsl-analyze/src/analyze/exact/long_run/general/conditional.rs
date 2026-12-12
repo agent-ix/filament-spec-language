@@ -380,6 +380,7 @@ fn reset(
         cancel,
         &mut candidate.meter,
         &mut candidate.retained,
+        &candidate::NativeProbabilityOperations,
     )?;
     let mut committed = scalar_buffer(terminal.len(), candidate)?;
     for value in &terminal {

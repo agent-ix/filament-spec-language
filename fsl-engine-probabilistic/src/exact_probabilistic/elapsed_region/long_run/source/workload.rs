@@ -58,12 +58,10 @@ pub(in crate::exact_probabilistic) fn original_ready_probabilities<C, E>(
     Ok(())
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     /// Compare exact physical post functions over the whole actual source cell.
     /// Distinct unsaturated ages have the region's strict order; saturated

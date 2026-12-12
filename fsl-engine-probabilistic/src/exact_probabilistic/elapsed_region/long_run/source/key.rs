@@ -11,6 +11,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::Position;
+use crate::exact_probabilistic::route::{FundedProbability, ProbabilityFunding};
 
 /// Original checked clock identities, retained once for all source frames.
 pub(super) struct NativeKeys<'a> {
@@ -24,13 +25,13 @@ pub(super) struct NativeKeys<'a> {
 
 impl<'a> NativeKeys<'a> {
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
-    pub(super) fn new(
+    pub(super) fn new<'fund>(
         timed: &TimedSystem<'_, '_>,
         (caps, scale): (&'a [u64], u64),
         binding: Option<&'a ObjectReference>,
         activation: Option<&'a ObjectReference>,
         identity_limits: IdentityLimits,
-        budget: &mut ProbabilityKeyAdmission<'_>,
+        budget: &mut impl ProbabilityFunding<'fund>,
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
         if caps.len() != timed.places().len() || scale == 0 {
@@ -64,11 +65,11 @@ impl<'a> NativeKeys<'a> {
     /// Only geometry comes from the producer. Metadata is encoded by its
     /// original native owner under the same caller admission as the key.
     #[implements("FR-196-AC-28", "FR-204-AC-45", "FR-922-AC-14")]
-    pub(super) fn key(
+    pub(super) fn key<'fund>(
         &self,
         timed: &TimedSystem<'_, '_>,
         position: &Position,
-        budget: &mut ProbabilityKeyAdmission<'_>,
+        budget: &mut impl FundedProbability<'fund>,
         cancel: &Cancel,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
         let count = self.caps.len();
@@ -150,8 +151,9 @@ impl<'a> NativeKeys<'a> {
             .system()
             .state_key_bytes_with_budget(&position.model, self.identity_limits, budget, cancel)
             .map_err(|error| budget.refusal(error))?;
-        let key = key
-            .encode_general_from_canonical_with_budget(
+        let key = budget
+            .general_region_key(
+                &key,
                 &position.control,
                 position.pending.as_ref().map(|(_, bytes)| bytes.as_slice()),
                 &model,
@@ -159,8 +161,6 @@ impl<'a> NativeKeys<'a> {
                 self.binding,
                 &timed.source().unit_node(),
                 self.identity_limits,
-                budget,
-                cancel,
             )
             .map_err(|error| budget.refusal(error))?;
         match (self.activation, position.phase) {

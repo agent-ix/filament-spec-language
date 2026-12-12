@@ -51,7 +51,15 @@ pub(super) fn admit(
     let limits = &request.limits;
     let work = WorkScope::new(request.subject.simulation.meter);
     let mut meter = work.meter().with_cancel(cancel.clone());
-    let source = match kernel::source(system, timed, claim.subject(), limits, cancel, &mut meter) {
+    let source = match kernel::source(
+        system,
+        timed,
+        claim.subject(),
+        limits,
+        cancel,
+        &mut meter,
+        &candidate::NativeProbabilityOperations,
+    ) {
         Ok(source) => source,
         Err(BuildError::OutsideStage) => return Err(premise()),
         Err(error) => return Err(Box::new(build_error(error, subject))),

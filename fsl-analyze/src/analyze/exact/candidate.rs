@@ -2,6 +2,7 @@
 //! Cumulative candidate identity admission shared by quantitative proof profiles.
 
 use super::*;
+use crate::exact_probabilistic::route::ProbabilityFunding;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
 use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
@@ -9,6 +10,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg(test)]
 mod funded_key_tests;
+
+#[cfg(test)]
+mod canonical_vectors_tests;
 
 /// Supplies native operations on the accounting views the producer already uses.
 pub(super) struct NativeProbabilityOperations;
@@ -113,7 +117,7 @@ impl fsl_eval::simulation::model::ModelRestoreBudget for NativeProbabilityAdmiss
     }
 }
 
-impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
+impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
     for NativeProbabilityAdmission<'a>
 {
     #[implements("FR-204-AC-45")]
@@ -129,15 +133,6 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
     #[implements("FR-204-AC-45")]
     fn reserve_storage(&mut self, bytes: u64) -> Result<(), filament_exact::ReservationDenied> {
         self.0.reserve_storage(bytes)
-    }
-
-    #[implements("FR-196-AC-28", "FR-204-AC-45")]
-    fn encode_identity(
-        &mut self,
-        value: &impl filament_canonical::Encode,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-    ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
-        self.0.encode_identity(value, identity)
     }
 
     #[implements("FR-196-AC-28", "FR-204-AC-45")]
@@ -163,6 +158,19 @@ impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
         error: fsl_eval::simulation::model::ModelKeyExpansionError,
     ) -> ProbabilityDocumentError {
         self.0.expansion_refusal(error)
+    }
+}
+
+impl<'a> crate::exact_probabilistic::route::FundedProbability<'a>
+    for NativeProbabilityAdmission<'a>
+{
+    #[implements("FR-196-AC-28", "FR-204-AC-45")]
+    fn encode_identity(
+        &mut self,
+        value: &impl filament_canonical::Encode,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
+        self.0.encode_identity(value, identity)
     }
 
     #[implements("FR-920-AC-15")]
@@ -261,13 +269,13 @@ impl<'a> CandidateBudget<'a> {
     pub(super) fn work_scope(&self) -> &WorkScope {
         self.work
     }
-    pub(super) fn admission(&mut self) -> ProbabilityKeyAdmission<'_> {
-        ProbabilityKeyAdmission::new(
+    pub(super) fn admission(&mut self) -> NativeProbabilityAdmission<'_> {
+        NativeProbabilityAdmission::new(ProbabilityKeyAdmission::new(
             &mut self.meter,
             &mut self.retained,
             self.storage_bound,
             self.cancel,
-        )
+        ))
     }
     pub(super) fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
         let mut admission = self.admission();
@@ -679,4 +687,89 @@ fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentEr
     let mut admission = candidate.admission();
     filament_exact::IntegerDecimalBudget::work(&mut admission, 1)
         .map_err(|_| admission.refusal(fsl_eval::simulation::model::ModelKeyError::Denied))
+}
+
+pub(super) fn build_product(
+    cx: &ProductCx<'_>,
+    mut request: ProductRequest<'_>,
+    candidate_budget: Option<&mut candidate::CandidateBudget<'_>>,
+    accounting: &mut accounting::Capture,
+) -> Step<(ProbBuild, Option<PropertyMonitor>)> {
+    let claim = cx.claim;
+    let limits = cx.limits;
+    let cancel = cx.cancel;
+    let work = &cx.work;
+    let simulation = &cx.simulation;
+    let subject = cx.subject();
+    let built = if let Some(budget) = candidate_budget {
+        use crate::exact_probabilistic::{
+            build_retaining_monitor_with_budget_in_scope, BudgetedProductError,
+        };
+        record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, false);
+        let identity = budget.identity;
+        let mut admission = budget.admission();
+        let proof_bounds = std::mem::take(&mut request.subject.proof_bounds);
+        match build_retaining_monitor_with_budget_in_scope(
+            accounting::product(accounting, request),
+            identity,
+            &mut admission,
+            work.clone(),
+            cancel,
+            &candidate::NativeProbabilityOperations,
+        ) {
+            Ok(built) => built,
+            Err(BudgetedProductError::Product(error)) => {
+                return stop(build_refusal(error, subject))
+            }
+            Err(BudgetedProductError::Key(error)) => {
+                return stop(document_failure_at_claim(
+                    admission.refusal(error),
+                    subject,
+                    claim,
+                ));
+            }
+            Err(BudgetedProductError::Undefined(_)) => {
+                record_work_checkpoint(ExactWorkPhase::ProofOnlyBuild, work, true);
+                // The proof-only budgeted builder does not retain a failing path.
+                // Re-explore only that case under the same finite state, edge,
+                // expansion and evaluation limits; keys are bounded by the
+                // model identity owner, then admitted again by native replay.
+                let undefined_request = ProductRequest {
+                    subject: fsl_eval::model_subject::ModelSubject {
+                        simulation: simulation.clone(),
+                        proof_bounds,
+                    },
+                    claim,
+                    limits,
+                };
+                record_work_checkpoint(ExactWorkPhase::UndefinedReexploration, work, false);
+                let result = build_retaining_monitor_in_scope(
+                    accounting::product(accounting, undefined_request),
+                    work.clone(),
+                    cancel,
+                    &candidate::NativeProbabilityOperations,
+                );
+                record_work_checkpoint(
+                    ExactWorkPhase::UndefinedReexploration,
+                    work,
+                    result.is_ok(),
+                );
+                match result {
+                    Ok(built) => built,
+                    Err(error) => return stop(build_refusal(error, subject)),
+                }
+            }
+        }
+    } else {
+        match build_retaining_monitor_in_scope(
+            accounting::product(accounting, request),
+            work.clone(),
+            cancel,
+            &candidate::NativeProbabilityOperations,
+        ) {
+            Ok(built) => built,
+            Err(error) => return stop(build_refusal(error, subject)),
+        }
+    };
+    Ok(built)
 }

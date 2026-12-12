@@ -35,6 +35,7 @@ use super::super::super::super::{
 use super::super::super::source_collections::{SourceMap, SourceSet};
 use super::super::super::Builder as DigitalBuilder;
 use super::{grid::Grid, Geometry};
+use crate::exact_probabilistic::route::{FundedProbability, ProbabilityFunding};
 
 #[path = "source/key.rs"]
 mod key;
@@ -66,10 +67,10 @@ mod continuation;
 mod persistent;
 
 #[implements("FR-204-AC-45")]
-fn admitted_invariants(
+fn admitted_invariants<'fund>(
     timed: &TimedSystem<'_, '_>,
     state: &ModelSimState,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Vec<fsl_eval::simulation::model::PlaceConstraint>, Error> {
     let cancel = admission.cancel();
     Ok(timed
@@ -78,10 +79,10 @@ fn admitted_invariants(
 }
 
 #[implements("FR-204-AC-45")]
-fn admitted_urgent(
+fn admitted_urgent<'fund>(
     timed: &TimedSystem<'_, '_>,
     state: &ModelSimState,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
     let cancel = admission.cancel();
     Ok(timed
@@ -90,10 +91,10 @@ fn admitted_urgent(
 }
 
 #[implements("FR-204-AC-45")]
-fn admitted_quiescent(
+fn admitted_quiescent<'fund>(
     timed: &TimedSystem<'_, '_>,
     state: &ModelSimState,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
     let cancel = admission.cancel();
     Ok(timed
@@ -102,11 +103,11 @@ fn admitted_quiescent(
 }
 
 #[implements("FR-204-AC-45")]
-fn admitted_live(
+fn admitted_live<'fund>(
     timed: &TimedSystem<'_, '_>,
     place: &fsl_eval::simulation::model::ClockPlace,
     state: &ModelSimState,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<bool, Error> {
     let cancel = admission.cancel();
     timed
@@ -115,8 +116,8 @@ fn admitted_live(
 }
 
 #[implements("FR-204-AC-45")]
-fn capacity_request(
-    admission: &mut ProbabilityKeyAdmission<'_>,
+fn capacity_request<'fund>(
+    admission: &mut impl ProbabilityFunding<'fund>,
     bytes: Option<usize>,
 ) -> Result<(), ModelKeyError> {
     let bytes = bytes.ok_or(ModelKeyError::SizeOverflow)?;
@@ -126,8 +127,8 @@ fn capacity_request(
 }
 
 #[implements("FR-204-AC-45")]
-pub fn reserve_capacity<T>(
-    admission: &mut ProbabilityKeyAdmission<'_>,
+pub fn reserve_capacity<'fund, T>(
+    admission: &mut impl ProbabilityFunding<'fund>,
     values: &mut Vec<T>,
     additional: usize,
 ) -> Result<(), ProbabilityDocumentError> {
@@ -135,7 +136,7 @@ pub fn reserve_capacity<T>(
         .work(1)
         .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
     let mut reserve = |bytes| capacity_request(admission, bytes);
-    let result = DigitalBuilder::reserve_source_capacity_with(
+    let result = super::super::super::reserve_source_capacity_with(
         values,
         additional,
         &mut Some((&mut reserve, &mut |error| error)),
@@ -144,8 +145,8 @@ pub fn reserve_capacity<T>(
 }
 
 #[implements("FR-204-AC-45")]
-pub fn collection_work(
-    admission: &mut ProbabilityKeyAdmission<'_>,
+pub fn collection_work<'fund>(
+    admission: &mut impl ProbabilityFunding<'fund>,
     units: Option<usize>,
 ) -> Result<(), ProbabilityDocumentError> {
     let units = units
@@ -208,10 +209,10 @@ impl Source {
     /// never supply another opportunity to discard the run.
     #[implements("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-44", "FSpec-FR-725-AC-15")]
     #[implements("FSpec-FR-421-AC-19")]
-    pub fn waiting_physical_end(
+    pub fn waiting_physical_end<'fund>(
         &self,
         state: ProbStateId,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl ProbabilityFunding<'fund>,
     ) -> Result<bool, Error> {
         admission
             .work(
@@ -225,10 +226,10 @@ impl Source {
 
     #[implements("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-44", "FSpec-FR-725-AC-15")]
     #[implements("FR-204-AC-45")]
-    pub fn waiting_end_position(
+    pub fn waiting_end_position<'fund>(
         &self,
         state: ProbStateId,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl ProbabilityFunding<'fund>,
     ) -> Result<bool, Error> {
         let mut visit = || {
             admission
@@ -281,11 +282,7 @@ impl Source {
     }
 
     #[implements("FR-196-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-    pub fn schedule_for(
-        &self,
-        state: ProbStateId,
-        choice: &ProductAction,
-    ) -> Option<&Schedule> {
+    pub fn schedule_for(&self, state: ProbStateId, choice: &ProductAction) -> Option<&Schedule> {
         let mut selected = None;
         for edge in self.product.edges.iter().filter(|edge| {
             edge.from == state
@@ -485,7 +482,7 @@ struct Draw<E = ()> {
     effect: E,
 }
 
-struct Builder<'b, 's, 'm, 'a, K> {
+struct Builder<'b, 's, 'm, A, K> {
     system: &'s ModelSystem<'m>,
     timed: &'b TimedSystem<'s, 'm>,
     predicate: &'b CheckedPredicate,
@@ -497,7 +494,7 @@ struct Builder<'b, 's, 'm, 'a, K> {
     scale: u64,
     limits: ProbabilityDocumentLimits,
     cancel: &'b Cancel,
-    admission: ProbabilityKeyAdmission<'a>,
+    admission: A,
     key: K,
     source: Source,
     known: SourceMap<Vec<u8>, usize>,
@@ -507,12 +504,10 @@ struct Builder<'b, 's, 'm, 'a, K> {
     windows: Vec<Option<Rc<Vec<planner::Window>>>>,
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     #[implements("FR-196-AC-30", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     fn expand_pending(&mut self) -> Result<(), Error> {
@@ -565,7 +560,7 @@ where
 
     #[implements("FR-204-AC-45")]
     fn reserve_capacity<T>(
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         values: &mut Vec<T>,
         additional: usize,
     ) -> Result<(), Error> {
@@ -574,7 +569,7 @@ where
 
     #[implements("FR-204-AC-45")]
     fn reserve_queue_capacity<T>(
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         values: &mut VecDeque<T>,
         additional: usize,
     ) -> Result<(), Error> {
@@ -582,7 +577,7 @@ where
             .work(1)
             .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
         let mut reserve = |bytes| capacity_request(admission, bytes);
-        let result = DigitalBuilder::reserve_source_queue_capacity_with(
+        let result = super::super::super::reserve_source_queue_capacity_with(
             values,
             additional,
             &mut Some((&mut reserve, &mut |error| error)),
@@ -591,20 +586,14 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn retained_buffer<T>(
-        admission: &mut ProbabilityKeyAdmission<'_>,
-        count: usize,
-    ) -> Result<Vec<T>, Error> {
+    fn retained_buffer<T>(admission: &mut A, count: usize) -> Result<Vec<T>, Error> {
         let mut values = Vec::new();
         Self::reserve_capacity(admission, &mut values, count)?;
         Ok(values)
     }
 
     #[implements("FR-204-AC-45")]
-    fn copied_scalars<T: Copy>(
-        admission: &mut ProbabilityKeyAdmission<'_>,
-        original: &[T],
-    ) -> Result<Vec<T>, Error> {
+    fn copied_scalars<T: Copy>(admission: &mut A, original: &[T]) -> Result<Vec<T>, Error> {
         let mut values = Self::retained_buffer(admission, original.len())?;
         Self::collection_work(admission, Some(original.len()))?;
         values.extend_from_slice(original);
@@ -612,16 +601,13 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn collection_work(
-        admission: &mut ProbabilityKeyAdmission<'_>,
-        units: Option<usize>,
-    ) -> Result<(), Error> {
+    fn collection_work(admission: &mut A, units: Option<usize>) -> Result<(), Error> {
         collection_work(admission, units).map_err(Error::Document)
     }
 
     #[implements("FR-204-AC-45")]
     fn compare_key_bytes(
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         left: &[u8],
         right: &[u8],
     ) -> Result<std::cmp::Ordering, Error> {
@@ -632,7 +618,7 @@ where
     #[implements("FR-204-AC-45")]
     fn known_id(
         known: &SourceMap<Vec<u8>, usize>,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         key: &[u8],
     ) -> Result<Option<usize>, Error> {
         Ok(known
@@ -645,7 +631,7 @@ where
     #[implements("FR-204-AC-45")]
     fn copy_schedule(
         schedule: &Schedule,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         cancel: &Cancel,
     ) -> Result<Schedule, Error> {
         Schedule::read_canonical_with_budget(
@@ -658,10 +644,7 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn copy_key_bytes(
-        admission: &mut ProbabilityKeyAdmission<'_>,
-        bytes: &[u8],
-    ) -> Result<Vec<u8>, Error> {
+    fn copy_key_bytes(admission: &mut A, bytes: &[u8]) -> Result<Vec<u8>, Error> {
         Self::collection_work(admission, Some(bytes.len()))?;
         let mut copied = Vec::new();
         Self::reserve_capacity(admission, &mut copied, bytes.len())?;
@@ -671,7 +654,7 @@ where
 
     #[implements("FR-204-AC-45")]
     fn retain_distinct_key(
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
         distinct: &mut SourceSet<Vec<u8>>,
         key: &ProbabilityProductKey,
     ) -> Result<bool, Error> {
@@ -692,9 +675,9 @@ where
     #[implements("FR-204-AC-45")]
     fn copy_owned_instance(
         instance: &ModelInstance,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
     ) -> Result<ModelInstance, Error> {
-        DigitalBuilder::copy_source_instance_with(instance, |text| {
+        super::super::super::copy_source_instance_with(instance, |text| {
             String::from_utf8(Self::copy_key_bytes(admission, text.as_bytes())?)
                 .map_err(|_| Error::Document(ProbabilityDocumentError::MalformedMember("binding")))
         })
@@ -704,7 +687,7 @@ where
     fn copy_post_key(
         instance: Option<&ModelInstance>,
         key: ProbabilityProductKey,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut A,
     ) -> Result<Box<ProbKey>, Error> {
         let copied = ProbKey {
             binding: instance
@@ -940,12 +923,10 @@ fn zero() -> Rational {
     Rational::from_integer(Integer::from(0_u64))
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn record_enabled(&mut self, at: usize) -> Result<(), Error> {
@@ -1524,12 +1505,10 @@ struct LawSite<'g, 'steps> {
     steps: &'steps [fsl_eval::simulation::model::GuardedStep],
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     #[implements("FR-196-AC-25", "FR-204-AC-43")]
     fn laws(&mut self, at: usize) -> Result<Vec<Law>, Error> {
@@ -2071,12 +2050,10 @@ where
     }
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     #[implements("FR-922-AC-14", "FR-204-AC-45")]
     fn cloned_geometry(&mut self, at: usize) -> Result<Geometry, Error> {
@@ -2403,18 +2380,16 @@ where
 /// Workload dispatch retains its original Ready identity shares.
 /// `key` is the shared native wire owner's caller-funded projection only.
 #[implements("FR-196-AC-30", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
-pub(super) fn every_free<'b, 's, 'm, 'a, K>(
+pub(super) fn every_free<'b, 's, 'm, 'a, A, K>(
     subject: Subject<'b, 's, 'm>,
     limits: ProbabilityDocumentLimits,
     cancel: &'b Cancel,
-    admission: ProbabilityKeyAdmission<'a>,
+    admission: A,
     key: K,
 ) -> Result<Source, Error>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     let Subject {
         timed,
@@ -2568,7 +2543,7 @@ where
             pending: None,
         };
         let at = builder.intern(position)?;
-        Builder::<K>::reserve_capacity(
+        Builder::<A, K>::reserve_capacity(
             &mut builder.admission,
             &mut builder.source.product.initial,
             1,
@@ -2578,7 +2553,9 @@ where
             builder
                 .instance
                 .as_ref()
-                .map(|instance| Builder::<K>::copy_owned_instance(instance, &mut builder.admission))
+                .map(|instance| {
+                    Builder::<A, K>::copy_owned_instance(instance, &mut builder.admission)
+                })
                 .transpose()?,
             ProbStateId(at),
         ));
@@ -2591,11 +2568,11 @@ where
 
 /// Construct keys from the original source owners without JSON staging.
 #[implements("FR-196-AC-28", "FR-196-AC-30", "FR-204-AC-45")]
-pub fn every_free_native<'b, 's, 'm, 'a>(
+pub fn every_free_native<'b, 's, 'm, 'a, A: FundedProbability<'a>>(
     subject: Subject<'b, 's, 'm>,
     limits: ProbabilityDocumentLimits,
     cancel: &'b Cancel,
-    mut admission: ProbabilityKeyAdmission<'a>,
+    mut admission: A,
 ) -> Result<Source, Error> {
     let timed = subject.timed;
     let grid = subject.grid;

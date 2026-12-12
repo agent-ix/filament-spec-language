@@ -2,11 +2,12 @@
 //! Proper terminal-payoff optimization for the original conditional reset process.
 
 use super::*;
+use crate::exact_probabilistic::route::{ProbabilityFunding, ProbabilityOperations};
 use filament_exact::{IntegerDecimalBudget, RationalArithmetic, Reservation};
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget};
 use fsl_replay::{ProbabilityDocumentError, ProbabilityKeyAdmission};
 
-fn denied(admission: &mut ProbabilityKeyAdmission<'_>) -> UnboundedError {
+fn denied<'fund>(admission: &mut impl ProbabilityFunding<'fund>) -> UnboundedError {
     match admission.refusal(ModelKeyError::Denied) {
         ProbabilityDocumentError::Accounting(error) => UnboundedError::Accounting(error),
         ProbabilityDocumentError::Cancelled(cause) => UnboundedError::Cancelled(cause),
@@ -15,22 +16,22 @@ fn denied(admission: &mut ProbabilityKeyAdmission<'_>) -> UnboundedError {
     }
 }
 
-fn reserve(
-    admission: &mut ProbabilityKeyAdmission<'_>,
+fn reserve<'fund>(
+    admission: &mut impl ProbabilityFunding<'fund>,
     bytes: usize,
 ) -> Result<(), UnboundedError> {
     admission.reserve(bytes).map_err(|_| denied(admission))
 }
 
-fn tick(admission: &mut ProbabilityKeyAdmission<'_>) -> Result<(), UnboundedError> {
+fn tick<'fund>(admission: &mut impl ProbabilityFunding<'fund>) -> Result<(), UnboundedError> {
     admission.work(1).map_err(|_| denied(admission))
 }
 
 #[implements("FR-196-AC-16", "FR-203-AC-29", "FR-201-AC-52")]
-fn arithmetic(
+fn arithmetic<'fund>(
     operation: RationalArithmetic<'_>,
     limit: u64,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Rational, UnboundedError> {
     tick(admission)?;
     let bits = filament_exact::rational_arithmetic_bits(operation)
@@ -63,7 +64,7 @@ fn arithmetic(
 /// properness: a new closed class would contain a strict decrease/increase
 /// in the old harmonic values, contradicting its stationary expectation.
 #[implements("FR-196-AC-16", "FR-201-AC-52", "FR-203-AC-29")]
-pub fn solve(
+pub fn solve<N: ProbabilityOperations>(
     product: &ProbProduct,
     terminal: &[Option<Rational>],
     objective: UnboundedObjective,
@@ -71,13 +72,13 @@ pub fn solve(
     cancel: &Cancel,
     meter: &mut Meter,
     storage: &mut u64,
+    operations: &N,
 ) -> Result<UnboundedResult, UnboundedError> {
     if terminal.len() != product.states.len() {
         return Err(UnboundedError::InvalidState);
     }
     let count = terminal.len();
-    let mut admission =
-        ProbabilityKeyAdmission::new(meter, storage, limits.document.storage_bytes, cancel);
+    let mut admission = operations.admission(meter, storage, limits.document.storage_bytes, cancel);
     reserve(
         &mut admission,
         count.saturating_mul(5 * std::mem::size_of::<usize>() + std::mem::size_of::<Rational>()),

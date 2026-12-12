@@ -685,6 +685,7 @@ fn on_each_window_document(
                 cancel,
                 vec![initial.clone()],
                 (instance.clone(), reference.clone()),
+                &candidate::NativeProbabilityOperations,
             )
             .map_err(WindowDocumentFailure::Product)?;
             let crate::exact_probabilistic::ProbBuild::ActivationFrontier {

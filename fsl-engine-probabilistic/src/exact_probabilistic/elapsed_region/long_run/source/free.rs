@@ -5,11 +5,11 @@ use super::*;
 
 /// Positive-support reverse closure under a caller-authenticated source relation.
 #[implements("FR-196-AC-16", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
-pub fn support_predecessors(
+pub fn support_predecessors<'fund>(
     product: &ProbProduct,
     mut reached: Vec<bool>,
     keep: impl Fn(&ProbEdge) -> bool,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl ProbabilityFunding<'fund>,
 ) -> Result<Vec<bool>, ProbabilityDocumentError> {
     if reached.len() != product.states.len() {
         return Err(ProbabilityDocumentError::MalformedMember("state"));
@@ -35,12 +35,10 @@ pub fn support_predecessors(
     }
 }
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
-    K: FnMut(
-        &Position,
-        &mut ProbabilityKeyAdmission<'a>,
-    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
+    A: FundedProbability<'a>,
+    K: FnMut(&Position, &mut A) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
     /// Under every scheduler a free identity's window may close unfired, so
     /// waiting past an earlier free proposal is a legal behaviour. The

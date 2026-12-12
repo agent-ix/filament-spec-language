@@ -5,11 +5,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use crate::exact_probabilistic::route::{
+    FundedProbability, ProbabilityFunding, ProbabilityOperations,
+};
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use filament_exact::{Cancel, IntegerDecimalBudget, Rational, WorkScope};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_foundation::budget::Budget;
+#[cfg(test)]
 use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
@@ -62,17 +66,28 @@ pub struct Analysis {
 
 /// Build the symbolic elapsed product and its complete source continuation.
 #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-14")]
-pub fn build<'s, 'a>(
+pub fn build<'s, 'a, N: ProbabilityOperations>(
     system: &'s ModelSystem<'a>,
     timed: TimedSystem<'s, 'a>,
     claim: fsl_replay::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
     region: bool,
+    operations: &'s N,
 ) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
-    match configured(system, timed, claim, limits, cancel, Some(region))?.run_symbolic() {
+    match configured(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        Some(region),
+        operations,
+    )?
+    .run_symbolic()
+    {
         Err(shape @ ProductRefusal::TimedFormShape { .. }) => {
-            match lattice_undefined(system, claim, limits, cancel, Some(region))? {
+            match lattice_undefined(system, claim, limits, cancel, Some(region), operations)? {
                 Some(undefined) => Ok((undefined, None)),
                 None => Err(shape),
             }
@@ -234,9 +249,9 @@ impl Encode for SourceProjection<'_> {
 }
 
 #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-fn project_admitted(
+fn project_admitted<'fund>(
     key: &ProbKey,
-    admission: &mut ProbabilityKeyAdmission<'_>,
+    admission: &mut impl FundedProbability<'fund>,
 ) -> Result<SourceKey, ProductRefusal> {
     let key = key
         .certificate_state
@@ -298,7 +313,7 @@ fn choices_with<E>(
 ) -> Result<Vec<Vec<Choice>>, E> {
     let admitted = capacity.is_some();
     let mut result = Vec::new();
-    Builder::reserve_source_capacity_with(&mut result, product.states.len(), &mut capacity)?;
+    super::reserve_source_capacity_with(&mut result, product.states.len(), &mut capacity)?;
     let rows = product.ids().map(|state| {
         let mut groups: Vec<Choice> = Vec::new();
         for edge in product.outgoing(state) {
@@ -314,14 +329,14 @@ fn choices_with<E>(
             }
             let probability = copy_probability(&edge.probability)?;
             if let Some(at) = matching {
-                Builder::reserve_source_capacity_with(&mut groups[at].edges, 1, &mut capacity)?;
+                super::reserve_source_capacity_with(&mut groups[at].edges, 1, &mut capacity)?;
                 groups[at].edges.push((edge.to.index(), probability));
             } else {
-                Builder::reserve_source_capacity_with(&mut groups, 1, &mut capacity)?;
+                super::reserve_source_capacity_with(&mut groups, 1, &mut capacity)?;
                 let action = copy_action(&edge.choice)?;
                 let edges = if admitted {
                     let mut edges = Vec::new();
-                    Builder::reserve_source_capacity_with(&mut edges, 1, &mut capacity)?;
+                    super::reserve_source_capacity_with(&mut edges, 1, &mut capacity)?;
                     edges.push((edge.to.index(), probability));
                     edges
                 } else {
@@ -353,7 +368,7 @@ fn components(
         allowed.iter().copied(),
         &mut |state| allowed.contains(&state),
         poll,
-        None,
+        None::<&Rc<RefCell<dyn ProbabilityFunding<'_>>>>,
     )
 }
 
@@ -362,15 +377,17 @@ fn components(
 /// polled only under admission. Buffers, reservations and bulk fills go to the
 /// admission in the kernel's order, and each component is sorted and retained
 /// as it closes.
-struct SourceWalk<'a, 'm, C> {
-    admission: Option<&'a Rc<RefCell<ProbabilityKeyAdmission<'m>>>>,
+struct SourceWalk<'a, A: ?Sized, C> {
+    admission: Option<&'a Rc<RefCell<A>>>,
     contains: &'a mut C,
     poll: &'a mut dyn FnMut() -> Result<(), ProductRefusal>,
     component: Vec<usize>,
     result: Vec<Vec<usize>>,
 }
 
-impl<C: FnMut(usize) -> bool> Walk for SourceWalk<'_, '_, C> {
+impl<'fund, A: ProbabilityFunding<'fund> + ?Sized, C: FnMut(usize) -> bool> Walk
+    for SourceWalk<'_, A, C>
+{
     type Error = ProductRefusal;
 
     fn node(&mut self) -> Result<(), ProductRefusal> {
@@ -408,7 +425,7 @@ impl<C: FnMut(usize) -> bool> Walk for SourceWalk<'_, '_, C> {
 
     fn close(&mut self) -> Result<(), ProductRefusal> {
         let mut component = std::mem::take(&mut self.component);
-        Builder::source_sort_usizes(self.admission, &mut component).map_err(traversal_refusal)?;
+        super::source_sort_usizes(self.admission, &mut component).map_err(traversal_refusal)?;
         traversal_reserve(self.admission, &mut self.result, 1)?;
         self.result.push(component);
         Ok(())
@@ -417,12 +434,12 @@ impl<C: FnMut(usize) -> bool> Walk for SourceWalk<'_, '_, C> {
 
 /// The SCC kernel with borrowed membership and original source admission.
 #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-204-AC-45")]
-fn components_in<I: Iterator<Item = usize> + Clone>(
+fn components_in<'fund, I: Iterator<Item = usize> + Clone>(
     adjacency: &[Vec<usize>],
     allowed: I,
     contains: &mut impl FnMut(usize) -> bool,
     poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
 ) -> Result<Vec<Vec<usize>>, ProductRefusal> {
     let mut walk = SourceWalk {
         admission,
@@ -514,12 +531,12 @@ fn backwards(
 }
 
 #[implements("FR-877-AC-12", "FR-877-AC-16", "FR-204-AC-45")]
-fn backwards_in(
+fn backwards_in<'fund>(
     adjacency: &[Vec<usize>],
     targets: impl Iterator<Item = usize>,
     is_target: &mut impl FnMut(usize) -> bool,
     poll: &mut dyn FnMut() -> Result<(), ProductRefusal>,
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
 ) -> Result<Vec<bool>, ProductRefusal> {
     let mut reverse = traversal_buffer(admission, adjacency.len())?;
     traversal_work(admission, Some(adjacency.len()))?;
@@ -543,7 +560,7 @@ fn backwards_in(
         if !is_target(state) {
             continue;
         }
-        Builder::reserve_source_queue_capacity(admission, &mut queue, 1)
+        super::reserve_source_queue_capacity(admission, &mut queue, 1)
             .map_err(traversal_refusal)?;
         reached[state] = true;
         queue.push_back(state);
@@ -558,7 +575,7 @@ fn backwards_in(
                 poll()?;
             }
             if !reached[*next] {
-                Builder::reserve_source_queue_capacity(admission, &mut queue, 1)
+                super::reserve_source_queue_capacity(admission, &mut queue, 1)
                     .map_err(traversal_refusal)?;
                 reached[*next] = true;
                 queue.push_back(*next);
@@ -577,25 +594,25 @@ fn traversal_refusal(halt: Halt) -> ProductRefusal {
 }
 
 #[implements("FR-204-AC-45")]
-fn traversal_work(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+fn traversal_work<'fund>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     count: Option<usize>,
 ) -> Result<(), ProductRefusal> {
-    Builder::source_collection_work(admission, count).map_err(traversal_refusal)
+    super::source_collection_work(admission, count).map_err(traversal_refusal)
 }
 
 #[implements("FR-204-AC-45")]
-fn traversal_reserve<T>(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+fn traversal_reserve<'fund, T>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     values: &mut Vec<T>,
     count: usize,
 ) -> Result<(), ProductRefusal> {
-    Builder::reserve_source_capacity(admission, values, count).map_err(traversal_refusal)
+    super::reserve_source_capacity(admission, values, count).map_err(traversal_refusal)
 }
 
 #[implements("FR-204-AC-45")]
-fn traversal_buffer<T>(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+fn traversal_buffer<'fund, T>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     count: usize,
 ) -> Result<Vec<T>, ProductRefusal> {
     if admission.is_none() {
@@ -607,8 +624,8 @@ fn traversal_buffer<T>(
 }
 
 #[implements("FR-204-AC-45")]
-fn traversal_sorted_find(
-    admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
+fn traversal_sorted_find<'fund>(
+    admission: Option<&Rc<RefCell<impl ProbabilityFunding<'fund> + ?Sized>>>,
     values: &[usize],
     state: usize,
 ) -> Result<Result<usize, usize>, ProductRefusal> {
@@ -637,7 +654,7 @@ impl SourceGraph {
         reason = "Borrow the existing source and original accounting owners directly."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub fn build_admitted(
+    pub fn build_admitted<N: ProbabilityOperations>(
         system: &ModelSystem<'_>,
         claim: fsl_replay::ClaimRef<'_>,
         limits: &ExactProbLimits,
@@ -645,9 +662,10 @@ impl SourceGraph {
         storage: &mut u64,
         storage_bound: u64,
         cancel: &Cancel,
+        operations: &N,
     ) -> Result<Self, ProductRefusal> {
         let mut meter = work.meter();
-        let mut admission = ProbabilityKeyAdmission::new(
+        let mut admission = operations.admission(
             &mut meter,
             storage,
             storage_bound.min(limits.document.storage_bytes),
@@ -661,9 +679,9 @@ impl SourceGraph {
         admission
             .reserve_storage(
                 u64::try_from(
-                    std::mem::size_of::<Builder<'_, '_, '_>>()
+                    std::mem::size_of::<Builder<'_, '_, '_, N>>()
                         + std::mem::size_of::<SourceGraph>()
-                        + std::mem::size_of::<RefCell<ProbabilityKeyAdmission<'_>>>()
+                        + std::mem::size_of::<RefCell<N::Admission<'_>>>()
                         + 2 * std::mem::size_of::<usize>(),
                 )
                 .unwrap_or(u64::MAX),
@@ -775,6 +793,7 @@ impl SourceGraph {
             None,
             limits.document.storage_bytes,
             Some(admission),
+            operations,
         )
         .and_then(Self::finish_source);
         result.map_err(|halt| match halt {
@@ -786,10 +805,10 @@ impl SourceGraph {
     /// A projection without fresh source membership is unavailable, rather
     /// than a source lock.
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    pub fn is_locked_admitted(
+    pub fn is_locked_admitted<'fund>(
         &self,
         key: &ProbKey,
-        admission: &mut ProbabilityKeyAdmission<'_>,
+        admission: &mut impl FundedProbability<'fund>,
     ) -> Result<Option<bool>, ProductRefusal> {
         let projected = project_admitted(key, admission)?;
         admission
@@ -850,7 +869,7 @@ impl SourceGraph {
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
-    fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
+    fn build<N: ProbabilityOperations>(builder: &Builder<'_, '_, '_, N>) -> super::Step<Self> {
         let timed = TimedSystem::for_subject(builder.system, builder.claim.subject())
             .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
         // Continuation is genuinely dense even for a digitally admitted
@@ -880,6 +899,7 @@ impl SourceGraph {
             builder.working_bytes.clone(),
             builder.max_working_bytes,
             None,
+            builder.operations,
         )?;
         Self::finish_source(source)
     }
@@ -889,7 +909,7 @@ impl SourceGraph {
         reason = "Initialize the one existing source builder for both admission paths."
     )]
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-204-AC-45")]
-    fn source<'r, 'a, 'c>(
+    fn source<'r, 'a, 'c, N: ProbabilityOperations>(
         system: &'r ModelSystem<'a>,
         timed: TimedSystem<'r, 'a>,
         claim: fsl_replay::ClaimRef<'c>,
@@ -905,8 +925,9 @@ impl SourceGraph {
         lattice_elapsed: bool,
         working_bytes: Option<Rc<Cell<u64>>>,
         max_working_bytes: u64,
-        admission: Option<ProbabilityKeyAdmission<'r>>,
-    ) -> super::Step<Builder<'r, 'a, 'c>> {
+        admission: Option<N::Admission<'r>>,
+        operations: &'r N,
+    ) -> super::Step<Builder<'r, 'a, 'c, N>> {
         let scale = base_scale
             .checked_mul(subdivisions)
             .ok_or_else(|| fault("elapsed-source-scale-fits"))?;
@@ -920,7 +941,7 @@ impl SourceGraph {
                             u64::try_from(std::mem::size_of::<Vec<u8>>()).unwrap_or(u64::MAX),
                         ),
                 )
-                .map_err(|_| Builder::admission_denied(&mut admission))?;
+                .map_err(|_| super::admission_denied(&mut admission))?;
             source_clock_identities.reserve_exact(caps.len());
             for at in 0..caps.len() {
                 source_clock_identities.push(
@@ -931,7 +952,7 @@ impl SourceGraph {
                             &mut admission,
                             cancel,
                         )
-                        .map_err(|error| Builder::admission_error(admission.refusal(error)))?,
+                        .map_err(|error| super::admission_error(admission.refusal(error)))?,
                 );
             }
             // The ordinary source identity has no collection-slot component.
@@ -945,7 +966,7 @@ impl SourceGraph {
                                 .unwrap_or(u64::MAX)
                                 .saturating_add(1),
                         )
-                        .map_err(|_| Builder::admission_denied(&mut admission))?;
+                        .map_err(|_| super::admission_denied(&mut admission))?;
                     if identity == earlier {
                         return Err(ProductRefusal::TimedFormShape {
                             span: claim.facts().span(),
@@ -964,12 +985,13 @@ impl SourceGraph {
                     )>())
                     .unwrap_or(u64::MAX),
                 )
-                .map_err(|_| Builder::admission_denied(&mut admission))?;
+                .map_err(|_| super::admission_denied(&mut admission))?;
             Some(Rc::new(RefCell::new(admission)))
         } else {
             None
         };
         Ok(Builder {
+            operations,
             claim,
             system,
             timed,
@@ -1025,7 +1047,9 @@ impl SourceGraph {
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21", "FR-204-AC-45")]
-    fn finish_source(mut source: Builder<'_, '_, '_>) -> super::Step<Self> {
+    fn finish_source<N: ProbabilityOperations>(
+        mut source: Builder<'_, '_, '_, N>,
+    ) -> super::Step<Self> {
         let lattice_elapsed = source.lattice_elapsed;
         source.explore()?;
         if source.caller_admission.is_some() {
@@ -1061,7 +1085,7 @@ impl SourceGraph {
         }
         let mut ticks = SourceSet::new(source.caller_admission.is_some());
         for edge in &source.edges {
-            Builder::source_collection_work(source.caller_admission.as_ref(), Some(1))?;
+            super::source_collection_work(source.caller_admission.as_ref(), Some(1))?;
             let tick = if lattice_elapsed {
                 !edge.elapsed.is_zero()
             } else {
@@ -1079,7 +1103,7 @@ impl SourceGraph {
                     (),
                     admission,
                     &mut |left, right| {
-                        Builder::source_collection_work(admission, Some(2))?;
+                        super::source_collection_work(admission, Some(2))?;
                         Ok(left.cmp(right))
                     },
                 )?;
@@ -1128,17 +1152,17 @@ impl SourceGraph {
                 let bytes = bytes
                     .and_then(|bytes| u64::try_from(bytes).ok())
                     .ok_or_else(|| {
-                        Builder::admission_error(
+                        super::admission_error(
                             admission
                                 .refusal(fsl_eval::simulation::model::ModelKeyError::SizeOverflow),
                         )
                     })?;
                 admission
                     .work(bytes)
-                    .map_err(|_| Builder::admission_denied(&mut admission))?;
+                    .map_err(|_| super::admission_denied(&mut admission))?;
                 admission
                     .reserve_storage(bytes)
-                    .map_err(|_| Builder::admission_denied(&mut admission))
+                    .map_err(|_| super::admission_denied(&mut admission))
             };
             choices_with(
                 evaluated,
@@ -1146,7 +1170,7 @@ impl SourceGraph {
                 &mut |action| source.copy_source_action(action),
                 &mut |probability| source.copy_rational(probability),
                 Some((&mut reserve, &mut |error| {
-                    Builder::admission_error(admission.borrow_mut().refusal(error))
+                    super::admission_error(admission.borrow_mut().refusal(error))
                 })),
             )?
         } else {
@@ -1156,7 +1180,7 @@ impl SourceGraph {
         for actions in &choices {
             let mut successors = Vec::new();
             for choice in actions {
-                Builder::reserve_source_capacity(
+                super::reserve_source_capacity(
                     source.caller_admission.as_ref(),
                     &mut successors,
                     choice.edges.len(),
@@ -1210,7 +1234,7 @@ impl SourceGraph {
             let mut key = source.source_buffer::<u8>(keys[state].len())?;
             key.extend_from_slice(&keys[state]);
             divergent.insert_by(key, (), admission, &mut |left, right| {
-                Builder::source_bytes_compare(admission, left, right)
+                super::source_bytes_compare(admission, left, right)
             })?;
         }
         let source_grid = if source.caller_admission.is_some() {
@@ -1312,7 +1336,7 @@ impl SourceGraph {
     }
 }
 
-impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
+impl<'r, 'a, 'c, N: ProbabilityOperations> Builder<'r, 'a, 'c, N> {
     #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-20")]
     pub(super) fn run_symbolic(mut self) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
         let source = match SourceGraph::build(&self) {
@@ -1409,7 +1433,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         }
         let mut moved = self.reset_source_clock(at, state, planned)?;
         moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
-        Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+        super::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
         planned.push(moved);
         Ok(())
     }

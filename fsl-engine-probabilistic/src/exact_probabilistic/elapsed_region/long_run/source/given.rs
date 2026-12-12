@@ -11,13 +11,15 @@ use ix_trace_rs::implements;
 use super::super::Geometry;
 use super::{admitted_urgent, one, zero, Builder, Error, Position, SourceMap};
 use crate::exact_probabilistic::region::Region;
+use crate::exact_probabilistic::route::FundedProbability;
 use crate::exact_probabilistic::{ProbEdge, ProbStateId, ProductAction};
 
-impl<'b, 's, 'm, 'a, K> Builder<'b, 's, 'm, 'a, K>
+impl<'b, 's, 'm, 'a, A, K> Builder<'b, 's, 'm, A, K>
 where
+    A: FundedProbability<'a>,
     K: FnMut(
         &Position,
-        &mut fsl_replay::ProbabilityKeyAdmission<'a>,
+        &mut A,
     )
         -> Result<fsl_replay::ProbabilityProductKey, fsl_replay::ProbabilityDocumentError>,
 {
@@ -302,8 +304,9 @@ where
         if !matches!(original, GeneralLongRunControl::Given { .. }) {
             return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
         }
-        let GeneralLongRunControl::Given { held, ready, given } = original
-            .clone_with_budget(IdentityLimits::default(), &mut self.admission, self.cancel)
+        let GeneralLongRunControl::Given { held, ready, given } = self
+            .admission
+            .clone_general_control(original, IdentityLimits::default())
             .map_err(|error| Error::Document(self.admission.refusal(error)))?
         else {
             return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
@@ -452,9 +455,12 @@ where
                 model: std::rc::Rc::clone(&self.source.positions[fire_at].model),
                 geometry,
                 phase: self.source.positions[fire_at].phase,
-                control: self.source.positions[fire_at]
-                    .control
-                    .clone_with_budget(IdentityLimits::default(), &mut self.admission, self.cancel)
+                control: self
+                    .admission
+                    .clone_general_control(
+                        &self.source.positions[fire_at].control,
+                        IdentityLimits::default(),
+                    )
                     .map_err(|error| Error::Document(self.admission.refusal(error)))?,
                 tail: DigitalTail::Running,
                 selected: None,
@@ -492,9 +498,12 @@ where
             model,
             geometry,
             phase: self.source.positions[at].phase,
-            control: self.source.positions[at]
-                .control
-                .clone_with_budget(IdentityLimits::default(), &mut self.admission, self.cancel)
+            control: self
+                .admission
+                .clone_general_control(
+                    &self.source.positions[at].control,
+                    IdentityLimits::default(),
+                )
                 .map_err(|error| Error::Document(self.admission.refusal(error)))?,
             tail: DigitalTail::Running,
             selected: None,
