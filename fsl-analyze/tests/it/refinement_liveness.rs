@@ -7,7 +7,9 @@ use std::sync::{Arc, OnceLock};
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
+use fsl_engine_kernel::model_check::refinement_kernel::AbstractClass;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::ExplorationLimits;
@@ -819,4 +821,53 @@ fn the_decomposition_of_each_class_charges_the_runs_cancellation_handle() {
     );
     assert_ne!(one, two);
     assert!(charges_of(&two) >= charges_of(&one) + 2);
+}
+
+#[trace("FR-143-AC-3")]
+#[test]
+fn checker_and_kernel_abstract_class_decisions_match_for_the_same_input() {
+    let transition = ModelTransition::new(
+        "\"operation\"".to_owned(),
+        None,
+        Vec::new(),
+        filament_canonical::Limits::new(1024),
+    )
+    .expect("the transition identity is canonical");
+    let class = AbstractClass(fsl_replay::refinement_data::AbstractClassData {
+        constraint: 0,
+        operation: "\"operation\"".to_owned(),
+        identity: Some(transition.clone()),
+    });
+    let enabled = [transition.clone()];
+    let taken_inputs = [
+        Taken::Stutter,
+        Taken::Abstract(vec![transition.clone()]),
+        Taken::CandidateSteps(vec![fsl_replay::CandidateStep {
+            pre_candidate: 0,
+            pre_state: Vec::new(),
+            transition: Some(transition.clone()),
+            post_state: Vec::new(),
+            post_candidate: 0,
+        }]),
+        Taken::Failing,
+    ];
+    let path = [];
+
+    for (taken, expected_taken) in taken_inputs.iter().zip([false, true, true, false]) {
+        let checker = fsl_replay::refinement::abstract_class_decisions(
+            &class.0,
+            &transition,
+            &enabled,
+            taken,
+            &path,
+        );
+        let kernel = (
+            class.covers(&transition),
+            class.is_enabled_in(&enabled),
+            class.is_taken_by(taken),
+            class.is_taken_along(&path),
+        );
+        assert_eq!(checker, kernel);
+        assert_eq!(checker, (true, true, expected_taken, false));
+    }
 }

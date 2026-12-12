@@ -134,23 +134,25 @@ fn settle(claim_name: &str) -> Settled {
     let over = system
         .written_reference(parameter.object().clone(), &instance)
         .expect("the written call reference");
-    let graph = crate::zone_check::explore_timed_state_graph(
+    let graph = fsl_engine_zone::zone_check::explore_timed_state_graph(
         &timed,
-        crate::zone_check::ZoneCheckLimits::default(),
+        fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
         &Cancel::new(),
     )
     .expect("the timed state graph is explored");
-    let decision = crate::zone_check::decide_timed_state_graph(
+    let decision = fsl_engine_zone::zone_check::decide_timed_state_graph(
         &timed,
         &graph,
         claim,
         Some(&over),
-        crate::zone_check::ZoneCheckLimits::default(),
+        fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
         &Cancel::new(),
     )
     .expect("the timed state graph claim is decided");
     let (refuted, honest_nodes) = match decision {
-        crate::zone_check::TimedStateGraphDecision::Refuted { ef_nodes, .. } => (true, ef_nodes),
+        fsl_engine_zone::zone_check::TimedStateGraphDecision::Refuted { ef_nodes, .. } => {
+            (true, ef_nodes)
+        }
         _ => (false, Vec::new()),
     };
     let form = match claim.form().view() {
@@ -164,7 +166,7 @@ fn settle(claim_name: &str) -> Settled {
         reductions: Default::default(),
     };
     let check = |ef_nodes: &[usize]| {
-        let certificate = crate::zone_check::state_graph_certificate(
+        let certificate = fsl_engine_zone::zone_check::state_graph_certificate(
             &timed,
             &graph,
             obligation.clone(),

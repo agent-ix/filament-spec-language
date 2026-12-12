@@ -64,6 +64,7 @@ mod task_product_producer;
 mod timed_refinement;
 #[path = "../support/timed_world.rs"]
 mod timed_world;
+mod timed_zone_checker;
 mod zone_certificate;
 mod zone_clock_collections;
 mod zone_dense;

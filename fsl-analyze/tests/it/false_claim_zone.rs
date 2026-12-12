@@ -100,7 +100,7 @@ fn r23_a_deadlock_freedom_certificate_capped_below_the_deadlock_is_rejected_init
     certificate.obligation.kind = ObligationKind::DeadlockFreedom;
     let scale = certificate.scale.clone();
     for listed in &mut certificate.nodes {
-        crate::timed_world::edit_zone(&mut listed.zone, |zone| {
+        crate::timed_zone_checker::edit_zone(&mut listed.zone, |zone| {
             zone.constrain(1, 0, &scale, false).expect("a clock");
         });
     }

@@ -850,7 +850,7 @@ fn a_locked_node_is_listed_with_its_edges() {
     // `x <= 1` in scaled units: the upper bound of `x` is the scale.
     let one = Ok(Some((certificate.scale.clone(), false)));
     assert_eq!(
-        crate::timed_world::zone_of(&certificate.nodes[*b].zone).bound(1, 0),
+        crate::timed_zone_checker::zone_of(&certificate.nodes[*b].zone).bound(1, 0),
         one
     );
     // Everything `B` reaches.
@@ -871,7 +871,10 @@ fn a_locked_node_is_listed_with_its_edges() {
     for &node in &reached {
         let node = &certificate.nodes[node];
         assert!(node.locked);
-        assert_eq!(crate::timed_world::zone_of(&node.zone).bound(1, 0), one);
+        assert_eq!(
+            crate::timed_zone_checker::zone_of(&node.zone).bound(1, 0),
+            one
+        );
     }
     assert_eq!(
         certificate.admitted.as_ref().unwrap().target,
