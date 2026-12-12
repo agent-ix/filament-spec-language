@@ -12,7 +12,6 @@ use std::sync::Arc;
 pub use agent_ix_extraction_frontend::ArtifactInput;
 use fsl_forms::cst::ParserContext;
 pub use fsl_foundation::IntakeLimits;
-use fsl_semantics::model::intake::meaning;
 pub use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::normalize::ModelRefusal;
 pub use fsl_semantics::model::normalize::ModelRefusalCause;
@@ -254,7 +253,13 @@ fn refusal(detail: impl Into<String>) -> ModelRefusal {
     }
 }
 
-#[implements("FR-260-AC-2", "FR-056-AC-19", "FR-056-AC-13", "FR-056-AC-14")]
+#[implements(
+    "FR-260-AC-2",
+    "FR-056-AC-19",
+    "FR-056-AC-13",
+    "FR-056-AC-14",
+    "FR-505-AC-1"
+)]
 fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, Refusals)> {
     let text =
         std::str::from_utf8(bytes).map_err(|error| single_refusal(refusal(error.to_string())))?;
@@ -285,14 +290,19 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         )));
     }
     let envelope = agent_ix_semantic_ir::json::Json::Object(vec![("ir".to_owned(), parsed)]);
+    let ir = envelope
+        .get("ir")
+        .expect("the validation envelope contains ir");
 
     let diagnostics: Vec<_> = agent_ix_semantic_ir::decide(&envelope)
         .diagnostics
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == agent_ix_semantic_ir::diag::Severity::Error)
-        .filter(|diagnostic| !rational_value_type_schema_diagnostic(&envelope, diagnostic))
         .collect();
     if !diagnostics.is_empty() {
+        if let Some(refusal) = repeated_rational_bound_refusal(ir, &diagnostics) {
+            return Err(single_refusal(refusal));
+        }
         let refusals: Vec<_> = diagnostics
             .iter()
             .map(|diagnostic| fcd_refusal(&envelope, diagnostic))
@@ -319,115 +329,68 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         );
         return Err((refusal, grouped_reader_refusals(&envelope, &diagnostics)));
     }
-    let agent_ix_semantic_ir::json::Json::Object(members) = &envelope else {
-        unreachable!("the validation envelope is an object")
-    };
-    let ir = members
-        .iter()
-        .find_map(|(key, value)| (key == "ir").then_some(value))
-        .expect("the validation envelope contains ir");
     value_from_json(ir).map_err(|error| single_refusal(refusal(error.to_string())))
 }
 
-/// Whether a shared semantic-IR diagnostic only reports one of the members
-/// FSL adds to `value-type/v1` for exact Rational values: the `rational`
-/// scalar, its four bound keywords and its `unit`. The shared validator's
-/// vocabulary lacks them; FSL's Rational reader decides them. Every other
-/// finding on a bound constraint (its identity, origin, diagnostic code and
-/// member set) stays with the shared validator.
-#[implements("FR-505-AC-1")]
+/// A repeated Rational bound can repeat its generated identity as well as its
+/// keyword. Report the value-type checker's first defect when these repetitions
+/// account for every shared error. Other identity collisions and schema defects
+/// retain the shared reader's diagnosis.
+#[implements("FR-505-AC-2", "FR-505-AC-8")]
 #[ix_trace_rs::string_edge]
-fn rational_value_type_schema_diagnostic(
-    envelope: &agent_ix_semantic_ir::json::Json,
-    diagnostic: &agent_ix_semantic_ir::diag::Located,
-) -> bool {
-    use agent_ix_semantic_ir::json::Json;
-
-    if diagnostic.code != agent_ix_semantic_ir::schema::SCHEMA_VIOLATION {
-        return false;
-    }
-    let Some(rest) = diagnostic.pointer.strip_prefix("/ir/types/") else {
-        return false;
-    };
-    let mut segments = rest.split('/');
-    let Some(position) = segments.next().and_then(|text| text.parse::<usize>().ok()) else {
-        return false;
-    };
-    let Some(ir) = envelope.get("ir") else {
-        return false;
-    };
-    let Some(declared) = ir.get("types").and_then(|types| types.at(position)) else {
-        return false;
-    };
-    let is_value_type = declared.get("kind").is_some_and(|kind| {
-        ir.get("constructs")
-            .and_then(Json::as_array)
-            .and_then(|constructs| {
-                constructs.iter().rev().find(|entry| {
-                    entry.get("kind").is_some_and(|entry| {
-                        ["module", "name"].iter().all(|part| {
-                            entry.get(part).and_then(Json::as_str)
-                                == kind.get(part).and_then(Json::as_str)
-                        })
-                    })
-                })
-            })
-            .and_then(|entry| entry.get("construct")?.get("meaning")?.as_str())
-            == Some(meaning::VALUE_TYPE)
-    });
-    if declared.get("scalar").and_then(Json::as_str) != Some("rational") || !is_value_type {
-        return false;
-    }
-    match segments.next() {
-        Some("scalar" | "unit") => true,
-        Some("constraints") => {
-            let Some(constraint) = segments
-                .next()
-                .and_then(|index| index.parse::<usize>().ok())
-                .and_then(|index| declared.get("constraints")?.at(index))
-            else {
-                return false;
-            };
-            let is_bound = constraint
-                .get("keyword")
-                .and_then(Json::as_str)
-                .is_some_and(|keyword| {
-                    [
-                        "minNumerator",
-                        "maxNumerator",
-                        "minDenominator",
-                        "maxDenominator",
-                    ]
-                    .contains(&keyword)
-                });
-            is_bound
-                && match segments.next() {
-                    // The shared validator reports an unknown keyword at the
-                    // constraint itself, where it also reports a missing or an
-                    // extra member: only a constraint with exactly its members
-                    // leaves the keyword as the finding.
-                    None => constraint.as_object().is_some_and(|members| {
-                        members.len() == CONSTRAINT_MEMBERS.len()
-                            && CONSTRAINT_MEMBERS
-                                .iter()
-                                .all(|name| constraint.get(name).is_some())
-                    }),
-                    Some(member) => member == "operands",
-                }
+fn repeated_rational_bound_refusal(
+    ir: &agent_ix_semantic_ir::json::Json,
+    diagnostics: &[agent_ix_semantic_ir::diag::Located],
+) -> Option<ModelRefusal> {
+    let position = |diagnostic: &agent_ix_semantic_ir::diag::Located| {
+        if diagnostic.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY {
+            return None;
         }
-        _ => false,
+        let (owner, bound) = diagnostic
+            .pointer
+            .strip_prefix("/ir/types/")?
+            .split_once("/constraints/")?;
+        Some((
+            owner.parse::<usize>().ok()?,
+            bound.strip_suffix("/identity")?.parse::<usize>().ok()?,
+        ))
+    };
+    let (owner, _) = position(diagnostics.first()?)?;
+    let definition = ir.get("types")?.at(owner)?;
+    // Core Data runs uniqueness only after the schema establishes the meaning.
+    if definition.get("scalar")?.as_str()? != "rational" {
+        return None;
     }
-}
+    let constraints = definition.get("constraints")?.as_array()?;
+    for diagnostic in diagnostics {
+        let (candidate_owner, index) = position(diagnostic)?;
+        if candidate_owner != owner {
+            return None;
+        }
+        let bound = constraints.get(index)?;
+        let keyword = bound.get("keyword")?;
+        let identity = bound.get("identity")?;
+        if !matches!(
+            keyword.as_str(),
+            Some("minNumerator" | "maxNumerator" | "minDenominator" | "maxDenominator")
+        ) || !constraints[..index].iter().any(|earlier| {
+            earlier.get("keyword") == Some(keyword) && earlier.get("identity") == Some(identity)
+        }) {
+            return None;
+        }
+    }
 
-/// The members the shared semantic-IR schema gives a constraint.
-const CONSTRAINT_MEMBERS: [&str; 6] = [
-    "identity",
-    "keyword",
-    "operands",
-    "appliesTo",
-    "diagnosticCode",
-    "origin",
-];
+    let package = ir.get("package")?.get("identity")?.as_str()?;
+    let node = definition.get("identity")?.as_str()?;
+    let value = value_from_json(definition).ok()?;
+    fsl_semantics::model::intake::read_value_type(
+        package,
+        &value,
+        node,
+        &format!("$.types[{owner}]"),
+    )
+    .err()
+}
 
 #[implements("FR-056-AC-19", "FR-056-AC-73")]
 fn grouped_reader_refusals(

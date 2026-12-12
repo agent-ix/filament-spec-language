@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FCD parsing and validation stay at the model-intake adapter boundary.
 
+use filament_exact::Integer;
 use fsl_foundation::Code;
-use fsl_model_intake::{package_input, parse_document, IntakeLimits};
-use fsl_semantics::model::normalize::ModelRefusalCause;
+use fsl_model_intake::{package_input, parse_document, parse_document_with_causes, IntakeLimits};
+use fsl_semantics::model::domain_package::{DomainPackageRecord, ScalarValueDomain};
+use fsl_semantics::model::intake::read_records;
+use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+const HANDOFF_FIXTURE: &str =
+    include_str!("../../../examples/checked-handoff/model.semantic-ir.json");
+const HANDOFF_PACKAGE: &str = "agent-ix/checked-handoff";
+const RATIO: &str = "ix://agent-ix/checked-handoff/Ratio";
 
 #[trace("FR-260-AC-2")]
 #[test]
@@ -161,34 +170,32 @@ fn byte_validation_refusal_retains_all_fcd_diagnostics_and_fr154_cause() {
     );
 }
 
-/// The shared validator's vocabulary has no exact Rational value type; intake
-/// sets aside only the members FSL adds, and still refuses any other keyword.
+/// The shared validator admits exact Rational value types and refuses keywords
+/// outside both vocabularies.
 #[trace("FR-505-AC-1")]
 #[test]
 fn rational_value_types_pass_the_adapter_and_other_keywords_do_not() {
-    let bytes = include_bytes!("../../../examples/checked-handoff/model.semantic-ir.json");
-    package_input([bytes.as_slice()]).expect("the Rational value types are admitted");
-
-    let text = std::str::from_utf8(bytes).expect("the fixture is UTF-8");
-    let foreign = text.replace(
+    package_input([HANDOFF_FIXTURE.as_bytes()]).expect("the Rational value types are admitted");
+    let foreign = HANDOFF_FIXTURE.replace(
         "\"keyword\": \"maxDenominator\"",
         "\"keyword\": \"maxQuotient\"",
     );
-    assert_ne!(foreign, text, "the fixture holds the edited keyword");
+    assert_ne!(
+        foreign, HANDOFF_FIXTURE,
+        "the fixture holds the edited keyword"
+    );
     let refusal = package_input([foreign.as_bytes()]).expect_err("an unknown keyword");
     assert_eq!(refusal.code, Code::InvalidModelBinding);
     assert!(refusal.detail.contains("maxQuotient"), "{}", refusal.detail);
 }
 
-/// Setting aside the Rational members leaves every other finding in place: the
-/// shared validator still checks a bound constraint's own members.
+/// The shared validator checks the entire constraint envelope.
 #[trace("FR-505-AC-1")]
 #[test]
 fn a_rational_value_type_keeps_every_other_refusal() {
-    let text = include_str!("../../../examples/checked-handoff/model.semantic-ir.json");
     let refused = |from: &str, to: &str| {
-        let edited = text.replacen(from, to, 1);
-        assert_ne!(edited, text, "the fixture holds {from}");
+        let edited = HANDOFF_FIXTURE.replacen(from, to, 1);
+        assert_ne!(edited, HANDOFF_FIXTURE, "the fixture holds {from}");
         package_input([edited.as_bytes()]).expect_err(to)
     };
 
@@ -201,4 +208,145 @@ fn a_rational_value_type_keeps_every_other_refusal() {
         let refusal = refused(code, &to);
         assert_eq!(refusal.code, Code::InvalidModelBinding, "{to}");
     }
+}
+
+fn handoff_with_ratio_bounds(change: impl FnOnce(&mut Vec<Value>)) -> Value {
+    let mut document: Value = serde_json::from_str(HANDOFF_FIXTURE).expect("checked handoff JSON");
+    let ratio = document["types"]
+        .as_array_mut()
+        .expect("model types")
+        .iter_mut()
+        .find(|definition| definition["identity"] == RATIO)
+        .expect("fixture declares Ratio");
+    change(ratio["constraints"].as_array_mut().expect("Ratio bounds"));
+    document
+}
+
+fn read_handoff_records(document: &Value) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
+    let bytes = document.to_string();
+    let admitted = parse_document(bytes.as_bytes(), IntakeLimits::default())
+        .map_err(|refusal| vec![refusal])?;
+    read_records(HANDOFF_PACKAGE, &admitted)
+}
+
+#[trace("FR-505-AC-1", "FR-505-AC-3", "TC-1300")]
+#[test]
+fn rational_bounds_are_exact_at_the_byte_intake_boundary() {
+    for (lower, upper, expected_lower, expected_upper) in [
+        (
+            json!(-9_007_199_254_740_992_i64),
+            json!(9_007_199_254_740_992_i64),
+            -9_007_199_254_740_992_i64,
+            9_007_199_254_740_992_i64,
+        ),
+        (
+            json!("-9223372036854775808"),
+            json!("9223372036854775807"),
+            i64::MIN,
+            i64::MAX,
+        ),
+    ] {
+        let document = handoff_with_ratio_bounds(|bounds| {
+            bounds[0]["operands"]["value"] = lower;
+            bounds[1]["operands"]["value"] = upper;
+        });
+        let records = read_handoff_records(&document).expect("exact bounds are admitted");
+        let domain = records
+            .iter()
+            .find_map(|record| match record {
+                DomainPackageRecord::ScalarType(scalar) if scalar.key.node == RATIO => {
+                    match &scalar.domain {
+                        ScalarValueDomain::Rational {
+                            domain: Some(domain),
+                            ..
+                        } => Some(domain),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .expect("bounded Ratio record");
+        assert_eq!(domain.numerator().lower(), &Integer::from(expected_lower));
+        assert_eq!(domain.numerator().upper(), &Integer::from(expected_upper));
+    }
+    for input in [-9_007_199_254_740_993_i64, 9_007_199_254_740_993_i64] {
+        let document = handoff_with_ratio_bounds(|bounds| {
+            bounds[usize::from(input.is_positive())]["operands"]["value"] = json!(input);
+        });
+        let refusals = read_handoff_records(&document).expect_err("integer outside exact limit");
+        let [refusal] = refusals.as_slice() else {
+            panic!("expected one number refusal: {refusals:?}");
+        };
+        assert_eq!(refusal.code, Code::NoncanonicalWire);
+        assert!(matches!(
+            &refusal.cause,
+            ModelRefusalCause::NoncanonicalNumber { .. }
+        ));
+    }
+}
+
+#[trace("FR-505-AC-2", "FR-505-AC-3", "FR-505-AC-8", "TC-1300")]
+#[test]
+fn rational_defects_keep_their_first_refusal_through_byte_intake() {
+    let check = |document: Value, code, member_suffix: &str, detail: &str| {
+        let refusals = read_handoff_records(&document).expect_err("Rational value type refuses");
+        let [refusal] = refusals.as_slice() else {
+            panic!("expected one Rational refusal: {refusals:?}");
+        };
+        assert_eq!(refusal.code, code, "{refusal:?}");
+        let member = match &refusal.cause {
+            ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+            | ModelRefusalCause::UnsupportedDeclarationForm { member, .. } => member,
+            cause => panic!("expected the Rational checker refusal: {cause:?}"),
+        };
+        assert!(member.to_string().ends_with(member_suffix), "{refusal:?}");
+        assert!(refusal.detail.contains(detail), "{refusal:?}");
+    };
+    check(
+        handoff_with_ratio_bounds(|bounds| {
+            bounds[0]["operands"] = json!(null);
+            bounds.remove(2);
+        }),
+        Code::InvalidModelBinding,
+        "constraints",
+        "minDenominator: missing",
+    );
+    check(
+        handoff_with_ratio_bounds(|bounds| {
+            bounds[0]["keyword"] = json!("minLength");
+            bounds[0]["operands"] = json!({ "value": 1 });
+            bounds[0]["appliesTo"] = json!("ix://agent-ix/checked-handoff/Absent");
+            bounds.push(bounds[1].clone());
+        }),
+        Code::UnsupportedConstruct,
+        ".keyword",
+        "minLength",
+    );
+    check(
+        handoff_with_ratio_bounds(|bounds| {
+            bounds.remove(2);
+            bounds.push(bounds[1].clone());
+        }),
+        Code::InvalidModelBinding,
+        ".keyword",
+        "\"maxNumerator\" is declared twice",
+    );
+}
+
+#[trace("FR-056-AC-19", "FR-505-AC-2", "TC-1300")]
+#[test]
+fn rational_bound_identity_collision_across_types_remains_a_shared_refusal() {
+    let other_bound = "ix://agent-ix/checked-handoff/Exact/constraints/maxNumerator";
+    let document = handoff_with_ratio_bounds(|bounds| {
+        bounds[1]["identity"] = json!(other_bound);
+        bounds.push(bounds[1].clone());
+    });
+    let refusals =
+        parse_document_with_causes(document.to_string().as_bytes(), IntakeLimits::default())
+            .expect_err("the shared reader refuses both identity collisions");
+    assert_eq!(refusals.iter().count(), 2, "{refusals:?}");
+    assert!(refusals.iter().all(|refusal| matches!(
+        &refusal.cause,
+        ModelRefusalCause::ConflictingBinding { key, .. } if key.node == other_bound
+    )));
 }
