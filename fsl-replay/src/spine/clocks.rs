@@ -35,6 +35,7 @@ enum MissingSelections {
     Defer,
 }
 
+#[implements("FR-640-AC-11")]
 fn get_for_source<'a>(
     clocks: &'a RequestClocks,
     source: &fsl_foundation::source::provenance::RawSourceRef,
@@ -53,6 +54,7 @@ fn get_for_source<'a>(
     }
 }
 
+#[implements("FR-640-AC-11")]
 fn is_program_source(
     clocks: &RequestClocks,
     source: &fsl_foundation::source::provenance::RawSourceRef,
@@ -72,6 +74,7 @@ fn is_program_source(
 /// and reads a role-clock timed clause's bounds in its `timed` unit
 /// (FR-933). Whether the selection fits is decided after the check, by
 /// [`request_package_selections`].
+#[implements("FR-337-AC-15", "FR-933-AC-2")]
 pub fn request_check_selections(
     clocks: &RequestClocks,
     parsed: &ParsedUnitSource,
@@ -217,6 +220,7 @@ fn package_selections_with(
 ///
 /// The FR-763 refusal of an event-position model trace whose parameters
 /// do not identify one sequence authority.
+#[implements("FR-640-AC-7", "FR-640-AC-12")]
 pub fn request_model_selections(
     package: &pkg::CheckedPackage,
 ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
@@ -791,8 +795,10 @@ pub(crate) fn check_clock_refusal(
 mod replay_clock_tests {
     use super::*;
     use filament_contract_model::ClockConfiguration;
+    use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-640-AC-11")]
     fn replay_clock_names_are_scoped_to_program_and_dependency_sources() {
         let program =
             fsl_foundation::source::provenance::RawSourceRef::new("test", "program").unwrap();
