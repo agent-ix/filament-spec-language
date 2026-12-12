@@ -120,6 +120,17 @@ pub fn check(
         }
     }
 
+    let facade_callers: Vec<_> = facade_scan
+        .callers
+        .iter()
+        .filter_map(|(caller, references)| {
+            facade_ranks
+                .iter()
+                .filter(|(prefix, _)| caller.starts_with(prefix.as_slice()))
+                .max_by_key(|(prefix, _)| prefix.len())
+                .map(|(_, rank)| (*rank, references))
+        })
+        .collect();
     let listed: BTreeSet<Vec<String>> = rows.iter().map(|row| segments(&row.item)).collect();
     let hidden: BTreeSet<&Vec<String>> = scans.values().flat_map(|scan| &scan.hidden).collect();
     for item in &hidden {
@@ -158,15 +169,8 @@ pub fn check(
             .and_then(|index| item.get(index))
             .is_some_and(|owner| owner.starts_with(char::is_uppercase));
         let called = if row.caller == facade {
-            facade_scan.callers.iter().any(|(caller, references)| {
-                let caller_rank = facade_ranks
-                    .iter()
-                    .filter(|(prefix, _)| caller.starts_with(prefix.as_slice()))
-                    .max_by_key(|(prefix, _)| prefix.len())
-                    .map(|(_, rank)| rank);
-                definer_rank
-                    .zip(caller_rank)
-                    .is_some_and(|(definer, caller)| caller > definer)
+            facade_callers.iter().any(|(caller_rank, references)| {
+                definer_rank.is_some_and(|definer| caller_rank > definer)
                     && references.calls(&item, &reexports, member)
             })
         } else {
