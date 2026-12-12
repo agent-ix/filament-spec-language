@@ -81,23 +81,22 @@ pub(crate) mod composite_domain;
 pub(crate) mod composite_site;
 mod operator_parity;
 pub(crate) mod parity_identity;
-pub(crate) mod recompile;
+pub(crate) use fsl_replay_certificate_check::execute::recompile;
 #[cfg(test)]
-pub(crate) use recompile::spine_run_count;
-pub(crate) use recompile::{
-    recompile, request_limits, run_spine_with_temporal_selections_and_execution_points, Declaring,
-    Recompiled, SpineUnit,
+pub(crate) use recompile::{spine_run_count, run_spine_with_temporal_selections_and_execution_points, SpineUnit};
+pub(crate) use fsl_replay_certificate_check::execute::recompile::{
+    recompile, request_limits, Declaring, Recompiled,
 };
-use recompile::{
+use fsl_replay_certificate_check::execute::recompile::{
     recompile_with_temporal_selections_and_counter, NoopParseCallCounter, ParseCallCounter,
 };
-pub(crate) mod refusal;
+pub(crate) use fsl_replay_certificate_check::execute::refusal;
 pub(crate) use parity_identity::process_provider_obligation;
 pub use parity_identity::{
     parity_obligation, BoundEntries, Domain, ParityArgument, ParityPreimage,
 };
 pub use refusal::ReplayRefusal;
-pub(crate) use refusal::{
+pub(crate) use refusal::causes::{
     ClauseIdentityMismatch, FrameIdentityMismatch, MalformedOperationReason,
     ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal, ScalarIdentityMismatch,
     Unresolved,

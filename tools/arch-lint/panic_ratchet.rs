@@ -19,7 +19,7 @@ const CRATES: [&str; 10] = [
 ];
 // Charge moved replay sites to the original ceiling. Resolve test-only
 // module paths independently in each root.
-const REPLAY_SPLITS: [&str; 2] = ["fsl-replay-base", "fsl-replay-spine"];
+const REPLAY_SPLITS: [&str; 3] = ["fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"];
 const METRICS: [&str; 6] = [
     "unwrap_used",
     "expect_used",
@@ -573,7 +573,7 @@ mod tests {
         assert_new_site_fails("fn f() { panic!(\"stop\"); }", "panic_macro");
 
         let root = fixture("");
-        for package in ["fsl-replay", "fsl-replay-base", "fsl-replay-spine"] {
+        for package in ["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"] {
             fs::write(
                 root.path().join(package).join("src/lib.rs"),
                 "fn f() { panic!(\"stop\"); }",
@@ -584,7 +584,7 @@ mod tests {
             .expect_err("all replay sites must consume the original budget");
         assert_eq!(
             error.trim(),
-            "FAIL fsl-replay panic_macro: 3 is above ratchet 0"
+            "FAIL fsl-replay panic_macro: 4 is above ratchet 0"
         );
     }
 

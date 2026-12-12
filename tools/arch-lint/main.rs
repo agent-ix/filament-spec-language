@@ -954,6 +954,7 @@ mod tests {
             "fsl-eval/src",
             "fsl-replay-base/src",
             "fsl-replay-spine/src",
+            "fsl-replay-certificate-check/src",
             "fsl-analyze/src",
         ] {
             fs::create_dir_all(root.join(relative)).unwrap();

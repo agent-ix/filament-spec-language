@@ -398,7 +398,9 @@ fn exact_probabilistic_and_certificate_paths_run_every_probability_check_module(
         "fsl-analyze/src/exact_probabilistic.rs",
         "fsl-analyze/src/exact_probabilistic/build.rs",
         "fsl-replay/src/certificate.rs",
+        "fsl-replay-certificate-check/src/certificate.rs",
         "fsl-replay/src/probability_certificate.rs",
+        "fsl-replay-certificate-check/src/probability_certificate.rs",
         "fsl-replay/src/exact_probabilistic.rs",
         "fsl-replay/src/spine.rs",
         "fsl-semantics-check/src/check/probabilistic.rs",
@@ -418,13 +420,16 @@ fn replay_surface_and_certificate_dependencies_run_every_probability_check_modul
     let modules = probability_check_modules();
     for path in [
         "fsl-replay/src/lib.rs",
+        "fsl-replay-certificate-check/src/lib.rs",
         "fsl-replay/Cargo.toml",
+        "fsl-replay-certificate-check/Cargo.toml",
         "fsl-replay/src/product_action.rs",
         "fsl-replay/src/identity.rs",
         "fsl-replay/src/limits.rs",
         "fsl-replay/src/proof_result.rs",
         "fsl-replay/src/outcome.rs",
         "fsl-replay/src/request.rs",
+        "fsl-replay-certificate-check/src/request.rs",
         "fsl-replay/src/statistical.rs",
         "fsl-replay/src/model_check/limits.rs",
     ] {

@@ -56,7 +56,7 @@ use crate::proof_result::refinement_values::{
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
-use crate::refinement::outcome::safety_undecided_cause;
+use crate::refinement::Undetermined;
 use crate::refinement::{
     LivenessHalf, ProtocolAssumptionWitness, RefinementOutcome, SafetyOutcome, SafetyUndecided,
 };
@@ -814,5 +814,138 @@ mod retained_source_tests {
                 _ => unreachable!(),
             }
         ));
+    }
+}
+
+#[cfg(test)]
+mod retained_replay_tests {
+    use super::RetainedRefinementTraceSettlement;
+    use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
+    use crate::{RefinementTraceSettlement, ReplayResultVerdict, DisagreementCause};
+    use filament_semantic_value::catalog::Category;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    fn retained_refinement_replay_shares_only_admitted_original_inconclusive_source() {
+        let original = RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts {
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
+        });
+        let requested = u64::try_from(RetainedRefinementTraceSettlement::retained_bytes()).unwrap();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: requested,
+        });
+
+        let retained = RetainedRefinementTraceSettlement::try_retain(original, &mut owner)
+            .expect("the request owner admits the one shared native settlement");
+        assert_eq!(owner.output_bytes(), requested);
+        let RefinementTraceSettlement::Inconclusive(cause) = retained.borrowed_settlement() else {
+            panic!("the source remains its original inconclusive settlement")
+        };
+        let crate::result::DisagreementCause::Verdicts { proved, replayed } = cause else {
+            panic!("retention preserves the original typed verdict disagreement")
+        };
+        assert_eq!(
+            proved.category(),
+            filament_semantic_value::catalog::Category::Violation
+        );
+        assert_eq!(
+            replayed.category(),
+            filament_semantic_value::catalog::Category::Success
+        );
+        let parity = retained
+            .replay_parity_handle()
+            .expect("the admitted inconclusive source yields its checked handle");
+        assert!(std::ptr::eq(cause, parity.cause()));
+
+        let denied_original =
+            RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts {
+            proved: ReplayResultVerdict::from_category(Category::Violation),
+            replayed: ReplayResultVerdict::from_category(Category::Success),
+        });
+        let (returned, failure) =
+            RetainedRefinementTraceSettlement::try_retain(denied_original, &mut owner)
+                .expect_err("the same owner rejects an unbudgeted second source");
+        let RefinementTraceSettlement::Inconclusive(returned_cause) = returned else {
+            panic!("denial preserves the original settlement variant")
+        };
+        let crate::result::DisagreementCause::Verdicts { proved, replayed } = returned_cause else {
+            panic!("denial preserves the original typed verdict disagreement")
+        };
+        assert_eq!(
+            proved.category(),
+            filament_semantic_value::catalog::Category::Violation
+        );
+        assert_eq!(
+            replayed.category(),
+            filament_semantic_value::catalog::Category::Success
+        );
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: requested,
+                consumed: requested,
+                requested,
+            }
+        );
+        assert_eq!(owner.output_bytes(), requested);
+
+        let mut inline_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let reproduced = RetainedRefinementTraceSettlement::try_retain(
+            RefinementTraceSettlement::Reproduced {
+                failure: crate::refinement::RefinementFailure::InitialNotAbstract { initial: 0 },
+                mapped: Vec::new(),
+            },
+            &mut inline_owner,
+        )
+        .expect("a reproduced result stays inline without output admission");
+        assert!(matches!(
+            reproduced.borrowed_settlement(),
+            RefinementTraceSettlement::Reproduced { .. }
+        ));
+        assert!(reproduced.replay_parity_handle().is_none());
+
+        let inline = RetainedRefinementTraceSettlement::try_retain(
+            RefinementTraceSettlement::Stopped(ReachedLimit {
+                limit: ModelCheckLimit::MaxStates,
+                value: 1,
+            }),
+            &mut inline_owner,
+        )
+        .expect("a stopped result stays inline without output admission");
+        assert!(matches!(
+            inline.borrowed_settlement(),
+            RefinementTraceSettlement::Stopped(_)
+        ));
+        assert!(inline.replay_parity_handle().is_none());
+        assert_eq!(inline_owner.output_bytes(), 0);
+    }
+}
+
+/// The cause the item settles `inconclusive` with.
+pub(crate) fn undetermined_cause(undetermined: &Undetermined) -> InconclusiveCause {
+    match undetermined {
+        Undetermined::Mapping(_) => InconclusiveCause::MappingUndetermined,
+        Undetermined::UndecidedSuccessor => InconclusiveCause::UndecidedSuccessor,
+        Undetermined::ProtocolAssumptionNotEstablished(witness) => {
+            InconclusiveCause::ProtocolAssumptionNotEstablished((**witness).clone())
+        }
+    }
+}
+
+/// The cause the item settles `inconclusive` with.
+fn safety_undecided_cause(undecided: &SafetyUndecided) -> InconclusiveCause {
+    match undecided {
+        SafetyUndecided::NoInitialState => InconclusiveCause::NoInitialState,
+        SafetyUndecided::Undetermined(undetermined) => undetermined_cause(undetermined),
+        SafetyUndecided::ProtocolAssumptionNotEstablished(witness) => {
+            InconclusiveCause::ProtocolAssumptionNotEstablished((**witness).clone())
+        }
     }
 }

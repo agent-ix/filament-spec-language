@@ -7196,7 +7196,7 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
-    use crate::certificate::CertificateLocus;
+    use crate::CertificateLocus;
     use crate::statistical;
     use crate::SpillStorageFailure;
     use filament_exact::NodeKey;

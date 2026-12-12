@@ -1380,6 +1380,7 @@ pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
             "fsl-replay/src",
             "fsl-replay-base/src",
             "fsl-replay-spine/src",
+            "fsl-replay-certificate-check/src",
             "fsl-analyze/src",
         ]
         .into_iter()
@@ -1753,6 +1754,7 @@ mod tests {
             "fsl-replay/src",
             "fsl-replay-base/src",
             "fsl-replay-spine/src",
+            "fsl-replay-certificate-check/src",
             "fsl-analyze/src",
         ] {
             fs::create_dir_all(root.join(relative)).unwrap();
@@ -2189,6 +2191,7 @@ mod tests {
             "fsl-replay/src",
             "fsl-replay-base/src",
             "fsl-replay-spine/src",
+            "fsl-replay-certificate-check/src",
             "fsl-analyze/src",
             "fsl-source/src",
             "fsl-forms/src",

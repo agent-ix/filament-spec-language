@@ -562,9 +562,9 @@ const UNIONS: &[(&str, &str)] = &[
     ("fsl-eval/src/hyper/product.rs", "leaves_successors_unknown"),
     ("fsl-eval/src/hyper/joint.rs", "stepping"),
     // Replay's own readers stay independent of the producers (FR-1051).
-    ("fsl-replay/src/certificate/state_graph.rs", "explore"),
+    ("fsl-replay-certificate-check/src/certificate/state_graph.rs", "explore"),
     (
-        "fsl-replay/src/model_check/hyper_replay.rs",
+        "fsl-replay-certificate-check/src/model_check/hyper_replay.rs",
         "drops_a_member",
     ),
 ];

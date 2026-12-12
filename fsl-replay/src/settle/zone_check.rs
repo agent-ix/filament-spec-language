@@ -9,7 +9,7 @@
 //! and `replay` the replay.
 
 use crate::certificate::zone_certificate::{read_stored_certificate, StoredZoneCertificate};
-use crate::refinement::failure::undetermined_cause;
+use crate::model_check::refinement_settle::undetermined_cause;
 use crate::{
     CertificateRejection, CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     ModelTraceReplayResult, ModelTraceSettlement, NonZeno, ProofBasis, ReachedLimit,

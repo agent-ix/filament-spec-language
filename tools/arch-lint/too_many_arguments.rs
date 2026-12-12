@@ -15,6 +15,7 @@ const CRATES: &[&str] = &[
     "fsl-replay",
     "fsl-replay-base",
     "fsl-replay-spine",
+    "fsl-replay-certificate-check",
     "fsl-eval",
     "fsl-analyze",
     "fsl-semantics",

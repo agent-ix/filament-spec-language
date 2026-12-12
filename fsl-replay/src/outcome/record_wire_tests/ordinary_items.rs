@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The recording read with ordinary items follows the outcome reader.
 
-use crate::model_check::replay::ordinary_item_number_tests::LOCUS;
-use crate::model_check::replay::ordinary_item_number_tests::{ordinary, original_budget};
+#[path = "../../../../fsl-replay-certificate-check/src/model_check/replay/ordinary_item_fixture.rs"]
+mod fixture;
+use fixture::{ordinary, original_budget, LOCUS};
 use filament_exact::Cancel;
 use ix_trace_rs::trace;
 use serde_json::Value;
