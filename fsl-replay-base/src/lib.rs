@@ -218,7 +218,7 @@ pub mod statistical {
     pub(crate) mod verdict;
     mod vocabulary;
     mod witness {
-        mod vocabulary;
+        pub(super) mod vocabulary;
     }
 }
 

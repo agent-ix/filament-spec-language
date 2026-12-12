@@ -1,6 +1,6 @@
 # Replay base extraction
 
-Prepared against `e7535670892b3efe1157b57a4ba59dc3edb7e0be` for ADR-039's
+Prepared against `5641332f6325552fd6e895be198c6c59a135a007` for ADR-039's
 combined base and spine cut. The source boundaries are the longest-prefix
 `envelopes` and `spine` ownership in `replay-split.toml`, including its
 item-level outcome rows. This document is an execution checklist, not a new
@@ -31,6 +31,12 @@ boundary rule or a readiness count.
   revision). Never duplicate an allowance between the active plans.
 - `replay-spine-split.toml` is the corresponding inactive rank-1 plan. Its
   cycle allowance is unassigned until measurement at the physical cut.
+
+The base's `statistical::witness::vocabulary` registration includes the
+landed `WitnessReader` interface and its input-independent timed refusal
+default. Its module visibility follows the defining source. Witness replay
+and claim-reading implementations stay above base; the interface adds no
+new dependency to the prepared manifest.
 
 The manifest's lower dependencies are justified by existing base source:
 front-end refusals retain CST/forms values; limits use evaluator and semantics
