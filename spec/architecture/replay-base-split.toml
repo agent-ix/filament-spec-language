@@ -8,8 +8,8 @@ source = "fsl-replay-base/src"
 upward = 0
 sideways = 0
 # Inactive preparation placeholder, not an additional cycle allowance.
-# At activation measure both source roots and divide the existing cycle
-# budget between this plan and the facade; their sum must not exceed the
+# At activation measure all source roots and divide the existing cycle
+# budget between base, spine and facade; their sum must not exceed the
 # pre-cut budget (currently 19). Never activate both plans at 19.
 scc_modules = 19
 items_upward = 0

@@ -1,15 +1,23 @@
 # Replay base extraction
 
-Prepared against `49bbd27ff6f30c7e2d0cf9e15f063ef446be58e8` for ADR-039's
-rank-0 cut. The source boundary is the longest-prefix `envelopes` ownership
-in `replay-split.toml`, including its item-level outcome rows. This document
-is an execution checklist, not a new boundary rule or a readiness count.
+Prepared against `e7535670892b3efe1157b57a4ba59dc3edb7e0be` for ADR-039's
+combined base and spine cut. The source boundaries are the longest-prefix
+`envelopes` and `spine` ownership in `replay-split.toml`, including its
+item-level outcome rows. This document is an execution checklist, not a new
+boundary rule or a readiness count.
 
 ## Prepared files
 
 - `fsl-replay-base/Cargo.toml` contains the initial dependency and feature
-  declarations. It has no empty library and is not a workspace member yet.
-  The manifest is not independently buildable before the source move.
+  declarations. Its library root registers the actual base-owned modules,
+  with declaration-only containers for mixed parents. Implementation leaves
+  and owned parent definitions have not moved, so it is not independently
+  buildable or registered with the workspace yet.
+- `fsl-replay-spine/Cargo.toml` and `src/lib.rs` register rank-1 modules,
+  their lower dependencies and extraction/test-support features. The spine
+  containers omit the higher clause, protocol-premise/structure and
+  clause-report children. They have no copied implementation bodies or
+  facade root export list.
 - `replay-base-layering.toml` is an inactive table fragment for insertion
   into `layering.toml` with that registration. Its layer is the existing
   ADR-011 `6`; rank 0 is enforced by the split plans, not a new layer name.
@@ -18,9 +26,11 @@ is an execution checklist, not a new boundary rule or a readiness count.
   are zero. The inactive cycle value 19 is a placeholder within the existing
   combined budget, not a new allowance. At activation measure both source
   roots and split the pre-cut cycle budget between their plans: the two
-  `scc_modules` ceilings must sum to no more than the then-current pre-cut
-  ceiling (19 at this preparation revision). Never activate this plan at
-  19 while retaining the facade's 19.
+  `scc_modules` ceilings for base, spine and the retained facade must sum to
+  no more than the then-current pre-cut ceiling (19 at this preparation
+  revision). Never duplicate an allowance between the active plans.
+- `replay-spine-split.toml` is the corresponding inactive rank-1 plan. Its
+  cycle allowance is unassigned until measurement at the physical cut.
 
 The manifest's lower dependencies are justified by existing base source:
 front-end refusals retain CST/forms values; limits use evaluator and semantics
@@ -35,7 +45,9 @@ confirm this initial set; additions require a real moved-source reference.
 ## Execute the cut
 
 1. Re-read the four measured readiness lines and active claims on QSL-4421
-   and QSL-4419. Move only the current rank-0 definitions; token and checker
+   and QSL-4419. All four lines must be zero and affected source holds must
+   be released before the physical move. Move only current owned definitions;
+   token and checker
    ownership restrictions still apply even if a name appears in an engine
    inventory. Do not move ReadDocument or ReproducedContractViolation to
    make a counter fall.
@@ -45,7 +57,10 @@ confirm this initial set; additions require a real moved-source reference.
    root registers only the owned children. The facade registers the retained
    higher children and explicitly re-exports the existing public base names.
    Item-owned outcome declarations move with their defining bodies. Preserve
-   tags, borrowed owners, codec bytes and work accounting.
+   tags, borrowed owners, codec bytes and work accounting. In the single PR,
+   finish E11 in an independently compiling base/facade commit first, then
+   move rank 1 for F. Keep higher clause/protocol exports in the permitted
+   facade; the new lower roots use defining modules, not compatibility aliases.
 3. Add `fsl-replay-base` to workspace members and workspace dependencies,
    then add the facade's dependency. Keep ordinary external consumers on
    `fsl-replay`. Insert the prepared layering tables, add the base edge to
@@ -58,7 +73,7 @@ confirm this initial set; additions require a real moved-source reference.
    Keep the facade plan for remaining higher source; remove only ownership
    rows whose definitions actually left it and lower measured ratchets.
    Assign each measured cycle count its share of the existing combined
-   cycle budget; the new base and retained facade ceilings together must
+   cycle budget; the base, spine and retained facade ceilings together must
    not exceed the pre-cut ceiling. Do not duplicate that allowance.
    Activate the base plan for the new source root. Update mirrored-module
    owners with their real source roots where a parent now exists in both

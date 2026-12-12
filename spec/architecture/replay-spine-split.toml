@@ -1,0 +1,23 @@
+# ADR-039 rank-1 ownership after the spine implementation source moves.
+# Inactive until the combined base/spine cut registers the real package.
+version = 1
+source = "fsl-replay-spine/src"
+
+[ratchet]
+upward = 0
+sideways = 0
+# No new cycle allowance: assign the measured share of the existing combined
+# base/spine/facade budget at activation, with the sum no greater than 19.
+scc_modules = 0
+items_upward = 0
+items_sideways = 0
+
+[[crates]]
+name = "spine"
+package = "fsl-replay-spine"
+rank = 1
+paths = [
+    "admitted", "application", "backends", "build_inventory", "execute",
+    "object_environment", "object_reference_witness", "replay_model_input",
+    "request", "scalar", "source_inventory", "spine", "spine_eval_api",
+]
