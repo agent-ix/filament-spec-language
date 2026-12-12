@@ -102,7 +102,7 @@ pub(crate) use refusal::causes::{
     Unresolved,
 };
 pub(crate) mod scalar_site;
-pub use operator_parity::replay_operator_parity;
+pub use operator_parity::{replay_operator_parity, OperatorParityReport, OperatorParityResult};
 
 mod value_parity;
 pub use value_parity::{replay_value_parity, ValueParityReport, ValueParityResult};

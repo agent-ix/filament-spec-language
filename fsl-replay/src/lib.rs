@@ -1131,7 +1131,7 @@ pub use composite::{
     VerifiedShadowResult,
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
-pub use execute::refusal::causes::{
+pub use fsl_replay_certificate_check::execute::refusal::causes::{
     DependencySelectionsCause, FrameIdentityMismatch, MalformedOperationReason, PackageReadRefusal,
     ParityBoundRefusal, ScalarIdentityMismatch,
 };
@@ -1291,7 +1291,7 @@ pub use model_check::replay::{
     ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
     ProtocolTraceSubject, StrongFairnessHint,
 };
-pub use model_check::settle::record::ModelCheckRecord;
+pub use fsl_replay_base::model_check::settle::record::ModelCheckRecord;
 pub use model_check::settle::{
     cancelled_model_terminal, model_terminal, model_terminal_with_owner,
     move_model_diagnostics_to_terminal, retain_model_terminal, settle_model_check,
@@ -1593,7 +1593,7 @@ pub use filament_semantic_value::call::InputRefusal;
 // `FiniteBound::cardinality`/`integer_range`/`depth`, `IntegerInterval::new` and `Integer`'s `From`
 // conversions -- and the refusals they return. None is a T-12-governed
 // constructor (ADR-011 §3 FB-05).
-pub use execute::refusal::causes::{ObjectEnvironmentFailure, Unresolved};
+pub use fsl_replay_certificate_check::execute::refusal::causes::{ObjectEnvironmentFailure, Unresolved};
 pub use filament_checked::model::domain_package::DomainPackageRef;
 pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};
 pub use filament_semantic_value::bound::DomainKey;
@@ -1642,7 +1642,7 @@ pub use target::{
 // through this crate (ADR-011 FB-05).
 pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::SeparationStep;
-pub use execute::operator_parity::{OperatorParityReport, OperatorParityResult};
+pub use fsl_replay_engine::execute::{OperatorParityReport, OperatorParityResult};
 pub use scalar::{
     CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome, FalsifiedParity,
     GeneratedFault, NativeCause, NativeOutcome, NativeParityObservation, OperandIdentity,
@@ -1676,7 +1676,7 @@ pub use fsl_semantics::model::observation::{
 // result, and the FR-106 observation types a payload is built from and a
 // refusal names, re-exported so CG can name and build them through this
 // crate (ADR-011 FB-05).
-pub use execute::refusal::causes::ClauseIdentityMismatch;
+pub use fsl_replay_certificate_check::execute::refusal::causes::ClauseIdentityMismatch;
 pub use filament_semantic_value::temporal::StateClauseKind;
 pub use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelectionInput, ObservationForm, ObservationLimits, SelectedAnchor,
