@@ -3,7 +3,7 @@
 
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::Cancel;
-use fsl_replay::protocol_analysis::{GlobalStructure, RunBudget};
+use fsl_replay::protocol_analysis::{protocol_premises_from_view, GlobalStructure, RunBudget};
 use ix_trace_rs::implements;
 
 use super::{ProjectionOutcome, ProjectionRefusal, ProjectionRequest};
@@ -37,5 +37,6 @@ pub(crate) fn project_accounted(
         cancel,
         capture,
         &mut GlobalStructure::from_package_with_cancel,
+        protocol_premises_from_view,
     )
 }
