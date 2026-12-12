@@ -141,8 +141,9 @@ use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep as FoldStep, InstanceVerdict,
 };
-use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::limits::SmtRunLimits;
+#[cfg(feature = "test-support")]
+use fsl_replay_base::limits::spine_limits::default_accounting;
+use fsl_replay_base::limits::{model_check_limits::ModelCheckLimits, SmtRunLimits};
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, LoopProofCounterexample, LoopProofFailure, LoopProofObligation,
     ModelStep, Race, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -6758,9 +6759,7 @@ impl Run<'_, '_, ModelSystem<'_>> {
 pub fn every_protocol_step_is_visible_for_test(
     item: ModelCheckItem<'_>,
 ) -> Result<bool, ModelCheckRefusal> {
-    let meter = Meter::new(fsl_replay_base::limits::spine_limits::default_accounting(
-        u64::MAX,
-    ));
+    let meter = Meter::new(default_accounting(u64::MAX));
     let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, false, meter)?;
     Ok(matches!(
         prepared,
