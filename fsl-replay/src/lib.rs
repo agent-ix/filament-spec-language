@@ -707,11 +707,10 @@ pub mod shared_wire {
         RecordedDiagnosticCause, RecordedDiagnosticStream, StateLocus, TransitionIdentity,
         WireDefect, WireDefectKind,
     };
-    pub mod bound {
-        pub(crate) use fsl_replay_base::model_check::bound::verdict;
-        pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
-    }
     pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
+    pub(crate) mod bound {
+        pub(crate) use fsl_replay_base::model_check::bound::verdict;
+    }
     pub use fsl_replay_base::model_check::graph_evidence;
 }
 pub use shared_wire::diagnostic::output_admission_catalog;

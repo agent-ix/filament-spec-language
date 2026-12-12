@@ -96,7 +96,8 @@ use fsl_replay_base::model_check::counterexample::{
     ClaimPredicate, Lasso, ModelStep, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
 };
-use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit};
+use fsl_replay_base::model_check::limits::meter_bound;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::model_check::replay::vocabulary::{HandoffSupply, ModelTraceReplayResult};
 use fsl_replay_base::model_check::state_graph::StateGraphPropertyForm;
 use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;

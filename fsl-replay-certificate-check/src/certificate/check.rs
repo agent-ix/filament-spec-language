@@ -16,7 +16,7 @@ use fsl_foundation::bound::ProofBound;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::{ClosureRefusal, TemporalCertificateCheck};
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 /// The fault component of the checker that broke an invariant.

@@ -62,7 +62,7 @@ use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
 use crate::state_key::is_model_state_key;
 pub(crate) use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 /// What [`check_state_graph`] checks: the model subject, re-admitted by the
