@@ -285,11 +285,11 @@ pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
 };
 pub use proof_result::plugin_replay::ReplayRunToken;
-pub use request::call_requirements::{
+pub use spine::call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
     RunWithRequirements,
 };
-pub use request::call_site::{
+pub use spine::call_site::{
     call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
     CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
     ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
@@ -391,7 +391,7 @@ pub use crate::proof_result::solver_basis::SolverHorizon;
 pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
-pub use request::call_site::value_identity::{
+pub use spine::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
 pub use spine::compile::{CompileRequest, CompileUnit};
@@ -662,7 +662,10 @@ pub use instance_records::{
     combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceRecordStep,
     InstanceVerdict, UnfinishedFold,
 };
-pub use not_digitisable::{digital_closed_constraint, NotDigitisable, NotDigitisableRule};
+pub use not_digitisable::{
+    digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable,
+    NotDigitisableRule,
+};
 pub use outcome::diagnostic::OutcomeDiagnostic;
 pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
 pub use outcome::locus::OutcomeLocus;
@@ -716,6 +719,7 @@ pub use probability_certificate::{
     write_measure_probability_certificate, write_on_each_window_document,
     write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
+    write_scheduler_choice,
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,

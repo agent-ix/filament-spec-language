@@ -555,6 +555,13 @@ read or write their supplied canonical representation under the caller's
 budget. The protocol step reader checks the wrapper's required and optional
 members and discriminator, then returns the supplied post-state; it derives
 no transition, state or claim.
+The C-1 function
+`fsl_replay::probability_certificate::document::scheduler_choice::write_scheduler_choice`
+only writes the scheduler choice its caller supplies, with the same codec body
+the public `ProbabilisticSchedulerChoice::to_bytes` method had. It copies the
+supplied actions and weights into canonical JCS and reads the bytes back for
+syntax, canonical form, positive distinct weights, scalar bits and total mass 1;
+it derives no action, weight or model decision.
 The exact C-2 builder `fsl_replay::reference_codec::clone_recording_json_with_budget`
 recursively copies the caller-supplied JSON members to an owned tree under the
 same caller budget; it reads no claim, schema or producer decision. The C-2
@@ -707,7 +714,7 @@ The exact-plan certificate entry independently validates the original native sch
   function that the producer calls and the checker applies, so the producer's refusal and the checker's
   rejection cannot differ. The function names a refused form; it derives no
   certificate member, so the one-type rule above does not forbid the producer
-  calling it. `NotDigitisable::of_state_graph` (FSpec FR-272's refusal
+  calling it. `not_digitisable_from_state_graph` (FSpec FR-272's refusal
   payload, in the B-12 module `not_digitisable`) is such a function, recorded
   under B-12.
 - One admission decision differs between the spec and main: FR-243-AC-6

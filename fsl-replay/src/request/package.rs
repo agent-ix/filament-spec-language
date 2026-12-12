@@ -124,7 +124,9 @@ impl ReplayPackage {
     /// and is no member. The replay recompile compiles with exactly these
     /// configurations, so it runs under the clocks the proof ran under; the
     /// recompiled package's admission against these bytes judges every row.
-    pub(crate) fn clocks(&self) -> Result<crate::spine::RequestClocks, ReplayRequestRefusal> {
+    pub(crate) fn clocks(
+        &self,
+    ) -> Result<crate::shared_wire::request_clocks::RequestClocks, ReplayRequestRefusal> {
         const ROWS: &str = "/package/temporal_bindings";
         let mut members = std::collections::BTreeMap::new();
         if let Some(rows) = member(self.document.root(), "temporal_bindings") {
@@ -173,7 +175,7 @@ impl ReplayPackage {
             }
         }
         let Some(lock) = member(self.document.root(), "lock") else {
-            return crate::spine::RequestClocks::new(members).map_err(|invalid| {
+            return crate::shared_wire::request_clocks::RequestClocks::new(members).map_err(|invalid| {
                 field_refusal(
                     &format!("{ROWS}/{}", invalid.clock),
                     PackageMemberCause::WrongKind,
@@ -181,7 +183,7 @@ impl ReplayPackage {
             });
         };
         let Some(source_rows) = member(lock, "sources") else {
-            return crate::spine::RequestClocks::new(members).map_err(|invalid| {
+            return crate::shared_wire::request_clocks::RequestClocks::new(members).map_err(|invalid| {
                 field_refusal(
                     &format!("{ROWS}/{}", invalid.clock),
                     PackageMemberCause::WrongKind,
@@ -203,7 +205,11 @@ impl ReplayPackage {
             "/package/lock/sources/0/identity",
         )?
         .to_owned();
-        crate::spine::RequestClocks::for_replay((authority, identity), members, dependency_members)
+        crate::shared_wire::request_clocks::RequestClocks::for_replay(
+            (authority, identity),
+            members,
+            dependency_members,
+        )
             .map_err(|invalid| {
                 field_refusal(
                     &format!("{ROWS}/{}", invalid.clock),

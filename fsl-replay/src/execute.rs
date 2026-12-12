@@ -67,7 +67,7 @@ use fsl_semantics::model::observation::{
 };
 use std::collections::BTreeSet;
 
-use crate::request::call_site::value_identity::{callable_parameter_keys, declaration_occurrence};
+use crate::spine::call_site::value_identity::{callable_parameter_keys, declaration_occurrence};
 pub(crate) mod argument;
 mod object_environment;
 
