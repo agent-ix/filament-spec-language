@@ -820,9 +820,8 @@ mod retained_source_tests {
 #[cfg(test)]
 mod retained_replay_tests {
     use super::RetainedRefinementTraceSettlement;
-    use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
-    use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
-    use fsl_replay_base::result::{ReplayResultVerdict, DisagreementCause};
+    use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+    use crate::{RefinementTraceSettlement, ReplayResultVerdict, DisagreementCause};
     use filament_semantic_value::catalog::Category;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use ix_trace_rs::trace;
