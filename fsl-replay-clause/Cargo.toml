@@ -21,7 +21,11 @@ filament-exact = { workspace = true }
 filament-checked = { workspace = true }
 filament-semantic-value = { workspace = true }
 filament-observation = { workspace = true }
+filament-contract-model = { workspace = true }
+filament-walk = { workspace = true }
 fsl-foundation = { path = "../fsl-foundation" }
+fsl-package = { path = "../fsl-package" }
+fsl-package-base = { workspace = true, features = ["std"] }
 fsl-semantics = { path = "../fsl-semantics" }
 filament-eval = { workspace = true }
 fsl-eval = { path = "../fsl-eval" }

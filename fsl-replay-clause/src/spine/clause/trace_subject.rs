@@ -1613,7 +1613,7 @@ mod tests {
         let parser_context = fsl_cst::ParserContext::new();
         let identity = SourceIdentity::new("agent-ix", "trace-subject-test");
         let bytes = SOURCE.as_bytes();
-        let limits = super::super::super::SpineLimits::default();
+        let limits = fsl_replay_spine::spine::SpineLimits::default();
         let cancel = Cancel::new();
         let parsed = front_end::parse_with_context(
             &front_end::ParseRequest {
@@ -1641,7 +1641,7 @@ mod tests {
                 ..fsl_replay_spine::spine::UnitCheckOptions::new(
                     "fixture".to_owned(),
                     &models,
-                    &super::super::super::DependencyInput::default(),
+                    &fsl_replay_spine::spine::DependencyInput::default(),
                     limits,
                     &cancel,
                 )
@@ -1678,7 +1678,7 @@ mod tests {
             package = model_fixture::PACKAGE,
         );
         let identity = SourceIdentity::new("agent-ix", "trace-subject-model-test");
-        let limits = super::super::super::SpineLimits::default();
+        let limits = fsl_replay_spine::spine::SpineLimits::default();
         let cancel = Cancel::new();
         let parsed = front_end::parse_with_context(
             &front_end::ParseRequest {
@@ -1705,7 +1705,7 @@ mod tests {
                 ..fsl_replay_spine::spine::UnitCheckOptions::new(
                     "fixture".to_owned(),
                     &models,
-                    &super::super::super::DependencyInput::default(),
+                    &fsl_replay_spine::spine::DependencyInput::default(),
                     limits,
                     &cancel,
                 )
@@ -1736,11 +1736,11 @@ mod tests {
             }),
             package_name: "fixture".to_owned(),
             packages: ModelPackageInput::default(),
-            dependencies: super::super::super::DependencyInput::default(),
+            dependencies: fsl_replay_spine::spine::DependencyInput::default(),
             name: name.to_owned(),
             subject,
             samples,
-            limits: super::super::super::SpineLimits::default(),
+            limits: fsl_replay_spine::spine::SpineLimits::default(),
             accounting: fsl_replay_spine::spine::default_accounting(fsl_replay_spine::spine::DEFAULT_WORK_UNITS),
         }
     }
@@ -2004,11 +2004,11 @@ mod tests {
             source: source(&text),
             package_name: "fixture".to_owned(),
             packages,
-            dependencies: super::super::super::DependencyInput::default(),
+            dependencies: fsl_replay_spine::spine::DependencyInput::default(),
             name: "ModelPlain".to_owned(),
             subject,
             samples: vec![Value::Boolean(true)],
-            limits: super::super::super::SpineLimits::default(),
+            limits: fsl_replay_spine::spine::SpineLimits::default(),
             accounting: fsl_replay_spine::spine::default_accounting(fsl_replay_spine::spine::DEFAULT_WORK_UNITS),
         };
         let report = run_trace_subject_clause(request).expect("request reports");

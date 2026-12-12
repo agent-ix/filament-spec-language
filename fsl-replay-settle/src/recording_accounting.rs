@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The recording item's accounting owner and the outcome document's accounting view.
 
+use fsl_replay_base::proof_result::TerminalRecord;
 use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
 use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 use serde::Serialize;
 
-use super::accounting::{AccountingError, AccountingMethod, AccountingSettlement, ItemAccounting};
+use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, AccountingSettlement, ItemAccounting};
 
 /// Storage reserved before native work for the original finished accounting value.
 #[derive(Debug)]
@@ -28,8 +29,8 @@ impl RecordingAccountingStorage {
         original: &fsl_eval::simulation::model::ReferenceBudget,
         cancel: &filament_exact::Cancel,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
-        crate::protocol_analysis::admit_native_protocol_charge(
+    ) -> Result<Self, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
+        fsl_replay_engine::protocol_analysis::admit_native_protocol_charge(
             system,
             original,
             cancel,
@@ -156,7 +157,7 @@ impl OutcomeAccounting {
         }
     }
 
-    pub(super) fn from_terminal(record: &crate::TerminalRecord) -> Self {
+    pub(super) fn from_terminal(record: &TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_terminal(record).map(Some),
             original_recording: None,
@@ -165,7 +166,7 @@ impl OutcomeAccounting {
     }
 
     #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
-    pub(super) fn from_admitted_terminal(record: &crate::TerminalRecord) -> Self {
+    pub(super) fn from_admitted_terminal(record: &TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_admitted_terminal(record).map(Some),
             original_recording: None,

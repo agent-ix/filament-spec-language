@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Settlement maps from checker and engine outcomes to FR-331 terminal records.
 
+use fsl_replay_base::outcome::counterexample::CounterexampleWireError;
+use fsl_replay_base::proof_result::{TerminalRecord, ValueCheckUnsupported};
 use ix_trace_rs::implements;
 
 pub mod cross_check;
@@ -31,10 +33,10 @@ pub fn settle_value_outcome(
         Box<fsl_replay_engine::value_check::ReproducedViolation>,
         fsl_replay_base::outcome::label::Stop,
         fsl_replay_engine::value_check::ClaimForm,
-        crate::ValueCheckUnsupported,
+        ValueCheckUnsupported,
     >,
 ) -> (
-    crate::TerminalRecord,
+    TerminalRecord,
     Option<fsl_replay_engine::value_check::ReproducedViolation>,
 ) {
     value_check::settle_value_outcome(index, backend, outcome)
@@ -48,7 +50,7 @@ pub fn settle_contract_outcome(
     backend: fsl_foundation::BackendId,
     outcome: fsl_replay_base::outcome::engine::ContractOutcome<
         Box<fsl_replay_certificate_check::contract_check::ReproducedContractViolation>,
-        Box<Result<serde_json::Value, crate::CounterexampleWireError>>,
+        Box<Result<serde_json::Value, CounterexampleWireError>>,
         fsl_replay_certificate_check::contract_check::ContractForm,
         fsl_replay_certificate_check::contract_check::ContractCheckUnsupported,
         filament_exact::CancelCause,
@@ -56,10 +58,10 @@ pub fn settle_contract_outcome(
         filament_exact::ScalarLimits,
     >,
 ) -> (
-    crate::TerminalRecord,
+    TerminalRecord,
     Option<(
         fsl_replay_certificate_check::contract_check::ContractCounterexample,
-        Result<serde_json::Value, crate::CounterexampleWireError>,
+        Result<serde_json::Value, CounterexampleWireError>,
     )>,
 ) {
     contract_check::settle_contract_outcome(index, backend, outcome)

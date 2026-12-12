@@ -13,7 +13,7 @@
 //! settles an FR-072 result on the envelope's arm.
 
 use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_engine::execute::FrameIdentityMismatch;
+use fsl_replay_certificate_check::execute::refusal::causes::FrameIdentityMismatch;
 use filament_checked::model::operation::CheckedOperationFrame;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -26,10 +26,10 @@ use ix_trace_rs::implements;
 
 use super::{check_frame, CompiledRun, FrameCheck};
 use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_engine::execute::{
-    charges, check_envelope_target, recompile, wrong_target, MalformedOperationReason,
-    ReplayRefusal,
-};
+use fsl_replay_engine::execute::{charges, check_envelope_target, wrong_target};
+use fsl_replay_certificate_check::execute::recompile::recompile;
+use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
+use fsl_replay_certificate_check::execute::refusal::causes::MalformedOperationReason;
 use fsl_replay_base::identity::DefinitionSourceRef;
 use fsl_replay_base::request::ReplayRequest;
 use fsl_replay_base::result::{
@@ -160,7 +160,7 @@ pub(crate) fn replay_frame(
     };
     check_envelope_target(&request, envelope.replay_target())?;
     check_envelope(envelope).map_err(ReplayRefusal::FrameIdentity)?;
-    let limits = fsl_replay_engine::execute::request_limits(
+    let limits = fsl_replay_certificate_check::execute::recompile::request_limits(
         request.stage_limits(),
         request.accounting_limits(),
         replay_limits,

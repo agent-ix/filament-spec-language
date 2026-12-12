@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The facade's same-run plugin replay context (FR-404): run one call as
-//! [`run_with_requirements`](crate::run_with_requirements) does and return,
+//! [`run_with_requirements`](fsl_replay_spine::spine::call_requirements::run_with_requirements) does and return,
 //! from that same compile, a [`CallReplayContext`] bound to the run.
 //!
 //! The context wraps a [`PluginReplayContext`] built from the run's own
 //! units and limits, and names an item by the run's token and a member's
 //! request index. A consumer reaches the entry
 //! and the context through the `fsl_replay` root and never names
-//! [`crate::spine`] (FR-060 T12-A).
+//! [`fsl_replay_spine::spine`] (FR-060 T12-A).
 
 use fsl_replay_spine::spine::call_requirements::CallRequirementsExt as _;
 use fsl_replay_base::identity::PackageIdExt as _;
@@ -21,7 +21,7 @@ use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::identity::PackageId;
+use fsl_replay_base::identity::PackageId;
 use fsl_replay_base::limits::CallerLimits;
 use crate::settle::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, ReplayRunToken,
@@ -31,7 +31,8 @@ use fsl_replay_spine::spine::call_requirements::{
     associate, package_name_of, CallRequirement, CallRequirements,
 };
 use fsl_replay_spine::spine::compile::CompileUnit;
-use fsl_replay_spine::spine::{run_reading, Call, CallOutcome, DependencyInput, RunRefusal, RunRequest};
+use fsl_replay_spine::spine::call::{run_reading, Call, CallOutcome, RunRefusal, RunRequest};
+use fsl_replay_spine::spine::DependencyInput;
 use fsl_replay_base::witness::CanonicalAssignment;
 
 /// Monotonic token issuer. It never wraps or reissues a token: the token
@@ -232,9 +233,9 @@ pub struct ReplayContextRun<'a> {
     /// rest into each request it builds.
     pub limits: CallerLimits,
     /// The source invocation document.
-    pub source_invocation: crate::InvocationDocumentRef,
+    pub source_invocation: filament_semantic_value::value_path::InvocationDocumentRef,
     /// The invocation document.
-    pub invocation: crate::InvocationDocumentRef,
+    pub invocation: filament_semantic_value::value_path::InvocationDocumentRef,
     /// The selected observation.
     pub observation: ObservationIdentity,
     /// The source documents the requests carry.
@@ -247,7 +248,7 @@ pub struct ReplayContextRun<'a> {
     pub cancel: &'a Cancel,
 }
 
-/// [`run_with_requirements`](crate::run_with_requirements) that also returns
+/// [`run_with_requirements`](fsl_replay_spine::spine::call_requirements::run_with_requirements) that also returns
 /// the run's [`CallReplayContext`] (FR-404). The source compiles once; the
 /// outcome, members and context come from that compile. The
 /// run's `SpineLimits` are `limits.spine`; the context copies the rest of

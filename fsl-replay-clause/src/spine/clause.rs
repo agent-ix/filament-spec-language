@@ -2,7 +2,7 @@
 //! FR-109: `fsl_replay::spine::run_clause`, the spine's clause-run
 //! entry beside [`fsl_replay_spine::spine::call::run`]'s function-run entry (ADR-011 §5).
 //!
-//! Compiles a `1-draft` unit through the spine ([`super::compile`]),
+//! Compiles a `1-draft` unit through the spine ([`fsl_replay_spine::spine::compile`]),
 //! resolves one state clause or one Boolean function run as a claim by
 //! name, admits the supplied observations (FR-106,
 //! `fsl_semantics::model::observation`), evaluates through S6a (FR-107's
@@ -1030,7 +1030,7 @@ impl ClauseRunUsage {
     /// The usage of a run whose meter was read as `evaluation`, or none when
     /// the run never reached evaluation.
     pub fn from_evaluation(
-        evaluation: Option<&super::EvaluationUsage>,
+        evaluation: Option<&fsl_replay_spine::spine::EvaluationUsage>,
         admission_consumed: fsl_semantics::model::observation::AdmissionUsage,
     ) -> Self {
         Self {
@@ -1678,7 +1678,7 @@ fn run_compiling(
             .into_value();
         let by_name = temporal_selections.is_empty();
         let check_selections = if by_name {
-            super::request_check_selections(&request.clocks, &parsed)
+            fsl_replay_spine::spine::request_check_selections(&request.clocks, &parsed)
         } else {
             temporal_selections.to_vec()
         };
@@ -1702,7 +1702,7 @@ fn run_compiling(
         )?
         .into_value();
         let package_selections = if by_name {
-            super::request_package_selections(&request.clocks, &checked, &[&parsed])
+            fsl_replay_spine::spine::request_package_selections(&request.clocks, &checked, &[&parsed])
                 .map_err(front_end::FrontEndFailure::Refused)?
         } else {
             temporal_selections.to_vec()
@@ -1771,7 +1771,7 @@ fn run_compiling(
         &request.selection,
         ClauseRunSelection::Temporal { .. } | ClauseRunSelection::SampledTemporal { .. }
     ) {
-        let evidence = match super::bind::admission_evidence(
+        let evidence = match fsl_replay_spine::spine::bind::admission_evidence(
             &models,
             &checked,
             &emitted,
@@ -1932,9 +1932,9 @@ fn run_compiling(
 }
 
 struct CompiledClauseProgram {
-    models: super::AdmittedModels,
-    checked: super::CheckedUnit,
-    emitted: super::EmittedUnit,
+    models: fsl_replay_spine::spine::AdmittedModels,
+    checked: fsl_replay_spine::spine::CheckedUnit,
+    emitted: fsl_replay_spine::spine::EmittedUnit,
     sources: Vec<Source>,
     temporal_package: Option<Box<filament_contract_model::CheckedPackageV2>>,
     temporal_selections: std::sync::Arc<[fsl_package_base::TemporalClockSelection]>,
@@ -1968,7 +1968,7 @@ pub enum ProgramBatchSelection {
     /// FR-100's value call.
     Call {
         /// The call to execute.
-        call: Box<super::Call>,
+        call: Box<fsl_replay_spine::spine::Call>,
         /// Whether FR-395 call requirement members must be returned for
         /// settlement by the command layer.
         include_requirements: bool,
@@ -2024,7 +2024,7 @@ pub struct ProgramBatchOutcome {
     /// Per-selection results in the same order as the request.
     pub items: Vec<ProgramBatchItemResult>,
     /// The checked unit shared by every result.
-    pub checked: Option<super::CheckedUnit>,
+    pub checked: Option<fsl_replay_spine::spine::CheckedUnit>,
 }
 
 /// Evaluation results of one admitted value-invariant selection.
@@ -2582,7 +2582,7 @@ fn compile_program_parts(
             return Ok(Err(actual));
         }
         let models = front_end::select(&parsed, packages, limits.model, &cancel)?.into_value();
-        let check_selections = super::request_check_selections(clocks, &parsed);
+        let check_selections = fsl_replay_spine::spine::request_check_selections(clocks, &parsed);
         let checked = front_end::check(
             &parsed,
             fsl_replay_spine::spine::UnitCheckOptions {
@@ -2598,7 +2598,7 @@ fn compile_program_parts(
             },
         )?
         .into_value();
-        let package_selections = super::request_package_selections(clocks, &checked, &[&parsed])
+        let package_selections = fsl_replay_spine::spine::request_package_selections(clocks, &checked, &[&parsed])
             .map_err(front_end::FrontEndFailure::Refused)?;
         let emitted = front_end::package_with_temporal_selections(
             &checked,
@@ -2628,7 +2628,7 @@ fn compile_program_parts(
     sources.push(checked.source().clone());
     sources.extend(checked.libraries().iter().cloned());
     let temporal_package = if needs_temporal {
-        let evidence = match super::bind::admission_evidence(
+        let evidence = match fsl_replay_spine::spine::bind::admission_evidence(
             &models,
             &checked,
             &emitted,
@@ -3465,7 +3465,7 @@ fn state_clause_failure(failure: filament_eval::CallFailure) -> ClauseDispositio
 
 /// What a state-clause evaluation derived beside its disposition.
 struct StateClauseSettlement<'a> {
-    derived: Option<crate::model_check::Derived>,
+    derived: Option<fsl_replay_engine::model_check::derivation::Derived>,
     consequent_source_events: ConsequentSourceEvents,
     selection: &'a ClauseSelection,
     meter: &'a Meter,
@@ -3852,10 +3852,10 @@ fn select_function_claim<'checked>(
 #[allow(clippy::too_many_arguments)]
 fn run_canonical_function(
     run: &CompiledRun<'_>,
-    models: &super::AdmittedModels,
+    models: &fsl_replay_spine::spine::AdmittedModels,
     name: &str,
-    arguments: &[super::WireArgument],
-    snapshot: &super::SuppliedObservation,
+    arguments: &[fsl_replay_spine::spine::WireArgument],
+    snapshot: &fsl_replay_spine::spine::SuppliedObservation,
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
     cancel: &Cancel,
 ) -> ClauseRunReport {
@@ -3883,10 +3883,10 @@ fn run_canonical_function(
             });
         }
     };
-    let mut call = super::Call::new(name.to_owned(), Vec::new(), run.accounting, supplied);
+    let mut call = fsl_replay_spine::spine::Call::new(name.to_owned(), Vec::new(), run.accounting, supplied);
     call.canonical_values = true;
     call.wire_arguments = arguments.to_vec();
-    call.snapshot = Some(super::CallSnapshot {
+    call.snapshot = Some(fsl_replay_spine::spine::CallSnapshot {
         observation: snapshot.clone(),
         limits: run.observation_limits,
         admission_limits: fsl_semantics::model::population::PopulationAdmissionLimits::default(),
@@ -4104,19 +4104,19 @@ fn run_function(
                     )
                     .ok()
                 };
-                let world = super::run_value::World {
+                let world = fsl_replay_spine::spine::run_value::World {
                     objects: &environment,
                     universe_of: &universe_of,
                     restore_reference: None,
                 };
-                let forms = super::run_value::Forms::new(
+                let forms = fsl_replay_spine::spine::run_value::Forms::new(
                     package.checked().scope().types(),
                     package.checked().scope().enums(),
                 )
                 .in_world(package_name, Some(&world));
                 match forms.read(form, value_type) {
                     Ok(value) => value,
-                    Err(super::run_value::ReadStop::Defect(defect)) => {
+                    Err(fsl_replay_spine::spine::run_value::ReadStop::Defect(defect)) => {
                         return Ok(report(ClauseDisposition::ArgumentRefusal(Box::new(
                             RunRefusal::Argument { position, defect },
                         ))));

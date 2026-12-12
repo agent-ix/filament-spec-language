@@ -91,7 +91,7 @@ use fsl_replay_certificate_check::execute::recompile::{
     recompile_with_temporal_selections_and_counter, NoopParseCallCounter, ParseCallCounter,
 };
 pub(crate) use fsl_replay_certificate_check::execute::refusal;
-pub(crate) use parity_identity::process_provider_obligation;
+pub use parity_identity::process_provider_obligation;
 pub use parity_identity::{
     parity_obligation, BoundEntries, Domain, ParityArgument, ParityPreimage,
 };
@@ -108,10 +108,10 @@ mod value_parity;
 pub use value_parity::{replay_value_parity, ValueParityReport, ValueParityResult};
 
 mod state_clause;
-pub(crate) use state_clause::{
+pub use state_clause::{
     clone_witness_with_funding, separating_records_equal_with_funding, separation_refusal,
 };
-pub(crate) use state_clause::{separate, settle_separation, stopped_reason, SeparationOutcome};
+pub use state_clause::{separate, settle_separation, stopped_reason, SeparationOutcome};
 
 /// FR-531 producer-side handoff mapping for identity-row admission.
 #[implements("FR-531-AC-61")]
@@ -2112,7 +2112,8 @@ pub(crate) fn declared_function_target(
 }
 
 /// `entry` reads `member`, but the request's target is `target`.
-pub(crate) fn wrong_target(
+#[doc(hidden)]
+pub fn wrong_target(
     target: &ReplayTarget,
     entry: ReplayEntry,
     member: TargetMember,
@@ -2125,7 +2126,8 @@ pub(crate) fn wrong_target(
 }
 
 /// FR-116, FR-122 check 2: the envelope's replay target is the request's.
-pub(crate) fn check_envelope_target(
+#[doc(hidden)]
+pub fn check_envelope_target(
     request: &ReplayRequest,
     envelope: &ReplayTarget,
 ) -> Result<(), ReplayRefusal> {
@@ -2454,7 +2456,8 @@ fn witness_type(
 }
 
 /// The replay's charges: what `meter` consumed of each counter.
-pub(crate) fn consumed(meter: &Meter) -> ScalarLimits {
+#[doc(hidden)]
+pub fn consumed(meter: &Meter) -> ScalarLimits {
     charges(
         LimitKind::ALL
             .iter()
@@ -2464,7 +2467,8 @@ pub(crate) fn consumed(meter: &Meter) -> ScalarLimits {
 
 /// Per-counter consumed totals as a replay result's charges: one
 /// [`ScalarLimits`] member per [`LimitKind`], zero where none is given.
-pub(crate) fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits {
+#[doc(hidden)]
+pub fn charges(consumed: impl IntoIterator<Item = (LimitKind, u64)>) -> ScalarLimits {
     let mut charges = ScalarLimits {
         integer_bits: 0,
         decimal_digits: 0,

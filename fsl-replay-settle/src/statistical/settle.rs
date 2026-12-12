@@ -15,9 +15,10 @@ use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
-use super::{
-    Decision, OnEachRead, StatisticalLimit, StatisticalOutcome, StatisticalRefusal,
-    StatisticalStop, StatisticalUnsupported, UndecidedCause,
+use fsl_replay_base::limits::statistical_limits::StatisticalLimit;
+use fsl_replay_base::shared_wire::bound::verdict::{Decision, UndecidedCause};
+use fsl_replay_base::statistical::vocabulary::{
+    OnEachRead, StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
 };
 use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit};
 use fsl_replay_base::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
@@ -25,7 +26,8 @@ use fsl_replay_base::proof_result::{
     IncompleteCause, InconclusiveCause, StatisticalRequestRefusal, TerminalRecord, TerminalValue,
     UnavailabilityCause,
 };
-use crate::{ExactProbabilityGraphError, ProbabilityDocumentError};
+use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 
 pub(crate) use fsl_replay_base::statistical::settle::vocabulary;
 use vocabulary::UnsettledRefusal;

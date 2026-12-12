@@ -9,8 +9,8 @@
 //! `Proved{Inductive{depth: 1}}` with basis `decisive-witness`; a record no
 //! candidate settles is `unsupported` (V-8).
 
-use fsl_replay_certificate_check::certificate::CertificateRule;
-use crate::model_check::settle::Truth;
+use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
+use fsl_replay_base::proof_result::verdict_label::Truth;
 use fsl_replay_base::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
 use fsl_replay_base::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,

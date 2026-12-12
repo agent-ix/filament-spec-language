@@ -1199,7 +1199,7 @@ fn package_refused_disposition(
     evaluation: filament_eval::Evaluation,
     meter: &mut Meter,
 ) -> ClauseDisposition {
-    match super::super::call::convert_outcome_resolving(evaluation, |_| None, &[]) {
+    match fsl_replay_spine::spine::call::convert_outcome_resolving(evaluation, |_| None, &[]) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
         Err(refusal) => refusal_disposition(*refusal),
     }
@@ -3564,7 +3564,7 @@ fn counterexample(
     disposition: &ClauseDisposition,
     undefined: Option<FirstUndefined>,
 ) -> Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample> {
-    use crate::{ObservedTemporalCounterexample, ObservedTemporalKind, ObservedTemporalStep};
+    use fsl_replay_base::model_check::counterexample::{ObservedTemporalCounterexample, ObservedTemporalKind, ObservedTemporalStep};
     let documents: Vec<&DocumentRef> = trace.documents().collect();
     // FR-330-AC-18: a record sample is cited by its index in the trace, a
     // snapshot by its labels.

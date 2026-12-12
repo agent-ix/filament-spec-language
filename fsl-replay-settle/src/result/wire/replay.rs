@@ -12,9 +12,10 @@ use filament_semantic_value::supplied_stop::{
 use serde::Serialize;
 use serde_json::value::RawValue;
 
-use super::{CauseCodecError, CauseWire};
+use fsl_replay_base::result::CauseCodecError;
+use fsl_replay_base::result::wire::CauseWire;
 use fsl_replay_base::shared_wire::witness_record::RecordWire;
-use crate::{InputSettlement, ReplayResult, WitnessSettlement};
+use fsl_replay_base::result::{InputSettlement, ReplayResult, WitnessSettlement};
 
 mod arms;
 
@@ -27,7 +28,7 @@ struct ReplayWire {
     charges: Charges,
     #[serde(skip_serializing_if = "Option::is_none")]
     disagreement: Option<CauseWire<Box<RawValue>>>,
-    resolved_regions: Vec<crate::OutcomeLocus>,
+    resolved_regions: Vec<fsl_replay_base::outcome::locus::OutcomeLocus>,
     record: Option<RecordWire<Box<RawValue>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     limit: Option<LimitWire>,
@@ -95,7 +96,7 @@ pub fn replay_result_function_json(
         arm,
         settlement,
         category: result.category().as_str(),
-        value: value.map(|crate::EvaluatedValue::Boolean(value)| value),
+        value: value.map(|fsl_replay_base::result::EvaluatedValue::Boolean(value)| value),
         charges: Charges::from(result.charges()),
         disagreement: result
             .disagreement()
@@ -104,7 +105,7 @@ pub fn replay_result_function_json(
         resolved_regions: regions
             .iter()
             .map(|region| {
-                crate::OutcomeLocus::from(&fsl_foundation::diagnostic::Locus::Region(
+                fsl_replay_base::outcome::locus::OutcomeLocus::from(&fsl_foundation::diagnostic::Locus::Region(
                     region.clone(),
                 ))
             })
@@ -179,7 +180,7 @@ impl From<ScalarLimits> for Charges {
 /// The `limit` member of a row an accounting limit stopped.
 fn limit_wire(record: &filament_exact::Incomplete) -> LimitWire {
     LimitWire {
-        owner: crate::outcome::ResultLimit::from(&fsl_replay_spine::spine::CallIncomplete {
+        owner: fsl_replay_base::outcome::ResultLimit::from(&fsl_replay_spine::spine::CallIncomplete {
             record: record.clone(),
             location: None,
         }),
@@ -192,7 +193,7 @@ fn limit_wire(record: &filament_exact::Incomplete) -> LimitWire {
 #[derive(Serialize)]
 struct LimitWire {
     #[serde(flatten)]
-    owner: crate::outcome::ResultLimit,
+    owner: fsl_replay_base::outcome::ResultLimit,
     consumed: String,
     next_charge: String,
     charge_point: &'static str,

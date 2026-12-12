@@ -22,7 +22,8 @@ use fsl_replay_base::result::{
 use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
 use fsl_replay_spine::spine::call::convert_outcome;
 
-pub(crate) fn separating_records_equal_with_funding(
+#[doc(hidden)]
+pub fn separating_records_equal_with_funding(
     left: &SeparatingWitnessRecord,
     right: &SeparatingWitnessRecord,
     owner: &mut OutputAdmission,
@@ -57,7 +58,8 @@ pub(crate) fn separating_records_equal_with_funding(
 /// ended `outcome`: it agrees when the check holds, disagrees naming the
 /// failing step and reason when it fails, and `None` when the meter was
 /// exhausted.
-pub(crate) fn settle_separation(
+#[doc(hidden)]
+pub fn settle_separation(
     outcome: SeparationOutcome,
     given: Option<&SeparatingWitnessRecord>,
     record: &SeparatingWitnessRecord,
@@ -82,7 +84,8 @@ pub(crate) fn settle_separation(
     }
 }
 
-pub(crate) fn clone_witness_with_funding(
+#[doc(hidden)]
+pub fn clone_witness_with_funding(
     record: &SeparatingWitnessRecord,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparatingWitnessRecord, ReplayRefusal> {
@@ -121,7 +124,8 @@ pub(crate) fn clone_witness_with_funding(
 /// FR-268's separation check, settled: it holds, it fails at a step for a
 /// reason (FR-269), or the meter was exhausted (`NoValue`).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum SeparationOutcome {
+#[doc(hidden)]
+pub enum SeparationOutcome {
     /// Every step passed.
     Holds,
     /// The step failed, for the reason.
@@ -136,7 +140,8 @@ pub(crate) enum SeparationOutcome {
 /// `UndefinedEvaluation` naming the expression and its reason, a refused
 /// one as its refusal record, an exhausted meter as
 /// [`SeparationOutcome::Exhausted`].
-pub(crate) fn separate(
+#[doc(hidden)]
+pub fn separate(
     package: &fsl_package::CheckedPackage,
     clause: &str,
     observations: &AdmittedObservations,
@@ -314,7 +319,8 @@ fn separate_comparison(
 /// fails its step; `None` for an exhausted meter, which is not a witness
 /// failure.
 #[implements("FR-090-AC-27")]
-pub(crate) fn stopped_reason(
+#[doc(hidden)]
+pub fn stopped_reason(
     evaluation: filament_eval::Evaluation,
     graph: &SourceCheckedGraph,
     sources: &[Source],
@@ -347,7 +353,8 @@ pub(crate) fn stopped_reason(
 /// Convert one evaluated-call refusal to its public separation record.
 /// Shared by the separation check and the FR-269 derivation entry so both
 /// preserve the same code, cause and fields.
-pub(crate) fn separation_refusal(refusal: CallRefusal) -> SeparationRefusal {
+#[doc(hidden)]
+pub fn separation_refusal(refusal: CallRefusal) -> SeparationRefusal {
     let (code, fields) = match refusal {
         CallRefusal::Record { code, fields, .. } => (code, fields),
         CallRefusal::Family { code, .. } => (code, std::collections::BTreeMap::new()),

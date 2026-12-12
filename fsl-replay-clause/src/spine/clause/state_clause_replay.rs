@@ -14,7 +14,7 @@
 //! settles an FR-072 result on the envelope's arm.
 
 use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_engine::execute::ClauseIdentityMismatch;
+use fsl_replay_certificate_check::execute::refusal::causes::ClauseIdentityMismatch;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -31,10 +31,12 @@ use ix_trace_rs::implements;
 use super::{check_clause_admitted, ClauseCheck, CompiledRun};
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_engine::execute::{
-    check_envelope_target, clone_witness_with_funding, consumed, recompile, request_limits,
-    separate, separating_records_equal_with_funding, separation_refusal, settle_separation,
-    stopped_reason, wrong_target, Recompiled, ReplayRefusal, SeparationOutcome,
+    check_envelope_target, clone_witness_with_funding, consumed, separate,
+    separating_records_equal_with_funding, separation_refusal, settle_separation,
+    stopped_reason, wrong_target, SeparationOutcome,
 };
+use fsl_replay_certificate_check::execute::recompile::{recompile, request_limits, Recompiled};
+use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_base::identity::DefinitionSourceRef;
 use fsl_replay_base::request::ReplayRequest;
 use fsl_replay_base::result::{

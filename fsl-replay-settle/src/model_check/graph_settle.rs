@@ -21,15 +21,17 @@ use ix_trace_rs::implements;
 use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
 use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 use fsl_replay_certificate_check::certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
-use crate::StateGraphCertificate;
+use fsl_replay_base::proof_result::state_graph_certificate::StateGraphCertificate;
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_base::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{
     row_failed, row_incomplete, row_inconclusive, row_of_check, row_proof, row_proved, row_refused,
-    row_refuted, row_stopped_run, row_stopped_shared_run, Execution, ResultLabel, Row, Truth,
+    row_refuted, row_stopped_run, row_stopped_shared_run,
 };
+use fsl_replay_base::model_check::settle::vocabulary::Row;
+use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::model_check::state_graph::{
     GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,
     WitnessSource,

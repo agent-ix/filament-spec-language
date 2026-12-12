@@ -21,6 +21,77 @@
 # A `widened` row is not a class: it names a `#[doc(hidden)] pub` item of a
 # split crate by its full path (`fsl_replay_base::...`) and, in `widened`, the
 # higher split package that names it (ADR-039 criterion 3).
+# Engine services used by clause and settlement retain their actual owner;
+# these rows record the compiler-required public access, without facade exports.
+
+[[item]]
+item = "fsl_replay_engine::execute::charges"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::check_envelope_target"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::wrong_target"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::consumed"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::clone_witness_with_funding"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::separating_records_equal_with_funding"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::separation_refusal"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::separate"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::settle_separation"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::stopped_reason"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::SeparationOutcome"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::model_check::derivation::derive_separating_witness"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::model_check::derivation::derive_package_separating_witness"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::model_check::derivation::decisive_package_stop"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::model_check::derivation::decisive_stop"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::model_check::derivation::Derived"
+widened = "fsl-replay-clause"
+
+[[item]]
+item = "fsl_replay_engine::execute::process_provider_obligation"
+widened = "fsl-replay-settle"
+
 #
 # `held_by` lists the open PRs whose files include a defining or referencing
 # file; the cut coordinates with them. `note` gives the boundary.

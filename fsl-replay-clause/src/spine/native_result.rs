@@ -27,7 +27,7 @@ trait ClauseDispositionWire: Sized {
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&fsl_replay_base::model_check::counterexample::ClauseRunCounterexample>,
-        selection: Option<&super::ClauseRunSelection>,
+        selection: Option<&fsl_replay_spine::spine::ClauseRunSelection>,
         refused_at: Option<u64>,
         output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     ) -> Result<Self, NativeRunResultError>;
@@ -40,7 +40,7 @@ impl ClauseDispositionWire for Disposition {
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&fsl_replay_base::model_check::counterexample::ClauseRunCounterexample>,
-        selection: Option<&super::ClauseRunSelection>,
+        selection: Option<&fsl_replay_spine::spine::ClauseRunSelection>,
         refused_at: Option<u64>,
         mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     ) -> Result<Self, NativeRunResultError> {
@@ -161,9 +161,9 @@ impl ClauseDispositionWire for Disposition {
                 let cause = match refusal.as_ref() {
                     RunRefusal::SourceEnum(error) => RunRefusal::source_enum_cause(error),
                     RunRefusal::ReferenceCatalog(error) => {
-                        super::run_value::catalog_error_cause(error)
+                        fsl_replay_spine::spine::run_value::catalog_error_cause(error)
                     }
-                    RunRefusal::Reference(error) => super::run_value::reference_error_cause(error),
+                    RunRefusal::Reference(error) => fsl_replay_spine::spine::run_value::reference_error_cause(error),
                     RunRefusal::Compile(compile) => compile.cause(),
                     RunRefusal::DanglingReference { .. } => {
                         Some("absent-target-in-complete-population")
@@ -285,14 +285,14 @@ impl ClauseDispositionWire for Disposition {
                         };
                         let mut fields = fields;
                         if let Some((helper, tracking)) =
-                            super::run_value::references::reference_helper_details(error)
+                            fsl_replay_spine::spine::run_value::references::reference_helper_details(error)
                         {
                             fields.insert("helper", helper.to_owned());
                             fields.insert("tracking", tracking.to_owned());
                         }
                         fields.insert(
                             "path",
-                            super::run_value::reference_error_pointer(error).to_owned(),
+                            fsl_replay_spine::spine::run_value::reference_error_pointer(error).to_owned(),
                         );
                         record = record.fields(fields);
                     }
@@ -556,8 +556,8 @@ impl ClauseDispositionWire for Disposition {
                 result.outcome = outcome;
             }
             ClauseDisposition::TemporalRefusal(
-                super::TemporalTraceRefusal::NativeConstruction(
-                    super::NativeConstructionFailure::Allocation {
+                fsl_replay_spine::spine::TemporalTraceRefusal::NativeConstruction(
+                    fsl_replay_spine::spine::NativeConstructionFailure::Allocation {
                         requested,
                         location,
                     },
@@ -579,17 +579,17 @@ impl ClauseDispositionWire for Disposition {
                     result.outcome = Some(outcome);
                 }
                 None => {
-                    if let super::TemporalTraceRefusal::Encoding(error) = refusal {
+                    if let fsl_replay_spine::spine::TemporalTraceRefusal::Encoding(error) = refusal {
                         use filament_semantic_value::catalog::CatalogCoded;
                         let catalog = refusal.catalog_code();
                         let fields = match error {
-                            super::IdentityEncodingRefusal::Limit(limit) => {
+                            fsl_replay_spine::spine::IdentityEncodingRefusal::Limit(limit) => {
                                 limit.catalog_fields().unwrap_or_default()
                             }
-                            super::IdentityEncodingRefusal::Allocation { requested } => {
+                            fsl_replay_spine::spine::IdentityEncodingRefusal::Allocation { requested } => {
                                 BTreeMap::from([("requested", requested.to_string())])
                             }
-                            super::IdentityEncodingRefusal::NoEncoding(reason) => {
+                            fsl_replay_spine::spine::IdentityEncodingRefusal::NoEncoding(reason) => {
                                 BTreeMap::from([("reason", reason.clone())])
                             }
                         };
@@ -599,7 +599,7 @@ impl ClauseDispositionWire for Disposition {
                             Some(&fields),
                         ));
                     }
-                    if let super::TemporalTraceRefusal::Fault(fault) = refusal {
+                    if let fsl_replay_spine::spine::TemporalTraceRefusal::Fault(fault) = refusal {
                         result.internal_fault =
                             Some(InternalFault::new(fault.stage(), fault.invariant()));
                     }
@@ -683,10 +683,10 @@ fn format_model_selection(
 /// FR-641-AC-8: the limits member of a run over `selection`: a `model`
 /// trace's effective `expansion.max_candidates`, and nothing for any other
 /// trace or selection.
-fn run_limits(selection: Option<&super::ClauseRunSelection>) -> Option<ModelLimits> {
+fn run_limits(selection: Option<&fsl_replay_spine::spine::ClauseRunSelection>) -> Option<ModelLimits> {
     match selection? {
-        super::ClauseRunSelection::Temporal {
-            trace: super::TraceInput::Model { max_candidates, .. },
+        fsl_replay_spine::spine::ClauseRunSelection::Temporal {
+            trace: fsl_replay_spine::spine::TraceInput::Model { max_candidates, .. },
             ..
         } => Some(ModelLimits {
             max_candidates: max_candidates.to_string(),

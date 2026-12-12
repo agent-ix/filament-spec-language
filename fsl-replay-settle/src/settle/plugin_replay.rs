@@ -21,10 +21,10 @@ use std::sync::Arc;
 use fsl_replay_base::proof_result::settling::{settled_record, SettledEvidence};
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalRecord, TerminalValue};
 use fsl_replay_engine::execute::{process_provider_obligation, BoundEntries};
-use crate::identity::{DeclaredDomain, DefinitionSourceRef};
+use fsl_replay_base::identity::{DeclaredDomain, DefinitionSourceRef};
 use fsl_replay_base::limits::spine_limits::is_replay_wire_stage_setting;
 use fsl_replay_base::limits::CallerLimits;
-use crate::outcome::OutcomeDiagnostic;
+use fsl_replay_base::outcome::OutcomeDiagnostic;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_base::request::{DependencyEntryWire, StateEnvironment};
 use fsl_replay_spine::spine::call_site::value_identity::IdentityEncodeError;
@@ -78,7 +78,7 @@ struct FunctionDeclaration {
 /// `check` resolved for it, if it resolved one.
 #[derive(Clone, Debug)]
 struct DependencySelection {
-    identity: crate::LibraryName,
+    identity: fsl_semantics::library::LibraryName,
     source: Option<DefinitionSourceRef>,
 }
 
@@ -91,7 +91,7 @@ pub struct PluginReplayContext {
     package: Vec<u8>,
     package_input_bytes: u64,
     dependencies: Vec<DependencySelection>,
-    library_packages: Arc<BTreeMap<crate::LibraryName, fsl_package_base::EmittedPackage>>,
+    library_packages: Arc<BTreeMap<fsl_semantics::library::LibraryName, fsl_package_base::EmittedPackage>>,
     functions: BTreeMap<NodeKey, FunctionDeclaration>,
     /// Every requirement record of the package, with the function whose
     /// application claim it is when `replay` can select that function by
@@ -103,17 +103,17 @@ pub struct PluginReplayContext {
     accounting_limits: ScalarLimits,
     /// The invocation identity selected by the originating source; never
     /// reconstructed from a selected function.
-    source_invocation: crate::InvocationDocumentRef,
+    source_invocation: filament_semantic_value::value_path::InvocationDocumentRef,
     /// The invocation identity independently selected by the replay product.
-    invocation: crate::InvocationDocumentRef,
+    invocation: filament_semantic_value::value_path::InvocationDocumentRef,
     /// The independently selected observation used to root function parameter paths.
     observation: ObservationIdentity,
 }
 
 /// The selected invocation and its pre-snapshot source documents for replay.
 pub struct PluginReplayInvocation {
-    source_invocation: crate::InvocationDocumentRef,
-    invocation: crate::InvocationDocumentRef,
+    source_invocation: filament_semantic_value::value_path::InvocationDocumentRef,
+    invocation: filament_semantic_value::value_path::InvocationDocumentRef,
     observation: ObservationIdentity,
     source_documents: Vec<Vec<u8>>,
 }
@@ -121,8 +121,8 @@ pub struct PluginReplayInvocation {
 impl PluginReplayInvocation {
     /// Build the invocation context selected by the source and replay product.
     pub fn new(
-        source_invocation: crate::InvocationDocumentRef,
-        invocation: crate::InvocationDocumentRef,
+        source_invocation: filament_semantic_value::value_path::InvocationDocumentRef,
+        invocation: filament_semantic_value::value_path::InvocationDocumentRef,
         observation: ObservationIdentity,
         source_documents: Vec<Vec<u8>>,
     ) -> Self {
@@ -248,7 +248,7 @@ impl PluginReplayContext {
     /// routed item's `occurrence` and the substituted `proof_bounds` of its
     /// extent (which the driver wrote into the FR-331 request item), the
     /// `plugin`'s `BackendId` and the `assignments` that
-    /// [`read_plugin_assignments`](crate::read_plugin_assignments) returned.
+    /// [`read_plugin_assignments`](fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_assignments) returned.
     /// It does not decode or verify the request: `replay` reads it through
     /// `decode_replay_request` (FR-071).
     ///
@@ -354,11 +354,11 @@ impl PluginReplayContext {
         let selected_function = QualifiedName::new(vec![name]).map_err(|_| fault())?;
         Ok(ReplayRequestWire {
             certificate: None,
-            package: crate::ReplayPackage::read(&self.package, self.package_input_bytes)
+            package: fsl_replay_base::request::package::ReplayPackage::read(&self.package, self.package_input_bytes)
                 .map_err(PluginReplayRefusal::PackageRead)?,
             profile_selections: Vec::new(),
             dependencies,
-            replay_target: crate::RequestTargetWire::function(
+            replay_target: fsl_replay_base::target::RequestTargetWire::function(
                 selected_function,
                 occurrence.clone(),
             ),

@@ -43,7 +43,7 @@ use super::{
     with_counterexample, OverObject, TraceInput,
 };
 use fsl_replay_certificate_check::model_check::replay::{ModelTraceEnd, ModelTraceRun};
-use crate::model_check::trace_engine::evaluate_model_trace;
+use fsl_replay_engine::model_check::trace_engine::evaluate_model_trace;
 use fsl_replay_base::shared_wire::LocatedReason;
 
 /// A run the package route reads no verdict for, and why.

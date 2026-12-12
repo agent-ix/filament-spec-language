@@ -21,23 +21,25 @@ use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
 use fsl_replay_certificate_check::certificate::smt::{
     check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
 };
-use crate::CertificateCheckLimits;
-use crate::{CertificateLocus, CertificateRule, QueryPart};
+use fsl_replay_base::limits::CertificateCheckLimits;
+use fsl_replay_base::proof_result::certificate_locus::{CertificateLocus, QueryPart};
+use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_engine::execute::ReplayRefusal;
 use crate::model_check::settle::{
-    row_inconclusive, row_proof, row_refused, row_refuted, row_stopped_run, Row,
+    row_inconclusive, row_proof, row_refused, row_refuted, row_stopped_run,
 };
+use fsl_replay_base::model_check::settle::vocabulary::Row;
 use crate::model_check::step_settle::{
     settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
-use crate::outcome::ItemLabel;
+use fsl_replay_base::outcome::ItemLabel;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use fsl_replay_base::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
     SharedCertificateLocus, TerminalValue,
 };
-use crate::Truth;
+use fsl_replay_base::proof_result::verdict_label::Truth;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 use std::sync::Arc;

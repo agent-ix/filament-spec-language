@@ -5,11 +5,12 @@ use fsl_replay_certificate_check::contract_check::{ContractCheckUnsupported, Con
 use fsl_replay_certificate_check::contract_check::{ContractCounterexample, ReadDocument};
 use fsl_replay_base::outcome::engine::ContractOutcome;
 use fsl_replay_base::proof_result::settling::refuted_record;
-use crate::{IncompleteCause, InconclusiveCause, ModelCheckLimit, TerminalRecord};
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::proof_result::{IncompleteCause, InconclusiveCause, TerminalRecord};
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::{BackendId, RequestIndex};
 
-type ContractWire = Result<serde_json::Value, crate::CounterexampleWireError>;
+type ContractWire = Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>;
 type ContractOutcomeInput = ContractOutcome<
     Box<ReproducedContractViolation>,
     Box<ContractWire>,
@@ -87,7 +88,7 @@ pub(super) fn settle_contract_outcome(
         } => incomplete(match stop.limit {
             Some(ExpansionLimit::EvaluationMeter(counter)) => IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::EvaluationMeter { counter },
-                value: crate::meter_bound(&meter, counter),
+                value: fsl_replay_base::model_check::limits::meter_bound(&meter, counter),
                 required: None,
             },
             Some(ExpansionLimit::MaxCandidates) => IncompleteCause::LimitReached {
@@ -101,7 +102,7 @@ pub(super) fn settle_contract_outcome(
             TerminalRecord::unsupported(
                 index,
                 backend,
-                crate::UnavailabilityCause::ContractCheck { form, reason },
+                fsl_replay_base::proof_result::UnavailabilityCause::ContractCheck { form, reason },
             ),
             None,
         ),
@@ -109,7 +110,7 @@ pub(super) fn settle_contract_outcome(
             TerminalRecord::unsupported(
                 index,
                 backend,
-                crate::UnavailabilityCause::ContractCrossModelState { form, models },
+                fsl_replay_base::proof_result::UnavailabilityCause::ContractCrossModelState { form, models },
             ),
             None,
         ),

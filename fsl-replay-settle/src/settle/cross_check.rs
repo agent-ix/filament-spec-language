@@ -14,7 +14,7 @@ use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
 use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
-use crate::SmtProofSettlement;
+use crate::model_check::settle::SmtProofSettlement;
 
 /// FR-290's table applied to a terminal record: the SMT backend's settlement
 /// of one item, settled beside its independent cross-check.
@@ -69,7 +69,7 @@ impl TerminalRecordCrossCheck for TerminalRecord {
         backend: BackendId,
         settlement: SmtProofSettlement,
     ) -> Option<Self> {
-        if settlement.checker() != Some(crate::CertificateChecker::SmtProof)
+        if settlement.checker() != Some(fsl_replay_base::proof_result::verdict_label::CertificateChecker::SmtProof)
             || !matches!(
                 settlement.value(),
                 TerminalValue::Proved {

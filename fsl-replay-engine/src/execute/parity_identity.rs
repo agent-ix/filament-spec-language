@@ -98,7 +98,8 @@ pub fn parity_obligation(
 /// role and ordinal, and the `process-provider` subject kind. A process item
 /// has no CG obligation (ADR-029 PV-4 ruling 3), so FSL mints it.
 #[implements("FR-290-AC-13")]
-pub(crate) fn process_provider_obligation(
+#[doc(hidden)]
+pub fn process_provider_obligation(
     node: &NodeKey,
     occurrence: &Origin,
     bounds: &BoundEntries,

@@ -285,7 +285,7 @@ impl<'a, 'p> Context<'a, 'p> {
                 return Err(failure);
             }
         };
-        match super::super::super::call::convert_outcome_resolving(
+        match fsl_replay_spine::spine::call::convert_outcome_resolving(
             evaluation,
             |_| region.clone(),
             self.sources,
@@ -450,7 +450,7 @@ impl<'a, 'p> Context<'a, 'p> {
                         let mut failure = self.attribution(index, reason);
                         if let PackageSelectionNotRead::Attribution(attribution) = &mut failure {
                             attribution.original_refusal =
-                                super::super::super::call::convert_outcome_resolving(
+                                fsl_replay_spine::spine::call::convert_outcome_resolving(
                                     evaluation,
                                     |_| None,
                                     &[],
@@ -462,7 +462,7 @@ impl<'a, 'p> Context<'a, 'p> {
                 }
             }
         }
-        match super::super::super::call::convert_outcome_resolving(
+        match fsl_replay_spine::spine::call::convert_outcome_resolving(
             evaluation,
             |_| selected.clone(),
             self.sources,

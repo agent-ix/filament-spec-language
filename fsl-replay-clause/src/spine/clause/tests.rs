@@ -2386,7 +2386,7 @@ fn checked_invariant_and_call_fault_both_report_the_same_internal_failure_shape(
         frame_depth: 0,
         peak_live_occurrences: 0,
     };
-    let mapped = super::super::call::convert_outcome(
+    let mapped = fsl_replay_spine::spine::call::convert_outcome(
         checked_invariant_evaluation,
         compiled.package.checker_record(),
         sources,
@@ -2480,7 +2480,7 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
     };
 
     // Completed(true): success, exit 0.
-    let mapped = super::super::call::convert_outcome(
+    let mapped = fsl_replay_spine::spine::call::convert_outcome(
         evaluation(FamilyOutcome::Evaluated(
             filament_exact::Outcome::Completed(filament_exact::Value::Boolean(true)),
         )),
@@ -2497,7 +2497,7 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
     assert_eq!(disposition.category().exit_code(), 0);
 
     // Completed(false): violation, exit 10.
-    let mapped = super::super::call::convert_outcome(
+    let mapped = fsl_replay_spine::spine::call::convert_outcome(
         evaluation(FamilyOutcome::Evaluated(
             filament_exact::Outcome::Completed(filament_exact::Value::Boolean(false)),
         )),
@@ -2514,7 +2514,7 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
     assert_eq!(disposition.category().exit_code(), 10);
 
     // A kernel `Undefined` is a refuted claim in the clause-run domain.
-    let mapped = super::super::call::convert_outcome(
+    let mapped = fsl_replay_spine::spine::call::convert_outcome(
         evaluation(FamilyOutcome::Evaluated(
             filament_exact::Outcome::Undefined(filament_exact::Undefined::DivisionByZero),
         )),
@@ -2531,7 +2531,7 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
     assert_eq!(disposition.category().exit_code(), 10);
 
     // A kernel `Incomplete`: incomplete, exit 22.
-    let mapped = super::super::call::convert_outcome(
+    let mapped = fsl_replay_spine::spine::call::convert_outcome(
         evaluation(FamilyOutcome::Evaluated(
             filament_exact::Outcome::Incomplete(filament_exact::Incomplete {
                 limit_kind: filament_exact::LimitKind::WorkUnits,

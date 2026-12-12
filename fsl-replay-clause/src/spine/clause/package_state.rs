@@ -7,7 +7,7 @@
 //! shares with the source route is everything that is not a read of the
 //! checked graph: FR-106's admission (`admit_observations`), the evaluator's
 //! refusals ([`super::state_clause_failure`]), the outcome conversion
-//! ([`super::super::call::convert_outcome_resolving`]) and the report's basis,
+//! ([`fsl_replay_spine::spine::call::convert_outcome_resolving`]) and the report's basis,
 //! witness and counterexample ([`super::settle_state_clause_report`]). Only the
 //! three derivations that walk the clause body (the named populations it reads,
 //! its consequent source events and its separating witness) have a package form
@@ -184,7 +184,7 @@ pub fn run_package_state_clause(
                         Ok(witness) => {
                             derived = witness;
                             let package = request.package;
-                            match super::super::call::convert_outcome_resolving(
+                            match fsl_replay_spine::spine::call::convert_outcome_resolving(
                                 evaluation.evaluation,
                                 |location| {
                                     projection
@@ -403,11 +403,11 @@ pub fn package_function_claim_refusal(
 /// admission usage and the call meter's charges as its usage.
 #[implements("FR-1039-AC-15")]
 pub fn package_function_claim_report(
-    called: super::super::package_call::PackageCallResult,
+    called: fsl_replay_spine::spine::package_call::PackageCallResult,
     admission: fsl_semantics::model::observation::AdmissionUsage,
     package: &filament_contract_model::CheckedPackageV2,
 ) -> Box<ClauseRunReport> {
-    use super::super::call::{CallOutcome, CallValue};
+    use fsl_replay_spine::spine::call::{CallOutcome, CallValue};
     let disposition = match called.outcome {
         Ok(CallOutcome::Completed(CallValue::Written(form))) => {
             // A canonical package call writes a Boolean as a typed canonical

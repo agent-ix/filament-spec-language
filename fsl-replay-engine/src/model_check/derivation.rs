@@ -23,7 +23,8 @@ use crate::{model_check, spine};
 /// FR-265's output for a clause that completed a Boolean: the basis, and
 /// the record exactly when the basis is decisive.
 #[derive(Clone, Debug)]
-pub(crate) struct Derived {
+#[doc(hidden)]
+pub struct Derived {
     /// `decisive-counterexample`, `decisive-witness` or `closed-scope`.
     pub(crate) basis: SettlementBasis,
     /// The separating witness record, present exactly when `basis` is
@@ -56,7 +57,8 @@ pub(crate) struct Derived {
 /// An `InternalFault` when a node the walk reaches has no recorded
 /// decision: every such node is on the claim's own level and was evaluated,
 /// so S6a recorded it.
-pub(crate) fn derive_separating_witness(
+#[doc(hidden)]
+pub fn derive_separating_witness(
     graph: &SourceCheckedGraph,
     clause: &CheckedStateClause,
     evaluation: &ClauseEvaluation,
@@ -328,7 +330,8 @@ fn decision_end<'e>(
 /// An `InternalFault` when a node the walk reaches has no recorded decision
 /// or no admitted occurrence.
 #[implements("FR-265-AC-3", "FR-1039-AC-14")]
-pub(crate) fn derive_package_separating_witness(
+#[doc(hidden)]
+pub fn derive_package_separating_witness(
     projection: &fsl_package::ReaderProtocolProjection,
     evaluation: &ClauseEvaluation,
 ) -> Result<Option<Derived>, InternalFault> {
@@ -398,7 +401,8 @@ fn occurrence_at(
 /// # Errors
 ///
 /// An `InternalFault` when a node the walk reaches has no recorded decision.
-pub(crate) fn decisive_stop<'e>(
+#[doc(hidden)]
+pub fn decisive_stop<'e>(
     root: CheckedNode<'_>,
     evaluation: &'e ClauseEvaluation,
 ) -> Result<Option<&'e StopReport>, InternalFault> {
@@ -421,7 +425,8 @@ pub(crate) fn decisive_stop<'e>(
 /// decisions use actual operand positions; quantifier stops retain their
 /// admitted source locations.
 #[implements("FR-531-AC-71", "FR-265-AC-3")]
-pub(crate) fn decisive_package_stop<'e>(
+#[doc(hidden)]
+pub fn decisive_package_stop<'e>(
     projection: &fsl_package::ReaderProtocolProjection,
     evaluation: &'e ClauseEvaluation,
 ) -> Result<Option<&'e StopReport>, InternalFault> {

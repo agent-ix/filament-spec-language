@@ -12,12 +12,14 @@ use serde_json::Value;
 
 use super::{limit_wire, Charges, LimitWire};
 use fsl_replay_base::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
-use crate::protocol_analysis::{ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement};
-use fsl_replay_base::result::wire::{CauseCodecError, CauseWire};
+use fsl_replay_base::proof_result::protocol_evidence::{ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement};
+use fsl_replay_base::result::CauseCodecError;
+use fsl_replay_base::result::wire::CauseWire;
 use fsl_replay_base::result::wire::temporal::{replay_locus_wire, replay_outcome_wire};
-use crate::ReachedLimit;
-use crate::{
-    HybridReplayResult, HybridReplaySettlement, ObservedTemporalKind, ObservedTemporalResult,
+use fsl_replay_base::model_check::limits::ReachedLimit;
+use fsl_replay_base::model_check::counterexample::ObservedTemporalKind;
+use fsl_replay_base::result::{
+    HybridReplayResult, HybridReplaySettlement, ObservedTemporalResult,
     ObservedTemporalSettlement, ReplayResult,
 };
 
@@ -46,10 +48,10 @@ struct HybridLimitWire {
     setting: &'static str,
 }
 
-fn static_wire(outcome: &crate::StaticReplay) -> Value {
+fn static_wire(outcome: &fsl_replay_base::hybrid_replay::record::StaticReplay) -> Value {
     match outcome {
-        crate::StaticReplay::Consistent => serde_json::json!({"outcome": "consistent"}),
-        crate::StaticReplay::Inconsistent { at, check } => serde_json::json!({
+        fsl_replay_base::hybrid_replay::record::StaticReplay::Consistent => serde_json::json!({"outcome": "consistent"}),
+        fsl_replay_base::hybrid_replay::record::StaticReplay::Inconsistent { at, check } => serde_json::json!({
             "outcome": "inconsistent",
             "at": at.to_string(),
             "check": check.number(),
@@ -57,10 +59,10 @@ fn static_wire(outcome: &crate::StaticReplay) -> Value {
     }
 }
 
-fn exact_wire(outcome: &crate::ExactRecord) -> Value {
+fn exact_wire(outcome: &fsl_replay_base::hybrid_replay::record::ExactRecord) -> Value {
     match outcome {
-        crate::ExactRecord::NotExact => serde_json::json!({"outcome": "not-exact"}),
-        crate::ExactRecord::NotReproduced { at, check } => serde_json::json!({
+        fsl_replay_base::hybrid_replay::record::ExactRecord::NotExact => serde_json::json!({"outcome": "not-exact"}),
+        fsl_replay_base::hybrid_replay::record::ExactRecord::NotReproduced { at, check } => serde_json::json!({
             "outcome": "not-reproduced",
             "at": at.to_string(),
             "check": check.number(),
@@ -99,8 +101,8 @@ pub(super) fn hybrid(result: &HybridReplayResult) -> Result<String, CauseCodecEr
             disagreement,
         } => {
             let disagreement_type = match disagreement {
-                crate::HybridTraceDisagreement::NotReproduced { .. } => "not-reproduced",
-                crate::HybridTraceDisagreement::NotExact { .. } => "not-exact",
+                fsl_replay_base::result::HybridTraceDisagreement::NotReproduced { .. } => "not-reproduced",
+                fsl_replay_base::result::HybridTraceDisagreement::NotExact { .. } => "not-exact",
             };
             (
                 INCONCLUSIVE,
@@ -183,7 +185,7 @@ fn expected_wire(expected: &ObservedTemporalKind) -> Result<ExpectedWire, CauseC
         ObservedTemporalKind::UndefinedEvaluation { locus, cause } => {
             ExpectedWire::UndefinedEvaluation {
                 locus: replay_locus_wire(locus)?,
-                cause: crate::undefined_reason(cause),
+                cause: fsl_replay_base::outcome::label::undefined_reason(cause),
             }
         }
     })

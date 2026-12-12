@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-483's mapping from value-validity outcomes to terminal records.
 
+use fsl_replay_base::proof_result::ValueCheckUnsupported;
 use fsl_replay_base::outcome::engine::ValueOutcome;
 use fsl_replay_base::outcome::label::Stop;
 use fsl_replay_base::proof_result::settling::refuted_record;
 use fsl_replay_engine::value_check::{ClaimForm, ReproducedViolation};
-use crate::{
-    DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckLimit, ReplayResultVerdict,
-    TerminalRecord,
-};
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::proof_result::{IncompleteCause, InconclusiveCause, TerminalRecord};
+use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
 
 type ValueOutcomeInput =
-    ValueOutcome<Box<ReproducedViolation>, Stop, ClaimForm, crate::ValueCheckUnsupported>;
+    ValueOutcome<Box<ReproducedViolation>, Stop, ClaimForm, ValueCheckUnsupported>;
 
 /// FSpec FR-483: a `refuted` record whose violating assignment the
 /// native replay reproduced. The token is the only evidence accepted.
@@ -113,7 +113,7 @@ pub(super) fn settle_value_outcome(
             TerminalRecord::unsupported(
                 index,
                 backend,
-                crate::UnavailabilityCause::ValueCheck { form, reason },
+                fsl_replay_base::proof_result::UnavailabilityCause::ValueCheck { form, reason },
             ),
             None,
         ),

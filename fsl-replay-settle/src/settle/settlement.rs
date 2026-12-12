@@ -3,6 +3,13 @@
 //! higher rank: a checker's accepted certificate, a reproduced refutation or
 //! a settlement's own record (ADR-039). They are settle, not envelopes.
 
+use fsl_package::ObligationIdentity;
+use fsl_replay_base::hybrid_replay::counterexample::HybridCounterexample;
+use fsl_replay_certificate_check::model_check::finite_hyper_replay::ReproducedFiniteHyperRefutation;
+use fsl_replay_certificate_check::probability_certificate::{
+    ExactProbabilityCertificateCheck, ReproducedProbabilityWitness, ReproducedTimedChain,
+};
+use crate::model_check::hyper_settle::HyperRecord;
 use filament_exact::ObjectReference;
 use fsl_replay_certificate_check::probability_certificate::InitialCoverage as _;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -19,15 +26,15 @@ pub trait ProofBasisSettlement: Sized {
     /// Construct the exact basis from the checker's accepted native values and
     /// original covered binding/instance rows. Rejected checks yield no basis.
     fn from_exact_probability(
-        check: &crate::ExactProbabilityCertificateCheck,
+        check: &ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self>;
 
     /// Construct a complete interval from accepted opposite-side documents.
     fn from_probability_bounds(
-        claim: &crate::ExactProbabilityCertificateCheck,
-        counterpart: &crate::ExactProbabilityCertificateCheck,
+        claim: &ExactProbabilityCertificateCheck,
+        counterpart: &ExactProbabilityCertificateCheck,
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
@@ -36,7 +43,7 @@ pub trait ProofBasisSettlement: Sized {
     /// Construct a partial interval from an accepted lower document and the
     /// objective's original least upper bound.
     fn from_partial_probability_bounds(
-        claim: &crate::ExactProbabilityCertificateCheck,
+        claim: &ExactProbabilityCertificateCheck,
         upper: ExactBound,
         method: BoundsMethod,
         extremum: Option<Extremum>,
@@ -56,7 +63,7 @@ pub trait TerminalRecordSettlement: Sized {
     fn proved_by_exact_certificate(
         request_index: RequestIndex,
         backend: BackendId,
-        check: &crate::probability_certificate::ExactProbabilityCertificateCheck,
+        check: &ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self>;
@@ -71,8 +78,8 @@ pub trait TerminalRecordSettlement: Sized {
     fn proved_by_value_bounds(
         request_index: RequestIndex,
         backend: BackendId,
-        claim: &crate::ExactProbabilityCertificateCheck,
-        counterpart: &crate::ExactProbabilityCertificateCheck,
+        claim: &ExactProbabilityCertificateCheck,
+        counterpart: &ExactProbabilityCertificateCheck,
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
@@ -83,7 +90,7 @@ pub trait TerminalRecordSettlement: Sized {
     fn proved_by_partial_value_bounds(
         request_index: RequestIndex,
         backend: BackendId,
-        claim: &crate::ExactProbabilityCertificateCheck,
+        claim: &ExactProbabilityCertificateCheck,
         upper: ExactBound,
         method: BoundsMethod,
         extremum: Option<Extremum>,
@@ -95,8 +102,8 @@ pub trait TerminalRecordSettlement: Sized {
     fn refuted_by_probability_witness(
         request_index: RequestIndex,
         backend: BackendId,
-        item: &crate::ObligationIdentity,
-        reproduced: &crate::ReproducedProbabilityWitness,
+        item: &ObligationIdentity,
+        reproduced: &ReproducedProbabilityWitness,
     ) -> Option<Self>;
 
     /// FR-922-AC-6: settle an expected-elapsed refutation only from the
@@ -104,8 +111,8 @@ pub trait TerminalRecordSettlement: Sized {
     fn refuted_by_timed_chain(
         request_index: RequestIndex,
         backend: BackendId,
-        item: &crate::ObligationIdentity,
-        reproduced: &crate::ReproducedTimedChain,
+        item: &ObligationIdentity,
+        reproduced: &ReproducedTimedChain,
     ) -> Option<Self>;
 
     /// FR-898: a finite-hyperproperty refutation whose population and exact
@@ -113,7 +120,7 @@ pub trait TerminalRecordSettlement: Sized {
     fn refuted_by_finite_hyper(
         request_index: RequestIndex,
         backend: BackendId,
-        reproduced: &crate::ReproducedFiniteHyperRefutation,
+        reproduced: &ReproducedFiniteHyperRefutation,
     ) -> Self;
 
     /// The terminal value of a settled hyperproperty item. A refutation
@@ -125,9 +132,9 @@ pub trait TerminalRecordSettlement: Sized {
     fn of_hyper(
         request_index: RequestIndex,
         backend: BackendId,
-        record: Box<crate::HyperRecord>,
+        record: Box<HyperRecord>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<(Self, Box<crate::HyperRecord>), HyperTerminalRetentionError>;
+    ) -> Result<(Self, Box<HyperRecord>), HyperTerminalRetentionError>;
 
     /// The record of a hybrid item settled by FR-250 and FR-450: `value`
     /// produced by `backend`, a `refuted` value only with the replayed
@@ -141,25 +148,25 @@ pub trait TerminalRecordSettlement: Sized {
         request_index: RequestIndex,
         backend: BackendId,
         value: TerminalValue,
-        counterexample: Option<&crate::HybridCounterexample>,
+        counterexample: Option<&HybridCounterexample>,
     ) -> Result<Self, TerminalRecordRefusal>;
 }
 
 impl ProofBasisSettlement for ProofBasis {
     #[implements("FR-203-AC-8", "FR-125-AC-9")]
     fn from_exact_probability(
-        check: &crate::ExactProbabilityCertificateCheck,
+        check: &ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
         if matches!(
             check,
-            crate::ExactProbabilityCertificateCheck::AcceptedVacuous(_)
-                | crate::ExactProbabilityCertificateCheck::AcceptedInfinite(_)
+            ExactProbabilityCertificateCheck::AcceptedVacuous(_)
+                | ExactProbabilityCertificateCheck::AcceptedInfinite(_)
         ) {
             return Some(Self::Exhaustive);
         }
-        let crate::ExactProbabilityCertificateCheck::Accepted(accepted) = check else {
+        let ExactProbabilityCertificateCheck::Accepted(accepted) = check else {
             return None;
         };
         let value = ExactRational::new(accepted.value().clone());
@@ -222,14 +229,14 @@ impl ProofBasisSettlement for ProofBasis {
     }
     #[implements("FR-1042-AC-11", "FR-125-AC-9")]
     fn from_probability_bounds(
-        claim: &crate::ExactProbabilityCertificateCheck,
-        counterpart: &crate::ExactProbabilityCertificateCheck,
+        claim: &ExactProbabilityCertificateCheck,
+        counterpart: &ExactProbabilityCertificateCheck,
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
         use fsl_replay_base::proof_result::claim_forms::SubsystemBoundKind;
-        use crate::ExactProbabilityCertificateCheck::Accepted;
+        use ExactProbabilityCertificateCheck::Accepted;
         let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
             return None;
         };
@@ -276,14 +283,14 @@ impl ProofBasisSettlement for ProofBasis {
     }
     #[implements("FR-1042-AC-11", "FR-125-AC-9")]
     fn from_partial_probability_bounds(
-        claim: &crate::ExactProbabilityCertificateCheck,
+        claim: &ExactProbabilityCertificateCheck,
         upper: ExactBound,
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
         use fsl_replay_base::proof_result::claim_forms::SubsystemBoundKind;
-        use crate::ExactProbabilityCertificateCheck::Accepted;
+        use ExactProbabilityCertificateCheck::Accepted;
         let Accepted(claim) = claim else {
             return None;
         };
@@ -321,12 +328,12 @@ impl TerminalRecordSettlement for TerminalRecord {
     fn proved_by_exact_certificate(
         request_index: RequestIndex,
         backend: BackendId,
-        check: &crate::probability_certificate::ExactProbabilityCertificateCheck,
+        check: &ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        if let crate::ExactProbabilityCertificateCheck::AcceptedVacuous(accepted)
-        | crate::ExactProbabilityCertificateCheck::AcceptedInfinite(accepted) = check
+        if let ExactProbabilityCertificateCheck::AcceptedVacuous(accepted)
+        | ExactProbabilityCertificateCheck::AcceptedInfinite(accepted) = check
         {
             return Some(settled_record(
                 request_index,
@@ -341,7 +348,7 @@ impl TerminalRecordSettlement for TerminalRecord {
                 },
             ));
         }
-        let crate::probability_certificate::ExactProbabilityCertificateCheck::Accepted(accepted) =
+        let ExactProbabilityCertificateCheck::Accepted(accepted) =
             check
         else {
             return None;
@@ -364,8 +371,8 @@ impl TerminalRecordSettlement for TerminalRecord {
     fn proved_by_value_bounds(
         request_index: RequestIndex,
         backend: BackendId,
-        claim: &crate::ExactProbabilityCertificateCheck,
-        counterpart: &crate::ExactProbabilityCertificateCheck,
+        claim: &ExactProbabilityCertificateCheck,
+        counterpart: &ExactProbabilityCertificateCheck,
         method: BoundsMethod,
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
@@ -373,8 +380,8 @@ impl TerminalRecordSettlement for TerminalRecord {
         let basis =
             ProofBasis::from_probability_bounds(claim, counterpart, method, extremum, binding)?;
         let (
-            crate::ExactProbabilityCertificateCheck::Accepted(claim),
-            crate::ExactProbabilityCertificateCheck::Accepted(counterpart),
+            ExactProbabilityCertificateCheck::Accepted(claim),
+            ExactProbabilityCertificateCheck::Accepted(counterpart),
         ) = (claim, counterpart)
         else {
             return None;
@@ -396,7 +403,7 @@ impl TerminalRecordSettlement for TerminalRecord {
     fn proved_by_partial_value_bounds(
         request_index: RequestIndex,
         backend: BackendId,
-        claim: &crate::ExactProbabilityCertificateCheck,
+        claim: &ExactProbabilityCertificateCheck,
         upper: ExactBound,
         method: BoundsMethod,
         extremum: Option<Extremum>,
@@ -404,7 +411,7 @@ impl TerminalRecordSettlement for TerminalRecord {
     ) -> Option<Self> {
         let basis =
             ProofBasis::from_partial_probability_bounds(claim, upper, method, extremum, binding)?;
-        let crate::ExactProbabilityCertificateCheck::Accepted(claim) = claim else {
+        let ExactProbabilityCertificateCheck::Accepted(claim) = claim else {
             return None;
         };
         Some(settled_record(
@@ -423,23 +430,23 @@ impl TerminalRecordSettlement for TerminalRecord {
     fn refuted_by_probability_witness(
         request_index: RequestIndex,
         backend: BackendId,
-        item: &crate::ObligationIdentity,
-        reproduced: &crate::ReproducedProbabilityWitness,
+        item: &ObligationIdentity,
+        reproduced: &ReproducedProbabilityWitness,
     ) -> Option<Self> {
         (item == &reproduced.evidence().item).then(|| refuted_record(request_index, backend, None))
     }
     fn refuted_by_timed_chain(
         request_index: RequestIndex,
         backend: BackendId,
-        item: &crate::ObligationIdentity,
-        reproduced: &crate::ReproducedTimedChain,
+        item: &ObligationIdentity,
+        reproduced: &ReproducedTimedChain,
     ) -> Option<Self> {
         (item == reproduced.item()).then(|| refuted_record(request_index, backend, None))
     }
     fn refuted_by_finite_hyper(
         request_index: RequestIndex,
         backend: BackendId,
-        _reproduced: &crate::ReproducedFiniteHyperRefutation,
+        _reproduced: &ReproducedFiniteHyperRefutation,
     ) -> Self {
         refuted_record(request_index, backend, None)
     }
@@ -447,9 +454,9 @@ impl TerminalRecordSettlement for TerminalRecord {
     fn of_hyper(
         request_index: RequestIndex,
         backend: BackendId,
-        mut record: Box<crate::HyperRecord>,
+        mut record: Box<HyperRecord>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<(Self, Box<crate::HyperRecord>), HyperTerminalRetentionError> {
+    ) -> Result<(Self, Box<HyperRecord>), HyperTerminalRetentionError> {
         if matches!(record.value.native_value(), TerminalValue::Refuted)
             && record.counterexample.is_none()
         {
@@ -483,7 +490,7 @@ impl TerminalRecordSettlement for TerminalRecord {
         request_index: RequestIndex,
         backend: BackendId,
         value: TerminalValue,
-        counterexample: Option<&crate::HybridCounterexample>,
+        counterexample: Option<&HybridCounterexample>,
     ) -> Result<Self, TerminalRecordRefusal> {
         if matches!(value.native_value(), TerminalValue::Refuted) && counterexample.is_none() {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
@@ -513,7 +520,7 @@ pub enum HyperTerminalRetentionError {
     #[error("{refusal}")]
     Terminal {
         /// The same original report box and native source.
-        original: Box<crate::HyperRecord>,
+        original: Box<HyperRecord>,
         /// The exact evidence-validation refusal.
         refusal: TerminalRecordRefusal,
     },
@@ -521,7 +528,7 @@ pub enum HyperTerminalRetentionError {
     #[error("hyper terminal retention refused: {failure:?}")]
     OutputAdmission {
         /// The same report box restored with its original value.
-        original: Box<crate::HyperRecord>,
+        original: Box<HyperRecord>,
         /// The original cumulative output-admission failure.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },

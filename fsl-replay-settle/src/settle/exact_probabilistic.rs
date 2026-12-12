@@ -7,13 +7,13 @@ use fsl_eval::simulation::ExpansionLimit;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-use crate::exact_probabilistic::ExactProbBuildIssue;
+use fsl_replay_base::exact_probabilistic::ExactProbBuildIssue;
 use fsl_replay_base::proof_result::TerminalRecord;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_eval::simulation::model::RegionCause;
 use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit};
 use fsl_replay_base::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue, UnavailabilityCause};
-use crate::statistical::SubjectLimits;
+use fsl_replay_base::statistical::settle::vocabulary::SubjectLimits;
 
 /// One exact-product build issue retained for replay-side settlement.
 #[derive(Debug)]
@@ -21,7 +21,7 @@ pub struct ExactProbBuildRecord {
     value: fsl_replay_base::proof_result::TerminalValue,
     diagnostic: Option<CatalogCode>,
     region: Option<RegionCause>,
-    backend_transition: Option<crate::reference_codec::ReferenceOutput>,
+    backend_transition: Option<fsl_replay_base::reference_codec::ReferenceOutput>,
 }
 
 impl ExactProbBuildRecord {
@@ -29,7 +29,7 @@ impl ExactProbBuildRecord {
     #[must_use]
     pub fn with_backend_transition(
         mut self,
-        transition: crate::reference_codec::ReferenceOutput,
+        transition: fsl_replay_base::reference_codec::ReferenceOutput,
     ) -> Self {
         self.backend_transition = Some(transition);
         self
