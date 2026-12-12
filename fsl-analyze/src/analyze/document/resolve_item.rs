@@ -261,7 +261,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         claim: claim.clone(),
         kind,
         named: named.clone(),
-        record,
+        record: record.copied(),
         protocol_analysis_kind,
         probabilistic: probabilistic.as_ref(),
         backend_options: &backend_options,
@@ -397,8 +397,8 @@ struct RouteState<'a, 'b> {
     named: Option<BackendId>,
     record: Option<&'a fsl_route::request::RequirementItem>,
     protocol_analysis_kind: bool,
-    probabilistic: Option<&'a super::ProbabilisticItem>,
-    backend_options: &'a std::collections::BTreeMap<String, Value>,
+    probabilistic: Option<&'a super::super::ProbabilisticItem>,
+    backend_options: &'a std::collections::BTreeMap<String, String>,
 }
 
 impl RouteState<'_, '_> {
@@ -572,9 +572,9 @@ struct FinishState<'a, 'b> {
     protocol_temporal_deadlock: bool,
     protocol_claim: bool,
     assessed_root_draft: Option<fsl_replay::protocol_analysis::AssessedRootDraft>,
-    probabilistic: Option<super::ProbabilisticItem>,
-    backend_options: std::collections::BTreeMap<String, Value>,
-    projection_role: Option<Value>,
+    probabilistic: Option<super::super::ProbabilisticItem>,
+    backend_options: std::collections::BTreeMap<String, String>,
+    projection_role: Option<String>,
 }
 
 impl FinishState<'_, '_> {
