@@ -51,7 +51,10 @@ confirm this initial set; additions require a real moved-source reference.
    `fsl-replay`. Insert the prepared layering tables, add the base edge to
    the facade's `normal` and `exact_normal`, and reconcile both exact lists
    against their final manifests. Register the base's zero-direction rule.
-4. Preserve `replay-root-surface.txt` and `replay-path-consumers.txt` exactly.
+4. Review the facade's actual exports and consumer references in the PR
+   diff. Do not create or preserve a second copy of its root item list.
+   Use surviving consumer checks only where their data is needed to decide
+   an architectural property; add no old-path or file-relocation ledger.
    Keep the facade plan for remaining higher source; remove only ownership
    rows whose definitions actually left it and lower measured ratchets.
    Assign each measured cycle count its share of the existing combined
@@ -84,10 +87,12 @@ confirm this initial set; additions require a real moved-source reference.
    update only the forced source/fixture paths. Re-read base test modules
    after registration rather than relying on the shipped-code census.
 9. Move FR-1051 file patterns, trusted codec/service paths, public-surface
-   moved rows, and any other guard paths with the definitions. Preserve
-   producer/checker classifications and frozen public-surface origin. List
+   moved rows, and any other guard inputs with the definitions. Preserve
+   producer/checker classifications and the ratchet rows' limits. List
    moved-item representation exceptions on their owning ticket under the
-   standing ruling; do not alter guard semantics to hide them.
+   standing ruling; do not alter guard semantics to hide them. No guard-file
+   fingerprint constant, footer, or root-surface snapshot is part of this
+   cut. Those removals belong to their existing owner, not this preparation.
 
 ## Widened-item guard prerequisite
 
@@ -110,44 +115,37 @@ widened-item guard for all packages; the base source-root plan has no
 compiled, tested and independently reviewed with the actual crate cut; it
 has not been run as a separate rollout or represented as a passing check.
 
-## Path-only size-ratchet re-pin
+## Path-only size-ratchet transfer
 
-The authorized extraction re-pin changes only the path column of existing
-rows and the two compiled fingerprints in `tools/arch-lint/size_baseline.rs`.
-At the preparation revision, the complete affected rows are:
+Edit the actual `tools/arch-lint/size-ratchet.baseline` rows in the source
+move, changing only the path column for a moved site. Keep every existing
+kind, item identity and ceiling; the sum of allowances must not rise. A
+mixed parent that remains in the facade keeps its own allowance. Do not
+restore a previously removed active row, add an allowance for a new item,
+or transfer a whole parent's allowance with only one child.
 
-| Old path below `fsl-replay/src/` | New path below `fsl-replay-base/src/` | Kind / identity | Origin ceiling | Active ceiling |
-| --- | --- | --- | ---: | ---: |
-| `outcome/counterexample.rs` | `outcome/counterexample.rs` | file / `-` | 5472 | 5472 |
-| `outcome/counterexample.rs` | `outcome/counterexample.rs` | function / `read_document_with#1` | 470 | 470 |
-| `proof_result.rs` | `proof_result.rs` | file / `-` | 7593 | 7593 |
-| `reference_codec.rs` | `reference_codec.rs` | file / `-` | 4692 | absent |
-
-This is four origin rows and three active rows, with the same kinds,
-identities and ceilings. Their respective ceiling sums remain 18,227 and
-13,535. Do not restore the removed active reference-codec row. The mixed
-`outcome.rs` file and its `terminal_item_with_basis#1` origin row remain in
-the facade; do not move their allowances with one child. All other rows stay
-byte-identical. Re-read this map at the actual cut in case an intervening
-merged move changes it.
-
-Apply these path edits only when the corresponding files move. Obtain the
-origin and active fingerprints from the existing Rust size-ratchet
-diagnostics/tests, pin both, and verify the focused size guard. Do not use
-`baseline_snapshot` to reset the inventory, a private hasher, a raised
-ceiling, or a size-only source split.
+The baseline rows remain guard inputs. Do not create a separate relocation
+map, copy of the inventory, fingerprint or pin over them. Git's source and
+baseline diff is the record of the move. Do not reset the inventory from a
+snapshot, raise a ceiling, or split source merely to satisfy a size number.
 
 ## Validation for the actual extraction PR
 
-Use ix-build with requested `-j 4` and `--test-threads=4`. Check the new base,
-facade and each other changed crate separately with `--all-targets`, then
-the workspace with `--all-targets`. Run both source-root split plans,
-layering, widened-item tests and the focused size-ratchet tests. Select the
-moved and edited tests by their original names and criteria; preserve the
-existing integration and doctest evidence where bodies are unchanged.
-Check root surface/path consumers and FR-1051 paths. One independent review
-covers this coherent cut; its record stays on the ticket. Existing main-red
-findings require exact ownership/equality evidence, not unrelated repairs.
+For lane readiness, use ix-build with requested `-j 4` and
+`--test-threads=4`. Check the new base, facade and each other touched crate
+separately with `--all-targets`. Run focused tests for the affected behavior
+and criteria, including the widened-item guard and loader cases; preserve
+valid existing evidence when bodies are unchanged. Do not add tests merely
+to pin a file move, rename or former path. Review the actual facade diff,
+consumer source references and FR-1051 classifications. Obtain one fresh
+independent Codex review; its record stays on the ticket.
+
+Submit the ready cut to the QSL-4540 merge train. The train owns the batch's
+workspace all-target compile, final architecture/ratchet guards and any
+required high-risk full suites. Do not duplicate those as per-PR lane gates
+or merge the cut directly. Integrate main only for a real conflict or the
+train's integration step. Keep unrelated pre-existing defects with their
+owning tickets and fix forward any breakage caused by this cut.
 
 No Cargo command has been run for the inactive preparation files. No source
 has moved, no private item has widened, no ceiling has risen, and the four
