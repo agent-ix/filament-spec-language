@@ -597,13 +597,8 @@ fn phase_key_with_root(
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
-    let key = activated_product_key(
-        &model_product_key(over, &model, None, io, cancel)?,
-        instance,
-        phase,
-        io,
-        cancel,
-    )?;
+    let model_key = model_product_key(over, &model, None, io, cancel)?;
+    let key = activated_product_key(&model_key, instance, phase, io, cancel)?;
     match root {
         Some(root) => key::with_root_index(&key, root, io, cancel, storage_used),
         None => Ok(key),
