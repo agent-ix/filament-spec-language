@@ -85,21 +85,14 @@ fn result(
     ProtocolAnalysisResult { key, outcome }
 }
 
-/// Project the protocol onto a role (FR-570).
+/// Project the protocol using the supplied structure builder, capturing its budget.
+///
+/// The builder runs after admission, budget capture and the first cancellation poll.
 ///
 /// # Errors
 ///
-/// [`ProjectionRefusal`] for a request the engine refuses at admission or if
-/// the caller cancels while the run is charging its work budget.
-#[implements("FR-276-AC-7")]
-pub fn project(
-    package: &CheckedPackageV2,
-    request: ProjectionRequest,
-    cancel: &Cancel,
-) -> Result<ProjectionOutcome, ProjectionRefusal> {
-    project_accounted(package, request, cancel, &mut |_| {})
-}
-
+/// [`ProjectionRefusal`] for a request the engine refuses at admission, a failed
+/// structure build, or cancellation while charging the run's work budget.
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
 pub fn project_accounted(
@@ -107,6 +100,12 @@ pub fn project_accounted(
     request: ProjectionRequest,
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
+    build_structure: &mut dyn FnMut(
+        &CheckedPackageV2,
+        &CheckedNodeId,
+        RunBudget,
+        &Cancel,
+    ) -> Result<GlobalStructure, StructureError>,
 ) -> Result<ProjectionOutcome, ProjectionRefusal> {
     let premises = protocol_premises_from_view(package, &request.protocol)?;
     let role_text = node_text(&request.role).map_err(|_| MissingMember::new("role"))?;
@@ -146,12 +145,7 @@ pub fn project_accounted(
         .flatten();
     capture(request.budget);
     poll_cancel(cancel)?;
-    let structure = match GlobalStructure::from_package_with_cancel(
-        package,
-        &request.protocol,
-        request.budget,
-        cancel,
-    ) {
+    let structure = match build_structure(package, &request.protocol, request.budget, cancel) {
         Ok(structure) => structure,
         Err(StructureError::Limit(limit)) => {
             poll_cancel(cancel)?;
