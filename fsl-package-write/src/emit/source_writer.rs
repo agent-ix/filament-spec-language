@@ -4,13 +4,11 @@
 use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
-use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package_base::internal::source::{ProtocolProvision, SourceWriter};
 use fsl_semantics::check::{
-    PackageDeclarations, SourceCheckedGraph, SourcePreparedCheckRefusal, SourceUseRefusal,
+    SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal,
 };
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::reward::RewardEvaluator;
 
 use super::{
     link_with_prepared, original_source_operation, provide_closure_emissions,
@@ -39,13 +37,9 @@ impl SourceWriter for UseEmissionBudget {
 
     fn prepare(
         &mut self,
-        declarations: PackageDeclarations,
-        mode: CheckMode,
-        limits: CheckingLimits,
-        evaluator: &dyn RewardEvaluator,
-        continue_protocols: bool,
-    ) -> Result<SourceCheckedGraph, SourcePreparedCheckRefusal<EmitRefusal>> {
-        self.check_source(declarations, mode, limits, evaluator, continue_protocols)
+        request: SourcePreparation<'_>,
+    ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>> {
+        self.prepare_source(request)
     }
 
     fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {

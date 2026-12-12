@@ -3,12 +3,10 @@
 
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use filament_exact::{Cancel, NodeKey};
-use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_semantics::check::{
-    PackageDeclarations, SourceCheckedGraph, SourcePreparedCheckRefusal, SourceUseRefusal,
+    SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal,
 };
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::reward::RewardEvaluator;
 
 use crate::{
     CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
@@ -92,12 +90,8 @@ pub trait SourceWriter: Sized {
     /// Prepare the declarations under this operation's budget.
     fn prepare(
         &mut self,
-        declarations: PackageDeclarations,
-        mode: CheckMode,
-        limits: CheckingLimits,
-        evaluator: &dyn RewardEvaluator,
-        continue_protocols: bool,
-    ) -> Result<SourceCheckedGraph, SourcePreparedCheckRefusal<EmitRefusal>>;
+        request: SourcePreparation<'_>,
+    ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>>;
 
     /// Preserve the original cause of a refused capture.
     fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal;

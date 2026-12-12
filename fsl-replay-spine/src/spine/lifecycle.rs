@@ -4000,23 +4000,26 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             .clocks
             .filter(|_| self.temporal_selections_for(&frame.raw).is_empty());
         let mut source_use = W::begin(limits.package.emit(), cancel);
+        let mut checked = None;
         let graph = match charged(cancel, &mut self.work.s3, || {
-            source_use.prepare(
+            source_use.prepare(fsl_semantics::check::SourcePreparation::new(
                 declarations,
                 self.check_mode,
                 limits.checking,
                 &S6aRewardEvaluator,
+                cancel,
                 frame.raw == self.continuation_source,
-            )
+                &mut checked,
+            ))
         }) {
-            Ok(graph) => graph,
+            Ok(()) => {
+                checked.ok_or_else(|| emit_refusal(pkg::EmitRefusal::SourceUseOwnerRequired))?
+            }
             Err(failure) => {
                 let refusals = match failure {
                     fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
                     fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
-                        return Err(emit_refusal(W::source_refusal(
-                            refusal,
-                        )))
+                        return Err(emit_refusal(W::source_refusal(refusal)))
                     }
                 };
                 let refusals = pending.report(refusals);

@@ -34,6 +34,71 @@ pub enum SourcePreparedCheckRefusal<E: std::fmt::Debug> {
     Check(Vec<SemanticCheckRefusal>),
 }
 
+/// A single source check whose result stays with the caller of S3.
+///
+/// An emission owner can fund this check and retain its identity. It cannot
+/// replace the declarations, mode, limits or evaluator, or supply a graph.
+pub struct SourcePreparation<'a> {
+    declarations: PackageDeclarations,
+    mode: CheckMode,
+    limits: CheckingLimits,
+    evaluator: &'a dyn RewardEvaluator,
+    cancel: &'a filament_exact::Cancel,
+    continue_protocols: bool,
+    output: &'a mut Option<SourceCheckedGraph>,
+}
+
+impl<'a> SourcePreparation<'a> {
+    /// Reserve the caller's result slot for this one set of declarations.
+    pub fn new(
+        declarations: PackageDeclarations,
+        mode: CheckMode,
+        limits: CheckingLimits,
+        evaluator: &'a dyn RewardEvaluator,
+        cancel: &'a filament_exact::Cancel,
+        continue_protocols: bool,
+        output: &'a mut Option<SourceCheckedGraph>,
+    ) -> Self {
+        *output = None;
+        Self {
+            declarations,
+            mode,
+            limits,
+            evaluator,
+            cancel,
+            continue_protocols,
+            output,
+        }
+    }
+
+    /// The cancellation identity the original charging owner must share.
+    pub fn cancel(&self) -> &filament_exact::Cancel {
+        self.cancel
+    }
+
+    /// Charge and check the original input once. Only successful checking can
+    /// fill the caller's result slot. The budget owner gets its identity.
+    pub fn check<B: SourceUseBudget>(
+        self,
+        budget: &mut B,
+    ) -> Result<SourceUseIdentity, SourcePreparedCheckRefusal<B::Error>>
+    where
+        B::Error: std::fmt::Debug,
+    {
+        let graph = self.declarations.check_with_source_use_budget(
+            self.mode,
+            self.limits,
+            self.evaluator,
+            self.cancel,
+            budget,
+            self.continue_protocols,
+        )?;
+        let identity = graph.source_use_identity();
+        *self.output = Some(graph);
+        Ok(identity)
+    }
+}
+
 impl PackageDeclarations {
     /// Check source for later emission under the owner the caller will lend to
     /// that emission. Authored interval pairs are captured by lowering itself

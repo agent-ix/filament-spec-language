@@ -252,6 +252,8 @@ pub struct ProfileUseResult {
 #[cfg(test)]
 mod composition_fixture;
 #[cfg(test)]
+mod source_owner_tests;
+#[cfg(test)]
 pub(crate) use composition_fixture::{
     compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit,
 };
