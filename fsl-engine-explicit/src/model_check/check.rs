@@ -229,8 +229,10 @@ impl<'a> ModelCheckRequest<'a> {
     pub fn certificate_request(
         &self,
         claim: Option<&'a OccurrenceKey>,
+        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
     ) -> Option<fsl_replay::CertificateRequest<'a>> {
         Self::certificate_request_over(
+            subject_builder,
             &self.subject,
             self.temporal_clock_selections,
             &self.item,
@@ -243,6 +245,7 @@ impl<'a> ModelCheckRequest<'a> {
     /// [`Self::certificate_request`] makes it.
     #[implements("FR-1051-AC-4")]
     pub fn certificate_request_over<'i>(
+        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
         subject: &ModelSubject<'a>,
         temporal_clock_selections: &'a [TemporalClockSelection],
         item: &ModelCheckItem<'i>,
@@ -253,7 +256,7 @@ impl<'a> ModelCheckRequest<'a> {
         'a: 'i,
     {
         Some(fsl_replay::CertificateRequest {
-            subject: fsl_engine_kernel::engine_kernel::subject::checked_model_subject(subject)?,
+            subject: subject_builder(subject)?,
             package_provision:
                 fsl_engine_kernel::model_check::protocol_certificate::package_provision_for_subject(
                     subject,
@@ -1514,31 +1517,6 @@ pub struct ProtocolCheckRequest<'a> {
     pub max_live_instances: Option<u64>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
-}
-
-/// Build a protocol certificate request from the run's plain subject data.
-/// A package-route clause supplies its claim occurrence; a source-route
-/// clause can be located in its checked package. No letters or evaluator
-/// from the run are retained in the request.
-#[implements("FR-1051-AC-4")]
-pub fn protocol_certificate_request<'a>(
-    subject: ProtocolSubject<'a>,
-    temporal_clock_selections: &'a [TemporalClockSelection],
-    item: ModelCheckItem<'_>,
-    max_store_buffer: Option<u64>,
-    max_messages: Option<u64>,
-    max_live_instances: Option<u64>,
-    claim: Option<&OccurrenceKey>,
-) -> Option<fsl_replay::ProtocolCertificateRequest<'a>> {
-    fsl_engine_kernel::model_check::protocol_certificate::protocol_certificate_request(
-        subject,
-        temporal_clock_selections,
-        item,
-        max_store_buffer,
-        max_messages,
-        max_live_instances,
-        claim,
-    )
 }
 
 /// FR-215 (ADR-027 TS-5, TS-6): decide `request`'s item over every

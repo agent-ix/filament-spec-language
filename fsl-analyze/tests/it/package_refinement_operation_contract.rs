@@ -675,6 +675,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     );
     assert_eq!(claim.origin().ordinal(), 0, "the initial occurrence");
     let native_request = fsl_analyze::contract_check::ContractRequest {
+        subject_builder: fsl_replay::checked_subject,
         package: Some(compiled.checked()),
         input: None,
         claim: fsl_analyze::contract_check::select_contract(compiled.checked(), &claim)
@@ -689,6 +690,16 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let outcome = fsl_analyze::contract_check::check_contract(
         native_request,
         &fsl_replay::Cancel::new(),
+        |request, candidate, wire| {
+            fsl_replay::contract_check::replay_contract_counterexample(request, candidate).map(
+                |reproduced| {
+                    reproduced.map(|reproduced| {
+                        let wire = wire(reproduced.counterexample());
+                        (reproduced, wire)
+                    })
+                },
+            )
+        },
     )
     .expect("the source-native contract check runs");
     let fsl_analyze::contract_check::ContractOutcome::Refuted(_, wire) = outcome else {

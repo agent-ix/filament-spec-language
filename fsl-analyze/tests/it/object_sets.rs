@@ -992,6 +992,7 @@ fn prove_and_check(
     );
     let claim = fsl_replay::node_occurrence(node);
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        fsl_analyze::analyze::checked_model_subject,
         &subject.subject(),
         &[],
         &item(),
