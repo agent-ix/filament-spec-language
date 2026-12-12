@@ -94,7 +94,7 @@ pub use timed_chain::{
 pub use crate::exact_probabilistic::{
     ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
 };
-pub use fsl_replay_base::probability_certificate_data::{
+pub(crate) use fsl_replay_base::probability_certificate_data::{
     ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificatePart,
 };
 pub use crate::product_action::ProbabilityProductKey;
