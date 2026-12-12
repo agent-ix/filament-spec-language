@@ -123,6 +123,44 @@ fn raw_protocol_step_refuses_wrapper_and_state_shape_at_the_original_pointer() {
 
 #[trace("FR-217-AC-11")]
 #[test]
+fn owned_protocol_step_polls_after_invalid_post_state() {
+    let mut budget = crate::reference_codec::tests::Budget::new(4096, 4096);
+    let cancel = filament_exact::Cancel::new();
+    let mut work = |_: usize| Ok::<(), TemporalCounterexampleReadRefusal>(());
+    let mut join = |parts: &[&str], token: Option<&str>| {
+        Ok::<_, TemporalCounterexampleReadRefusal>(format!(
+            "{}{}",
+            parts.join(""),
+            token.unwrap_or_default()
+        ))
+    };
+    let result = read_protocol_step_owned_with_budget(
+        json!({"transition":{"type":"protocol-transition"}, "post_state":{}}),
+        "/prefix/0".to_owned(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut budget,
+        &cancel,
+        &mut work,
+        &mut join,
+        &mut || {
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "poll-cancelled",
+                pointer: "/prefix/0".to_owned(),
+            })
+        },
+    );
+
+    assert_eq!(
+        result,
+        Err(TemporalCounterexampleReadRefusal::MalformedWire {
+            cause: "poll-cancelled",
+            pointer: "/prefix/0".to_owned(),
+        })
+    );
+}
+
+#[trace("FR-217-AC-11")]
+#[test]
 fn protocol_counterexample_uses_the_same_raw_step_reader_and_numeric_selector() {
     let wrapper = json!({"transition":{"type":"protocol-transition","step":"event"},
             "post_state":{"key":"WzAsW11d"}, "send_record":{"value":true}});

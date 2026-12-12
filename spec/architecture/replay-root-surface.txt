@@ -1167,6 +1167,7 @@ use check_zone_certificate
 use check_zone_certificate_accounted
 use checked_subject
 use claim_locus_wire
+use clone_recording_json_with_budget
 use clone_recording_read_json
 use closed_form_analysed_tasks
 use closed_form_analysis
@@ -1256,6 +1257,7 @@ use read_probability_proof_document
 use read_protocol_counterexample
 use read_protocol_step
 use read_protocol_step_owned
+use read_protocol_step_owned_with_budget
 use read_recording_result_entry
 use read_reset_long_run_probability_certificate
 use read_result_entry

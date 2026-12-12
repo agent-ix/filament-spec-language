@@ -2356,8 +2356,10 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
                 )
                 .map_err(RecordingRefusal::native_prefix_failure)?;
                 let text = lifecycle::original_definition_text(raw, bytes)?;
-                fsl_replay::read_native_protocol_node_key(system, original, cancel, text, locus)
-                    .map_err(RecordingRefusal::native_prefix_failure)
+                crate::protocol_analysis::native_prefix::read_native_protocol_node_key(
+                    system, original, cancel, text, locus,
+                )
+                .map_err(RecordingRefusal::native_prefix_failure)
             },
             clock_charge: None,
         },

@@ -1114,8 +1114,10 @@ macro_rules! owned_prefix_value {
             .map_err(RecordingRefusal::native_prefix_failure)
     };
     (json, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr) => {
-        fsl_replay::clone_recording_read_json($original, $cancel, $value, $locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        crate::protocol_analysis::native_prefix::clone_recording_read_json(
+            $original, $cancel, $value, $locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     ($kind:ident, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr) => {
         owned_prefix_dispatch!($kind, $value, $system, $original, $cancel, $locus, $charge)
@@ -1403,8 +1405,10 @@ fn prefix_owned_json_map<M: fsl_eval::simulation::protocol::MemoryModel>(
         let Some((name, value)) = entries.next() else {
             break;
         };
-        let cloned = fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)?;
+        let cloned = crate::protocol_analysis::native_prefix::clone_recording_read_json(
+            original, cancel, value, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)?;
         prefix_owned_member(&mut output, name, cloned, charge)?;
     }
     Ok(serde_json::Value::Object(output))
@@ -1542,8 +1546,10 @@ fn prefix_owned_lifecycle<M: fsl_eval::simulation::protocol::MemoryModel>(
 ) -> Result<serde_json::Value, RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     let Some(fields) = value.as_object() else {
-        return fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-            .map_err(RecordingRefusal::native_prefix_failure);
+        return crate::protocol_analysis::native_prefix::clone_recording_read_json(
+            original, cancel, value, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure);
     };
     let mut output = serde_json::Map::new();
     let mut fields = fields.iter();
@@ -1561,8 +1567,10 @@ fn prefix_owned_lifecycle<M: fsl_eval::simulation::protocol::MemoryModel>(
                 prefix_owned_horizon(prefix, value, system, original, cancel, locus, charge)?
             }
             PrefixLifecycleMember::Other => {
-                fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-                    .map_err(RecordingRefusal::native_prefix_failure)?
+                crate::protocol_analysis::native_prefix::clone_recording_read_json(
+                    original, cancel, value, locus,
+                )
+                .map_err(RecordingRefusal::native_prefix_failure)?
             }
         };
         prefix_owned_member(&mut output, name, projected, charge)?;
@@ -1584,8 +1592,10 @@ fn prefix_owned_bindings<M: fsl_eval::simulation::protocol::MemoryModel>(
 ) -> Result<serde_json::Value, RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     let Some(values) = value.as_array() else {
-        return fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-            .map_err(RecordingRefusal::native_prefix_failure);
+        return crate::protocol_analysis::native_prefix::clone_recording_read_json(
+            original, cancel, value, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure);
     };
     let mut output = causal_storage(values.len(), charge)?;
     let mut entries = values.iter();
@@ -1602,8 +1612,10 @@ fn prefix_owned_bindings<M: fsl_eval::simulation::protocol::MemoryModel>(
         )?;
         let value = match prefix_binding(value, prefix.kept, prefix.admitted.observations.len()) {
             PrefixBinding::Keep => {
-                fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-                    .map_err(RecordingRefusal::native_prefix_failure)?
+                crate::protocol_analysis::native_prefix::clone_recording_read_json(
+                    original, cancel, value, locus,
+                )
+                .map_err(RecordingRefusal::native_prefix_failure)?
             }
             PrefixBinding::Omit => continue,
             PrefixBinding::Compact(compact) => {
@@ -1629,8 +1641,10 @@ fn prefix_owned_binding<M: fsl_eval::simulation::protocol::MemoryModel>(
 ) -> Result<serde_json::Value, RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     let Some(fields) = value.as_object() else {
-        return fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-            .map_err(RecordingRefusal::native_prefix_failure);
+        return crate::protocol_analysis::native_prefix::clone_recording_read_json(
+            original, cancel, value, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure);
     };
     let mut output = serde_json::Map::new();
     let mut fields = fields.iter();
@@ -1644,8 +1658,10 @@ fn prefix_owned_binding<M: fsl_eval::simulation::protocol::MemoryModel>(
             fsl_replay::project_native_protocol_output(system, original, cancel, &compact, locus)
                 .map_err(RecordingRefusal::native_prefix_failure)?
         } else {
-            fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-                .map_err(RecordingRefusal::native_prefix_failure)?
+            crate::protocol_analysis::native_prefix::clone_recording_read_json(
+                original, cancel, value, locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)?
         };
         prefix_owned_member(&mut output, name, projected, charge)?;
     }
@@ -1666,8 +1682,10 @@ fn prefix_owned_horizon<M: fsl_eval::simulation::protocol::MemoryModel>(
 ) -> Result<serde_json::Value, RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     let Some(fields) = value.as_object() else {
-        return fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-            .map_err(RecordingRefusal::native_prefix_failure);
+        return crate::protocol_analysis::native_prefix::clone_recording_read_json(
+            original, cancel, value, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure);
     };
     let mut output = serde_json::Map::new();
     let mut fields = fields.iter();
@@ -1688,8 +1706,10 @@ fn prefix_owned_horizon<M: fsl_eval::simulation::protocol::MemoryModel>(
             )
             .map_err(RecordingRefusal::native_prefix_failure)?
         } else {
-            fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-                .map_err(RecordingRefusal::native_prefix_failure)?
+            crate::protocol_analysis::native_prefix::clone_recording_read_json(
+                original, cancel, value, locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)?
         };
         prefix_owned_member(&mut output, name, projected, charge)?;
     }
@@ -1794,8 +1814,10 @@ fn prefix_owned_evidence<M: fsl_eval::simulation::protocol::MemoryModel>(
 ) -> Result<serde_json::Value, RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     let Some(fields) = value.as_object() else {
-        return fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-            .map_err(RecordingRefusal::native_prefix_failure);
+        return crate::protocol_analysis::native_prefix::clone_recording_read_json(
+            original, cancel, value, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure);
     };
     let mut output = serde_json::Map::new();
     let mut fields = fields.iter();
@@ -1809,8 +1831,10 @@ fn prefix_owned_evidence<M: fsl_eval::simulation::protocol::MemoryModel>(
             fsl_replay::project_native_protocol_output(system, original, cancel, &compact, locus)
                 .map_err(RecordingRefusal::native_prefix_failure)?
         } else {
-            fsl_replay::clone_recording_read_json(original, cancel, value, locus)
-                .map_err(RecordingRefusal::native_prefix_failure)?
+            crate::protocol_analysis::native_prefix::clone_recording_read_json(
+                original, cancel, value, locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)?
         };
         prefix_owned_member(&mut output, field, projected, charge)?;
     }
