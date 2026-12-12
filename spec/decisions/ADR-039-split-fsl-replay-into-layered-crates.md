@@ -585,7 +585,10 @@ the settle crate (ADR-040). The routing is the free function
 from the settle facade, so it needs no engine widening. `StatisticalRecord`'s
 stored readings `measured` and `category` are inherent methods beside the type
 in `statistical::settle::vocabulary`; its private builders `of` and `failed`
-are private free functions in `statistical::settle`.
+are private free functions in `statistical::settle`. The ordinary
+`UnsettledRefusal` data and its stored-allocation projection also belong to
+`statistical::settle::vocabulary`, exported directly by the settle facade;
+its settlement, admission and classification rules stay in `statistical::settle`.
 
 **Tests above rank 0 that call a base member the kit does not widen.** Left for
 the checked lane's test-move work, each building a record without a backend
