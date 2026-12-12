@@ -54,30 +54,69 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
 }
 
+/// Source roots of the workspace's own crates. Keep the family-outcome
+/// definition scan tied to Cargo membership so an extracted crate cannot
+/// silently fall outside the guard's inventory.
+fn workspace_source_roots() -> Vec<String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let output = std::process::Command::new(cargo)
+        .current_dir(workspace_root())
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--offline",
+        ])
+        .output()
+        .expect("cargo metadata runs");
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("cargo metadata emits JSON");
+    let members: BTreeSet<&str> = metadata["workspace_members"]
+        .as_array()
+        .expect("cargo metadata lists workspace members")
+        .iter()
+        .map(|member| member.as_str().expect("a workspace member id"))
+        .collect();
+    let root = workspace_root();
+    let mut roots: Vec<String> = metadata["packages"]
+        .as_array()
+        .expect("cargo metadata lists packages")
+        .iter()
+        .filter(|package| {
+            package["id"]
+                .as_str()
+                .is_some_and(|id| members.contains(id))
+        })
+        .filter_map(|package| {
+            let manifest = Path::new(package["manifest_path"].as_str()?);
+            let source = manifest.parent()?.join("src");
+            source
+                .is_dir()
+                .then(|| source.strip_prefix(&root).ok())
+                .flatten()
+                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        })
+        .collect();
+    roots.sort();
+    assert!(!roots.is_empty(), "the workspace source-root scan is empty");
+    roots
+}
+
 /// Step 1 (FR-401-AC-3): the one definition of each type is `filament-eval`'s,
 /// so no FSL crate defines it, `fsl-semantics-check/src/family/` included.
 #[trace("FR-090-AC-9", "TC-390", "FR-401-AC-3")]
 #[test]
 fn family_outcome_types_are_defined_in_no_fsl_crate() {
-    let definitions = xtask::definition_scan::scan_dirs(
-        &workspace_root(),
-        &[
-            "src",
-            "fsl-foundation/src",
-            "fsl-cst/src",
-            "fsl-forms/src",
-            "fsl-semantics/src",
-            "fsl-semantics-library/src",
-            "fsl-semantics-check/src",
-            "fsl-package/src",
-            "fsl-eval/src",
-            "fsl-replay/src",
-            "fsl-replay-base/src",
-            "fsl-replay-spine/src",
-            "fsl-replay-certificate-check/src",
-        ],
-    )
-    .expect("the definition scan runs cleanly");
+    let roots = workspace_source_roots();
+    let directories: Vec<&str> = roots.iter().map(String::as_str).collect();
+    let definitions = xtask::definition_scan::scan_dirs(&workspace_root(), &directories)
+        .expect("the definition scan runs cleanly");
     for name in CORE_TYPES {
         let locations = definitions.items.get(name).cloned().unwrap_or_default();
         assert!(
