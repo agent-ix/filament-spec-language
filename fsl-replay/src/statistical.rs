@@ -25,7 +25,7 @@ pub use crate::shared_wire::bound::verdict::{
 
 pub(crate) mod claim;
 mod result_reader;
-mod settle;
+pub(crate) mod settle;
 pub(crate) mod verdict;
 mod vocabulary;
 mod witness;
@@ -36,10 +36,7 @@ pub use result_reader::{
     read_statistical_verdict, verify_statistical_result_bound, StatisticalBoundReadError,
     StatisticalVerdictRead, StatisticalVerdictReadError,
 };
-pub use settle::{
-    settle_statistical, settle_statistical_refusal, NotStatisticalRequest, StatisticalRecord,
-    SubjectLimits, UnsettledRefusal,
-};
+pub use settle::{NotStatisticalRequest, StatisticalRecord, SubjectLimits};
 pub use vocabulary::{
     OnEachRead, StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
 };

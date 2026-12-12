@@ -16,10 +16,8 @@
 
 use filament_exact::Cancel;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_replay::statistical::{
-    settle_statistical, settle_statistical_refusal, StatisticalRecord, SubjectLimits,
-    UnsettledRefusal,
-};
+use fsl_replay::settle::{settle_statistical, settle_statistical_refusal, UnsettledRefusal};
+use fsl_replay::statistical::{StatisticalRecord, SubjectLimits};
 use fsl_replay::TerminalRecord;
 
 use super::manifest::BACKEND_ID;

@@ -1885,10 +1885,13 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
         let evaluator_clause = clause;
         let payload: &TemporalCounterexample = envelope.family_payload().borrow();
         admit_replay_fairness(&payload.fairness, clause.fairness())?;
-        let system = ModelSystem::new_with_cancel(subject.simulation(), cancel)
-            .map_err(ReplayRefusal::Admission)?
-            .with_proof_bounds(&subject.proof_bounds)
-            .with_identity_limits(identity);
+        let system = ModelSystem::new_with_cancel(
+            crate::certificate::subject::subject_simulation(subject),
+            cancel,
+        )
+        .map_err(ReplayRefusal::Admission)?
+        .with_proof_bounds(&subject.proof_bounds)
+        .with_identity_limits(identity);
         system.cancel_plan_with(cancel);
         poll_cancel(cancel)?;
         let letters = own_clause_letters(&system, clause, envelope.occurrence_key())?;
@@ -1968,9 +1971,12 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
                 }
             },
         )?;
-        let system = ModelSystem::new_with_cancel(subject.simulation(), cancel)
-            .map_err(ReplayRefusal::Admission)?
-            .with_proof_bounds(&subject.proof_bounds);
+        let system = ModelSystem::new_with_cancel(
+            crate::certificate::subject::subject_simulation(subject),
+            cancel,
+        )
+        .map_err(ReplayRefusal::Admission)?
+        .with_proof_bounds(&subject.proof_bounds);
         system.cancel_plan_with(cancel);
         poll_cancel(cancel)?;
         let letters = clause

@@ -100,7 +100,7 @@ pub fn check_state_graph(
     if shape.is_err() {
         return finish(shape);
     }
-    let simulation = request.subject.simulation();
+    let simulation = crate::certificate::subject::subject_simulation(&request.subject);
     let budgets = Budgets::of(&simulation);
     let system = admit(simulation, &request.subject.proof_bounds)?;
     if request.claim.over().is_none()

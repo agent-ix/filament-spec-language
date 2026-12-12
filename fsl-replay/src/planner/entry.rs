@@ -41,6 +41,7 @@ use crate::not_digitisable::NotDigitisable;
 use crate::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_certification, read_plugin_inconclusive_cause,
 };
+use crate::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
 use crate::proof_result::{
     child, name_order, Certification, DeclineCode, IncompleteCause, InconclusiveCause,
     PluginResultRefusal, ProofBasis, ProofRefusalCause, TerminalRecord, TerminalValue,
@@ -1624,19 +1625,18 @@ fn assemble(
             EntryOrigin::Plugin => {
                 TerminalRecord::from_plugin_proof(index, backend.clone(), basis)?
             }
-            EntryOrigin::FirstParty => TerminalRecord::with_backend(
+            EntryOrigin::FirstParty => settled_record(
                 index,
                 backend.clone(),
                 TerminalValue::Proved {
                     basis,
                     certification: certification.unwrap_or(Certification::Uncertified),
                 },
+                SettledEvidence::default(),
             ),
         },
         (ResultValue::Tested, _) => TerminalRecord::tested(index, backend.clone()),
-        (ResultValue::Refuted, _) => {
-            TerminalRecord::with_backend(index, backend.clone(), TerminalValue::Refuted)
-        }
+        (ResultValue::Refuted, _) => refuted_record(index, backend.clone(), None),
         (ResultValue::Inconclusive, Main::Cause(CauseValue::Inconclusive(cause))) => match origin {
             EntryOrigin::Plugin => {
                 TerminalRecord::from_plugin_inconclusive(index, backend.clone(), cause)?
