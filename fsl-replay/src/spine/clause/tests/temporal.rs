@@ -6301,9 +6301,8 @@ fn source_provision(
 #[trace("FR-125-AC-13")]
 #[test]
 fn a_model_closure_without_initial_states_refuses_before_instances() {
-    use crate::certificate::closure::{
-        check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal,
-    };
+    use crate::ClosureCertificate;
+    use crate::certificate::closure::{check_closure, CertificateRequest, ClosureRefusal};
     use crate::certificate::subject::{
         CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     };
@@ -6383,9 +6382,8 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
 /// omitted unrelated clock reach the empty subject; an invalid selection
 /// refuses the package.
 fn closure_path_reemits_in(library: &str) {
-    use crate::certificate::closure::{
-        check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal,
-    };
+    use crate::ClosureCertificate;
+    use crate::certificate::closure::{check_closure, CertificateRequest, ClosureRefusal};
     use crate::certificate::subject::{
         CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     };

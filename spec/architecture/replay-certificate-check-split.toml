@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# ADR-039 rank 2. This root is independent of all producers and settlement.
+version = 1
+source = "fsl-replay-certificate-check/src"
+
+[ratchet]
+upward = 0
+sideways = 0
+scc_modules = 1
+items_upward = 0
+items_sideways = 0
+
+[[crates]]
+name = "certificate"
+package = "fsl-replay-certificate-check"
+rank = 2
+paths = [
+    "certificate", "contract_check", "execute", "hybrid", "hybrid_replay",
+    "model_check", "not_digitisable", "outcome", "probability_certificate",
+    "probability_certificate_tests", "probability_certificate_wire",
+    "proof_result", "refinement", "request", "smt", "spine", "state_key", "trace_refusal",
+]

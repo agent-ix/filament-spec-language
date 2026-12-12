@@ -129,7 +129,7 @@ fn spine_crates_do_not_import_the_retained_root_frontend_or_protocol_reader() {
             ],
         );
     }
-    for crate_name in ["fsl-package", "fsl-eval", "fsl-replay", "fsl-replay-base", "fsl-replay-spine"] {
+    for crate_name in ["fsl-package", "fsl-eval", "fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"] {
         assert_absent(
             &workspace.join(crate_name).join("src"),
             &[

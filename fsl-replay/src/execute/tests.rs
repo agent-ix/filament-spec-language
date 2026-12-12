@@ -2,7 +2,7 @@
 //! FR-098 (TC-444): the replay executor over real complete-V1 source,
 //! recompiled through the spine.
 
-use crate::execute::refusal::ReplayTargetExt as _;
+use crate::execute::refusal::target_member_pointer;
 use filament_semantic_value::catalog::Category;
 use std::collections::BTreeMap;
 
@@ -17,7 +17,7 @@ use ix_trace_rs::trace;
 
 use super::recompile::{
     check_recorded_modes, locate_refinement_internals, noop_parse_call_count,
-    recompile_with_temporal_selections, reset_noop_parse_calls,
+    reset_noop_parse_calls,
 };
 use super::*;
 use crate::limits::spine_limits::LimitAboveReader;
@@ -565,11 +565,10 @@ fn static_subject_after_recompile(wire: ReplayRequestWire) -> crate::spine::Stat
     let request = crate::request::decoder::decode(wire, limits).expect("request decodes");
     let caller = request_limits(request.stage_limits(), request.accounting_limits(), limits)
         .expect("request limits are valid");
-    let recompiled = recompile_with_temporal_selections(
+    let recompiled = recompile(
         &request,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &caller,
-        &[],
     )
     .expect("request recompiles");
     let checked = recompiled
@@ -1152,7 +1151,7 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
         assert_eq!(**named, target);
         assert_eq!(*entry, crate::ReplayEntry::Replay);
         assert_eq!(*member, TargetMember::Function);
-        assert_eq!(named.member_pointer(), pointer);
+        assert_eq!(target_member_pointer(named), pointer);
         assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
         assert_eq!(refusal.cause(), Some("unknown-member"));
 

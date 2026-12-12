@@ -570,7 +570,7 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
         "fsl_eval_kernel::automaton::capture_vector::CaptureVector",
         "fsl_eval_kernel::automaton::capture_vector::CapturedLane",
-        "fsl_replay::certificate::zone_certificate::AbstractModelJoinSupply",
+        "fsl_replay_certificate_check::certificate::zone_certificate::AbstractModelJoinSupply",
     ] {
         assert!(b12.type_items.contains(&item), "missing {item}");
     }
@@ -2505,7 +2505,7 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
         }
     }
     let mut checker = Vec::new();
-    for root in ["fsl-replay", "fsl-replay-base", "fsl-replay-spine"] {
+    for root in ["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"] {
         files(&repository().join(root).join("src"), &mut checker);
     }
     const CALLS: [&str; 11] = [
@@ -2630,14 +2630,14 @@ fn a_changed_native_value_type_extent_is_named() {
 #[test]
 fn a_changed_native_hybrid_certificate_type_extent_is_named() {
     let changed = read(REQUIREMENT).replace(
-        "- `fsl_replay::hybrid_replay::certificate::wire::Body`",
-        "- `fsl_replay::hybrid_replay::certificate::wire::UndeclaredBody`",
+        "- `fsl_replay_certificate_check::hybrid_replay::certificate::wire::Body`",
+        "- `fsl_replay_certificate_check::hybrid_replay::certificate::wire::UndeclaredBody`",
     );
     let differences = spec::differences(&changed, &data::FSL);
     assert!(has(&differences,
-        "B-12 native interface type items: FR-1051 has fsl_replay::hybrid_replay::certificate::wire::UndeclaredBody, the data does not"));
+        "B-12 native interface type items: FR-1051 has fsl_replay_certificate_check::hybrid_replay::certificate::wire::UndeclaredBody, the data does not"));
     assert!(has(&differences,
-        "B-12 native interface type items: the data has fsl_replay::hybrid_replay::certificate::wire::Body, FR-1051 does not"));
+        "B-12 native interface type items: the data has fsl_replay_certificate_check::hybrid_replay::certificate::wire::Body, FR-1051 does not"));
 }
 
 #[trace("FR-1051-AC-3", "FR-1051-AC-8")]

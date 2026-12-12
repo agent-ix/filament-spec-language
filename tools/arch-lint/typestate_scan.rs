@@ -636,7 +636,7 @@ pub const S3_ENTRY_NAMES: [&str; 6] = [
 /// layer 3 `fsl-semantics` and its `fsl-semantics-library` and
 /// `fsl-semantics-check` members, layer 4
 /// `fsl-package`, layer 5 `fsl-eval` and layer 6 `fsl-replay`.
-pub const LAYER_CRATES: [&str; 8] = [
+pub const LAYER_CRATES: [&str; 9] = [
     "fsl-semantics/src",
     "fsl-semantics-library/src",
     "fsl-semantics-check/src",
@@ -645,13 +645,14 @@ pub const LAYER_CRATES: [&str; 8] = [
     "fsl-replay/src",
     "fsl-replay-base/src",
     "fsl-replay-spine/src",
+    "fsl-replay-certificate-check/src",
 ];
 
 /// Every crate of the FSL build a "whole crate" criterion covers: the root
 /// crate and every workspace library crate. Not scanned: `xtask` and
 /// `tools/arch-lint` (developer tooling) and `fsl-bench` (the benchmark
 /// harness, which builds its fixture keys directly and ships nothing).
-pub const FSL_CRATES: [&str; 15] = [
+pub const FSL_CRATES: [&str; 16] = [
     "src",
     "fsl-foundation/src",
     "fsl-cst/src",
@@ -666,6 +667,7 @@ pub const FSL_CRATES: [&str; 15] = [
     "fsl-replay/src",
     "fsl-replay-base/src",
     "fsl-replay-spine/src",
+    "fsl-replay-certificate-check/src",
     "fsl-analyze/src",
 ];
 
@@ -1061,7 +1063,7 @@ mod tests {
             // This refusal reports the caller's task-set label. It is not
             // an identity preimage and no checked node id is available to
             // TaskSet::new (FR-088-AC-6).
-            if item.file == "fsl-replay/src/certificate/closed_form/task_set.rs"
+            if item.file == "fsl-replay-certificate-check/src/certificate/closed_form/task_set.rs"
                 && item.name == "TaskSetRefusal"
             {
                 continue;

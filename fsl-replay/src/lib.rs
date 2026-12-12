@@ -557,17 +557,21 @@ use fsl_replay_spine::build_inventory;
 mod call_replay_context;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
 pub mod canonical_atom;
-mod certificate;
+use fsl_replay_certificate_check::certificate;
 mod clause_evaluation;
 mod compile_entry;
 mod composite;
-pub mod contract_check;
+pub use fsl_replay_certificate_check::contract_check;
 use fsl_replay_base::exact_probabilistic;
 mod execute;
 #[cfg(test)]
 use fsl_replay_base::heavy_test;
-mod hybrid;
-mod hybrid_replay;
+use fsl_replay_certificate_check::hybrid;
+#[cfg(test)]
+mod hybrid_outcome_tests;
+#[cfg(test)]
+mod probability_outcome_tests;
+use fsl_replay_certificate_check::hybrid_replay;
 use fsl_replay_base::id_text;
 use fsl_replay_base::identity;
 mod instance_records;
@@ -587,7 +591,7 @@ pub use model_check::digital_state_graph::{
 pub use solver_status::SolverStatus;
 pub use task_transition::TaskTransitionTemplate;
 mod monitor_plan;
-mod not_digitisable;
+use fsl_replay_certificate_check::not_digitisable;
 use fsl_replay_spine::object_environment;
 use fsl_replay_spine::object_reference_witness;
 pub mod outcome;
@@ -601,8 +605,8 @@ pub use certificate::plan::{
 };
 pub use fsl_replay_base::plan_certificate_transport;
 pub mod planner;
-mod probability_certificate;
-mod probability_certificate_wire;
+use fsl_replay_certificate_check::probability_certificate;
+use fsl_replay_certificate_check::probability_certificate_wire;
 use fsl_replay_base::product_action;
 mod proof_result;
 pub mod protocol_analysis;
@@ -610,7 +614,20 @@ pub mod refinement;
 pub use refinement::data as refinement_data;
 pub use refinement::ClaimRef;
 mod refinement_query;
-mod request;
+#[cfg(not(test))]
+use fsl_replay_certificate_check::request;
+#[cfg(test)]
+mod request {
+    pub use fsl_replay_certificate_check::request::*;
+    #[path = "../../../fsl-replay-certificate-check/src/request/fixture.rs"]
+    pub(crate) mod fixture;
+    pub(crate) use fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES;
+    pub mod decoder {
+        pub use fsl_replay_certificate_check::request::decoder::*;
+        pub(crate) use super::fixture as tests;
+    }
+    mod facade_tests;
+}
 mod result;
 mod scalar;
 /// Wire values shared by the replay readers and writers.
@@ -955,7 +972,7 @@ pub use certificate::closure::{
     check_protocol_components, CertificateRejection, CertificateRequest, ClosureRefusal,
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
-pub use certificate::product::vocabulary::{HyperProductMember, ProductEvidence};
+pub use fsl_replay_base::certificate::product::vocabulary::{HyperProductMember, ProductEvidence};
 pub use certificate::product::{
     check_model_relation_closure, check_package_hyper_closure, check_product_closure,
     product_state_key, HyperExecutionEdges, HyperSubjectClosure, HyperTransitionEdge,
@@ -1096,6 +1113,8 @@ pub use hybrid::{
     HybridSettlement, HybridSolveRequest, HybridVerdict, OptionRefusal, SolverBudget, SolverResult,
     UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
 };
+#[doc(hidden)]
+pub use hybrid_replay::ProbeOutcome as HybridProbeOutcome;
 pub use hybrid_replay::{
     admit as admit_hybrid_trace, check_certificate as check_hybrid_certificate, exact_replay,
     polynomial_class_gap, read_certificate as read_hybrid_certificate, static_replay,
@@ -1106,7 +1125,7 @@ pub use hybrid_replay::{
     HybridCertificateBody, HybridCertificateBox, HybridCertificateRule, HybridCertificateStep,
     HybridCounterexample, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal,
     HybridTrace, HybridWireRefusal, InitialHull as HybridInitialHull, Interval as HybridInterval,
-    JsonPointer, ModelReader as HybridModelReader, ProbeOutcome as HybridProbeOutcome,
+    JsonPointer, ModelReader as HybridModelReader,
     ProofCoverage as HybridProofCoverage, ReadStop as HybridReadStop,
     Rejection as HybridCertificateRejection, Root, TermLocus, TraceBefore, TraceFault, TraceJump,
     TraceRefusal, TraceState, Tri as HybridTri, UndefinedCause, UndefinedInstant, UndefinedPackage,
@@ -1286,8 +1305,8 @@ pub use proof_result::refinement_values::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
     RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
 };
-pub use refinement::protocol_system::vocabulary::AbstractProtocolSystem;
-pub use refinement::read::vocabulary::{
+pub use fsl_replay_base::refinement::protocol_system::vocabulary::AbstractProtocolSystem;
+pub use fsl_replay_base::refinement::read::vocabulary::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
 };

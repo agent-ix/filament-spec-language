@@ -3,12 +3,12 @@
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_exact::{Cancel, ValueType};
-use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem, NoClaimInstances};
+use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_foundation::budget::OutputAdmission;
+use fsl_replay_certificate_check::certificate::product::ProductInputs as _;
 use ix_trace_rs::implements;
 
 use super::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
-use super::graph_hyper::atom_location;
 use super::graph_settle::{StateGraphMethod, StateGraphRecord};
 use super::settle::{
     row_failed, row_inconclusive, row_proof, row_proved, row_refused, row_refuted, row_stopped_run,
@@ -109,14 +109,8 @@ impl ExistentialRequest<'_, '_> {
         Ok(self.clause)
     }
 
-    fn evaluator(&self) -> &dyn ModelEvaluator {
-        crate::certificate::subject::subject_simulation(&self.original.subject.subjects[0])
-            .input
-            .evaluator
-    }
-
     fn checked_package(&self) -> Option<&fsl_package::CheckedPackage> {
-        match self.original.subject.subjects[0].package {
+        match self.original.subject.subjects.first()?.package {
             crate::SubjectPackage::Source { package, .. } => Some(package),
             crate::SubjectPackage::Package(_) => None,
         }
@@ -156,12 +150,75 @@ fn settle_existential_from(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
-    let clause = original.hyper_clause()?;
+    // Closed finite outcomes use the existing finite evaluator. Graph evidence
+    // always goes through the checker's own alias, including instance binding.
+    if matches!(
+        &instance.outcome,
+        ExistentialOutcome::ClosedWitnessed { .. } | ExistentialOutcome::Trapped { .. }
+    ) {
+        let clause = original.hyper_clause()?;
+        if clause.profile()
+            == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+        {
+            let owned = original.model_subjects();
+            let [subject] = owned.as_slice() else {
+                return Err(ProductClosureRefusal::Input("HP-5-subject").into());
+            };
+            let alias = clause
+                .identity()
+                .aliases()
+                .first()
+                .ok_or(ProductClosureRefusal::Input("HP-5-subject"))?;
+            let system = ModelSystem::for_alias(subject.simulation.clone(), alias.as_str())
+                .map_err(|_| ProductClosureRefusal::Input("HP-5-subject"))?;
+            let (instance, over) =
+                bind_checked(instance, &clause, |ty| system.claim_instances(ty))?;
+            let request = ExistentialRequest {
+                original,
+                clause: &clause,
+            };
+            return Ok(settle_closed(
+                request, &system, over, instance, method, cancel,
+            )?);
+        }
+    }
+    let checked = super::graph_hyper::ExistentialCheckSubject::from_request(original)?;
     let request = ExistentialRequest {
         original,
-        clause: &clause,
+        clause: checked.clause(),
     };
-    settle_existential_read(request, instance, method, output_owner, cancel)
+    settle_existential_read(request, &checked, instance, method, output_owner, cancel)
+}
+
+#[implements("FR-181-AC-8")]
+fn bind_checked(
+    instance: ExistentialInstanceOutcome,
+    clause: &CheckedHyperClause,
+    mut admitted: impl FnMut(
+        &ValueType,
+    )
+        -> Result<fsl_eval::simulation::model::ClaimInstances, NoClaimInstances>,
+) -> Result<
+    (
+        ExistentialInstanceOutcome,
+        Vec<fsl_eval::model_subject::ModelInstance>,
+    ),
+    ExistentialSettlementRefusal,
+> {
+    bind_instance(instance, clause.parameters(), |parameter| {
+        admitted(&ValueType::Reference(parameter.object().clone())).map_err(|refusal| match refusal
+        {
+            NoClaimInstances::NotSimulated(refusal) => match refusal.allocation_requested() {
+                Some(requested) => ProductClosureRefusal::NativeConstruction(
+                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                ),
+                None => ProductClosureRefusal::Input("HP-5-universe"),
+            },
+            NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
+                ProductClosureRefusal::Input("HP-5-instance")
+            }
+        })
+    })
 }
 
 /// Resolve a binding without consuming any native source on binding refusal.
@@ -216,50 +273,14 @@ fn bind_instance(
 #[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17", "FR-090-AC-27")]
 fn settle_existential_read(
     request: ExistentialRequest<'_, '_>,
+    checked: &super::graph_hyper::ExistentialCheckSubject<'_>,
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
     let clause = request.clause()?;
-    let owned = request.original.model_subjects();
-    let subjects = owned.as_slice();
-    let [subject] = subjects else {
-        return Err(ProductClosureRefusal::Input("HP-5-subject").into());
-    };
-    let alias = clause
-        .identity()
-        .aliases()
-        .first()
-        .ok_or(ProductClosureRefusal::Input("HP-5-subject"))?;
-    let system = ModelSystem::for_alias(subject.simulation.clone(), alias.as_str())
-        .map_err(|_| ProductClosureRefusal::Input("HP-5-subject"))?;
-    let (instance, over) = bind_instance(instance, clause.parameters(), |parameter| {
-        system
-            .claim_instances(&ValueType::Reference(parameter.object().clone()))
-            .map_err(|refusal| match refusal {
-                NoClaimInstances::NotSimulated(refusal) => match refusal.allocation_requested() {
-                    Some(requested) => ProductClosureRefusal::NativeConstruction(
-                        fsl_eval::simulation::ExpansionStop::allocation(requested),
-                    ),
-                    None => ProductClosureRefusal::Input("HP-5-universe"),
-                },
-                NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
-                    ProductClosureRefusal::Input("HP-5-instance")
-                }
-            })
-    })?;
-    if clause.profile()
-        == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
-        && matches!(
-            &instance.outcome,
-            ExistentialOutcome::ClosedWitnessed { .. } | ExistentialOutcome::Trapped { .. }
-        )
-    {
-        return Ok(settle_closed(
-            request, &system, over, instance, method, cancel,
-        )?);
-    }
+    let (instance, over) = bind_checked(instance, clause, |ty| checked.claim_instances(ty))?;
     let mut evidence = None;
     let mut undefined = None;
     let mut end = None;
@@ -276,20 +297,7 @@ fn settle_existential_read(
                       decided: Row,
                       contract_name: Option<&str>|
      -> Result<Row, ProductClosureRefusal> {
-        let replayed = super::graph_hyper::replay_evidence(
-            &system,
-            request.evaluator(),
-            request.checked_package(),
-            contract_name,
-            clause,
-            &candidate,
-            method.limits.limits.max_states,
-            method.limits.limits.max_transitions,
-            method.limits.max_automaton_states,
-            subject.simulation.expansion.max_candidates,
-            request.meter(),
-            cancel,
-        );
+        let replayed = checked.replay(contract_name, &candidate, &method.limits, cancel);
         Ok(match replayed {
             Ok(result) => match result.settlement {
                 GraphReplaySettlement::Reproduced => {
@@ -431,7 +439,9 @@ fn settle_existential_read(
                 transition: finding.site.transition.clone(),
                 state_key: finding.site.state_key.clone(),
                 locus: match &finding.site.locus {
-                    UndefinedLocus::Atom(atom) => atom_location(clause, *atom).cloned(),
+                    UndefinedLocus::Atom(atom) => clause
+                        .condition(*atom)
+                        .map(|condition| condition.body().root().location().clone()),
                     UndefinedLocus::Contract(name) => request.contract_location(name),
                     _ => None,
                 },
@@ -529,10 +539,13 @@ fn settle_closed(
             instance: found.clone(),
         })
         .collect();
-    let letters =
-        CheckedHyperLetters::for_evaluator(request.evaluator(), evaluator_clause, vec![system])
-            .map_err(|_| ProductClosureRefusal::Input("HP-5-letters"))?;
-    let matcher = CheckedStepMatch::for_evaluator(request.evaluator(), evaluator_clause);
+    let letters = CheckedHyperLetters::for_evaluator(
+        system.input().evaluator,
+        evaluator_clause,
+        vec![system],
+    )
+    .map_err(|_| ProductClosureRefusal::Input("HP-5-letters"))?;
+    let matcher = CheckedStepMatch::for_evaluator(system.input().evaluator, evaluator_clause);
     let depth =
         horizon(evaluator_clause.formula()).ok_or(ProductClosureRefusal::Input("HP-5-horizon"))?;
     let mut evidence = None;

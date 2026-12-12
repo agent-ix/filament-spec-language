@@ -1,0 +1,64 @@
+[package]
+name = "fsl-replay-certificate-check"
+version = "0.2.4"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "ADR-039 rank 2 independent certificate checking and replay request admission."
+
+[features]
+default = []
+test-support = ["fsl-package/test-support", "fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
+
+[dependencies]
+fsl-replay-base = { workspace = true }
+fsl-replay-spine = { workspace = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+fsl-cst = { path = "../fsl-cst" }
+fsl-eval = { path = "../fsl-eval" }
+fsl-forms = { path = "../fsl-forms" }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-package = { path = "../fsl-package" }
+fsl-package-read = { path = "../fsl-package-read" }
+fsl-package-base = { workspace = true, features = ["std"] }
+fsl-semantics = { path = "../fsl-semantics" }
+fsl-route = { path = "../fsl-route" }
+filament-exact = { workspace = true }
+filament-specification = { workspace = true }
+filament-contract-model = { workspace = true }
+filament-checked = { workspace = true }
+filament-semantic-value = { workspace = true }
+filament-eval = { workspace = true }
+filament-walk = { workspace = true }
+thiserror = "2.0.20"
+num-bigint = "0.4.8"
+num-integer = "0.1.47"
+num-traits = "0.2.19"
+filament-canonical = { workspace = true, features = ["serde_json"] }
+base64 = "0.22"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+serde_path_to_error = "0.1.20"
+jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
+
+[dev-dependencies]
+fsl-replay-base = { workspace = true, features = ["test-support"] }
+fsl-replay-spine = { workspace = true, features = ["test-support"] }
+fsl-model-intake = { path = "../fsl-model-intake" }
+filament-checked = { workspace = true, features = ["test-support"] }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+filament-exact = { workspace = true, features = ["test-support"] }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+# FR-063: `xtask seam-probe` builds this crate under `--cfg seam_probe --cfg
+# seam_probe_downstream --cfg seam_probe_eval_downstream`, which reports its
+# own seam, and the root crate adds `--cfg seam_probe_replay_downstream`,
+# which gives that seam its probe arm.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)", "cfg(seam_probe_downstream)", "cfg(seam_probe_eval_downstream)", "cfg(seam_probe_replay_downstream)", "cfg(kani)"] }
+
+[lints.clippy]
+all = "deny"

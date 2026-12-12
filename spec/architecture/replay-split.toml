@@ -33,10 +33,10 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 2
+upward = 0
 sideways = 0
-scc_modules = 14
-items_upward = 3
+scc_modules = 10
+items_upward = 0
 items_sideways = 0
 
 [[crates]]
@@ -219,7 +219,7 @@ name = "engine"
 package = "fsl-replay-engine"
 rank = 3
 paths = [
-    "refinement_query", "refinement::protocol_witness", "refinement::step_view",
+    "refinement_query", "refinement", "refinement::protocol_witness", "refinement::step_view",
     "compile_entry", "composite", "execute", "instance_records",
     "model_check", "monitor_plan", "protocol_analysis",
     "scalar", "scalar_smt", "statistical", "value_check",
@@ -237,8 +237,8 @@ paths = [
     "probability_certificate::region_key::claim_clock_place",
     "certificate::timed_explore", "proof_result::plugin_read",
     "request::decoder", "request::host_allocation_tests",
-    "refinement", "contract_check", "not_digitisable",
-    "execute::recompile", "execute::refusal",
+    "contract_check", "not_digitisable",
+    "execute::recompile", "execute::refusal", "execute::compilation",
     "model_check::finite_hyper_replay", "model_check::graph_evidence_read",
     "model_check::graph_hyper", "model_check::graph_replay", "model_check::hyper_replay",
     "model_check::race_replay", "model_check::refinement_replay", "model_check::replay",
@@ -271,7 +271,7 @@ paths = [
 name = "outcome"
 package = "fsl-replay-outcome"
 rank = 5
-paths = ["outcome"]
+paths = ["outcome", "hybrid_outcome_tests", "probability_outcome_tests"]
 
 [[crates]]
 name = "planner"

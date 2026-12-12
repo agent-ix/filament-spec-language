@@ -4,6 +4,7 @@
 //! a settlement's own record (ADR-039). They are settle, not envelopes.
 
 use filament_exact::ObjectReference;
+use fsl_replay_certificate_check::probability_certificate::InitialCoverage as _;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 

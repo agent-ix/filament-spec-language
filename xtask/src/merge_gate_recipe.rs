@@ -776,6 +776,46 @@ const RULES: &[Rule] = &[
         threads: None,
     },
     Rule {
+        prefix: "fsl-replay-certificate-check/src/",
+        package: Some("fsl-replay-certificate-check"),
+        lib: Some(LibRule::SourceModule),
+        it_filters: REPLAY_CONSUMERS,
+        large_input: &[],
+        note: None,
+        skips: &[],
+        threads: None,
+    },
+    Rule {
+        prefix: "fsl-replay-certificate-check/src/certificate",
+        package: Some("fsl-replay-certificate-check"),
+        lib: Some(LibRule::SourceModule),
+        it_filters: REPLAY_PROBABILITY_CONSUMERS,
+        large_input: &[],
+        note: None,
+        skips: &[],
+        threads: None,
+    },
+    Rule {
+        prefix: "fsl-replay-certificate-check/src/probability_certificate",
+        package: Some("fsl-replay-certificate-check"),
+        lib: Some(LibRule::SourceModule),
+        it_filters: REPLAY_PROBABILITY_CONSUMERS,
+        large_input: &[],
+        note: None,
+        skips: &[],
+        threads: None,
+    },
+    Rule {
+        prefix: "fsl-replay-certificate-check/src/request",
+        package: Some("fsl-replay-certificate-check"),
+        lib: Some(LibRule::SourceModule),
+        it_filters: REPLAY_PROBABILITY_CONSUMERS,
+        large_input: &[],
+        note: None,
+        skips: &[],
+        threads: None,
+    },
+    Rule {
         prefix: "fsl-replay/src/",
         package: Some("fsl-replay"),
         lib: Some(LibRule::SourceModule),
@@ -3277,7 +3317,7 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
     }
     if matches!(
         package,
-        "fsl-analyze" | "fsl-package" | "fsl-replay" | "fsl-semantics-check" | "fsl-command"
+        "fsl-analyze" | "fsl-package" | "fsl-replay" | "fsl-replay-certificate-check" | "fsl-semantics-check" | "fsl-command"
     ) {
         match package {
             "fsl-analyze" => {
@@ -3297,9 +3337,10 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
                 apply_it_filters(workspace_root, PACKAGE_CONSUMERS, None, recipe)?;
                 add_package_replay_controls(recipe);
             }
-            "fsl-replay" => {
-                if let Some(rule) = matching_rule("fsl-replay/src/fallback.rs") {
-                    apply_rule(workspace_root, "fsl-replay/src/fallback.rs", rule, recipe)?;
+            "fsl-replay" | "fsl-replay-certificate-check" => {
+                let fallback = format!("{package}/src/fallback.rs");
+                if let Some(rule) = matching_rule(&fallback) {
+                    apply_rule(workspace_root, &fallback, rule, recipe)?;
                 }
                 apply_it_filters(workspace_root, &[PROBABILITY_CHECK_MODULES], None, recipe)?;
                 add_library(recipe, package, "execute::".to_owned(), true);

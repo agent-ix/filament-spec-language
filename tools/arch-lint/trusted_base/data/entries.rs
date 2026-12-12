@@ -154,7 +154,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     call("P-11", "fsl_replay_base::hybrid_replay::trace::admit", 3),
     call(
         "P-11",
-        "fsl_replay::hybrid_replay::class::polynomial_class_gap",
+        "fsl_replay_certificate_check::hybrid_replay::class::polynomial_class_gap",
         1,
     ),
     call(

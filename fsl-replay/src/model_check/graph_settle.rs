@@ -20,9 +20,8 @@ use ix_trace_rs::implements;
 
 use crate::certificate::closure::TemporalCertificateCheck;
 use crate::certificate::settlement::ModelCheckSettlementError;
-use crate::certificate::state_graph::{
-    check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
-};
+use crate::certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
+use crate::StateGraphCertificate;
 use crate::execute::ReplayRefusal;
 use crate::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use crate::limits::model_check_limits::ModelCheckLimits;
