@@ -227,6 +227,21 @@ can also be enabled without `test`.
 | FR-059-AC-24 | For a plan file's mirrored-module owner table, the source check fails when a module of a listed name under the plan's source is planned for a crate the entry does not list, or when a workspace crate root other than the plan's source and the entry's listed sources holds a root module of that name. | Test |
 | FR-059-AC-25 | For a crate-split plan that names its packages, `arch-lint crate-split` fails when a package other than the facade and its split crates depends on a split crate, when the facade re-exports a widened item, when a widened item has no caller in the higher crate its `widened` row names, when a `#[doc(hidden)] pub` item of a split crate has no `widened` row, and when such a row names no such item (ADR-039 criterion 3). During extraction, a row may name the physical facade as its caller only when a non-test reference occurs in a module or item whose longest ownership-plan prefix has a higher rank than the defining split crate; an import alone or an unclassified caller does not suffice. Nested inline modules and item-specific prefixes participate in that lookup. The check follows private aliases and Serde deserialize_with paths. A hidden extension trait imported as _ requires a reference to a member in the importing scope. A method or field counts as called when the named crate has a call or access of the same bare name, whatever its receiver; a facade occurrence must also meet that rank check. | Test |
 
+AC-25 also admits one explicitly typed `test_support` item, distinct from a
+normal widening: `fsl_replay_clause::test_support::undefined_finite_kernel_report`.
+It is an ordinary public, default-off `test-support` operation with exactly no
+parameters, generics or receiver, returning the existing public
+`spine::clause::ClauseRunReport`. Its fixed canonical Undefined finite fixture
+uses the unchanged private source runner; no source, flag, callback, evidence,
+constructor or other configurable input is admitted. The record names its four
+actual registered facade test functions, which must call it directly. Missing,
+invented, import-only, unregistered or production callers fail, as do facade
+re-exports (including module aliases and globs), an ungated operation, a wrong
+return type or a default-enabled feature. The existing
+`no_shipped_dependency_enables_test_support` guard additionally proves that no
+normal or build dependency activates the feature. This closed scenario grants
+no general test-support waiver and does not alter normal widened-item rules.
+
 ## Dependencies
 
 - ADR-011 §3 FB-05, FB-11 and §7.1 T-12
