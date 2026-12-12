@@ -48,11 +48,11 @@ use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_replay::RegionKey;
 use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use fsl_replay_base::probability_certificate::document::vocabulary::{
     TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
+use fsl_replay_base::probability_certificate::region_key::types::RegionKey;
 use fsl_replay_base::probability_certificate::region_key::types::{
     ClaimClock, ClockPlace, Corner, RegionClock,
 };

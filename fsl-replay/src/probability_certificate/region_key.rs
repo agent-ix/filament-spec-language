@@ -15,9 +15,9 @@ use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use super::MonitorMember;
-
-use super::{canonical_json, DigitalTail, ExactProbabilityGraphError, ProbabilityProductKey};
+#[cfg(test)]
+use super::DigitalTail;
+use super::{canonical_json, ExactProbabilityGraphError, ProbabilityProductKey};
 use super::{GeneralLongRunControl, ModelKeyScope};
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use filament_exact::Cancel;
@@ -25,7 +25,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
 
 use fsl_replay_base::probability_certificate::region_key::types;
-pub use types::{ClaimClock, ClockPlace, Corner, RegionClock};
+pub use types::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
 
 fn claim_clock_cap(claim: ClaimClock) -> Option<u64> {
     match claim {
@@ -41,33 +41,6 @@ fn claim_clock_place(claim: ClaimClock) -> Option<ClockPlace> {
         ClaimClock::Deadline { place, .. } => Some(place),
         ClaimClock::Elapsed { place, .. } => place,
     }
-}
-
-/// The checked semantic components of one region or boundary-region key.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RegionKey {
-    /// The checked claim's `over` binding, or `None` when there is no binding.
-    pub binding: Option<Value>,
-    /// The complete non-clock simulation-state form.
-    pub discrete: Value,
-    /// FR-196's closed time-unit form.
-    pub unit: Value,
-    /// The FR-196 LCD scale of the constraint constants.
-    pub scale: u64,
-    /// Every model clock; the encoder orders them by their identity bytes.
-    pub clocks: Vec<RegionClock>,
-    /// The clocks the claim adds.
-    pub claim_clocks: Vec<ClaimClock>,
-    /// TS-5 tail control for the state.
-    pub tail: DigitalTail,
-    /// The checked claim's monitor state, or `None` when it has no monitor.
-    pub monitor: Option<MonitorMember>,
-    /// The checked claim's exact measure accumulator, if present.
-    pub accumulator: Option<Value>,
-    /// The actual pending draw control, if present.
-    pub pending: Option<Value>,
-    /// The corner, for a boundary-region key; `None` for a region key.
-    pub corner: Option<Corner>,
 }
 
 /// Whether `monitor` is FR-196's `["window",residual]` member.

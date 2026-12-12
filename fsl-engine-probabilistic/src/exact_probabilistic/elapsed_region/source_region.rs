@@ -4,7 +4,7 @@
 use super::*;
 use crate::exact_probabilistic::region::Region;
 use fsl_eval::simulation::model::ModelSimState;
-use fsl_replay::RegionKey;
+use fsl_replay_base::probability_certificate::region_key::types::RegionKey;
 use fsl_replay_base::probability_certificate::region_key::types::{ClockPlace, RegionClock};
 use fsl_replay_base::probability_certificate::vocabulary::DigitalTail;
 

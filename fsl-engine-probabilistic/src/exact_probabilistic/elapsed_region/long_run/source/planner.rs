@@ -5,9 +5,9 @@ use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::ScheduledIdentity;
-use fsl_replay::GeneralLongRunControl;
 #[cfg(test)]
 use fsl_replay::ProbabilityKeyAdmission;
+use fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::product_action::{ProbabilityProductKey, Schedule};
 use ix_trace_rs::implements;

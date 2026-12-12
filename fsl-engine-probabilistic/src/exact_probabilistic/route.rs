@@ -87,7 +87,7 @@ pub trait ProbabilityFunding<'a>: fsl_eval::simulation::model::ModelRestoreBudge
     )]
     fn ordinary_region_key(
         &mut self,
-        key: &fsl_replay::RegionKey,
+        key: &fsl_replay_base::probability_certificate::region_key::types::RegionKey,
         model: &[u8],
         clocks: &[Vec<u8>],
         binding: Option<&filament_exact::ObjectReference>,
@@ -154,8 +154,8 @@ pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
     )]
     fn general_region_key(
         &mut self,
-        key: &fsl_replay::RegionKey,
-        control: &fsl_replay::GeneralLongRunControl,
+        key: &fsl_replay_base::probability_certificate::region_key::types::RegionKey,
+        control: &fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
         pending: Option<&[u8]>,
         model: &[u8],
         clocks: &[Vec<u8>],
@@ -167,9 +167,12 @@ pub trait FundedProbability<'a>: ProbabilityFunding<'a> {
     /// Copy an original native control under this same admission.
     fn clone_general_control(
         &mut self,
-        control: &fsl_replay::GeneralLongRunControl,
+        control: &fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
         identity: IdentityLimits,
-    ) -> Result<fsl_replay::GeneralLongRunControl, ModelKeyError>;
+    ) -> Result<
+        fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl,
+        ModelKeyError,
+    >;
 }
 
 /// Each condition a row of the table tests, as EN-5 reads it.

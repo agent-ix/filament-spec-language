@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::{
     ClockValuation, ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem, PredicateReading,
     TimedState, TimedStop, TimedSystem,
 };
-use fsl_replay::GeneralLongRunControl;
+use fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl;
 use fsl_replay_base::probability_certificate::document::vocabulary::{
     ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
 };

@@ -9,6 +9,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use fsl_eval::simulation::model::ModelKeyError;
+pub use fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use fsl_replay_base::product_action::ScheduleExt as _;
 use ix_trace_rs::implements;
@@ -29,69 +30,6 @@ pub use envelope::{
     write_general_long_run_reset_probability_certificate, GeneralLongRunDocument,
     ProbabilityLimitReading,
 };
-
-/// The seven closed General monitor stages. References retain complete native
-/// keys; schedules retain their original raw canonical owner.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum GeneralLongRunControl {
-    /// An original actual position.
-    Ready {
-        /// Predicate held at this position.
-        held: bool,
-    },
-    /// Free waiting before the current plan is committed.
-    Free {
-        /// Predicate inherited from the actual position.
-        held: bool,
-        /// The original ready position, never a later free-wait position.
-        ready: ProbabilityProductKey,
-    },
-    /// The full current Given vector, public before any free proposal.
-    Given {
-        /// Predicate inherited from the actual position.
-        held: bool,
-        /// Original ready position.
-        ready: ProbabilityProductKey,
-        /// Complete Given vector in strictly increasing Schedule order.
-        given: Vec<(Schedule, u64)>,
-    },
-    /// Committed original minimum tie at the actual pre-fire corner.
-    Fire {
-        /// Predicate inherited from the actual position.
-        held: bool,
-        /// Original ready position.
-        ready: ProbabilityProductKey,
-        /// Immutable complete Given vector.
-        given: Vec<(Schedule, u64)>,
-        /// Original nonempty minimum tie in strictly increasing Schedule order.
-        tie: Vec<Schedule>,
-    },
-    /// Physical waiting under one committed plan.
-    Wait {
-        /// Predicate inherited from the actual position.
-        held: bool,
-        /// Immutable target fire key.
-        fire: ProbabilityProductKey,
-    },
-    /// Remaining due identities, retaining the original fire law.
-    Tied {
-        /// Predicate at the latest actual position.
-        held: bool,
-        /// Original fire key, never a previous tied key.
-        fire: ProbabilityProductKey,
-        /// Nonempty remaining due identities in strictly increasing order.
-        remaining: Vec<Schedule>,
-    },
-    /// One selected operation with its public pending draw in the key.
-    Operation {
-        /// Predicate inherited from the physical pre-position.
-        held: bool,
-        /// Complete physical pre-position.
-        physical_pre: ProbabilityProductKey,
-        /// Original operation identity, including nonrandom arguments.
-        identity: Box<Schedule>,
-    },
-}
 
 #[derive(Clone, Copy)]
 enum Stage {
@@ -388,22 +326,6 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
         cancel: &filament_exact::Cancel,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         read_key_with_scope(text, &ModelKeyScope::new(identity, budget, cancel)).map(|(key, _)| key)
-    }
-}
-
-impl GeneralLongRunControl {
-    /// The held predicate; an inactive instance uses the false sentinel.
-    #[implements("FR-920-AC-11", "FSpec-FR-725-AC-14")]
-    pub fn held(&self) -> bool {
-        match self {
-            Self::Ready { held }
-            | Self::Free { held, .. }
-            | Self::Given { held, .. }
-            | Self::Fire { held, .. }
-            | Self::Wait { held, .. }
-            | Self::Tied { held, .. }
-            | Self::Operation { held, .. } => *held,
-        }
     }
 }
 

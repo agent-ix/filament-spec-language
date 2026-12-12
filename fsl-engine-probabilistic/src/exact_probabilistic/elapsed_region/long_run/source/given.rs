@@ -5,7 +5,7 @@ use filament_checked::model::probabilistic::DelayDistribution;
 use filament_exact::{Integer, Rational, RationalArithmetic};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::ModelRestoreBudget;
-use fsl_replay::GeneralLongRunControl;
+use fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl;
 use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
 use fsl_replay_base::probability_certificate::vocabulary::DigitalTail;
 use ix_trace_rs::implements;

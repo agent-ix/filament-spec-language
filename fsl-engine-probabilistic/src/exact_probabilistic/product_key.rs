@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's independent timed ProductKey encoders (FR-196, FR-920).
 
-use fsl_replay::RegionKey;
 use fsl_replay_base::probability_certificate::monitor_member::MonitorMember;
 use fsl_replay_base::probability_certificate::region_key::types::ClaimClock;
+use fsl_replay_base::probability_certificate::region_key::types::RegionKey;
 use fsl_replay_base::probability_certificate::vocabulary::{DigitalProductKeyInput, DigitalTail};
 use fsl_replay_base::product_action::ProbabilityProductKey;
 use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
