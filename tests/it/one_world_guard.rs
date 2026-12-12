@@ -32,11 +32,11 @@ const WORLDS: &[(&str, &str)] = &[
     ),
     // A different shape on purpose.
     (
-        "fsl-analyze/tests/it/monitor_inputs.rs",
+        "fsl-command/tests/it_monitor/monitor_inputs.rs",
         "three compiled units and their documents",
     ),
     (
-        "fsl-analyze/tests/it/monitor_incremental.rs",
+        "fsl-command/tests/it_monitor/monitor_incremental.rs",
         "a unit, its sources and clock selections",
     ),
     (
@@ -106,7 +106,7 @@ const FIXTURE_USERS: &[&str] = &[
     "fsl-analyze/tests/it/model_check.rs",
     "fsl-analyze/tests/it/model_instances.rs",
     "fsl-analyze/tests/it/model_world.rs",
-    "fsl-analyze/tests/it/monitor.rs",
+    "fsl-command/tests/it_monitor/monitor.rs",
     "fsl-analyze/tests/it/prob_world.rs",
     "fsl-analyze/tests/it/protocol_roles.rs",
     "fsl-analyze/tests/it/reduction_world.rs",
