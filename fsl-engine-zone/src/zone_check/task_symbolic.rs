@@ -39,7 +39,6 @@ use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskSchedulerControl, TaskTransitionTemplate,
-    TaskTransitionTemplateWire,
 };
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -196,6 +195,8 @@ type Done<T> = Result<T, Failure>;
 /// `budget` and choosing the least scale that makes every constant an
 /// integer. A rescaled attempt starts over; what the dropped attempt charged
 /// stays charged.
+/// `same_identity` compares finite transition templates for subtraction-row
+/// deduplication.
 ///
 /// # Errors
 ///
@@ -205,6 +206,7 @@ type Done<T> = Result<T, Failure>;
 pub fn explore(
     automaton: &TaskAutomaton<'_, '_, '_>,
     budget: &Budget,
+    same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
 ) -> Result<SymbolicGraph, SymbolicStop> {
     match automaton.certification() {
         Ok(()) => {}
@@ -217,7 +219,7 @@ pub fn explore(
     }
     let mut scale = BigInt::one();
     loop {
-        match Explorer::run(automaton, &scale, budget) {
+        match Explorer::run(automaton, &scale, budget, same_identity) {
             Ok(graph) => return Ok(graph),
             Err(Failure::Stop(stop)) => return Err(stop),
             Err(Failure::Rescale(Rescale(denominator))) => {
@@ -303,6 +305,7 @@ struct Explorer<'t, 's, 'a, 'c> {
     automaton: &'t TaskAutomaton<'t, 's, 'a>,
     scale: &'c BigInt,
     budget: &'c Budget,
+    same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     dim: usize,
     ceilings: Vec<BigInt>,
     diagonals: Vec<Diagonal>,
@@ -797,6 +800,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         automaton: &'t TaskAutomaton<'t, 's, 'a>,
         scale: &'c BigInt,
         budget: &'c Budget,
+        same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     ) -> Done<SymbolicGraph> {
         let mut ceilings = Vec::new();
         for clock in automaton.clocks() {
@@ -817,6 +821,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             automaton,
             scale,
             budget,
+            same_identity,
             dim: automaton.clocks().len() + 1,
             ceilings: ceilings.clone(),
             diagonals,
@@ -1128,7 +1133,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             let known = self.graph.subtractions.iter().any(|own| {
                 own.clock == row.clock
                     && own.constant == row.constant
-                    && own.template.same_identity(&row.template)
+                    && (self.same_identity)(&own.template, &row.template)
             });
             if !known {
                 self.graph.subtractions.push(row);

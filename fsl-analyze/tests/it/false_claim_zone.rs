@@ -203,7 +203,11 @@ fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_sta
     let product = TaskProductSystem::new(timed, "OFp").expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
     assert!(matches!(
-        explore_task_symbolic(&automaton, &budget(&[], &Cancel::new())),
+        explore_task_symbolic(
+            &automaton,
+            &budget(&[], &Cancel::new()),
+            <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
+        ),
         Err(SymbolicStop::Missed)
     ));
 }

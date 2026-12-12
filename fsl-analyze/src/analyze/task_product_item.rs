@@ -940,7 +940,11 @@ fn prove<'a>(
                 budget.bound(Setting::AnalysisRetainedBytes),
             )
         });
-        let graph = match crate::zone_check::explore_task_symbolic(&automaton, &budget) {
+        let graph = match crate::zone_check::explore_task_symbolic(
+            &automaton,
+            &budget,
+            <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
+        ) {
             Ok(graph) => graph,
             Err(SymbolicStop::Uncertified | SymbolicStop::Missed) => {
                 return TaskProof {
