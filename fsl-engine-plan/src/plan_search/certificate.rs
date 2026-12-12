@@ -39,6 +39,7 @@ pub struct CheckedPackagePlanCertificateChecker<'a, E: std::fmt::Debug, T> {
 
 impl<'a, E: std::fmt::Debug, T> CheckedPackagePlanCertificateChecker<'a, E, T> {
     /// Bind the caller's independent checker to the checked package and synthesis.
+    #[implements("FR-1051-AC-4")]
     pub fn new(
         subject: CheckedSubject<'a>,
         synthesis: &'a CheckedSynthesis,

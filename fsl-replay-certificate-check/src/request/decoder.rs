@@ -421,6 +421,7 @@ impl ReplayRequest {
     }
 
     /// Recheck the job after its cancellation poll, before either route consumes inputs.
+    #[implements("FR-071-AC-5", "FR-071-AC-7")]
     pub fn validate_execution(
         &self,
         limits: ReplayLimits,

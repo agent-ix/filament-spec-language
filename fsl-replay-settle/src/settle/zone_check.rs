@@ -176,6 +176,7 @@ type CheckInputs<'a, S> = Result<
 >;
 
 /// Read the stored shape before requesting the provision, preserving refusal order.
+#[implements("FR-235-AC-2", "FR-430-AC-8")]
 fn settle_certificate<'a, S: Clone + Eq>(
     stored: &StoredZoneCertificate<ItemObligation<S>>,
     inputs: impl FnOnce() -> CheckInputs<'a, S>,

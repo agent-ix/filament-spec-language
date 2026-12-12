@@ -623,6 +623,7 @@ impl<E> PlanRenderFailure<E> {
 ///
 /// Request decoding and outcome rendering remain at the `fsl-command` edge.
 #[implements("FR-1012-AC-12", "FR-1011-AC-1")]
+#[implements("FR-1051-AC-4")]
 pub fn execute_plan_with<T, E>(
     input: PlanExecutionInput<'_>,
     render: impl FnOnce(

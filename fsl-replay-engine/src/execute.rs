@@ -765,6 +765,7 @@ impl ParseCallCounter for CallerParseCounts<'_> {
     "FSpec-FR-323-AC-51",
     "FSpec-FR-336-AC-21"
 )]
+#[implements("FR-071-AC-7")]
 fn replay_from_checked_package(
     request: Result<ReplayRequest, ReplayRequestRefusal>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -1115,6 +1116,7 @@ fn strict_projection_refusal(
 #[implements("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
 #[implements("FR-071-AC-33")]
 #[implements("FR-276-AC-1")]
+#[implements("FR-071-AC-5", "FR-071-AC-7")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     request: Result<ReplayRequest, ReplayRequestRefusal>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,

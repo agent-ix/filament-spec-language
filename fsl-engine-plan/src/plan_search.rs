@@ -1713,6 +1713,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
 
     /// Build the result of a complete exploration.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements("FR-1011-AC-2")]
     fn settle(
         mut self,
     ) -> Result<PlanResult<O::Step, O::Stop, O::Retained>, PlanSearchError<O::Stop>> {

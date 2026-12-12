@@ -7,6 +7,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem, Sha
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::Budget;
 use fsl_foundation::setting::Setting;
+use ix_trace_rs::implements;
 
 use crate::plan_certificate_transport::{CertificateObjective, PlanCertificateTransport};
 
@@ -244,6 +245,7 @@ impl Certificate {
 }
 
 /// Construct the checker-owned reader and verify a data-only certificate.
+#[implements("FR-1051-AC-4", "FR-1051-AC-16", "FR-755-AC-2")]
 pub fn check_plan_certificate(
     request: PlanCertificateCheckRequest<'_>,
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
@@ -312,6 +314,7 @@ pub fn check_plan_certificate(
 /// Check the base transport through a checker-owned rule implementation.
 /// The production entry supplies the checked-package reader; checker tests
 /// supply local rule doubles against the same transport and algorithm.
+#[implements("FR-755-AC-2", "FR-1051-AC-16")]
 fn check_with_rules<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,

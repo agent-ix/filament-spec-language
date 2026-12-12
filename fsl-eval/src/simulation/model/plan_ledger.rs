@@ -3,6 +3,7 @@
 
 use super::{DiagnosticAccounting, ModelSystem};
 use filament_exact::{Meter, ScalarLimits};
+use ix_trace_rs::implements;
 use std::sync::{Arc, Mutex};
 
 /// Accounting only. No subject, model, state or operation travels with the charges.
@@ -21,6 +22,7 @@ impl PlanLedger {
 
 impl ModelSystem<'_> {
     /// Retain the active ledger for an independent check of this search.
+    #[implements("FR-1011-AC-2")]
     pub fn plan_ledger(&self) -> PlanLedger {
         PlanLedger {
             meter: Arc::clone(&self.shared_meter),
@@ -36,6 +38,7 @@ impl ModelSystem<'_> {
     }
 
     /// Keep all prior charges when the fresh reader begins checking.
+    #[implements("FR-1011-AC-2")]
     pub fn with_plan_ledger(mut self, ledger: PlanLedger) -> Self {
         self.shared_meter = ledger.meter;
         self.shared_limits = Mutex::new(ledger.limits);
