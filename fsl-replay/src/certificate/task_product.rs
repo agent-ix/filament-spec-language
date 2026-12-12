@@ -2,6 +2,7 @@
 //! FSpec FR-418's task-product certificate member.
 
 use filament_exact::{Integer, NonZeroInteger, Rational};
+use ix_trace_rs::implements;
 
 mod vocabulary;
 pub use vocabulary::{
@@ -121,6 +122,7 @@ pub fn task_product_matches_checked_task_set(
 /// Builds a finite-product certificate member when every checked queue
 /// row has singleton work and its finite slot cap sums without overflow.
 /// The certificate checker still recomputes the product closure.
+#[implements("FSpec-FR-418-AC-11")]
 pub fn task_product_closed_finite_product(
     queue_bounds: Vec<TaskQueueBound>,
     clock_ceilings: Vec<TaskClockCeiling>,
@@ -154,6 +156,7 @@ pub fn task_product_closed_finite_product(
 /// Builds the certificate member for a closed source graph only when
 /// the caller has separately established that no checked task release is
 /// reachable. The FR-418 reader must independently reprove that fact.
+#[implements("FSpec-FR-418-AC-14")]
 pub fn task_product_closed_no_release_product(
     queue_bounds: Vec<TaskQueueBound>,
 ) -> Option<TaskProductCertificate> {
@@ -177,6 +180,7 @@ pub fn task_product_closed_no_release_product(
 /// Builds the FR-418 no-release closure candidate from the selected
 /// checked task plan. The independent reader must still prove that the
 /// source graph reaches no release binding before accepting it.
+#[implements("FSpec-FR-418-AC-14")]
 pub fn task_product_no_release_from_plan(
     plan: &fsl_eval::simulation::model::TaskProductPlan<'_>,
 ) -> Option<TaskProductCertificate> {

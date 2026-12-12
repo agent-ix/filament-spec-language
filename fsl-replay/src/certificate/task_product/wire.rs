@@ -410,6 +410,7 @@ pub fn task_product_to_wire_with_references(
 ///
 /// # Errors
 /// Retains shape, reference, resource and cancellation failures.
+#[implements("FR-277-AC-13", "FR-277-AC-15")]
 pub fn task_product_from_wire_with_references(
     value: &Value,
     references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
@@ -441,6 +442,7 @@ pub fn task_product_from_wire_with_references(
 /// # Errors
 ///
 /// [`TaskProductShapeRefusal`] naming the first offence.
+#[implements("FSpec-FR-418-AC-11", "FSpec-FR-418-AC-14")]
 pub fn task_product_from_wire(
     value: &Value,
 ) -> Result<TaskProductCertificate, TaskProductShapeRefusal> {
@@ -451,6 +453,7 @@ pub fn task_product_from_wire(
     )
 }
 
+#[implements("FSpec-FR-418-AC-11", "FSpec-FR-418-AC-14", "FR-277-AC-13")]
 fn read_with<E: From<TaskProductShapeRefusal>>(
     value: &Value,
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
@@ -582,6 +585,7 @@ fn read_with<E: From<TaskProductShapeRefusal>>(
 /// # Errors
 ///
 /// [`TaskProductWireError`] when a source transition has no spelling.
+#[implements("FSpec-FR-418-AC-11")]
 pub fn task_product_to_wire(
     certificate: &TaskProductCertificate,
 ) -> Result<Value, TaskProductWireError> {
@@ -592,6 +596,7 @@ pub fn task_product_to_wire(
     )
 }
 
+#[implements("FSpec-FR-418-AC-11", "FR-277-AC-13")]
 fn write_with<E>(
     certificate: &TaskProductCertificate,
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
