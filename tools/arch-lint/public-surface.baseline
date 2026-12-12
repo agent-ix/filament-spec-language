@@ -35028,7 +35028,6 @@ baseline	fsl-replay	enum	statistical::result_reader::StatisticalBoundReadError
 origin	fsl-replay	enum	statistical::result_reader::StatisticalVerdictReadError
 baseline	fsl-replay	enum	statistical::result_reader::StatisticalVerdictReadError
 origin	fsl-replay	enum	statistical::settle::UnsettledRefusal
-baseline	fsl-replay	enum	statistical::settle::vocabulary::UnsettledRefusal	replaces	fsl-replay	enum	statistical::settle::UnsettledRefusal
 baseline	fsl-replay	enum	statistical::verdict::ConfidenceRefusal	replaces	fsl-replay	enum	statistical::ConfidenceRefusal
 origin	fsl-replay	enum	statistical::witness::RecordedReading
 baseline	fsl-replay	enum	statistical::witness::RecordedReading
@@ -44301,7 +44300,6 @@ origin	fsl-replay	method	statistical::settle::StatisticalRecord::into_terminal
 origin	fsl-replay	method	statistical::settle::StatisticalRecord::measured
 baseline	fsl-replay	method	statistical::settle::vocabulary::StatisticalRecord::measured	replaces	fsl-replay	method	statistical::settle::StatisticalRecord::measured
 origin	fsl-replay	method	statistical::settle::UnsettledRefusal::allocation
-baseline	fsl-replay	method	statistical::settle::vocabulary::UnsettledRefusal::allocation	replaces	fsl-replay	method	statistical::settle::UnsettledRefusal::allocation
 baseline	fsl-replay	method	statistical::verdict::StatisticalConfidence::alpha	replaces	fsl-replay	method	statistical::StatisticalConfidence::alpha
 baseline	fsl-replay	method	statistical::verdict::StatisticalConfidence::beta	replaces	fsl-replay	method	statistical::StatisticalConfidence::beta
 origin	fsl-replay	method	statistical::witness::SampledWitness::counterexample
@@ -59135,13 +59133,10 @@ baseline	fsl-replay	variant	statistical::result_reader::StatisticalVerdictReadEr
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::Admission
 baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::Admission	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::Admission
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::NativeConstruction
-baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::NativeConstruction	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::NativeConstruction
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::NotStatistical
 baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::NotStatistical	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::NotStatistical
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::PredicateRefused
-baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::PredicateRefused	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::PredicateRefused
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::PredicateShared
-baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::PredicateShared	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::PredicateShared
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::RequiresBound
 baseline	fsl-replay	variant	statistical::settle::vocabulary::UnsettledRefusal::RequiresBound	replaces	fsl-replay	variant	statistical::settle::UnsettledRefusal::RequiresBound
 origin	fsl-replay	variant	statistical::settle::UnsettledRefusal::Symmetry
@@ -73082,4 +73077,4 @@ baseline	fsl-replay	function	refinement::protocol_system::protocol_new	replaces	
 baseline	fsl-replay	function	refinement::protocol_system::protocol_binder_record_bytes	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::binder_record_bytes
 baseline	fsl-replay	function	refinement::protocol_system::protocol_assumption_fairness	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::assumption_fairness
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x6c11b6aee735e486
+# active fingerprint: 0xd439aef9035f983f
