@@ -1,6 +1,6 @@
 # Replay base extraction
 
-Prepared against `5641332f6325552fd6e895be198c6c59a135a007` for ADR-039's
+Prepared against `f2c7725c4c7bb5ba9b2903f3368c06120cf5e9b8` for ADR-039's
 combined base and spine cut. The source boundaries are the longest-prefix
 `envelopes` and `spine` ownership in `replay-split.toml`, including its
 item-level outcome rows. This document is an execution checklist, not a new
