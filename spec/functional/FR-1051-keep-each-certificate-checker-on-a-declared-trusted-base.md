@@ -707,7 +707,7 @@ The exact-plan certificate entry independently validates the original native sch
   function that the producer calls and the checker applies, so the producer's refusal and the checker's
   rejection cannot differ. The function names a refused form; it derives no
   certificate member, so the one-type rule above does not forbid the producer
-  calling it. `NotDigitisable::of_state_graph` (FSpec FR-272's refusal
+  calling it. `not_digitisable_from_state_graph` (FSpec FR-272's refusal
   payload, in the B-12 module `not_digitisable`) is such a function, recorded
   under B-12.
 - One admission decision differs between the spec and main: FR-243-AC-6
