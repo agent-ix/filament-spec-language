@@ -48,7 +48,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::probability_certificate::document::vocabulary::{
     TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };

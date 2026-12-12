@@ -414,7 +414,7 @@ use fsl_eval::simulation::{ExpansionStop, NotSimulated};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::Span;
 pub use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::product_action::ProbabilityProductKey;
 use fsl_semantics::model::observation::AdmissionFailure;
 use std::cmp::Ordering;

@@ -133,7 +133,7 @@ impl SourceGraph {
             > limits.max_clocks
         {
             return Err(ProductRefusal::Stopped(super::super::ProductStop::Limit {
-                limit: fsl_replay_base::model_check::limits::ModelCheckLimit::ExactProbMaxClocks,
+                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::ExactProbMaxClocks,
                 value: limits.max_clocks,
             }));
         }
