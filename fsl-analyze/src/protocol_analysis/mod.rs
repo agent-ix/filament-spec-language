@@ -29,12 +29,11 @@ pub use fsl_engine_protocol::protocol_analysis::project::{
 };
 pub use project::project;
 pub use fsl_engine_protocol::protocol_analysis::realize::{
-    replay_strategy, RealizabilityOutcome, RealizabilityRefusal, RealizabilityRequest, ANALYZER,
+    RealizabilityOutcome, RealizabilityRefusal, RealizabilityRequest, ANALYZER,
 };
-pub use fsl_engine_protocol::protocol_analysis::step_view::protocol_step_view;
 pub use fsl_engine_protocol::protocol_analysis::subject::{
     protocol_subject, protocol_subject_from_input, SubjectBindings, SubjectPackage, SubjectRefusal,
 };
 #[cfg(feature = "test-support")]
 pub use realize::realize_tampered;
-pub use realize::{realize, replay_counterexample};
+pub use realize::{protocol_step_view, realize, replay_counterexample, replay_strategy};
