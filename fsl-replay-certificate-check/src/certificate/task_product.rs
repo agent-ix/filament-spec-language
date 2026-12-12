@@ -20,7 +20,6 @@ pub(crate) use self::wire::{
     task_product_to_wire_with_references,
 };
 pub use self::wire::{TaskProductShapeReason, TaskProductShapeRefusal, TaskTransitionTemplateWire};
-<<<<<<< HEAD:fsl-replay-certificate-check/src/certificate/task_product.rs
 pub(crate) use crate::proof_result::certificate_refusals::{
     TaskProductKeyRefusal,
 };

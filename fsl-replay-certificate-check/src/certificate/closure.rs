@@ -120,7 +120,8 @@ use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::{CheckItem, ItemRefusal, ModelCheckItem};
 use fsl_replay_base::model_check::limits::ModelCheckLimit;
 pub(crate) use fsl_replay_base::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
-use fsl_replay_base::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
+use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_package_base::{PackageProvision, TemporalClockSelection};
 use ix_trace_rs::implements;
 

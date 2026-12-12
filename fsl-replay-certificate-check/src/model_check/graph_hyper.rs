@@ -32,7 +32,7 @@ use ix_trace_rs::implements;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::Lasso;
 use crate::model_check::graph_replay::{inconclusive, replay_path, result, Position};
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use crate::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     close_loop, fault, refused, unfair_constraint, LoopState, ModelTraceRefusal,
     Position as ReplayPosition,

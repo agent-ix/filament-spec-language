@@ -1046,6 +1046,7 @@ impl SolverBudget {
 mod tests {
     use super::*;
     use crate::model_check::limits::ModelCheckLimit;
+    use crate::outcome::OutcomeItem;
     use crate::proof_result::TerminalRecord;
     use filament_exact::{CancelCause, Integer};
     use filament_semantic_value::checking::CheckMode;

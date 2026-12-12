@@ -820,7 +820,7 @@ mod settlement {
         BoundDimension, HybridSettlement, SolverCoverage, SolverHorizon, SolverMethod,
         SolverOutcome, SolverResult,
     };
-    use crate::model_check::limits::ModelCheckLimit;
+    use crate::ModelCheckLimit;
     use crate::proof_result::plugin_read::{
         read_first_party_solver_basis, read_plugin_hybrid_counterexample,
         read_plugin_inconclusive_cause_over,

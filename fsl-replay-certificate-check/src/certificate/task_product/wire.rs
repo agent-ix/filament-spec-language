@@ -22,7 +22,6 @@ use super::{
 };
 use crate::certificate::closure::CertificateRejection;
 use crate::certificate::{CertificateLocus, CertificateRule};
-<<<<<<< HEAD:fsl-replay-certificate-check/src/certificate/task_product/wire.rs
 use fsl_replay_base::reference_codec::TaskProductWireError;
 use crate::reference_codec::TaskProductReferenceError;
 use crate::shared_wire::{RationalObject, TransitionIdentity, WireDefect, WireDefectKind};
