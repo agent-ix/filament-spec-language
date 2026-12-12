@@ -240,6 +240,130 @@ fn segments(path: &str) -> Vec<String> {
     path.split("::").map(str::to_owned).collect()
 }
 
+/// Reuse the package reader and alias/re-export resolver for the closed
+/// test-support contract, without changing normal widening semantics.
+#[implements("FR-059-AC-25")]
+pub(crate) fn test_support_context(
+    root: &Path,
+    facade: &str,
+    item: &str,
+) -> Result<(BTreeMap<String, PathBuf>, Vec<String>), String> {
+    let packages = packages(root)?;
+    let mut scans = Vec::new();
+    let mut reexports = BTreeMap::new();
+    for (name, package) in &packages {
+        let scan = scan(&name.replace('-', "_"), &package.root)?;
+        reexports.extend(scan.aliases.clone());
+        reexports.extend(scan.reexports.clone());
+        scans.push((name, scan));
+    }
+    let target = segments(item);
+    let mut problems = Vec::new();
+    for (name, scan) in scans {
+        if name == facade
+            && scan
+                .reexports
+                .values()
+                .chain(&scan.globs)
+                .any(|path| target.starts_with(&follow(&reexports, path)))
+        {
+            problems.push(format!("{item}: facade re-exports test support"));
+        }
+        if scan.callers.values().any(|references| {
+            references
+                .named
+                .iter()
+                .any(|path| follow(&reexports, path).starts_with(&target))
+        }) {
+            problems.push(format!("{item}: production caller in {name}"));
+        }
+    }
+    Ok((
+        packages
+            .into_iter()
+            .map(|(name, package)| (name, package.root))
+            .collect(),
+        problems,
+    ))
+}
+
+/// Resolve facade exports for the separate test-support contract, including
+/// gated exports. Normal widening keeps its existing test exclusions.
+#[implements("FR-059-AC-25")]
+pub(crate) fn test_support_facade(
+    facade: &str,
+    item: &str,
+    uses: &[(Vec<String>, syn::ItemUse)],
+    functions: &[(Vec<String>, &syn::ItemFn)],
+) -> (bool, BTreeSet<Vec<String>>) {
+    let krate = facade.replace('-', "_");
+    let mut scan = Scan::default();
+    for (module, item) in uses {
+        let mut absolute = vec![krate.clone()];
+        absolute.extend(module.iter().cloned());
+        let mut item = item.clone();
+        // This separate contract forbids facade exports even behind cfg.
+        item.attrs.clear();
+        Collector {
+            krate: &krate,
+            module: absolute,
+            caller: module.clone(),
+            owner: None,
+            bindings: BTreeMap::new(),
+            scan: &mut scan,
+        }
+        .visit_item_use(&item);
+    }
+    for (module, function) in functions {
+        let mut bindings = Bindings::default();
+        for (_, item) in uses.iter().filter(|(scope, _)| scope == module) {
+            bindings.visit_item_use(item);
+        }
+        bindings.visit_item_fn(function);
+        let mut absolute = vec![krate.clone()];
+        absolute.extend(module.iter().cloned());
+        let mut caller = module.clone();
+        caller.push(function.sig.ident.to_string());
+        Collector {
+            krate: &krate,
+            module: absolute,
+            caller,
+            owner: None,
+            bindings: bindings.0,
+            scan: &mut scan,
+        }
+        .visit_block(&function.block);
+    }
+    let mut reexports = scan.aliases.clone();
+    reexports.extend(scan.reexports.clone());
+    let target = segments(item);
+    let exported = scan
+        .reexports
+        .values()
+        .chain(&scan.globs)
+        .any(|path| target.starts_with(&follow(&reexports, path)));
+    let callers = scan
+        .callers
+        .iter()
+        .filter(|(_, references)| {
+            references
+                .named
+                .iter()
+                .any(|path| follow(&reexports, path).starts_with(&target))
+        })
+        .map(|(caller, _)| caller.clone())
+        .collect();
+    (exported, callers)
+}
+
+/// The canonical workspace package reader for the closed scenario inventory.
+pub(crate) fn test_support_package_roots(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
+    Ok(packages(root)?
+        .into_iter()
+        .map(|(name, package)| (name, package.root))
+        .collect())
+}
+
 /// `path` with every re-exported prefix replaced by what it names.
 fn follow(reexports: &BTreeMap<Vec<String>, Vec<String>>, path: &[String]) -> Vec<String> {
     let mut path = path.to_vec();

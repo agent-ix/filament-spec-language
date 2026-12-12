@@ -49,6 +49,8 @@ pub mod string_edge;
 pub mod string_errors;
 /// Integration test binary size limit and root test module reasons.
 pub mod test_binary_size;
+/// Closed fixed-scenario test-support item contract for crate splits.
+pub mod test_support_items;
 /// Workspace requirement-citation integrity check.
 pub mod trace_ids;
 /// Shipped Rust source scanner used by workspace architecture guards.

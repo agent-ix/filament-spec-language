@@ -356,6 +356,11 @@ normal = [
     "fsl-package-read",
     "fsl-replay-base",
     "fsl-replay-certificate-check",
+    "fsl-replay-clause",
+    "fsl-replay-engine",
+    "fsl-replay-outcome",
+    "fsl-replay-planner",
+    "fsl-replay-settle",
     "fsl-replay-spine",
     "fsl-route",
     "fsl-semantics",
@@ -383,6 +388,11 @@ exact_normal = [
     "fsl-package-read",
     "fsl-replay-base",
     "fsl-replay-certificate-check",
+    "fsl-replay-clause",
+    "fsl-replay-engine",
+    "fsl-replay-outcome",
+    "fsl-replay-planner",
+    "fsl-replay-settle",
     "fsl-replay-spine",
     "fsl-route",
     "fsl-semantics",
@@ -400,6 +410,119 @@ exact_normal = [
     "thiserror",
 ]
 dev = ["fsl-bench", "fsl-model-intake"]
+build = []
+
+[[packages]]
+name = "fsl-replay-engine"
+layer = "6"
+core = true
+normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-eval", "filament-exact", "filament-observation",
+    "filament-semantic-value", "filament-specification-qualification", "filament-walk",
+    "fsl-cst", "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
+    "fsl-package-base", "fsl-replay-base", "fsl-replay-certificate-check",
+    "fsl-replay-spine", "fsl-semantics",
+]
+exact_normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-eval", "filament-exact", "filament-observation",
+    "filament-semantic-value", "filament-specification-qualification", "filament-walk",
+    "fsl-cst", "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
+    "fsl-package-base", "fsl-replay-base", "fsl-replay-certificate-check",
+    "fsl-replay-spine", "fsl-semantics", "ix-trace-rs", "jsonschema",
+    "num-bigint", "num-integer", "serde", "serde_json", "thiserror",
+]
+dev = ["fsl-model-intake"]
+build = []
+
+[[packages]]
+name = "fsl-replay-clause"
+layer = "6"
+core = true
+normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-eval", "filament-exact", "filament-observation",
+    "filament-semantic-value", "filament-walk", "fsl-cst", "fsl-eval",
+    "fsl-forms", "fsl-foundation", "fsl-model-intake", "fsl-package",
+    "fsl-package-base", "fsl-replay-base", "fsl-replay-certificate-check",
+    "fsl-replay-engine", "fsl-replay-spine", "fsl-semantics", "fsl-source",
+]
+exact_normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-eval", "filament-exact", "filament-observation",
+    "filament-semantic-value", "filament-walk", "fsl-cst", "fsl-eval",
+    "fsl-forms", "fsl-foundation", "fsl-model-intake", "fsl-package",
+    "fsl-package-base", "fsl-replay-base", "fsl-replay-certificate-check",
+    "fsl-replay-engine", "fsl-replay-spine", "fsl-semantics", "fsl-source",
+    "ix-trace-rs", "serde", "serde_json", "thiserror",
+]
+dev = ["filament-specification-qualification", "quire-rs"]
+build = []
+
+[[packages]]
+name = "fsl-replay-settle"
+layer = "6"
+core = true
+normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-eval", "filament-exact", "filament-semantic-value",
+    "fsl-eval", "fsl-foundation", "fsl-package", "fsl-package-base",
+    "fsl-replay-base", "fsl-replay-certificate-check", "fsl-replay-engine",
+    "fsl-replay-spine", "fsl-route", "fsl-semantics",
+]
+exact_normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-eval", "filament-exact", "filament-semantic-value",
+    "fsl-eval", "fsl-foundation", "fsl-package", "fsl-package-base",
+    "fsl-replay-base", "fsl-replay-certificate-check", "fsl-replay-engine",
+    "fsl-replay-spine", "fsl-route", "fsl-semantics", "ix-trace-rs",
+    "serde", "serde_json", "sha2", "thiserror",
+]
+dev = ["fsl-model-intake"]
+build = []
+
+[[packages]]
+name = "fsl-replay-outcome"
+layer = "6"
+core = true
+normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-exact", "filament-semantic-value", "fsl-cst", "fsl-eval",
+    "fsl-foundation", "fsl-package", "fsl-package-base", "fsl-replay-base",
+    "fsl-replay-certificate-check", "fsl-replay-clause", "fsl-replay-engine",
+    "fsl-replay-settle", "fsl-replay-spine", "fsl-semantics",
+]
+exact_normal = [
+    "base64", "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-exact", "filament-semantic-value", "fsl-cst", "fsl-eval",
+    "fsl-foundation", "fsl-package", "fsl-package-base", "fsl-replay-base",
+    "fsl-replay-certificate-check", "fsl-replay-clause", "fsl-replay-engine",
+    "fsl-replay-settle", "fsl-replay-spine", "fsl-semantics", "ix-trace-rs",
+    "serde", "serde_json", "serde_path_to_error", "thiserror",
+]
+dev = ["filament-eval", "filament-specification-qualification"]
+build = []
+
+[[packages]]
+name = "fsl-replay-planner"
+layer = "6"
+core = true
+normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-eval", "filament-exact", "filament-semantic-value", "fsl-eval",
+    "fsl-foundation", "fsl-package", "fsl-package-base", "fsl-replay-base",
+    "fsl-replay-certificate-check", "fsl-replay-outcome", "fsl-semantics",
+]
+exact_normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-eval", "filament-exact", "filament-semantic-value", "fsl-eval",
+    "fsl-foundation", "fsl-package", "fsl-package-base", "fsl-replay-base",
+    "fsl-replay-certificate-check", "fsl-replay-outcome", "fsl-semantics",
+    "ix-trace-rs", "num-bigint", "num-integer", "num-traits",
+    "serde", "serde_json", "thiserror",
+]
+dev = ["fsl-cst", "fsl-forms", "fsl-model-intake"]
 build = []
 
 [[packages]]

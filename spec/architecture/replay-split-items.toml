@@ -2194,3 +2194,8 @@ widened = "fsl-replay-settle"
 [[item]]
 item = "fsl_replay_certificate_check::probability_certificate::initial_coverage::InitialCoverage"
 widened = "fsl-replay-settle"
+
+[[item]]
+item = "fsl_replay_clause::test_support::undefined_finite_kernel_report"
+test_support = { scenario = "undefined-finite-kernel-report", callers = ["fsl_replay::clause_temporal_outcome_tests::the_undefined_label_is_written_only_for_the_undefined_category", "fsl_replay::clause_temporal_outcome_tests::violated_undefined_and_insufficient_data_items_carry_their_record_members", "fsl_replay::clause_temporal_outcome_tests::valid_temporal_reports_have_no_witness_item_member", "fsl_replay::clause_temporal_outcome_tests::only_a_temporal_violation_carries_decisive_information"] }
+note = "Default-off test-support only: fixed canonical source-run scenario, no input or configurable checking authority; these are actual registered facade test callers, not normal widened callers."

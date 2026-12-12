@@ -37,6 +37,10 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
+filament-eval = { workspace = true }
+filament-specification = { workspace = true }
+jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
 
