@@ -1413,7 +1413,7 @@ fn rational(value: i64) -> Rational {
 mod tests {
     use super::super::{ProbEdge, ProbKey};
     use super::*;
-    use fsl_replay::ModelCheckLimit;
+    use fsl_replay_base::model_check::limits::ModelCheckLimit;
     use ix_trace_rs::trace;
 
     fn terminal_product() -> ProbProduct {

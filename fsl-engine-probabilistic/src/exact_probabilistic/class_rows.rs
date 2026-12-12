@@ -249,7 +249,7 @@ fn weak_orders(count: usize) -> Vec<Vec<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay::ClockPlace;
+    use fsl_replay_base::probability_certificate::region_key::types::ClockPlace;
     use ix_trace_rs::trace;
 
     /// The fixture of FR-204-AC-9 and AC-11: clock `x` (constant 3, cap 4)
@@ -351,7 +351,7 @@ mod tests {
 
         let (chain, _) = race();
         let sets = vec![vec![1]; 64];
-        let mut limits = fsl_replay::AccountingLimits::default().0;
+        let mut limits = fsl_replay_base::limits::AccountingLimits::default().0;
         limits.work_units = 32;
         let mut meter = Meter::new(limits);
         let mut admitted = 0;
