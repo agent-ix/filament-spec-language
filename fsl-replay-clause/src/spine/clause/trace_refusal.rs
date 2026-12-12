@@ -62,9 +62,10 @@ impl TraceRefusal {
 mod timed_tests {
     use super::{ClauseRunStage, TraceRefusal};
     use fsl_replay_spine::spine::{
-        pending_report, read_native_run_result, write_clause_run_result, ClauseDisposition,
+        read_native_run_result, write_clause_run_result,
         NativeRunResult,
     };
+    use crate::spine::clause::{pending_report, ClauseDisposition};
     use ix_trace_rs::trace;
 
     #[test]

@@ -6,11 +6,11 @@
 
 use super::frame_replay::{packet, request, unit_for, wire, Unit};
 use super::*;
-use crate::ReplayRequestWire;
-use crate::{
-    ClaimedChange, DisagreementCause, FrameCounterexample, FrameOperation, FrameReplayResult,
-    ReplayResult, ReplayResultVerdict, WitnessEnvelope, WitnessSettlement,
-};
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+use fsl_replay_base::witness::{ClaimedChange, FrameCounterexample, WitnessEnvelope};
+use fsl_replay_base::target::FrameOperation;
+use fsl_replay_base::result::{DisagreementCause, ReplayResult, ReplayResultVerdict, WitnessSettlement};
+use crate::spine::clause::FrameReplayResult;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::Category;
@@ -21,8 +21,8 @@ use fsl_semantics::model::observation::{FrameChange, LinkDifference, SelectedObj
 fn replay_frame(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<FrameCounterexample>,
-    limits: crate::ReplayLimits,
-) -> Result<FrameReplayResult, crate::ReplayRefusal> {
+    limits: fsl_replay_base::bounds::ReplayLimits,
+) -> Result<FrameReplayResult, fsl_replay_certificate_check::execute::refusal::ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::replay_frame(wire, &packages, envelope, limits)
 }
@@ -263,8 +263,8 @@ fn replay_rehome(modifies: &[String], change: ClaimedChange) -> FrameReplayResul
         .expect("RehomePost names the operation");
     let (anchor, frame_node) = (wire(frame.anchor()), wire(frame.frame()));
     let occurrence = OccurrenceKey::new(frame_node.clone(), frame.frame_origin().clone());
-    let target = crate::ReplayTarget::FrameOperation(FrameOperation {
-        object: crate::QualifiedName::new(vec![identifier("Orders"), identifier("Pump")]).unwrap(),
+    let target = fsl_replay_base::target::ReplayTarget::FrameOperation(FrameOperation {
+        object: fsl_foundation::QualifiedName::new(vec![identifier("Orders"), identifier("Pump")]).unwrap(),
         operation: identifier("rehome"),
     });
     let payload = FrameCounterexample {
@@ -288,9 +288,9 @@ fn replay_rehome(modifies: &[String], change: ClaimedChange) -> FrameReplayResul
         payload,
         target,
     );
-    let envelope = WitnessEnvelope::reconstruct(packet, crate::ReplayLimits::default())
+    let envelope = WitnessEnvelope::reconstruct(packet, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("a complete packet reconstructs");
-    replay_frame(wire_request, &envelope, crate::ReplayLimits::default())
+    replay_frame(wire_request, &envelope, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the replay settles")
 }
 

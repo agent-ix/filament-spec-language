@@ -6,8 +6,9 @@
 use super::refinement::current_report;
 use super::*;
 use crate::spine::clause::ClauseRunReport;
-use fsl_replay_spine::spine::{run_clause, ConsequentContextKind, ConsequentObservationLimits};
-use fsl_replay_spine::spine::{
+use crate::spine::clause::run_clause;
+use fsl_foundation::consequent::{ConsequentContextKind, ConsequentObservationLimits};
+use fsl_foundation::consequent::{
     ConsequentEventRefusal, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
 };
 use filament_checked::node::{Connective, NodeKind};

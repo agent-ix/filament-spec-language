@@ -56,3 +56,6 @@ mod wire_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_observed_temporal.rs"]
 mod observed_temporal_fixture;
+#[cfg(test)]
+#[path = "../../fsl-replay-spine/src/spine/fixture_ids.rs"]
+mod fixture_ids;

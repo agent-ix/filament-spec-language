@@ -94,7 +94,7 @@ fn private_clause_source_generators_keep_format_identity() {
 /// (FR-107), so one arbitrary universe for the whole environment suffices.
 fn node_reference(node_effective: EffectiveId, key: &str) -> ObjectReference {
     ObjectReference::new(
-        fsl_replay_spine::spine::fixture_ids::universe(7),
+        crate::fixture_ids::universe(7),
         node_effective,
         ObjectId::new(key.to_owned()).expect("non-empty key"),
     )
@@ -2888,7 +2888,7 @@ fn run_clause_refuses_an_extracted_body_declaring_two_clauses() {
 fn run_clause_batch_refuses_an_extracted_body_declaring_two_clauses() {
     let (mut request, _) = no_cycle_request(&[("a", None)]);
     request.source = ClauseRunSource::Extracted(extracted::two_clause_body());
-    match fsl_replay_spine::spine::run_clause_batch(vec![request]).expect("one compilation") {
+    match crate::spine::clause::run_clause_batch(vec![request]).expect("one compilation") {
         crate::spine::clause::ClauseRunBatchOutcome::CompileRefusal(report) => assert!(matches!(
             report.disposition,
             ClauseDisposition::ExtractionClauseCount { actual: 2 }
@@ -3092,7 +3092,7 @@ fn s4_emits_exactly_the_fr_105_state_nodes() {
         .expect("ConfigVersion's own object_type node is in the graph")
         .key();
     assert_eq!(
-        crate::adm(context_ref),
+        fsl_replay_base::test_support::adm(context_ref),
         config_version_node,
         "operation_anchor's context is ConfigVersion's own node, verified via resolve_declaration"
     );
@@ -3124,7 +3124,7 @@ fn s4_emits_exactly_the_fr_105_state_nodes() {
             panic!("state_clause's anchor argument is a reference");
         };
         assert_eq!(
-            crate::adm(target),
+            fsl_replay_base::test_support::adm(target),
             config_version_node,
             "an invariant's anchor argument names ConfigVersion's own node"
         );
@@ -3155,13 +3155,13 @@ fn s4_emits_exactly_the_fr_105_state_nodes() {
     };
     assert_eq!(only.field_name(), Some("versionNumber"));
     assert_eq!(
-        crate::adm(&only.declaration()),
-        crate::adm(context_ref),
+        fsl_replay_base::test_support::adm(&only.declaration()),
+        fsl_replay_base::test_support::adm(context_ref),
         "modifies names ConfigVersion's own node"
     );
     assert_eq!(
         frames[0].semantic_type(),
-        Some(crate::adm(context_ref)),
+        Some(fsl_replay_base::test_support::adm(context_ref)),
         "the frame's own semantic_type is the declaring object type"
     );
     let fsl_semantics::check::MemberTerm::Binding(fsl_semantics::check::Binding {
@@ -3180,7 +3180,7 @@ fn s4_emits_exactly_the_fr_105_state_nodes() {
         panic!("frame's value is a reference");
     };
     assert_eq!(
-        crate::adm(frame_target),
+        fsl_replay_base::test_support::adm(frame_target),
         frames[0].key(),
         "the anchor's frame binding names the frame node"
     );
@@ -3501,7 +3501,7 @@ fn resolve_expression<'g>(
     let fsl_semantics::check::LeafTerm::Reference { target } = leaf else {
         return None;
     };
-    let node = graph.semantic_graph().node(crate::adm(target))?;
+    let node = graph.semantic_graph().node(fsl_replay_base::test_support::adm(target))?;
     (node.node_tag() == fsl_semantics::check::NodeTag::Expression).then(|| node.body())
 }
 
@@ -3606,7 +3606,7 @@ fn emitted_dependencies_of(compiled: &ComposedUnit, key: NodeKey) -> Vec<serde_j
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic_graph.nodes is an array");
-    let wire_graph = crate::WireGraph::of_package_value(&wire).expect("the emitted graph");
+    let wire_graph = fsl_package_base::wire_id::WireGraph::of_package_value(&wire).expect("the emitted graph");
     let at = wire_graph
         .index_of(&key)
         .unwrap_or_else(|| panic!("node {key:?} is in the emitted wire"));
@@ -3653,7 +3653,7 @@ fn clause_parameters(
             };
             let node = graph
                 .semantic_graph()
-                .node(crate::adm(target))
+                .node(fsl_replay_base::test_support::adm(target))
                 .expect("the parameter node is in the graph");
             assert_eq!(
                 (node.node_tag(), node.semantic_form()),
@@ -3684,7 +3684,7 @@ fn clause_parameters(
                     _ => None,
                 })
                 .expect("a parameter node binds its name as a text literal");
-            (crate::adm(target), name)
+            (fsl_replay_base::test_support::adm(target), name)
         })
         .collect()
 }
@@ -3698,7 +3698,7 @@ fn clause_condition_node(clause: &fsl_semantics::check::SemanticNode) -> NodeKey
     else {
         panic!("a state_clause's condition argument references its expression node");
     };
-    crate::adm(target)
+    fsl_replay_base::test_support::adm(target)
 }
 
 /// TC-462 (FR-105-AC-2): each `state`/`state_clause`, `state`/
@@ -3806,7 +3806,7 @@ fn s4_state_clause_and_anchor_dependencies_beyond_the_frame() {
     assert_eq!(
         graph
             .semantic_graph()
-            .node(crate::adm(receiver))
+            .node(fsl_replay_base::test_support::adm(receiver))
             .map(fsl_semantics::check::SemanticNode::node_tag),
         Some(fsl_semantics::check::NodeTag::Expression),
         "the field read's receiver is the `deref(self)` expression node"
@@ -3815,7 +3815,7 @@ fn s4_state_clause_and_anchor_dependencies_beyond_the_frame() {
         sorted_json(emitted_dependencies_of(&compiled, field_read.key())),
         sorted_json(vec![
             wire_node_id(&config_version_node),
-            wire_node_id(crate::adm(receiver)),
+            wire_node_id(fsl_replay_base::test_support::adm(receiver)),
         ]),
         "the versionNumber field read depends on exactly ConfigVersion (its member's \
          declaration) and its receiver expression node"
@@ -4087,7 +4087,7 @@ fn clause_anchor_target(clause: &fsl_semantics::check::SemanticNode) -> NodeKey 
     else {
         panic!("state_clause's second argument is a reference to its anchor: {arguments:?}");
     };
-    crate::adm(target)
+    fsl_replay_base::test_support::adm(target)
 }
 
 /// TC-463 (FR-105-AC-4): renaming `ParentOrder` changes no node id -- the
@@ -4360,7 +4360,7 @@ fn s4_pre_clauses_via_config_version_and_sub_share_one_anchor_at_config_version(
         panic!("the context binding's value is a reference, got {value:?}");
     };
     assert_eq!(
-        crate::adm(context),
+        fsl_replay_base::test_support::adm(context),
         config_version_node,
         "the shared anchor's context is ConfigVersion, the operation's declaring type"
     );
@@ -4513,8 +4513,8 @@ fn tc_792_a_reference_completion_is_not_a_clause_truth() {
     report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
     report.disposition = ClauseDisposition::Evaluate(super::CallOutcome::Completed(
         super::CallValue::Reference(filament_exact::ObjectReference::new(
-            fsl_replay_spine::spine::fixture_ids::universe(1),
-            fsl_replay_spine::spine::fixture_ids::effective(2),
+            crate::fixture_ids::universe(1),
+            crate::fixture_ids::effective(2),
             filament_exact::ObjectId::new("o").unwrap(),
         )),
     ));

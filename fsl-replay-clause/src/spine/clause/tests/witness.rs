@@ -16,15 +16,15 @@ use super::*;
 pub(super) use crate::witness_fixture::{Snapshot, run, decisive_witness_wire};
 use crate::witness_fixture::{CLAUSES, witness_unit_text, selection, clause_request};
 use fsl_replay_engine::execute::{separate, settle_separation, stopped_reason, SeparationOutcome};
-use crate::model_check::{derive_separating_witness, Derived};
+use fsl_replay_engine::model_check::derivation::{derive_separating_witness, Derived};
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord};
-use crate::{
-    CauseCodecError::ValueWire, DisagreementCause, InputSettlement, ObservationIdentity,
-    ReplayRefusal, ReplayResult, ReplayResultVerdict, ReplaySource, RuntimeValuePath,
-    SeparationReason, SeparationStep, StateClauseCounterexample, StateClauseReplayResult,
-    ValuePathStep, ValuePathSubject, WitnessEnvelope, WitnessFailure, WitnessSettlement,
-};
+use fsl_replay_base::result::{CauseCodecError::ValueWire, DisagreementCause, InputSettlement, ReplayResult, ReplayResultVerdict, SeparationReason, WitnessFailure, WitnessSettlement};
+use fsl_replay_base::witness::{ReplaySource, StateClauseCounterexample, WitnessEnvelope};
+use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject};
+use fsl_foundation::witness::SeparationStep;
+use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
+use crate::spine::clause::StateClauseReplayResult;
 use filament_checked::model::semantic_graph::Operator;
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind};
 use filament_semantic_value::{catalog::Category, checking::CheckMode, provenance::OccurrenceKey};
@@ -163,23 +163,23 @@ pub(super) fn disagreements_equal(
 }
 
 fn assert_witness_check(
-    actual: Option<&crate::WitnessCheck>,
-    expected: Option<&crate::WitnessCheck>,
+    actual: Option<&fsl_replay_base::result::WitnessCheck>,
+    expected: Option<&fsl_replay_base::result::WitnessCheck>,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     match (actual, expected) {
         (None, None) => {}
         (
-            Some(crate::WitnessCheck::Agrees(actual)),
-            Some(crate::WitnessCheck::Agrees(expected)),
+            Some(fsl_replay_base::result::WitnessCheck::Agrees(actual)),
+            Some(fsl_replay_base::result::WitnessCheck::Agrees(expected)),
         ) => assert!(records_equal(actual.as_deref(), expected.as_deref(), owner)),
         (
-            Some(crate::WitnessCheck::Disagrees {
+            Some(fsl_replay_base::result::WitnessCheck::Disagrees {
                 given: ag,
                 derived: ad,
                 failure: af,
             }),
-            Some(crate::WitnessCheck::Disagrees {
+            Some(fsl_replay_base::result::WitnessCheck::Disagrees {
                 given: eg,
                 derived: ed,
                 failure: ef,
@@ -194,19 +194,19 @@ fn assert_witness_check(
 }
 
 fn replay_state_clause(
-    wire: crate::ReplayRequestWire,
+    wire: fsl_replay_certificate_check::request::decoder::ReplayRequestWire,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
-    limits: crate::ReplayLimits,
+    limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::replay_state_clause(wire, &packages, envelope, limits)
 }
 
 fn derive_state_clause_witness(
-    wire: crate::ReplayRequestWire,
+    wire: fsl_replay_certificate_check::request::decoder::ReplayRequestWire,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
-    limits: crate::ReplayLimits,
-) -> Result<Option<SeparatingWitnessRecord>, crate::DerivationRefusal> {
+    limits: fsl_replay_base::bounds::ReplayLimits,
+) -> Result<Option<SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::derive_state_clause_witness(wire, &packages, envelope, limits)
 }
@@ -331,8 +331,8 @@ fn tc_3121_no_parent_unit() -> Unit {
 }
 
 type VersionReplayCase = (
-    crate::ReplayRequestWire,
-    Result<WitnessEnvelope<StateClauseCounterexample>, crate::WitnessRefusal>,
+    fsl_replay_certificate_check::request::decoder::ReplayRequestWire,
+    Result<WitnessEnvelope<StateClauseCounterexample>, fsl_replay_base::witness::WitnessRefusal>,
     Vec<(DocumentRef, Vec<u8>)>,
 );
 
@@ -2530,8 +2530,8 @@ fn replay_case(
     witness: Option<SeparatingWitnessRecord>,
     source: ReplaySource,
 ) -> (
-    crate::ReplayRequestWire,
-    Result<WitnessEnvelope<StateClauseCounterexample>, crate::WitnessRefusal>,
+    fsl_replay_certificate_check::request::decoder::ReplayRequestWire,
+    Result<WitnessEnvelope<StateClauseCounterexample>, fsl_replay_base::witness::WitnessRefusal>,
 ) {
     let (label, bytes) = snapshot.document();
     replay_case_with_observation(
@@ -2552,11 +2552,11 @@ fn replay_case_with_observation(
     witness: Option<SeparatingWitnessRecord>,
     source: ReplaySource,
 ) -> (
-    crate::ReplayRequestWire,
-    Result<WitnessEnvelope<StateClauseCounterexample>, crate::WitnessRefusal>,
+    fsl_replay_certificate_check::request::decoder::ReplayRequestWire,
+    Result<WitnessEnvelope<StateClauseCounterexample>, fsl_replay_base::witness::WitnessRefusal>,
 ) {
-    let target = crate::ReplayTarget::state_clause(
-        crate::QualifiedName::new(vec![filament_exact::Identifier::new(clause).unwrap()]).unwrap(),
+    let target = fsl_replay_base::target::ReplayTarget::state_clause(
+        fsl_foundation::QualifiedName::new(vec![filament_exact::Identifier::new(clause).unwrap()]).unwrap(),
     );
     let wire = super::frame_replay::request_from_package(
         unit.compiled.emitted.bytes(),
@@ -2580,7 +2580,7 @@ fn replay_case_with_observation(
             payload,
             target,
         ),
-        crate::ReplayLimits::default(),
+        fsl_replay_base::bounds::ReplayLimits::default(),
     );
     (wire, envelope)
 }
@@ -2595,7 +2595,7 @@ fn replay_with(
     replay_state_clause(
         wire,
         &envelope.expect("the envelope reconstructs"),
-        crate::ReplayLimits::default(),
+        fsl_replay_base::bounds::ReplayLimits::default(),
     )
 }
 
@@ -2622,7 +2622,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     );
     let envelope = envelope.expect("the envelope reconstructs");
     let derive = || {
-        derive_state_clause_witness(wire.clone(), &envelope, crate::ReplayLimits::default())
+        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
             .expect("the public derivation completes")
             .expect("MatchesParent has a decisive comparison")
     };
@@ -2671,7 +2671,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     let all_record = derive_state_clause_witness(
         all_wire.clone(),
         &all_envelope,
-        crate::ReplayLimits::default(),
+        fsl_replay_base::bounds::ReplayLimits::default(),
     )
     .expect("the public AllBelow derivation completes")
     .expect("AllBelow has a decisive quantifier record");
@@ -2692,7 +2692,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     let all_replay = replay_state_clause(
         all_replay_wire,
         &all_replay_envelope.expect("the quantifier-record envelope reconstructs"),
-        crate::ReplayLimits::default(),
+        fsl_replay_base::bounds::ReplayLimits::default(),
     )
     .unwrap();
     assert!(records_equal(
@@ -2718,7 +2718,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         derive_state_clause_witness(
             version_wire.clone(),
             &version_envelope,
-            crate::ReplayLimits::default(),
+            fsl_replay_base::bounds::ReplayLimits::default(),
         )
         .expect("the VersionAdvances derivation completes")
         .expect("the changed version has a comparison record")
@@ -2775,7 +2775,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     let version_replay = replay_state_clause(
         version_wire,
         &version_envelope,
-        crate::ReplayLimits::default(),
+        fsl_replay_base::bounds::ReplayLimits::default(),
     )
     .unwrap();
     assert!(records_equal(
@@ -2806,7 +2806,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     let derived_from_different = derive_state_clause_witness(
         different_wire,
         &different_envelope.expect("the different-record envelope reconstructs"),
-        crate::ReplayLimits::default(),
+        fsl_replay_base::bounds::ReplayLimits::default(),
     )
     .expect("the public entry ignores the payload witness")
     .expect("MatchesParent has a decisive comparison");
@@ -2817,7 +2817,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     ));
 
     let replay =
-        replay_state_clause(wire.clone(), &envelope, crate::ReplayLimits::default()).unwrap();
+        replay_state_clause(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
     let replay_record = witness_arm(&replay)
         .record()
         .expect("the absent comparison record settles with the derived record");
@@ -2838,7 +2838,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     );
     let input_envelope = input_envelope.expect("the input envelope reconstructs");
     let input_replay =
-        replay_state_clause(input_wire, &input_envelope, crate::ReplayLimits::default()).unwrap();
+        replay_state_clause(input_wire, &input_envelope, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
     let ReplayResult::Input(input) = input_replay.result() else {
         panic!("the input arm stays an input result");
     };
@@ -2856,7 +2856,7 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         )
         .expect("separation has funded output"))
         .as_ref(),
-        (Some(crate::WitnessCheck::Disagrees {
+        (Some(fsl_replay_base::result::WitnessCheck::Disagrees {
             given: None,
             derived: Some(Box::new(record)),
             failure: WitnessFailure::Separation {
@@ -2890,7 +2890,7 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
         witness_source(),
     );
     let envelope = envelope.expect("the envelope reconstructs");
-    let replay = replay_state_clause(wire, &envelope, crate::ReplayLimits::default()).unwrap();
+    let replay = replay_state_clause(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
     let arm = witness_arm(&replay);
     assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
     let DisagreementCause::Witness {
@@ -2929,7 +2929,7 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
         witness_source(),
     );
     let envelope = envelope.expect("the envelope reconstructs");
-    let replay = replay_state_clause(wire, &envelope, crate::ReplayLimits::default()).unwrap();
+    let replay = replay_state_clause(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
     let DisagreementCause::Witness {
         given: Some(given),
         derived: Some(derived),
@@ -2990,7 +2990,7 @@ fn tc_3121_absent_comparison_record_is_no_value_one_unit_below_need() {
     let is_reproduced = |work_units| {
         let mut wire = base_wire.clone();
         wire.accounting_limits = default_accounting(work_units);
-        let result = replay_state_clause(wire, &envelope, crate::ReplayLimits::default())
+        let result = replay_state_clause(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default())
             .expect("the limited replay settles");
         matches!(
             result.result(),
@@ -3017,7 +3017,7 @@ fn tc_3121_absent_comparison_record_is_no_value_one_unit_below_need() {
 
     let mut one_short_wire = base_wire.clone();
     one_short_wire.accounting_limits = default_accounting(low);
-    let one_short = replay_state_clause(one_short_wire, &envelope, crate::ReplayLimits::default())
+    let one_short = replay_state_clause(one_short_wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the one-unit-short replay settles");
     let arm = witness_arm(&one_short);
     assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
@@ -3048,12 +3048,12 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     );
     let envelope = envelope.expect("the envelope reconstructs");
     let derive_not_refuted = || {
-        derive_state_clause_witness(wire.clone(), &envelope, crate::ReplayLimits::default())
+        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
             .expect_err("AtLeastParent holds over the high snapshot")
     };
     let refusal = derive_not_refuted();
     let repeated_refusal = derive_not_refuted();
-    assert_eq!(refusal.code(), crate::Code::InvalidRuntimeInput.as_str());
+    assert_eq!(refusal.code(), fsl_foundation::diagnostic::Code::InvalidRuntimeInput.as_str());
     assert_eq!(refusal.cause(), Some("invalid-value"));
     assert_eq!(
         refusal.pointer().as_deref(),
@@ -3072,18 +3072,18 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     );
     let envelope = envelope.expect("the undefined-domain envelope reconstructs");
     let derive_undefined = || {
-        derive_state_clause_witness(wire.clone(), &envelope, crate::ReplayLimits::default())
+        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
             .expect_err("u(x) evaluates undefined under Kernel")
     };
     let first = derive_undefined();
     let second = derive_undefined();
-    assert_eq!(first.code(), crate::Code::UndefinedExpression.as_str());
+    assert_eq!(first.code(), fsl_foundation::diagnostic::Code::UndefinedExpression.as_str());
     assert_eq!(first.cause(), Some("division-by-zero"));
     assert_eq!(
         first.pointer().as_deref(),
         Some("/family_payload/observation")
     );
-    let crate::DerivationRefusal::Undefined { expression, cause } = &first else {
+    let crate::spine::clause::DerivationRefusal::Undefined { expression, cause } = &first else {
         panic!("expected the public undefined refusal, got {first:?}");
     };
     // TC-3121 row 5: the clause's domain call that ended undefined, not the
@@ -3107,7 +3107,7 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
         "u(self.versionNumber)"
     );
     assert_eq!(*cause, "division-by-zero");
-    let crate::DerivationRefusal::Undefined {
+    let crate::spine::clause::DerivationRefusal::Undefined {
         expression: repeated_expression,
         cause: repeated_cause,
     } = second
@@ -3138,13 +3138,13 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
             .identity()
             .clone(),
     );
-    let stale_envelope = WitnessEnvelope::reconstruct(stale_packet, crate::ReplayLimits::default())
+    let stale_envelope = WitnessEnvelope::reconstruct(stale_packet, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the stale-node envelope is structurally complete");
     let stale_refusal = || {
         derive_state_clause_witness(
             wire.clone(),
             &stale_envelope,
-            crate::ReplayLimits::default(),
+            fsl_replay_base::bounds::ReplayLimits::default(),
         )
         .expect_err("AllBelow's node cannot identify MatchesParent")
     };
@@ -3152,9 +3152,9 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     let second_stale = stale_refusal();
     assert!(matches!(
         first_stale,
-        crate::DerivationRefusal::Replay(ReplayRefusal::ClauseIdentity(_))
+        crate::spine::clause::DerivationRefusal::Replay(ReplayRefusal::ClauseIdentity(_))
     ));
-    assert_eq!(first_stale.code(), crate::Code::StaleDependency.as_str());
+    assert_eq!(first_stale.code(), fsl_foundation::diagnostic::Code::StaleDependency.as_str());
     assert_eq!(first_stale.cause(), Some("content-mismatch"));
     assert_eq!(first_stale.to_string(), second_stale.to_string());
 }
@@ -3175,12 +3175,12 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
     );
     let envelope = envelope.expect("the refusal envelope reconstructs");
     let derive_refused = || {
-        derive_state_clause_witness(wire.clone(), &envelope, crate::ReplayLimits::default())
+        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
             .expect_err("the RefusedDomain expression refuses during evaluation")
     };
     let refused = derive_refused();
     let repeated_refused = derive_refused();
-    assert!(matches!(refused, crate::DerivationRefusal::Refused(_)));
+    assert!(matches!(refused, crate::spine::clause::DerivationRefusal::Refused(_)));
     assert_eq!(refused.code(), "integer_out_of_domain", "{refused:?}");
     assert_eq!(refused.cause(), Some("outside-domain"), "{refused:?}");
     assert_eq!(
@@ -3208,13 +3208,13 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
     wire.accounting_limits = default_accounting(need.saturating_sub(1));
     let envelope = envelope.expect("the exhausted envelope reconstructs");
     let derive_exhausted = || {
-        derive_state_clause_witness(wire.clone(), &envelope, crate::ReplayLimits::default())
+        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
             .expect_err("the one-unit-short accounting budget exhausts evaluation")
     };
     let exhausted = derive_exhausted();
     let repeated_exhausted = derive_exhausted();
-    assert!(matches!(exhausted, crate::DerivationRefusal::Exhausted));
-    assert_eq!(exhausted.code(), crate::Code::ResourceExhausted.as_str());
+    assert!(matches!(exhausted, crate::spine::clause::DerivationRefusal::Exhausted));
+    assert_eq!(exhausted.code(), fsl_foundation::diagnostic::Code::ResourceExhausted.as_str());
     assert_eq!(exhausted.cause(), Some("insufficient-next-charge"));
     assert_eq!(
         exhausted.pointer().as_deref(),
@@ -3224,7 +3224,7 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
 
     wire.accounting_limits = default_accounting(need);
     assert!(
-        derive_state_clause_witness(wire, &envelope, crate::ReplayLimits::default()).is_ok(),
+        derive_state_clause_witness(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default()).is_ok(),
         "the measured WorkUnits need itself completes"
     );
 }
@@ -3253,16 +3253,16 @@ fn tc_3121_public_derivation_range_violations_win_first() {
         let refusal = derive_state_clause_witness(
             wire,
             &envelope.expect("the range-violation envelope reconstructs"),
-            crate::ReplayLimits::default(),
+            fsl_replay_base::bounds::ReplayLimits::default(),
         )
         .expect_err("an out-of-range post state refuses before the clause outcome");
-        assert_eq!(refusal.code(), crate::Code::InvalidRuntimeInput.as_str());
+        assert_eq!(refusal.code(), fsl_foundation::diagnostic::Code::InvalidRuntimeInput.as_str());
         assert_eq!(refusal.cause(), Some("invalid-value"));
         assert_eq!(
             refusal.pointer().as_deref(),
             Some("/family_payload/observation")
         );
-        let crate::DerivationRefusal::RangeViolation(violations) = refusal else {
+        let crate::spine::clause::DerivationRefusal::RangeViolation(violations) = refusal else {
             panic!("expected RangeViolation, got {refusal:?}");
         };
         assert_eq!(violations.len(), 1);
@@ -3288,7 +3288,7 @@ fn tc_3121_no_parent_closed_scope_returns_none() {
     );
     let envelope = envelope.expect("the no-parent envelope reconstructs");
     let result =
-        derive_state_clause_witness(wire.clone(), &envelope, crate::ReplayLimits::default());
+        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default());
     assert!(result.unwrap().is_none());
 
     let (label, bytes) = Snapshot::High.document();
@@ -3308,7 +3308,7 @@ fn tc_3121_no_parent_closed_scope_returns_none() {
     let report = run_clause(run_request).expect("the no-parent clause run reports");
     assert!(report.witness.is_none(), "NoParent writes no witness");
 
-    let replay = replay_state_clause(wire, &envelope, crate::ReplayLimits::default()).unwrap();
+    let replay = replay_state_clause(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
     let arm = witness_arm(&replay);
     assert_eq!(
         arm.settlement(),
@@ -3603,14 +3603,14 @@ fn assert_count_refusal_fails_the_domain_step() {
         function z using v(x: Integer): Zero pure { count<Zero>(m in ints(sequence[x]): m > 0) }\n\
         function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure { xs }\n\
         invariant RefusedDomain using v on Config::ConfigVersion at current { forall(n in ints(sequence[0, z(self.versionNumber)]): n < 500) }\n";
-    let compiled = fsl_replay_spine::spine::compose_in_mode(
+    let compiled = crate::composition_fixture::compose_in_mode(
         source(),
         "witness.native",
         text.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-        fsl_replay_spine::spine::ComposeModes {
+        crate::composition_fixture::ComposeModes {
             check_mode: Some(CheckMode::Linked),
             function_modes: &BTreeMap::from([("z".to_owned(), CheckMode::Kernel)]),
         },
@@ -3703,7 +3703,7 @@ fn tc_743_an_oversized_record_refuses_and_replay_is_deterministic() {
     );
     assert!(matches!(
         envelope,
-        Err(crate::WitnessRefusal::BoundExceeded(_))
+        Err(fsl_replay_base::witness::WitnessRefusal::BoundExceeded(_))
     ));
     let record = all_below_record(&unit);
     let first = replay_with(&unit, "AllBelow", Some(record.clone()), witness_source()).unwrap();
@@ -3881,7 +3881,7 @@ fn tc_744_a_failed_separation_check_disagrees_naming_its_step() {
         )
         .expect("separation has funded output"))
         .as_ref(),
-        (Some(crate::WitnessCheck::Disagrees {
+        (Some(fsl_replay_base::result::WitnessCheck::Disagrees {
             given: Some(Box::new(record.clone())),
             derived: Some(Box::new(record.clone())),
             failure: WitnessFailure::Separation {
@@ -3901,7 +3901,7 @@ fn tc_744_a_failed_separation_check_disagrees_naming_its_step() {
         )
         .expect("separation has funded output"))
         .as_ref(),
-        (Some(crate::WitnessCheck::Agrees(Some(Box::new(record.clone()))))).as_ref(),
+        (Some(fsl_replay_base::result::WitnessCheck::Agrees(Some(Box::new(record.clone()))))).as_ref(),
         &mut comparison_owner,
     );
     assert_witness_check(
@@ -4130,7 +4130,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         (
             "enum",
             Value::Enum(filament_exact::EnumMember::new(
-                fsl_replay_spine::spine::fixture_ids::variant(9),
+                crate::fixture_ids::variant(9),
                 1,
             )),
         ),
@@ -4186,7 +4186,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         (
             "reference",
             Value::Reference(ObjectReference::new(
-                fsl_replay_spine::spine::fixture_ids::universe(2),
+                crate::fixture_ids::universe(2),
                 object_type,
                 ObjectId::new("root".to_owned()).unwrap(),
             )),
@@ -4455,7 +4455,7 @@ fn tc_744_a_refusal_reads_only_catalog_spellings() {
         derived: Some(Box::new(all_below_record(&unit))),
         failure: WitnessFailure::Separation {
             step: SeparationStep::Domain,
-            reason: SeparationReason::Refused(crate::SeparationRefusal {
+            reason: SeparationReason::Refused(fsl_replay_base::result::SeparationRefusal {
                 code: "integer_out_of_domain".to_owned(),
                 cause: "value-out-of-domain".to_owned(),
                 fields: BTreeMap::from([("value".to_owned(), "1".to_owned())]),
@@ -4515,8 +4515,8 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
         ..all_below_record(&unit)
     };
     let object = filament_exact::ObjectReference::new(
-        fsl_replay_spine::spine::fixture_ids::universe(2),
-        fsl_replay_spine::spine::fixture_ids::effective(3),
+        crate::fixture_ids::universe(2),
+        crate::fixture_ids::effective(3),
         filament_exact::ObjectId::new(long).unwrap(),
     );
     let mut object_record = all_below_record(&unit);
@@ -4533,7 +4533,7 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
         );
         assert!(matches!(
             envelope,
-            Err(crate::WitnessRefusal::BoundExceeded(_))
+            Err(fsl_replay_base::witness::WitnessRefusal::BoundExceeded(_))
         ));
     }
 }
@@ -4936,7 +4936,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
     let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         wire["witness"]["deciding_comparison"]["node_id"],
-        crate::id_text::node_text(equality.node()).unwrap()
+        fsl_replay_base::id_text::node_text(equality.node()).unwrap()
     );
     assert_eq!(wire["witness"]["operands"].as_array().unwrap().len(), 2);
     assert_eq!(

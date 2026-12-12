@@ -49,7 +49,7 @@ fn compile(
     declarations: &str,
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (unit, packages) = unit(profiles, declarations);
-    let compiled = fsl_replay_spine::spine::compose(
+    let compiled = crate::composition_fixture::compose(
         source(),
         "layers.native",
         unit.as_bytes(),

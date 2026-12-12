@@ -4,12 +4,12 @@
 #[cfg(test)]
 mod family_incomplete_call_wire_tests {
     use fsl_replay_base::proof_result::SettlementBasis;
-    use crate::spine::clause::ClauseRunReport;
+    use crate::spine::clause::{ClauseRunReport, ClauseDisposition, ClauseRunUsage};
     use fsl_replay_spine::spine::{
         read_native_run_result, write_clause_run_result, NativeRunOutcome, NativeRunResult,
     };
     use fsl_replay_spine::spine::{
-        CallIncomplete, CallOutcome, CallRefusal, ClauseDisposition, ClauseRunUsage,
+        CallIncomplete, CallOutcome, CallRefusal,
     };
     use filament_exact::{ChargePoint, Incomplete, LimitKind};
     use filament_semantic_value::catalog::CatalogCode;

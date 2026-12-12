@@ -5,18 +5,21 @@
 //! from the compiled package, with the unit's source, the domain package and
 //! the observation documents in the byte provision.
 
-use fsl_replay_engine::execute::refusal::target_member_pointer;
+use fsl_replay_certificate_check::execute::refusal::target_member_pointer;
 use super::frame::object;
 use super::frame_replay::{
     config_version_unit, packet, request, unit_for, wire, witness_source, Unit, IDENTITY,
 };
 use super::*;
-use crate::{
-    ClauseIdentityMismatch, DisagreementCause, EvaluatedValue, FamilyPayload, InputSettlement,
-    ObservationForm, ReplayRefusal, ReplayRequestRefusal, ReplayRequestWire, ReplayResult,
-    ReplayResultVerdict, ReplaySource, ReplayTarget, SnapshotValue, StateClauseCounterexample,
-    StateClauseKind, StateClauseReplayResult, WitnessEnvelope, WitnessSettlement,
-};
+use fsl_replay_base::witness::{FamilyPayload, ReplaySource, StateClauseCounterexample, WitnessEnvelope};
+use fsl_replay_base::target::ReplayTarget;
+use fsl_replay_base::result::{DisagreementCause, EvaluatedValue, InputSettlement, ReplayResult, ReplayResultVerdict, WitnessSettlement};
+use fsl_replay_base::request::ReplayRequestRefusal;
+use fsl_semantics::model::observation::{ObservationForm, SnapshotValue};
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_replay_certificate_check::execute::refusal::{ReplayRefusal, causes::ClauseIdentityMismatch};
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+use crate::spine::clause::StateClauseReplayResult;
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
@@ -26,7 +29,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 fn replay_state_clause(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
-    limits: crate::ReplayLimits,
+    limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::replay_state_clause(wire, &packages, envelope, limits)
@@ -35,8 +38,8 @@ fn replay_state_clause(
 fn derive_state_clause_witness(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
-    limits: crate::ReplayLimits,
-) -> Result<Option<crate::SeparatingWitnessRecord>, crate::DerivationRefusal> {
+    limits: fsl_replay_base::bounds::ReplayLimits,
+) -> Result<Option<crate::SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::derive_state_clause_witness(wire, &packages, envelope, limits)
 }
@@ -47,7 +50,7 @@ fn name(text: &str) -> Identifier {
 
 /// The `state_clause` replay target naming `clause`.
 fn clause_target(clause: &str) -> ReplayTarget {
-    ReplayTarget::state_clause(crate::QualifiedName::new(vec![name(clause)]).unwrap())
+    ReplayTarget::state_clause(fsl_foundation::QualifiedName::new(vec![name(clause)]).unwrap())
 }
 
 /// `clause`'s node and `claim` occurrence in `unit`'s compiled package.
@@ -344,7 +347,7 @@ fn case_targeting_with_witness(
     adjust: impl FnOnce(&mut ReplayRequestWire, &mut (NodeKey, OccurrenceKey)),
 ) -> Case {
     let mut identity = clause_identity(&unit, clause);
-    let function_target = request_target.member() == Ok(crate::TargetMember::Function);
+    let function_target = request_target.member() == Ok(fsl_replay_base::target::TargetMember::Function);
     let mut wire = request(
         &unit.bytes,
         &unit.domain_document,
@@ -352,8 +355,8 @@ fn case_targeting_with_witness(
         request_target,
     );
     if function_target {
-        wire.invocation = Some(crate::test_invocation_ref());
-        wire.source_invocation = Some(crate::test_invocation_ref());
+        wire.invocation = Some(fsl_replay_base::test_support::test_invocation_ref());
+        wire.source_invocation = Some(fsl_replay_base::test_support::test_invocation_ref());
     }
     adjust(&mut wire, &mut identity);
     let payload = StateClauseCounterexample {
@@ -370,7 +373,7 @@ fn case_targeting_with_witness(
             payload,
             envelope_target,
         ),
-        crate::ReplayLimits::default(),
+        fsl_replay_base::bounds::ReplayLimits::default(),
     )
     .expect("a complete packet reconstructs");
     Case {
@@ -382,7 +385,7 @@ fn case_targeting_with_witness(
 }
 
 pub(super) fn replay(case: Case) -> Result<StateClauseReplayResult, ReplayRefusal> {
-    replay_state_clause(case.wire, &case.envelope, crate::ReplayLimits::default())
+    replay_state_clause(case.wire, &case.envelope, fsl_replay_base::bounds::ReplayLimits::default())
 }
 
 pub(super) fn witness_arm(result: &StateClauseReplayResult) -> &crate::WitnessArmResult {
@@ -1046,11 +1049,11 @@ fn a_replay_target_the_entry_does_not_read_refuses_before_the_recompile() {
         EntryRemoved,
     }
     let function = ReplayTarget::function(
-        crate::QualifiedName::new(vec![name("sameIdentity")]).unwrap(),
+        fsl_foundation::QualifiedName::new(vec![name("sameIdentity")]).unwrap(),
         Some(fsl_replay_base::target::test_key()),
     );
-    let frame = ReplayTarget::FrameOperation(crate::FrameOperation {
-        object: crate::QualifiedName::new(vec![name("Config"), name("ConfigVersion")]).unwrap(),
+    let frame = ReplayTarget::FrameOperation(fsl_replay_base::target::FrameOperation {
+        object: fsl_foundation::QualifiedName::new(vec![name("Config"), name("ConfigVersion")]).unwrap(),
         operation: name("attemptUpdate"),
     });
     let own = clause_target("VersionUnchanged");
@@ -1096,7 +1099,7 @@ fn a_replay_target_the_entry_does_not_read_refuses_before_the_recompile() {
             match (&request_target, &refusal) {
                 (
                     ReplayTarget::Declaration {
-                        kind: crate::NamedKind::Function,
+                        kind: fsl_replay_base::target::NamedKind::Function,
                         ..
                     }
                     | ReplayTarget::FrameOperation(_),
@@ -1107,8 +1110,8 @@ fn a_replay_target_the_entry_does_not_read_refuses_before_the_recompile() {
                     },
                 ) => {
                     assert_eq!(**target, request_target);
-                    assert_eq!(*entry, crate::ReplayEntry::ReplayStateClause);
-                    assert_eq!(*member, crate::TargetMember::StateClause);
+                    assert_eq!(*entry, fsl_replay_base::target::ReplayEntry::ReplayStateClause);
+                    assert_eq!(*member, fsl_replay_base::target::TargetMember::StateClause);
                     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);
                     assert_eq!(refusal.cause(), Some("unknown-member"));
                     assert_eq!(
@@ -1121,7 +1124,7 @@ fn a_replay_target_the_entry_does_not_read_refuses_before_the_recompile() {
                 }
                 (
                     ReplayTarget::Declaration {
-                        kind: crate::NamedKind::StateClause,
+                        kind: fsl_replay_base::target::NamedKind::StateClause,
                         ..
                     },
                     ReplayRefusal::TargetMismatch { request, envelope },
@@ -1251,9 +1254,9 @@ fn public_witness_derivation_refuses_out_of_range_post_state_before_clause_truth
             invocation(&pre, &post),
         );
         let refusal =
-            derive_state_clause_witness(case.wire, &case.envelope, crate::ReplayLimits::default())
+            derive_state_clause_witness(case.wire, &case.envelope, fsl_replay_base::bounds::ReplayLimits::default())
                 .expect_err("an out-of-range post value takes precedence over clause truth");
-        assert_eq!(refusal.code(), crate::Code::InvalidRuntimeInput.as_str());
+        assert_eq!(refusal.code(), fsl_foundation::diagnostic::Code::InvalidRuntimeInput.as_str());
         assert_eq!(refusal.cause(), Some("invalid-value"));
         assert_eq!(
             refusal.pointer().as_deref(),
@@ -1261,7 +1264,7 @@ fn public_witness_derivation_refuses_out_of_range_post_state_before_clause_truth
         );
         assert!(matches!(
             refusal,
-            crate::DerivationRefusal::RangeViolation(violations) if violations.len() == 1
+            crate::spine::clause::DerivationRefusal::RangeViolation(violations) if violations.len() == 1
         ));
     }
 }

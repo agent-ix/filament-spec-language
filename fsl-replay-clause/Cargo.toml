@@ -39,6 +39,9 @@ thiserror = "2.0.20"
 fsl-source = { path = "../fsl-source", optional = true }
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
+filament-specification = { workspace = true }
+quire-rs = { workspace = true }
 fsl-replay-certificate-check = { workspace = true, features = ["test-support"] }
 filament-exact = { workspace = true, features = ["test-support"] }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }

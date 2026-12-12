@@ -5,11 +5,11 @@
 
 use super::frame_replay::unit_for;
 use super::*;
-use crate::protocol_analysis::{
+use fsl_replay_engine::protocol_analysis::{
     choice_premises, pair_channels, CapacityPremise, DeliveryPremise,
     OrderingPremise, OverflowPremise, PremiseRefusal,
 };
-use fsl_replay_spine::spine::protocol_premises_from_view;
+use fsl_replay_engine::spine::protocol_premises::protocol_premises_from_view;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };

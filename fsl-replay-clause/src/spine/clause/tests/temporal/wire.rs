@@ -220,7 +220,7 @@ fn a_budget_stop_names_its_bound_and_setting() {
 fn a_candidate_bound_stop_names_its_bound_and_setting() {
     let stopped = document(&with_disposition(ClauseDisposition::Temporal(
         TemporalVerdict::ExpansionLimitReached(fsl_replay_base::model_check::limits::ReachedLimit {
-            limit: crate::ModelCheckLimit::MaxCandidates,
+            limit: fsl_replay_base::model_check::limits::ModelCheckLimit::MaxCandidates,
             value: 1,
         }),
     )));
@@ -1127,7 +1127,7 @@ fn insufficient_data_window_limit_and_family_undefined_rows_round_trip() {
         at: 2,
         cause: fsl_replay_spine::spine::TemporalUndefinedCause::Family(record.clone()),
     });
-    let Some(crate::ObservedTemporalKind::UndefinedEvaluation { cause, .. }) = absent
+    let Some(fsl_replay_base::model_check::counterexample::ObservedTemporalKind::UndefinedEvaluation { cause, .. }) = absent
         .counterexample
         .as_mut()
         .and_then(|counterexample| match counterexample {

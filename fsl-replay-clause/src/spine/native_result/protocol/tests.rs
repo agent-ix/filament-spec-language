@@ -10,20 +10,21 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use fsl_replay_spine::spine::{ProtocolAnalysisSettlement, ProtocolAnalysisRecord, NativeRunReadError, ProtocolAnalysisKind, ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry};
-use crate::protocol_analysis::{ProtocolAnalysisKey, SettleProtocolAnalysis as _};
+use fsl_replay_engine::protocol_analysis::{ProtocolAnalysisKey, SettleProtocolAnalysis as _};
 use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::proof_result::SettlementBasis;
 use filament_contract_model::CheckedNodeId;
 use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
-use crate::protocol_analysis::{
+use fsl_replay_engine::protocol_analysis::{
     AnalysisOutcome, AnalyzerIdentity, AssessedRoot, AssessedRootDraft, BoundsDraft, MissingMember,
     ProjectionBoundsDraft, ProjectionKeyDraft, ProtocolAnalysisResult, RealizabilityKeyDraft,
     RunLimit, UnsupportedCause, UnsupportedSlug,
 };
 use fsl_replay_base::shared_wire::node_id_text::node_text;
 use fsl_replay_spine::spine::{read_native_run_result, NativeRunResult};
-use crate::{ModelCheckLimit, ObservationIdentity};
+use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use filament_semantic_value::value_path::ObservationIdentity;
 
 fn id(name: &str) -> CheckedNodeId {
     CheckedNodeId {
@@ -72,8 +73,8 @@ fn witness() -> SeparatingWitnessRecord {
             identity: "protocol-claim".to_owned(),
         }),
         object: Some(filament_exact::ObjectReference::new(
-            crate::fixture_universe(1),
-            crate::fixture_effective(2),
+            fsl_replay_base::test_support::fixture_universe(1),
+            fsl_replay_base::test_support::fixture_effective(2),
             filament_exact::ObjectId::new("flow-1").unwrap(),
         )),
     }))
@@ -113,7 +114,7 @@ fn read_value(value: &Value) -> Result<ProtocolAnalysisRecord, NativeRunReadErro
 /// Each result of `kind`'s rows, with its `settlement`, top-level `basis`
 /// and the `label`, `execution` and `truth` it is written with.
 fn rows(realizable: bool) -> Vec<(Outcome, Value, &'static str, [&'static str; 3])> {
-    use crate::protocol_analysis::InconclusiveCause as Cause;
+    use fsl_replay_engine::protocol_analysis::InconclusiveCause as Cause;
     let inconclusive = |cause: Cause, wire: Value| {
         (
             AnalysisOutcome::Inconclusive(cause),
@@ -280,7 +281,7 @@ fn each_protocol_analysis_result_round_trips_as_its_record() {
 #[trace("FSpec-TC-255", "FSpec-FR-352-AC-15")]
 #[test]
 fn the_strict_reader_refuses_each_defect_naming_the_member() {
-    use crate::protocol_analysis::InconclusiveCause as Cause;
+    use fsl_replay_engine::protocol_analysis::InconclusiveCause as Cause;
     let proved = document(&record(&projection(), AnalysisOutcome::Proved(())));
     let refuted = document(&record(&projection(), AnalysisOutcome::Refuted(())));
     let failed = document(&record(
@@ -393,7 +394,7 @@ fn the_strict_reader_refuses_each_defect_naming_the_member() {
             );
             assert!(matches!(
                 refusal,
-                crate::protocol_analysis::KeyReadError::Missing(MissingMember { ref member }) if member == "role"
+                fsl_replay_engine::protocol_analysis::KeyReadError::Missing(MissingMember { ref member }) if member == "role"
             ));
         }
         other => panic!("a missing key member: {:?}", other.err()),

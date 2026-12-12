@@ -59,7 +59,8 @@ fn assert_temporal_metadata(actual: &TemporalVerdict, expected: &TemporalVerdict
 #[trace("FR-255-AC-16", "FR-096-AC-10")]
 #[test]
 fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
-    use fsl_replay_spine::spine::{run_clause_batch, ClauseRunBatchOutcome, CompileRefusal};
+    use crate::spine::clause::{run_clause_batch, ClauseRunBatchOutcome};
+    use fsl_replay_spine::spine::CompileRefusal;
     use fsl_foundation::setting::Setting;
 
     for batch in [false, true] {
@@ -83,7 +84,7 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
                     }
                 }
             } else {
-                fsl_replay_spine::spine::run_clause(request).expect("the source is nonempty")
+                crate::spine::clause::run_clause(request).expect("the source is nonempty")
             };
             let ClauseDisposition::Compile(refusal) = report.disposition.semantic() else {
                 panic!(
@@ -117,7 +118,7 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
                 }
             }
         } else {
-            fsl_replay_spine::spine::run_clause(request).expect("the source is nonempty")
+            crate::spine::clause::run_clause(request).expect("the source is nonempty")
         };
         assert!(
             matches!(
@@ -153,7 +154,7 @@ fn a_complete_empty_snapshot_wins_over_a_later_bad_snapshot_in_the_whole_trace()
         snapshot(&documents[2], "pre", &[counter("c1", 2)]),
     );
 
-    let report = fsl_replay_spine::spine::run_clause(request).expect("the whole trace reports");
+    let report = crate::spine::clause::run_clause(request).expect("the whole trace reports");
     let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &report.disposition else {
         panic!(
             "the complete empty population is the first refusal: {:?}",
@@ -184,7 +185,7 @@ fn a_later_bad_snapshot_wins_over_an_unbound_over_in_the_whole_trace() {
         snapshot(&documents[1], "pre", &[counter("c1", 1)]),
     );
 
-    let report = fsl_replay_spine::spine::run_clause(request).expect("the whole trace reports");
+    let report = crate::spine::clause::run_clause(request).expect("the whole trace reports");
     let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &report.disposition else {
         panic!(
             "the later snapshot is the first refusal: {:?}",
@@ -209,14 +210,14 @@ fn replay_facade_replays_the_observed_temporal_lasso() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    let reproduced = replay_observed(false_packet, crate::ReplayLimits::default())
+    let reproduced = replay_observed(false_packet, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the observed lasso is admissible");
-    let crate::ReplayResult::ObservedTemporal(reproduced) = reproduced else {
+    let fsl_replay_base::result::ReplayResult::ObservedTemporal(reproduced) = reproduced else {
         panic!("the replay returns its observed-temporal arm");
     };
     assert_eq!(
         reproduced.settlement(),
-        crate::ObservedTemporalSettlement::ReproducedWithEvaluatedWitness,
+        fsl_replay_base::result::ObservedTemporalSettlement::ReproducedWithEvaluatedWitness,
         "{reproduced:?}"
     );
     assert_eq!(reproduced.category(), Category::Violation);
@@ -233,14 +234,14 @@ fn replay_facade_replays_the_observed_temporal_lasso() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    let inconclusive = replay_observed(holding_packet, crate::ReplayLimits::default())
+    let inconclusive = replay_observed(holding_packet, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the observed lasso is admissible");
-    let crate::ReplayResult::ObservedTemporal(inconclusive) = inconclusive else {
+    let fsl_replay_base::result::ReplayResult::ObservedTemporal(inconclusive) = inconclusive else {
         panic!("the replay returns its observed-temporal arm");
     };
     assert_eq!(
         inconclusive.settlement(),
-        crate::ObservedTemporalSettlement::Inconclusive
+        fsl_replay_base::result::ObservedTemporalSettlement::Inconclusive
     );
     assert_eq!(inconclusive.category(), Category::Success);
     assert!(inconclusive.parity().is_some());
@@ -257,15 +258,15 @@ fn observed_temporal_replay_checks_bounded_interval_and_position() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    let replayed = replay_observed(reproduced, crate::ReplayLimits::default())
+    let replayed = replay_observed(reproduced, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the bounded counterexample is admissible");
     let replay = replayed;
-    let crate::ReplayResult::ObservedTemporal(replayed) = &replay else {
+    let fsl_replay_base::result::ReplayResult::ObservedTemporal(replayed) = &replay else {
         panic!("the replay returns its observed-temporal arm");
     };
     assert_eq!(
         replayed.settlement(),
-        crate::ObservedTemporalSettlement::ReproducedWithEvaluatedWitness
+        fsl_replay_base::result::ObservedTemporalSettlement::ReproducedWithEvaluatedWitness
     );
     assert_eq!(replayed.category(), Category::Violation);
 
@@ -277,14 +278,14 @@ fn observed_temporal_replay_checks_bounded_interval_and_position() {
         1,
         ObservedReplayExpectation::Formula,
     );
-    let replayed = replay_observed(wrong_position, crate::ReplayLimits::default())
+    let replayed = replay_observed(wrong_position, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the bounded counterexample is admissible");
-    let crate::ReplayResult::ObservedTemporal(replayed) = replayed else {
+    let fsl_replay_base::result::ReplayResult::ObservedTemporal(replayed) = replayed else {
         panic!("the replay returns its observed-temporal arm");
     };
     assert_eq!(
         replayed.settlement(),
-        crate::ObservedTemporalSettlement::Inconclusive
+        fsl_replay_base::result::ObservedTemporalSettlement::Inconclusive
     );
     assert_eq!(replayed.position().index(), 1);
 
@@ -300,8 +301,8 @@ fn observed_temporal_replay_checks_bounded_interval_and_position() {
         |payload| payload.interval = None,
     );
     assert!(matches!(
-        replay_observed(wrong_interval, crate::ReplayLimits::default()),
-        Err(crate::ReplayRefusal::ObservedTemporalMismatch { member: "interval" })
+        replay_observed(wrong_interval, fsl_replay_base::bounds::ReplayLimits::default()),
+        Err(fsl_replay_certificate_check::execute::refusal::ReplayRefusal::ObservedTemporalMismatch { member: "interval" })
     ));
 }
 
@@ -319,14 +320,14 @@ fn replay_facade_preserves_and_matches_an_observed_undefined_value() {
         2,
         ObservedReplayExpectation::Undefined(cause.clone()),
     );
-    let reproduced = replay_observed(packet, crate::ReplayLimits::default())
+    let reproduced = replay_observed(packet, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the undefined temporal packet is admissible");
-    let crate::ReplayResult::ObservedTemporal(reproduced) = reproduced else {
+    let fsl_replay_base::result::ReplayResult::ObservedTemporal(reproduced) = reproduced else {
         panic!("the replay returns its observed-temporal arm");
     };
     assert_eq!(
         reproduced.settlement(),
-        crate::ObservedTemporalSettlement::ReproducedWithEvaluatedWitness,
+        fsl_replay_base::result::ObservedTemporalSettlement::ReproducedWithEvaluatedWitness,
         "{reproduced:?}"
     );
     assert_eq!(reproduced.position().index(), 2);
@@ -347,14 +348,14 @@ fn replay_facade_preserves_and_matches_an_observed_undefined_value() {
             filament_exact::Undefined::DivisionByZero,
         )),
     );
-    let inconclusive = replay_observed(packet, crate::ReplayLimits::default())
+    let inconclusive = replay_observed(packet, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the undefined temporal packet is admissible");
-    let crate::ReplayResult::ObservedTemporal(inconclusive) = inconclusive else {
+    let fsl_replay_base::result::ReplayResult::ObservedTemporal(inconclusive) = inconclusive else {
         panic!("the replay returns its observed-temporal arm");
     };
     assert_eq!(
         inconclusive.settlement(),
-        crate::ObservedTemporalSettlement::Inconclusive
+        fsl_replay_base::result::ObservedTemporalSettlement::Inconclusive
     );
     assert_eq!(inconclusive.position().index(), 1);
     assert!(matches!(
@@ -380,14 +381,14 @@ fn an_observed_undefined_on_each_guard_settles_inconclusive() {
         0,
         ObservedReplayExpectation::Undefined(cause.clone()),
     );
-    let replayed = replay_observed(packet, crate::ReplayLimits::default())
+    let replayed = replay_observed(packet, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the observed guarded packet is admissible");
-    let crate::ReplayResult::ObservedTemporal(replayed) = replayed else {
+    let fsl_replay_base::result::ReplayResult::ObservedTemporal(replayed) = replayed else {
         panic!("the replay returns its observed-temporal arm");
     };
     assert_eq!(
         replayed.settlement(),
-        crate::ObservedTemporalSettlement::Inconclusive,
+        fsl_replay_base::result::ObservedTemporalSettlement::Inconclusive,
         "the packet has no activation locus"
     );
     assert_eq!(replayed.position().index(), 0);
@@ -412,11 +413,11 @@ fn observed_temporal_replay_refuses_a_missing_fairness_premise() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    let refusal = replay_observed(wire, crate::ReplayLimits::default())
+    let refusal = replay_observed(wire, fsl_replay_base::bounds::ReplayLimits::default())
         .expect_err("an observed trace has no enabledness for fairness");
     assert!(matches!(
         refusal,
-        crate::ReplayRefusal::MissingFairnessPremise { .. }
+        fsl_replay_certificate_check::execute::refusal::ReplayRefusal::MissingFairnessPremise { .. }
     ));
     assert_eq!(refusal.code().as_str(), "unsupported_projection");
     assert_eq!(refusal.cause(), Some("missing-fairness-premise"));
@@ -435,18 +436,18 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    let crate::ReplaySource::ObservedTemporal(envelope) = &wrong_source.source else {
+    let fsl_replay_base::witness::ReplaySource::ObservedTemporal(envelope) = &wrong_source.source else {
         unreachable!("the helper constructs an observed temporal source");
     };
     let mut packet = envelope.to_packet().expect("external target encodes");
-    packet.source = Some(crate::EnvelopeSource::Input(Vec::new()));
+    packet.source = Some(fsl_replay_base::witness::EnvelopeSource::Input(Vec::new()));
     let envelope = fsl_replay_base::witness::WitnessEnvelope::<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>::reconstruct(
         packet,
-        crate::ReplayLimits::default(),
+        fsl_replay_base::bounds::ReplayLimits::default(),
     )
     .expect("the envelope admits either source arm");
-    wrong_source.source = crate::ReplaySource::ObservedTemporal(Box::new(envelope));
-    let refusal = replay_observed(wrong_source, crate::ReplayLimits::default())
+    wrong_source.source = fsl_replay_base::witness::ReplaySource::ObservedTemporal(Box::new(envelope));
+    let refusal = replay_observed(wrong_source, fsl_replay_base::bounds::ReplayLimits::default())
         .expect_err("the observed temporal source must be a witness envelope");
     assert_eq!(refusal.pointer().as_deref(), Some("/replay/source"));
     assert_eq!(refusal.code().as_str(), "invalid_runtime_input");
@@ -462,18 +463,18 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     );
     wrong_target.replay_target.members.state_clause = None;
     wrong_target.replay_target.members.function =
-        Some(crate::QualifiedName::new(vec![Identifier::new("Reaches").unwrap()]).unwrap());
-    wrong_target.invocation = Some(crate::test_invocation_ref());
-    wrong_target.observation = Some(crate::ObservationIdentity {
+        Some(fsl_foundation::QualifiedName::new(vec![Identifier::new("Reaches").unwrap()]).unwrap());
+    wrong_target.invocation = Some(fsl_replay_base::test_support::test_invocation_ref());
+    wrong_target.observation = Some(filament_semantic_value::value_path::ObservationIdentity {
         authority: "test".to_owned(),
         identity: "observed-temporal-wrong-target".to_owned(),
     });
-    let crate::ReplaySource::ObservedTemporal(envelope) = &wrong_target.source else {
+    let fsl_replay_base::witness::ReplaySource::ObservedTemporal(envelope) = &wrong_target.source else {
         unreachable!("the helper constructs an observed source");
     };
     wrong_target.replay_target.occurrence_key = Some(envelope.occurrence_key().clone());
     wrong_target.replay_target.over = None;
-    let refusal = replay_observed(wrong_target, crate::ReplayLimits::default())
+    let refusal = replay_observed(wrong_target, fsl_replay_base::bounds::ReplayLimits::default())
         .expect_err("the observed temporal arm requires a state-clause target");
     assert_eq!(
         refusal.pointer().as_deref(),
@@ -489,10 +490,10 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    ordinary_state_clause.source = crate::ReplaySource::Input(Vec::new());
+    ordinary_state_clause.source = fsl_replay_base::witness::ReplaySource::Input(Vec::new());
     assert!(matches!(
-        replay_observed(ordinary_state_clause, crate::ReplayLimits::default()),
-        Err(crate::ReplayRefusal::WrongReplayTarget { .. })
+        replay_observed(ordinary_state_clause, fsl_replay_base::bounds::ReplayLimits::default()),
+        Err(fsl_replay_certificate_check::execute::refusal::ReplayRefusal::WrongReplayTarget { .. })
     ));
 
     let mismatched_position = rewrite_observed_packet(
@@ -504,9 +505,9 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
             0,
             ObservedReplayExpectation::Formula,
         ),
-        |packet| packet.trace_position = Some(Some(crate::TracePosition::new("1".to_owned()))),
+        |packet| packet.trace_position = Some(Some(fsl_replay_base::identity::TracePosition::new("1".to_owned()))),
     );
-    let refusal = replay_observed(mismatched_position, crate::ReplayLimits::default())
+    let refusal = replay_observed(mismatched_position, fsl_replay_base::bounds::ReplayLimits::default())
         .expect_err("the envelope and payload positions must agree");
     assert_eq!(
         refusal.pointer().as_deref(),
@@ -526,7 +527,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         ),
         |payload| payload.loop_start = Some(2),
     );
-    let refusal = replay_observed(empty_loop, crate::ReplayLimits::default())
+    let refusal = replay_observed(empty_loop, fsl_replay_base::bounds::ReplayLimits::default())
         .expect_err("an observed lasso cannot have an empty loop");
     assert_eq!(
         refusal.pointer().as_deref(),
@@ -549,10 +550,10 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
                 .as_mut()
                 .expect("the envelope carries its temporal payload")
                 .trace_position = fsl_eval::temporal::TemporalPosition::new(7);
-            packet.trace_position = Some(Some(crate::TracePosition::new("7".to_owned())));
+            packet.trace_position = Some(Some(fsl_replay_base::identity::TracePosition::new("7".to_owned())));
         },
     );
-    let refusal = replay_observed(out_of_range, crate::ReplayLimits::default())
+    let refusal = replay_observed(out_of_range, fsl_replay_base::bounds::ReplayLimits::default())
         .expect_err("the decoded position must lie in the observed trace");
     assert_eq!(
         refusal.pointer().as_deref(),
@@ -766,7 +767,7 @@ fn a_fairness_premise_over_a_supplied_trace_is_unsupported() {
 #[trace("TC-1269", "FR-109-AC-13")]
 #[test]
 fn a_temporal_run_refuses_consequent_events_typed() {
-    use fsl_replay_spine::spine::{ConsequentEventRefusal, ConsequentSourceEvents};
+    use fsl_foundation::consequent::{ConsequentEventRefusal, ConsequentSourceEvents};
     let held = report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]));
     assert_eq!(held.disposition.truth(), Some(true));
     assert_eq!(
@@ -1107,9 +1108,9 @@ fn finite_window_report_preserves_pending_and_indeterminate_exit_classes() {
         },
     };
     let outcomes = [indeterminate(), TemporalVerdict::Violated { at: 0 }];
-    assert_eq!(fsl_replay_spine::spine::temporal_batch_exit_code(&outcomes), 10);
+    assert_eq!(crate::spine::clause::temporal_batch_exit_code(&outcomes), 10);
     let outcomes = [indeterminate(), TemporalVerdict::Holds];
-    assert_eq!(fsl_replay_spine::spine::temporal_batch_exit_code(&outcomes), 11);
+    assert_eq!(crate::spine::clause::temporal_batch_exit_code(&outcomes), 11);
 }
 
 /// FR-501-AC-9 (TC-1295): counter-tick cover comparisons preserve the
@@ -1732,7 +1733,7 @@ fn snapshot_window_report(
                     .collect(),
                 atom_regions: report.atom_regions.clone(),
                 named_atom_region: report.named_atom_region.clone(),
-                premises: fsl_replay_spine::spine::FiniteWindowPremises {
+                premises: crate::spine::clause::FiniteWindowPremises {
                     scope: premises.scope.into(),
                     execution: premises.execution.into(),
                     assessment: match premises.assessment {
@@ -2735,7 +2736,7 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
             panic!("expected a temporal verdict, got {:?}", run.disposition);
         };
         assert_eq!(
-            fsl_replay_spine::spine::temporal_batch_outcome([verdict]),
+            crate::spine::clause::temporal_batch_outcome([verdict]),
             Some((*label, *exit))
         );
     }
@@ -2749,7 +2750,7 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
         })
         .collect();
     let pick = |indices: &[usize]| {
-        fsl_replay_spine::spine::temporal_batch_exit_code(indices.iter().map(|index| verdicts[*index]))
+        crate::spine::clause::temporal_batch_exit_code(indices.iter().map(|index| verdicts[*index]))
     };
     assert_eq!(pick(&[1, 3]), 10);
     assert_eq!(pick(&[0, 3]), 11);
@@ -3064,7 +3065,7 @@ fn covered_positions_over_the_setting_report_incomplete_with_the_limit_fields() 
         scope: fsl_foundation::progress::ProgressClosure::Open,
         execution: fsl_foundation::progress::ProgressClosure::Open,
     };
-    let disposition = fsl_replay_spine::spine::admit_progress(
+    let disposition = crate::spine::clause::admit_progress(
         &fsl_replay_spine::spine::ProgressLedger::new(),
         &binding,
         assertion,
@@ -3123,7 +3124,7 @@ fn the_covered_positions_capacity_counts_every_binding_of_the_ledger() {
             fsl_foundation::progress::ProgressCompleteness::Incomplete,
         )
     };
-    let held = fsl_replay_spine::spine::admit_progress(
+    let held = crate::spine::clause::admit_progress(
         &fsl_replay_spine::spine::ProgressLedger::new(),
         &first,
         incomplete(),
@@ -3133,7 +3134,7 @@ fn the_covered_positions_capacity_counts_every_binding_of_the_ledger() {
     .expect("two positions fit a capacity of three");
     let before = held.clone();
 
-    let disposition = fsl_replay_spine::spine::admit_progress(
+    let disposition = crate::spine::clause::admit_progress(
         &held,
         &second,
         incomplete(),
@@ -3153,7 +3154,7 @@ fn the_covered_positions_capacity_counts_every_binding_of_the_ledger() {
     assert_eq!(held, before, "the ledger is unchanged");
 
     let accepted =
-        fsl_replay_spine::spine::admit_progress(&held, &second, incomplete(), &[observed("b0", 0)], 3)
+        crate::spine::clause::admit_progress(&held, &second, incomplete(), &[observed("b0", 0)], 3)
             .expect("three covered positions fit a capacity of three");
     assert_eq!(accepted.len(), 2);
 }
@@ -3172,7 +3173,7 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
             fsl_foundation::progress::ProgressCompleteness::Complete { through: 100 },
         )
     };
-    let held = fsl_replay_spine::spine::admit_progress(
+    let held = crate::spine::clause::admit_progress(
         &fsl_replay_spine::spine::ProgressLedger::new(),
         &binding,
         complete(),
@@ -3182,7 +3183,7 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
     .expect("the first assertion");
 
     let refused =
-        fsl_replay_spine::spine::admit_progress(&held, &binding, complete(), &[observed("p2", 80)], 1_000)
+        crate::spine::clause::admit_progress(&held, &binding, complete(), &[observed("p2", 80)], 1_000)
             .expect_err("another identity at a stamp the retained assertion covered");
     let contradiction = (*refused)
         .into_progress_refusal()
@@ -3196,7 +3197,7 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
         Some("Completeness")
     );
 
-    fsl_replay_spine::spine::admit_progress(&held, &binding, complete(), &[observed("p1", 80)], 1_000)
+    crate::spine::clause::admit_progress(&held, &binding, complete(), &[observed("p1", 80)], 1_000)
         .expect("the covered identity at the covered stamp is accepted");
 }
 
@@ -3325,7 +3326,7 @@ fn a_finite_window_scope_with_every_guard_false_matches_the_batch_inactive_resul
     assert_temporal_metadata(outcome(&closed), outcome(&batch));
     assert_eq!(closed.category_label(), batch.category_label());
     assert_eq!(closed.disposition.truth(), None);
-    assert_eq!(closed.axes().activation, crate::ActivationAxis::Inactive);
+    assert_eq!(closed.axes().activation, fsl_replay_base::proof_result::axes::ActivationAxis::Inactive);
     assert_eq!(closed.axes().truth, None);
     assert_eq!(window_report(&closed).basis, SettlementBasis::ClosedScope);
 
@@ -3336,7 +3337,7 @@ fn a_finite_window_scope_with_every_guard_false_matches_the_batch_inactive_resul
         "{:?}",
         active.disposition
     );
-    assert_eq!(active.axes().activation, crate::ActivationAxis::Active);
+    assert_eq!(active.axes().activation, fsl_replay_base::proof_result::axes::ActivationAxis::Active);
 }
 
 /// FR-044 "Outputs": an open scope whose every guard is false may still
@@ -3347,8 +3348,8 @@ fn a_finite_window_open_scope_with_every_guard_false_is_not_decided() {
     let open = timestamped_guarded_by("q.value = 1", &[0, 0], false);
     assert!(matches!(outcome(&open), TemporalVerdict::Pending));
     assert_eq!(open.disposition.truth(), None);
-    assert_eq!(open.axes().activation, crate::ActivationAxis::Unknown);
-    assert_eq!(open.axes().truth, Some(crate::TruthAxis::Pending));
+    assert_eq!(open.axes().activation, fsl_replay_base::proof_result::axes::ActivationAxis::Unknown);
+    assert_eq!(open.axes().truth, Some(fsl_replay_base::proof_result::axes::TruthAxis::Pending));
     assert_eq!(window_report(&open).basis, SettlementBasis::Unsettled);
 }
 
@@ -3406,7 +3407,7 @@ fn a_finite_window_undefined_on_each_guard_retains_its_cause_and_locus() {
         assert_eq!(counterexample.prefix.len(), 1);
         assert_eq!(
             counterexample.kind,
-            crate::ObservedTemporalKind::UndefinedEvaluation {
+            fsl_replay_base::model_check::counterexample::ObservedTemporalKind::UndefinedEvaluation {
                 locus: fsl_eval::temporal::ObservedLocus::Activation,
                 cause: fsl_eval::temporal::UndefinedCause::Kernel(
                     filament_exact::Undefined::DivisionByZero,
@@ -4319,7 +4320,7 @@ fn event_path_forwards_clock_in(library: &str) {
         accounting: default_accounting(1_000_000),
         clocks: Default::default(),
     };
-    let with = fsl_replay_spine::spine::run_clause(crate::spine::clause::ClauseRun {
+    let with = crate::spine::clause::run_clause(crate::spine::clause::ClauseRun {
         temporal_selections: &selections,
         ..crate::spine::clause::ClauseRun::from(request())
     })
@@ -4352,7 +4353,7 @@ fn event_path_forwards_clock_in(library: &str) {
         .as_ref();
     assert_eq!(actual_library, library);
 
-    let without = fsl_replay_spine::spine::run_clause(crate::spine::clause::ClauseRun {
+    let without = crate::spine::clause::run_clause(crate::spine::clause::ClauseRun {
         temporal_selections: &[],
         ..crate::spine::clause::ClauseRun::from(request())
     })
@@ -4415,7 +4416,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
     assert!(text.contains(header));
     let text = text.replacen(header, &format!("{header}{}", Unit::Safety.profile()), 1);
     let text = format!("{text}{}", Unit::Safety.clauses());
-    let unit = fsl_replay_spine::spine::compose(
+    let unit = crate::composition_fixture::compose(
         fsl_foundation::SourceIdentity::new("test", "empty-model-closure"),
         "empty-model-closure.native",
         text.as_bytes(),
@@ -4469,7 +4470,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
     let checked = check_closure(
         &request,
         &ClosureCertificate { states: Vec::new() },
-        &crate::ModelCheckLimits::default(),
+        &fsl_replay_base::limits::model_check_limits::ModelCheckLimits::default(),
         &filament_exact::Cancel::new(),
     );
     assert!(
@@ -4552,7 +4553,7 @@ fn closure_path_reemits_in(library: &str) {
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),
     };
     let certificate = ClosureCertificate { states: Vec::new() };
-    let limits = crate::ModelCheckLimits::default();
+    let limits = fsl_replay_base::limits::model_check_limits::ModelCheckLimits::default();
     let cancel = filament_exact::Cancel::new();
     let with = check_closure(&request(&selections), &certificate, &limits, &cancel);
     assert!(

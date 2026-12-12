@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg(test)]
 //! Original private temporal source and trace inputs shared by owner tests.
-use crate::temporal_fixture::{over, temporal_clock_selections};
+use crate::temporal_fixture::{over, temporal_clock_selections, fixture};
 use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRun, ClauseRunReport};
 use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
 use fsl_replay_spine::spine::{ClauseRunRequest, ClauseRunSelection, TemporalVerdict, TraceInput};
