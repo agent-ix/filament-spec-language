@@ -1,0 +1,16 @@
+# ADR-039 rank-6 physical planner ownership.
+version = 1
+source = "fsl-replay-planner/src"
+
+[ratchet]
+upward = 0
+sideways = 0
+scc_modules = 1
+items_upward = 0
+items_sideways = 0
+
+[[crates]]
+name = "planner"
+package = "fsl-replay-planner"
+rank = 6
+paths = ["plan_certificate", "planner"]

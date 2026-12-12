@@ -90,31 +90,31 @@ item = "fsl_replay_engine::execute::consumed"
 widened = "fsl-replay-clause"
 
 [[item]]
-item = "fsl_replay_engine::execute::clone_witness_with_funding"
+item = "fsl_replay_engine::execute::state_clause::clone_witness_with_funding"
 widened = "fsl-replay-clause"
 
 [[item]]
-item = "fsl_replay_engine::execute::separating_records_equal_with_funding"
+item = "fsl_replay_engine::execute::state_clause::separating_records_equal_with_funding"
 widened = "fsl-replay-clause"
 
 [[item]]
-item = "fsl_replay_engine::execute::separation_refusal"
+item = "fsl_replay_engine::execute::state_clause::separation_refusal"
 widened = "fsl-replay-clause"
 
 [[item]]
-item = "fsl_replay_engine::execute::separate"
+item = "fsl_replay_engine::execute::state_clause::separate"
 widened = "fsl-replay-clause"
 
 [[item]]
-item = "fsl_replay_engine::execute::settle_separation"
+item = "fsl_replay_engine::execute::state_clause::settle_separation"
 widened = "fsl-replay-clause"
 
 [[item]]
-item = "fsl_replay_engine::execute::stopped_reason"
+item = "fsl_replay_engine::execute::state_clause::stopped_reason"
 widened = "fsl-replay-clause"
 
 [[item]]
-item = "fsl_replay_engine::execute::SeparationOutcome"
+item = "fsl_replay_engine::execute::state_clause::SeparationOutcome"
 widened = "fsl-replay-clause"
 
 [[item]]
@@ -142,7 +142,7 @@ item = "fsl_replay_engine::model_check::derivation::Derived::into_parts"
 widened = "fsl-replay-clause"
 
 [[item]]
-item = "fsl_replay_engine::execute::process_provider_obligation"
+item = "fsl_replay_engine::execute::parity_identity::process_provider_obligation"
 widened = "fsl-replay-settle"
 
 #

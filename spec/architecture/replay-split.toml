@@ -35,7 +35,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 0
 sideways = 0
-scc_modules = 9
+scc_modules = 1
 items_upward = 0
 items_sideways = 0
 
@@ -271,7 +271,10 @@ paths = [
 name = "outcome"
 package = "fsl-replay-outcome"
 rank = 5
-paths = ["outcome", "hybrid_outcome_tests", "probability_outcome_tests"]
+paths = [
+    "outcome", "hybrid_outcome_tests", "model_diagnostic_ownership_tests",
+    "replay_complete_package_tests", "replay_composite_wire_tests", "replay_funding_outcome_tests",
+]
 
 [[crates]]
 name = "planner"
