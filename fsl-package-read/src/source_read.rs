@@ -786,6 +786,7 @@ impl ClosureReader<'_> {
     /// after the packages it depends on, over an explicit stack so a
     /// dependency chain of any length reads on a constant native stack
     /// (ADR-030 D-1).
+    #[implements("FR-640-AC-17")]
     fn admit_closure(&mut self, package: &CheckedPackage) -> Result<(), ImportViewRefusal> {
         // (library identity, whether its dependencies are queued)
         let mut pending: Vec<(LibraryName, bool)> = package
