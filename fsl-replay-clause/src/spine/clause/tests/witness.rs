@@ -16,7 +16,7 @@ use super::*;
 pub(super) use crate::witness_fixture::{Snapshot, run, decisive_witness_wire};
 use crate::witness_fixture::{CLAUSES, witness_unit_text, selection, clause_request};
 use fsl_replay_engine::execute::{separate, settle_separation, stopped_reason, SeparationOutcome};
-use fsl_replay_engine::model_check::derivation::{derive_separating_witness, Derived};
+use fsl_replay_engine::model_check::derivation::derive_separating_witness;
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord};
 use fsl_replay_base::result::{CauseCodecError::ValueWire, DisagreementCause, InputSettlement, ReplayResult, ReplayResultVerdict, SeparationReason, WitnessFailure, WitnessSettlement};
@@ -89,15 +89,15 @@ pub(super) fn assert_replay_witness_fields(
 }
 
 fn assert_derived_fields(
-    actual: Option<&Derived>,
-    expected: Option<&Derived>,
+    actual: Option<&(SettlementBasis, Option<SeparatingWitnessRecord>)>,
+    expected: Option<&(SettlementBasis, Option<SeparatingWitnessRecord>)>,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     match (actual, expected) {
         (None, None) => {}
         (Some(actual), Some(expected)) => {
-            let (actual_basis, actual_record) = actual.clone().into_parts();
-            let (expected_basis, expected_record) = expected.clone().into_parts();
+            let (actual_basis, actual_record) = actual;
+            let (expected_basis, expected_record) = expected;
             assert_eq!(actual_basis, expected_basis);
             assert!(records_equal(
                 actual_record.as_ref(),
@@ -1582,11 +1582,13 @@ fn evaluate(
 }
 
 /// FR-265's derivation of `clause` over `snapshot`, self `self_key`.
-fn derive(unit: &Unit, clause: &str, snapshot: Snapshot, self_key: &str) -> Option<Derived> {
+fn derive(unit: &Unit, clause: &str, snapshot: Snapshot, self_key: &str) -> Option<(SettlementBasis, Option<SeparatingWitnessRecord>)> {
     let (_, evaluation, _) = evaluate(unit, clause, snapshot, self_key, 1_000_000);
     let declaration = unit.state_clause(clause);
     let record = unit.compiled.package.checker_record();
-    derive_separating_witness(record, declaration, &evaluation).expect("the derivation completes")
+    derive_separating_witness(record, declaration, &evaluation)
+        .expect("the derivation completes")
+        .map(|derived| derived.into_parts())
 }
 
 /// The occurrence key of the node `operator` lowers to at `path` in
@@ -1670,18 +1672,12 @@ fn all_below_record(unit: &Unit) -> SeparatingWitnessRecord {
     )
 }
 
-fn decisive(basis: SettlementBasis, record: SeparatingWitnessRecord) -> Option<Derived> {
-    Some(Derived {
-        basis,
-        record: Some(record),
-    })
+fn decisive(basis: SettlementBasis, record: SeparatingWitnessRecord) -> Option<(SettlementBasis, Option<SeparatingWitnessRecord>)> {
+    Some((basis, Some(record)))
 }
 
-fn closed() -> Option<Derived> {
-    Some(Derived {
-        basis: SettlementBasis::ClosedScope,
-        record: None,
-    })
+fn closed() -> Option<(SettlementBasis, Option<SeparatingWitnessRecord>)> {
+    Some((SettlementBasis::ClosedScope, None))
 }
 
 /// TC-740 step 1 (FR-265-AC-1): `AllBelow` over `high` derives
@@ -1786,10 +1782,7 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
             .is_some(),
         "its forall stopped"
     );
-    let Some(Derived {
-        basis: SettlementBasis::DecisiveCounterexample,
-        record: Some(equals),
-    }) = derive(&unit, "EqualsAll", Snapshot::High, "mid")
+    let Some((SettlementBasis::DecisiveCounterexample, Some(equals))) = derive(&unit, "EqualsAll", Snapshot::High, "mid")
     else {
         panic!("EqualsAll over high ends at its root `=`: FR-265-AC-2");
     };
@@ -1920,10 +1913,7 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
         },
     );
     let unit = witness_unit();
-    let Some(Derived {
-        basis: SettlementBasis::DecisiveCounterexample,
-        record: Some(guarded),
-    }) = derive(&unit, "GuardedAll", Snapshot::High, "mid")
+    let Some((SettlementBasis::DecisiveCounterexample, Some(guarded))) = derive(&unit, "GuardedAll", Snapshot::High, "mid")
     else {
         panic!("GuardedAll over high with a parent is decisive");
     };
@@ -1965,10 +1955,7 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
         .as_ref(),
         &mut comparison_owner,
     );
-    let Some(Derived {
-        basis: SettlementBasis::DecisiveCounterexample,
-        record: Some(or_all),
-    }) = derive(&unit, "OrAll", Snapshot::High, "mid")
+    let Some((SettlementBasis::DecisiveCounterexample, Some(or_all))) = derive(&unit, "OrAll", Snapshot::High, "mid")
     else {
         panic!("OrAll over high ends at its right operand `=`: FR-265-AC-3");
     };
@@ -2087,7 +2074,10 @@ fn tc_740_no_boolean_derives_no_basis() {
     let declaration = unit.state_clause("AllBelow");
     let record = unit.compiled.package.checker_record();
     assert_derived_fields(
-        (derive_separating_witness(record, declaration, &evaluation).unwrap()).as_ref(),
+        derive_separating_witness(record, declaration, &evaluation)
+            .unwrap()
+            .map(|derived| derived.into_parts())
+            .as_ref(),
         (None).as_ref(),
         &mut comparison_owner,
     );
@@ -2911,7 +2901,7 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
         Some(
             (&derive(&unit, "AllBelow", Snapshot::High, "mid")
                 .expect("AllBelow derives a quantifier record")
-                .into_parts().1
+                .1
                 .expect("the AllBelow record is decisive"))
         ),
         &mut comparison_owner
@@ -2919,7 +2909,7 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
 
     let mut different = derive(&unit, "MatchesParent", Snapshot::High, "mid")
         .expect("MatchesParent derives a comparison")
-        .into_parts().1
+        .1
         .expect("the comparison is decisive");
     different.operands = Some([integer(600), integer(1)]);
     let (wire, envelope) = replay_case(
@@ -4790,10 +4780,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         },
     );
     let unit = comparison_witness_unit();
-    let Some(Derived {
-        basis: SettlementBasis::DecisiveCounterexample,
-        record: Some(record),
-    }) = derive(&unit, "MatchesParent", Snapshot::High, "mid")
+    let Some((SettlementBasis::DecisiveCounterexample, Some(record))) = derive(&unit, "MatchesParent", Snapshot::High, "mid")
     else {
         panic!("MatchesParent over high ends at its `=` and is decisive");
     };
@@ -4992,10 +4979,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         &mut comparison_owner
     ));
     assert!(
-        matches!(derive(&unit, "AtLeastParent", Snapshot::High, "mid"), Some(Derived {
-            basis: SettlementBasis::DecisiveWitness,
-            record: Some(record),
-        }) if record.operands.as_ref().is_some_and(|operands| fsl_replay_base::result::same_element(&operands[0], &integer(600)) && fsl_replay_base::result::same_element(&operands[1], &integer(0))) && record.deciding_element == DecidingElement::Value(Value::Boolean(true))),
+        matches!(derive(&unit, "AtLeastParent", Snapshot::High, "mid"), Some((SettlementBasis::DecisiveWitness, Some(record))) if record.operands.as_ref().is_some_and(|operands| fsl_replay_base::result::same_element(&operands[0], &integer(600)) && fsl_replay_base::result::same_element(&operands[1], &integer(0))) && record.deciding_element == DecidingElement::Value(Value::Boolean(true))),
         "AtLeastParent over high ends at its `>=` and is a decisive witness"
     );
     // With no parent the walk ends at `present(self.parent)`, a call.
@@ -5008,10 +4992,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
     assert!(
         matches!(
             derive(&unit, "OrAll", Snapshot::High, "mid"),
-            Some(Derived {
-                basis: SettlementBasis::DecisiveCounterexample,
-                record: Some(_),
-            })
+            Some((SettlementBasis::DecisiveCounterexample, Some(_)))
         ),
         "OrAll's walk ends at an authored `=`"
     );
