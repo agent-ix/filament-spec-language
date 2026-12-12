@@ -2955,3 +2955,32 @@ fn a_path_cycle_between_module_files_is_refused() {
         "{error}"
     );
 }
+
+#[trace("FR-1051-AC-4")]
+#[test]
+fn r64_checks_the_real_cross_crate_request_for_producer_fields() {
+    let fixture = Fixture::new();
+    fixture.checker(
+        "use fsl_replay_base::vocabulary::PlanCertificateCheckRequest;
+         pub fn check_plan_certificate(request: PlanCertificateCheckRequest<'_>) {}",
+    );
+    let policy = Policy {
+        routes: &["R-64"],
+        check_entries: &[("fsl_replay::certificate::check_plan_certificate", &["R-64"])],
+        ..BARE
+    };
+    let real = include_str!("../../../fsl-replay-base/src/certificate/plan/checker/vocabulary.rs");
+    let forbidden = "check entry fsl_replay::certificate::check_plan_certificate takes producer-built ModelSystem through request.system";
+    fixture.replay_base("vocabulary", real);
+    fixture.package("fsl-replay-base", "fsl-eval = { path = \"../fsl-eval\" }\n");
+    let result = fixture.run(&policy);
+    assert!(!result.findings.iter().any(|line| line.contains("takes producer-built")), "{:?}", result.findings);
+    let forged = real.replace(
+        "pub struct PlanCertificateCheckRequest<'a> {",
+        "pub struct PlanCertificateCheckRequest<'a> { pub system: &'a fsl_eval::simulation::model::ModelSystem<'a>,",
+    );
+    fixture.replay_base("vocabulary", &forged);
+    fixture.package("fsl-replay-base", "fsl-eval = { path = \"../fsl-eval\" }\n");
+    let result = fixture.run(&policy);
+    assert!(result.findings.iter().any(|line| line == forbidden), "{:?}", result.findings);
+}

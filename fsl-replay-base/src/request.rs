@@ -555,6 +555,19 @@ fn join_members(members: &[TargetMember]) -> String {
 
 /// `fsl_replay::decode_replay_request`'s structured refusal.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+///
+/// An external caller cannot bypass byte measurement or provision admission.
+///
+/// ```compile_fail,E0432
+/// use fsl_replay_base::request::{ByteProvision, ReplayRequest, ReplayRequestExt, ReplayRequestParts};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-071-AC-5", "FR-071-AC-7")]
+/// fn inject(mut parts: ReplayRequestParts) -> ReplayRequest {
+///     parts.encoded_input_bytes = 0;
+///     parts.byte_provision = ByteProvision::default();
+///     ReplayRequest::from_decoded_parts(parts)
+/// }
+/// ```
 pub enum ReplayRequestRefusal {
     /// A field needed to construct the raw package input descriptor is absent
     /// or has the wrong JSON shape. This is not whole-package admission.

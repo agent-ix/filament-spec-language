@@ -92,6 +92,18 @@ pub enum PlanCertificateCheckStop {
 }
 
 /// All admitted inputs for one independent certificate check.
+///
+/// FR-1051-AC-4. Search cannot supply its evaluator to R-64.
+///
+/// ```compile_fail,E0609
+/// use fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest;
+/// use fsl_eval::simulation::model::ModelSystem;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-4")]
+/// fn inject<'a>(mut request: PlanCertificateCheckRequest<'a>, system: &'a ModelSystem<'a>) {
+///     request.system = system;
+/// }
+/// ```
 pub struct PlanCertificateCheckRequest<'a> {
     /// The checked model package whose plan is being verified.
     pub package: &'a CheckedPackage,
