@@ -9,8 +9,6 @@ description = "Source-backed exact probability certificate checker executable"
 
 [dependencies]
 fsl-package-base = { path = "../../fsl-package-base" }
-fsl-replay-certificate-check = { workspace = true }
-fsl-replay-spine = { workspace = true }
 fsl-replay = { path = "../../fsl-replay" }
 fsl-cst = { path = "../../fsl-cst" }
 fsl-package = { path = "../../fsl-package" }

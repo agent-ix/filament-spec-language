@@ -2,13 +2,6 @@
 //! A separate process boundary around the qualified source-backed checker.
 #![forbid(unsafe_code)]
 
-use fsl_replay_certificate_check::{
-    certificate::source::SourcePhase,
-    probability_certificate::{
-        check_probability_certificate_package, check_probability_certificate_source,
-        CompiledProbability, ProbabilityPreparation, ProbabilityWork,
-    },
-};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -23,6 +16,10 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_package_base::ObligationIdentity;
+use fsl_replay::probability_compilation::{
+    self, check_probability_certificate_package, check_probability_certificate_source,
+    CompiledProbability, ProbabilityPreparation, ProbabilityWork, SourcePhase,
+};
 use fsl_replay::shared_wire::{ProbabilisticBound, RationalObject};
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SourceComponent};
 use fsl_replay::{
@@ -152,7 +149,7 @@ fn checker_package_input<'a>(
 /// The checker owns both the request and the one-use reply slot.
 pub trait Compiler {
     /// Concrete owner for the checker's fixed Kernel compilation.
-    type Writer: fsl_replay_spine::spine::SourceWriter;
+    type Writer: probability_compilation::SourceWriter;
 
     /// Service exactly the requested compilation. No verdict is returned.
     fn compile(work: ProbabilityWork<'_, '_>);
@@ -423,7 +420,7 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
     let models = spine::select(&parsed, &packages, spine_limits.model, cancel)
         .map_err(|error| format!("model selection refused: {error:?}"))?
         .into_value();
-    let checked = fsl_replay_spine::spine::check::<C::Writer>(
+    let checked = probability_compilation::check::<C::Writer>(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,
             execution_points: Some(&spine::StateClauseExecutionPoints::default()),

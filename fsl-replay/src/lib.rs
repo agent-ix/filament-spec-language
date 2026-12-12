@@ -1496,6 +1496,19 @@ pub use probability_certificate::{
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
 pub use probability_certificate::{NativeGeneralLongRunControl, NativeRegionKey};
 pub use probability_certificate::{ProbabilityCheckSubject, ProbabilitySubjectInput};
+
+/// Staged compilation for the independent probability checker. Only its
+/// admitted request can produce the corresponding sealed reply. The ordinary
+/// source and package checks at the crate root bind the production writer.
+pub mod probability_compilation {
+    pub use fsl_replay_certificate_check::certificate::source::SourcePhase;
+    pub use fsl_replay_certificate_check::probability_certificate::{
+        check_probability_certificate_package, check_probability_certificate_source,
+        CompiledProbability, ProbabilityPreparation, ProbabilityWork,
+    };
+    pub use fsl_replay_spine::spine::{check, SourceWriter};
+}
+
 pub use probability_certificate_wire::{
     CertificateCheck, ProbabilityCertificateWireError,
 };

@@ -4,7 +4,7 @@
 
 use fsl_package::UseEmissionBudget;
 use fsl_probability_check::{Command, Compiler};
-use fsl_replay_certificate_check::probability_certificate::ProbabilityWork;
+use fsl_replay::probability_compilation::ProbabilityWork;
 
 struct Production;
 
