@@ -1361,6 +1361,7 @@ pub(crate) fn evaluate(
 /// Each module path is relative to its own crate's
 /// `src/`, so `check` (T12-G) names `fsl-semantics-check`'s module. Each later
 /// layer crate joins this list when it is extracted.
+#[implements("FR-060-AC-2", "FR-060-AC-3")]
 pub(crate) fn fsl_scan_src_roots(role: Role, scan_root: &Path) -> Vec<PathBuf> {
     match role {
         Role::Cg => vec![scan_root.join("src")],
