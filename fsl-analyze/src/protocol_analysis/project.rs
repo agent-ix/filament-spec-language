@@ -3,6 +3,7 @@
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::{Cancel, CancelCause};
+use fsl_engine_protocol::protocol_analysis::project::{ProjectionOperations, ProjectionRoleEvents};
 use fsl_package::protocol_view::PortRef;
 use fsl_replay::protocol_analysis::{
     protocol_premises_from_view, replay_projection_counterexample, Action, AssessedRoot,
@@ -12,7 +13,6 @@ use fsl_replay::protocol_analysis::{
 };
 use fsl_replay::spine::StructureError;
 use fsl_replay::SeparatingWitnessRecord;
-use fsl_engine_protocol::protocol_analysis::project::{ProjectionOperations, ProjectionRoleEvents};
 use ix_trace_rs::implements;
 
 use super::{ProjectionOutcome, ProjectionRefusal, ProjectionRequest};
