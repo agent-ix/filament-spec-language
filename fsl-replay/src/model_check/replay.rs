@@ -816,6 +816,7 @@ pub fn replay_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     )
 }
 
+#[implements("FR-110-AC-16", "FR-531-AC-59", "FR-531-AC-60")]
 pub(crate) fn admit_handoff_package(
     supply: HandoffSupply<'_>,
     bytes: &[u8],
