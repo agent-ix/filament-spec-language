@@ -117,6 +117,7 @@ pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>
 ///
 /// Returns the malformed member when the observation or structural object
 /// identity is malformed.
+#[implements("FR-896-AC-12")]
 pub fn read_assessed_root(
     value: &serde_json::Value,
 ) -> Result<AssessedRootDraft, AssessedRootMember> {
