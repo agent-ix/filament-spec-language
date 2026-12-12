@@ -24,7 +24,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     operation_identity_text, ModelSimState, ModelSystem, ResolvedStep, RowReading,
 };
-use fsl_replay::RefinementRead;
+use fsl_replay_base::refinement::read::vocabulary::RefinementRead;
 use fsl_semantics::model::state::ModelState;
 
 use super::map::{
@@ -32,7 +32,7 @@ use super::map::{
     Outcomes, BROKEN_INVARIANT,
 };
 
-pub(super) use fsl_replay::HistoryValues;
+pub(super) use fsl_replay_base::refinement::history::vocabulary::HistoryValues;
 
 pub(super) fn history_environment(
     history: &HistoryValues,

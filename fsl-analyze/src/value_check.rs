@@ -12,10 +12,17 @@ use fsl_replay::value_check::{
 use fsl_replay::{Cancel, Value};
 use ix_trace_rs::implements;
 
-pub use fsl_engine_arms::value_check::{
-    check_value, manifest, ValueCounterexample, ValueOutcome, ValueRefusal, ValueReport,
-    ValueRequest,
-};
+pub use fsl_engine_arms::value_check::{check_value, manifest, ValueRefusal, ValueRequest};
+
+/// The native value-validity outcome retaining authentic replay evidence.
+pub type ValueOutcome = fsl_engine_arms::value_check::ValueOutcome<ReproducedViolation>;
+
+/// A value-validity counterexample reproduced by the native replay owner.
+pub type ValueCounterexample =
+    fsl_engine_arms::value_check::ValueCounterexample<ReproducedViolation>;
+
+/// The native value-validity report consumed by concrete settlement.
+pub type ValueReport = fsl_engine_arms::value_check::ValueReport<ReproducedViolation>;
 
 /// The native selection retained by an actual source or package value item.
 /// Its private target supplies both item metadata and the whole engine service.
@@ -41,6 +48,8 @@ impl<'p> NativeValueTarget<'p> {
 }
 
 impl ValueTargetService for NativeValueTarget<'_> {
+    type Evidence = ReproducedViolation;
+
     fn form(&self) -> ClaimForm {
         self.native.form()
     }
@@ -83,6 +92,8 @@ impl ValueTargetService for NativeValueTarget<'_> {
 struct NativeValueTargetRef<'s, 'p>(&'s ValueTarget<'p>);
 
 impl ValueTargetService for NativeValueTargetRef<'_, '_> {
+    type Evidence = ReproducedViolation;
+
     fn form(&self) -> ClaimForm {
         self.0.form()
     }

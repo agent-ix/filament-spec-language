@@ -50,22 +50,26 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, VecDeque};
 
+use filament_checked::model::task::ClockOp;
+use filament_exact::{Cancel, Rational};
 use fsl_engine_kernel::model_check::refinement_kernel::{
     check_initial, check_step, open_systems, physical_clock_block_count, RefinementSystems,
 };
-use filament_exact::{Cancel, Rational};
-use filament_checked::model::task::ClockOp;
 use fsl_eval::simulation::model::{
     check_model_bounds, GuardedStep, ModelSimState, ModelSimulationRequest, ModelSystem,
     PlaceConstraint, TimedSubjectRefusal, TimedSystem,
 };
 use fsl_eval::simulation::BOUND_POSITIONS;
 use fsl_package::CheckedPackage;
-use fsl_replay::{
-    CandidateStep, CertifiedPosition, ConcreteStep, CounterexampleKind,
-    RefinementFailure, RefinementPart, RefinementPosition, SilentMove, StepVerdict, SubjectRefusal,
-    Taken, TemporalCounterexample, UndefinedEvaluation,
+use fsl_replay_base::certificate::simulation::vocabulary::CertifiedPosition;
+use fsl_replay_base::certificate::zone_certificate::vocabulary::{RefinementPart, SilentMove};
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, TemporalCounterexample, UndefinedEvaluation,
 };
+use fsl_replay_base::proof_result::refinement_values::RefinementFailure;
+use fsl_replay_base::refinement::failure::vocabulary::{CandidateStep, StepVerdict, Taken};
+use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
+use fsl_replay_base::refinement::vocabulary::SubjectRefusal;
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::model::observation::DocumentRef;
 use fsl_semantics::model::state::ModelState;
@@ -74,16 +78,16 @@ use super::certificate::Proof;
 use super::concretise::{concretise, Stage, Target};
 use super::divergence::{Escape, EscapeWitness};
 use super::search::{
-    not_simulated, widen, ZoneArrival, Halt, Inserted, Judged, Run, Searched, ZoneCheckLimit,
+    not_simulated, widen, Halt, Inserted, Judged, Run, Searched, ZoneArrival, ZoneCheckLimit,
     ZoneCheckLimits, ZoneCheckRefusal, ZoneStop, ZoneUndecided,
 };
 
 use super::Dbm;
-pub use fsl_replay::outcome::engine::zone::{
+pub use fsl_replay_base::outcome::engine::zone::{
     TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementUndecided,
     TimedSafetyOutcome,
 };
-pub use fsl_replay::outcome::engine::zone_data::TimedRefinementStop;
+pub use fsl_replay_base::outcome::engine::zone_data::TimedRefinementStop;
 
 type GuardCoverGroup = (Vec<usize>, Option<Vec<Vec<PlaceConstraint>>>);
 
@@ -94,7 +98,7 @@ pub struct TimedRefinementRequest<'a, S> {
     /// The refinement item's obligation, which a proof's certificate names.
     pub obligation: ItemObligation<S>,
     /// The checked refinement, whose concrete model is timed.
-    pub refinement: fsl_replay::SourceRefinement<'a>,
+    pub refinement: fsl_semantics::source::SourceRefinement<'a>,
     /// FR-120's request of the concrete subject.
     pub concrete: ModelSimulationRequest<'a>,
     /// The package holding the abstract model.
@@ -373,7 +377,7 @@ type PositionKey = (Vec<u8>, Vec<u8>, Vec<Vec<u8>>, Vec<usize>);
 /// FR-142's discrete product over EN-6's run: the positions the run's
 /// nodes carry as their `q`.
 struct Product<'p, 'a> {
-    refinement: fsl_replay::SourceRefinement<'p>,
+    refinement: fsl_semantics::source::SourceRefinement<'p>,
     abstract_system: &'p ModelSystem<'a>,
     /// Each position, by the index a node's `q` names.
     positions: Vec<RefinementPosition>,
@@ -1927,7 +1931,7 @@ impl Product<'_, '_> {
                 Judgement::Fails(Box::new((*failure, CounterexampleKind::Formula)))
             }
             StepVerdict::Undefined(evaluation) => {
-                let fsl_replay::UndefinedLocus::Mapping(site) = &evaluation.site.locus else {
+                let fsl_replay_base::model_check::counterexample::UndefinedLocus::Mapping(site) = &evaluation.site.locus else {
                     return Err(
                         ZoneCheckRefusal::Fault("an-undefined-mapping-names-its-row").into(),
                     );
@@ -1953,7 +1957,7 @@ impl Product<'_, '_> {
             StepVerdict::ProtocolContractUndetermined { .. } => {
                 Judgement::Ends(TimedSafetyOutcome::Undecided {
                     cause: TimedRefinementUndecided::Undetermined(
-                        fsl_replay::Undetermined::UndecidedSuccessor,
+                        fsl_replay_base::proof_result::refinement_values::Undetermined::UndecidedSuccessor,
                     ),
                     stats: run.stats(),
                 })
@@ -2285,7 +2289,7 @@ fn negations(op: ClockOp) -> Vec<ClockOp> {
 /// refinement failure.
 fn refuted(
     initial: usize,
-    prefix: Vec<fsl_replay::ModelStep>,
+    prefix: Vec<fsl_replay_base::model_check::counterexample::ModelStep>,
     failure: RefinementFailure,
     kind: CounterexampleKind,
 ) -> TemporalCounterexample {

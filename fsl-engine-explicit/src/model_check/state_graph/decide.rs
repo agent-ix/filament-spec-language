@@ -29,10 +29,12 @@ use std::collections::{BTreeSet, VecDeque};
 use filament_checked::model::state_graph::PredicateRole;
 use fsl_eval::simulation::model::PredicateReading;
 use fsl_eval::simulation::StateKey;
-use fsl_replay::{
-    GraphUndefined, GraphWitness, ModelPath, ModelStep, OpenCause, RunEnd, StateGraphCertificate,
-    StateGraphOutcome, WitnessSource,
+use fsl_replay_base::model_check::counterexample::ModelStep;
+use fsl_replay_base::model_check::state_graph::{
+    GraphWitness, ModelPath, OpenCause, StateGraphOutcome, WitnessSource,
 };
+use fsl_replay_base::proof_result::state_graph_certificate::StateGraphCertificate;
+use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
 
 use super::explore::StateReplay;
 use super::{ExploredStateGraph, GraphNode, InstanceView, StateGraphNodeIndex};
@@ -144,10 +146,12 @@ impl<'g> Reader<'g> {
         if !written {
             return Some(true);
         }
-        match self
-            .graph
-            .reading(StateGraphNodeIndex(node), self.view.item, self.view.instance, role)?
-        {
+        match self.graph.reading(
+            StateGraphNodeIndex(node),
+            self.view.item,
+            self.view.instance,
+            role,
+        )? {
             PredicateReading::True => Some(true),
             PredicateReading::False => Some(false),
             PredicateReading::Undefined { .. } | PredicateReading::Refused(_) => None,
@@ -765,14 +769,15 @@ mod tests {
     use filament_semantic_value::model_transition::ModelTransition;
     use fsl_eval::simulation::model::{ClauseOutcome, PredicateReading};
     use fsl_eval::simulation::StateKey;
-    use fsl_replay::{
-        GraphWitness, ModelPath, OpenCause, RunEnd, StateGraphOutcome, WitnessSource,
+    use fsl_replay_base::model_check::state_graph::{
+        GraphWitness, ModelPath, OpenCause, StateGraphOutcome, WitnessSource,
     };
+    use fsl_replay_base::proof_result::state_graph_record::RunEnd;
     use fsl_route::StateGraphFormKind;
 
     use super::super::{
-        ExploredStateGraph, GraphEdge, GraphNode, GraphStats, InstanceView, StateGraphNodeIndex,
-        PredicateLabel,
+        ExploredStateGraph, GraphEdge, GraphNode, GraphStats, InstanceView, PredicateLabel,
+        StateGraphNodeIndex,
     };
     use super::{component_visits, decide_with_replay, Reader, FAR};
 

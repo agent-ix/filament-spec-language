@@ -55,6 +55,8 @@ mod model_settle_support;
 mod model_world;
 mod observation_mapping;
 mod plan;
+mod plan_search;
+mod plan_search_world;
 mod prob_world;
 mod protocol_bounded_support;
 mod protocol_counted_support;
@@ -93,3 +95,5 @@ mod timed_world;
 mod units;
 mod value_validity;
 mod value_validity_support;
+
+use fsl_replay::spine::default_accounting as units_default_accounting;

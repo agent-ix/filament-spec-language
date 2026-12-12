@@ -9,7 +9,10 @@ use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition, Sc,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_replay::{NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, ProtocolWireStep};
+use fsl_replay_base::outcome::counterexample::ProtocolWireStep;
+use fsl_replay_base::proof_result::native_prefix_refusal::{
+    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+};
 use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
 use serde_json::Value as Json;
@@ -111,11 +114,13 @@ pub fn clone_recording_read_json(
         source: locus.source,
         refused: std::cell::RefCell::new(None),
     };
-    scope.key(fsl_replay::clone_recording_json_with_budget(
-        value,
-        &mut ProducerNativeProtocolPrefixModelBudget(&scope),
-        cancel,
-    ))
+    scope.key(
+        fsl_replay_base::reference_codec::clone_recording_json_with_budget(
+            value,
+            &mut ProducerNativeProtocolPrefixModelBudget(&scope),
+            cancel,
+        ),
+    )
 }
 
 /// Read a native node key from its original wire text using the producer's
@@ -180,7 +185,7 @@ pub fn read_native_protocol_step_owned<M: MemoryModel>(
         refused: std::cell::RefCell::new(None),
     };
     scope.work(1)?;
-    let step = fsl_replay::read_protocol_step_owned_with_budget(
+    let step = fsl_replay_base::outcome::counterexample::read_protocol_step_owned_with_budget(
         value,
         pointer,
         original.1,
@@ -304,7 +309,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         };
         let written = self
             .scope
-            .key(fsl_replay::shared_wire::protocol_wire_from_native(
+            .key(fsl_replay_base::shared_wire::protocol_wire_from_native(
                 &native,
                 self.scope.original.1,
                 &mut ProducerNativeProtocolPrefixModelBudget(self.scope),
@@ -358,11 +363,13 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
     ) -> Result<Json, NativeProtocolPrefixRefusal> {
         self.scope.work(1)?;
         let bytes = self.scope.native_wire_bytes(node)?;
-        self.scope.key(fsl_replay::written_native_json_with_budget(
-            &bytes,
-            &mut ProducerNativeProtocolPrefixModelBudget(self.scope),
-            self.scope.cancel,
-        ))
+        self.scope.key(
+            fsl_replay_base::reference_codec::written_native_json_with_budget(
+                &bytes,
+                &mut ProducerNativeProtocolPrefixModelBudget(self.scope),
+                self.scope.cancel,
+            ),
+        )
     }
 
     /// Compare a built-in codec value with the shared protocol wire spelling
@@ -378,7 +385,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         let native = self.scope.native_wire_bytes(value)?;
         let written = self
             .scope
-            .key(fsl_replay::shared_wire::protocol_wire_from_native(
+            .key(fsl_replay_base::shared_wire::protocol_wire_from_native(
                 &native,
                 self.scope.original.1,
                 &mut ProducerNativeProtocolPrefixModelBudget(self.scope),
@@ -703,7 +710,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         parts: &[&str],
         token: Option<&str>,
     ) -> Result<String, NativeProtocolPrefixRefusal> {
-        let pointer = fsl_replay::shared_wire::join_pointer_with(
+        let pointer = fsl_replay_base::shared_wire::join_pointer_with(
             parts,
             token,
             &mut |units| self.work(units),
@@ -1025,7 +1032,7 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
                 scope.form.set("protocol-native-prefix-transition");
                 scope
                     .key(
-                        fsl_replay::shared_wire::protocol_transition_wire_with_budget(
+                        fsl_replay_base::shared_wire::protocol_transition_wire_with_budget(
                             transition,
                             original.1,
                             &mut ProducerNativeProtocolPrefixModelBudget(&scope),
@@ -1040,7 +1047,7 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
                     .send_record()
                     .map(|record| {
                         scope.key(
-                            fsl_replay::shared_wire::protocol_send_record_wire_with_budget(
+                            fsl_replay_base::shared_wire::protocol_send_record_wire_with_budget(
                                 record,
                                 original.1,
                                 &mut ProducerNativeProtocolPrefixModelBudget(&scope),

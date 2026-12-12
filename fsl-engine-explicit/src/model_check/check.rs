@@ -75,7 +75,7 @@
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
 
 #[cfg(test)]
@@ -99,6 +99,9 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_engine_kernel::model_check::protocol_certificate::{
+    check_item, clause_claim, package_provision_for_subject,
+};
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
@@ -111,15 +114,16 @@ use fsl_eval::model_subject::{
 };
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, GuardSite, GuardStop, ModelFinding,
-    ModelSimState, ModelSystem, TerminalClass,
+    ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
     visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace, MemoryModel,
-    PackageProtocolProgram, ProtocolFootprintError, ProtocolRefusal, ProtocolState, ProtocolSystem,
-    ProtocolTransition, Sc, StepReads, SubjectMemory, WeakAccessShape,
+    PackageProtocolProgram, ProtocolFootprintError, ProtocolPreparation, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
+    WeakAccessShape, DEFAULT_MEMORY_BOUND,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
@@ -127,20 +131,39 @@ use fsl_eval::simulation::{
     ExpansionStop, InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation,
     SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
+use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_package_base::TemporalClockSelection;
-use fsl_replay::{
-    AppliedReduction, ClauseRootRefusal, ClosureCertificate, Combined, CounterexampleKind,
-    IncompleteCause, Instance, InstanceBound, InstanceRecordStep as FoldStep, InstanceVerdict,
-    ItemRefusal, Lasso, MemoryBound, MemoryBoundMember, MemoryCause, ModelCheckItem,
-    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, ProductStateRef,
-    ProofCertificate, Proviso, Race, ReachedLimit, ReductionCause, RunStats,
-    TemporalCounterexample, Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus,
-    UndefinedSite,
+use fsl_replay_base::certificate::closure::vocabulary::CertificateRequest;
+use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
+use fsl_replay_base::instance_records::vocabulary::{
+    Combined, InstanceRecordStep as FoldStep, InstanceVerdict,
+};
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::limits::spine_limits::default_accounting;
+use fsl_replay_base::limits::SmtRunLimits;
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, Lasso, LoopProofCounterexample, LoopProofFailure, LoopProofObligation,
+    ModelStep, Race, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+};
+use fsl_replay_base::model_check::identity::ClauseRootRefusal;
+use fsl_replay_base::model_check::item::{
+    CheckItem, Instance, ItemRefusal, ModelCheckItem, Translation,
+};
+use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::outcome::{
+    MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
+};
+use fsl_replay_base::proof_result::proof_certificate::{
+    ClosureCertificate, ProductStateRef, ProofCertificate,
+};
+use fsl_replay_base::proof_result::{
+    AppliedReduction, IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember, Proviso,
 };
 
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
@@ -184,9 +207,9 @@ pub struct ModelCheckRequest<'a> {
     /// The reductions the request selects (FR-159).
     pub reductions: Reductions,
     /// FR-315's limits for encoding this item's SMT queries.
-    pub smt_encoding: fsl_replay::SmtEncodingLimits,
+    pub smt_encoding: SmtEncodingLimits,
     /// FR-315's limits for running this item's SMT queries.
-    pub smt_run: fsl_replay::SmtRunLimits,
+    pub smt_run: SmtRunLimits,
 }
 
 /// The identity contribution of one EN-1 request's SMT limits.
@@ -197,7 +220,7 @@ pub struct ModelCheckRequest<'a> {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ModelCheckRequestIdentity {
     /// The caller's query-encoding bounds.
-    pub smt_encoding: fsl_replay::SmtEncodingLimits,
+    pub smt_encoding: SmtEncodingLimits,
     /// The deterministic solver-step bound.
     pub max_solver_steps: u64,
     /// The inexact state identity, when requested.
@@ -229,8 +252,8 @@ impl<'a> ModelCheckRequest<'a> {
     pub fn certificate_request(
         &self,
         claim: Option<&'a OccurrenceKey>,
-        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
-    ) -> Option<fsl_replay::CertificateRequest<'a>> {
+        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<CheckedSubject<'s>>,
+    ) -> Option<CertificateRequest<'a>> {
         Self::certificate_request_over(
             subject_builder,
             &self.subject,
@@ -245,23 +268,19 @@ impl<'a> ModelCheckRequest<'a> {
     /// [`Self::certificate_request`] makes it.
     #[implements("FR-1051-AC-4")]
     pub fn certificate_request_over<'i>(
-        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
+        subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<CheckedSubject<'s>>,
         subject: &ModelSubject<'a>,
         temporal_clock_selections: &'a [TemporalClockSelection],
         item: &ModelCheckItem<'i>,
         claim: Option<&'i OccurrenceKey>,
-        smt_encoding: fsl_replay::SmtEncodingLimits,
-    ) -> Option<fsl_replay::CertificateRequest<'i>>
+        smt_encoding: SmtEncodingLimits,
+    ) -> Option<CertificateRequest<'i>>
     where
         'a: 'i,
     {
-        Some(fsl_replay::CertificateRequest {
+        Some(CertificateRequest {
             subject: subject_builder(subject)?,
-            package_provision:
-                fsl_engine_kernel::model_check::protocol_certificate::package_provision_for_subject(
-                    subject,
-                    temporal_clock_selections,
-                ),
+            package_provision: package_provision_for_subject(subject, temporal_clock_selections),
             temporal_clock_selections,
             item: Self::check_item(item, claim)?,
             smt_encoding,
@@ -275,7 +294,7 @@ impl<'a> ModelCheckRequest<'a> {
         subject: &ModelSubject<'_>,
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
     ) -> Option<OccurrenceKey> {
-        fsl_engine_kernel::model_check::protocol_certificate::clause_claim(subject, clause)
+        clause_claim(subject, clause)
     }
 
     /// The certificate request's item for the run's `item`: a clause by its
@@ -285,8 +304,8 @@ impl<'a> ModelCheckRequest<'a> {
     pub fn check_item<'i>(
         item: &ModelCheckItem<'i>,
         claim: Option<&'i OccurrenceKey>,
-    ) -> Option<fsl_replay::CheckItem<'i>> {
-        fsl_engine_kernel::model_check::protocol_certificate::check_item(item, claim)
+    ) -> Option<CheckItem<'i>> {
+        check_item(item, claim)
     }
 }
 
@@ -316,15 +335,13 @@ fn unavailable_protocol_step_read(
         StepReads::Unknown => true,
         StepReads::Source(reads) => {
             let controls = match input.protocol_definition(protocol)? {
-                fsl_eval::simulation::model::ProtocolDefinition::Source(definition) => definition
+                ProtocolDefinition::Source(definition) => definition
                     .controls()
                     .controls()
                     .iter()
                     .map(|control| control.node())
                     .collect::<BTreeSet<_>>(),
-                fsl_eval::simulation::model::ProtocolDefinition::Package(_) => {
-                    return Some(format!("{reads:?}"))
-                }
+                ProtocolDefinition::Package(_) => return Some(format!("{reads:?}")),
             };
             // `reads.protocols` holds declaration indices, which count the
             // refused declarations `protocols()` leaves out.
@@ -355,14 +372,12 @@ fn unavailable_protocol_step_read(
                 return Some(format!("{reads:?}"));
             }
             let controls = match input.protocol_definition(protocol)? {
-                fsl_eval::simulation::model::ProtocolDefinition::Package(definition) => definition
+                ProtocolDefinition::Package(definition) => definition
                     .controls
                     .iter()
                     .map(|control| &control.node.node_id)
                     .collect::<BTreeSet<_>>(),
-                fsl_eval::simulation::model::ProtocolDefinition::Source(_) => {
-                    return Some(format!("{reads:?}"))
-                }
+                ProtocolDefinition::Source(_) => return Some(format!("{reads:?}")),
             };
             message
                 .iter()
@@ -1644,7 +1659,7 @@ test_support_public!(
         fn construction_prepared(
             &mut self,
             result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
-            preparation: fsl_eval::simulation::protocol::ProtocolPreparation<'_>,
+            preparation: ProtocolPreparation<'_>,
             _max_live_instances: u64,
         ) -> Self::Output {
             self.model_prepared(result, preparation.into_model())
@@ -1874,8 +1889,8 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             && matches!(request.item, ModelCheckItem::Clause { letters, .. }
                 if letters.step_reads().reads_any() && letters.captured_reads().is_empty()));
     let source_protocol = match &definition {
-        fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
-        fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
+        ProtocolDefinition::Source(protocol) => Some(*protocol),
+        ProtocolDefinition::Package(_) => None,
     };
     let capacities = Capacities::admit_input(
         &subject.model.simulation.input,
@@ -1892,7 +1907,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             BOUND_POSITIONS,
         )
         .map_err(not_simulated)?;
-    } else if let fsl_eval::simulation::model::ProtocolDefinition::Package(form) = definition {
+    } else if let ProtocolDefinition::Package(form) = definition {
         let program = PackageProtocolProgram::with_memory(
             &subject.model.simulation.input,
             *form,
@@ -2003,15 +2018,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             |system, finalizer| {
                 let bound = system.has_channels().then_some(MemoryBound {
                     member: MemoryBoundMember::MaxMessages,
-                    value: request
-                        .max_messages
-                        .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
+                    value: request.max_messages.unwrap_or(DEFAULT_MEMORY_BOUND),
                 });
                 let system = system
                     .with_channel_message_bound(
-                        request
-                            .max_messages
-                            .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
+                        request.max_messages.unwrap_or(DEFAULT_MEMORY_BOUND),
                     )
                     .with_max_live_instances(live_instances)
                     .with_step_reads(reads);
@@ -2034,9 +2045,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 |system, finalizer| {
                     let system = system
                         .with_channel_message_bound(
-                            request
-                                .max_messages
-                                .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
+                            request.max_messages.unwrap_or(DEFAULT_MEMORY_BOUND),
                         )
                         .with_max_live_instances(live_instances)
                         .with_step_reads(reads);
@@ -2102,9 +2111,8 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
     };
     if finalizer.retains_diagnostic_preparation() {
         let finish = |result: Result<ProtocolSystem<'a, M>, ProtocolRefusal>,
-                      recovered: Option<
-            fsl_eval::simulation::protocol::ProtocolPreparation<'a>,
-        >| match result {
+                      recovered: Option<ProtocolPreparation<'a>>| match result
+        {
             Ok(system) => success(system, finalizer),
             Err(refusal) => finalizer.construction_prepared(
                 construction_refusal(refusal, meter, max_candidates),
@@ -2113,16 +2121,14 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
             ),
         };
         match definition {
-            fsl_eval::simulation::model::ProtocolDefinition::Source(_) => {
-                ProtocolSystem::new_with_preparation_recovery(
-                    model,
-                    subject,
-                    memory,
-                    loop_proof_target,
-                    finish,
-                )
-            }
-            fsl_eval::simulation::model::ProtocolDefinition::Package(_) => {
+            ProtocolDefinition::Source(_) => ProtocolSystem::new_with_preparation_recovery(
+                model,
+                subject,
+                memory,
+                loop_proof_target,
+                finish,
+            ),
+            ProtocolDefinition::Package(_) => {
                 ProtocolSystem::new_package_with_preparation_recovery(
                     model,
                     subject,
@@ -2142,24 +2148,20 @@ fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
             ),
         };
         match definition {
-            fsl_eval::simulation::model::ProtocolDefinition::Source(_) => {
-                ProtocolSystem::new_with_model_recovery(
-                    model,
-                    subject,
-                    memory,
-                    loop_proof_target,
-                    finish,
-                )
-            }
-            fsl_eval::simulation::model::ProtocolDefinition::Package(_) => {
-                ProtocolSystem::new_package_with_model_recovery(
-                    model,
-                    subject,
-                    memory,
-                    loop_proof_target,
-                    finish,
-                )
-            }
+            ProtocolDefinition::Source(_) => ProtocolSystem::new_with_model_recovery(
+                model,
+                subject,
+                memory,
+                loop_proof_target,
+                finish,
+            ),
+            ProtocolDefinition::Package(_) => ProtocolSystem::new_package_with_model_recovery(
+                model,
+                subject,
+                memory,
+                loop_proof_target,
+                finish,
+            ),
         }
     }
 }
@@ -2210,8 +2212,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
         .input
         .protocol_activates_on_each(&definition);
     let source_protocol = match &definition {
-        fsl_eval::simulation::model::ProtocolDefinition::Source(protocol) => Some(*protocol),
-        fsl_eval::simulation::model::ProtocolDefinition::Package(_) => None,
+        ProtocolDefinition::Source(protocol) => Some(*protocol),
+        ProtocolDefinition::Package(_) => None,
     };
     let capacities = Capacities::admit_input(
         &subject.model.simulation.input,
@@ -2228,7 +2230,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
             BOUND_POSITIONS,
         )
         .map_err(not_simulated)?;
-    } else if let fsl_eval::simulation::model::ProtocolDefinition::Package(form) = definition {
+    } else if let ProtocolDefinition::Package(form) = definition {
         let program = PackageProtocolProgram::with_memory(
             &subject.model.simulation.input,
             *form,
@@ -2247,9 +2249,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
     let instance_bound = on_each.then_some(InstanceBound {
         value: live_instances,
     });
-    let channel_bound = request
-        .max_messages
-        .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
+    let channel_bound = request.max_messages.unwrap_or(DEFAULT_MEMORY_BOUND);
     let decided = match memory {
         SubjectMemory::Ra(ra) => {
             let bound = MemoryBound {
@@ -2614,7 +2614,7 @@ pub(super) fn expansion_stopped(
     let limit = match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
             limit: ModelCheckLimit::EvaluationMeter { counter },
-            value: fsl_replay::meter_bound(meter, counter),
+            value: meter_bound(meter, counter),
         },
         Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
             limit: ModelCheckLimit::MaxCandidates,
@@ -3864,7 +3864,7 @@ trait Reducer<State> {
         &self,
         state: &State,
         group: &SymmetryGroup,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        identity: IdentityLimits,
     ) -> Result<(State, Permutation), ModelKeyExpansionError>;
 
     fn constraint_value(&self, state: &State, name: &str)
@@ -3876,7 +3876,7 @@ impl Reducer<ModelSimState> for ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         group: &SymmetryGroup,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        identity: IdentityLimits,
     ) -> Result<(ModelSimState, Permutation), ModelKeyExpansionError> {
         ModelSystem::canonicalise_with_identity(self, state, group, identity)
     }
@@ -3897,7 +3897,7 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         _group: &SymmetryGroup,
-        _identity: filament_semantic_value::identity_limits::IdentityLimits,
+        _identity: IdentityLimits,
     ) -> Result<(ProtocolState<M>, Permutation), ModelKeyExpansionError> {
         Ok((state.clone(), Permutation::identity()))
     }
@@ -5045,11 +5045,9 @@ where
                 }
                 if let Some(violation) = self.system.loop_proof_violation(&state) {
                     let target = match self.item {
-                        Item::LoopInvariant { repeat } => {
-                            (repeat, fsl_replay::LoopProofObligation::Invariant)
-                        }
+                        Item::LoopInvariant { repeat } => (repeat, LoopProofObligation::Invariant),
                         Item::LoopTermination { repeat } => {
-                            (repeat, fsl_replay::LoopProofObligation::Termination)
+                            (repeat, LoopProofObligation::Termination)
                         }
                         _ => return Err(fault("loop-proof-failure-has-loop-proof-item").into()),
                     };
@@ -5058,14 +5056,10 @@ where
                     }
                     use fsl_eval::simulation::protocol::ProtocolLoopProofFailure as Failure;
                     let failure = match &violation.failure {
-                        Failure::InvariantFalse => fsl_replay::LoopProofFailure::InvariantFalse,
-                        Failure::Undefined => fsl_replay::LoopProofFailure::Undefined,
-                        Failure::VariantDidNotDecrease => {
-                            fsl_replay::LoopProofFailure::VariantDidNotDecrease
-                        }
-                        Failure::VariantBelowFloor => {
-                            fsl_replay::LoopProofFailure::VariantBelowFloor
-                        }
+                        Failure::InvariantFalse => LoopProofFailure::InvariantFalse,
+                        Failure::Undefined => LoopProofFailure::Undefined,
+                        Failure::VariantDidNotDecrease => LoopProofFailure::VariantDidNotDecrease,
+                        Failure::VariantBelowFloor => LoopProofFailure::VariantBelowFloor,
                         Failure::EvaluationIncomplete => {
                             return Err(
                                 Finish::Undecided(UndecidedCause::UndecidedSuccessor).into()
@@ -5085,7 +5079,7 @@ where
                         }
                     };
                     return Err(Finish::violated(
-                        CounterexampleKind::LoopProof(fsl_replay::LoopProofCounterexample {
+                        CounterexampleKind::LoopProof(LoopProofCounterexample {
                             repeat: violation.repeat.index(),
                             obligation: target.1,
                             failure,
@@ -6765,7 +6759,7 @@ impl Run<'_, '_, ModelSystem<'_>> {
 pub fn every_protocol_step_is_visible_for_test(
     item: ModelCheckItem<'_>,
 ) -> Result<bool, ModelCheckRefusal> {
-    let meter = Meter::new(fsl_replay::spine::default_accounting(u64::MAX));
+    let meter = Meter::new(default_accounting(u64::MAX));
     let (prepared, _, _) = prepare(item, u64::MAX, Counting::ByKind, false, meter)?;
     Ok(matches!(
         prepared,

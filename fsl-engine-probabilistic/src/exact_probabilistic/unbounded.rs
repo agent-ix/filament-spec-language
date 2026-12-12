@@ -6,7 +6,7 @@ use super::{ProbEdge, ProbProduct, ProbStateId, ProductAction, ProductKind};
 use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Integer, Meter, Rational, Value};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
-use fsl_replay::ExactProbLimits;
+use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as BigInteger;
@@ -23,8 +23,8 @@ pub use proper_terminal::solve as decide_proper_terminal;
 /// The refinement meter of a caller that supplies none: FR-100's published
 /// default `work_units` allowance (FR-255), polling `cancel`.
 pub(super) fn default_refinement_meter(cancel: &Cancel) -> Meter {
-    Meter::new(fsl_replay::spine::default_accounting(
-        fsl_replay::spine::DEFAULT_WORK_UNITS,
+    Meter::new(fsl_replay_base::limits::spine_limits::default_accounting(
+        fsl_replay_base::limits::spine_limits::DEFAULT_WORK_UNITS,
     ))
     .with_cancel(cancel.clone())
 }
@@ -220,7 +220,7 @@ pub enum UnboundedOutcome {
         upper: super::Dyadic,
     },
     /// Exact policy iteration stopped at a configured limit.
-    Stopped(fsl_replay::ExactProbLimit),
+    Stopped(fsl_replay_base::limits::model_check_limits::ExactProbLimit),
 }
 
 /// Exact long-run result, with one value and gain–bias pair per recurrent
@@ -903,7 +903,7 @@ fn reachability_threshold(
             Ok(result) => return Ok(UnboundedOutcome::Exact(result)),
             Err(UnboundedError::MaxPolicyIterations) => {
                 return Ok(UnboundedOutcome::Stopped(
-                    fsl_replay::ExactProbLimit::MaxPolicyIterations,
+                    fsl_replay_base::limits::model_check_limits::ExactProbLimit::MaxPolicyIterations,
                 ));
             }
             Err(UnboundedError::MaxRationalBits) => {

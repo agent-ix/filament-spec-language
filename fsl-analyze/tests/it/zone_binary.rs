@@ -44,6 +44,7 @@ mod model_settle_support;
 mod provider_schema_support;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
+mod schedulability;
 mod schedulability_routing;
 mod stack_safe_certificate_routes;
 #[allow(

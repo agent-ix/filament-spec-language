@@ -5,14 +5,18 @@ use ix_trace_rs::implements;
 
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use filament_exact::{Integer, Rational};
-use fsl_replay::{
-    ClosedFormAnalysis, ClosedFormScheduleClaim, ClosedFormTask, QualifiedName, ScheduleSubject,
-    TaskSet, TaskSetRefusal, TimeMember,
+use fsl_foundation::QualifiedName;
+use fsl_replay_base::certificate::closed_form::task_set::vocabulary::{
+    ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
 };
+use fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis;
 
 /// Validate declarations before storing the native task-set members.
 #[implements("FR-246-AC-2")]
-pub fn task_set(name: QualifiedName, tasks: Vec<ClosedFormTask>) -> Result<TaskSet, TaskSetRefusal> {
+pub fn task_set(
+    name: QualifiedName,
+    tasks: Vec<ClosedFormTask>,
+) -> Result<TaskSet, TaskSetRefusal> {
     if tasks.is_empty() {
         return Err(TaskSetRefusal::Empty { task_set: name });
     }
@@ -91,7 +95,9 @@ pub fn subject(
                 }
             }
         }
-        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority | SchedulingPolicy::Amc)
+        ClosedFormScheduleClaim::Schedulable(
+            SchedulingPolicy::FixedPriority | SchedulingPolicy::Amc,
+        )
         | ClosedFormScheduleClaim::Response { .. } => {
             for (index, task) in tasks.iter().enumerate() {
                 let Some(priority) = task.priority else {
@@ -203,7 +209,9 @@ pub(crate) fn analysed(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
 pub(crate) fn bound<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> &'a Rational {
     match subject.claim() {
         ClosedFormScheduleClaim::Response { task: named, bound } if *named == task.name => bound,
-        ClosedFormScheduleClaim::Response { .. } | ClosedFormScheduleClaim::Schedulable(_) => &task.deadline,
+        ClosedFormScheduleClaim::Response { .. } | ClosedFormScheduleClaim::Schedulable(_) => {
+            &task.deadline
+        }
     }
 }
 

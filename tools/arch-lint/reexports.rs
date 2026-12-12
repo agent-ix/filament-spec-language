@@ -89,6 +89,8 @@ struct Module {
 /// The module trees of the FSL crates.
 #[derive(Debug, Default)]
 pub struct Workspace {
+    /// Boundary checks also inspect default-off production feature code.
+    include_test_support: bool,
     modules: BTreeMap<Segments, Module>,
     references: Vec<Reference>,
     /// For each crate, the other names it knows crates by: its manifest's
@@ -204,7 +206,22 @@ impl Workspace {
     /// has no manifest.
     #[implements("FR-400-AC-79")]
     pub fn load(root: &Path) -> Result<Self> {
-        let mut workspace = Self::default();
+        Self::load_scoped(root, false)
+    }
+
+    /// Read the same module trees, retaining default-off `test-support` code.
+    /// Actual `#[test]` and predicates requiring `test` remain excluded.
+    #[implements("FR-059-AC-25")]
+    pub fn load_with_test_support(root: &Path) -> Result<Self> {
+        Self::load_scoped(root, true)
+    }
+
+    #[implements("FR-400-AC-79", "FR-059-AC-25")]
+    fn load_scoped(root: &Path, include_test_support: bool) -> Result<Self> {
+        let mut workspace = Self {
+            include_test_support,
+            ..Self::default()
+        };
         let entries = fs::read_dir(root).map_err(|source| Error::io(root, source))?;
         let mut crates = Vec::new();
         for entry in entries {
@@ -253,6 +270,26 @@ impl Workspace {
         Ok(workspace)
     }
 
+    /// Whether the resolver loaded this crate's actual library root.
+    #[implements("FR-059-AC-25")]
+    pub fn has_crate(&self, krate: &str) -> bool {
+        self.modules.contains_key(&vec![krate.to_owned()])
+    }
+
+    #[implements("FR-059-AC-25")]
+    fn test_only(&self, attributes: &[syn::Attribute]) -> bool {
+        if !self.include_test_support {
+            return test_only(attributes);
+        }
+        attributes.iter().any(|attribute| {
+            attribute.path().is_ident("test")
+                || (attribute.path().is_ident("cfg")
+                    && attribute.parse_args::<syn::Meta>().is_ok_and(|predicate| {
+                        crate::walk::cfg_implies(&predicate, crate::walk::is_test_atom)
+                    }))
+        })
+    }
+
     /// The paths written in the shipped code of the crate named `krate`.
     pub fn references<'a>(&'a self, krate: &'a str) -> impl Iterator<Item = &'a Reference> + 'a {
         self.references
@@ -260,12 +297,13 @@ impl Workspace {
             .filter(move |reference| reference.module.first().is_some_and(|first| first == krate))
     }
 
+    #[implements("FR-400-AC-79", "FR-059-AC-25")]
     fn read_crate(&mut self, root: &Path, first: Pending) -> Result<()> {
         let mut pending = vec![first];
         while let Some(body) = pending.pop() {
             self.modules.entry(body.module.clone()).or_default();
             for item in body.items {
-                if item_attributes(&item).is_some_and(test_only) {
+                if item_attributes(&item).is_some_and(|attrs| self.test_only(attrs)) {
                     continue;
                 }
                 match item {
@@ -783,14 +821,16 @@ impl Collector<'_> {
 }
 
 impl<'ast> Visit<'ast> for Collector<'_> {
+    #[implements("FR-400-AC-79", "FR-059-AC-25")]
     fn visit_item(&mut self, item: &'ast syn::Item) {
-        if !item_attributes(item).is_some_and(test_only) {
+        if !item_attributes(item).is_some_and(|attrs| self.workspace.test_only(attrs)) {
             syn::visit::visit_item(self, item);
         }
     }
 
+    #[implements("FR-400-AC-79", "FR-059-AC-25")]
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
-        if !test_only(&item.attrs) {
+        if !self.workspace.test_only(&item.attrs) {
             syn::visit::visit_impl_item_fn(self, item);
         }
     }

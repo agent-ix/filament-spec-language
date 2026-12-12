@@ -11,7 +11,8 @@ use fsl_eval::automaton::{AutomatonError, KeyRefusal};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelKeyError};
 use fsl_eval::simulation::protocol::{ProtocolFairnessError, ProtocolRefusal, UnboundCapacity};
 use fsl_eval::simulation::{EncodingRefusal, ExpansionStop, RequiresBound};
-use fsl_replay::{ItemRefusal, SymmetryRefusal};
+use fsl_replay_base::model_check::item::ItemRefusal;
+use fsl_replay_base::proof_result::SymmetryRefusal;
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
 
@@ -128,7 +129,7 @@ pub enum ModelCheckRefusal {
     Protocol(ProtocolRefusal),
     /// The refinement's authenticated abstract owner did not open.
     #[error("the refinement subject did not admit: {0:?}")]
-    RefinementSubject(Box<fsl_replay::ProtocolSystemsRefusal>),
+    RefinementSubject(Box<fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal>),
     /// The race-freedom item (FR-224) over a model subject, which has no
     /// memory model and so no data race.
     #[error("the race-freedom item is decided over a protocol subject only")]
@@ -180,7 +181,7 @@ pub enum ModelCheckRefusal {
     #[error("graph stop retention refused: {failure:?}")]
     GraphStopRetention {
         /// The original stop, with its untouched native cause and limit.
-        original: Box<fsl_replay::RunEnd>,
+        original: Box<fsl_replay_base::proof_result::state_graph_record::RunEnd>,
         /// The actual originating request admission refusal.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },

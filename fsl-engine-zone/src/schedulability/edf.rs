@@ -7,8 +7,9 @@ use ix_trace_rs::implements;
 use crate::task_admission::schedule as admission;
 
 use filament_exact::Rational;
-use fsl_replay::{
-    ClosedFormEvidence, ClosedFormOutcome, DemandWitness, MissEvidence, ScheduleSubject,
+use fsl_replay_base::certificate::closed_form::task_set::vocabulary::ScheduleSubject;
+use fsl_replay_base::proof_result::closed_form_outcome::{
+    ClosedFormEvidence, ClosedFormOutcome, DemandWitness, MissEvidence,
 };
 
 use super::arith::{ceil, floor, int, quotient};
@@ -129,7 +130,9 @@ mod tests {
         burns_table_one, buttazzo_overload, n, rational, run, subject,
     };
     use filament_checked::model::task::SchedulingPolicy;
-    use fsl_replay::{ClosedFormEvidence, ClosedFormOutcome, MissEvidence};
+    use fsl_replay_base::proof_result::closed_form_outcome::{
+        ClosedFormEvidence, ClosedFormOutcome, MissEvidence,
+    };
     use ix_trace_rs::trace;
 
     // Burns, Wellings and Zhang (2009), Table 1, Section 3.2 (all-EDF

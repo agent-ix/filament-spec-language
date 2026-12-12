@@ -999,11 +999,11 @@ impl World {
     }
 
     /// The unit's one refinement.
-    pub fn refinement(&self) -> fsl_replay::SourceRefinement<'_> {
+    pub fn refinement(&self) -> fsl_semantics::source::SourceRefinement<'_> {
         let [refinement] = self.package.checked().refinements() else {
             panic!("one refinement");
         };
-        fsl_replay::SourceRefinement::new(
+        fsl_semantics::source::SourceRefinement::new(
             refinement,
             &self.package.checker_record().refinement_facts()[0],
         )

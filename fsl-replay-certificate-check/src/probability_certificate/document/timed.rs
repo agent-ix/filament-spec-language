@@ -4,6 +4,7 @@
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::measure;
 use super::*;
+use crate::probability_certificate::region_key::NativeRegionKey;
 use crate::timed::clock_constraints;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
