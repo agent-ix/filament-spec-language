@@ -4085,7 +4085,9 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         let original = graph.source_use_identity();
         charged(cancel, &mut self.work.s4, || {
             let package = source_use.link(graph, links, self.limits.package.emit())?;
-            if !original.matches(package.checker_record()) {
+            if !original.matches(package.checker_record())
+                || !retains_source_owner(&package, self.limits.package.emit(), cancel)
+            {
                 return Err(Box::new(pkg::LinkRefusal::SourceUseOwnerRequired));
             }
             Ok(package)
@@ -4341,6 +4343,30 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         self.source_bytes = source_bytes;
         Ok(Selected::Compile(identity, supplied))
     }
+}
+
+/// An ordinary link can retain the right graph while dropping the original
+/// source captures. Check the retained operation before exposing the unit.
+fn retains_source_owner(
+    package: &pkg::CheckedPackage,
+    limits: pkg::EmitLimits,
+    cancel: &Cancel,
+) -> bool {
+    let Some(owner) = fsl_package_base::internal::checked_package::source_use_owner(package) else {
+        return false;
+    };
+    let Ok(state) = owner.lock() else {
+        return false;
+    };
+    state.cancel == *cancel
+        && state.ledger.work_limit() == limits.use_location_work_units
+        && state.ledger.storage_limit() == limits.use_location_storage
+        && state.first_denial.is_none()
+        && state.retention_grant.is_none()
+        && state
+            .prepared_graph
+            .as_ref()
+            .is_some_and(|prepared| prepared.matches(package.checker_record()))
 }
 
 /// `refusal`, raised compiling the library `identity`, as the importing

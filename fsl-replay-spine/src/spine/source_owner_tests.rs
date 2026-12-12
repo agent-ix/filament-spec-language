@@ -63,9 +63,11 @@ fn other_package() -> CheckedPackage {
     Arc::try_unwrap(package).expect("the fixture releases its single checked unit")
 }
 
-struct Substitute<const AT_LINK: bool>(UseEmissionBudget);
+struct Substitute<const AT_LINK: bool, const STRIP_OWNER: bool = false>(UseEmissionBudget);
 
-impl<const AT_LINK: bool> SourceWriter for Substitute<AT_LINK> {
+impl<const AT_LINK: bool, const STRIP_OWNER: bool> SourceWriter
+    for Substitute<AT_LINK, STRIP_OWNER>
+{
     type Admitted = AdmittedPackages;
     type ClosureError = ImportViewRefusal;
 
@@ -95,6 +97,9 @@ impl<const AT_LINK: bool> SourceWriter for Substitute<AT_LINK> {
         imports: Vec<Import>,
         limits: EmitLimits,
     ) -> Result<CheckedPackage, LinkRefusal> {
+        if STRIP_OWNER {
+            return Ok(CheckedPackage::link(graph));
+        }
         self.0.link(graph, imports, limits)?;
         Ok(other_package())
     }
@@ -149,6 +154,16 @@ fn another_successful_preparation_cannot_complete_the_original_request() {
 #[trace("FSpec-FR-322-AC-666")]
 fn a_linked_package_from_a_second_check_of_identical_bytes_is_refused() {
     let error = compile::<Substitute<true>>().expect_err("the linked graph was substituted");
+    assert!(matches!(
+        *refusal_or_fault(error).expect("typed refusal"),
+        CompileRefusal::Link(LinkRefusal::SourceUseOwnerRequired)
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-322-AC-666")]
+fn the_original_checked_graph_without_its_prepared_owner_is_refused() {
+    let error = compile::<Substitute<true, true>>().expect_err("the link discarded its owner");
     assert!(matches!(
         *refusal_or_fault(error).expect("typed refusal"),
         CompileRefusal::Link(LinkRefusal::SourceUseOwnerRequired)
