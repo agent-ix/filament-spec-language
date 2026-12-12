@@ -111,7 +111,7 @@ pub fn build_inventory(registry: &fsl_route::Registry) -> BuildInventory {
     BuildInventory {
         application: Application {
             name: "filament-spec-language",
-            version: env!("FSL_VERSION"),
+            version: fsl_foundation::APPLICATION_VERSION,
         },
         format: "filament.build-inventory/v1",
         editions: vec!["1-draft"],

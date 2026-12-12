@@ -1731,6 +1731,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
@@ -2014,7 +2015,6 @@ dependencies = [
  "serde_json_canonicalizer",
  "tempfile",
  "thiserror",
- "toml",
 ]
 
 [[package]]
@@ -2122,7 +2122,6 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "thiserror",
- "toml",
 ]
 
 [[package]]

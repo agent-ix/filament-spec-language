@@ -6,7 +6,6 @@ edition = "2021"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 description = "ADR-039 rank 1: source compilation, request admission and unit lifecycle."
-build = "../tools/application_version.rs"
 
 [features]
 default = []
@@ -38,9 +37,6 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
 serde_path_to_error = "0.1.20"
 thiserror = "2.0.20"
-
-[build-dependencies]
-toml = "0.8.23"
 
 [dev-dependencies]
 fsl-replay-base = { workspace = true, features = ["test-support"] }
