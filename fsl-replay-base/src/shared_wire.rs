@@ -21,9 +21,6 @@ pub mod node_id_text;
 mod rational;
 pub mod request_clocks;
 mod state;
-pub use dbm::DbmBoundExt;
-pub use rational::RationalObjectExt;
-pub use state::StateLocusExt;
 mod transition;
 pub mod witness_record;
 
@@ -37,6 +34,7 @@ use serde_json::{Map, Value};
 
 pub use bound::{BoundForm, ProbabilisticBound};
 pub use dbm::DbmBound;
+pub(crate) use dbm::INFINITY;
 pub use diagnostic::{
     kernel_diagnostic_fields, kernel_diagnostic_pair, validate_diagnostic_context,
 };
@@ -130,7 +128,7 @@ pub struct WireDefect {
 }
 
 impl WireDefect {
-    fn new(pointer: impl Into<String>, kind: WireDefectKind) -> Self {
+    pub(crate) fn new(pointer: impl Into<String>, kind: WireDefectKind) -> Self {
         Self {
             pointer: pointer.into(),
             kind,
@@ -140,7 +138,7 @@ impl WireDefect {
 
 /// `value` as an object holding exactly the `required` members and any of the
 /// `optional` ones.
-fn closed_object<'v>(
+pub(crate) fn closed_object<'v>(
     value: &'v Value,
     required: &[&str],
     optional: &[&str],
@@ -259,7 +257,7 @@ pub(crate) fn closed_object_with<'v, E>(
     Ok(map)
 }
 
-fn member<'v>(map: &'v Map<String, Value>, name: &str) -> Result<&'v Value, WireDefect> {
+pub(crate) fn member<'v>(map: &'v Map<String, Value>, name: &str) -> Result<&'v Value, WireDefect> {
     map.get(name)
         .ok_or_else(|| WireDefect::new(format!("/{name}"), WireDefectKind::Missing))
 }

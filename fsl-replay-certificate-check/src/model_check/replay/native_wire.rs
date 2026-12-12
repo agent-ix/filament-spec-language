@@ -13,7 +13,7 @@
 
 use fsl_replay_base::outcome::counterexample::ProtocolCounterexampleWireExt as _;
 use fsl_replay_base::outcome::counterexample::ModelCounterexampleWireExt as _;
-use fsl_replay_base::shared_wire::StateLocusExt as _;
+use fsl_replay_base::reference_codec::StateLocusExt as _;
 use super::*;
 use crate::limits::CallerLimits;
 use crate::model_check::counterexample::{ModelStep, StepSite};

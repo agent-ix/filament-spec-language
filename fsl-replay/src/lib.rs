@@ -989,7 +989,7 @@ pub(crate) fn replay_with_fixture_packages(
 pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
 pub use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 pub use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
-pub use crate::proof_result::certificate_refusals::TaskProductWireError;
+pub use fsl_replay_base::reference_codec::TaskProductWireError;
 pub use crate::proof_result::claim_forms::ClosedFormAnalysis;
 pub use crate::proof_result::closed_form_outcome::{
     AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, DemandWitness, HighModeMiss, JobIterates,
