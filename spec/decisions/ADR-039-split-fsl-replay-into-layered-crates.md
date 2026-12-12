@@ -346,6 +346,15 @@ keeps the proof-withholding policy. `fsl-monitor`, which
 names, not the definition, so every function that moves is checked by reading
 its body.
 
+`RequestClocks` keeps its stored data, constructors and map accessors in
+`shared_wire::request_clocks`. Its nine clock-selection methods become free
+functions in `spine::clocks`: parsed and checked selection, model derivation,
+library admission and their private helpers remain above the stored data.
+The four public operations are exported by `spine`; library selection remains
+crate-visible, and the four helpers remain private. Source identity matching,
+missing-selection policy and unused-member accounting retain their existing
+order and rules. No constructor, field or lower callable visibility widens.
+
 **Methods and variants of `proof_result` types that hold higher types.**
 
 | Item | Takes or holds | Verdict |
@@ -507,6 +516,9 @@ and `ReproducedTimedChain` stay above. The new
 `probability_certificate` files stay FR-1051 checker code; the new `statistical`
 files fall under `statistical/**`, so the types that were in `statistical.rs`
 are now out of scope rather than producer code.
+The witness reader interface is also base-owned, including its unchanged
+input-independent `TimedUnsupported` default. Replay and the implementations
+that read claims remain above; this default does not evaluate or admit input.
 
 **Protocol and refinement results below the engines (QSL-4419).** A protocol
 analysis's premise refusal, run limit and result, why its global structure was

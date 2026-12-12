@@ -60,8 +60,8 @@ pub use check::choose_protocol_ample_for_test;
 #[doc(hidden)]
 pub use check::ProtocolFinalizer;
 pub use check::{
-    check_model, check_protocol, check_protocol_constrained, protocol_certificate_request,
-    ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,
+    check_model, check_protocol, check_protocol_constrained, ModelCheckRequest,
+    ModelCheckRequestIdentity, ProtocolCheckRequest,
 };
 #[doc(hidden)]
 pub use check::{
@@ -118,7 +118,7 @@ pub use spill::inject_failure_once as inject_spill_failure_once;
 pub use spill::SpillStorageError;
 pub use state_graph::{
     check_and_settle_state_graph, check_and_settle_state_graph_with_accounting, check_state_graph,
-    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, StateGraphNodeIndex, PredicateLabel,
-    SettledStateGraphRun, StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest,
-    StateGraphRun,
+    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, PredicateLabel, SettledStateGraphRun,
+    StateGraphItem, StateGraphNodeIndex, StateGraphPipelineRefusal, StateGraphRequest,
+    StateGraphRun, StateGraphSettlement,
 };

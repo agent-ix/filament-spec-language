@@ -495,6 +495,7 @@ fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
         let letters = system.clause_letters(node).expect("the clause has letters");
         check_closure(
             &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
                 &world.subject(&["c"], UNLIMITED),
                 &[],
                 &ModelCheckItem::Clause {
@@ -916,6 +917,7 @@ fn check_capture_closure(
     let letters = system.clause_letters(node).expect("clause letters");
     check_closure(
         &ModelCheckRequest::certificate_request_over(
+            fsl_analyze::analyze::checked_model_subject,
             &subject,
             &[],
             &ModelCheckItem::Clause {

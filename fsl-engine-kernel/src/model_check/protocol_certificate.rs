@@ -14,6 +14,7 @@ use ix_trace_rs::implements;
 /// their already resolved occurrence in `claim`.
 #[implements("FR-1051-AC-4")]
 pub fn protocol_certificate_request<'a>(
+    subject_builder: for<'s> fn(&ModelSubject<'s>) -> Option<fsl_replay::CheckedSubject<'s>>,
     subject: ProtocolSubject<'a>,
     temporal_clock_selections: &'a [TemporalClockSelection],
     item: ModelCheckItem<'_>,
@@ -31,7 +32,7 @@ pub fn protocol_certificate_request<'a>(
         package_provision_for_subject(&subject.model, temporal_clock_selections);
     Some(fsl_replay::ProtocolCertificateRequest {
         subject: fsl_replay::ProtocolCheckSubject {
-            model: crate::engine_kernel::subject::checked_model_subject(&subject.model)?,
+            model: subject_builder(&subject.model)?,
             protocol: subject.protocol,
             over: subject.over,
             roles: subject.roles,

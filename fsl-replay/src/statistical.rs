@@ -17,6 +17,7 @@ pub use self::verdict::{
     WitnessValue,
 };
 pub use self::witness::sampled_witness_counterexample;
+pub use self::witness::vocabulary::WitnessReader;
 
 pub use crate::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
 pub use crate::shared_wire::bound::verdict::{
@@ -42,7 +43,7 @@ pub use vocabulary::{
 };
 pub use witness::{
     replay_sampled_witness, RecordedReading, SampledParity, SampledWitnessRefusal,
-    SampledWitnessReplay, WitnessReadStop, WitnessReader, WitnessReading, WitnessReplay,
+    SampledWitnessReplay, WitnessReadStop, WitnessReading, WitnessReplay,
 };
 
 #[cfg(test)]

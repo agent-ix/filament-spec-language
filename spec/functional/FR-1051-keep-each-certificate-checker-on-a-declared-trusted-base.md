@@ -189,7 +189,7 @@ tests (AC-8).
 | B-9 | Position automaton and monitor key data | the position automaton of `fsl_eval_kernel::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors); shared monitor key and context data types, with only byte-buffer wrapping, reading and canonical encoding of already supplied context fields | the items the check's data records under B-9; no monitor, formula translation, context derivation or state-key derivation function |
 | B-10 | Declared route table and locked-run mapping | `fsl-eval`: the declaration of the route admission table (its rows and the names of the conditions each row tests, FSpec FR-421 "Closed and strict conditions") and of the mapping from a claim monitor kind and reading to the value of a locked run (FSpec FR-416 "How claims read a time-lock"), as data only. No function that tests a condition or reads a subject | data items only (constants, statics, type items) |
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `outcome`, `spine_eval_api` | type items |
-| B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
+| B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items, plus the individual plain-data evidence type `fsl_replay::certificate::zone_certificate::AbstractModelJoinSupply` |
 | B-13 | Plan certificate evaluation | `fsl_eval::automaton::policy`, `fsl_eval::semantic_incomplete`, `fsl_eval::value::collections`, `fsl_eval::value::expression` | the items the check's data records |
 | B-14 | Moved model StateKey | `fsl_eval_kernel` | the items the check's data records |
 | B-15 | Shared task-transition data (narrows B-1) | `fsl_foundation::task_transition` | type items |
@@ -264,8 +264,8 @@ implementations.
 - `fsl_foundation::task_transition::TaskTransitionIdentity`
 
 The checker guard tests that these types are accepted while a method on one
-of them is still rejected. B-12 now holds 137 type items; B-15 holds 3; the
-combined count remains 140.
+of them is still rejected. B-12 now holds 138 type items; B-15 holds 3; the
+combined count is 141.
 
 #### Native interface data (B-12)
 
@@ -276,6 +276,7 @@ interface data definition:
 - `fsl_eval_kernel::automaton::capture_vector::CaptureBound`
 - `fsl_eval_kernel::automaton::capture_vector::CaptureVector`
 - `fsl_eval_kernel::automaton::capture_vector::CapturedLane`
+- `fsl_replay::certificate::zone_certificate::AbstractModelJoinSupply`
 - `fsl_replay::target::ModelSubjectTarget`
 - `fsl_replay::target::ReplayTarget`
 - `fsl_replay::hybrid_replay::certificate::wire::HybridCertificate`
@@ -1034,8 +1035,9 @@ answer, so that an empty or mislabelled export cannot agree by accident.
 
 #### Running
 
-- The pins are one file: for Storm the image digest and the version; for
-  TChecker the source commit of the selected `tck-reach` build.
+- The pins are one file: Storm's image digest and reported version, and the
+  TChecker source revision as configured. `tck-reach` reports no version, so
+  the local binary identity is not verified.
 - A tool runs only as a child process on a copy of the exported text. Storm
   runs from the pinned image with no pull and no network, as an unprivileged
   user, with the model mounted read-only under a memory cap. No tool is linked
@@ -1043,7 +1045,7 @@ answer, so that an empty or mislabelled export cannot agree by accident.
 - The cross-checks are a separate test target that `make external-oracle`
   runs. `cargo test --workspace` does not run them and does not report them as
   passed. Within the target there is no skip: a missing tool, image or named
-  case, a version other than the pinned one, a non-zero exit, a
+  case, a Storm version other than the pinned one, a non-zero exit, a
   timeout, output that is not the expected exact form, or a state or
   transition count other than the export's fails the run, naming the tool or
   the route. This differs on purpose from FSpec FR-818, whose export oracles
@@ -1083,14 +1085,14 @@ answer, so that an empty or mislabelled export cannot agree by accident.
 | FR-1051-AC-25 | For each member of an EN-5 certificate the checker derives with its own code (the objective's strictness, threshold, level and optimization, the ranks, the values, the binding reference and monitor context of every key, and the fairness records), a certificate the analyzer wrote, changed in that one member consistently in every row and key, is refused or rejected by the in-process check entry with the rule FR-201 or `ProbabilityDocumentError` names for it. | Test |
 | FR-1051-AC-26 | The producer's own subject readings (the expected-reward subject admission and the acyclicity reading) admit the fixture subjects with the profile written from their declarations, stop at the hand-counted state, edge and scalar ceilings with the typed limit, and refuse an identity ceiling and a cancellation with their typed causes. | Test |
 | FR-1051-AC-27 | For each Storm row of "Named cases", the test holds the hand value `v` with its derivation, and analysis settles the claim at `v` `proved` and the claim 1/1000000 past `v` (`>= v + 1/1000000` for a lower bound, `<= v - 1/1000000` for an upper bound) `refuted`; a decision-process row does this for the minimum and the maximum; the infinite-value case settles an upper bound `refuted` and its finite sibling `proved`. A test fails, naming the route, when a Storm row has no case. | Test |
-| FR-1051-AC-28 | For each Storm row of "Named cases", Storm in exact mode on the exported model returns the hand value, and the state and transition counts it reports equal the export's. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
+| FR-1051-AC-28 | For each Storm row of "Named cases", Storm in exact mode on the exported model returns the hand value, and the state and transition counts it reports equal the export's. | Test (external: `make external-oracle`; record Storm's reported version and image digest on the ticket) |
 | FR-1051-AC-29 | The export of each named case equals a reviewed golden text; the export refuses, naming the construct, each of these: a fairness set, an `on each` claim, a window other than `eventually[0, h] holds(P)`, several post-states for one draw, an operation parameter that is not random, a model of one state, an urgent operation, a disjunctive timed guard, a nonzero or selected clock reset, and a target label on no state or location (the export also refuses a disjunctive time invariant and a hybrid model beside the timed model, but no test reaches them: an invariant has several alternatives only from `Option<Clock>` presences, and no hybrid fixture exists; the other rows of the excluded table are not exported and have no refusal test; a row the source language cannot express, such as an observation-admissible scheduler or a diagonal clock constraint, is outside this criterion); each case with a hand answer of 0, 1, infinite or "unreachable" has its sibling with a different hand answer. | Test |
 | FR-1051-AC-30 | The runner fails, naming the tool, for a program that does not exist, a non-zero exit and a run past its time limit; it runs Storm by the pinned image digest with no pull, no network and a read-only mount. | Test |
-| FR-1051-AC-31 | The runner fails, naming the tool, for a version other than the pinned one, for output that is not the expected exact form (for Storm, a result with no exact rational) and for counts other than the export's. | Test |
+| FR-1051-AC-31 | The runner fails, naming the tool, for a Storm version other than the pinned one, for output that is not the expected exact form (for Storm, a result with no exact rational) and for counts other than the export's. | Test |
 | FR-1051-AC-32 | No workspace crate depends on or vendors Storm, PRISM or TChecker; the cross-check target alone executes them, each as a separate program. | Inspection |
 | FR-1051-AC-33 | For each TChecker row of "Named cases", the test holds the hand answer with its derivation, and analysis settles the claim of the case as that answer requires. A test fails, naming the route, when a TChecker row has no case. | Test |
-| FR-1051-AC-34 | For each TChecker row of "Named cases", `tck-reach` on the exported system answers reachability of the target label as the hand answer. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
-| FR-1051-AC-35 | `make external-oracle` runs the cross-check target and `cargo test --workspace` does not run it; the target fails, naming the route, when a row of "Named cases" has no case. | Test (external: `make external-oracle`; the run record with tool versions and digests on the ticket) |
+| FR-1051-AC-34 | For each TChecker row of "Named cases", `tck-reach` on the exported system answers reachability of the target label as the hand answer. | Test (external: `make external-oracle`; record the configured source revision with the wording "oracle source revision as configured; local binary identity not verified") |
+| FR-1051-AC-35 | `make external-oracle` runs the cross-check target and `cargo test --workspace` does not run it; the target fails, naming the route, when a row of "Named cases" has no case. | Test (external: `make external-oracle`; record the configured source revision with the wording "oracle source revision as configured; local binary identity not verified") |
 
 ## Status
 
@@ -1130,8 +1132,9 @@ commit `41ae8c7b4d837f211490da76a75d4a25b2c0db0d` from archive SHA-256
 `c7abdad645484418962e2aafebb0234f14c34858639e8047671bbe6a0549e49a`; it ran
 Storm 2.0.0 from OCI digest
 `sha256:99d5a50daba4b814f34667d7383a720c723cde71fe7d572022443ab7ffd67eaf` and
-TChecker source commit `fa36f8aa26bc642510d92b56def4b6220845a588`. The run
-record is on QSL-3502/SWM-666. The CI workflow remains unconfigured; the
+TChecker source revision as configured: `fa36f8aa26bc642510d92b56def4b6220845a588`;
+local binary identity was not verified. The run record is on QSL-3502/SWM-666.
+The CI workflow remains unconfigured; the
 accepted verification route is the host job.
 
 ## Dependencies

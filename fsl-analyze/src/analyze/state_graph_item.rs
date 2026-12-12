@@ -771,6 +771,7 @@ fn run_digital(
     super::reference_output::graph(&system, combined_report(read, fold), cancel)
 }
 
+#[implements("FR-243-AC-6")]
 fn digital_state_graph_precheck(
     read: &Run<'_, '_>,
     timed: &TimedSystem<'_, '_>,
@@ -780,7 +781,11 @@ fn digital_state_graph_precheck(
     }
     // FR-243: `always possible` and `unique path` quantify over timed states
     // the integer-clock reading does not visit.
-    match digitisation_decline(DigitalItem::StateGraph(read.claim, read.claim_span())) {
+    match digitisation_decline(DigitalItem::StateGraph(
+        read.claim,
+        read.claim_span(),
+        fsl_replay::not_digitisable_from_state_graph,
+    )) {
         Ok(None) => Ok(()),
         Ok(Some(declined)) => Err(super::digital_item::not_digitisable(declined)),
         Err(_) => Err(Refusal::Failed(super::items::BROKEN)),

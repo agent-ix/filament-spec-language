@@ -14,15 +14,15 @@ use fsl_analyze::zone_check::{
 use fsl_replay::settle::zone_check::settle_timed_refinement;
 use fsl_replay::{
     check_zone_certificate, CertEdge, CertificateCheckLimits, CertificateRule, Certification,
-    CertifiedItem, DivergentTarget, InconclusiveCause, ProofBasis, RefinementFailure,
-    RefinementTraceSettlement, SilentMove, Taken, TemporalCounterexample, TerminalValue,
-    ZoneCertificate, ZoneCertificateRequest, ZoneCertificateVerdict,
+    DivergentTarget, InconclusiveCause, ProofBasis, RefinementFailure, RefinementTraceSettlement,
+    SilentMove, Taken, TemporalCounterexample, TerminalValue, ZoneCertificate,
+    ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::ItemObligation;
 use ix_trace_rs::trace;
 
 use crate::timed_refinement::{
-    abstract_package_provision, obligation, refinement, replay, safety_request, the_refinement,
+    certificate_request, obligation, refinement, replay, safety_request,
 };
 use crate::timed_world::{document, refining, renamed_package, wire_field, Refining, DENSE};
 
@@ -91,28 +91,9 @@ fn certified(world: &Refining) -> Certificate {
     }
 }
 
-/// FR-245's request for `world`'s refinement, over both initial candidates.
-fn request(world: &Refining) -> ZoneCertificateRequest<'_> {
-    ZoneCertificateRequest {
-        subject: fsl_replay::checked_subject(&(world.concrete_request()), Vec::new())
-            .expect("the zone subject names its package"),
-        package_provision: Ok(Some(crate::timed_world::package_provision(
-            &world.package,
-            world.concrete_request().emit,
-        ))),
-        model: "M",
-        max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        item: CertifiedItem::Refinement {
-            refinement: the_refinement(world),
-            abstract_package: Ok(abstract_package_provision(&world.package)),
-            abstract_initial: &world.abstract_initials,
-        },
-    }
-}
-
 fn checked(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdict {
     check_zone_certificate(
-        request(world),
+        certificate_request(world),
         &obligation(world),
         &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
         CertificateCheckLimits::default(),
@@ -1220,7 +1201,7 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
         &Cancel::new(),
         |certificate| {
             check_zone_certificate(
-                request(&world),
+                certificate_request(&world),
                 &obligation(&world),
                 certificate,
                 CertificateCheckLimits::default(),
