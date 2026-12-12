@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native identity ingress and the retained shallow Serde contracts.
 
-use fsl_replay_base::shared_wire::fairness::EffectiveIdReadExt as _;
+use fsl_replay_base::result::wire::fairness::EffectiveIdReadExt as _;
 use core::fmt::{self, Write};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Structural model-arm members of FR-267's temporal result reader.
 
-use fsl_replay_base::shared_wire::fairness::EffectiveIdReadExt as _;
+use fsl_replay_base::result::wire::fairness::EffectiveIdReadExt as _;
 pub(crate) use crate::shared_wire::model_step::{ModelStepRead, ModelTransitionRead, StepTag};
 use filament_exact::{ObjectId, ObjectReference, UniverseId};
 use filament_semantic_value::model_transition::ModelTransition;

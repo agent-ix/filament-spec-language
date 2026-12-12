@@ -24,7 +24,7 @@ use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use crate::proof_result::SettlementBasis;
 use crate::result::{CauseCodecError, SeparatingWitnessRecord};
-use crate::shared_wire::witness_record::ProtocolWitnessWire;
+use crate::result::wire::witness_record::ProtocolWitnessWire;
 
 /// The kind of `key`'s analysis.
 fn kind_of(key: &ProtocolAnalysisKey) -> ProtocolAnalysisKind {
