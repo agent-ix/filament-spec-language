@@ -43,7 +43,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
             None => Capability::ProbabilisticSatisfaction,
         };
-        if selection.probabilistic_input.is_some() && kind != Capability::ProbabilisticSatisfaction {
+        let decoded = match package_probabilistic_input(index, name, selection) {
+            Ok(decoded) => decoded,
+            Err(settled) => return Ok(settled),
+        };
+        if decoded.is_some() && kind != Capability::ProbabilisticSatisfaction {
             return Ok(Resolution::Settled(super::super::invalid_value(
                 index,
                 name,
@@ -54,7 +58,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             selection: Ok(super::super::ProbabilisticSelection::default()),
             stated_limits: Vec::new(),
         };
-        let probabilistic_input = selection.probabilistic_input.as_ref().unwrap_or(&default);
+        let probabilistic_input = decoded.unwrap_or(&default);
         let probability = match super::super::probabilistic_item(
             probabilistic_input,
             EvidenceKind::Exact,
@@ -140,6 +144,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     }
 }
 
+fn package_probabilistic_input<'a>(
+    index: RequestIndex,
+    name: &str,
+    selection: &'a ItemSelection,
+) -> Result<Option<&'a super::super::ProbabilisticSelectionInput>, Resolution<()>> {
+    super::super::decoded_probabilistic_input(index, name, selection)
+        .map_err(Resolution::Settled)
+}
+
 pub(super) fn item<'a>(
     input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     binding: &super::SubjectBinding<'a>,
@@ -207,4 +220,114 @@ pub(super) fn item<'a>(
             )
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::{
+        AnalyzeLimits, ItemSelection, ResolvedItem, SubjectSelection,
+    };
+    use super::super::ClaimReads;
+    use super::Resolution;
+    use crate::analyze::{DeadlineSupply, SubjectBinding};
+    use fsl_semantics::model::observation::DocumentProvision;
+    use fsl_foundation::RequestIndex;
+
+    // No trace tag: no declared criterion covers this programmatic-only
+    // mismatch between raw and edge-decoded input.
+    #[test]
+    fn package_probability_route_settles_raw_only_input_as_invalid() {
+        let checked = crate::analyze::document::probabilistic_input_tests::checked_package();
+        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+            .expect("empty model package input");
+        let emission = fsl_package::emit(
+            &checked,
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        )
+        .expect("the checked fixture emits");
+        let read_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+        let admitted = fsl_package::admit_checked_package(
+            emission.package().bytes(),
+            &packages,
+            read_limits,
+        )
+        .expect("the emitted fixture admits");
+        let mut budget = read_limits.native_join_limits().budget();
+        let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+            .expect("identity rows join");
+        let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+            .expect("equality rows join");
+        let bare = fsl_package::BarePackage::new(&admitted)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut budget,
+            )
+            .expect("the package supply joins");
+        let input = fsl_eval::simulation::model::PackageModelInput::of(
+            &bare,
+            &packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        )
+        .expect("the package model input admits");
+        let declaration = admitted
+            .structural_key_at(0)
+            .expect("the fixture has a checked node")
+            .clone();
+        assert!(bare.node_key(&declaration).is_some());
+        let snapshots = DocumentProvision::new();
+        let binding = SubjectBinding {
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: Vec::new(),
+            universes: Vec::new(),
+        };
+        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let subject = SubjectSelection::default();
+        let registry = fsl_route::Registry::new();
+        let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+        let supply = fsl_replay::HandoffSupply {
+            dependencies: &[],
+            identities: &[],
+            equality: None,
+            definition_catalog: &catalog,
+        };
+        let reads = ClaimReads {
+            package: &bare,
+            input: Some(&input),
+            package_bytes: emission.package().bytes(),
+            supply,
+            binding: &binding,
+            limits,
+            subject: &subject,
+            registry: &registry,
+            explicit_items: true,
+            invocation: None,
+            source_observation: None,
+        };
+        let selection = ItemSelection {
+            probabilistic: Some(serde_json::json!({"evidence": "exact"})),
+            ..ItemSelection::default()
+        };
+        let result = reads.probability(
+            RequestIndex::new(2),
+            "P",
+            &declaration,
+            0,
+            &selection,
+        );
+        let record = match result {
+            Ok(Resolution::Settled(ResolvedItem::Settled { record, .. })) => record,
+            Ok(Resolution::Settled(_)) => {
+                panic!("the package probability route must settle an invalid item")
+            }
+            Ok(Resolution::Claim(_, _)) => {
+                panic!("raw-only package probability input must settle as a refusal")
+            }
+            Err(_) => panic!("raw-only package probability input must settle as a refusal"),
+        };
+        assert_eq!(record.value().category(), filament_semantic_value::catalog::Category::Refusal);
+    }
 }

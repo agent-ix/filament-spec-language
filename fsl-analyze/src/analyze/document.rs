@@ -1693,17 +1693,19 @@ fn resolve_probabilistic_selection(
     claim: &OccurrenceKey,
     kind: Capability,
 ) -> Result<Option<super::ProbabilisticItem>, ResolvedItem> {
-    if selection.probabilistic_input.is_some() && kind != Capability::ProbabilisticSatisfaction {
+    let input = match decoded_probabilistic_input(index, name, selection) {
+        Ok(input) => input,
+        Err(refused) => return Err(refused),
+    };
+    if input.is_some() && kind != Capability::ProbabilisticSatisfaction {
         return Err(invalid_value(index, name, "probabilistic"));
     }
     let default = ProbabilisticSelectionInput {
         selection: Ok(ProbabilisticSelection::default()),
         stated_limits: Vec::new(),
     };
-    let Some(input) = selection
-        .probabilistic_input
-        .as_ref()
-        .or((kind == Capability::ProbabilisticSatisfaction).then_some(&default))
+    let Some(input) =
+        input.or((kind == Capability::ProbabilisticSatisfaction).then_some(&default))
     else {
         return Ok(None);
     };
@@ -1721,6 +1723,23 @@ fn resolve_probabilistic_selection(
         )
     });
     resolve_probabilistic_input(index, name, input, default_evidence, long_run).map(Some)
+}
+
+/// Return the typed probabilistic request the command edge decoded. A raw
+/// member without that typed value is an invalid runtime selection; treating
+/// it as omitted would silently apply claim defaults.
+fn decoded_probabilistic_input<'a>(
+    index: RequestIndex,
+    name: &str,
+    selection: &'a ItemSelection,
+) -> Result<Option<&'a ProbabilisticSelectionInput>, ResolvedItem> {
+    match (
+        selection.probabilistic.as_ref(),
+        selection.probabilistic_input.as_ref(),
+    ) {
+        (Some(_), None) => Err(invalid_value(index, name, "probabilistic")),
+        (_, input) => Ok(input),
+    }
 }
 
 /// One item as [`resolve_items`] resolved it.
@@ -8454,6 +8473,61 @@ mod funded_projection_error_tests {
 mod probabilistic_input_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    pub(super) fn checked_package() -> CheckedPackage {
+        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+        let documents = crate::shared_world::ModelDocuments::without_models();
+        let graph = crate::shared_world::declarations(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function noop using v(): Boolean pure { true }",
+            &crate::shared_world::UnitSource {
+                authority: "test",
+                identity: "raw-only-probabilistic",
+                path: "raw-only-probabilistic.native",
+            },
+            "raw-only-probabilistic",
+            &documents.packages,
+            crate::shared_world::OperationClauses::Unparsed,
+            Vec::new(),
+        )
+        .expect("the empty model package fixture assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .expect("the empty model package fixture checks");
+        CheckedPackage::link(graph)
+    }
+
+    #[test]
+    fn source_selection_does_not_treat_raw_only_probabilistic_input_as_absent() {
+        let package = checked_package();
+        let selection = ItemSelection {
+            probabilistic: Some(serde_json::json!({"evidence": "exact"})),
+            ..ItemSelection::default()
+        };
+        let claim = OccurrenceKey::new(
+            crate::test_ids::node_key("raw-only-probabilistic"),
+            filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+        );
+        let refused = match resolve_probabilistic_selection(
+            RequestIndex::new(0),
+            "P",
+            &selection,
+            &package,
+            &claim,
+            Capability::ProbabilisticSatisfaction,
+        ) {
+            Err(refused) => refused,
+            Ok(_) => panic!("the source route must reject a raw-only member"),
+        };
+        let ResolvedItem::Settled { record, .. } = refused else {
+            panic!("raw-only probabilistic input settles as an invalid item");
+        };
+        assert_eq!(record.value().category(), Category::Refusal);
+    }
 
     /// A malformed edge value follows the same item-level resolution path as
     /// a malformed probabilistic selection from the request.

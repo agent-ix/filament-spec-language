@@ -1326,19 +1326,22 @@ mod probabilistic_decode_tests {
                 {"probabilistic": 7},
                 {"probabilistic": {"evidence": "exact", "unknown": true}},
                 {"probabilistic": null},
-                {}
+                {},
+                {"probabilistic": {"evidence": "exact", "limits": {"max_states": "bad"}}}
             ]
         }))
         .expect("the outer request accepts members whose failure is item-local");
         let items = request.items.expect("the request contains items");
 
         for item in &items[..2] {
-            let decoded = decode_probabilistic(
-                item.probabilistic
-                    .as_ref()
-                    .expect("the malformed member remains present"),
+            assert!(item
+                .probabilistic_input
+                .as_ref()
+                .is_some_and(|input| input.selection.is_err()));
+            assert!(
+                item.probabilistic.is_some(),
+                "the malformed member remains present"
             );
-            assert!(decoded.selection.is_err());
         }
         assert!(items[2].probabilistic.is_none(), "null remains absent");
         assert!(items[3].probabilistic.is_none(), "omission remains absent");
@@ -1350,12 +1353,21 @@ mod probabilistic_decode_tests {
             },
             "the analyzer supplies this typed empty value for an omitted probabilistic member"
         );
-        let malformed_limit = decode_probabilistic(&json!({"limits":{"max_states":"bad"}}));
+        let malformed_limit = items[4]
+            .probabilistic_input
+            .as_ref()
+            .expect("the already-decoded item carries typed input");
         assert_eq!(
             malformed_limit.stated_limits,
             vec![ProbabilisticLimitField::MaxStates],
             "member presence survives value parsing for engine-bound conflict checks"
         );
+        assert!(malformed_limit.selection.as_ref().is_ok_and(|selection| {
+            selection
+                .limits
+                .as_ref()
+                .is_some_and(|limits| limits.exact.is_err())
+        }));
     }
 }
 
@@ -1381,7 +1393,9 @@ mod item_selection_decode_tests {
             r#"{"execution_instance":null,"execution_instance":null}"#,
             r#"{"workflow_bindings":{"authority":"A","entries":[]},"workflow_bindings":{"authority":"A","entries":[]}}"#,
             r#"{"workflow_bindings":{"authority":"A","authority":"B","entries":[]}}"#,
+            r#"{"workflow_bindings":{"authority":"A","entries":[],"entries":[]}}"#,
             r#"{"workflow_bindings":{"authority":"A","entries":[{"observation":0,"activation":0,"instance":{"authority":"A","kind":"workflow-instance","identity":[1]},"observation":1}]}}"#,
+            r#"{"workflow_bindings":{"authority":"A","entries":[{"observation":0,"activation":0,"instance":{"authority":"A","kind":"workflow-instance","identity":[1],"identity":[2]}}]}}"#,
         ] {
             assert!(
                 serde_json::from_str::<super::ItemSelectionWire>(text).is_err(),
@@ -1391,8 +1405,9 @@ mod item_selection_decode_tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     fn edge_item_decoder_preserves_temporal_validation_reason() {
+        // Deliberately untagged: this checks temporal-field validation for an
+        // ordinary item, not either workflow-binding acceptance criterion.
         let error = decode_item_selection(json!({
             "kind": "temporal-satisfaction",
             "temporal": {"profile": "unsupported"}
