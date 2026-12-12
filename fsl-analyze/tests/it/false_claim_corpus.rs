@@ -856,7 +856,6 @@ fn reference_crate_has_only_the_declared_semantic_dependencies() {
         "fsl-package",
         "filament-exact",
         "filament-checked",
-        "filament-contract-model",
         "filament-semantic-value",
         "ix-trace-rs",
     ];
@@ -871,7 +870,6 @@ fn reference_crate_has_only_the_declared_semantic_dependencies() {
         "fsl-semantics =",
         "filament-exact =",
         "filament-checked =",
-        "filament-contract-model =",
         "filament-semantic-value =",
     ] {
         assert!(
