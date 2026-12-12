@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite-horizon measure proofs, independently reconstructed from checked input.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 use filament_canonical::{Error, Node};
 use filament_checked::model::probabilistic::BoundedMeasure;
@@ -13,6 +12,7 @@ use fsl_eval::probabilistic::{
     Accumulator, MeasureComparison, MeasurePayoff, MeasurePlan, MonitorState,
 };
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, PredicateReading};
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -208,6 +208,22 @@ pub(super) struct CheckOptions<'a> {
     pub(super) limits: ProbabilityDocumentLimits,
     pub(super) cancel: &'a Cancel,
     pub(super) work: Option<&'a filament_exact::WorkScope>,
+}
+
+#[implements("FR-203-AC-30", "FR-1043-AC-1")]
+#[implements("FR-1042-AC-27", "FR-1043-AC-10")]
+#[implements("FR-196-AC-9")]
+fn checked_measure_claim<'a>(
+    system: &ModelSystem<'_>,
+    claims: &'a [CheckedProbabilisticClaim],
+    item: &ObligationIdentity,
+    identity: &ObligationIdentity,
+    cancel: &Cancel,
+) -> Result<&'a CheckedProbabilisticClaim, ProbabilityDocumentError> {
+    if identity != item || !crate::probability_certificate::claims_match_evaluator(system, claims) {
+        return Err(ProbabilityDocumentError::IdentityMismatch);
+    }
+    Ok(bind_claim(claims, item, cancel)?)
 }
 
 pub(in crate::probability_certificate) fn ordered(
@@ -538,6 +554,26 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
         })()
     };
     result.map_err(|error| admission.refusal(error))
+}
+
+#[implements("FR-1043-AC-7")]
+fn measure_state_key_bytes(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    system
+        .state_key_bytes_with_budget(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut admission,
+            cancel,
+        )
+        .map_err(|error| admission.refusal(error))
 }
 
 type Resolution = (
@@ -879,21 +915,6 @@ fn enumerate(
             })
             .collect()
     };
-    let raw_of = |state: &ModelSimState,
-                  meter: &mut filament_exact::Meter,
-                  storage: &mut u64|
-     -> Result<Vec<u8>, ProbabilityDocumentError> {
-        let mut admission =
-            ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-        system
-            .state_key_bytes_with_budget(
-                state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                cancel,
-            )
-            .map_err(|error| admission.refusal(error))
-    };
     let product_key = |raw: &[u8],
                        control: MonitorState,
                        accumulator: &Accumulator,
@@ -927,7 +948,7 @@ fn enumerate(
             .map_err(ProbabilityDocumentError::from)?;
         let control = control.ok_or(ProbabilityDocumentError::Malformed)?;
         let accumulator = accumulator.ok_or(ProbabilityDocumentError::Malformed)?;
-        let initial_raw = raw_of(initial, meter, storage)?;
+        let initial_raw = measure_state_key_bytes(system, initial, limits, cancel, meter, storage)?;
         let root = product_key(&initial_raw, control, &accumulator, meter, storage)?;
         charge(
             storage,
@@ -1080,7 +1101,9 @@ fn enumerate(
             } else {
                 Some(match raws.remove(&key) {
                     Some(raw) => raw,
-                    None => raw_of(&model, meter, storage)?,
+                    None => {
+                        measure_state_key_bytes(system, &model, limits, cancel, meter, storage)?
+                    }
                 })
             };
             // Expansion reads the state's provenance (a restored state has no
@@ -1383,7 +1406,9 @@ fn enumerate(
                     let post_raw = match cached_raw {
                         Some(raw) => raw,
                         None => {
-                            let raw = raw_of(post, meter, storage)?;
+                            let raw = measure_state_key_bytes(
+                                system, post, limits, cancel, meter, storage,
+                            )?;
                             charge(
                                 storage,
                                 limits.storage_bytes,
@@ -2319,13 +2344,7 @@ pub(super) fn check(
         Ok(document) => document,
         Err(error) => return document_admission_error(error),
     };
-    if &document.identity != item {
-        return Err(ProbabilityDocumentError::IdentityMismatch);
-    }
-    if !crate::probability_certificate::claims_match_evaluator(system, claims) {
-        return Err(ProbabilityDocumentError::IdentityMismatch);
-    }
-    let claim = bind_claim(claims, item, cancel)?;
+    let claim = checked_measure_claim(system, claims, item, &document.identity, cancel)?;
     if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(filament_checked::model::temporal::TemporalProfile::Timed)
     {

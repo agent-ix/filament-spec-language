@@ -1738,6 +1738,54 @@ struct Walk<'p> {
     mapped: Vec<ModelState>,
 }
 
+/// Rechecks the extra concrete step required by a terminal-stutter lasso.
+#[implements("FR-145-AC-2")]
+#[implements("FR-145-AC-9")]
+fn replay_terminal_stutter(
+    refinement: &dyn RefinementRead,
+    systems: &RefinementSystems<'_>,
+    walk: &mut Walk<'_>,
+    steps: usize,
+    merge_candidate_states: bool,
+) -> Result<Option<RefinementTraceSettlement>, ReplayRefusal> {
+    let (Some(last), Some(position)) = (walk.trail.last(), walk.positions.last()) else {
+        return Err(fault("a-lasso-has-a-position"));
+    };
+    let check = if merge_candidate_states {
+        check_step_for_model
+    } else {
+        check_step
+    };
+    let verdict = check(
+        refinement,
+        &systems.concrete,
+        &systems.abstract_system,
+        last,
+        &ConcreteStep {
+            position: u64::try_from(steps + 1).unwrap_or(u64::MAX),
+            transition: None,
+            post: &position.state,
+        },
+    )
+    .verdict;
+    match verdict {
+        StepVerdict::Passes { post, taken } => {
+            walk.trail.push(*post);
+            walk.taken_by.push(*taken);
+            Ok(None)
+        }
+        StepVerdict::NativeConstruction(stop) => Err(native_construction(stop)),
+        StepVerdict::Stopped(reached) => Ok(Some(RefinementTraceSettlement::Stopped(reached))),
+        StepVerdict::Fault(_) => Err(fault("refinement-step")),
+        StepVerdict::Fails(_)
+        | StepVerdict::Undefined(_)
+        | StepVerdict::Undetermined(_)
+        | StepVerdict::ProtocolContractUndetermined { .. } => Ok(Some(
+            RefinementTraceSettlement::Inconclusive(disagreement(Category::Violation)),
+        )),
+    }
+}
+
 /// The settlement of a lasso whose prefix and loop `check_step` has run along:
 /// `found` is what the checks found, `walk` what they recomputed.
 #[implements("FR-145-AC-2")]
@@ -1751,7 +1799,7 @@ fn replay_lasso(
     merge_candidate_states: bool,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    let lasso = walk.lasso;
+    let lasso = walk.lasso.clone();
     match found {
         Found::Nothing => {}
         Found::Failed(_) | Found::Undefined(_) => {
@@ -1776,44 +1824,14 @@ fn replay_lasso(
     let steps = walk.positions.len() - 1;
     // The terminal stutter step is one more step of the product.
     if lasso.terminal_stutter {
-        let (Some(last), Some(position)) = (walk.trail.last(), walk.positions.last()) else {
-            return Err(fault("a-lasso-has-a-position"));
-        };
-        let check = if merge_candidate_states {
-            check_step_for_model
-        } else {
-            check_step
-        };
-        let verdict = check(
+        if let Some(settlement) = replay_terminal_stutter(
             refinement,
-            &systems.concrete,
-            &systems.abstract_system,
-            last,
-            &ConcreteStep {
-                position: u64::try_from(steps + 1).unwrap_or(u64::MAX),
-                transition: None,
-                post: &position.state,
-            },
-        )
-        .verdict;
-        match verdict {
-            StepVerdict::Passes { post, taken } => {
-                walk.trail.push(*post);
-                walk.taken_by.push(*taken);
-            }
-            StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
-            StepVerdict::Stopped(reached) => {
-                return Ok(RefinementTraceSettlement::Stopped(reached));
-            }
-            StepVerdict::Fault(_) => return Err(fault("refinement-step")),
-            StepVerdict::Fails(_)
-            | StepVerdict::Undefined(_)
-            | StepVerdict::Undetermined(_)
-            | StepVerdict::ProtocolContractUndetermined { .. } => {
-                return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-                    Category::Violation,
-                )));
-            }
+            systems,
+            &mut walk,
+            steps,
+            merge_candidate_states,
+        )? {
+            return Ok(settlement);
         }
     }
     let (Some(entry), Some(end)) = (walk.trail.get(lasso.entry), walk.trail.last()) else {
