@@ -939,7 +939,7 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
         &outcome,
         &mut output_admission,
         &Cancel::new(),
-        |_| panic!("an undecided producer outcome has no proof certificate"),
+        || panic!("an undecided producer outcome has no proof certificate"),
         |_, _output_owner| panic!("an undecided producer outcome has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
@@ -1199,15 +1199,7 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
         &outcome,
         &mut output_admission,
         &Cancel::new(),
-        |certificate| {
-            check_zone_certificate(
-                certificate_request(&world),
-                &obligation(&world),
-                certificate,
-                CertificateCheckLimits::default(),
-                &Cancel::new(),
-            )
-        },
+        || Ok((certificate_request(&world), obligation(&world), CertificateCheckLimits::default())),
         |_, _output_owner| panic!("a holding half replays no lasso"),
     )
     .expect("the fixture native construction succeeds");

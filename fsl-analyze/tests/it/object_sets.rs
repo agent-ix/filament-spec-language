@@ -78,7 +78,7 @@ struct AcceptCertificate;
 impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete> for AcceptCertificate {
     fn check(
         &mut self,
-        _system: &ModelSystem<'_>,
+        _ledger: fsl_eval::simulation::model::plan_ledger::PlanLedger,
         _transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         _budget: fsl_foundation::budget::Budget,
         _cancel: &Cancel,

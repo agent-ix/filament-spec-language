@@ -3,7 +3,6 @@
 
 use fsl_replay_base::model_check::identity::SubjectIdentityExt as _;
 use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_base::request::ReplayRequestExt as _;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

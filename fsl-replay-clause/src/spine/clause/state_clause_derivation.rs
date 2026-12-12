@@ -29,7 +29,7 @@ use fsl_replay_base::result::SeparationRefusal;
 use fsl_replay_spine::spine::{CallOutcome, CallValue};
 use crate::spine::clause::ClauseDisposition;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
-use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::witness::{StateClauseCounterexample, WitnessEnvelope};
 use fsl_foundation::Code;
 use fsl_semantics::model::observation::OutOfRange;

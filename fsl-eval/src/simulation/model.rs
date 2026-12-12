@@ -44,6 +44,7 @@ mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod initial_domain;
+pub mod plan_ledger;
 mod input;
 mod relation_input;
 pub use input::{
@@ -1970,8 +1971,7 @@ impl ModelSystem<'_> {
         walk::visit_plan_candidates(self, state, operations, Some(timed_guards), cancel, visitor)
     }
 
-    /// Start the source adapter's single request evaluation session.
-    /// A diagnostic system retains its explicit grant and shared work prefix.
+    /// Start the source adapter's session, retaining any diagnostic grant and work prefix.
     #[implements("FR-226-AC-13")]
     pub fn share_evaluation_meter(&self, limits: ScalarLimits) {
         let meter = match &self.diagnostic_budget {

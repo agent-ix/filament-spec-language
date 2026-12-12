@@ -688,6 +688,35 @@ fn zone_loci_are_written_in_their_fr331_forms() {
     }
 }
 
+#[trace("FR-235-AC-2")]
+#[test]
+fn a_missing_zone_successor_cannot_be_certified_by_the_caller() {
+    let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    let world = rpc(4);
+    let proof = claim(&world, ZoneCheckLimits::default(), &Cancel::new());
+    let ZoneCheckOutcome::Holds { certificate, stats } = &proof else {
+        panic!("expected the intact proof");
+    };
+    let tampered: Outcome = ZoneCheckOutcome::Holds {
+        certificate: Box::new(without_node(certificate, certificate.nodes.len() - 1)),
+        stats: *stats,
+    };
+    let record = settle_zone_check(
+        ZoneItem::Outcome(&tampered),
+        &mut owner,
+        &Cancel::new(),
+        || crate::zone_search::proof_inputs(&world, CertificateCheckLimits::default()),
+        |_, _| Err(fault()),
+    ).expect("settlement");
+    assert!(matches!(
+        record.value.native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+    ), "{record:?}");
+}
+
 /// Part of FR-235-AC-2 (TC-690): `NoLateReply` over `Rpc` with `T = 4 ms`,
 /// decided by the zone search, settles `Proved{ZoneCertified, Certified}`
 /// once the core accepts its certificate; with one node removed it settles
@@ -709,7 +738,7 @@ fn a_zone_proof_settles_through_the_core_checker() {
             ZoneItem::Outcome(outcome),
             &mut output_admission,
             &Cancel::new(),
-            |certificate| Ok(verdict(&world, certificate)),
+            || crate::zone_search::proof_inputs(&world, CertificateCheckLimits::default()),
             |_, _owner| Err(fault()),
         )
         .expect("the fixture native construction succeeds")
@@ -763,7 +792,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
             ZoneItem::Outcome(outcome),
             &mut output_admission,
             &Cancel::new(),
-            |certificate| Ok(verdict(&world, certificate)),
+            || crate::zone_search::proof_inputs(&world, CertificateCheckLimits::default()),
             |_, _owner| Err(fault()),
         )
         .expect("the fixture native construction succeeds")
@@ -1231,7 +1260,7 @@ fn a_refused_certificate_check_settles_stale_or_failed() {
             ZoneItem::Outcome(&proof),
             &mut output_admission,
             &Cancel::new(),
-            |_| Err(refusal),
+            || Err(refusal),
             |_, _owner| Err(fault()),
         )
         .expect("the fixture native construction succeeds")

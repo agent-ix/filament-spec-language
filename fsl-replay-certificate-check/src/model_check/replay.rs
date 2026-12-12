@@ -34,7 +34,6 @@
 use crate::certificate::closure::{admit_capacity_rule, CapacityAdmissionRefusal};
 use filament_exact::NodeKey;
 use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_base::request::ReplayRequestExt as _;
 use letters::{replayed_letters, ReplayedLetters};
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
