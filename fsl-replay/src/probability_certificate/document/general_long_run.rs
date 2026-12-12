@@ -736,6 +736,7 @@ pub(in crate::probability_certificate) fn owns(
 
 #[cfg(test)]
 mod tests {
+    use super::super::scheduler_choice::{read_scheduler_choice, write_scheduler_choice};
     use super::super::{activated_product_key, reset_product_key_with_budget};
     use super::*;
     use crate::{
@@ -856,10 +857,10 @@ mod tests {
                 bytes
             );
             let choice = crate::ProbabilisticSchedulerChoice::Deterministic(action.clone());
-            let body = choice.to_bytes(limits(), &cancel).unwrap();
+            let body = write_scheduler_choice(&choice, limits(), &cancel).unwrap();
             let mut meter = limits().accounting_meter(&cancel);
             assert_eq!(
-                crate::ProbabilisticSchedulerChoice::from_bytes(
+                read_scheduler_choice(
                     &body,
                     limits(),
                     &cancel,

@@ -201,8 +201,7 @@ pub(super) fn refute(
     let policy = scheduler
         .iter()
         .map(|(key, choice)| {
-            choice
-                .to_bytes(request.document_limits, request.cancel)
+            fsl_replay::write_scheduler_choice(choice, request.document_limits, request.cancel)
                 .map(|bytes| (key.clone(), bytes))
         })
         .collect::<Result<Vec<_>, _>>();

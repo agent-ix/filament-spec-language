@@ -16,7 +16,9 @@
 
 use filament_exact::Cancel;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_replay::settle::{settle_statistical, settle_statistical_refusal, UnsettledRefusal};
+use fsl_replay::settle::{
+    settle_statistical, settle_statistical_refusal, statistical_terminal_record, UnsettledRefusal,
+};
 use fsl_replay::statistical::{StatisticalRecord, SubjectLimits};
 use fsl_replay::TerminalRecord;
 
@@ -69,8 +71,9 @@ pub fn serve_items(
     items
         .into_iter()
         .map(|item| {
-            serve_request(item.request, cancel)
-                .map(|record| record.into_terminal(item.index, BackendId::new(BACKEND_ID)))
+            serve_request(item.request, cancel).map(|record| {
+                statistical_terminal_record(record, item.index, BackendId::new(BACKEND_ID))
+            })
         })
         .collect()
 }

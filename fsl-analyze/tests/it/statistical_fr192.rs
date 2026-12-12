@@ -212,7 +212,11 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
             panic!("preflight settlement keeps limit, value and required count");
         };
         assert_eq!(*settled_required, Integer::from(expected_count));
-        let terminal = record.into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
+        let terminal = fsl_replay::settle::statistical_terminal_record(
+            record,
+            RequestIndex::new(0),
+            BackendId::new("en-4"),
+        );
         let wire =
             fsl_replay::OutcomeItem::wire_from_terminal_using(&terminal, &mut output_admission)
                 .expect("terminal result serializes");

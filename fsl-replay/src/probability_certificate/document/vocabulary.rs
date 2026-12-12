@@ -6,6 +6,8 @@
 use crate::limits::model_check_limits::ExactProbLimits;
 use crate::model_check::limits::ModelCheckLimit;
 use filament_exact::{Cancel, CancelCause};
+use fsl_eval::simulation::model::ModelSystem;
+use ix_trace_rs::implements;
 
 use crate::probability_certificate::timed_chain::vocabulary::{ChainRefusal, TimedChain};
 use crate::product_action::ProbabilityProductKey;
@@ -345,6 +347,33 @@ pub enum ProbabilityDocumentError {
     /// Reference conversion retained the original typed catalog/resource cause.
     #[error(transparent)]
     ReferenceOutput(Box<crate::reference_codec::ReferenceOutputError>),
+}
+
+impl ProbabilityDocumentError {
+    /// Retain a native NotMarkov error's reference spelling before its actual
+    /// runtime ends. Native callers without backend policy keep the original
+    /// error. Every other error passes through unchanged.
+    #[must_use]
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
+    pub fn retain_reference_output(self, system: &ModelSystem<'_>, cancel: &Cancel) -> Self {
+        let Self::Build(issue) = self else {
+            return self;
+        };
+        let crate::exact_probabilistic::ExactProbBuildIssue::NotMarkov(cause) = issue.as_ref()
+        else {
+            return Self::Build(issue);
+        };
+        match crate::reference_codec::with_model_output_context(system, cancel, |scope| {
+            scope.retain_transition(&cause.drawn_transition)
+        }) {
+            Ok(Some(Ok(transition))) => Self::BuildOutput { issue, transition },
+            Ok(None) => Self::Build(issue),
+            Ok(Some(Err(cause))) => Self::ReferenceOutput(Box::new(
+                crate::reference_codec::ReferenceOutputError::Codec(cause),
+            )),
+            Err(cause) => Self::ReferenceOutput(Box::new(cause)),
+        }
+    }
 }
 
 impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityDocumentError {

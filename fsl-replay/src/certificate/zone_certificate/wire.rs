@@ -248,7 +248,9 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
                     .as_deref_mut()
                     .expect("reference context")
                     .resource_member("task_product", |r| {
-                        TaskProductCertificate::from_wire_with_references(member, r)
+                        crate::certificate::task_product::task_product_from_wire_with_references(
+                            member, r,
+                        )
                     })
             })
             .transpose()?;
@@ -371,7 +373,11 @@ fn write_references<O>(
                 .references
                 .as_deref_mut()
                 .expect("reference context")
-                .resource_member("task_product", |r| member.to_wire_with_references(r))
+                .resource_member("task_product", |r| {
+                    crate::certificate::task_product::task_product_to_wire_with_references(
+                        member, r,
+                    )
+                })
         })
         .transpose()?;
     write_wire(
@@ -567,8 +573,7 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
     if let Some(member) = &certificate.task_product {
         let wire = match task_product {
             Some(wire) => wire,
-            None => member
-                .to_wire()
+            None => crate::certificate::task_product::task_product_to_wire(member)
                 .map_err(ZoneCertificateWireError::Transition)?,
         };
         resources.put(&mut map, "task_product", wire, "/task_product")?;
@@ -772,7 +777,7 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
         None => None,
         Some(member) => Some(match task_product {
             Some(member) => member,
-            None => TaskProductCertificate::from_wire(member)?,
+            None => crate::certificate::task_product::task_product_from_wire(member)?,
         }),
     };
     let identity = resources.json(member(map, "identity"), "/identity")?;

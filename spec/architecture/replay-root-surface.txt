@@ -1212,6 +1212,7 @@ use model_product_key_with_budget
 use model_state_product_key
 use move_load_buffering_diagnostics_to_outcome
 use node_occurrence
+use not_digitisable_from_state_graph
 use object_reference_witness
 use omitted_witnesses
 use output_admission_catalog
@@ -1255,6 +1256,7 @@ use read_plugin_hybrid_counterexample
 use read_plugin_hybrid_counterexample_over
 use read_plugin_inconclusive_cause
 use read_plugin_inconclusive_cause_over
+use read_package_refinement
 use read_premise_item
 use read_probability_certificate
 use read_probability_proof_document
@@ -1362,7 +1364,17 @@ use subsystem_from_measure_document
 use subsystem_from_reset_long_run
 use subsystem_from_value_bound
 use subsystem_from_weighted_long_run
+use task_product_closed_finite_product
+use task_product_closed_no_release_product
+use task_product_from_wire
+use task_product_from_wire_with_references
+use task_product_matches_checked_task_set
+use task_product_no_release_from_plan
+use task_product_to_wire
+use task_product_to_wire_with_references
 use task_product_transition_wire
+use task_queue_bound_candidate_max_jobs
+use task_queue_bounds_from_evaluator_task_set
 use task_set_refusal_cause
 use task_set_refusal_code
 use task_source_transition_wire
@@ -1394,6 +1406,7 @@ use write_probability_certificate
 use write_probability_proof_document
 use write_probability_proof_document_with_work_scope
 use write_reset_long_run_probability_certificate
+use write_scheduler_choice
 use write_value_bounds_certificate
 use write_value_bounds_measure_certificate
 use write_value_bounds_proof_document

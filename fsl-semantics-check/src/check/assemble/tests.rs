@@ -4183,8 +4183,12 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
     );
     let (linked_source, _) = parsed_unit_as("repo", "linked-quantity-units", &linked_text);
     let mut spellings = super::ModelSpellings::new(linked_source.clone());
-    let first_package = spellings.add_package(DomainPackageRef::fixture("bundle.qsl3834-first"));
-    let second_package = spellings.add_package(DomainPackageRef::fixture("bundle.qsl3834-second"));
+    let first_package = spellings.add_package(DomainPackageRef {
+        identity: "bundle.qsl3834-first".to_owned(),
+    });
+    let second_package = spellings.add_package(DomainPackageRef {
+        identity: "bundle.qsl3834-second".to_owned(),
+    });
     let unit_id = |member: &str| {
         filament_exact::UnitId::declared(
             filament_exact::NodeKey::new(

@@ -8,7 +8,7 @@ pub use crate::proof_result::plugin::plugin_counterexample_record;
 pub use crate::proof_result::settlement::{ProofBasisSettlement, TerminalRecordSettlement};
 pub use crate::result::wire::replay::replay_result_function_json;
 pub use crate::statistical::settle::{
-    settle_statistical, settle_statistical_refusal, UnsettledRefusal,
+    settle_statistical, settle_statistical_refusal, statistical_terminal_record, UnsettledRefusal,
 };
 
 mod contract_check;

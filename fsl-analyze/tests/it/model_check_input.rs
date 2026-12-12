@@ -2073,7 +2073,7 @@ fn a_package_route_terminal_self_is_the_populations_canonical_member() {
 /// Digital-clock replay refuses the two state-graph forms its integer-clock
 /// graph does not preserve (FSL FR-243), whatever evidence it is given, and
 /// still reads `possible`.
-#[trace("TC-2412")]
+#[trace("TC-2412", "FR-243-AC-6")]
 #[test]
 fn digital_replay_refuses_always_possible_and_unique_path() {
     use fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;

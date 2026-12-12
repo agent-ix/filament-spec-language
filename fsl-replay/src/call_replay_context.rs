@@ -25,7 +25,7 @@ use crate::limits::CallerLimits;
 use crate::proof_result::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal, ReplayRunToken,
 };
-use crate::request::call_requirements::{
+use crate::spine::call_requirements::{
     associate, package_name_of, CallRequirement, CallRequirements,
 };
 use crate::request::ReplayRequestWire;
@@ -347,7 +347,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::request::call_site::value_identity::callable_parameter_keys;
+    use crate::spine::call_site::value_identity::callable_parameter_keys;
     use crate::settle::plugin_counterexample_record;
     use crate::spine::{self, default_accounting, ParseRequest};
     use crate::witness::WitnessValue;
@@ -456,7 +456,7 @@ mod tests {
         )
         .expect("the call runs");
         let library_name = package_name_of("fixture").expect("library name");
-        let members = crate::request::call_requirements::associate(
+        let members = crate::spine::call_requirements::associate(
             checked.package().checker_record().requirements(),
             checked.package().checker_record(),
             &call.function,
