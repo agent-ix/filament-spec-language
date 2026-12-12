@@ -35,7 +35,8 @@
 //! verdict writes its `where` and `cause` as kinds only; FR-127's full
 //! encoding of them is remaining work on QSL-549.
 
-pub(crate) mod vocabulary;
+use fsl_replay_base::proof_result::failed_step::UndeterminedStepExt as _;
+pub(crate) use fsl_replay_base::certificate::simulation::vocabulary;
 pub use vocabulary::{CertifiedEdge, CertifiedPosition, SimulationCertificate};
 
 use filament_checked::model::refinement::CheckedRefinement;

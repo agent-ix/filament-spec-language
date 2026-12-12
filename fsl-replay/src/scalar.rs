@@ -10,6 +10,8 @@
 //! `Refuted`: that stays with a `Boolean` predicate that is false at its
 //! bindings ([`crate::replay`]).
 
+use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreementExt as _;
+use fsl_replay_base::witness::ReplaySourceExt as _;
 use filament_exact::NodeKey;
 use filament_exact::{
     evaluate_integer_arithmetic, Incomplete, Integer, IntegerArithmetic, IntegerInterval, Meter,

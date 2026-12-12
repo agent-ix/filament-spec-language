@@ -10,6 +10,7 @@
 //! each segment a partition into instants and open stretches, each with one
 //! truth value; every tail position is unknown.
 
+use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use std::cmp::Ordering;
 
 use filament_exact::Rational;

@@ -3,6 +3,7 @@
 //! operations over a caller-owned handle, and compose to a checked,
 //! emitted package.
 
+use fsl_replay_base::limits::CallerLimitsExt as _;
 use fsl_package_base::EmitLimits;
 use fsl_semantics::check::capability_wire;
 use fsl_semantics::check::Edge;

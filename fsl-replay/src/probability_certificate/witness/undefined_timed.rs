@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent replay of a timed path ending at its first undefined read.
 
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 use super::*;
 use filament_checked::model::probabilistic::Event;
 use filament_semantic_value::bound::TimedInterval;

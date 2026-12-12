@@ -26,6 +26,7 @@
 //! harnesses run that same code over a machine integer, where every
 //! addition is checked for overflow.
 
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 pub use super::zone_certificate::vocabulary::LuBounds;
 use filament_exact::{Integer, NonZeroInteger};
 use ix_trace_rs::implements;

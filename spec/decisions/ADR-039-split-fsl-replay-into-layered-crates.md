@@ -285,9 +285,11 @@ never by enabling test support in shipped dependency edges. Forward the
 facade's existing extraction feature to its spine owner without enabling it
 by default. Source, fixture includes, manifests, layering and split ownership
 data change with their definitions. The base and spine have zero upward and
-sideways cross-boundary references. Divide the existing cycle budget among the
-base, spine and retained facade without increasing their combined ceiling;
-transfer existing size allowances by path only with the sites that moved.
+sideways cross-boundary references. Measure the largest strongly connected
+component separately in each crate root. A module cycle cannot cross the
+crate boundary. Use the measured size in each root, check its membership
+against the original 19 modules and remove newly cyclic modules in the cut.
+Transfer existing size allowances by path only with the sites that moved.
 No root-surface snapshots, fingerprint pins or relocation inventories are
 introduced by this extraction. The live path-consumer check and the public
 facade guarantee remain in force.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-330-AC-17: run a temporal clause over caller-supplied record samples.
 
+use fsl_replay_base::result::TemporalDecisiveExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::StatePredicate;

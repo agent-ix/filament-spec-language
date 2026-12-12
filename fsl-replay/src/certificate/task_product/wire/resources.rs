@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Resource admission for the existing certificate grammar owners.
 
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
+use fsl_replay_base::shared_wire::DbmBoundExt as _;
+use fsl_replay_base::shared_wire::RationalObjectExt as _;
+use fsl_replay_base::shared_wire::StateLocusExt as _;
 use filament_exact::{Integer, Rational};
 use serde_json::{Map, Value};
 

@@ -16,16 +16,17 @@
 //! An SMT temporal proof settles through [`settle_smt_proof`], which invokes
 //! FR-314's [`check_smt_proof`] only when the outcome carries a certificate.
 
+use fsl_replay_base::model_check::outcome::UndecidedCauseExt as _;
 pub use crate::proof_result::verdict_label::Truth;
 pub(crate) use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
-pub(crate) mod record;
-mod vocabulary;
+pub(crate) use fsl_replay_base::model_check::settle::record;
+use fsl_replay_base::model_check::settle::vocabulary;
 use fsl_foundation::{
     budget::{OutputAdmission, OutputAdmissionFailure},
     BackendId, RequestIndex,
 };
 use ix_trace_rs::implements;
-use record::{
+use fsl_replay_base::model_check::settle::record::{
     model_record_cancellation, model_record_from_parts, store_model_record_cancellation,
     ModelCheckRecord,
 };

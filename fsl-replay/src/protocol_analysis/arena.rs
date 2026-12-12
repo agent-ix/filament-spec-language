@@ -6,6 +6,7 @@
 //! the arena through these functions, so each computes observation classes
 //! with the one `observations` function.
 
+use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNamesExt as _;
 use std::collections::BTreeMap;
 
 use filament_contract_model::CheckedNodeId;
@@ -18,7 +19,10 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_package::protocol_view::ViewRefusal;
 use ix_trace_rs::implements;
 
-pub mod vocabulary;
+/// Public vocabulary types.
+pub mod vocabulary {
+    pub use fsl_replay_base::protocol_analysis::arena::vocabulary::{ArenaNames, FindingValue, RoleStep};
+}
 use vocabulary::{ArenaNames, FindingValue, RoleStep};
 
 use super::{ObservationClass, Observed, ProtocolPremises, StrategyAction};

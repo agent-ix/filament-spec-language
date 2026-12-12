@@ -18,7 +18,7 @@
 
 pub(crate) mod certificate;
 mod class;
-pub(crate) mod counterexample;
+pub(crate) use fsl_replay_base::hybrid_replay::counterexample;
 #[cfg(test)]
 pub(crate) mod deep;
 mod eval;
@@ -26,19 +26,19 @@ mod exact;
 mod expand;
 mod flow;
 mod interval;
-mod locus;
-mod poly;
+use fsl_replay_base::hybrid_replay::locus;
+use fsl_replay_base::hybrid_replay::poly;
 mod poly2;
 mod rat_func;
-mod real;
-mod record;
+use fsl_replay_base::hybrid_replay::real;
+use fsl_replay_base::hybrid_replay::record;
 mod section;
 mod signal;
 #[cfg(test)]
-pub(crate) mod stack;
+pub(crate) use fsl_replay_base::hybrid_replay::stack;
 mod static_replay;
-pub(crate) mod trace;
-mod vocabulary;
+pub(crate) use fsl_replay_base::hybrid_replay::trace;
+use fsl_replay_base::hybrid_replay::vocabulary;
 
 #[cfg(test)]
 mod tests;

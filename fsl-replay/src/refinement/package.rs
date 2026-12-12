@@ -14,7 +14,7 @@ use super::read::vocabulary::RefinementRead;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-pub(super) mod vocabulary;
+pub(super) use fsl_replay_base::refinement::package::vocabulary;
 pub use vocabulary::{
     Expression, Field, Object, OpenArgumentRows, OperationTarget, PackageRefinement,
     PackageRefinementRefusal, Population, RefinementPackageStep, Target,

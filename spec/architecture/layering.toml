@@ -305,6 +305,34 @@ dev = [
 build = []
 
 [[packages]]
+name = "fsl-replay-base"
+# ADR-011 layer 6; the rank-0 distinction is in the crate-split plan.
+layer = "6"
+core = true
+normal = [
+    "filament-canonical", "filament-checked", "filament-contract-model",
+    "filament-exact", "filament-semantic-value", "filament-walk",
+    "fsl-cst", "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
+    "fsl-package-base", "fsl-route", "fsl-semantics",
+]
+exact_normal = [
+    "base64", "filament-canonical", "filament-checked",
+    "filament-contract-model", "filament-exact", "filament-semantic-value",
+    "filament-walk", "fsl-cst",
+    "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
+    "fsl-package-base", "fsl-route", "fsl-semantics", "ix-trace-rs", "jsonschema",
+    "serde", "serde_json", "thiserror",
+]
+dev = ["filament-specification-qualification", "fsl-model-intake"]
+build = []
+
+[[module_rules]]
+name = "fsl-replay-base"
+plan = "spec/architecture/replay-base-split.toml"
+upward = 0
+sideways = 0
+
+[[packages]]
 name = "fsl-replay"
 layer = "6"
 core = true
@@ -325,6 +353,7 @@ normal = [
     "fsl-package",
     "fsl-package-base",
     "fsl-package-read",
+    "fsl-replay-base",
     "fsl-route",
     "fsl-semantics",
     "fsl-source",
@@ -349,6 +378,7 @@ exact_normal = [
     "fsl-package",
     "fsl-package-base",
     "fsl-package-read",
+    "fsl-replay-base",
     "fsl-route",
     "fsl-semantics",
     "fsl-source",

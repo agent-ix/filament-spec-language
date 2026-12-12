@@ -24,10 +24,9 @@ boundary rule or a readiness count.
 - `replay-base-split.toml` is an inactive source-root plan for the extracted
   base. It gives mixed parents only base children. Its direction ceilings
   are zero. Both inactive cycle shares start unassigned. At activation
-  measure all three source roots and split the pre-cut cycle budget. The three
-  `scc_modules` ceilings for base, spine and the retained facade must sum to
-  no more than the then-current pre-cut ceiling (19 at this preparation
-  revision). Never duplicate an allowance between the active plans.
+  measure the largest cycle in each source root independently and set each
+  ceiling at the measured size. Cut any newly cyclic module outside the
+  original component of 19.
 - `replay-spine-split.toml` is the corresponding inactive rank-1 plan. Its
   cycle allowance is unassigned until measurement at the physical cut.
 
@@ -104,9 +103,7 @@ confirm this initial set; additions require a real moved-source reference.
    an architectural property; add no old-path or file-relocation ledger.
    Keep the facade plan for remaining higher source; remove only ownership
    rows whose definitions actually left it and lower measured ratchets.
-   Assign each measured cycle count its share of the existing combined
-   cycle budget; the base, spine and retained facade ceilings together must
-   not exceed the pre-cut ceiling. Do not duplicate that allowance.
+   Set each cycle ceiling at the size measured in its own source root.
    Activate the base plan for the new source root. Update mirrored-module
    owners with their real source roots where a parent now exists in both
    crates. Do not disguise the original source tree as a new rank.

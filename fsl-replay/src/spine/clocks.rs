@@ -10,6 +10,7 @@
 //! each configuration is derived from that trace's binding and the
 //! declaration's profile.
 
+use fsl_replay_base::shared_wire::request_clocks::RequestClocksExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
@@ -42,15 +43,14 @@ fn get_for_source<'a>(
     name: &str,
 ) -> Option<&'a ClockConfiguration> {
     if clocks
-        .program_source
-        .as_ref()
+        .program_source()
         .is_some_and(|(authority, identity)| {
             source.authority() == authority && source.identity() == identity
         })
     {
-        clocks.members.get(name)
+        clocks.members().get(name)
     } else {
-        clocks.dependency_members.get(name)
+        clocks.dependency_members().get(name)
     }
 }
 
@@ -60,8 +60,7 @@ fn is_program_source(
     source: &fsl_foundation::source::provenance::RawSourceRef,
 ) -> bool {
     clocks
-        .program_source
-        .as_ref()
+        .program_source()
         .is_none_or(|(authority, identity)| {
             source.authority() == authority && source.identity() == identity
         })
@@ -174,7 +173,7 @@ fn package_selections_with(
         pending.extend(library.dependencies().values().map(AsRef::as_ref));
     }
     if let Some(name) = clocks
-        .members
+        .members()
         .keys()
         .find(|name| !used.contains(&(true, (*name).clone())))
     {
@@ -189,9 +188,9 @@ fn package_selections_with(
             None,
         ));
     }
-    if clocks.program_source.is_some() {
+    if clocks.program_source().is_some() {
         if let Some(name) = clocks
-            .dependency_members
+            .dependency_members()
             .keys()
             .find(|name| !used.contains(&(false, (*name).clone())))
         {
@@ -279,9 +278,9 @@ fn selections(
     missing: MissingSelections,
 ) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
     if let Some(name) = clocks
-        .members
+        .members()
         .keys()
-        .chain(clocks.dependency_members.keys())
+        .chain(clocks.dependency_members().keys())
         .find(|name| is_model_binding_name(name))
     {
         return Err(emit_refusal(

@@ -7,8 +7,6 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 description = "ADR-039 rank 0: replay envelopes, shared vocabulary and wire codecs."
 
-# Register this package with the workspace together with the source move.
-# The root registers owned modules; their implementation leaves move with it.
 [features]
 default = []
 test-support = []

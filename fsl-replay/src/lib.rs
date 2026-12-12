@@ -79,11 +79,11 @@ macro_rules! test_support_public {
 mod shared_world;
 
 #[cfg(test)]
-pub(crate) mod test_support;
+pub(crate) use fsl_replay_base::test_support;
 
 #[cfg(all(not(test), feature = "test-support"))]
 #[doc(hidden)]
-pub mod test_support;
+pub use fsl_replay_base::test_support;
 
 #[cfg(test)]
 extern crate self as fsl_replay;
@@ -107,10 +107,13 @@ mod refinement_cas;
 mod timed_hand_models;
 
 mod admitted;
-mod fault;
-mod reference_budget;
+use fsl_replay_base::fault;
+use fsl_replay_base::reference_budget;
 pub use reference_budget::NormalizationReferenceBudget;
-mod reference_codec;
+use fsl_replay_base::reference_codec;
+#[cfg(test)]
+#[path = "../../examples/config-version/spine_unit.rs"]
+mod reference_fixture;
 pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
 pub use outcome::{
@@ -126,7 +129,7 @@ pub use reference_codec::{
 };
 mod application;
 pub mod backends;
-mod bounds;
+use fsl_replay_base::bounds;
 mod build_inventory;
 mod call_replay_context;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
@@ -136,23 +139,23 @@ mod clause_evaluation;
 mod compile_entry;
 mod composite;
 pub mod contract_check;
-mod exact_probabilistic;
+use fsl_replay_base::exact_probabilistic;
 mod execute;
 #[cfg(test)]
-mod heavy_test;
+use fsl_replay_base::heavy_test;
 mod hybrid;
 mod hybrid_replay;
-mod id_text;
-mod identity;
+use fsl_replay_base::id_text;
+use fsl_replay_base::identity;
 mod instance_records;
-mod limits;
+use fsl_replay_base::limits;
 mod model_check;
 mod replay_model_input;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
 mod scalar_smt;
-mod solver_status;
+use fsl_replay_base::solver_status;
 pub use solver_status::SolverStatus;
-mod task_transition;
+use fsl_replay_base::task_transition;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
@@ -167,10 +170,9 @@ mod object_reference_witness;
 pub mod outcome;
 
 /// FR-286: the typed refusal pairs produced by replay and its spine.
-pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] =
-    shared_wire::diagnostic::CATALOG_PAIRS;
+pub use fsl_replay_base::CATALOG_PAIRS;
 pub mod plan_certificate;
-pub mod plan_certificate_transport;
+pub use fsl_replay_base::plan_certificate_transport;
 pub use certificate::plan::{
     check_plan_certificate, PlanCertificateCheckFailure,
     PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
@@ -179,7 +181,7 @@ pub use certificate::plan::{
 pub mod planner;
 mod probability_certificate;
 mod probability_certificate_wire;
-mod product_action;
+use fsl_replay_base::product_action;
 mod proof_result;
 pub mod protocol_analysis;
 pub mod refinement;
@@ -189,7 +191,15 @@ mod refinement_query;
 mod request;
 mod result;
 mod scalar;
-pub mod shared_wire;
+/// Wire values shared by the replay readers and writers.
+pub mod shared_wire {
+    pub use fsl_replay_base::shared_wire::{BoundForm, DbmBound, DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError, DiagnosticStreamReservation, DiagnosticWhere, LocatedReason, ProbabilisticBound, RationalObject, RecordedDiagnosticCause, RecordedDiagnosticStream, StateLocus, TransitionIdentity, WireDefect, WireDefectKind, graph_evidence, join_pointer_with, node_id_text, protocol_send_record_wire, protocol_send_record_wire_with_budget, protocol_transition_wire, protocol_transition_wire_with_budget, protocol_wire_from_native, state_key_from_text, state_key_text, typed_value_wire};
+    pub(crate) use fsl_replay_base::shared_wire::{
+        bound, diagnostic, fairness, model_step, request_clocks, witness_record,
+        identity_from_wire, identity_octets, kernel_diagnostic_fields,
+        kernel_diagnostic_pair, validate_diagnostic_context, SAMPLE_AUTHORITY,
+    };
+}
 pub use shared_wire::diagnostic::output_admission_catalog;
 pub use shared_wire::{
     DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
@@ -201,13 +211,13 @@ pub mod source_inventory;
 pub mod spine;
 mod spine_eval_api;
 pub mod statistical;
-mod supplied_limits;
-mod target;
-mod timed;
+use fsl_replay_base::supplied_limits;
+use fsl_replay_base::target;
+use fsl_replay_base::timed;
 pub mod value_check;
-mod witness;
-mod witness_entry_name;
-mod written_operation;
+use fsl_replay_base::witness;
+use fsl_replay_base::witness_entry_name;
+use fsl_replay_base::written_operation;
 pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
 use fsl_package::{ModelIdentity, ObligationIdentity};
@@ -418,7 +428,7 @@ pub use composite::{
     VerifiedShadowResult,
 };
 pub use exact_probabilistic::ExactProbBuildIssue;
-pub use exact_probabilistic::ExactProbBuildRecord;
+pub use settle::exact_probabilistic::ExactProbBuildRecord;
 pub use execute::refusal::causes::{
     DependencySelectionsCause, FrameIdentityMismatch, MalformedOperationReason, PackageReadRefusal,
     ParityBoundRefusal, ScalarIdentityMismatch,
@@ -1017,8 +1027,6 @@ pub use fsl_semantics::model::observation::{
 };
 pub use witness::StateClauseCounterexample;
 
-#[cfg(test)]
-mod test_clock_reference;
 
 #[cfg(test)]
 pub(crate) use test_support::{

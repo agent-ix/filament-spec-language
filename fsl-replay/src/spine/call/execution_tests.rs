@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-279, FR-294, FR-296 (TC-760, TC-778, TC-781): the execution-backend
 //! seam over the spine-run fixture, function path.
+use fsl_replay_base::limits::CallerLimitsExt as _;
 use super::*;
 use crate::limits::spine_limits::{default_accounting, DEFAULT_WORK_UNITS};
 use crate::outcome::OutcomeDocument;

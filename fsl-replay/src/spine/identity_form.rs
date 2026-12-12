@@ -207,7 +207,7 @@ fn read_node(form: &Json, path: &mut Path) -> Result<NodeKey, ReadStop> {
 
 /// The effective id `form` spells, at `path`.
 pub(crate) fn read_effective(form: &Json, path: &Path) -> Result<EffectiveId, ReadStop> {
-    read_effective_chain(form).map_err(|defect| {
+    read_effective_chain(form).map_err(|defect: fsl_replay_base::identity::FormDefect<'_>| {
         let mut here = path.clone();
         for member in defect.at {
             here.push(member);
@@ -327,10 +327,10 @@ mod effective_defect_tests {
                 (cause, pointer),
                 "{form}"
             );
-            assert!(!crate::identity::is_effective_form(&form), "{form}");
+            assert!(!crate::test_support::is_effective_form(&form), "{form}");
         }
-        assert!(crate::identity::is_effective_form(&leaf));
-        assert!(!crate::identity::is_effective_form(&Json::Null));
+        assert!(crate::test_support::is_effective_form(&leaf));
+        assert!(!crate::test_support::is_effective_form(&Json::Null));
         let nested = json!({"owner_effective_type": leaf, "original": original});
         let read = read_effective(&nested, &Path::new()).expect("a nested id reads");
         assert_eq!(effective_form(&read), nested);

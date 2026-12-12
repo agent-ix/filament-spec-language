@@ -4,6 +4,7 @@
 //! activation instant as a second real variable. Every expectation is hand
 //! derived from the point lasso's solution.
 
+use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use std::cmp::Ordering;
 
 use ix_trace_rs::trace;

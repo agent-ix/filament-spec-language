@@ -3,6 +3,7 @@
 //! core. The bounded graph adapter below enumerates a checker-owned model
 //! graph through `fsl-eval::ModelSystem`; it does not consume analyzer output.
 
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 pub(crate) use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
 pub(crate) use crate::proof_result::claim_forms::ProbabilityBoundSide;
 use filament_checked::model::probabilistic::Bound;
@@ -76,9 +77,9 @@ pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 pub(crate) mod witness;
 pub use witness::*;
-mod monitor_member;
+use fsl_replay_base::probability_certificate::monitor_member;
 pub use monitor_member::MonitorMember;
-mod vocabulary;
+use fsl_replay_base::probability_certificate::vocabulary;
 pub use self::vocabulary::{
     ActivationPhase, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
 };

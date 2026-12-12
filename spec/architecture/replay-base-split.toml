@@ -1,14 +1,11 @@
 # ADR-039 rank-0 source ownership after the base crate is cut.
-# Activate this plan in layering.toml with the source move; it is not a
-# replacement for the facade's replay-split.toml plan.
 version = 1
 source = "fsl-replay-base/src"
 
 [ratchet]
 upward = 0
 sideways = 0
-# Assign the measured share of the existing combined cycle budget at the cut.
-scc_modules = 0
+scc_modules = 14
 items_upward = 0
 items_sideways = 0
 

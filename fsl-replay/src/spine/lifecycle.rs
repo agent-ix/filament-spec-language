@@ -87,6 +87,8 @@
 //! }
 //! ```
 
+use fsl_replay_base::outcome::front_end_refusal::CompileRefusalExt as _;
+use fsl_replay_base::outcome::front_end_values::ParseReportExt as _;
 pub(crate) use crate::limits::spine_limits::PackageEmissionLimits;
 use crate::limits::spine_limits::ExternalPackageBytes;
 pub(crate) use crate::outcome::front_end_values::ParseReport;

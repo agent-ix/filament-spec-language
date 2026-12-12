@@ -22,7 +22,7 @@ use super::{
     AssessedRoot, Play, PlayStep, ProtocolAnalysisKey, RealizabilityCounterexample, StrategyAction,
 };
 
-mod vocabulary;
+use fsl_replay_base::protocol_analysis::realizability_replay::vocabulary;
 pub use vocabulary::RealizabilityDisagreement;
 
 type Walked = Result<(ProtocolState<Sc>, Seen), RealizabilityDisagreement>;

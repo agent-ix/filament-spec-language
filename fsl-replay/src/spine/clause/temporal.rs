@@ -5,6 +5,7 @@
 //! the clause once through the TemporalTrace evaluator (FR-327, FR-328,
 //! FR-329).
 
+use fsl_replay_base::result::TemporalDecisiveExt as _;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNode;

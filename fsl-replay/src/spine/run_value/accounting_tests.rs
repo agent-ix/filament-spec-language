@@ -15,7 +15,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{admit_current_snapshot, DocumentRef, ObservationLimits};
 use serde_json::json;
 
-use crate::reference_codec::reference_fixture as domain;
+use crate::reference_fixture as domain;
 
 struct Fixture {
     compiled: crate::spine::ComposedUnit,
@@ -218,8 +218,7 @@ fn canonical_run_catalog_preserves_normalization_work_denial() {
     ReferenceCatalog::from_checked_call(&fixture.compiled.package, models, &mut budget)
         .expect_err("catalog cannot replace the original normalization allowance");
     let denial = budget
-        .stopped
-        .take()
+        .take_normalization_failure()
         .expect("original typed normalization denial");
     assert_eq!(denial.limit_kind, NormalizationLimitKind::WorkUnits);
     assert_eq!(denial.limit, consumed);

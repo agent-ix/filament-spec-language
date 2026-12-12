@@ -21,6 +21,7 @@
 //! (ADR-011 §6.1), and `replay` may not depend on `command`, so this is the
 //! one place the chain is written.
 
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnosticExt as _;
 pub use crate::limits::spine_limits::{
     default_accounting, DependencyLimits, EvidenceLimits, ExportLimits, PackageEmissionLimits,
     ProgressLimits, SpineLimits, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,

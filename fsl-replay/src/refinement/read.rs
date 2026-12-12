@@ -8,7 +8,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::ExpansionStop;
 use ix_trace_rs::implements;
 
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::refinement::read::vocabulary;
 use vocabulary::{
     MappingExpression, MappingExpressionView, RefinementRead, RefinementWorld, RefinementWorldView,
 };

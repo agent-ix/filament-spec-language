@@ -11,6 +11,7 @@
 //! are built as [`super::run_temporal`] builds them. A package holds no
 //! source text, so a refused condition names no region.
 
+use fsl_replay_base::result::TemporalDecisiveExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::CheckedTemporalClause;

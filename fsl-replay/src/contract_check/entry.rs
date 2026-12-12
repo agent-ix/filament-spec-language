@@ -248,8 +248,3 @@ impl From<super::ContractCheckError> for ContractRefusal {
         }
     }
 }
-impl From<fsl_eval::simulation::ExpansionStop> for ContractRefusal {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
-        Self::Expansion(stop)
-    }
-}

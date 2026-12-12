@@ -16,7 +16,7 @@ use crate::model_check::replay::ModelTraceRefusal;
 pub(crate) mod checked_body;
 mod data;
 pub use data::{PopulationDocument, PopulationTrace};
-mod vocabulary;
+use fsl_replay_base::model_check::finite_hyper_replay::vocabulary;
 pub use vocabulary::FiniteHyperReplayRequest;
 
 /// A native replay refusal or an exact scalar accounting stop.

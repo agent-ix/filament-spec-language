@@ -27,7 +27,7 @@ use crate::proof_result::{
 };
 use crate::{ExactProbabilityGraphError, ProbabilityDocumentError};
 
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::statistical::settle::vocabulary;
 use vocabulary::UnsettledRefusal;
 pub use vocabulary::{NotStatisticalRequest, StatisticalRecord, SubjectLimits};
 

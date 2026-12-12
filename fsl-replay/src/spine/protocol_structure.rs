@@ -18,7 +18,7 @@ use fsl_package::protocol_view::{
     role_replication_maximum, ChannelOrdering, ControlBody, PortRef, ViewRefusal,
 };
 
-mod vocabulary;
+use fsl_replay_base::spine::protocol_structure::vocabulary;
 pub use vocabulary::StructureError;
 
 use crate::protocol_analysis::{

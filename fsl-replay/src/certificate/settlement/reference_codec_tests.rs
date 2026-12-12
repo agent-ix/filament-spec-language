@@ -14,7 +14,7 @@ use ix_trace_rs::trace;
 #[trace("TC-471", "FR-120-AC-40")]
 #[test]
 fn call_reference_adapter_uses_checked_admission_and_environment() {
-    use crate::reference_codec::{reference_fixture, ReferenceCodec};
+    use crate::{reference_fixture, ReferenceCodec};
     use filament_semantic_value::model_transition::ModelTransition;
     use fsl_eval::execution::{PrepareLimits, SuppliedBackends};
     use fsl_package::ReferenceCatalog;

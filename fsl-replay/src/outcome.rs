@@ -19,38 +19,50 @@
 //! violation; the label `undefined` appears only as the category of a
 //! non-proof evaluation outcome such as `execute`.
 
+use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnosticExt as _;
+use fsl_replay_base::outcome::diagnostic::RecordingDiagnosticExt as _;
+use fsl_replay_base::outcome::diagnostic::RecordingDocumentDiagnosticsExt as _;
+use fsl_replay_base::outcome::locus::WireLocusExt as _;
+use fsl_replay_base::outcome::locus::WireNodeExt as _;
+use fsl_replay_base::proof_result::IncompleteCauseExt as _;
+use fsl_replay_base::proof_result::RetainedUncertifiedProofExt as _;
+use fsl_replay_base::shared_wire::bound::verdict::UndecidedCauseExt as _;
 pub use crate::proof_result::RecordingObservationStorage;
-pub mod accounting;
-pub(crate) mod diagnostic;
-pub mod engine;
-pub(crate) mod front_end_values;
+/// Public accounting types.
+pub mod accounting {
+    pub use fsl_replay_base::outcome::accounting::{AccountingCompositionReadError, AccountingCount, AccountingDiagnostics, AccountingError, AccountingMethod, AccountingReadError, AccountingRecord, AccountingSeed, AccountingSettlement, AccountingWithDiagnostics, BackendTool, EmptyToolMember, FingerprintAccounting, ItemAccounting};
+}
+pub(crate) use fsl_replay_base::outcome::diagnostic;
+pub use fsl_replay_base::outcome::engine;
+pub(crate) use fsl_replay_base::outcome::front_end_values;
 pub mod recording_accounting;
 pub use self::diagnostic::{
     native_allocation_details, ItemDiagnostic, OutcomeDiagnostic, RecordingDiagnostic,
     RecordingDocumentDiagnostics,
 };
-use diagnostic::ItemDiagnosticDetail;
-pub(crate) mod call_record;
-pub(crate) mod call_site_refusal;
-pub(crate) mod front_end_refusal;
-pub(crate) mod label;
+use fsl_replay_base::outcome::diagnostic::ItemDiagnosticDetail;
+pub(crate) use fsl_replay_base::outcome::call_record;
+pub(crate) use fsl_replay_base::outcome::call_site_refusal;
+pub(crate) use fsl_replay_base::outcome::front_end_refusal;
+pub(crate) use fsl_replay_base::outcome::label;
 pub use self::label::{
     undefined_reason, ItemLabel, Operation, ResultLimit, Stop, OUTCOME_FORMAT, OUTCOME_SCHEMA_1,
 };
-pub(crate) mod locus;
+pub(crate) use fsl_replay_base::outcome::locus;
 pub use self::locus::{DocumentObjectLocus, OutcomeLocus, WireLocus, WireNode};
-use locus::hex_bytes;
+use fsl_replay_base::outcome::locus::hex_bytes;
 pub(crate) use locus::snapshot_admission_locus;
-pub(crate) mod statistical_wire;
+pub(crate) use fsl_replay_base::outcome::statistical_wire;
 pub use self::statistical_wire::statistical_verdict_wire;
-pub(crate) mod wire_values;
+pub(crate) use fsl_replay_base::outcome::wire_values;
 pub use self::wire_values::{StateGraphInstance, TaskTransitionWire};
 
 use filament_semantic_value::catalog::CatalogCoded;
-mod attempt_outcome;
+use fsl_replay_base::outcome::attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
-mod recording;
-pub(crate) mod recording_vocabulary;
+use fsl_replay_base::outcome::recording;
+pub(crate) use fsl_replay_base::outcome::recording_vocabulary;
 pub use recording_vocabulary::{
     ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput,
     ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformanceProjectionOutput,
@@ -58,16 +70,16 @@ pub use recording_vocabulary::{
     OutcomeReadError, ProtocolConformanceFrame, PublishedGlobal, PublishedPrefix,
     PublishedRecording, RecordingConformanceOutput, RecordingResultCause,
 };
-mod recording_header;
-mod schema;
-pub(crate) mod spine_stage;
-mod unspelled;
+use fsl_replay_base::outcome::recording_header;
+use fsl_replay_base::outcome::schema;
+pub(crate) use fsl_replay_base::outcome::spine_stage;
+use fsl_replay_base::outcome::unspelled;
 pub use recording::read_recording_result_entry;
 pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
-use recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue};
-use schema::outcome_schema;
+use fsl_replay_base::outcome::recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue};
+use fsl_replay_base::outcome::schema::outcome_schema;
 pub use unspelled::UnspelledMember;
-pub(crate) mod counterexample;
+pub(crate) use fsl_replay_base::outcome::counterexample;
 mod proof_basis_funding;
 mod refinement_replay;
 pub(crate) use counterexample::{
@@ -75,7 +87,7 @@ pub(crate) use counterexample::{
     ProtocolWireKind,
 };
 pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
-pub mod hint;
+pub use fsl_replay_base::outcome::hint;
 pub use crate::certificate::task_product::{
     replay_task_product_trace, TaskProductTraceReplayRefusal,
 };
@@ -1395,7 +1407,7 @@ impl RecordingDocumentDiagnosticStorage {
         self.cell
             .set(self.values)
             .expect("private document diagnostic preparation is consumed once");
-        Some(RecordingDocumentDiagnostics(self.cell))
+        Some(diagnostic::prepared_document(self.cell))
     }
 }
 
@@ -2087,11 +2099,7 @@ impl RecordingHeaderStorage {
         let diagnostic = if let Some(shared) = record.recording_diagnostic() {
             Some(shared.shared_item())
         } else {
-            record.diagnostic().map(|catalog| ItemDiagnostic {
-                code: catalog.code(),
-                cause: catalog.cause(),
-                detail: ItemDiagnosticDetail::Recording(self.detail),
-            })
+            record.diagnostic().map(|catalog| diagnostic::item_diagnostic(catalog.code(), catalog.cause(), ItemDiagnosticDetail::Recording(self.detail)))
         };
         let cause = if invalid_request
             || matches!(
@@ -2694,15 +2702,11 @@ impl RecordingDiagnosticStorage {
         self,
         catalog: filament_semantic_value::catalog::CatalogCode,
     ) -> RecordingDiagnostic {
-        let diagnostic = ItemDiagnostic {
-            code: catalog.code(),
-            cause: catalog.cause(),
-            detail: self.header.into_detail(),
-        };
+        let diagnostic = diagnostic::item_diagnostic(catalog.code(), catalog.cause(), self.header.into_detail());
         self.cell
             .set(diagnostic)
             .expect("private diagnostic preparation is consumed once");
-        RecordingDiagnostic(self.cell)
+        diagnostic::prepared_item(self.cell)
     }
 }
 
@@ -2998,7 +3002,8 @@ impl SharedConformancePrefixOutput {
                 || (terminal.settled_by_disposition()
                     && terminal.diagnostic().zip(diagnostic.as_ref()).is_some_and(
                         |(original, supplied)| {
-                            original.code() == supplied.code && original.cause() == supplied.cause
+                            let (code, cause, _) = diagnostic::item_parts(supplied);
+                            original.code() == code && original.cause() == cause
                         },
                     )));
         let incomplete_input = matches!(
@@ -3424,20 +3429,21 @@ fn shared_prefix_diagnostic_payload<M: fsl_eval::simulation::protocol::MemoryMod
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<serde_json::Value, crate::NativeProtocolPrefixRefusal> {
     let mut output = serde_json::Map::new();
+    let (item_code, item_cause, item_detail) = diagnostic::item_parts(diagnostic);
     let code =
-        crate::project_native_protocol_output(system, original, cancel, diagnostic.code, locus)?;
+        crate::project_native_protocol_output(system, original, cancel, item_code, locus)?;
     shared_prefix_payload_member(&mut output, "code", code, system, original, cancel, locus)?;
-    if !diagnostic.cause.is_empty() {
+    if !item_cause.is_empty() {
         let cause = crate::project_native_protocol_output(
             system,
             original,
             cancel,
-            diagnostic.cause,
+            item_cause,
             locus,
         )?;
         shared_prefix_payload_member(&mut output, "cause", cause, system, original, cancel, locus)?;
     }
-    let detail = shared_prefix_detail_payload(&diagnostic.detail, system, original, cancel, locus)?;
+    let detail = shared_prefix_detail_payload(item_detail, system, original, cancel, locus)?;
     shared_prefix_payload_member(
         &mut output,
         "detail",
@@ -3469,7 +3475,7 @@ fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
             locus,
         )?;
         match detail {
-            ItemDiagnosticDetail::Shared(shared) => detail = &shared.item().detail,
+            ItemDiagnosticDetail::Shared(shared) => detail = diagnostic::item_parts(shared.item()).2,
             ItemDiagnosticDetail::Ordinary(fields) => {
                 let mut output = serde_json::Map::new();
                 let mut fields = fields.iter();
@@ -4067,11 +4073,7 @@ impl OutcomeItem {
                     .or_else(|| record.diagnostic_detail()),
                 record.diagnostic(),
             ) {
-                (Some(detail), Some(code)) => Some(ItemDiagnostic {
-                    code: code.code(),
-                    cause: code.cause(),
-                    detail: ItemDiagnosticDetail::Ordinary(detail.clone()),
-                }),
+                (Some(detail), Some(code)) => Some(diagnostic::item_diagnostic(code.code(), code.cause(), ItemDiagnosticDetail::Ordinary(detail.clone()))),
                 _ => None,
             }
         };
@@ -4403,11 +4405,7 @@ impl OutcomeItem {
         Self::recording_failure_item(
             index,
             category,
-            Some(ItemDiagnostic {
-                code: diagnostic.code(),
-                cause: diagnostic.cause(),
-                detail,
-            }),
+            Some(diagnostic::item_diagnostic(diagnostic.code(), diagnostic.cause(), detail)),
             row,
         )
     }
@@ -4824,11 +4822,7 @@ fn clause_run_diagnostic(report: &ClauseRunReport) -> Option<ItemDiagnostic> {
         }
         _ => return None,
     };
-    Some(ItemDiagnostic {
-        code,
-        cause,
-        detail: ItemDiagnosticDetail::Ordinary(detail),
-    })
+    Some(diagnostic::item_diagnostic(code, cause, ItemDiagnosticDetail::Ordinary(detail)))
 }
 
 #[implements("FR-286-AC-11", "FR-286-AC-12")]
@@ -5772,7 +5766,7 @@ fn read_outcome_document_owned_in_context(
         }
     }
     let schema =
-        outcome_schema().map_err(|error| OutcomeReadError::SchemaDefinition(error.to_string()))?;
+        outcome_schema().map_err(|error: fsl_replay_base::outcome::schema::OutcomeSchemaError| OutcomeReadError::SchemaDefinition(error.to_string()))?;
     if let Err(errors) = schema.validate(&wire) {
         let error = errors
             .into_iter()
@@ -7042,8 +7036,7 @@ fn replay_row_output_failure(
     error: &crate::result::CauseCodecError,
 ) -> OutcomeDocument {
     let mut diagnostic = OutcomeDiagnostic::from_cause_codec_error(error);
-    diagnostic.message =
-        format!("replay result row at position {row_position} did not serialize: {error}");
+    diagnostic::set_message(&mut diagnostic, format!("replay result row at position {row_position} did not serialize: {error}"));
     OutcomeDocument::new(Operation::Replay, None, error.catalog().0.category())
         .with_diagnostics(vec![diagnostic])
 }
@@ -7702,16 +7695,16 @@ mod tests {
             "types differ",
         );
         assert_eq!(
-            typed.hint,
+            typed.hint(),
             hint::hint_for(Code::IllTyped, Some("type-mismatch"), None)
         );
 
         let io = OutcomeDiagnostic::new(None, Code::IoError.as_str(), None, "cannot read file");
-        assert_eq!(io.hint, hint::hint_for(Code::IoError, None, None));
+        assert_eq!(io.hint(), hint::hint_for(Code::IoError, None, None));
 
         let generic =
             OutcomeDiagnostic::new(None, Code::InvalidRequest.as_str(), None, "invalid request");
-        assert_eq!(generic.hint, None);
+        assert_eq!(generic.hint(), None);
     }
 
     /// FR-120-AC-40 (TC-471): the task-source writer writes a declaration
@@ -11126,7 +11119,6 @@ mod tests {
         );
     }
 
-    include!("outcome_selection_pair_test.rs");
 }
 
 #[cfg(test)]

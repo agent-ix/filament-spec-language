@@ -3,6 +3,7 @@
 //! admission of the environment document by FR-106, and FR-364's `resolve`
 //! of each reference argument, in that order, before the call.
 
+use fsl_replay_base::request::ByteProvisionExt as _;
 use std::collections::BTreeSet;
 
 use filament_exact::{NodeKey, ObjectReference, ValueType};

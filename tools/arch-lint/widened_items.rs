@@ -41,8 +41,14 @@ struct Source {
 #[derive(Default)]
 struct Scan {
     hidden: BTreeSet<Vec<String>>,
+    /// Members of an extension trait and the lexical scopes that import it.
+    traits: BTreeMap<Vec<String>, BTreeSet<String>>,
+    extensions: BTreeMap<Vec<String>, BTreeSet<Vec<String>>>,
     /// Exported path to the path it re-exports.
     reexports: BTreeMap<Vec<String>, Vec<String>>,
+    /// Private imports can be named through a parent path by another module.
+    /// Resolve them for callers without treating them as public exports.
+    aliases: BTreeMap<Vec<String>, Vec<String>>,
     /// Targets of glob re-exports.
     globs: Vec<Vec<String>>,
     /// Imports count for existing physical split-package callers, but do not
@@ -60,15 +66,11 @@ struct References {
 
 impl References {
     #[implements("FR-059-AC-25")]
-    fn calls(
-        &self,
-        item: &[String],
-        reexports: &BTreeMap<Vec<String>, Vec<String>>,
-        member: bool,
-    ) -> bool {
+    fn calls(&self, item: &[String], member: bool) -> bool {
         self.named
-            .iter()
-            .any(|path| follow(reexports, path) == item)
+            .range(item.to_vec()..)
+            .next()
+            .is_some_and(|path| path.starts_with(item))
             || (member
                 && item
                     .last()
@@ -112,6 +114,7 @@ pub fn check(
             continue;
         }
         let scan = scan(&name.replace('-', "_"), &package.root)?;
+        reexports.extend(scan.aliases.clone());
         reexports.extend(scan.reexports.clone());
         if name == facade {
             facade_scan = scan;
@@ -120,6 +123,41 @@ pub fn check(
         }
     }
 
+    // Resolve each use site once. A path to an associated item names its
+    // owner too. A bare import still contributes no facade call.
+    for scan in scans.values_mut().chain(std::iter::once(&mut facade_scan)) {
+        for references in scan.callers.values_mut() {
+            references.named = references
+                .named
+                .iter()
+                .map(|path| follow(&reexports, path))
+                .collect();
+        }
+    }
+    // An extension trait is used only where a scope imports the trait and
+    // a caller in that scope actually refers to one of its members.
+    for (scope, imports) in &facade_scan.extensions {
+        for import in imports {
+            let target = follow(&reexports, import);
+            let Some(names) = scans.values().find_map(|scan| scan.traits.get(&target)) else {
+                continue;
+            };
+            for (_, references) in facade_scan
+                .callers
+                .range_mut(scope.clone()..)
+                .take_while(|(path, _)| path.starts_with(scope))
+            {
+                if !names.is_disjoint(&references.members)
+                    || references
+                        .named
+                        .iter()
+                        .any(|path| path.last().is_some_and(|name| names.contains(name)))
+                {
+                    references.named.insert(target.clone());
+                }
+            }
+        }
+    }
     let facade_callers: Vec<_> = facade_scan
         .callers
         .iter()
@@ -171,7 +209,7 @@ pub fn check(
         let called = if row.caller == facade {
             facade_callers.iter().any(|(caller_rank, references)| {
                 definer_rank.is_some_and(|definer| caller_rank > definer)
-                    && references.calls(&item, &reexports, member)
+                    && references.calls(&item, member)
             })
         } else {
             let higher = definer_rank
@@ -185,7 +223,7 @@ pub fn check(
                         || scan
                             .callers
                             .values()
-                            .any(|references| references.calls(&item, &reexports, member))
+                            .any(|references| references.calls(&item, member))
                 })
         };
         if !called {
@@ -480,14 +518,75 @@ macro_rules! scoped {
 impl<'ast> Visit<'ast> for Collector<'_> {
     declared! {
         visit_item_fn: syn::ItemFn, item.sig.ident;
-        visit_item_struct: syn::ItemStruct, item.ident;
         visit_item_enum: syn::ItemEnum, item.ident;
         visit_item_const: syn::ItemConst, item.ident;
         visit_item_static: syn::ItemStatic, item.ident;
         visit_item_type: syn::ItemType, item.ident;
-        visit_item_trait: syn::ItemTrait, item.ident;
         visit_impl_item_fn: syn::ImplItemFn, item.sig.ident;
         visit_impl_item_const: syn::ImplItemConst, item.ident;
+    }
+
+    #[implements("FR-059-AC-25")]
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        if walk::test_only(&item.attrs) {
+            return;
+        }
+        self.declare(&item.vis, &item.attrs, &item.ident);
+        let mut path = self.module.clone();
+        path.push(item.ident.to_string());
+        let names = item
+            .items
+            .iter()
+            .filter_map(|member| match member {
+                syn::TraitItem::Fn(function) if !walk::test_only(&function.attrs) => {
+                    Some(function.sig.ident.to_string())
+                }
+                syn::TraitItem::Const(constant) if !walk::test_only(&constant.attrs) => {
+                    Some(constant.ident.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        self.scan.traits.insert(path, names);
+        self.caller.push(item.ident.to_string());
+        syn::visit::visit_item_trait(self, item);
+        self.caller.pop();
+    }
+
+    #[implements("FR-059-AC-25")]
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        if walk::test_only(&item.attrs) {
+            return;
+        }
+        self.declare(&item.vis, &item.attrs, &item.ident);
+        self.caller.push(item.ident.to_string());
+        let previous = self.owner.replace(item.ident.to_string());
+        for field in &item.fields {
+            if let Some(name) = &field.ident {
+                if !walk::test_only(&field.attrs) {
+                    self.declare(&field.vis, &field.attrs, name);
+                }
+            }
+        }
+        self.owner = previous;
+        syn::visit::visit_item_struct(self, item);
+        self.caller.pop();
+    }
+
+    #[implements("FR-059-AC-25")]
+    fn visit_field_value(&mut self, field: &'ast syn::FieldValue) {
+        if let syn::Member::Named(name) = &field.member {
+            self.references().members.insert(name.to_string());
+        }
+        syn::visit::visit_field_value(self, field);
+    }
+
+    #[implements("FR-059-AC-25")]
+    fn visit_field_pat(&mut self, field: &'ast syn::FieldPat) {
+        if let syn::Member::Named(name) = &field.member {
+            self.references().members.insert(name.to_string());
+        }
+        syn::visit::visit_field_pat(self, field);
     }
 
     scoped! {
@@ -553,18 +652,57 @@ impl<'ast> Visit<'ast> for Collector<'_> {
                 self.absolute(&written)
             };
             self.scan.imported.insert(target.clone());
+            if name.as_deref() == Some("_") {
+                self.scan
+                    .extensions
+                    .entry(self.caller.clone())
+                    .or_default()
+                    .insert(target);
+                continue;
+            }
             match name {
-                Some(name) if public => {
+                Some(name) => {
                     let mut exported = self.module.clone();
                     exported.push(name);
                     if exported != target {
-                        self.scan.reexports.insert(exported, target);
+                        if public {
+                            self.scan.reexports.insert(exported, target);
+                        } else {
+                            self.scan.aliases.insert(exported, target);
+                        }
                     }
                 }
                 None if public => self.scan.globs.push(target),
                 _ => {}
             }
         }
+    }
+
+    // Serde invokes the function named by a field's deserialize_with.
+    #[implements("FR-059-AC-25")]
+    fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
+        if attr.path().is_ident("serde") {
+            let args = attr.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            );
+            for arg in args.into_iter().flatten() {
+                let syn::Meta::NameValue(pair) = arg else {
+                    continue;
+                };
+                if !pair.path.is_ident("deserialize_with") {
+                    continue;
+                }
+                let syn::Expr::Lit(expr) = pair.value else {
+                    continue;
+                };
+                if let syn::Lit::Str(text) = expr.lit {
+                    if let Ok(path) = text.parse::<syn::Path>() {
+                        self.visit_path(&path);
+                    }
+                }
+            }
+        }
+        syn::visit::visit_attribute(self, attr);
     }
 
     fn visit_path(&mut self, path: &'ast syn::Path) {
@@ -886,5 +1024,37 @@ mod tests {
         let found = problems(&plain, &[ROW]);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains("names no `#[doc(hidden)] pub` item"));
+    }
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn only_calls_to_imported_extension_members_and_serde_readers_count() {
+        let base = "#[doc(hidden)] pub trait WireExt { fn decode(&self); }\n#[doc(hidden)] pub fn read() {}";
+        let verify = |dir: &tempfile::TempDir| {
+            let ranks = BTreeMap::from([("app-base".to_owned(), 0)]);
+            let prefixes = BTreeMap::from([(segments("high"), 1)]);
+            let rows = ["app_base::WireExt", "app_base::read"].map(|name| WidenedRow {
+                item: name.to_owned(),
+                caller: "app".to_owned(),
+            });
+            check(dir.path(), "app", &ranks, &prefixes, &rows).unwrap()
+        };
+        let unused = fixture(
+            "mod high { use app_base::{WireExt as _, read}; }",
+            base,
+            "",
+            "",
+        );
+        assert_eq!(verify(&unused).len(), 2);
+        let used = fixture(
+            r#"mod high {
+                use app_base::{WireExt as _, read};
+                struct Record { #[serde(deserialize_with = "read")] data: u8 }
+                fn check(w: Record) { w.decode(); }
+            }"#,
+            base,
+            "",
+            "",
+        );
+        assert_eq!(verify(&used), Vec::<String>::new());
     }
 }

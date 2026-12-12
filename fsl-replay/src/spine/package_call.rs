@@ -11,6 +11,8 @@
 //! is built; the package's `lock` supplies every law the call evaluates under,
 //! the integer-division law included (FR-767).
 
+use fsl_replay_base::reference_budget::NormalizationReferenceBudgetExt as _;
+use fsl_replay_base::reference_codec::ReferenceCodecExt as _;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Meter, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -489,9 +491,9 @@ mod tests {
     #[test]
     #[ix_trace_rs::trace("FR-945-AC-1")]
     fn admitted_config_version_package_returns_typed_call_refusals() {
-        let source = crate::reference_codec::reference_fixture::unit_text();
+        let source = crate::reference_fixture::unit_text();
         let models = fsl_model_intake::package_input([
-            crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
+            crate::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
         ])
         .expect("the ConfigVersion model is valid");
         let identity = SourceIdentity::new("fsl-bench", "config_version");

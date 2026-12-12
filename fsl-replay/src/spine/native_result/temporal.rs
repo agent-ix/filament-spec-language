@@ -3,6 +3,8 @@
 //! member of a `Temporal` selection's stage `evaluate` disposition, its
 //! writer and its strict reader.
 
+use fsl_replay_base::result::wire::temporal::CallLocationExt as _;
+use fsl_replay_base::shared_wire::fairness::FairnessReadExt as _;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

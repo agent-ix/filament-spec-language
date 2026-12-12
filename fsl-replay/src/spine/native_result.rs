@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-267: canonical clause-run result production from the FR-109 report.
 
+use fsl_replay_base::outcome::locus::WireLocusExt as _;
 use filament_semantic_value::provenance::OccurrenceKey;
 use std::cell::RefCell;
 use std::collections::BTreeMap;

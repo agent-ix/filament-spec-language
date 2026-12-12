@@ -36,7 +36,7 @@ use fsl_package::protocol_view::{
 };
 use ix_trace_rs::implements;
 
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::protocol_analysis::vocabulary;
 pub use vocabulary::{AnalysisOutcome, PremiseRefusal, ProtocolAnalysisResult, RunLimit};
 
 /// Charge producer-owned native protocol work or storage against the original
@@ -350,7 +350,7 @@ mod artifact;
 mod counterexample;
 mod realizability_replay;
 mod settle;
-mod strategy;
+use fsl_replay_base::protocol_analysis::strategy;
 mod structure;
 pub use crate::spine::protocol_premises::protocol_premises_from_view;
 pub use artifact::*;

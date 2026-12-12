@@ -13,7 +13,7 @@ use ix_trace_rs::trace;
 #[trace("FR-940-AC-62")]
 #[trace("FSpec-FR-181-AC-21")]
 fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
-    use crate::reference_codec::{reference_fixture, ReferenceCodec};
+    use crate::{reference_fixture, ReferenceCodec};
     use filament_checked::key::DeclarationKey;
     use filament_contract_model::NativeJoinBudget;
     use fsl_eval::model_subject::ModelInstance;
@@ -243,7 +243,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
             .try_initial()
             .expect("the fixture native initial domain constructs");
         let before = runtime.observe(initial[0].state()).unwrap();
-        let before_codec = ReferenceCodec::new(identity_codec.catalog, runtime)
+        let before_codec = ReferenceCodec::new(identity_codec.fixture_catalog(), runtime)
             .unwrap()
             .with_observation(&before)
             .unwrap();
@@ -269,7 +269,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
             })
             .expect("the actual operation creates the key in a later state");
         let after = runtime.observe(after.state()).unwrap();
-        let after_codec = ReferenceCodec::new(identity_codec.catalog, runtime)
+        let after_codec = ReferenceCodec::new(identity_codec.fixture_catalog(), runtime)
             .unwrap()
             .with_observation(&after)
             .unwrap();
@@ -719,12 +719,12 @@ pub(crate) fn with_carrier_codec(
     use serde_json::json;
 
     let packages = fsl_model_intake::package_input([
-        crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
+        crate::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
     ])
     .expect("fixture model package");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",
-        crate::reference_codec::reference_fixture::PACKAGE_IDENTITY
+        crate::reference_fixture::PACKAGE_IDENTITY
     );
     let limits = crate::spine::SpineLimits::default();
     let compiled = crate::spine::compose(
@@ -744,7 +744,7 @@ pub(crate) fn with_carrier_codec(
         "format": "filament.state.snapshot/v1",
         "identity": {"authority": selected.authority, "identity": selected.identity},
         "observation": "current", "anchor": {"kind": "handler", "name": "read"},
-        "model": {"identity": crate::reference_codec::reference_fixture::PACKAGE_IDENTITY},
+        "model": {"identity": crate::reference_fixture::PACKAGE_IDENTITY},
         "populations": [{"population": "ix://example/config-version/config_history",
             "complete": true, "objects": [{"key": "carrier",
                 "type": "ix://example/config-version/ConfigVersion",
@@ -800,11 +800,11 @@ fn every_reference_purpose_preserves_the_effective_declaration_and_exact_identit
         .unwrap();
     with_carrier_codec(|codec| {
         let native = json!({"type": "reference", "identity": "carrier",
-            "universe": {"package": crate::reference_codec::reference_fixture::PACKAGE_IDENTITY,
+            "universe": {"package": crate::reference_fixture::PACKAGE_IDENTITY,
                 "path": ["model", "object_type", "ix://example/config-version/ConfigVersion"],
                 "ordinal": 0},
             "object_type": {"owner_effective_type": null, "original": {
-                "package": crate::reference_codec::reference_fixture::PACKAGE_IDENTITY,
+                "package": crate::reference_fixture::PACKAGE_IDENTITY,
                 "node": "ix://example/config-version/ConfigVersion"}}});
         for (name, purpose, hex_input, native_output) in [
             ("encode", ReferencePurpose::Encode, false, false),
@@ -840,7 +840,7 @@ fn every_reference_purpose_preserves_the_effective_declaration_and_exact_identit
                     filament_canonical::Limits::new(1_000_000),
                 );
                 let actual = codec
-                    .reference_for(&input, purpose, &mut scope.scope)
+                    .reference_for(&input, purpose, scope.fixture_scope())
                     .unwrap();
                 assert_eq!(actual, expected, "{name}: {text}");
                 if !native_output {
@@ -848,7 +848,7 @@ fn every_reference_purpose_preserves_the_effective_declaration_and_exact_identit
                 }
             }
         }
-        let crate::reference_codec::ReferenceRuntime::Call(objects) = &codec.runtime else {
+        let crate::reference_codec::ReferenceRuntime::Call(objects) = codec.fixture_runtime() else {
             panic!("genuine checked-call environment");
         };
         let mut wire = native;
@@ -874,9 +874,9 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
 
     with_carrier_codec(|codec| {
         let effective = json!({"owner_effective_type": null, "original": {
-            "package": crate::reference_codec::reference_fixture::PACKAGE_IDENTITY,
+            "package": crate::reference_fixture::PACKAGE_IDENTITY,
             "node": "ix://example/config-version/ConfigVersion"}});
-        let universe = json!({"package": crate::reference_codec::reference_fixture::PACKAGE_IDENTITY,
+        let universe = json!({"package": crate::reference_fixture::PACKAGE_IDENTITY,
             "path": ["model", "object_type", "ix://example/config-version/ConfigVersion"],
             "ordinal": 0});
         for (name, purpose, identity) in [
@@ -959,7 +959,7 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
                     filament_canonical::Limits::new(1_000_000),
                 );
                 let error = codec
-                    .reference_for(&input, purpose, &mut scope.scope)
+                    .reference_for(&input, purpose, scope.fixture_scope())
                     .unwrap_err();
                 assert_eq!(
                     error,
@@ -996,7 +996,7 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
                 );
                 assert_eq!(
                     codec
-                        .reference_for(&input, purpose, &mut scope.scope)
+                        .reference_for(&input, purpose, scope.fixture_scope())
                         .unwrap_err(),
                     ReferenceCodecError::Refused {
                         reason,
@@ -1016,7 +1016,7 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
                 );
                 assert!(
                     matches!(
-                        codec.reference_for(&valid, purpose, &mut scope.scope),
+                        codec.reference_for(&valid, purpose, scope.fixture_scope()),
                         Err(ReferenceCodecError::Key {
                             source: ModelKeyError::Denied,
                             ..
@@ -1036,7 +1036,7 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
             );
             assert!(
                 matches!(
-                    codec.reference_for(&valid, purpose, &mut scope.scope),
+                    codec.reference_for(&valid, purpose, scope.fixture_scope()),
                     Err(ReferenceCodecError::Key {
                         source: ModelKeyError::Cancelled(CancelCause::Deadline),
                         ..
@@ -1358,14 +1358,14 @@ fn call_restoration_leaves_membership_to_call_admission() {
     use serde_json::json;
 
     let node = json!({
-        "package": crate::reference_codec::reference_fixture::PACKAGE_IDENTITY,
+        "package": crate::reference_fixture::PACKAGE_IDENTITY,
         "path": ["model", "object_type", "ix://example/config-version/ConfigVersion"],
         "ordinal": 0,
     });
     let wire = |identity: &str| {
         json!({"type": "reference", "universe": node,
             "object_type": {"owner_effective_type": null, "original": {
-                "package": crate::reference_codec::reference_fixture::PACKAGE_IDENTITY,
+                "package": crate::reference_fixture::PACKAGE_IDENTITY,
                 "node": "ix://example/config-version/ConfigVersion"}},
             "identity": identity})
     };

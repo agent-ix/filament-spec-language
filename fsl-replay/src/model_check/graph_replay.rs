@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-170's state-graph evidence checks over the admitted `ModelSystem`.
 
+use fsl_replay_base::model_check::identity::SubjectIdentityExt as _;
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_base::request::ReplayRequestExt as _;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

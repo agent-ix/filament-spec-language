@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native identity ingress and the retained shallow Serde contracts.
 
+use fsl_replay_base::shared_wire::fairness::EffectiveIdReadExt as _;
 use core::fmt::{self, Write};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -100,10 +101,9 @@ struct Prior<'a> {
 fn prior(value: &EffectiveIdRead) -> Prior<'_> {
     Prior {
         owner_effective_type: value
-            .owner_effective_type
-            .as_deref()
+            .fixture_owner()
             .map(|owner| Box::new(prior(owner))),
-        original: &value.original,
+        original: value.fixture_original(),
     }
 }
 
@@ -123,13 +123,10 @@ fn effective_identity_debug_keeps_six_derived_forms_and_errors() {
         ] {
             assert_eq!(actual, expected.replace("Prior {", "EffectiveIdRead {"));
         }
-        value = EffectiveIdRead {
-            owner_effective_type: Some(Box::new(value)),
-            original: DeclarationKeyWire {
-                package: "p".into(),
-                node: level.to_string(),
-            },
-        };
+        value = value.fixture_child(DeclarationKeyWire {
+            package: "p".into(),
+            node: level.to_string(),
+        });
     }
     struct Fails;
     impl Write for Fails {
@@ -396,12 +393,12 @@ fn check_owner(record: &crate::spine::ClauseRunRecord, case: Ancestors, depth: u
     };
     let mut levels = 0;
     let mut leaf = identity;
-    while let Some(owner) = leaf.owner_effective_type.as_deref() {
+    while let Some(owner) = leaf.fixture_owner() {
         levels += 1;
         leaf = owner;
     }
     assert_eq!(levels, depth, "{case:?}");
-    assert_eq!(leaf.original.node, "sentinel-leaf", "{case:?}");
+    assert_eq!(leaf.fixture_original().node, "sentinel-leaf", "{case:?}");
     let typed = identity.typed();
     assert_eq!(typed.owner_chain().len(), depth + 1, "{case:?}");
     assert_eq!(typed.owner_chain()[0].node(), "sentinel-leaf", "{case:?}");
@@ -598,12 +595,12 @@ fn native_result_actual_temporal_identity_owners_read_format_restore_and_drop_on
                 };
                 let mut levels = 0;
                 let mut leaf = identity;
-                while let Some(owner) = leaf.owner_effective_type.as_deref() {
+                while let Some(owner) = leaf.fixture_owner() {
                     levels += 1;
                     leaf = owner;
                 }
                 assert_eq!(levels, DEPTH);
-                assert_eq!(leaf.original.node, "sentinel-leaf");
+                assert_eq!(leaf.fixture_original().node, "sentinel-leaf");
                 let typed = identity.typed();
                 assert_eq!(typed.owner_chain().len(), DEPTH + 1);
                 assert_eq!(typed.owner_chain()[0].node(), "sentinel-leaf");

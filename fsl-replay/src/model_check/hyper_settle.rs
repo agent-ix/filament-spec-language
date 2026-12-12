@@ -16,6 +16,7 @@
 //! certificate checker accepts every binding's certificate using the original
 //! checked request, independently of the engine's search.
 
+use fsl_replay_base::model_check::outcome::UndecidedCauseExt as _;
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::certificate::settlement::ModelCheckSettlementError;
 use crate::execute::ReplayRefusal;

@@ -17,6 +17,7 @@
 //! and a broken S6a invariant are internal failures ([`RunRefusal::Fault`]),
 //! never a `refused` outcome.
 
+use fsl_replay_base::reference_budget::NormalizationReferenceBudgetExt as _;
 use std::collections::BTreeMap;
 
 use crate::backends::ExecutionSupply;

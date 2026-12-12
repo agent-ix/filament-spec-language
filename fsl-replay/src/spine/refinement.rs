@@ -8,6 +8,7 @@
 //! classified. They read typed codes, causes and limits, never message text
 //! (ADR-011 FB-02).
 
+use fsl_replay_base::outcome::front_end_refusal::RefusalCauseExt as _;
 use std::borrow::Borrow;
 
 use fsl_foundation::diagnostic::StageFailure;

@@ -633,3 +633,1339 @@ class = "move-down"
 held_by = []
 note = "spine -> engine; re-export, leaves with the facade at extraction"
 
+# Compiler-identified split interfaces (ADR-039 criterion 3).
+[[item]]
+item = "fsl_replay_base::contract_check::vocabulary::ContractCaseExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::exact_probabilistic::ProbabilitySubsystemCertificateExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::fault::contract"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::fault::identity"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::fault::malformed_refinement_handoff"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::fault::refinement_handoff_fault"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::fault::with_source"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::add"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::as_constant"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::coefficients"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::constant"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::degree"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::derivative"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::eval"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::exact_div"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::gcd"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::gcd_work"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::horner_work"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::integral"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::is_zero"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::lead"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::mul"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::neg"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::new"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::real_roots_by"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::rem"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::roots_between_by"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::roots_in_by"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::scale"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::shifted"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::sign_at"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::size"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::square_free"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::sturm"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::sub"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::words"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::Poly::zero"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::midpoint"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::one"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::sign"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::poly::square_of_words"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::real::ExactRealExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::trace::HybridTraceExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::trace::before_pointer"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::trace::jump_pointer"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::trace::loop_pointer"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::trace::state_pointer"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::hybrid_replay::trace::zero"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::identity::DefinitionSourceRefExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::identity::FormDefect"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::identity::FormDefect::at"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::identity::FormDefect::kind"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::identity::FormDefectKind"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::identity::PackageIdExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::identity::SourceRefWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::identity::exact_members"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::identity::read_effective_chain"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::limits::AccountingLimitsExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::limits::CallerLimitsExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::limits::PlanCheckerBounds"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::limits::spine_limits::ExternalPackageBytes"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::limits::spine_limits::ExternalPackageBytes::bound"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::limits::spine_limits::ExternalPackageBytes::spent"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::limits::spine_limits::StageLimitsExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::limits::spine_limits::is_replay_wire_stage_setting"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::graph_settle::vocabulary::settlement_inputs"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::identity::SubjectIdentityExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::outcome::UndecidedCauseExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::record::ModelCheckRecordExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::record::model_record_cancellation"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::record::model_record_from_parts"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::record::store_model_record_cancellation"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::vocabulary::Row"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::vocabulary::Row::basis"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::vocabulary::Row::canonical_refusal"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::vocabulary::Row::execution"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::vocabulary::Row::label"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::vocabulary::Row::limit_reached"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::vocabulary::Row::truth"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::settle::vocabulary::Row::value"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcomeExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::accounting::ItemAccountingExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::Derived"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::Derived::terminal_state"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::Derived::trace_position"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::Derived::undefined_position"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::ModelCounterexampleWireExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::ProtocolCounterexampleWireExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::ProtocolStepMembers"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::ProtocolWireKind"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::Spelling"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::binding_wire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::model_clause_wire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::protocol_step_members_with"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::write_protocol_temporal"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::counterexample::write_temporal"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::diagnostic::ItemDiagnosticDetail"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::diagnostic::OutcomeDiagnosticExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::diagnostic::RecordingDiagnosticExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::diagnostic::RecordingDocumentDiagnosticsExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::diagnostic::item_diagnostic"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::diagnostic::item_parts"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::diagnostic::prepared_document"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::diagnostic::prepared_item"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::diagnostic::set_message"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::front_end_refusal::CompileRefusalExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::front_end_refusal::causes::RefusalCauseExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::front_end_refusal::types::LocatedAssemblyRefusal::iter"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::front_end_refusal::types::LocatedAssemblyRefusal::new"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::front_end_values::ParseReportExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::label::kernel_undefined_reason"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::locus::WireLocusExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::locus::WireNodeExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::locus::hex_bytes"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::locus::snapshot_admission_locus"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording::accounting_may_be_absent"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording::is_recording_result_entry"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording::is_recording_result_member"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording::read_in_document"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording_header::FIELDS"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording_header::RecordingHeaderDetail"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording_header::RecordingHeaderDetail::used"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording_header::RecordingHeaderDetail::values"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording_header::RecordingHeaderScalar"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording_header::RecordingHeaderValue"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording_header::RecordingHeaderValue::scalar"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::recording_header::RecordingHeaderValue::text"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::schema::OutcomeSchemaError"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::outcome::schema::outcome_schema"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::plan_certificate::types::vocabulary::retained_step"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::plan_certificate::types::vocabulary::retained_value"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::ScheduleExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::budget"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::compare"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::encode"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::exact_reservation"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::identity"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::integer"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::new"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::poll"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::read"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::reserve"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::vector"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::ModelKeyScope::work"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::product_action::key_scope::encode_admitted"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::IncompleteCauseExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::PROOF_NOT_CERTIFIED_KIND"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::basis_wire::serialize_bounded_solver"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::claim_forms::SubsystemBoundKindExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::failed_step::UndeterminedStepExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::plugin_refusal::malformed"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::plugin_refusal::read_hybrid_kind"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::plugin_refusal::read_trace"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::refinement_values::RetainedRefinementReplayParityExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::retention::RetainedUncertifiedProofExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::retention::shared_storage_bytes"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::scalar_agreement::AgreedScalar"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::scalar_agreement::ScalarAgreementExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::RetainedProvenance"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::RetainedProvenance::load_buffering_diagnostics"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::RetainedProvenance::verdict_cancellation"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::RetainedProvenance::warnings"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::SettledEvidence"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::SettledEvidence::exact_certificate"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::SettledEvidence::exact_certificate_document"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::SettledEvidence::exact_counterpart_document"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::attach_warnings"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::cross_check_disagreement"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::invalid_not_markov"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::proof_source"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::record_provenance"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::refuted_record"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::set_cross_check"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::settled_record"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::take_load_buffering_diagnostics"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::settling::trusted_proof"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::wire_members::child"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::wire_members::first_undefined"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::proof_result::wire_members::name_order"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNamesExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_budget::NormalizationReferenceBudgetExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_budget::PhysicalReferenceBudget"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::ReferenceCodecExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::ReferenceScopeExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::json::RecordingJsonBuildError"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::materialize_recording_document_with_budget"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::materialize_recording_document_with_ordinary_items"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::output::ReferenceScope::retain_value"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::refusal::catalog_error_cause"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::refusal::catalog_error_code"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::refusal::reference_cancel_cause"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::refusal::reference_error_cause"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::refusal::reference_error_code"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::refusal::reference_error_pointer"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ByteProvisionExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::accounting_limits"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::backend"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::byte_provision"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::declared_domains"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::dependencies"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::encoded_input_bytes"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::hybrid_certificate"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::invocation"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::model_subject_target"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::object_environment"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::obligation_identity"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::observation"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::over"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::package"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::package_name"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::profile_selections"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::refinement_internals"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::replay_limits"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::replay_target"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::source"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::source_invocation"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::sources"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::stage_limits"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::state_environment"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::ReplayRequestParts::supplied_limits"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::decoded_dependency"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::package::Descriptor"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::package::Descriptor::name"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::package::Descriptor::refinement_internals"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::package::Descriptor::sources"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::package::FunctionRecord"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::package::FunctionRecord::mode"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::package::FunctionRecord::node_id"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::package::FunctionRecord::position"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::request::package::ReplayPackageExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::ReplayResultExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::SeparatingWitnessRecordExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::TemporalDecisiveExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::cause_codec::DecisiveWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::cause_codec::DecisiveWire::of"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::cause_codec::validate_state_element"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::decode_state_value"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::encode_state_value"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::expression_location_json"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::hybrid_counterexample"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::hybrid_result"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::identity_admission::IdentityAdmission"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::identity_admission::IdentityAdmission::new"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::identity_admission::IdentityAdmission::stopped"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::keep_incomplete_fields_json"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::same_element"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::value_bytes"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::CauseWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::CauseWire::of"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::CallLocationExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::CounterexampleKindRead"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::CounterexampleWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::DocumentRefWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::DocumentRefWire::typed"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::EnvelopeTag"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::FormulaTag"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::IntervalWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::IntervalWire::lower"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::IntervalWire::upper"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::MAX_WINDOW_VALUES"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::fairness"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::initial_state"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::interval"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::kind"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::loop_steps"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::over_binding"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::prefix"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::trace"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ObservedCounterexampleWire::trace_position"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ProgressValueWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::ReasonWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::StepWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::StepWire::of"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::TemporalWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::UndefinedEnvelope"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::UndefinedEnvelope::cause"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::UndefinedEnvelope::envelope"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::UndefinedEnvelope::point"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::UndefinedPoint"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::UndefinedPoint::locus"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::UndefinedPoint::position"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::UndefinedPoint::state"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::replay_locus_wire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::replay_outcome_wire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::retained_family_wire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::result::wire::temporal::semantic_incomplete_fields"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::SAMPLE_AUTHORITY"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::bound::verdict::UndecidedCauseExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::dbm::DbmBoundExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::diagnostic::kernel_diagnostic_fields"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::diagnostic::kernel_diagnostic_pair"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::diagnostic::validate_diagnostic_context"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::fairness::DeclarationKeyWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::fairness::DeclarationKeyWire::typed"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::fairness::EffectiveIdReadExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::fairness::FairnessReadExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::fairness::bind_owner"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::fairness::fairness_wire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::fairness::nullable"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::rational::RationalObjectExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::request_clocks::RequestClocksExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::state::StateLocusExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::transition::identity_from_wire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::transition::identity_octets"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::deciding_node"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::encode_recording_into"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::equal_record_using"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::of"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::recording"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::trace_position"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::validate"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::RecordWire"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::RecordWire::of"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::RecordWire::read_state"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::shared_wire::witness_record::RecordWire::validate_state"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::target::ReplayTargetMembersExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::task_transition::ACTIONS"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::task_transition::action_name"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::timed::clock_constraints"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::timed::clock_constraints_with_budget"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::timed::follow_carries"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::timed::follow_carries_with_budget"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::timed::model_constants"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::witness::ReplaySourceExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::witness::WitnessExt"
+widened = "fsl-replay"
+
+[[item]]
+item = "fsl_replay_base::witness::finite_bound_bytes"
+widened = "fsl-replay"

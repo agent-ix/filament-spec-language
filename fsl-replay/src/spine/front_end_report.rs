@@ -2,6 +2,7 @@
 //! FR-286: the category and diagnostics a stopped front-end operation
 //! reports, read by the outcome document and the fence checkers.
 
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnosticExt as _;
 use filament_exact::CancelCause;
 use filament_semantic_value::catalog::{Category, InternalFault};
 use fsl_foundation::diagnostic::{Code, StageFailure, Staged};

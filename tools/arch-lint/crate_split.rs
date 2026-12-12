@@ -821,6 +821,7 @@ struct Counts {
     items: Vec<CrossItem>,
     scc_modules: usize,
     scc_lines: usize,
+    scc_names: Vec<String>,
     total_lines: usize,
     cross: usize,
     upward: Vec<String>,
@@ -1223,6 +1224,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         modules: size,
         items,
         scc_modules: largest.len(),
+        scc_names: largest.iter().map(|&i| nodes[i].clone()).collect(),
         scc_lines,
         total_lines,
         cross: pairs.len(),
@@ -1497,6 +1499,7 @@ pub(crate) fn run(root: &Path, plan_path: &Path) -> Result<(String, bool)> {
         "  top-level modules: {}; largest cycle: {} modules, {} of {} lines\n",
         counts.modules, counts.scc_modules, counts.scc_lines, counts.total_lines
     ));
+    report.push_str(&format!("  largest component: {}\n", counts.scc_names.join(", ")));
     report.push_str(&format!(
         "  cross-crate pairs: {}; upward: {}; sideways: {}\n",
         counts.cross,

@@ -957,19 +957,20 @@ fn read_assignment(
     let text = member(members, "parameter", pointer)?;
     let parameter = fsl_foundation::node_wire::node_key_from_json(text)
         .map_err(|_| malformed(text.is_object(), parameter_pointer))?;
-    let value = WitnessValue::from_wire_json(member(members, "value", pointer)?)
+    let value = from_wire_json(member(members, "value", pointer)?)
         .map_err(|_| invalid(child(pointer, "value")))?;
     Ok(CanonicalAssignment { parameter, value })
 }
 
-/// Builds a malformed plugin-value refusal with its domain-specific class.
-fn malformed(kind_ok: bool, pointer: String) -> PluginResultRefusal {
-    PluginResultRefusal::Malformed {
-        pointer,
-        cause: if kind_ok {
-            ValueFault::InvalidValue
-        } else {
-            ValueFault::WrongValueKind
-        },
-    }
+use crate::witness::EntryFault;
+
+/// The value a plugin's FR-331 wire writes as the JSON value `value`
+/// (FR-290 "Assignments"): the FR-070 decode of the value's RFC 8785
+/// encoding. The wire frame need not be written in canonical form, so
+/// the encoding is canonicalised here rather than compared.
+fn from_wire_json(value: &serde_json::Value) -> Result<WitnessValue, EntryFault> {
+    let written = serde_json::to_vec(value).map_err(|_| EntryFault::Json)?;
+    WitnessValue::from_wire_bytes(&written)
 }
+
+use fsl_replay_base::proof_result::plugin_refusal::malformed;

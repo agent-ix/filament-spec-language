@@ -2,6 +2,100 @@
 //! Request decoding tests owned by the upper decoder.
 
 use super::*;
+/// Test oracle for the settings the replay wire omits, independent of the
+/// production eligibility predicate.
+#[cfg(test)]
+pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
+    "replay.input_bytes",
+    "format.output_bytes",
+    "render.output_bytes",
+    "export.output_bytes",
+    "export.nodes",
+    "export.work_units",
+    "export_evidence.max_wall_time",
+    "export_evidence.max_memory",
+    "export_evidence.max_output",
+    "export_evidence.max_artifact",
+    "explore.states",
+    "explore.transitions",
+    "inspect.max_view_entries",
+    "prepare.compile_work_units",
+    "prepare.code_bytes",
+    "progress.covered_positions",
+    "simulation.max_steps",
+    "expansion.max_candidates",
+    "exact_prob.max_witness_paths",
+    "exact_prob.max_clocks",
+    "exact_prob.max_clock_scale",
+    "exact_prob.max_clock_cap",
+    "model_check.witness_samples",
+    "model_check.max_walk_steps",
+    "model_check.max_witness_set",
+    "model_check.max_relation_tuples",
+    "model_check.max_live_instances",
+    "model_check.max_store_buffer",
+    "model_check.max_messages",
+    "temporal_evidence.formula_nodes",
+    "temporal_evidence.instances",
+    "temporal_evidence.positions",
+    "temporal_evidence.valuations",
+    "temporal_evidence.captures",
+    "temporal_evidence.support",
+    "temporal_evidence.history_span",
+    "temporal_evidence.evaluation_steps",
+    "temporal_evidence.lineage",
+    "temporal_evidence.visited",
+    "temporal_evidence.request_bytes",
+    "temporal_evidence.result_bytes",
+    "temporal_evidence.member_bytes",
+    "monitor.max_window_values",
+    "monitor.retained_positions",
+    "monitor.retained_identities",
+    "monitor.max_activations",
+    "monitor.preparation_work_units",
+    "monitor.preparation_storage",
+    "generate.output_bytes",
+    "generate.work_units",
+    "exact_prob.max_states",
+    "exact_prob.max_transitions",
+    "exact_prob.max_automaton_states",
+    "exact_prob.max_iterations",
+    "exact_prob.precision_bits",
+    "exact_prob.max_precision_bits",
+    "exact_prob.max_rational_bits",
+    "exact_prob.max_policy_iterations",
+    "statistical.max_samples",
+    "statistical.max_draws",
+    "statistical.max_cycle_steps",
+    "statistical.max_sample_steps",
+    "zone_check.max_symbolic_states",
+    "zone_check.max_symbolic_transitions",
+    "zone_check.max_automaton_states",
+    "zone_check.max_zone_bytes",
+    "zone_check.max_check_work",
+    "task_product.max_work",
+    "analysis.retained_bytes",
+    "certificate_check.max_certificate_edges",
+    "certificate_check.max_certificate_bytes",
+    "certificate_check.max_working_bytes",
+    "certificate_check.max_rank",
+    "schedule.max_demand_points",
+    "hybrid.max_solver_steps",
+    "hybrid.max_solver_time",
+    "smt_encoding.max_constants",
+    "smt_encoding.max_applications",
+    "smt_encoding.max_monitor_atoms",
+    "smt_encoding.max_monitor_states",
+    "smt_encoding.max_candidates",
+    "smt_encoding.max_script_bytes",
+    "smt.max_solver_steps",
+    "smt.max_solver_time",
+    "plan_search.max_states",
+    "plan_search.max_work",
+    "plan_search.max_certificate_entries",
+    "plan_search.max_check_work",
+    "plan_search.max_state_key_bytes",
+];
 /// Deliberately mutate an unadmitted input document for decoder/admission controls.
 #[cfg(test)]
 pub(crate) fn mutate_raw_package(
@@ -63,22 +157,6 @@ fn source_bytes(fill: u8, len: usize) -> Vec<u8> {
     vec![fill; len]
 }
 
-#[trace("NFR-141-AC-5")]
-#[test]
-fn package_documents_share_byte_provision_storage() {
-    let provision = ByteProvision::admit(
-        Vec::new(),
-        vec![b"{}".to_vec()],
-        std::iter::empty::<(String, &DefinitionSourceRef)>(),
-    )
-    .expect("a provision with no required source entries admits");
-
-    let package = provision
-        .package_documents()
-        .next()
-        .expect("a non-state document is a package document");
-    assert!(Arc::ptr_eq(&package, &provision.documents[0]));
-}
 
 fn wire(stage_seed: u64) -> ReplayRequestWire {
     let source_bytes = source_bytes(0xAB, 64);
@@ -321,7 +399,7 @@ fn tc_185_carries_exactly_o26_members_and_round_trips() {
     assert!(request.supplied_limits() == round_tripped.supplied_limits());
     assert!(request.object_environment() == round_tripped.object_environment());
     assert!(request.declared_domains() == round_tripped.declared_domains());
-    assert!(request.byte_provision == round_tripped.byte_provision);
+    assert!(request.byte_provision() == round_tripped.byte_provision());
     assert!(request.limits() == round_tripped.limits());
     match (request.source(), round_tripped.source()) {
         (ReplaySource::Input(left), ReplaySource::Input(right)) => {

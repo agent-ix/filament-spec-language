@@ -2,6 +2,7 @@
 //! The clause rank's side of the native writer: what `native-run-result/2`
 //! and a monitor item read from a [`ClauseRunReport`].
 
+use fsl_replay_base::outcome::locus::WireLocusExt as _;
 #[cfg(test)]
 mod tests;
 

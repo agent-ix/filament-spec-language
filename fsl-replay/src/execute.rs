@@ -19,6 +19,10 @@
 //! settles `inconclusive` with its typed cause and is never repaired
 //! ([`crate::ReplayResult`]).
 
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_base::request::ReplayRequestExt as _;
+use fsl_replay_base::result::ReplayResultExt as _;
+use fsl_replay_base::witness::WitnessExt as _;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_eval::CallFailure;
@@ -1649,20 +1653,14 @@ fn replay_hybrid(
     let static_outcome = match static_replay(graph, claim, &counterexample.trace, &mut meter) {
         Ok(outcome) => outcome,
         Err(HybridReplayRefusal::ResourceExhausted { .. }) => {
-            return Ok(ReplayResult::Hybrid(HybridReplayResult {
-                settlement: HybridReplaySettlement::Incomplete { work_units },
-                counterexample_wire: None,
-            }));
+            return Ok(ReplayResult::Hybrid(fsl_replay_base::result::hybrid_result(HybridReplaySettlement::Incomplete { work_units }, None)));
         }
         Err(refusal) => return Err(hybrid_runtime_refusal(refusal)),
     };
     let exact = match exact_replay(graph, claim, &counterexample.trace, &mut meter) {
         Ok(exact) => exact,
         Err(HybridReplayRefusal::ResourceExhausted { .. }) => {
-            return Ok(ReplayResult::Hybrid(HybridReplayResult {
-                settlement: HybridReplaySettlement::Incomplete { work_units },
-                counterexample_wire: None,
-            }));
+            return Ok(ReplayResult::Hybrid(fsl_replay_base::result::hybrid_result(HybridReplaySettlement::Incomplete { work_units }, None)));
         }
         Err(refusal) => return Err(hybrid_runtime_refusal(refusal)),
     };
@@ -1760,10 +1758,7 @@ fn replay_hybrid(
             }
         }
     };
-    Ok(ReplayResult::Hybrid(HybridReplayResult {
-        settlement,
-        counterexample_wire,
-    }))
+    Ok(ReplayResult::Hybrid(fsl_replay_base::result::hybrid_result(settlement, counterexample_wire)))
 }
 
 fn hybrid_counterexample_wire(

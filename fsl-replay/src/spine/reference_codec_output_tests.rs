@@ -49,7 +49,7 @@ impl IntegerDecimalBudget for Budget {
 }
 
 fn native_reference(codec: &crate::ReferenceCodec<'_, '_, '_>) -> Value {
-    let ReferenceRuntime::Call(objects) = &codec.runtime else {
+    let ReferenceRuntime::Call(objects) = codec.fixture_runtime() else {
         panic!("the authentic fixture uses its direct-call environment");
     };
     let reference = objects.references().first().expect("fixture reference");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite-horizon measure proofs, independently reconstructed from checked input.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 use filament_canonical::{Error, Node};
 use filament_checked::model::probabilistic::BoundedMeasure;

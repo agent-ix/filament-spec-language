@@ -2,6 +2,7 @@
 //! The clause rank's side of the refinement classification: the exhaustive
 //! `match` over a clause run's disposition (FR-342).
 
+use fsl_replay_base::outcome::front_end_refusal::RefusalCauseExt as _;
 use fsl_foundation::Code;
 use fsl_semantics::model::observation::AdmissionFailure;
 
