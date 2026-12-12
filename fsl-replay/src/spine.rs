@@ -76,7 +76,11 @@ pub use crate::spine_eval_api::{
     SpineEvalValueInvariantEvaluation as ValueInvariantEvaluation,
 };
 pub use call::relationship_call_outcome;
-pub(crate) use clocks::ClockLocator;
+pub use clocks::{
+    request_available_package_selections, request_check_selections, request_model_selections,
+    request_package_selections,
+};
+pub(crate) use clocks::{request_library_selections, ClockLocator};
 pub use crate::shared_wire::request_clocks::{InvalidClock, RequestClocks};
 #[cfg(feature = "filament-extraction")]
 pub use filament_fences::{

@@ -20,9 +20,9 @@
 use std::collections::BTreeMap;
 
 use crate::backends::ExecutionSupply;
-use crate::spine::compile::CompileUnit;
 pub(super) use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 use crate::outcome::label::kernel_undefined_reason;
+use crate::spine::compile::CompileUnit;
 use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
 use filament_exact::{
     Cancel, CancelCause, Integer, Meter, Outcome, Refusal, ScalarLimits, Value, ValueType,
@@ -913,7 +913,7 @@ pub(crate) fn run_reading_with_policy<T>(
     let models = front_end::select(&parsed, packages, limits.model, cancel)
         .map_err(refusal)?
         .into_value();
-    let check_selections = call.clocks.check_selections(&parsed);
+    let check_selections = super::request_check_selections(&call.clocks, &parsed);
     let checked = front_end::check(
         &parsed,
         super::UnitCheckOptions {
@@ -926,10 +926,12 @@ pub(crate) fn run_reading_with_policy<T>(
     .map_err(refusal)?
     .into_value();
     let selections = match emission_policy {
-        CallEmissionPolicy::Complete => call.clocks.package_selections(&checked, &[&parsed]),
-        CallEmissionPolicy::Requirements => call
-            .clocks
-            .available_package_selections(&checked, &[&parsed]),
+        CallEmissionPolicy::Complete => {
+            super::request_package_selections(&call.clocks, &checked, &[&parsed])
+        }
+        CallEmissionPolicy::Requirements => {
+            super::request_available_package_selections(&call.clocks, &checked, &[&parsed])
+        }
     }
     .map_err(|compile| Box::new(RunRefusal::Compile(compile)))?;
     let (emitted, unavailable) = match front_end::package_with_temporal_selections(

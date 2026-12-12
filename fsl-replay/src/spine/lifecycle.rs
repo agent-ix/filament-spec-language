@@ -1820,7 +1820,7 @@ pub struct UnitCheckOptions<'a> {
     /// request's own units; libraries retain their own header laws.
     pub integer_division: Option<crate::AdmittedIntegerDivision>,
     /// The clock selections S3 reads
-    /// ([`super::RequestClocks::check_selections`]). Selections are
+    /// ([`super::request_check_selections`]). Selections are
     /// partitioned by exact source reference before package emission.
     pub temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
     /// The request's `clocks` member (FR-640), which serves the library
@@ -4347,8 +4347,7 @@ impl<'a> Resolution<'a> {
             }
             let cancel = self.cancel;
             let selections = match self.clocks.filter(|_| by_name) {
-                Some(clocks) => clocks
-                    .library_selections(&package, &locator)
+                Some(clocks) => super::request_library_selections(clocks, &package, &locator)
                     .map_err(|refusal| unwind(&libraries, refusal))?,
                 None => self.temporal_selections_for(&source),
             };
@@ -4412,14 +4411,14 @@ impl<'a> Resolution<'a> {
 
     /// The selections S3 reads for `frame`: the explicit ones of its source,
     /// or, when there are none, those the request's `clocks` names
-    /// ([`super::RequestClocks::check_selections`]).
+    /// ([`super::request_check_selections`]).
     fn check_selections_for(&self, frame: &Frame) -> Vec<fsl_package_base::TemporalClockSelection> {
         let explicit = self.temporal_selections_for(&frame.raw);
         match self.clocks {
             Some(clocks) if explicit.is_empty() => frame
                 .source_units
                 .iter()
-                .flat_map(|unit| clocks.check_selections(unit))
+                .flat_map(|unit| super::request_check_selections(clocks, unit))
                 .collect(),
             _ => explicit,
         }

@@ -545,11 +545,10 @@ impl CheckedHandoffSelection {
             }
         }
         let mut hyper_rows = Vec::new();
-        let derived =
-            fsl_replay::spine::RequestClocks::model_selections(compiled.checked.package())
-                .map_err(|refusal| Error::Unnameable {
-                    what: format!("model clock selections: {refusal}"),
-                })?;
+        let derived = fsl_replay::spine::request_model_selections(compiled.checked.package())
+            .map_err(|refusal| Error::Unnameable {
+                what: format!("model clock selections: {refusal}"),
+            })?;
         let mut hyper_nodes = std::collections::BTreeSet::new();
         let mut hyper_wrappers = std::collections::BTreeSet::new();
         for (hyper, hyper_facts) in checked

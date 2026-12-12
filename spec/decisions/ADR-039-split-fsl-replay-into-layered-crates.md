@@ -288,6 +288,15 @@ keeps the proof-withholding policy. `fsl-monitor`, which
 names, not the definition, so every function that moves is checked by reading
 its body.
 
+`RequestClocks` keeps its stored data, constructors and map accessors in
+`shared_wire::request_clocks`. Its nine clock-selection methods become free
+functions in `spine::clocks`: parsed and checked selection, model derivation,
+library admission and their private helpers remain above the stored data.
+The four public operations are exported by `spine`; library selection remains
+crate-visible, and the four helpers remain private. Source identity matching,
+missing-selection policy and unused-member accounting retain their existing
+order and rules. No constructor, field or lower callable visibility widens.
+
 **Methods and variants of `proof_result` types that hold higher types.**
 
 | Item | Takes or holds | Verdict |
