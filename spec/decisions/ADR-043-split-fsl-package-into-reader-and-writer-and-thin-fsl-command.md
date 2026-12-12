@@ -215,6 +215,28 @@ ADR-039's four criteria apply unchanged. In addition:
    the reader. Code that writes bytes, or emits to read back, belongs to the
    writer.
 
+### Direct package-split consumer edges
+
+These direct edges keep their Cargo dependency kinds and serve the named
+consumers:
+
+| Cargo edge | Kind and scope | Rationale |
+| --- | --- | --- |
+| `fsl-bench` -> `fsl-package-base` | normal | Benchmarks construct and consume the base-owned `PackageProvision` data. |
+| `fsl-package-base` -> `fsl-forms` | dev only | Base unit tests construct form records; production base code does not depend on forms. |
+| `fsl-package-base` -> `filament-specification-qualification` | dev only | Base tests read the published qualification fixture. |
+| `fsl-package-read` -> `fsl-cst`, `fsl-forms`, `fsl-model-intake` | dev only | Reader export tests parse fixture input, construct form records, and build package inputs. |
+| `fsl-package-read` -> `filament-specification-qualification` | optional normal under `test-support`, and dev | The feature-gated reader fixture helper reads the published model; dev tests also consume that fixture. |
+| `fsl-package-read` -> `tempfile` | optional normal under `test-support`, and dev | The feature-gated filesystem fixture helper and reader filesystem tests need temporary files. |
+| `fsl-eval` -> `fsl-package-read` | normal | Evaluation selects a source-operation clause from the in-memory `CheckedPackage` through the read-owned source-operation selector. |
+| `fsl-qualification` -> `fsl-package-base` | normal | Qualification reads package data owned by the base crate. |
+
+The optional normal edges are activated only by `test-support`; they do not
+authorize production paths to the fixture or filesystem helpers. The dev
+edges remain test-only. The architecture policy records the optional normal
+edges in its exact-normal set so the declaration guard continues to check
+them even when the feature is disabled in a default build.
+
 ### The independent checker
 
 The rank-2 crate of ADR-039 (`fsl-replay-certificate-check`) depends on
