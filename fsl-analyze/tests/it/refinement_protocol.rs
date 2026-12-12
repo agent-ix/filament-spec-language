@@ -624,16 +624,16 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         value: 1,
     };
     assert_eq!(
-        fsl_replay::refinement::protocol_system::protocol_replay_transitions(protocol),
+        fsl_replay::refinement::protocol_replay_transitions(protocol),
         (100_000_000, 0)
     );
     assert_eq!(
-        fsl_replay::refinement::protocol_system::protocol_replay_retained(protocol)
+        fsl_replay::refinement::protocol_replay_retained(protocol)
             .bound(fsl_foundation::Setting::AnalysisRetainedBytes),
         4_294_967_296
     );
     assert_eq!(fsl_replay::value_check::DEFAULT_MAX_CASES, 1_048_576);
-    fsl_replay::refinement::protocol_system::protocol_bound_replay_retained(protocol, 1);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
     let initial = systems
         .concrete
         .initial_states()
@@ -654,8 +654,8 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         "{verdict:?}"
     );
     // The replay stores the root it queues, so one byte stops it there.
-    fsl_replay::refinement::protocol_system::protocol_bound_replay_retained(protocol, 1);
-    let retained = fsl_replay::refinement::protocol_system::protocol_replay_retained(protocol);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
+    let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
@@ -663,11 +663,8 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         replay_protocol_assumption_witness(&bounded_replay, witness).expect("the replay settles"),
         ProtocolAssumptionReplaySettlement::Stopped(actual) if actual == reached
     ));
-    fsl_replay::refinement::protocol_system::protocol_bound_replay_retained(
-        protocol,
-        4_294_967_296,
-    );
-    let retained = fsl_replay::refinement::protocol_system::protocol_replay_retained(protocol);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 4_294_967_296);
+    let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
@@ -738,15 +735,14 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     )
     .expect("the assumption lasso replays over its admitted systems");
     let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
-    let root = fsl_replay::refinement::protocol_system::protocol_initial(protocol)
+    let root = fsl_replay::refinement::protocol_initial(protocol)
         .next()
         .expect("a root")
         .expect("the root opens");
     let (root_key, _) =
-        fsl_replay::refinement::protocol_system::protocol_state_key(protocol, &root)
-            .expect("the root has a key");
-    let expansion = fsl_replay::refinement::protocol_system::protocol_successors(protocol, &root)
-        .expect("the root expands");
+        fsl_replay::refinement::protocol_state_key(protocol, &root).expect("the root has a key");
+    let expansion =
+        fsl_replay::refinement::protocol_successors(protocol, &root).expect("the root expands");
     let (_, after) = expansion
         .successors
         .into_iter()
@@ -755,7 +751,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
                 .is_some_and(|class| class.as_str() == "Twice::a1")
         })
         .expect("the root has the internal step a1");
-    let (target, _) = fsl_replay::refinement::protocol_system::protocol_state_key(protocol, &after)
+    let (target, _) = fsl_replay::refinement::protocol_state_key(protocol, &after)
         .expect("the successor has a key");
     let mut witness = witness.clone();
     witness.path.protocol_initial = target;
@@ -769,8 +765,8 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         value: bound,
     };
     // The root alone is more than one byte.
-    fsl_replay::refinement::protocol_system::protocol_bound_replay_retained(protocol, 1);
-    let retained = fsl_replay::refinement::protocol_system::protocol_replay_retained(protocol);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
+    let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
@@ -781,8 +777,8 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     ));
     // The root fits exactly; the closure's successor does not.
     let allowance = node_bytes(&root_key);
-    fsl_replay::refinement::protocol_system::protocol_bound_replay_retained(protocol, allowance);
-    let retained = fsl_replay::refinement::protocol_system::protocol_replay_retained(protocol);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, allowance);
+    let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
@@ -792,16 +788,13 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         ProtocolAssumptionReplaySettlement::Stopped(actual) if actual == expected
     ));
     assert_eq!(
-        fsl_replay::refinement::protocol_system::protocol_replay_retained(protocol)
+        fsl_replay::refinement::protocol_replay_retained(protocol)
             .consumed(fsl_foundation::Setting::AnalysisRetainedBytes),
         allowance
     );
     // Under the default allowance the closure is stored whole.
-    fsl_replay::refinement::protocol_system::protocol_bound_replay_retained(
-        protocol,
-        4_294_967_296,
-    );
-    let retained = fsl_replay::refinement::protocol_system::protocol_replay_retained(protocol);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 4_294_967_296);
+    let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
@@ -1638,7 +1631,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
         limits: ModelCheckLimits::default(),
         retained: None,
     };
-    let memory_fairness = fsl_replay::refinement::protocol_system::protocol_environment_fairness(
+    let memory_fairness = fsl_replay::refinement::protocol_environment_fairness(
         preopened
             .abstract_protocol
             .as_ref()
@@ -2936,7 +2929,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
     assert_eq!(position.abstract_protocol_states.len(), 1);
     assert_eq!(counter_value(&position.abstract_states[0]), 0);
     assert_eq!(
-        fsl_replay::refinement::protocol_system::protocol_successors(
+        fsl_replay::refinement::protocol_successors(
             protocol,
             &position.abstract_protocol_states[0]
         )
@@ -2989,7 +2982,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
     assert_eq!(counter_value(&position.abstract_states[0]), 1);
     assert_eq!(position.abstract_protocol_states.len(), 1);
     assert_eq!(
-        fsl_replay::refinement::protocol_system::protocol_successors(
+        fsl_replay::refinement::protocol_successors(
             protocol,
             &position.abstract_protocol_states[0]
         )
@@ -3005,7 +2998,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
     position = next;
     assert_eq!(counter_value(&position.abstract_states[0]), 2);
     assert!(position.abstract_protocol_states.iter().any(|state| {
-        fsl_replay::refinement::protocol_system::protocol_successors(protocol, state)
+        fsl_replay::refinement::protocol_successors(protocol, state)
             .unwrap()
             .successors
             .is_empty()
