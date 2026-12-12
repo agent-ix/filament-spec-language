@@ -60,6 +60,7 @@ pub mod task_transition;
 mod test_clock_reference;
 pub mod timed;
 pub mod witness;
+pub mod witness_payload;
 pub mod witness_entry_name;
 pub mod written_operation;
 
@@ -147,8 +148,10 @@ pub mod instance_records {
 }
 
 pub mod model_check {
+    pub mod bound;
     pub mod counterexample;
     pub mod existential_outcome;
+    pub mod graph_evidence;
     pub mod finite_hyper_replay {
         pub mod data {
             pub mod vocabulary;
@@ -272,9 +275,9 @@ pub mod statistical {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) use verdict::{SampledWitness, StatisticalBasis, StatisticalConfidence, StatisticalProvenance, TestProvenance, TraceRange, WitnessValue};
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) use crate::shared_wire::bound::verdict::BoundComparison;
+    pub(crate) use crate::model_check::bound::verdict::BoundComparison;
     pub use claim::{ClaimForm, StatisticalMethod};
-    pub use crate::shared_wire::bound::verdict::{Decision, SampledUndefined};
+    pub use crate::model_check::bound::verdict::{Decision, SampledUndefined};
     pub mod claim;
     pub mod settle {
         pub mod vocabulary;

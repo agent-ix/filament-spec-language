@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The decision and bound-comparison data a statistical verdict and a claim's
-//! wire bound carry, owned by the shared wire layer; `statistical` re-exports
+//! wire bound carry, owned by model-check data; `statistical` re-exports
 //! them at their public path.
 
 use crate::model_check::counterexample::UndefinedEvaluation;

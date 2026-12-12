@@ -693,20 +693,26 @@ mod scalar;
 /// Wire values shared by the replay readers and writers.
 pub mod shared_wire {
     pub(crate) use fsl_replay_base::shared_wire::{
-        bound, diagnostic, identity_from_wire, identity_octets, kernel_diagnostic_fields,
+        diagnostic, identity_from_wire, identity_octets, kernel_diagnostic_fields,
         kernel_diagnostic_pair, model_step, request_clocks, validate_diagnostic_context,
         SAMPLE_AUTHORITY,
     };
     pub use fsl_replay_base::shared_wire::{
-        graph_evidence, join_pointer_with, node_id_text, protocol_send_record_wire,
+        join_pointer_with, node_id_text, protocol_send_record_wire,
         protocol_send_record_wire_with_budget, protocol_transition_wire,
         protocol_transition_wire_with_budget, protocol_wire_from_native, state_key_from_text,
-        state_key_text, typed_value_wire, BoundForm, DbmBound, DiagnosticItemContext,
+        state_key_text, typed_value_wire, DbmBound, DiagnosticItemContext,
         DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
-        DiagnosticStreamReservation, DiagnosticWhere, LocatedReason, ProbabilisticBound,
+        DiagnosticStreamReservation, DiagnosticWhere, LocatedReason,
         RationalObject, RecordedDiagnosticCause, RecordedDiagnosticStream, StateLocus,
         TransitionIdentity, WireDefect, WireDefectKind,
     };
+    pub mod bound {
+        pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
+        pub use fsl_replay_base::model_check::bound::verdict;
+    }
+    pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
+    pub use fsl_replay_base::model_check::graph_evidence as graph_evidence;
 }
 pub use shared_wire::diagnostic::output_admission_catalog;
 pub use shared_wire::{

@@ -30,7 +30,7 @@ use fsl_replay_base::outcome::locus::WireLocusExt as _;
 use fsl_replay_base::outcome::locus::WireNodeExt as _;
 use fsl_replay_base::proof_result::IncompleteCauseExt as _;
 use fsl_replay_base::proof_result::RetainedUncertifiedProofExt as _;
-use fsl_replay_base::shared_wire::bound::verdict::UndecidedCauseExt as _;
+use fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt as _;
 pub use crate::proof_result::RecordingObservationStorage;
 /// Public accounting types.
 pub mod accounting {

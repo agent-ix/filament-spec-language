@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 
 use super::claim::{Coverage, MeasureValue, StatisticalMethod, VerdictBound};
 use crate::model_check::counterexample::UndefinedEvaluation;
-use crate::shared_wire::bound::verdict::{Decision, SampledUndefined};
+use crate::model_check::bound::verdict::{Decision, SampledUndefined};
 
 /// A claim's confidence parameters (ADR-024 PF-10): the error bounds `α`
 /// and `β` and the indifference half-width `ι`, each in `(0, 1)`.

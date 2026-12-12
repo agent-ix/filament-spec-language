@@ -36,7 +36,7 @@ use crate::model_check::settle::{
     row_stopped_run, row_unsupported, Execution, ResultLabel, Row, Truth, EXPLICIT_STATE,
     K_INDUCTION,
 };
-use crate::witness::FamilyPayload;
+use fsl_replay_base::witness_payload::FamilyPayload;
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::Cancel;
 use fsl_eval::simulation::TransitionSystem;
