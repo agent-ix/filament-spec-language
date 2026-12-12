@@ -507,6 +507,7 @@ pub trait ReferenceScopeExt: Sized {
 }
 
 impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
+    #[implements("FR-277-AC-14")]
     fn retain_charged_value(&mut self, value: Value) -> Result<ReferenceOutput, ReferenceCodecError> {
         self.retain_value(value)
     }
