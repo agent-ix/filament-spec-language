@@ -174,7 +174,12 @@ impl Policy {
             ] {
                 let mut seen = BTreeSet::new();
                 for edge in edges {
-                    if !known.contains(edge.as_str()) {
+                    if !known.contains(edge.as_str())
+                        && policy
+                            .governed_prefixes
+                            .iter()
+                            .any(|prefix| edge.starts_with(prefix))
+                    {
                         return Err(invalid(format!(
                             "{} has unknown {kind} policy target {edge}",
                             rule.name
