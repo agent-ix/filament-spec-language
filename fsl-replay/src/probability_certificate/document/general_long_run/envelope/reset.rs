@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The existing General envelope in its exact conditional-reset proof role.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::super::super::scheduler_choice::{read_scheduler_choice, Alternative, Randomized};
 use super::*;
 

@@ -4,14 +4,14 @@
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use ix_trace_rs::implements;
 
-mod vocabulary;
+use fsl_replay_base::certificate::task_product::vocabulary;
 pub use vocabulary::{
     TaskArrivalKind, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate, TaskQueueBound,
     TaskSubtraction, TaskTimeProgress,
 };
 
-mod key;
+use fsl_replay_base::certificate::task_product::key;
 mod replay;
 pub(crate) mod wire;
 

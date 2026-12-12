@@ -24,9 +24,9 @@
 //! `["window", H, w]` slot as a time axis: with every model clock at its
 //! cap, a delay that advances only `w` would otherwise read as zero-time,
 //! and a positive-time closed class would be made a time-lock, valued, and
-//! then pass the absorption search. The absorption search does not make up
-//! for that reading; the `timed_axes` window-slot unit tests guard it.
+//! then pass the absorption search. The `timed_axes` window-slot tests guard this reading.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::probabilistic::Bound;

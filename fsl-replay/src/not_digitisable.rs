@@ -11,7 +11,7 @@ use fsl_foundation::Span;
 use fsl_semantics::source::TimedSite;
 use ix_trace_rs::implements;
 
-mod vocabulary;
+use fsl_replay_base::not_digitisable::vocabulary;
 pub use vocabulary::{NotDigitisable, NotDigitisableRule};
 
 /// The first strict constraint excluded by the digital closed-subject theorem,

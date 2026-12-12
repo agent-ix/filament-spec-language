@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The closed General initial-envelope document. Decoding establishes no source premise.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::super::scheduler_choice::{read_scheduler_choice, write_scheduler_choice};
 use super::super::{
     canonical, check_scalar, exceeded, fairness, long_run, ratio_checked, ExactProbabilityValue,

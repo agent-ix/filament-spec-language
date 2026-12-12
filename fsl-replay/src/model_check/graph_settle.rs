@@ -13,6 +13,7 @@
 //! built by FR-127's own row builders, so the two maps settle each shared
 //! row alike.
 
+use fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcomeExt as _;
 use filament_exact::Cancel;
 use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
@@ -39,7 +40,7 @@ use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
 
-mod vocabulary;
+use fsl_replay_base::model_check::graph_settle::vocabulary;
 pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
 
 pub use crate::proof_result::state_graph_record::StateGraphRecord;
@@ -108,12 +109,7 @@ fn settle_shared_state_graph(
         &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<StateGraphRecord, ModelCheckSettlementError> {
-    let StateGraphSettlementContext {
-        method,
-        subject,
-        claim,
-        temporal_clock_selections,
-    } = context;
+    let (method, subject, claim, temporal_clock_selections) = vocabulary::settlement_inputs(context);
     let walks_stopped = instance.walks_stopped;
     let initial = subject.simulation.initial.len();
     // FR-410 "Behavior": a claim the request's recompiled package gives no

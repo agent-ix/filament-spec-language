@@ -5,6 +5,7 @@
 //! its initial states and whether it is timed. Nothing here is taken from the
 //! route that produced the document.
 
+use fsl_replay_base::outcome::locus::WireLocusExt as _;
 use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{EffectiveId, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;

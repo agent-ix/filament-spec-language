@@ -9,7 +9,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::ExpansionStop;
 use ix_trace_rs::implements;
 
-mod vocabulary;
+use fsl_replay_base::plan_certificate::types::vocabulary;
 pub use vocabulary::{
     Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanOutcome,
     PlanScenario, StepTotal,

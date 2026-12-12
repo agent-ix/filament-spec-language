@@ -14,7 +14,7 @@ use super::ScalarIdentityMismatch;
 use crate::scalar::{OperandIdentity, ScalarOperand, ScalarOperation};
 use filament_semantic_value::declaration::EqualityOperator;
 
-pub(crate) mod walk;
+pub(crate) use fsl_replay_spine::execute::scalar_site::walk;
 
 pub(crate) use walk::{applies, in_body};
 

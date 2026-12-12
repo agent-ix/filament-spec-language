@@ -1,0 +1,29 @@
+# ADR-039 rank-0 source ownership after the base crate is cut.
+version = 1
+source = "fsl-replay-base/src"
+
+[ratchet]
+upward = 0
+sideways = 0
+scc_modules = 14
+items_upward = 0
+items_sideways = 0
+
+[[crates]]
+name = "envelopes"
+package = "fsl-replay-base"
+rank = 0
+# Mixed parents contain only their base-owned children in this source root.
+# Their higher children remain in the facade source and its ownership plan.
+paths = [
+    "bounds", "certificate", "contract_check", "exact_probabilistic", "execute",
+    "fault", "heavy_test", "hybrid_replay", "id_text", "identity",
+    "instance_records", "limits", "model_check", "not_digitisable",
+    "outcome", "outcome_selection_pair_test", "plan_certificate",
+    "plan_certificate_transport", "probability_certificate", "product_action",
+    "proof_result", "protocol_analysis", "reference_budget", "reference_codec", "refinement",
+    "request", "result", "shared_wire", "solver_status", "spine", "statistical",
+    "supplied_limits", "target", "task_transition", "test_clock_reference",
+    "test_support", "timed", "value_check", "witness", "witness_entry_name",
+    "written_operation",
+]

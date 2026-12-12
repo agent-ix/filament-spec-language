@@ -542,8 +542,7 @@ fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_l
         ClauseRunSource::Program { bytes, .. } => {
             std::str::from_utf8(bytes).expect("the test unit is UTF-8")
         }
-        #[cfg(feature = "filament-extraction")]
-        ClauseRunSource::Extracted(_) => panic!("the test uses a source program"),
+        _ => panic!("the test uses a source program"),
     };
     let argument_start = source
         .find("InUnit(x)")

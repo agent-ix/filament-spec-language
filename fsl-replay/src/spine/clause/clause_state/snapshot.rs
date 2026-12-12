@@ -15,6 +15,7 @@
 //! as environments. Position 0's bytes are kept to resolve `over` again from
 //! the state's bytes.
 
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use filament_checked::model::temporal::FormulaNode;
 use filament_exact::Meter;
 use fsl_eval::temporal::{

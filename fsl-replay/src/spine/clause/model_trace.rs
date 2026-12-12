@@ -9,6 +9,8 @@
 //! clause over the reconstructed states on the one evaluator a replayed
 //! counterexample uses (FR-329 `Lasso::Model`).
 
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
+use fsl_replay_spine::replay_model_input::PackageModelCheckInputExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;

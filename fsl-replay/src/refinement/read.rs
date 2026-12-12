@@ -8,7 +8,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::ExpansionStop;
 use ix_trace_rs::implements;
 
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::refinement::read::vocabulary;
 use vocabulary::{
     MappingExpression, MappingExpressionView, RefinementRead, RefinementWorld, RefinementWorldView,
 };
@@ -110,6 +110,7 @@ use crate::refinement_cas as refinement_fixture;
 
 #[cfg(test)]
 mod tests {
+use fsl_replay_spine::application::CheckedClosureHandleExt as _;
     use super::*;
     use crate::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
     use crate::model_check::refinement_replay::replay_timed_refinement_trace;

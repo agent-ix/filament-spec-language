@@ -26,6 +26,7 @@
 //! (ADR-023 XC-1), so the `step-relation` form always settles
 //! `no-implementation-engine`.
 
+use fsl_replay_base::contract_check::vocabulary::ContractCaseExt as _;
 pub use crate::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
@@ -51,7 +52,7 @@ use ix_trace_rs::implements;
 
 mod entry;
 pub mod state_read;
-mod vocabulary;
+use fsl_replay_base::contract_check::vocabulary;
 pub use entry::{read_contract_counterexample_document, replay_contract_counterexample};
 pub use vocabulary::{
     CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,

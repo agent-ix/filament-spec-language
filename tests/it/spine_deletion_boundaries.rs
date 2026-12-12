@@ -117,17 +117,19 @@ fn fr521_local_deletion_rows_match_the_named_row_two_gate() {
 #[test]
 fn spine_crates_do_not_import_the_retained_root_frontend_or_protocol_reader() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"));
-    assert_absent(
-        &workspace.join("fsl-replay/src/spine"),
-        &[
-            "parse_native",
-            "parse_native_source",
-            "syntax::composed",
-            "linking::composed",
-            "checking::composed",
-        ],
-    );
-    for crate_name in ["fsl-package", "fsl-eval", "fsl-replay"] {
+    for directory in ["fsl-replay/src/spine", "fsl-replay-spine/src/spine"] {
+        assert_absent(
+            &workspace.join(directory),
+            &[
+                "parse_native",
+                "parse_native_source",
+                "syntax::composed",
+                "linking::composed",
+                "checking::composed",
+            ],
+        );
+    }
+    for crate_name in ["fsl-package", "fsl-eval", "fsl-replay", "fsl-replay-base", "fsl-replay-spine"] {
         assert_absent(
             &workspace.join(crate_name).join("src"),
             &[

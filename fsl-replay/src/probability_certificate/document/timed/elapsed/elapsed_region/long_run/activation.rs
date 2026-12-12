@@ -255,6 +255,7 @@ pub(super) fn observation_at_point(
 
 #[cfg(test)]
 mod tests {
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use filament_exact::{Integer, Rational};
     use ix_trace_rs::trace;

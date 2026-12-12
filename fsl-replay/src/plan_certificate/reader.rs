@@ -48,7 +48,7 @@ use super::types::{
     RuleStop, StepTotal,
 };
 
-mod vocabulary;
+use fsl_replay_base::plan_certificate::reader::vocabulary;
 pub use vocabulary::PlanReaderError;
 
 /// One step argument in its canonical value order (FSpec FR-804).
@@ -1976,10 +1976,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         index: usize,
     ) -> Result<Option<StepTotal>, RuleStop> {
         Ok(self.step_cost_value(plan, index)?.and_then(|value| {
-            Self::exact(&value).map(|exact| StepTotal {
-                value: exact,
-                carried: Some(value),
-            })
+            Self::exact(&value).map(|exact| fsl_replay_base::plan_certificate::types::vocabulary::retained_step(exact,value))
         }))
     }
 
@@ -1993,12 +1990,12 @@ impl PlanRules for CheckedPlanReader<'_> {
         let Some(index) = plan.steps.len().checked_sub(1) else {
             return Ok(None);
         };
-        let Some(summand) = cost.carried.clone() else {
+        let Some(summand) = fsl_replay_base::plan_certificate::types::vocabulary::retained_value(&cost).cloned() else {
             self.fault
                 .get_or_insert_with(|| "an exact step cost lost its admitted payload".to_owned());
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
         };
-        if index > 0 && total.carried.is_none() {
+        if index > 0 && fsl_replay_base::plan_certificate::types::vocabulary::retained_value(&total).is_none() {
             self.fault
                 .get_or_insert_with(|| "a typed step total lost its admitted payload".to_owned());
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
@@ -2010,7 +2007,7 @@ impl PlanRules for CheckedPlanReader<'_> {
             .unwrap_or(ValueType::Integer);
         let added = collections::sum_exact(
             &value_type,
-            total.carried.clone(),
+            fsl_replay_base::plan_certificate::types::vocabulary::retained_value(&total).cloned(),
             summand,
             &mut self.system.evaluation_meter(),
         );
@@ -2030,10 +2027,7 @@ impl PlanRules for CheckedPlanReader<'_> {
                     });
                     return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
                 };
-                Ok(Some(StepTotal {
-                    value: exact,
-                    carried: Some(value),
-                }))
+                Ok(Some(fsl_replay_base::plan_certificate::types::vocabulary::retained_step(exact,value)))
             }
             Err(Halt::Stop(ValueStop::Incomplete(incomplete))) => {
                 Err(self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))

@@ -12,37 +12,37 @@
 //! simulation record ([`step_settle`], FR-146). The engine itself is
 //! `fsl-analyze`'s; nothing here names it.
 
-pub(crate) mod counterexample;
+pub(crate) use fsl_replay_base::model_check::counterexample;
 mod derivation;
 pub(crate) use derivation::Derived;
 pub(crate) use derivation::{decisive_package_stop, decisive_stop};
 pub(crate) use derivation::{derive_package_separating_witness, derive_separating_witness};
 pub(crate) mod digital_state_graph;
-pub(crate) mod existential_outcome;
+pub(crate) use fsl_replay_base::model_check::existential_outcome;
 pub(crate) mod existential_settle;
 pub(crate) mod finite_hyper_replay;
 pub(crate) mod graph_evidence_read;
 mod graph_hyper;
 pub(crate) mod graph_replay;
 pub(crate) mod graph_settle;
-pub(crate) mod hyper_counterexample;
-pub(crate) mod hyper_outcome;
+pub(crate) use fsl_replay_base::model_check::hyper_counterexample;
+pub(crate) use fsl_replay_base::model_check::hyper_outcome;
 pub(crate) mod hyper_replay;
 pub(crate) mod hyper_settle;
-pub(crate) mod hyper_smt_outcome;
+pub(crate) use fsl_replay_base::model_check::hyper_smt_outcome;
 pub(crate) mod hyper_smt_query;
-pub(crate) mod identity;
-pub(crate) mod item;
-pub(crate) mod limits;
-pub(crate) mod outcome;
+pub(crate) use fsl_replay_base::model_check::identity;
+pub(crate) use fsl_replay_base::model_check::item;
+pub(crate) use fsl_replay_base::model_check::limits;
+pub(crate) use fsl_replay_base::model_check::outcome;
 pub(crate) mod race_replay;
 pub(crate) mod refinement_replay;
 pub(crate) mod refinement_settle;
 pub(crate) mod replay;
 pub(crate) mod settle;
 pub(crate) mod smt_query;
-pub(crate) mod state_graph;
+pub(crate) use fsl_replay_base::model_check::state_graph;
 pub(crate) mod step_safety;
 pub(crate) mod step_settle;
-pub(crate) mod subject_identity;
+pub(crate) use fsl_replay_base::model_check::subject_identity;
 pub(crate) mod trace_engine;

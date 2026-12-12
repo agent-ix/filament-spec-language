@@ -14,6 +14,7 @@
 //! the `row` of a `Step { row }` query is the row's position among the
 //! refinement's rows as written.
 
+use fsl_replay_spine::application::CheckedClosureHandleExt as _;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{NodeKey, ScalarLimits};
 use fsl_eval::model_subject::ModelSubject;
@@ -365,70 +366,4 @@ fn query_subject<'a>(
     }
 }
 
-/// Why [`CheckedClosureHandle::refinement_node_key`] gave no key.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[non_exhaustive]
-pub enum RefinementKeyRefusal {
-    /// The closure declares nothing named `name`.
-    #[error("the closure declares no refinement named {name}")]
-    UnknownName {
-        /// The requested declared name.
-        name: String,
-    },
-    /// `name` is declared, but it is a state clause and not a refinement.
-    #[error("{name} is declared, but not as a refinement")]
-    NotARefinement {
-        /// The requested declared name.
-        name: String,
-    },
-    /// The named refinement has no emitted node.
-    #[error("the refinement does not emit: {invariant}")]
-    NotEmitted {
-        /// The broken invariant.
-        invariant: &'static str,
-    },
-}
-
-impl CheckedClosureHandle {
-    /// The node key of the refinement declared as `name`, resolved from the
-    /// closure.
-    ///
-    /// # Errors
-    ///
-    /// [`RefinementKeyRefusal`] for a name the closure does not declare, a
-    /// name declared as another kind, or a refinement with no emitted node.
-    pub fn refinement_node_key(&self, name: &str) -> Result<NodeKey, RefinementKeyRefusal> {
-        use filament_checked::model::refinement::RefinementEmissionFailure;
-        let graph = self.checked_package().checker_record();
-        let Some(refinement) = graph
-            .checked()
-            .refinements()
-            .iter()
-            .find(|refinement| refinement.name() == name)
-        else {
-            return Err(if graph.checked().state_clause(name).is_some() {
-                RefinementKeyRefusal::NotARefinement {
-                    name: name.to_owned(),
-                }
-            } else {
-                RefinementKeyRefusal::UnknownName {
-                    name: name.to_owned(),
-                }
-            });
-        };
-        refinement
-            .emission()
-            .map(|emission| emission.identity().clone())
-            .map_err(|error| RefinementKeyRefusal::NotEmitted {
-                invariant: match error {
-                    RefinementEmissionFailure::MissingSubject => {
-                        "the refinement selects its model subjects"
-                    }
-                    RefinementEmissionFailure::MissingRows => {
-                        "the refinement rows are lowered to node keys"
-                    }
-                    _ => "the refinement emits its V2 body",
-                },
-            })
-    }
-}
+pub use fsl_replay_spine::application::RefinementKeyRefusal;

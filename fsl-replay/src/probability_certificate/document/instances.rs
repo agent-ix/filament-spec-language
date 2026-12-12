@@ -20,6 +20,7 @@
 //! free delays, statistical evidence, a form other than unbounded
 //! `eventually`, timed claims and fairness sets.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 use filament_canonical::Encode;
 use filament_checked::model::state_graph::StatePredicate;

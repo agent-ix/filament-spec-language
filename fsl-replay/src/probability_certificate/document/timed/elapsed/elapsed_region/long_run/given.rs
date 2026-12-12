@@ -1912,6 +1912,7 @@ fn queue_symbolic_post(
 
 #[cfg(test)]
 mod tests {
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 

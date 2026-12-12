@@ -1,7 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Request wire decoding and upper-layer replay entry adapters.
 
+use fsl_replay_base::identity::DefinitionSourceRefExt as _;
+use fsl_replay_base::limits::AccountingLimitsExt as _;
+use fsl_replay_base::limits::spine_limits::StageLimitsExt as _;
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_base::request::ReplayRequestExt as _;
+use fsl_replay_base::request::package::ReplayPackageExt as _;
+use fsl_replay_base::target::ReplayTargetMembersExt as _;
+use fsl_replay_base::witness::ReplaySourceExt as _;
 use super::*;
+use fsl_replay_base::request::package;
+use filament_contract_model::CheckedRefinementInternal;
+use std::collections::BTreeMap;
+
+use filament_exact::ScalarLimits;
+
+use crate::bounds::{BoundExceeded, ReplayLimits};
+use crate::identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, SourceRefWire};
+use crate::target::{
+    ModelSubjectTarget, ReplayOverBinding, ReplayTarget, ReplayTargetConversionRefusal,
+    RequestTargetWire, TargetMember, TargetSelectionRefusal,
+};
+use crate::witness::ReplaySource;
+use filament_semantic_value::supplied_stop::SuppliedLimits;
+use filament_semantic_value::value_path::InvocationDocumentRef;
+use filament_semantic_value::value_path::ObservationIdentity;
+use fsl_foundation::BackendId;
+use fsl_foundation::Code;
+use fsl_foundation::SettingName;
+use fsl_package_base::ObligationIdentity;
+use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
 impl ReplayRequestWire {
@@ -486,7 +515,7 @@ fn decode_with_target(
     } = wire.package.descriptor()?;
     let sources = sources
         .into_iter()
-        .map(DefinitionSourceRef::from_wire)
+        .map(|wire: SourceRefWire| DefinitionSourceRef::from_wire(wire))
         .collect::<Vec<_>>();
 
     let dependencies = wire
@@ -499,13 +528,13 @@ fn decode_with_target(
             let sources = entry
                 .sources
                 .into_iter()
-                .map(DefinitionSourceRef::from_wire)
+                .map(|wire: SourceRefWire| DefinitionSourceRef::from_wire(wire))
                 .collect::<Vec<_>>();
-            Ok::<_, ReplayRequestRefusal>(DependencyEntry {
+            Ok::<_, ReplayRequestRefusal>(fsl_replay_base::request::decoded_dependency(
                 identity,
                 sources,
-                refinement_internals: entry.refinement_internals,
-            })
+                entry.refinement_internals,
+            ))
         })
         .collect::<Result<Vec<_>, _>>()?;
 
@@ -516,9 +545,9 @@ fn decode_with_target(
         .enumerate()
         .map(|(index, source)| (format!("sources[{index}]"), source))
         .chain(dependencies.iter().enumerate().flat_map(|(index, entry)| {
-            entry.sources.iter().map(move |source| {
+            entry.sources().iter().map(move |source| {
                 (
-                    format!("dependencies[{index}] ({})", entry.identity.as_str()),
+                    format!("dependencies[{index}] ({})", entry.identity().as_str()),
                     source,
                 )
             })
@@ -530,7 +559,7 @@ fn decode_with_target(
         }
     };
 
-    Ok(ReplayRequest::from_decoded_parts(ReplayRequestParts {
+    Ok(ReplayRequest::from_decoded_parts(fsl_replay_base::request::ReplayRequestParts {
         encoded_input_bytes,
         package: wire.package,
         package_name,
@@ -571,56 +600,51 @@ fn decode_with_target(
 pub fn to_wire(
     request: &ReplayRequest,
 ) -> Result<ReplayRequestWire, ReplayTargetConversionRefusal> {
-    if request.model_subject_target.is_some() {
+    if request.model_subject_target().is_some() {
         return Err(ReplayTargetConversionRefusal::ModelSubject);
     }
-    let mut replay_target = match request.replay_target.clone() {
+    let mut replay_target = match request.replay_target().cloned() {
         Some(target) => RequestTargetWire::try_from(target)?,
         None => RequestTargetWire::default(),
     };
-    replay_target.over = request.over.clone();
+    replay_target.over = request.over().cloned();
     Ok(ReplayRequestWire {
-        package: request.package.clone(),
-        profile_selections: request.profile_selections.clone(),
+        package: request.package().clone(),
+        profile_selections: request.profile_selections().to_vec(),
         dependencies: request
-            .dependencies
+            .dependencies()
             .iter()
             .map(|entry| DependencyEntryWire {
-                identity: entry.identity.as_str().to_owned(),
+                identity: entry.identity().as_str().to_owned(),
                 sources: entry
-                    .sources
+                    .sources()
                     .iter()
                     .map(DefinitionSourceRef::to_wire)
                     .collect(),
-                refinement_internals: entry.refinement_internals.clone(),
+                refinement_internals: entry.refinement_internals().map(<[_]>::to_vec),
             })
             .collect(),
         replay_target,
-        source: request.source.clone(),
-        invocation: request.invocation.clone(),
-        observation: request.observation.clone(),
-        source_invocation: request.source_invocation.clone(),
-        certificate: request.hybrid_certificate.clone(),
-        obligation_identity: request.obligation_identity.clone(),
-        backend: request.backend.as_str().to_owned(),
-        state_environment: request.state_environment.clone(),
-        accounting_limits: request.accounting_limits,
-        stage_limits: request.stage_limits.to_wire(),
-        supplied_limits: Some(request.supplied_limits),
-        object_environment: request.object_environment.clone(),
-        declared_domains: request.declared_domains.clone(),
+        source: request.source().clone(),
+        invocation: request.invocation().cloned(),
+        observation: request.observation().cloned(),
+        source_invocation: request.source_invocation().cloned(),
+        certificate: request.hybrid_certificate().cloned(),
+        obligation_identity: request.obligation_identity(),
+        backend: request.backend().as_str().to_owned(),
+        state_environment: request.state_environment().clone(),
+        accounting_limits: request.accounting_limits(),
+        stage_limits: request.stage_limits().to_wire(),
+        supplied_limits: Some(request.supplied_limits()),
+        object_environment: request.object_environment().cloned(),
+        declared_domains: request.declared_domains().to_vec(),
         documents: request
-            .byte_provision
-            .documents
-            .iter()
-            .map(|bytes| bytes.as_ref().clone())
+            .byte_provision().documents().map(<[u8]>::to_vec)
             .collect(),
         byte_provision: request
-            .byte_provision
-            .entries
-            .iter()
+            .byte_provision().entries()
             .map(|(authority, identity, bytes)| {
-                (authority.clone(), identity.clone(), bytes.as_ref().clone())
+                (authority.to_owned(), identity.to_owned(), bytes.to_vec())
             })
             .collect(),
     })

@@ -33,27 +33,45 @@ consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
 
 [ratchet]
-upward = 4
+upward = 2
 sideways = 0
-scc_modules = 19
-items_upward = 101
+scc_modules = 14
+items_upward = 3
 items_sideways = 0
 
 [[crates]]
 name = "envelopes"
 package = "fsl-replay-base"
 rank = 0
-# FrameOperation is target-owned; witness re-exports its existing public path.
-# ObjectEnvironmentRef is plain request data; its JSON reader and document writer stay at spine rank.
+# The facade retains these bindings as explicit imports of rank-0 definitions.
+# replay-base-split.toml covers the physical source. Longest-prefix exceptions
+# still identify upper implementations in the mixed parents.
 paths = [
+    # Facade bindings whose definitions are in the extracted vocabulary.
+    "outcome::Derived",
+    "outcome::ModelCounterexampleWire",
+    "outcome::ProtocolCounterexampleWire",
+    "outcome::ProtocolWire",
+    "outcome::ProtocolWireStep",
+    "outcome::binding_wire",
+    "outcome::model_clause_wire",
+    "outcome::protocol_step_members_with",
+    "outcome::snapshot_admission_locus",
+    "outcome::task_source_transition_wire",
+    "outcome::write_protocol_temporal",
+    "outcome::write_temporal",
+    "spine::protocol_structure::StructureError",
+    "statistical::settle::NotStatisticalRequest",
+    "statistical::settle::StatisticalRecord",
+    "statistical::settle::SubjectLimits",
     "bounds", "fault", "heavy_test", "id_text", "identity", "request",
     "limits", "proof_result", "reference_budget", "result", "result::identity_admission",
     "written_operation",
-    "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
+    "shared_wire", "solver_status", "supplied_limits", "target",
     "witness", "witness_entry_name",
     "exact_probabilistic", "plan_certificate_transport", "product_action", "reference_codec",
     "task_transition", "timed",
-    "test_support", "outcome_selection_pair_test",
+    "test_support",
     "model_check::counterexample", "model_check::existential_outcome",
     "model_check::hyper_counterexample", "model_check::hyper_outcome",
     "model_check::hyper_smt_outcome", "model_check::identity", "model_check::item",
@@ -165,10 +183,7 @@ paths = [
     # Model-trace subject, settlement, value and result records consumed by
     # the protocol engine; replay behavior remains at certificate rank.
     "model_check::replay::vocabulary",
-    # The FR-621 fold's values, the value-check domains, verdicts and
-    # `ReproducedViolation` evidence token with the domain's owned operations,
-    # and the `not_digitisable` member; the fold, target selection and rules
-    # stay at their ranks.
+    # The value checker retains ReproducedViolation and its private constructor.
     "instance_records::vocabulary", "value_check::vocabulary",
     "value_check::domain_walk", "not_digitisable::vocabulary",
     # The refinement position, history, step-verdict and simulation
@@ -221,7 +236,7 @@ paths = [
     "probability_certificate::region_key::claim_clock_cap",
     "probability_certificate::region_key::claim_clock_place",
     "certificate::timed_explore", "proof_result::plugin_read",
-    "request::decoder",
+    "request::decoder", "request::host_allocation_tests",
     "refinement", "contract_check", "not_digitisable",
     "execute::recompile", "execute::refusal",
     "model_check::finite_hyper_replay", "model_check::graph_evidence_read",
@@ -234,8 +249,8 @@ name = "clause"
 package = "fsl-replay-clause"
 rank = 4
 paths = [
-    "canonical_atom", "clause_evaluation", "spine::clause", "spine::native_result::clause_report",
-    "spine::refinement::clause_report",
+    "canonical_atom", "clause_evaluation", "spine::clause", "spine::native_result", "spine::clause_type_spelling",
+    "spine::refinement",
 ]
 
 [[crates]]

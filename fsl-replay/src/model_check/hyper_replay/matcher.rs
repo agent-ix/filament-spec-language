@@ -236,7 +236,7 @@ mod tests {
 
     fn fixture(condition: &str) -> ComposedUnit {
         let packages = fsl_model_intake::package_input([
-            crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
+            crate::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
         ])
         .expect("the original ConfigVersion domain admits");
         let source = format!(
@@ -351,7 +351,7 @@ mod tests {
         let unit = fixture("a.step.op = b.step.op");
         let clause = &unit.package.checked().hyper_clauses()[0];
         let packages = fsl_model_intake::package_input([
-            crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
+            crate::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
         ])
         .expect("the original domain admits");
         let read_limits =

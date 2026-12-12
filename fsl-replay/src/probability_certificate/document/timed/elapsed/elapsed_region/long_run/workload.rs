@@ -614,6 +614,7 @@ pub(super) fn dispatch(
 
 #[cfg(test)]
 pub(in crate::probability_certificate) mod tests {
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
     use ix_trace_rs::trace;
 

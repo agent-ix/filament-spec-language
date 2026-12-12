@@ -5,6 +5,7 @@
 //! from the compiled package, with the unit's source, the domain package and
 //! the observation documents in the byte provision.
 
+use crate::execute::refusal::ReplayTargetExt as _;
 use super::frame::object;
 use super::frame_replay::{
     config_version_unit, packet, request, unit_for, wire, witness_source, Unit, IDENTITY,

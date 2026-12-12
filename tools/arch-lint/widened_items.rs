@@ -5,7 +5,9 @@
 //! `<facade>-*`. A widened item is a `#[doc(hidden)] pub` item of a split
 //! crate. Paths are read from `use` trees, paths, method calls and field
 //! accesses outside test code; paths inside macro bodies are not read, and a
-//! member's caller is matched by the member's name.
+//! member's caller is matched by the member's name. During a staged cut,
+//! a caller still in the facade must belong to a higher-ranked module or
+//! item in the selected plan; a facade import alone is not a caller.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -25,7 +27,7 @@ const REEXPORT_HOPS: usize = 16;
 pub struct WidenedRow {
     /// The widened item.
     pub item: String,
-    /// The higher split package that names it.
+    /// The higher split package, or facade holding a higher-ranked caller.
     pub caller: String,
 }
 
@@ -39,21 +41,53 @@ struct Source {
 #[derive(Default)]
 struct Scan {
     hidden: BTreeSet<Vec<String>>,
+    /// Members of an extension trait and the lexical scopes that import it.
+    traits: BTreeMap<Vec<String>, BTreeSet<String>>,
+    extensions: BTreeMap<Vec<String>, BTreeSet<Vec<String>>>,
     /// Exported path to the path it re-exports.
     reexports: BTreeMap<Vec<String>, Vec<String>>,
+    /// Private imports can be named through a parent path by another module.
+    /// Resolve them for callers without treating them as public exports.
+    aliases: BTreeMap<Vec<String>, Vec<String>>,
     /// Targets of glob re-exports.
     globs: Vec<Vec<String>>,
+    /// Imports count for existing physical split-package callers, but do not
+    /// establish the rank of a caller still in the facade.
+    imported: BTreeSet<Vec<String>>,
+    /// References by lexical module/item path, without the crate prefix.
+    callers: BTreeMap<Vec<String>, References>,
+}
+
+#[derive(Default)]
+struct References {
     named: BTreeSet<Vec<String>>,
     members: BTreeSet<String>,
 }
 
+impl References {
+    #[implements("FR-059-AC-25")]
+    fn calls(&self, item: &[String], member: bool) -> bool {
+        self.named
+            .range(item.to_vec()..)
+            .next()
+            .is_some_and(|path| path.starts_with(item))
+            || (member
+                && item
+                    .last()
+                    .is_some_and(|name| self.members.contains(name.as_str())))
+    }
+}
+
 /// Check the widened items of `facade`'s split crates. `ranks` gives the rank
-/// of each split package the plan names. Returns one line per violation.
+/// of each split package the plan names; `facade_ranks` gives all of the
+/// plan's module/item prefixes, relative to its source root. Returns one
+/// line per violation.
 #[implements("FR-059-AC-25")]
 pub fn check(
     root: &Path,
     facade: &str,
     ranks: &BTreeMap<String, u8>,
+    facade_ranks: &BTreeMap<Vec<String>, u8>,
     rows: &[WidenedRow],
 ) -> Result<Vec<String>, String> {
     let packages = packages(root)?;
@@ -80,6 +114,7 @@ pub fn check(
             continue;
         }
         let scan = scan(&name.replace('-', "_"), &package.root)?;
+        reexports.extend(scan.aliases.clone());
         reexports.extend(scan.reexports.clone());
         if name == facade {
             facade_scan = scan;
@@ -88,6 +123,52 @@ pub fn check(
         }
     }
 
+    // Resolve each use site once. A path to an associated item names its
+    // owner too. A bare import still contributes no facade call.
+    for scan in scans.values_mut().chain(std::iter::once(&mut facade_scan)) {
+        for references in scan.callers.values_mut() {
+            references.named = references
+                .named
+                .iter()
+                .map(|path| follow(&reexports, path))
+                .collect();
+        }
+    }
+    // An extension trait is used only where a scope imports the trait and
+    // a caller in that scope actually refers to one of its members.
+    for (scope, imports) in &facade_scan.extensions {
+        for import in imports {
+            let target = follow(&reexports, import);
+            let Some(names) = scans.values().find_map(|scan| scan.traits.get(&target)) else {
+                continue;
+            };
+            for (_, references) in facade_scan
+                .callers
+                .range_mut(scope.clone()..)
+                .take_while(|(path, _)| path.starts_with(scope))
+            {
+                if !names.is_disjoint(&references.members)
+                    || references
+                        .named
+                        .iter()
+                        .any(|path| path.last().is_some_and(|name| names.contains(name)))
+                {
+                    references.named.insert(target.clone());
+                }
+            }
+        }
+    }
+    let facade_callers: Vec<_> = facade_scan
+        .callers
+        .iter()
+        .filter_map(|(caller, references)| {
+            facade_ranks
+                .iter()
+                .filter(|(prefix, _)| caller.starts_with(prefix.as_slice()))
+                .max_by_key(|(prefix, _)| prefix.len())
+                .map(|(_, rank)| (*rank, references))
+        })
+        .collect();
     let listed: BTreeSet<Vec<String>> = rows.iter().map(|row| segments(&row.item)).collect();
     let hidden: BTreeSet<&Vec<String>> = scans.values().flat_map(|scan| &scan.hidden).collect();
     for item in &hidden {
@@ -119,25 +200,33 @@ pub fn check(
         let definer = scans
             .keys()
             .find(|name| item.first() == Some(&name.replace('-', "_")));
-        let higher = definer
-            .and_then(|name| ranks.get(name))
-            .zip(ranks.get(&row.caller))
-            .is_some_and(|(definer, caller)| caller > definer);
+        let definer_rank = definer.and_then(|name| ranks.get(name));
         let member = item
             .len()
             .checked_sub(2)
             .and_then(|index| item.get(index))
             .is_some_and(|owner| owner.starts_with(char::is_uppercase));
-        let called = scans.get(&row.caller).is_some_and(|scan| {
-            scan.named
-                .iter()
-                .any(|path| follow(&reexports, path) == item)
-                || (member
-                    && item
-                        .last()
-                        .is_some_and(|name| scan.members.contains(name.as_str())))
-        });
-        if !(higher && called) {
+        let called = if row.caller == facade {
+            facade_callers.iter().any(|(caller_rank, references)| {
+                definer_rank.is_some_and(|definer| caller_rank > definer)
+                    && references.calls(&item, member)
+            })
+        } else {
+            let higher = definer_rank
+                .zip(ranks.get(&row.caller))
+                .is_some_and(|(definer, caller)| caller > definer);
+            higher
+                && scans.get(&row.caller).is_some_and(|scan| {
+                    scan.imported
+                        .iter()
+                        .any(|path| follow(&reexports, path) == item)
+                        || scan
+                            .callers
+                            .values()
+                            .any(|references| references.calls(&item, member))
+                })
+        };
+        if !called {
             problems.push(format!(
                 "{}: no caller in the higher crate {}; remove the widening",
                 row.item, row.caller
@@ -278,12 +367,13 @@ fn scan(krate: &str, root: &Path) -> Result<Scan, String> {
     let mut scan = Scan::default();
     for source in sources(&root.join("src"))? {
         let mut module = vec![krate.to_owned()];
-        module.extend(source.module);
+        module.extend(source.module.iter().cloned());
         let mut bindings = Bindings::default();
         bindings.visit_file(&source.file);
         Collector {
             krate,
             module,
+            caller: source.module.clone(),
             owner: None,
             bindings: bindings.0,
             scan: &mut scan,
@@ -344,12 +434,17 @@ fn doc_hidden(attributes: &[syn::Attribute]) -> bool {
 struct Collector<'a> {
     krate: &'a str,
     module: Vec<String>,
+    caller: Vec<String>,
     owner: Option<String>,
     bindings: BTreeMap<String, Vec<String>>,
     scan: &'a mut Scan,
 }
 
 impl Collector<'_> {
+    fn references(&mut self) -> &mut References {
+        self.scan.callers.entry(self.caller.clone()).or_default()
+    }
+
     /// `path` as written, from its crate name.
     fn absolute(&self, path: &[String]) -> Vec<String> {
         let Some((first, rest)) = path.split_first() else {
@@ -391,12 +486,31 @@ impl Collector<'_> {
 
 macro_rules! declared {
     ($($visit:ident: $item:ty, $name:ident . $($ident:ident).+;)*) => {$(
+        #[implements("FR-059-AC-25")]
         fn $visit(&mut self, item: &'ast $item) {
             if walk::test_only(&item.attrs) {
                 return;
             }
             self.declare(&item.vis, &item.attrs, &item.$($ident).+);
+            self.caller.push(item.$($ident).+.to_string());
             syn::visit::$visit(self, item);
+            self.caller.pop();
+        }
+    )*};
+}
+
+// These item kinds already contribute references, but not widened
+// declarations. Preserve that distinction while recording caller ownership.
+macro_rules! scoped {
+    ($($visit:ident: $item:ty, $name:ident . $($ident:ident).+;)*) => {$(
+        #[implements("FR-059-AC-25")]
+        fn $visit(&mut self, item: &'ast $item) {
+            if walk::test_only(&item.attrs) {
+                return;
+            }
+            self.caller.push(item.$($ident).+.to_string());
+            syn::visit::$visit(self, item);
+            self.caller.pop();
         }
     )*};
 }
@@ -404,26 +518,99 @@ macro_rules! declared {
 impl<'ast> Visit<'ast> for Collector<'_> {
     declared! {
         visit_item_fn: syn::ItemFn, item.sig.ident;
-        visit_item_struct: syn::ItemStruct, item.ident;
         visit_item_enum: syn::ItemEnum, item.ident;
         visit_item_const: syn::ItemConst, item.ident;
         visit_item_static: syn::ItemStatic, item.ident;
         visit_item_type: syn::ItemType, item.ident;
-        visit_item_trait: syn::ItemTrait, item.ident;
         visit_impl_item_fn: syn::ImplItemFn, item.sig.ident;
         visit_impl_item_const: syn::ImplItemConst, item.ident;
     }
 
+    #[implements("FR-059-AC-25")]
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        if walk::test_only(&item.attrs) {
+            return;
+        }
+        self.declare(&item.vis, &item.attrs, &item.ident);
+        let mut path = self.module.clone();
+        path.push(item.ident.to_string());
+        let names = item
+            .items
+            .iter()
+            .filter_map(|member| match member {
+                syn::TraitItem::Fn(function) if !walk::test_only(&function.attrs) => {
+                    Some(function.sig.ident.to_string())
+                }
+                syn::TraitItem::Const(constant) if !walk::test_only(&constant.attrs) => {
+                    Some(constant.ident.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        self.scan.traits.insert(path, names);
+        self.caller.push(item.ident.to_string());
+        syn::visit::visit_item_trait(self, item);
+        self.caller.pop();
+    }
+
+    #[implements("FR-059-AC-25")]
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        if walk::test_only(&item.attrs) {
+            return;
+        }
+        self.declare(&item.vis, &item.attrs, &item.ident);
+        self.caller.push(item.ident.to_string());
+        let previous = self.owner.replace(item.ident.to_string());
+        for field in &item.fields {
+            if let Some(name) = &field.ident {
+                if !walk::test_only(&field.attrs) {
+                    self.declare(&field.vis, &field.attrs, name);
+                }
+            }
+        }
+        self.owner = previous;
+        syn::visit::visit_item_struct(self, item);
+        self.caller.pop();
+    }
+
+    #[implements("FR-059-AC-25")]
+    fn visit_field_value(&mut self, field: &'ast syn::FieldValue) {
+        if let syn::Member::Named(name) = &field.member {
+            self.references().members.insert(name.to_string());
+        }
+        syn::visit::visit_field_value(self, field);
+    }
+
+    #[implements("FR-059-AC-25")]
+    fn visit_field_pat(&mut self, field: &'ast syn::FieldPat) {
+        if let syn::Member::Named(name) = &field.member {
+            self.references().members.insert(name.to_string());
+        }
+        syn::visit::visit_field_pat(self, field);
+    }
+
+    scoped! {
+        visit_item_union: syn::ItemUnion, item.ident;
+        visit_impl_item_type: syn::ImplItemType, item.ident;
+        visit_trait_item_fn: syn::TraitItemFn, item.sig.ident;
+        visit_trait_item_const: syn::TraitItemConst, item.ident;
+        visit_trait_item_type: syn::TraitItemType, item.ident;
+    }
+
+    #[implements("FR-059-AC-25")]
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         if walk::test_only(&item.attrs) {
             return;
         }
         self.declare(&item.vis, &item.attrs, &item.ident);
         self.module.push(item.ident.to_string());
+        self.caller.push(item.ident.to_string());
         syn::visit::visit_item_mod(self, item);
+        self.caller.pop();
         self.module.pop();
     }
 
+    #[implements("FR-059-AC-25")]
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
         if walk::test_only(&item.attrs) {
             return;
@@ -436,7 +623,13 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             &mut self.owner,
             owner.map(|segment| segment.ident.to_string()),
         );
+        if let Some(owner) = &self.owner {
+            self.caller.push(owner.clone());
+        }
         syn::visit::visit_item_impl(self, item);
+        if self.owner.is_some() {
+            self.caller.pop();
+        }
         self.owner = previous;
     }
 
@@ -458,19 +651,58 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             } else {
                 self.absolute(&written)
             };
-            self.scan.named.insert(target.clone());
+            self.scan.imported.insert(target.clone());
+            if name.as_deref() == Some("_") {
+                self.scan
+                    .extensions
+                    .entry(self.caller.clone())
+                    .or_default()
+                    .insert(target);
+                continue;
+            }
             match name {
-                Some(name) if public => {
+                Some(name) => {
                     let mut exported = self.module.clone();
                     exported.push(name);
                     if exported != target {
-                        self.scan.reexports.insert(exported, target);
+                        if public {
+                            self.scan.reexports.insert(exported, target);
+                        } else {
+                            self.scan.aliases.insert(exported, target);
+                        }
                     }
                 }
                 None if public => self.scan.globs.push(target),
                 _ => {}
             }
         }
+    }
+
+    // Serde invokes the function named by a field's deserialize_with.
+    #[implements("FR-059-AC-25")]
+    fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
+        if attr.path().is_ident("serde") {
+            let args = attr.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            );
+            for arg in args.into_iter().flatten() {
+                let syn::Meta::NameValue(pair) = arg else {
+                    continue;
+                };
+                if !pair.path.is_ident("deserialize_with") {
+                    continue;
+                }
+                let syn::Expr::Lit(expr) = pair.value else {
+                    continue;
+                };
+                if let syn::Lit::Str(text) = expr.lit {
+                    if let Ok(path) = text.parse::<syn::Path>() {
+                        self.visit_path(&path);
+                    }
+                }
+            }
+        }
+        syn::visit::visit_attribute(self, attr);
     }
 
     fn visit_path(&mut self, path: &'ast syn::Path) {
@@ -483,18 +715,18 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             written.splice(..1, bound.iter().cloned());
         }
         let named = self.absolute(&written);
-        self.scan.named.insert(named);
+        self.references().named.insert(named);
         syn::visit::visit_path(self, path);
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        self.scan.members.insert(call.method.to_string());
+        self.references().members.insert(call.method.to_string());
         syn::visit::visit_expr_method_call(self, call);
     }
 
     fn visit_expr_field(&mut self, field: &'ast syn::ExprField) {
         if let syn::Member::Named(name) = &field.member {
-            self.scan.members.insert(name.to_string());
+            self.references().members.insert(name.to_string());
         }
         syn::visit::visit_expr_field(self, field);
     }
@@ -546,16 +778,183 @@ mod tests {
                 caller: (*caller).to_owned(),
             })
             .collect();
-        check(dir.path(), "app", &ranks, &rows).unwrap()
+        check(dir.path(), "app", &ranks, &BTreeMap::new(), &rows).unwrap()
     }
 
     const ROW: (&str, &str) = ("app_base::hex_bytes", "app-engine");
+
+    fn facade_problems(
+        dir: &tempfile::TempDir,
+        base_item: &str,
+        prefixes: &[(&str, u8)],
+    ) -> Vec<String> {
+        let ranks = BTreeMap::from([("app-base".to_owned(), 0), ("app-engine".to_owned(), 3)]);
+        let facade_ranks = prefixes
+            .iter()
+            .map(|(path, rank)| (segments(path), *rank))
+            .collect();
+        let row = WidenedRow {
+            item: base_item.to_owned(),
+            caller: "app".to_owned(),
+        };
+        check(dir.path(), "app", &ranks, &facade_ranks, &[row]).unwrap()
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn a_higher_facade_item_calls_a_widened_item_through_a_renamed_import() {
+        let dir = fixture("mod high;", BASE, "", "");
+        write(
+            dir.path(),
+            "app/src/high.rs",
+            "mod nested { use app_base::hex_bytes as encode; fn read() { encode(); } }",
+        );
+        assert_eq!(
+            facade_problems(&dir, "app_base::hex_bytes", &[("high", 3)]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn a_base_facade_module_or_item_cannot_justify_a_widening() {
+        for (facade, prefixes) in [
+            (
+                "mod low { fn read() { app_base::hex_bytes(); } }",
+                vec![("low", 0)],
+            ),
+            (
+                "mod high { use app_base::hex_bytes; fn read() { hex_bytes(); } }",
+                vec![("high", 3), ("high::read", 0)],
+            ),
+            (
+                "mod high { mod nested { fn read() { app_base::hex_bytes(); } } }",
+                vec![("high", 3), ("high::nested", 0)],
+            ),
+            (
+                "mod high { struct Low; impl Low { fn read() { app_base::hex_bytes(); } } }",
+                vec![("high", 3), ("high::Low", 0)],
+            ),
+            (
+                "fn unclassified() { app_base::hex_bytes(); }",
+                vec![("high", 3)],
+            ),
+            (
+                "mod high { trait Low { fn read() { app_base::hex_bytes(); } } }",
+                vec![("high", 3), ("high::Low::read", 0)],
+            ),
+        ] {
+            let dir = fixture(facade, BASE, "", "");
+            assert_eq!(
+                facade_problems(&dir, "app_base::hex_bytes", &prefixes),
+                ["app_base::hex_bytes: no caller in the higher crate app; remove the widening"],
+                "{facade}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn a_facade_import_or_test_only_call_does_not_justify_a_widening() {
+        for facade in [
+            "mod high { use app_base::hex_bytes; }",
+            "mod high { #[cfg(test)] fn read() { app_base::hex_bytes(); } }",
+            "mod high {}",
+        ] {
+            let dir = fixture(facade, BASE, "", "");
+            assert_eq!(
+                facade_problems(&dir, "app_base::hex_bytes", &[("high", 3)]),
+                ["app_base::hex_bytes: no caller in the higher crate app; remove the widening"],
+                "{facade}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn a_facade_member_occurrence_uses_its_own_item_rank_and_bare_name() {
+        let base = "pub struct Wire; impl Wire { #[doc(hidden)] pub fn seconds(&self) {} }";
+        let facade = "mod high { struct Other; impl Other { fn seconds(&self) {} } fn read(other: &Other) { other.seconds(); } }";
+        let dir = fixture(facade, base, "", "");
+        assert_eq!(
+            facade_problems(&dir, "app_base::Wire::seconds", &[("high", 3)]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            facade_problems(
+                &dir,
+                "app_base::Wire::seconds",
+                &[("high", 3), ("high::read", 0)]
+            ),
+            ["app_base::Wire::seconds: no caller in the higher crate app; remove the widening"]
+        );
+        write(
+            dir.path(),
+            "app/src/lib.rs",
+            "mod high { struct Other { seconds: u8 } fn read(other: &Other) { let _ = other.seconds; } }",
+        );
+        assert_eq!(
+            facade_problems(&dir, "app_base::Wire::seconds", &[("high", 3)]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn a_higher_facade_caller_does_not_permit_exports_or_outside_dependencies() {
+        let facade =
+            "pub use app_base::hex_bytes; mod high { fn read() { app_base::hex_bytes(); } }";
+        let dir = fixture(facade, BASE, "", "");
+        assert_eq!(
+            facade_problems(&dir, "app_base::hex_bytes", &[("high", 3)]),
+            ["app_base::hex_bytes: app re-exports a widened item"]
+        );
+        let dir = fixture(
+            "mod high { fn read() { app_base::hex_bytes(); } }",
+            BASE,
+            "",
+            "app-base = {}",
+        );
+        assert_eq!(
+            facade_problems(&dir, "app_base::hex_bytes", &[("high", 3)]),
+            ["tool depends on the split crate app-base; only app and its split crates may"]
+        );
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn a_facade_hidden_item_is_not_a_split_crate_definition() {
+        let dir = fixture(
+            "#[doc(hidden)] pub fn hex_bytes() {} mod high { fn read() { crate::hex_bytes(); } }",
+            "",
+            "",
+            "",
+        );
+        assert_eq!(
+            facade_problems(&dir, "app::hex_bytes", &[("high", 3)]),
+            ["app::hex_bytes: a `widened` row names no `#[doc(hidden)] pub` item of a split crate"]
+        );
+    }
 
     #[test]
     #[trace("FR-059-AC-25")]
     fn a_listed_widened_item_with_a_higher_caller_passes() {
         let dir = fixture("pub use app_base::Other;\n", BASE, ENGINE, "app = {}\n");
         assert_eq!(problems(&dir, &[ROW]), Vec::<String>::new());
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn a_physical_split_caller_keeps_import_and_bare_member_matching() {
+        let dir = fixture("", BASE, "use app_base::hex_bytes;", "");
+        assert_eq!(problems(&dir, &[ROW]), Vec::<String>::new());
+        let base = "pub struct Wire; impl Wire { #[doc(hidden)] pub fn seconds(&self) {} }";
+        let engine = "struct Other; impl Other { fn seconds(&self) {} } fn read(other: &Other) { other.seconds(); }";
+        let dir = fixture("", base, engine, "");
+        assert_eq!(
+            problems(&dir, &[("app_base::Wire::seconds", "app-engine")]),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -625,5 +1024,37 @@ mod tests {
         let found = problems(&plain, &[ROW]);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains("names no `#[doc(hidden)] pub` item"));
+    }
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn only_calls_to_imported_extension_members_and_serde_readers_count() {
+        let base = "#[doc(hidden)] pub trait WireExt { fn decode(&self); }\n#[doc(hidden)] pub fn read() {}";
+        let verify = |dir: &tempfile::TempDir| {
+            let ranks = BTreeMap::from([("app-base".to_owned(), 0)]);
+            let prefixes = BTreeMap::from([(segments("high"), 1)]);
+            let rows = ["app_base::WireExt", "app_base::read"].map(|name| WidenedRow {
+                item: name.to_owned(),
+                caller: "app".to_owned(),
+            });
+            check(dir.path(), "app", &ranks, &prefixes, &rows).unwrap()
+        };
+        let unused = fixture(
+            "mod high { use app_base::{WireExt as _, read}; }",
+            base,
+            "",
+            "",
+        );
+        assert_eq!(verify(&unused).len(), 2);
+        let used = fixture(
+            r#"mod high {
+                use app_base::{WireExt as _, read};
+                struct Record { #[serde(deserialize_with = "read")] data: u8 }
+                fn check(w: Record) { w.decode(); }
+            }"#,
+            base,
+            "",
+            "",
+        );
+        assert_eq!(verify(&used), Vec::<String>::new());
     }
 }

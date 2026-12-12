@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL#214 (FR-063): `cargo xtask seam-probe` demonstrates ADR-012 §5.1's S1
 //! and S7 seams by building the FSL workspace crates that hold seams under
-//! `RUSTFLAGS=--cfg seam_probe` (or `seam_probe_forms` for `fsl-forms`) (three normal builds and six probe builds,
+//! `RUSTFLAGS=--cfg seam_probe` (or `seam_probe_forms` for `fsl-forms`) (three normal builds and seven probe builds,
 //! `PROBE_BUILDS` and `NORMAL_BUILDS`) and comparing the `E0004`
 //! (non-exhaustive match) locations rustc reports against a checked-in
 //! list, exactly as FR-063 requires.
@@ -243,7 +243,7 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         // FR-100: `fsl_replay::spine::run`'s own seam over
         // `FamilyOutcome`, mirroring `execute::replay`'s above.
         SeamLocation {
-            file: "fsl-replay/src/spine/call.rs".to_owned(),
+            file: "fsl-replay-spine/src/spine/call.rs".to_owned(),
             item: "convert_outcome_resolving".to_owned(),
         },
         // FR-043-AC-17: the decisive-atom reader's `match` over
@@ -391,7 +391,7 @@ fn enclosing_item_name(source: &str, line: u32) -> Option<String> {
 ///
 /// **Its own `--target-dir` (PR #262 review, finding F7).** This function
 /// runs `cargo build` nine times with different `RUSTFLAGS` (three plain
-/// builds, then six probe builds); without a target dir of its own, it inherited whatever
+/// builds, then seven probe builds); without a target dir of its own, it inherited whatever
 /// `CARGO_TARGET_DIR` the caller had set -- the same directory `cargo
 /// test`/`cargo clippy` use elsewhere in the same `make ci` run. Each
 /// RUSTFLAGS flip invalidates that whole dependency graph's incremental
@@ -509,31 +509,31 @@ fn offline_registry_unavailable(stderr: &str) -> bool {
 /// own seam its probe arm so that crate compiles and the root crate's seams
 /// are reached. `fsl-route` and `fsl-eval` each get a downstream build of
 /// their own, which reports that crate's seams.
-/// **Layered downstream cfgs.** `fsl-replay` depends on `fsl-eval` and
-/// `fsl-route`, and the root crate on `fsl-replay`, so each of those crates'
-/// seams needs a probe arm in the builds of the crates above it:
-/// `seam_probe_route_downstream` and `seam_probe_eval_downstream` give
-/// `fsl-route`'s and `fsl-eval`'s seams theirs, and
-/// `seam_probe_replay_downstream` gives `fsl-replay`'s its own.
-/// `fsl-route`'s and `fsl-eval`'s builds set none, so each still reports its
-/// own seams; `fsl-replay`'s build sets the first two, so it compiles the
-/// crates below and reports its own seams; the root crate's sets all three.
+/// Each build enables the probe arms in the crates below it. The spine
+/// enables the route and eval arms. Replay adds `seam_probe_spine_downstream`
+/// and the root adds `seam_probe_replay_downstream`. This lets the compiler
+/// visit the seams in each successive crate.
 /// Each build must fail; together they must report exactly the checked-in
 /// list.
-const PROBE_BUILDS: [(&str, &str); 6] = [
+const PROBE_BUILDS: [(&str, &str); 7] = [
     ("fsl-forms", "--cfg seam_probe_forms"),
     ("fsl-semantics-check", "--cfg seam_probe"),
     (
         "filament-spec-language",
         "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
-         --cfg seam_probe_eval_downstream --cfg seam_probe_replay_downstream",
+         --cfg seam_probe_eval_downstream --cfg seam_probe_replay_downstream --cfg seam_probe_spine_downstream",
     ),
     ("fsl-route", "--cfg seam_probe --cfg seam_probe_downstream"),
     ("fsl-eval", "--cfg seam_probe --cfg seam_probe_downstream"),
     (
-        "fsl-replay",
+        "fsl-replay-spine",
         "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
          --cfg seam_probe_eval_downstream",
+    ),
+    (
+        "fsl-replay",
+        "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
+         --cfg seam_probe_eval_downstream --cfg seam_probe_spine_downstream",
     ),
 ];
 

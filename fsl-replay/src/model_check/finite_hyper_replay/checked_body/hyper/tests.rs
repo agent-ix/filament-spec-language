@@ -22,7 +22,7 @@ fn fixture(
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
     let packages =
-        package_input([crate::reference_codec::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+        package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
             .expect("the real ConfigVersion domain admits");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\

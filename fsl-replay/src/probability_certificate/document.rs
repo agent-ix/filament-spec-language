@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-201's closed probability document profiles and strict JCS codec.
 
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 pub(crate) use crate::limits::model_check_limits::ProbabilityDocumentIoLimits;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -141,7 +142,7 @@ pub use value_bounds::{
     ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
     ValueBoundsProbabilityProofDocument,
 };
-pub(crate) mod vocabulary;
+pub(crate) use fsl_replay_base::probability_certificate::document::vocabulary;
 pub use self::vocabulary::{
     ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
     ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, TimedProbabilityForm,

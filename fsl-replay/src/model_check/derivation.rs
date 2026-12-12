@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-265: shared derivation of state-clause separating witnesses.
 
+use fsl_replay_base::result::SeparatingWitnessRecordExt as _;
+use fsl_replay_base::result::TemporalDecisiveExt as _;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind, Visit};
 use filament_checked::CheckedNode;

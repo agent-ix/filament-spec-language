@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Terminal records written as outcome items.
 
+use fsl_replay_base::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::proof_result::measured_encoded_bytes;
 use crate::proof_result::tests::source;

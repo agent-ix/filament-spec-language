@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned projection of source identity facts into timed action fields.
 
+use fsl_replay_base::product_action::ScheduleExt as _;
 use crate::probability_certificate::ModelKeyScope;
 use crate::{FreeDelayActionRow, FreeDelayRow, ProductAction, Schedule};
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};

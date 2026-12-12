@@ -44,7 +44,7 @@ fn warning_retaining_canonical_wire_matches_owned_and_strict_read() {
     let RecordedWarning::RetainedLoadBuffering(source) = &original else {
         panic!("original retained pair")
     };
-    let (load, store) = source.pair();
+    let (load, store) = source.fixture_pair();
     let borrowed = crate::proof_result::RecordedWarningView::LoadBufferingShape {
         load: crate::shared_wire::TransitionIdentity::borrowed(load),
         store: crate::shared_wire::TransitionIdentity::borrowed(store),
@@ -112,6 +112,6 @@ fn warning_retaining_wire_denial_does_not_drain_original_source() {
     let RecordedWarning::RetainedLoadBuffering(warning) = warning else {
         unreachable!()
     };
-    assert_eq!(warning.pair().0.operation(), "\"load\"");
+    assert_eq!(warning.fixture_pair().0.operation(), "\"load\"");
     assert_eq!(output.output_bytes(), bytes);
 }

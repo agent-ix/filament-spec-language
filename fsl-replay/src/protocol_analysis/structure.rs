@@ -23,7 +23,7 @@ use super::RunLimit;
 use super::{Action, DecisionKind, Direction};
 use crate::ModelCheckLimit;
 
-pub(super) mod vocabulary;
+pub(super) use fsl_replay_base::protocol_analysis::structure::vocabulary;
 pub use vocabulary::{
     BranchMerge, ChoiceBasis, Comm, Divergence, GlobalEventKind, RepeatCases, RunBudget,
 };

@@ -20,6 +20,7 @@
 //!
 //! Reference-bearing certificates supply the original package-bound codec.
 
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
 use fsl_eval::simulation::model::{PlaceConstraint, TimedSystem};
