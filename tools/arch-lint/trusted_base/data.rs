@@ -63,6 +63,10 @@ const CLASSES: Classes = Classes {
         ("timed.rs", "model_constants"),
     ],
     checker_crates: &["tools/fsl-probability-check"],
+    producer_launchers: &[(
+        "fsl_probability_check#fsl_probability_check",
+        "tools/fsl-probability-check/src/launcher.rs",
+    )],
     settling_files: &[
         "model_check/settle.rs",
         "model_check/settle/record.rs",

@@ -223,7 +223,7 @@ const WORKSPACE_EMPTY: &[EmptySuite] = &[
         reason: "the xtask binary entry point; no #[test] item in it",
     },
     EmptySuite {
-        source: "tools/fsl-probability-check/src/main.rs",
+        source: "tools/fsl-probability-check/src/launcher.rs",
         kind: SuiteKind::Tests,
         reason: "the command entry point; its tests are the tests/it target that runs the binary",
     },

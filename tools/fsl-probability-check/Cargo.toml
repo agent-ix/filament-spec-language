@@ -8,6 +8,9 @@ license = "AGPL-3.0-or-later"
 description = "Source-backed exact probability certificate checker executable"
 
 [dependencies]
+fsl-package-base = { path = "../../fsl-package-base" }
+fsl-replay-certificate-check = { workspace = true }
+fsl-replay-spine = { workspace = true }
 fsl-replay = { path = "../../fsl-replay" }
 fsl-cst = { path = "../../fsl-cst" }
 fsl-package = { path = "../../fsl-package" }
@@ -39,6 +42,10 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 all = "deny"
+
+[[bin]]
+name = "fsl-probability-check"
+path = "src/launcher.rs"
 
 [[test]]
 name = "it"

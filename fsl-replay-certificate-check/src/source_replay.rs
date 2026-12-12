@@ -32,7 +32,7 @@ impl<T> SourceRequest<'_, T> {
 }
 
 use crate::probability_certificate::{
-    CompiledProbability, ProbabilityPreparation, ProbabilitySourceError,
+    CompiledProbability, ProbabilityPreparation, ProbabilitySourceError, ProbabilityWork,
 };
 
 impl<'a> ProbabilityPreparation<'a> {
@@ -71,5 +71,12 @@ impl<'a> ProbabilityPreparation<'a> {
             checked,
             emission,
         })
+    }
+}
+
+impl ProbabilityWork<'_, '_> {
+    /// Fill only the slot paired with this exact checker request.
+    pub fn compile<W: SourceWriter>(self) {
+        *self.reply = Some(self.request.compile::<W>());
     }
 }

@@ -1570,6 +1570,54 @@ fn a_crate_or_file_in_no_class_or_two_fails() {
     );
 }
 
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-6")]
+#[test]
+fn probability_launcher_is_producer_only_at_its_binary_root() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"tools/fsl-probability-check\"]\nresolver = \"2\"\n",
+    );
+    fixture.write(
+        "tools/fsl-probability-check/Cargo.toml",
+        r#"[package]
+name = "fsl-probability-check"
+version = "0.1.0"
+edition = "2021"
+[[bin]]
+name = "fsl-probability-check"
+path = "src/launcher.rs"
+"#,
+    );
+    fixture.write("tools/fsl-probability-check/src/lib.rs", "pub fn decide() {}");
+    fixture.write("tools/fsl-probability-check/src/launcher.rs",
+        "fn main() { fsl_probability_check::decide(); }");
+    let outcome = fixture.run(&BARE);
+    assert_eq!(outcome.findings.len(), 1, "{}", outcome.report());
+    assert!(outcome.report().contains("producer code names checker item fsl_probability_check::decide"));
+
+    // The same file included by the library must remain under checker coverage.
+    fixture.write("tools/fsl-probability-check/src/lib.rs", "mod launcher; pub fn decide() {}");
+    fixture.write("tools/fsl-probability-check/src/launcher.rs", "fn main() {}");
+    let index = Index::load(fixture.0.path(), |_| true).unwrap();
+    let checker = Check {
+        policy: &BARE,
+        index,
+        items: std::collections::HashMap::new(),
+        entries: std::collections::BTreeSet::new(),
+        codec: std::collections::BTreeSet::new(),
+    };
+    let mut seen = Vec::new();
+    for (module, record) in checker.index.modules.iter().enumerate() {
+        if checker.index.file_of(module).ends_with("/launcher.rs") {
+            seen.push((record.path.clone(), checker.file_classes(module)));
+        }
+    }
+    assert_eq!(seen.len(), 2);
+    assert!(seen.contains(&("fsl_probability_check::launcher".to_owned(), vec![super::Class::Checker])));
+    assert!(seen.contains(&("fsl_probability_check#fsl_probability_check".to_owned(), vec![super::Class::Producer])));
+}
+
 const SHARED_ROWS: &[ExceptionRow] = &[ExceptionRow {
     id: "S-3",
     rule: Rule::SharedSemantics,

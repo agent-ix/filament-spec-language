@@ -158,6 +158,8 @@ normal = [
     "fsl-foundation",
     "fsl-package",
     "fsl-package-base",
+    "fsl-replay-certificate-check",
+    "fsl-replay-spine",
     "fsl-replay",
     "fsl-semantics",
 ]
