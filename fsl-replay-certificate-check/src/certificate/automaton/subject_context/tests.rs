@@ -23,6 +23,14 @@ const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
 /// Retain the genuine fixture package and its original compilation resources.
 /// The existing spine fixture owns cancellation and admission throughout S1-S4.
 fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::ComposedUnit {
+    fixture_with_selections(profile, activation, body).0
+}
+
+fn fixture_with_selections(
+    profile: &str,
+    activation: &str,
+    body: &str,
+) -> (crate::spine::ComposedUnit, Vec<fsl_package_base::TemporalClockSelection>) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -89,14 +97,15 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
     )
     .expect("the source emits with its genuine event-clock binding")
     .into_value();
-    crate::spine::ComposedUnit {
+    let unit = crate::spine::ComposedUnit {
         package: std::sync::Arc::clone(checked.shared_package()),
         emitted: emitted_unit.package().clone(),
         emitted_unit,
         source: checked.source().clone(),
         checked,
         models,
-    }
+    };
+    (unit, selections)
 }
 
 fn declaration(unit: &crate::spine::ComposedUnit) -> &CheckedTemporalClauseNode {
@@ -625,6 +634,7 @@ fn caller_identity_limits_survive_own_context_construction_and_admission() {
 
 fn resolve_graph_only(
     unit: &crate::spine::ComposedUnit,
+    selections: &[fsl_package_base::TemporalClockSelection],
     over: Option<filament_exact::NodeKey>,
 ) -> Result<
     (
@@ -680,7 +690,7 @@ fn resolve_graph_only(
         },
         &OwnClause::Source(node),
         &claim,
-        &[],
+        selections,
         &filament_exact::Cancel::new(),
         Some(&provision),
     )
@@ -695,13 +705,13 @@ fn graph_only_identity_cannot_omit_or_substitute_the_checked_over_parameter() {
     let checked = node.over().clone();
     assert_ne!(&checked, claim.node());
     assert_eq!(
-        resolve_graph_only(&unit, Some(checked.clone()))
+        resolve_graph_only(&unit, &[], Some(checked.clone()))
             .expect("correct parameter")
             .0,
         Some(checked)
     );
-    let omitted = resolve_graph_only(&unit, None);
-    let substituted = resolve_graph_only(&unit, Some(claim.node().clone()));
+    let omitted = resolve_graph_only(&unit, &[], None);
+    let substituted = resolve_graph_only(&unit, &[], Some(claim.node().clone()));
     assert!(
         omitted.is_err() && substituted.is_err(),
         "unbound graph identities accepted: omitted {omitted:?}, substituted {substituted:?}"
@@ -714,7 +724,27 @@ fn graph_only_identity_cannot_claim_an_unselected_event_clock_is_available() {
     let unit = fixture(EVENT, "on origin", "eventually[0,2] holds(c.level = 1)");
     let over = declaration(&unit).over().clone();
     assert!(matches!(
-        resolve_graph_only(&unit, Some(over)),
+        resolve_graph_only(&unit, &[], Some(over)),
+        Err(fsl_replay_base::model_check::identity::ClauseRootRefusal::Unresolved(_))
+    ));
+}
+
+#[trace("FR-621-AC-31", "FR-337-AC-5")]
+#[test]
+fn graph_only_identity_cannot_claim_a_malformed_clock_is_available() {
+    let (unit, mut selections) =
+        fixture_with_selections(EVENT, "on origin", "eventually[0,2] holds(c.level = 1)");
+    let over = declaration(&unit).over().clone();
+    let resolved = resolve_graph_only(&unit, &selections, Some(over.clone()))
+        .expect("the admitted event clock is available");
+    assert_eq!(resolved.0.as_ref(), Some(&over));
+    for selection in &mut selections {
+        selection.clock = filament_contract_model::ClockConfiguration::EventPosition {
+            sequence_authority: "".into(),
+        };
+    }
+    assert!(matches!(
+        resolve_graph_only(&unit, &selections, Some(over)),
         Err(fsl_replay_base::model_check::identity::ClauseRootRefusal::Unresolved(_))
     ));
 }
