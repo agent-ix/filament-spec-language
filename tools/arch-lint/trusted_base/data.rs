@@ -737,6 +737,12 @@ pub(crate) const FSL: Policy = Policy {
     codec_classes: &["C-1", "C-2", "C-3", "C-4"],
     entries: entries::ENTRIES,
     subjects: &[Subject {
+        item: "fsl_replay_certificate_check::model_check::graph_hyper::ExistentialCheckSubject",
+        constructors: &[(
+            "fsl_replay_certificate_check::model_check::graph_hyper::ExistentialCheckSubject::from_request",
+            &["R-54"],
+        )],
+    }, Subject {
         item: "fsl_replay_certificate_check::probability_certificate::subject::ProbabilityCheckSubject",
         constructors: &[
             (

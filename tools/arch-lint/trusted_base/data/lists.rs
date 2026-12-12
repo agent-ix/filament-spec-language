@@ -380,6 +380,14 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-37"],
     ),
     (
+        "fsl_replay_certificate_check::certificate::product::complete_scope",
+        &["R-38", "R-39"],
+    ),
+    (
+        "fsl_replay_certificate_check::certificate::product::complete_package_hyper_scope",
+        &["R-40"],
+    ),
+    (
         "fsl_replay_certificate_check::certificate::product::check_product_closure",
         &["R-38"],
     ),
@@ -394,6 +402,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     (
         "fsl_replay_certificate_check::model_check::hyper_replay::check_match_witness",
         &["R-41"],
+    ),
+    (
+        "fsl_replay_certificate_check::certificate::smt::validate_smt_proof_basis",
+        &["R-42"],
     ),
     ("fsl_replay_certificate_check::certificate::smt::check_smt_proof", &["R-42"]),
     (
