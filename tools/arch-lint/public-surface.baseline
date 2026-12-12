@@ -51717,6 +51717,7 @@ baseline	fsl-replay	reexport	refinement::data::AbstractClassData::is_taken_by
 origin	fsl-replay	reexport	refinement::data::AbstractClassData::operation
 baseline	fsl-replay	reexport	refinement::data::AbstractClassData::operation
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData
+baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::assumption_fairness
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::binder_names
 origin	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData::binder_record_bytes
@@ -51868,6 +51869,7 @@ baseline	fsl-replay	reexport	refinement::data::ReplayStop::Fault
 origin	fsl-replay	reexport	refinement::data::ReplayStop::Limit
 baseline	fsl-replay	reexport	refinement::data::ReplayStop::Limit
 origin	fsl-replay	reexport	refinement::data::ReplayTransitions
+baseline	fsl-replay	reexport	refinement::data::ReplayTransitions
 origin	fsl-replay	reexport	refinement::data::ReplayTransitions::consumed
 origin	fsl-replay	reexport	refinement::data::ReplayTransitions::max
 origin	fsl-replay	reexport	refinement::data::ReplayTransitions::retained
@@ -73103,7 +73105,12 @@ baseline	fsl-package-base	reexport	ObligationIdentity::occurrence_role	replaces	
 baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package	reexport	NativeJoinLimits::budget
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
+baseline	fsl-replay	function	refinement::protocol_system::protocol_bound_replay_retained	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::bound_replay_retained
+baseline	fsl-replay	function	refinement::protocol_system::protocol_environment_fairness	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::environment_fairness
+baseline	fsl-replay	function	refinement::protocol_system::protocol_initial	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::initial
+baseline	fsl-replay	function	refinement::protocol_system::protocol_replay_retained	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::replay_retained
+baseline	fsl-replay	function	refinement::protocol_system::protocol_replay_transitions	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::replay_transitions
+baseline	fsl-replay	function	refinement::protocol_system::protocol_state_key	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::state_key
+baseline	fsl-replay	function	refinement::protocol_system::protocol_successors	replaces	fsl-replay	method	refinement::protocol_system::AbstractProtocolSystem::successors
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0x456332de106a3fd7
-baseline	fsl-replay	reexport	refinement::data::AbstractProtocolSystemData
-baseline	fsl-replay	reexport	refinement::data::ReplayTransitions
+# active fingerprint: 0x95d7f6923de6d761
