@@ -73,9 +73,9 @@ impl CertificateRefusal {
     }
 }
 
-impl From<CertificateRefusal> for crate::proof_result::PluginResultRefusal {
+impl From<CertificateRefusal> for crate::proof_result::vocabulary::PluginResultRefusal {
     fn from(refusal: CertificateRefusal) -> Self {
-        use crate::proof_result::{PluginResultRefusal, ValueFault};
+        use crate::proof_result::vocabulary::{PluginResultRefusal, ValueFault};
         let pointer = refusal.pointer;
         match refusal.code {
             RefusalCode::MissingMember => PluginResultRefusal::MissingMember { pointer },

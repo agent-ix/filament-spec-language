@@ -7,6 +7,7 @@ use filament_exact::NodeKey;
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
+use super::super::native_prefix::{read_native_protocol_node_key, read_native_protocol_step_owned};
 use super::{key_units, Observation, ObservationKind, RecordingRefusal};
 
 /// Original admitted recording fields moved from the raw assessor, before wire output.
@@ -3351,16 +3352,13 @@ fn prepare_native<M: MemoryModel>(
             )
             .map_err(RecordingRefusal::native_prefix_failure)?;
             let text = original_definition_text(raw, bytes)?;
-            fsl_replay::read_native_protocol_node_key(system, original, cancel, text, locus)
-                .map_err(|failure| {
-                    RecordingRefusal::native_prefix_failure(failure).at_recording(pointer)
-                })
+            read_native_protocol_node_key(system, original, cancel, text, locus).map_err(
+                |failure| RecordingRefusal::native_prefix_failure(failure).at_recording(pointer),
+            )
         },
         &mut |value, pointer| {
-            fsl_replay::read_native_protocol_step_owned(
-                system, original, cancel, value, pointer, locus,
-            )
-            .map_err(RecordingRefusal::native_prefix_failure)
+            read_native_protocol_step_owned(system, original, cancel, value, pointer, locus)
+                .map_err(RecordingRefusal::native_prefix_failure)
         },
     )
 }

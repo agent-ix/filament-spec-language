@@ -74,7 +74,7 @@ pub fn replay_with_all_parse_calls(
     let result = fsl_replay::replay(fsl_replay::ReplayJob {
         parse_counts: Some(&mut counts),
         ..fsl_replay::ReplayJob::new(
-            fsl_replay::ReplayRequest::decode(request, limits),
+            fsl_replay::decode_replay_request(request, limits),
             packages,
             limits,
             output_owner,

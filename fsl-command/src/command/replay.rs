@@ -152,7 +152,7 @@ pub(super) fn run_bytes(
             output_bytes: caller.emit_output_bytes(),
         },
     );
-    let request = fsl_replay::ReplayRequest::decode(request, limits);
+    let request = fsl_replay::decode_replay_request(request, limits);
     let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
         request,
         &fsl_semantics::model::intake::ModelPackageInput::new(),

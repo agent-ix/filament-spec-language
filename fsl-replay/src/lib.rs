@@ -113,8 +113,12 @@ pub use reference_budget::NormalizationReferenceBudget;
 mod reference_codec;
 pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
-pub use outcome::{read_protocol_step, read_protocol_step_owned, ProtocolWireStep};
+pub use outcome::{
+    read_protocol_step, read_protocol_step_owned, read_protocol_step_owned_with_budget,
+    ProtocolWireStep,
+};
 pub use reference_codec::admit_native_value_bytes;
+pub use reference_codec::clone_recording_json_with_budget;
 pub use reference_codec::written_native_json_with_budget;
 pub use reference_codec::{
     with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
@@ -207,6 +211,7 @@ mod written_operation;
 pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
 use fsl_package::{ModelIdentity, ObligationIdentity};
+use ix_trace_rs::implements;
 
 #[cfg(test)]
 pub(crate) fn package_input_for_wire(
@@ -239,7 +244,7 @@ pub(crate) fn replay_with_fixture_packages(
             output_bytes: u64::MAX,
         },
     );
-    let request = ReplayRequest::decode(wire, limits);
+    let request = crate::request::decoder::decode(wire, limits);
     replay(crate::ReplayJob::new(
         request,
         &packages,
@@ -389,10 +394,10 @@ pub use filament_checked::integer_division::AdmittedIntegerDivision;
 pub use fsl_semantics::check::admit_integer_division;
 pub use fsl_semantics::value::{DefinitionReference, DefinitionRole};
 
-pub use crate::proof_result::hybrid_record::{
+pub use crate::hybrid_replay::{
     ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay,
 };
-pub use crate::proof_result::solver_basis::BoundDimension;
+pub use crate::proof_result::bound_dimension::BoundDimension;
 pub use crate::proof_result::solver_basis::ClaimHorizon;
 pub use crate::proof_result::solver_basis::NegativeHorizon;
 pub use crate::proof_result::solver_basis::SolverCoverage;
@@ -897,8 +902,13 @@ pub use object_reference_witness::{object_reference_witness, ObjectReferenceErro
 pub use request::{
     ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
     PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
-    ReplayRequestRefusal, ReplayRequestWire, StateEnvironment,
+    ReplayRequestRefusal, StateEnvironment,
 };
+pub use request::decoder::{
+    decode as decode_replay_request, decode_package_route as decode_replay_request_package_route,
+    to_wire as replay_request_to_wire, ReplayRequestWire,
+};
+
 pub use result::{
     incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,
     CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, HybridReplayRecord,
@@ -928,9 +938,54 @@ pub use scalar::{
     ScalarOutcome, ValueClaim, ValueIdentity, VerifiedShadow,
 };
 pub use spine::clause::{
-    derive_state_clause_witness, replay_frame, replay_state_clause, DerivationRefusal,
-    FrameReplayResult, StateClauseReplayResult,
+    DerivationRefusal, FrameReplayResult, StateClauseReplayResult,
 };
+
+/// Decode a frame replay request before passing typed request data to the spine.
+#[implements("FR-116-AC-1")]
+pub fn replay_frame(
+    wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    envelope: &WitnessEnvelope<FrameCounterexample>,
+    replay_limits: ReplayLimits,
+) -> Result<FrameReplayResult, ReplayRefusal> {
+    let request = crate::request::decoder::decode(wire, replay_limits)?;
+    spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits)
+}
+
+/// Decode a state-clause replay request before passing typed request data to the spine.
+#[implements("FR-122-AC-1")]
+pub fn replay_state_clause(
+    wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    envelope: &WitnessEnvelope<StateClauseCounterexample>,
+    replay_limits: ReplayLimits,
+) -> Result<StateClauseReplayResult, ReplayRefusal> {
+    let request = crate::request::decoder::decode(wire, replay_limits)?;
+    spine::clause::state_clause_replay::replay_state_clause(
+        request,
+        packages,
+        envelope,
+        replay_limits,
+    )
+}
+
+/// Decode a state-clause request before deriving its settled witness.
+#[implements("FR-269-AC-1")]
+pub fn derive_state_clause_witness(
+    wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    envelope: &WitnessEnvelope<StateClauseCounterexample>,
+    replay_limits: ReplayLimits,
+) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
+    let request = crate::request::decoder::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
+    spine::clause::derive_state_clause_witness_from_request(
+        request,
+        packages,
+        envelope,
+        replay_limits,
+    )
+}
 pub use witness::{
     CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault, EnvelopeSource, FamilyPayload,
     FrameCounterexample, FrameOperation, MalformedTranscript, NoPayload, ObservedTemporalEnvelope,
@@ -1007,7 +1062,7 @@ mod redaction_tests {
         let valid_wire = ReplayRequestWire {
             certificate: None,
             profile_selections: vec![],
-            package: crate::request::raw_package_descriptor(
+            package: crate::request::decoder::tests::raw_package_descriptor(
                 "fixture",
                 &[("registry".to_owned(), "pkg-a".to_owned())],
             ),
@@ -1038,7 +1093,7 @@ mod redaction_tests {
             documents: vec![],
         };
         let valid_request =
-            ReplayRequest::decode(valid_wire, crate::ReplayLimits::default()).unwrap();
+            crate::request::decoder::decode(valid_wire, crate::ReplayLimits::default()).unwrap();
         let looked_up = valid_request
             .byte_provision()
             .get(&crate::DefinitionSourceRef::new(

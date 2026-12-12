@@ -187,7 +187,7 @@ fn refused(package: &Value, program: &str, cause: ClockSelectionCause, pointer: 
         },
     );
     let refusal = replay(fsl_replay::ReplayJob::new(
-        fsl_replay::ReplayRequest::decode(wire, ReplayLimits::default()),
+        fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
         &mut output_owner,
@@ -229,7 +229,7 @@ fn replay_recovers_a_library_only_clock_from_the_proving_package() {
         },
     );
     let result = replay(fsl_replay::ReplayJob::new(
-        fsl_replay::ReplayRequest::decode(wire, ReplayLimits::default()),
+        fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),
         &mut output_owner,

@@ -1013,7 +1013,7 @@ fn replay_observed(
             temporal_selections: &temporal_selections,
         },
         ..crate::ReplayJob::new(
-            crate::ReplayRequest::decode(wire, replay_limits),
+            crate::request::decoder::decode(wire, replay_limits),
             &packages,
             replay_limits,
             &mut output_owner,

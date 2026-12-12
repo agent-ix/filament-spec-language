@@ -2510,7 +2510,7 @@ pub(crate) use json::RecordingJsonBuildError;
 
 /// Copy the original JSON result through the admitted representation walker.
 #[implements("FR-895-AC-57", "FR-895-AC-58")]
-pub(crate) fn clone_recording_json_with_budget(
+pub fn clone_recording_json_with_budget(
     value: &Value,
     budget: &mut dyn IntegerDecimalBudget,
     cancel: &Cancel,

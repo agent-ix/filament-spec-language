@@ -329,7 +329,7 @@ pub(super) fn recompile_with_temporal_selections_and_counter<C: ParseCallCounter
         .collect::<Result<Vec<_>, _>>()?;
     let provided = |reference: &DefinitionSourceRef| {
         request.byte_provision().get(reference).ok_or_else(|| {
-            // `ReplayRequest::decode` refuses an incomplete provision.
+            // `decode_replay_request` refuses an incomplete provision.
             ReplayRefusal::Fault(InternalFault::new(
                 "replay",
                 "decoded-request-byte-provision-complete",

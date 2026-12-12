@@ -2,22 +2,14 @@
 //! The values of a bounded-solver proof basis (FR-193): the method and
 //! outcome a provider reports and the horizon and coverage of its result.
 
-use crate::proof_result::hybrid_trace::HybridTrace;
+use crate::hybrid_replay::HybridTrace;
 use filament_exact::Rational;
 use fsl_semantics::check::{CheckedHybridClaim, HybridClock, HybridHorizon};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 
-/// The dimension of a bounded solver result established complete.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum BoundDimension {
-    /// Every behavior's jumps through the given time are within `jumps`.
-    Time,
-    /// Every behavior's first `jumps` jumps occur within `horizon`.
-    Jumps,
-}
+pub(crate) use crate::proof_result::bound_dimension::BoundDimension;
 
 /// A non-negative time horizon, an exact rational number of seconds.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

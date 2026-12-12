@@ -397,7 +397,7 @@ read limits; the native checked-package reader admits the complete package.
 Its typed refusal keeps the native cause and prefixes its package-relative
 pointer with `/package`. No replay result is returned after a failed admission.
 
-The in-process `ReplayRequest::decode` phase remains a bounded input decoder;
+The in-process `decode_replay_request` phase remains a bounded input decoder;
 it retains the complete raw package and does not claim native admission from
 reading its name or lock. In-process replay admits that same complete package
 after the existing source/dependency checks and recompilation, using evidence

@@ -542,7 +542,7 @@ mod tests {
 /// `arguments` member (FSpec FR-323 decode rule 1: a `function` request
 /// requires the occurrence key; a frame or state-clause request refuses it
 /// and `arguments`). A function request ignores `arguments`: decode keeps
-/// no such member, so [`crate::ReplayRequest::to_wire`] writes `false`.
+/// no such member, so [`crate::replay_request_to_wire`] writes `false`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RequestTargetWire {
     /// The target members.

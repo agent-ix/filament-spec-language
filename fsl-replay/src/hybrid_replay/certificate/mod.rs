@@ -16,7 +16,7 @@ use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
 use super::{
     ExactInterval, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace,
 };
-use crate::hybrid::BoundDimension;
+use crate::proof_result::bound_dimension::BoundDimension;
 
 mod claim;
 mod flowpipe;

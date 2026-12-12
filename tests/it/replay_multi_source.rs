@@ -893,7 +893,7 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             temporal_selections: &[selection],
         },
         ..fsl_replay::ReplayJob::new(
-            fsl_replay::ReplayRequest::decode(wire, ReplayLimits::default()),
+            fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             ReplayLimits::default(),
             &mut output_owner,

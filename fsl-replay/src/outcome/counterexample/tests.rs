@@ -123,6 +123,134 @@ fn raw_protocol_step_refuses_wrapper_and_state_shape_at_the_original_pointer() {
 
 #[trace("FR-217-AC-11")]
 #[test]
+fn owned_protocol_step_polls_after_invalid_post_state() {
+    let mut budget = crate::reference_codec::tests::Budget::new(4096, 4096);
+    let cancel = filament_exact::Cancel::new();
+    let saw_key_path = std::cell::Cell::new(false);
+    let polled = std::cell::Cell::new(false);
+    let mut work = |_: usize| Ok::<(), crate::NativeProtocolPrefixRefusal>(());
+    let mut join = |parts: &[&str], token: Option<&str>| {
+        let path = format!("{}{}", parts.join(""), token.unwrap_or_default());
+        if path == "/prefix/0/post_state/key" {
+            saw_key_path.set(true);
+        }
+        Ok::<_, crate::NativeProtocolPrefixRefusal>(path)
+    };
+    let result = read_protocol_step_owned_with_budget(
+        json!({"transition":{"type":"protocol-transition"}, "post_state":{}}),
+        "/prefix/0".to_owned(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut budget,
+        &cancel,
+        &mut work,
+        &mut join,
+        &mut || {
+            assert!(saw_key_path.get());
+            polled.set(true);
+            Ok::<_, crate::NativeProtocolPrefixRefusal>(())
+        },
+    );
+
+    assert!(matches!(
+        result,
+        Err(crate::NativeProtocolPrefixRefusal::StepWire(
+            TemporalCounterexampleReadRefusal::MalformedWire {
+            cause: "missing-member",
+                pointer,
+            }
+        )) if pointer == "/prefix/0/post_state/key"
+    ));
+    assert!(polled.get());
+}
+
+#[trace("FR-895-AC-57")]
+#[test]
+fn owned_protocol_step_charges_remaining_members_after_transition_removal() {
+    let mut budget = crate::reference_codec::tests::Budget::new(4096, 4096);
+    let cancel = filament_exact::Cancel::new();
+    let last_work_charge = std::cell::Cell::new(0);
+    let mut work = |units: usize| {
+        last_work_charge.set(units);
+        Ok::<(), crate::NativeProtocolPrefixRefusal>(())
+    };
+    let mut join = |parts: &[&str], token: Option<&str>| {
+        Ok::<_, crate::NativeProtocolPrefixRefusal>(format!(
+            "{}{}",
+            parts.join(""),
+            token.unwrap_or_default()
+        ))
+    };
+    let result = read_protocol_step_owned_with_budget(
+        json!({
+            "transition":{"type":"protocol-transition"},
+            "post_state":{"key":"WzAsW11d"}
+        }),
+        "/prefix/0".to_owned(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &mut budget,
+        &cancel,
+        &mut work,
+        &mut join,
+        &mut || Ok::<_, crate::NativeProtocolPrefixRefusal>(()),
+    );
+
+    result.expect("valid owned protocol step");
+    assert_eq!(last_work_charge.get(), 36);
+}
+
+#[trace("FR-895-AC-57")]
+#[test]
+fn owned_protocol_step_preserves_cancellation_cause_on_final_poll() {
+    for cause in [
+        filament_exact::CancelCause::Requested,
+        filament_exact::CancelCause::Deadline,
+    ] {
+        let mut budget = crate::reference_codec::tests::Budget::new(4096, 4096);
+        let cancel = filament_exact::Cancel::new();
+        let polls = std::cell::Cell::new(0);
+        let mut work = |_: usize| Ok::<(), crate::NativeProtocolPrefixRefusal>(());
+        let mut join = |parts: &[&str], token: Option<&str>| {
+            Ok::<_, crate::NativeProtocolPrefixRefusal>(format!(
+                "{}{}",
+                parts.join(""),
+                token.unwrap_or_default()
+            ))
+        };
+        let result = read_protocol_step_owned_with_budget(
+            json!({
+                "transition":{"type":"protocol-transition"},
+                "post_state":{"key":"WzAsW11d"}
+            }),
+            "/prefix/0".to_owned(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+            &mut work,
+            &mut join,
+            &mut || {
+                polls.set(polls.get() + 1);
+                if polls.get() == 2 {
+                    cancel.cancel(cause);
+                }
+                if cancel.poll() {
+                    return Err(crate::NativeProtocolPrefixRefusal::Cancelled(
+                        cancel.tripped().expect("poll recorded cancellation cause"),
+                    ));
+                }
+                Ok(())
+            },
+        );
+
+        assert!(matches!(
+            result,
+            Err(crate::NativeProtocolPrefixRefusal::Cancelled(actual)) if actual == cause
+        ));
+        assert_eq!(polls.get(), 2);
+    }
+}
+
+#[trace("FR-217-AC-11")]
+#[test]
 fn protocol_counterexample_uses_the_same_raw_step_reader_and_numeric_selector() {
     let wrapper = json!({"transition":{"type":"protocol-transition","step":"event"},
             "post_state":{"key":"WzAsW11d"}, "send_record":{"value":true}});

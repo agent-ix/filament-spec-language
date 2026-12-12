@@ -1256,6 +1256,78 @@ pub fn read_protocol_step_owned(
     })
 }
 
+/// Read and move an owned protocol step under an original model-key budget.
+///
+/// The wrapper and state-locus parsers retain their shared wire rules; the
+/// caller supplies the authentic work, allocation and diagnostic owners.
+#[implements("FR-217-AC-11", "FR-895-AC-56", "FR-895-AC-57")]
+pub fn read_protocol_step_owned_with_budget<
+    E: From<TemporalCounterexampleReadRefusal> + From<fsl_eval::simulation::model::ModelKeyError>,
+>(
+    mut value: Json,
+    pointer: String,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+    work: &mut impl FnMut(usize) -> Result<(), E>,
+    join: &mut impl FnMut(&[&str], Option<&str>) -> Result<String, E>,
+    poll: &mut impl FnMut() -> Result<(), E>,
+) -> Result<ProtocolWireStep, E> {
+    let post_state = protocol_step_members_with(&value, &pointer, work, join)?;
+    let post_state = crate::shared_wire::StateLocus::read_with_budget(
+        post_state,
+        identity,
+        budget,
+        cancel,
+        work,
+        &mut |name, kind| {
+            let at = match name {
+                Some(name) => join(&[&pointer, "/post_state/"], Some(name))?,
+                None => join(&[&pointer, "/post_state"], None)?,
+            };
+            Ok(E::from(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: match kind {
+                    crate::shared_wire::WireDefectKind::Missing => "missing-member",
+                    crate::shared_wire::WireDefectKind::UnknownMember => "unknown-member",
+                    crate::shared_wire::WireDefectKind::WrongKind => "wrong-value-kind",
+                    _ => "invalid-value",
+                },
+                pointer: at,
+            }))
+        },
+    );
+    poll()?;
+    let post_state = post_state?.into_key();
+    work(24)?;
+    let map = value.as_object_mut().ok_or_else(|| {
+        E::from(TemporalCounterexampleReadRefusal::MalformedWire {
+            cause: "wrong-value-kind",
+            pointer: pointer.clone(),
+        })
+    })?;
+    let transition = map.remove("transition").ok_or_else(|| {
+        E::from(TemporalCounterexampleReadRefusal::MalformedWire {
+            cause: "missing-member",
+            pointer: format!("{pointer}/transition"),
+        })
+    })?;
+    work(
+        12usize.saturating_mul(
+            (usize::BITS.saturating_sub(map.len().leading_zeros()) as usize)
+                .saturating_mul(2)
+                .saturating_add(1),
+        ),
+    )?;
+    let send_record = map.remove("send_record");
+    poll()?;
+    Ok(ProtocolWireStep {
+        pointer,
+        transition,
+        send_record,
+        post_state,
+    })
+}
+
 pub(crate) fn protocol_step_members<'a>(
     value: &'a Json,
     pointer: &str,
