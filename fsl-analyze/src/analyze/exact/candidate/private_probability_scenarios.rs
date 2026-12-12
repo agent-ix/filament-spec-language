@@ -31,6 +31,7 @@ fn native_digital_monitor(
         elapsed: None,
         window: None,
     })
+    .map_err(ProbabilityDocumentError::from)
 }
 
 fn native_region_monitor(
@@ -50,6 +51,7 @@ fn native_region_monitor(
         corner: None,
     }
     .encode()
+    .map_err(ProbabilityDocumentError::from)
 }
 
 fn run(name: &str, fixtures: &[(&World, &str, bool)]) {
