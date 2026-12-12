@@ -64,6 +64,7 @@ fn world() -> crate::timed_world::World {
 /// Seed QSL-3478, reference half: from both clocks at zero
 /// the reference's region quotient reaches an enabled `zero`, and after
 /// `first` at 1/2 ms (clocks `x = 0`, `y = 1/2`) it reaches none.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_3478_the_reference_region_quotient_finds_the_trap() {
     let world = world();
@@ -236,6 +237,7 @@ fn seed_qsl_3478_always_possible_forgery_is_rejected() {
 /// claim violated. This is not a forgery: a `UniquePath` certificate carries
 /// no `ef_nodes`, so the certificate here is the only one there is and the
 /// checker's decision does not depend on anything it claims.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_3478_unique_path_is_decided_violated() {
     let settled = settle("OnlyWay");
