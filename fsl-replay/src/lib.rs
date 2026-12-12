@@ -568,11 +568,14 @@ pub use model_check::replay::{
     ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
     ProtocolTraceSubject, StrongFairnessHint,
 };
+pub use model_check::settle::record::ModelCheckRecord;
 pub use model_check::settle::{
-    settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
+    cancelled_model_terminal, model_terminal, model_terminal_with_owner,
+    move_model_diagnostics_to_terminal, retain_model_terminal, settle_model_check,
+    settle_model_check_over_stutter_closure, settle_protocol_check,
     settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
-    smt_query_digest, ModelCheckRecord, ModelCheckTerminalRetentionError, SmtProofSettlement,
-    Truth, EXPLICIT_STATE, K_INDUCTION,
+    smt_query_digest, try_map_model_diagnostics, ModelCheckTerminalRetentionError,
+    SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{

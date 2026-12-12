@@ -36672,31 +36672,31 @@ baseline	fsl-replay	field	model_check::replay::native_wire::CheckedItemSource::p
 origin	fsl-replay	field	model_check::replay::native_wire::CheckedItemSource::snapshots
 baseline	fsl-replay	field	model_check::replay::native_wire::CheckedItemSource::snapshots
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::basis
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::basis
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::basis	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::basis
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::canonical_refusal
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::canonical_refusal
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::canonical_refusal	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::canonical_refusal
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::checker
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::checker
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::checker	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::checker
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::counterexample
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::counterexample
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::counterexample	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::counterexample
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::depth
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::depth
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::depth	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::depth
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::execution
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::execution
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::execution	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::execution
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::hints
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::hints
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::hints	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::hints
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::instance_bound
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::instance_bound
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::instance_bound	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::instance_bound
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::limits
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::limits
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::limits	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::limits
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::load_buffering_diagnostics
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::load_buffering_diagnostics
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::load_buffering_diagnostics	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::load_buffering_diagnostics
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::method
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::method
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::method	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::method
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::truth
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::truth
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::truth	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::truth
 origin	fsl-replay	field	model_check::settle::ModelCheckRecord::warnings
-baseline	fsl-replay	field	model_check::settle::ModelCheckRecord::warnings
+baseline	fsl-replay	field	model_check::settle::record::ModelCheckRecord::warnings	replaces	fsl-replay	field	model_check::settle::ModelCheckRecord::warnings
 origin	fsl-replay	field	model_check::state_graph::GraphUndefined::cause
 baseline	fsl-replay	field	model_check::state_graph::GraphUndefined::cause
 origin	fsl-replay	field	model_check::state_graph::GraphUndefined::locus
@@ -41808,17 +41808,15 @@ origin	fsl-replay	method	model_check::replay::native_wire::NativeProtocolPrefixV
 baseline	fsl-replay	method	model_check::replay::native_wire::NativeProtocolPrefixView::wire_value_matches
 origin	fsl-replay	method	model_check::settle::CertificateChecker::as_str
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::into_cancelled_terminal
-baseline	fsl-replay	method	model_check::settle::ModelCheckRecord::into_cancelled_terminal
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::into_terminal_retaining
-baseline	fsl-replay	method	model_check::settle::ModelCheckRecord::into_terminal_retaining
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::move_load_buffering_diagnostics_to_terminal
-baseline	fsl-replay	method	model_check::settle::ModelCheckRecord::move_load_buffering_diagnostics_to_terminal
+baseline	fsl-replay	function	model_check::settle::move_model_diagnostics_to_terminal	replaces	fsl-replay	method	model_check::settle::ModelCheckRecord::move_load_buffering_diagnostics_to_terminal
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::to_terminal_with_owner
-baseline	fsl-replay	method	model_check::settle::ModelCheckRecord::to_terminal_with_owner
+baseline	fsl-replay	function	model_check::settle::model_terminal_with_owner	replaces	fsl-replay	method	model_check::settle::ModelCheckRecord::to_terminal_with_owner
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::try_map_load_buffering_diagnostics
-baseline	fsl-replay	method	model_check::settle::ModelCheckRecord::try_map_load_buffering_diagnostics
+baseline	fsl-replay	function	model_check::settle::try_map_model_diagnostics	replaces	fsl-replay	method	model_check::settle::ModelCheckRecord::try_map_load_buffering_diagnostics
 origin	fsl-replay	method	model_check::settle::ModelCheckRecord::verdict_cancellation
-baseline	fsl-replay	method	model_check::settle::ModelCheckRecord::verdict_cancellation
+baseline	fsl-replay	method	model_check::settle::record::ModelCheckRecord::verdict_cancellation	replaces	fsl-replay	method	model_check::settle::ModelCheckRecord::verdict_cancellation
 origin	fsl-replay	method	model_check::settle::ResultLabel::as_str
 origin	fsl-replay	method	model_check::settle::ResultLabel::category
 origin	fsl-replay	method	model_check::settle::SmtProofSettlement::checker
@@ -46905,9 +46903,7 @@ baseline	fsl-replay	reexport	ModelCheckRecord::hints
 origin	fsl-replay	reexport	ModelCheckRecord::instance_bound
 baseline	fsl-replay	reexport	ModelCheckRecord::instance_bound
 origin	fsl-replay	reexport	ModelCheckRecord::into_cancelled_terminal
-baseline	fsl-replay	reexport	ModelCheckRecord::into_cancelled_terminal
 origin	fsl-replay	reexport	ModelCheckRecord::into_terminal_retaining
-baseline	fsl-replay	reexport	ModelCheckRecord::into_terminal_retaining
 origin	fsl-replay	reexport	ModelCheckRecord::limits
 baseline	fsl-replay	reexport	ModelCheckRecord::limits
 origin	fsl-replay	reexport	ModelCheckRecord::load_buffering_diagnostics
@@ -46915,13 +46911,10 @@ baseline	fsl-replay	reexport	ModelCheckRecord::load_buffering_diagnostics
 origin	fsl-replay	reexport	ModelCheckRecord::method
 baseline	fsl-replay	reexport	ModelCheckRecord::method
 origin	fsl-replay	reexport	ModelCheckRecord::move_load_buffering_diagnostics_to_terminal
-baseline	fsl-replay	reexport	ModelCheckRecord::move_load_buffering_diagnostics_to_terminal
 origin	fsl-replay	reexport	ModelCheckRecord::to_terminal_with_owner
-baseline	fsl-replay	reexport	ModelCheckRecord::to_terminal_with_owner
 origin	fsl-replay	reexport	ModelCheckRecord::truth
 baseline	fsl-replay	reexport	ModelCheckRecord::truth
 origin	fsl-replay	reexport	ModelCheckRecord::try_map_load_buffering_diagnostics
-baseline	fsl-replay	reexport	ModelCheckRecord::try_map_load_buffering_diagnostics
 origin	fsl-replay	reexport	ModelCheckRecord::verdict_cancellation
 baseline	fsl-replay	reexport	ModelCheckRecord::verdict_cancellation
 origin	fsl-replay	reexport	ModelCheckRecord::warnings

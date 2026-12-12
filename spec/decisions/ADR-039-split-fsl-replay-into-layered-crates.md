@@ -271,6 +271,17 @@ refusal projection and certificate-result mappings remain the crate-private
 refinement, existential and step settlement maps. No settlement decision moves
 into the vocabulary, and the row and its fields keep their current visibility.
 
+`ModelCheckRecord` is stored separately in `model_check::settle::record` at
+base rank. This file remains FR-1051 settling code. Only its stored value and
+verdict-cancellation projections accompany the declaration. Diagnostic
+conversion and transfer, terminal settlement, cancellation settlement and
+owner-funded retention are free functions in `model_check::settle`; the
+converter callbacks, denial restoration and original snapshot capture stay
+there. The base free storage factory and snapshot read/store helpers are
+crate-private, never facade exports. The record remains non-exhaustive and
+its cancellation field keeps its restricted visibility. No constructor,
+evidence token or field is widened in this cut.
+
 **Engine crates and the outcome document crate.** The guard scans only
 `fsl-replay/src`. `fsl-engine-kernel` returns an admission refusal as its
 category and diagnostic (`engine_kernel::admission_refusal`) and the analyze

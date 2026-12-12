@@ -139,9 +139,9 @@ fn assert_original_denial(stream: &OriginalStream) {
 #[test]
 fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_denial() {
     let expected_model = settled();
-    let mut expected_terminal = settled()
-        .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
-        .expect("ordinary bound settlement");
+    let mut expected_terminal =
+        super::model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
+            .expect("ordinary bound settlement");
     let expected_item = crate::OutcomeItem::from_terminal(&mut expected_terminal);
 
     // These are supplied transport inputs, prepared before the denial. This
@@ -168,22 +168,22 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
         },
         usage: owner.usage(),
     };
-    let mut model = settled()
-        .try_map_load_buffering_diagnostics(|previous| {
-            assert!(previous.is_none());
-            Ok::<
-                _,
-                (
-                    Option<crate::RecordedDiagnosticStream>,
-                    core::convert::Infallible,
-                ),
-            >(Some(stream))
-        })
-        .expect("move original native stream without a shared allocation");
+    let mut model = super::try_map_model_diagnostics(settled(), |previous| {
+        assert!(previous.is_none());
+        Ok::<
+            _,
+            (
+                Option<crate::RecordedDiagnosticStream>,
+                core::convert::Infallible,
+            ),
+        >(Some(stream))
+    })
+    .expect("move original native stream without a shared allocation");
     assert_original_denial(model.load_buffering_diagnostics.as_ref().unwrap());
 
     owner.cancel(CancelCause::Deadline);
-    model = match model.try_map_load_buffering_diagnostics::<crate::RecordedDiagnosticStream, _>(
+    model = match super::try_map_model_diagnostics::<_, _, crate::RecordedDiagnosticStream, _>(
+        model,
         |original| {
             let projection = owner.retain(1).expect_err("real later projection denial");
             Err((original, projection))
@@ -195,18 +195,16 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
     assert_original_denial(model.load_buffering_diagnostics.as_ref().unwrap());
 
     let mut native = None;
-    let model = model
-        .try_map_load_buffering_diagnostics(|original| {
-            native = original;
-            Ok::<_, (Option<OriginalStream>, core::convert::Infallible)>(
-                None::<crate::RecordedDiagnosticStream>,
-            )
-        })
-        .expect("move the field out; keep all original model verdict and evidence fields");
+    let model = super::try_map_model_diagnostics(model, |original| {
+        native = original;
+        Ok::<_, (Option<OriginalStream>, core::convert::Infallible)>(
+            None::<crate::RecordedDiagnosticStream>,
+        )
+    })
+    .expect("move the field out; keep all original model verdict and evidence fields");
     assert_same_bound_model(&model, &expected_model);
 
-    let terminal = model
-        .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
+    let terminal = super::model_terminal(model, RequestIndex::new(0), BackendId::new("en-1"))
         .expect("same main verdict conversion");
     let terminal = terminal
         .try_map_load_buffering_diagnostics(|previous| {
@@ -285,18 +283,17 @@ fn projected_record_capabilities_and_absence_are_preserved() {
 
     let expected = settled();
     assert!(expected.load_buffering_diagnostics.is_none());
-    let recovered = settled()
-        .try_map_load_buffering_diagnostics(|original| {
-            assert!(original.is_none());
-            Ok::<
-                _,
-                (
-                    Option<crate::RecordedDiagnosticStream>,
-                    core::convert::Infallible,
-                ),
-            >(original)
-        })
-        .expect("absence remains absence with the same projected type");
+    let recovered = super::try_map_model_diagnostics(settled(), |original| {
+        assert!(original.is_none());
+        Ok::<
+            _,
+            (
+                Option<crate::RecordedDiagnosticStream>,
+                core::convert::Infallible,
+            ),
+        >(original)
+    })
+    .expect("absence remains absence with the same projected type");
     assert!(recovered.load_buffering_diagnostics.is_none());
     assert_eq!(recovered.label, expected.label);
     assert_eq!(recovered.basis, expected.basis);
@@ -323,12 +320,12 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
     // denial. The transfer below only moves existing fields.
     let model = settled();
     let expected_model = settled();
-    let mut terminal = settled()
-        .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
-        .expect("original terminal prepared before diagnostics");
-    let mut expected_terminal = settled()
-        .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
-        .expect("prepare the expected terminal independently");
+    let mut terminal =
+        super::model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
+            .expect("original terminal prepared before diagnostics");
+    let mut expected_terminal =
+        super::model_terminal(settled(), RequestIndex::new(0), BackendId::new("en-1"))
+            .expect("prepare the expected terminal independently");
     let mut item = crate::OutcomeItem::from_terminal(&mut terminal);
     let expected_item = crate::OutcomeItem::from_terminal(&mut expected_terminal);
     let expected_item_wire =
@@ -387,7 +384,7 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
         usage: owner.usage(),
     };
     owner.cancel(CancelCause::Deadline);
-    let model = match model.try_map_load_buffering_diagnostics(|previous| {
+    let model = match super::try_map_model_diagnostics(model, |previous| {
         assert!(previous.is_none());
         Ok::<
             _,
@@ -400,7 +397,7 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
         Ok(model) => model,
         Err((_, never)) => match never {},
     };
-    let (model, terminal, previous) = model.move_load_buffering_diagnostics_to_terminal(terminal);
+    let (model, terminal, previous) = super::move_model_diagnostics_to_terminal(model, terminal);
     assert!(matches!(
         previous.expect("return the terminal's previous stream").native(),
         DiagnosticWarningStream::Complete { warnings, .. } if warnings.is_empty()
