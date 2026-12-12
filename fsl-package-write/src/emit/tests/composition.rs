@@ -1772,7 +1772,7 @@ fn a_diamond_reads_each_completed_dependency_once() {
     crate::read_import_view(
         &root.package,
         &emission,
-        root.identity,
+        root.identity.clone(),
         &models,
         &mut admitted,
         crate::V2ReadLimits::fixture(),
@@ -1780,6 +1780,20 @@ fn a_diamond_reads_each_completed_dependency_once() {
     )
     .expect("the full diamond admits");
     assert!(admitted.package(&shared.identity).is_some());
+    assert_eq!(crate::read::strict_read_count() - before, 4);
+
+    let before = crate::read::strict_read_count();
+    let read = crate::read_evaluation_emission(
+        &root.package,
+        &emission,
+        root.identity,
+        &models,
+        crate::V2ReadLimits::fixture(),
+        crate::EmitLimits::fixture(),
+        fsl_package_read::source_read::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the projection reader admits the same diamond");
+    assert!(read.admitted_packages().package(&shared.identity).is_some());
     assert_eq!(crate::read::strict_read_count() - before, 4);
 }
 
@@ -1808,4 +1822,38 @@ fn a_raw_link_cannot_pair_a_dependency_with_another_graphs_bytes() {
         provide_closure_emissions(&forged, ceiling(), None),
         Err(ImportViewRefusal::Emission { package, refusal: None }) if package == id
     ));
+}
+
+#[trace("FR-640-AC-17")]
+#[test]
+fn projection_reader_refuses_an_active_identity_in_a_finite_tree() {
+    use fsl_package_base::internal::checked_package::{direct_selection, linked};
+    use fsl_package_read::source_read::{read_evaluation_emission, SourceWitnessSupplier};
+
+    // A0 and B0 are leaves. B1 selects A1, which selects B0. The
+    // identity-indexed closure can see A1 and B1 despite an acyclic tree.
+    let a0 = dependency("test/a", POSITIVE);
+    let b0 = dependency("test/b", POSITIVE);
+    let a1 = importing("test/a", &b0);
+    let b1 = importing("test/b", &a1);
+    let root = dependency("test/root", POSITIVE);
+    let emission = emit_checked(&root.package).expect("complete root emission");
+    let imports = BTreeMap::from([(a0.identity, a0.package), (b1.identity, b1.package)]);
+    let selected = imports.iter().map(|(name, package)| {
+        (name.clone(), direct_selection(Arc::clone(package)))
+    }).collect();
+    let direct = imports.keys().cloned().collect();
+    let package = linked(root_graph(), imports, selected, (), direct);
+    let before = crate::read::strict_read_count();
+    let result = read_evaluation_emission(
+        &package,
+        &emission,
+        root.identity,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        crate::V2ReadLimits::fixture(),
+        BTreeMap::new(),
+        SourceWitnessSupplier::new(&emission),
+    );
+    assert!(matches!(result, Err(fsl_package_read::ImportViewRefusal::DependencyCycle { .. })));
+    assert_eq!(crate::read::strict_read_count(), before);
 }
