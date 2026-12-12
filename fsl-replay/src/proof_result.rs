@@ -15,7 +15,7 @@ use certificate_rule::CertificateRule;
 #[cfg(test)]
 pub(crate) use fsl_replay_base::proof_result::{
     tests, diagnostic_transport_tests, measured_encoded_bytes, read_proof_cap_fixtures,
-    retention_fixtures, warning_retention_fixtures, CrossCheckRun,
+    warning_retention_fixtures, CrossCheckRun,
 };
 #[cfg(test)]
 use fsl_foundation::{BackendId, RequestIndex, ReductionKind};
@@ -25,3 +25,7 @@ use filament_exact::{CancelCause, NodeKey};
 use filament_semantic_value::fairness::PropertyForm;
 #[cfg(test)]
 use crate::{ModelCheckLimit, SolverMethod, SolverHorizon};
+
+#[cfg(test)]
+#[path = "../../fsl-replay-base/src/proof_result/retention/retention_fixtures.rs"]
+pub(crate) mod retention_fixtures;

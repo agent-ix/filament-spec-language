@@ -2087,17 +2087,6 @@ impl Encode for WitnessSplice<'_> {
     }
 }
 
-/// The clause-run document `bytes` holds, decoded as the one declared type and
-/// written again, canonically.
-#[cfg(any(test, feature = "test-support"))]
-pub fn reencode_clause_document(bytes: &[u8]) -> Vec<u8> {
-    let document: ClauseRunDocument =
-        serde_json::from_slice(bytes).expect("the declared type reads the writer's bytes");
-    let json = serde_json::to_vec(&document).expect("the declared type writes");
-    let parsed = filament_canonical::read(&json, u64::MAX).expect("canonical read");
-    filament_canonical::to_vec(&parsed.root(), Limits::new(u64::MAX)).expect("canonical write")
-}
-
 /// Read the exact `/2` identifier before choosing the closed clause-run or
 /// command-error shape. No other format is inferred from its payload.
 #[ix_trace_rs::string_edge]

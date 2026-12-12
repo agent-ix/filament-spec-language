@@ -1098,7 +1098,7 @@ fn read_summaries(value: &Value, pointer: &str) -> Result<(), OutcomeReadError> 
 mod tests {
     use super::{read_recording_result_entry, RecordingResultCause};
     use crate::test_support::recording_result_entry as entry;
-    use crate::outcome::recording::recording_result_refusal as refusal;
+    use super::refusal_fixture::recording_result_refusal as refusal;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1308,23 +1308,5 @@ mod tests {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-/// Assert that the entry reader refuses `entry` with `cause` at `pointer`.
-pub fn recording_result_refusal(
-    entry: &serde_json::Value,
-    cause: crate::outcome::RecordingResultCause,
-    pointer: &str,
-) {
-    use crate::outcome::{read_recording_result_entry, OutcomeReadError};
-    match read_recording_result_entry(entry).expect_err("mutated recording result must refuse") {
-        OutcomeReadError::Recording {
-            cause: actual,
-            pointer: actual_pointer,
-            ..
-        } => {
-            assert_eq!(actual, cause);
-            assert_eq!(actual_pointer, pointer);
-        }
-        error => panic!("expected typed recording contract error, got {error}"),
-    }
-}
+#[cfg(test)]
+mod refusal_fixture;

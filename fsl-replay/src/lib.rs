@@ -409,6 +409,11 @@ pub mod spine {
     pub(crate) mod reference_codec_tests;
     #[cfg(test)]
     pub(crate) use call_fixtures::bounded_record_fixture;
+    #[cfg(test)]
+    #[path = "../../../fsl-replay-spine/src/spine/composition_fixture.rs"]
+    mod composition_fixture;
+    #[cfg(test)]
+    pub(crate) use composition_fixture::{compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit};
     pub(crate) use fsl_replay_base::{
         limits::spine_limits::ExternalPackageBytes,
         outcome::label::kernel_undefined_reason,
@@ -426,8 +431,6 @@ pub mod spine {
     #[cfg(test)]
     pub(crate) use fsl_replay_spine::spine::{
         call::{run_compiled, CallSources},
-        lifecycle::{compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit},
-        native_result::reencode_clause_document as native_result_reencode_for_tests,
     };
 }
 use fsl_replay_spine::spine_eval_api;

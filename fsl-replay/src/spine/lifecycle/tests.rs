@@ -529,7 +529,7 @@ fn forms_refusal_is_attributed_to_its_declaration_and_source() {
     let cancel = Cancel::new();
     let parse_source = |location: &str, bytes: &str| {
         let source = SourceIdentity::new("agent-ix", location);
-        super::parse_unit(
+        super::fixture_parse_unit(
             source,
             "unit.native",
             bytes.as_bytes(),

@@ -5,7 +5,9 @@
 use crate::outcome::{read_recording_result_entry, OutcomeReadError, RecordingResultCause};
 use crate::read_outcome_document;
 use crate::test_support::recording_result_entry as entry;
-use crate::outcome::recording::recording_result_refusal as refusal;
+#[path = "../../../../fsl-replay-base/src/outcome/recording/refusal_fixture.rs"]
+mod refusal_fixture;
+use refusal_fixture::recording_result_refusal as refusal;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

@@ -473,24 +473,14 @@ impl TerminalValue {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod tests {
+#[cfg(test)]
+mod retention_fixtures;
+
+#[cfg(test)]
+mod tests {
+    use super::retention_fixtures::*;
     use super::*;
-    use fsl_foundation::budget::OutputAdmissionLimits;
     use ix_trace_rs::trace;
-
-    pub fn owner(bytes: u64) -> OutputAdmission {
-        OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1024,
-            output_bytes: bytes,
-        })
-    }
-
-    pub fn original() -> TerminalValue {
-        TerminalValue::Unsupported(UnavailabilityCause::RecoveryView {
-            predicate: "original-owned-recovery-predicate".repeat(16),
-        })
-    }
 
     fn predicate(value: &TerminalValue) -> &str {
         let TerminalValue::Unsupported(UnavailabilityCause::RecoveryView { predicate }) =
@@ -582,24 +572,6 @@ pub mod tests {
         assert!(std::ptr::eq(left.incomplete_cause().unwrap(), source));
         assert!(std::ptr::eq(right.incomplete_cause().unwrap(), source));
         assert_eq!(output.output_bytes(), 0);
-    }
-
-    pub fn uncertified_proof() -> TerminalValue {
-        TerminalValue::Proved {
-            basis: ProofBasis::Reduced {
-                reductions: vec![super::super::AppliedReduction::PartialOrder {
-                    proviso: super::super::Proviso::BreadthFirstRevisit,
-                }],
-            },
-            certification: Certification::Uncertified,
-        }
-    }
-
-    pub fn reduction_buffer(value: &TerminalValue) -> *const super::super::AppliedReduction {
-        let Some(ProofBasis::Reduced { reductions }) = value.proof_basis() else {
-            panic!("the original proof keeps its reduced basis")
-        };
-        reductions.as_ptr()
     }
 
     #[test]

@@ -2417,11 +2417,8 @@ impl filament_canonical::Sink for Output<'_, '_> {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests {
-    use super::{ReferenceCodecError, ReferenceFailure, Scope};
-    use filament_exact::{
-        Cancel, Integer, IntegerDecimalBudget, Meter, Reservation, ReservationDenied,
-    };
-    use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelRestoreBudget};
+    use filament_exact::{Integer, IntegerDecimalBudget, Meter, Reservation, ReservationDenied};
+    use fsl_eval::simulation::model::{ModelKeyBudget, ModelRestoreBudget};
 
     pub struct Budget {
         pub meter: Meter,
@@ -2482,6 +2479,15 @@ pub mod tests {
             &mut self.meter
         }
     }
+
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::tests::Budget;
+    use super::{ReferenceCodecError, ReferenceFailure, Scope};
+    use filament_exact::Cancel;
+    use fsl_eval::simulation::model::ModelKeyError;
 
     /// Trace: FSpec-FR-181
     #[test]

@@ -694,6 +694,19 @@ fn run_limits(selection: Option<&super::ClauseRunSelection>) -> Option<ModelLimi
     }
 }
 
+/// The clause-run document `bytes` holds, decoded as the one declared type and
+/// written again, canonically.
+#[cfg(test)]
+pub(super) fn reencode_clause_document(bytes: &[u8]) -> Vec<u8> {
+    use fsl_replay_spine::spine::native_result::wire::ClauseRunDocument;
+    use filament_canonical::Limits;
+    let document: ClauseRunDocument =
+        serde_json::from_slice(bytes).expect("the declared type reads the writer's bytes");
+    let json = serde_json::to_vec(&document).expect("the declared type writes");
+    let parsed = filament_canonical::read(&json, u64::MAX).expect("canonical read");
+    filament_canonical::to_vec(&parsed.root(), Limits::new(u64::MAX)).expect("canonical write")
+}
+
 #[cfg(test)]
 mod protocol {
     mod tests;

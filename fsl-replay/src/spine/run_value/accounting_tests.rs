@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use crate::TaskTransitionTemplateWire as _;
 use filament_exact::Value;
 use super::fixture::fixture;
 

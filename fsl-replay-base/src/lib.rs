@@ -126,7 +126,7 @@ pub mod hybrid_replay {
     pub mod poly;
     pub mod real;
     pub mod record;
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     #[doc(hidden)]
     pub mod stack;
     pub mod trace;

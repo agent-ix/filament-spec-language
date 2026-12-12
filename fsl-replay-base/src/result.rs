@@ -1819,8 +1819,12 @@ pub fn read_bounded(
     Ok(result)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod tests {
+#[cfg(test)]
+mod result_fixtures;
+
+#[cfg(test)]
+mod tests {
+    use super::result_fixtures::*;
     use super::*;
     use crate::bounds::DEFAULT_INPUT_BYTES;
     use filament_semantic_value::value_path::{ObservationIdentity, ValuePathSubject};
@@ -1855,27 +1859,7 @@ pub mod tests {
         assert_eq!(owner.output_bytes(), 0);
     }
 
-    pub fn regions() -> Vec<SourceRegion> {
-        use fsl_foundation::source::provenance::RawSourceRef;
-        let source = RawSourceRef::new("registry", "pkg-a").unwrap();
-        vec![SourceRegion::new(source, 10, 20).unwrap()]
-    }
 
-    pub fn charges() -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 34,
-            scale_expansion: 8,
-            text_input_bytes: 1024,
-            text_scalars: 1024,
-            normalized_scalars: 1024,
-            unit_edges: 4,
-            value_occurrences: 16,
-            work_units: 100,
-            result_units: 10,
-            projection_bytes: 10,
-        }
-    }
 
     fn projected_test_fields() -> filament_semantic_value::catalog::projection::ProjectedFields {
         use filament_semantic_value::catalog::projection::{
@@ -1994,38 +1978,6 @@ pub mod tests {
         }
     }
 
-    pub fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
-        use filament_exact::{Origin, Role};
-        use filament_semantic_value::value_path::ObservationIdentity;
-        SeparatingWitnessRecord {
-            quantifier: Some(OccurrenceKey::new(
-                crate::test_support::fixture_node(7),
-                Origin::new(Role::new("expression"), 0),
-            )),
-            deciding_comparison: None,
-            operands: None,
-            decision_path: None,
-            deciding_element: DecidingElement::Value(Value::Integer(
-                filament_exact::Integer::from(600_i64),
-            )),
-            index: Some(2),
-            value_path: RuntimeValuePath {
-                observation: ObservationIdentity {
-                    authority: "test".to_owned(),
-                    identity: "high".to_owned(),
-                },
-                subject: ValuePathSubject::Built(OccurrenceKey::new(
-                    crate::test_support::fixture_node(8),
-                    Origin::new(Role::new("expression"), 0),
-                )),
-                steps: value_path
-                    .into_iter()
-                    .map(|name| ValuePathStep::Member(name.to_owned()))
-                    .collect(),
-            },
-            trace_position: Some(TracePosition::new("frame-0".to_owned())),
-        }
-    }
 
     fn witness_cause(
         given: Option<SeparatingWitnessRecord>,
@@ -2106,9 +2058,6 @@ pub mod tests {
         );
     }
 
-    pub fn agrees(record: SeparatingWitnessRecord) -> WitnessCheck {
-        WitnessCheck::Agrees(Some(Box::new(record)))
-    }
 
     /// FR-072-AC-1 (TC-189): a `Witness`-arm agreement settles
     /// `ReproducedWithEvaluatedWitness`, an `Input`-arm agreement settles

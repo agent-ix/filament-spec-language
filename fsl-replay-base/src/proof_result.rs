@@ -1101,10 +1101,9 @@ impl UnavailabilityCause {
 pub struct SharedCertificateLocus(std::sync::Arc<CertificateLocus>);
 
 impl SharedCertificateLocus {
-    test_support_public!(pub(crate),
     /// Retained-storage charge under the existing shared header/payload policy.
     /// This accounts for initialized storage, not allocator reservation size.
-    fn retained_bytes() -> usize {
+    pub(crate) fn retained_bytes() -> usize {
         std::alloc::Layout::new::<(
             std::sync::atomic::AtomicUsize,
             std::sync::atomic::AtomicUsize,
@@ -1115,7 +1114,11 @@ impl SharedCertificateLocus {
         .pad_to_align()
         .size()
     }
-    );
+
+    #[cfg(feature = "test-support")]
+    pub fn fixture_retained_bytes() -> usize {
+        Self::retained_bytes()
+    }
 
     /// Admit the shared storage through the existing request owner, then move
     /// the original locus into it once. Denial returns that same owned locus.
@@ -4073,8 +4076,6 @@ pub mod diagnostic_transport_tests;
 // Fixtures the tests above this module's rank share with the tests here.
 #[cfg(any(test, feature = "test-support"))]
 pub use read_proof_cap::tests as read_proof_cap_fixtures;
-#[cfg(any(test, feature = "test-support"))]
-pub use retention::tests as retention_fixtures;
 #[cfg(any(test, feature = "test-support"))]
 pub use warning_retention::tests as warning_retention_fixtures;
 

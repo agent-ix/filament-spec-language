@@ -358,8 +358,7 @@ impl GraphEvidenceEnvelope {
         &self.family_payload
     }
 
-    test_support_public!(pub(crate),
-    fn measured_bytes(&self) -> usize {
+    pub(crate) fn measured_bytes(&self) -> usize {
         std::mem::size_of_val(self)
             .saturating_add(self.occurrence_key.to_string().len())
             .saturating_add(
@@ -375,7 +374,11 @@ impl GraphEvidenceEnvelope {
                     + certificate.edges.len() * std::mem::size_of::<CertEdge>()
             }))
     }
-    );
+
+    #[cfg(feature = "test-support")]
+    pub fn fixture_measured_bytes(&self) -> usize {
+        self.measured_bytes()
+    }
 }
 
 /// Why a node was not fully expanded (ADR-022 GM-6): its outgoing edges are

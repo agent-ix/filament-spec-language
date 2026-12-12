@@ -148,10 +148,9 @@ impl RetainedWarningSource {
 }
 
 impl RetainedLoadBufferingWarning {
-    test_support_public!(pub(crate),
     /// Borrow the exact original pair; the private index is checked at creation.
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
-    fn pair(&self) -> (&ModelTransition, &ModelTransition) {
+    pub(crate) fn pair(&self) -> (&ModelTransition, &ModelTransition) {
         let RecordWarning::LoadBufferingShape { load, store } = self
             .source
             .0
@@ -159,7 +158,11 @@ impl RetainedLoadBufferingWarning {
             .expect("retained warning index belongs to its immutable source");
         (load, store)
     }
-    );
+
+    #[cfg(feature = "test-support")]
+    pub fn fixture_pair(&self) -> (&ModelTransition, &ModelTransition) {
+        self.pair()
+    }
 }
 
 /// Terminal storage either moves old owned warnings or shares an admitted list.

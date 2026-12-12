@@ -35,7 +35,8 @@ use fsl_replay_base::hybrid_replay::record;
 mod section;
 mod signal;
 #[cfg(test)]
-pub(crate) use fsl_replay_base::hybrid_replay::stack;
+#[path = "../../fsl-replay-base/src/hybrid_replay/stack.rs"]
+pub(crate) mod stack;
 mod static_replay;
 pub(crate) use fsl_replay_base::hybrid_replay::trace;
 use fsl_replay_base::hybrid_replay::vocabulary;

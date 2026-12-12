@@ -252,7 +252,7 @@ mod tests {
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: 1,
-                output_bytes: u64::try_from(SharedCertificateLocus::retained_bytes())
+                output_bytes: u64::try_from(SharedCertificateLocus::fixture_retained_bytes())
                     .expect("the shared locus layout fits the test owner"),
             },
         );

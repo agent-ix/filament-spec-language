@@ -2003,7 +2003,7 @@ mod family_incomplete_settlement_tests {
             OutputAdmissionFailure::OutputBytes {
                 limit: 0,
                 consumed: 0,
-                requested: u64::try_from(SharedCertificateLocus::retained_bytes()).unwrap(),
+                requested: u64::try_from(SharedCertificateLocus::fixture_retained_bytes()).unwrap(),
             }
         );
     }

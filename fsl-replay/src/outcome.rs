@@ -8958,7 +8958,7 @@ mod tests {
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: 1,
                 output_bytes: u64::try_from(
-                    crate::proof_result::SharedCertificateLocus::retained_bytes(),
+                    crate::proof_result::SharedCertificateLocus::fixture_retained_bytes(),
                 )
                 .expect("one retained point fits the fixture budget"),
             },

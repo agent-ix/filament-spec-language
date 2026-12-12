@@ -2682,11 +2682,10 @@ fn lifecycle_emission_results(
         .collect()
 }
 
-test_support_public!(pub(crate),
 /// S1 then S2 over one unit's bytes: the part of every unit's compile that
 /// does not depend on its imports.
 #[implements("NFR-141-AC-10")]
-fn parse_unit(
+pub(crate) fn parse_unit(
     source: SourceIdentity,
     path: &str,
     bytes: &[u8],
@@ -2755,7 +2754,19 @@ fn parse_unit(
         protocol_forms_refusal,
     })
 }
-);
+
+#[cfg(feature = "test-support")]
+pub fn fixture_parse_unit(
+    source: SourceIdentity,
+    path: &str,
+    bytes: &[u8],
+    held: &HeldExtensions,
+    limits: SourceLimits,
+    cancel: &Cancel,
+    context: Option<&fsl_cst::ParserContext>,
+) -> Result<ParsedUnitSource, StageError> {
+    parse_unit(source, path, bytes, held, limits, cancel, context)
+}
 
 fn source_diagnostics_refusal(
     diagnostics: &[fsl_cst::CompleteDiagnostic],
@@ -3497,197 +3508,12 @@ fn clock_units(
         .collect()
 }
 
-/// One unit through all four operations, over a handle nobody cancels: the
-/// compile the spine's unit tests use to build their fixtures. Production
-/// callers compose the operations themselves.
-#[cfg(any(test, feature = "test-support"))]
-#[derive(Debug)]
-pub struct ComposedUnit {
-    /// The S4 in-process package.
-    pub package: Arc<pkg::CheckedPackage>,
-    /// The emitted wire bytes for the compiled package.
-    pub emitted: pkg::EmittedPackage,
-    /// The source and evidence retained with the emitted package.
-    pub emitted_unit: EmittedUnit,
-    /// The unit's own source.
-    pub source: Source,
-    /// The checked unit returned by S3 and S4.
-    pub checked: CheckedUnit,
-    /// The admitted model set selected for this unit.
-    pub models: AdmittedModels,
-}
-
-/// [`ComposedUnit`] of `bytes` under `limits`.
-#[cfg(any(test, feature = "test-support"))]
-pub fn compose(
-    source: SourceIdentity,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-) -> Result<ComposedUnit, Box<CompileRefusal>> {
-    compose_in_mode(
-        source,
-        path,
-        bytes,
-        packages,
-        dependencies,
-        limits,
-        ComposeModes {
-            check_mode: None,
-            function_modes: &BTreeMap::new(),
-        },
-    )
-}
-
-/// Function-body checking modes for a composed test unit.
-#[cfg(any(test, feature = "test-support"))]
-pub struct ComposeModes<'a> {
-    pub check_mode: Option<CheckMode>,
-    pub function_modes: &'a BTreeMap<String, CheckMode>,
-}
-
-/// [`compose`] with every function body checked under `check_mode` (`None`
-/// is `Linked`), the way a `Kernel` package is produced.
-#[cfg(any(test, feature = "test-support"))]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
-)]
-pub fn compose_in_mode(
-    source: SourceIdentity,
-    path: &str,
-    bytes: &[u8],
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: SpineLimits,
-    modes: ComposeModes<'_>,
-) -> Result<ComposedUnit, Box<CompileRefusal>> {
-    let ComposeModes {
-        check_mode,
-        function_modes,
-    } = modes;
-    let cancel = Cancel::new();
-    let refusal = |failure| match refusal_or_fault(failure) {
-        Ok(refusal) => refusal,
-        Err(fault) => panic!("the front end faulted: {fault:?}"),
-    };
-    let parsed = parse(
-        &ParseRequest {
-            source: &source,
-            path,
-            bytes,
-        },
-        limits.source,
-        &cancel,
-    )
-    .map_err(refusal)?
-    .into_value();
-    let models = select(&parsed, packages, limits.model, &cancel)
-        .map_err(refusal)?
-        .into_value();
-    let checked = if let Some(check_mode) = check_mode {
-        let admitted = admit_parsed_unit_list(vec![parsed], dependencies)?;
-        let models = select_units(&admitted, packages, limits.model, limits.source, &cancel)
-            .map_err(refusal)?
-            .into_value();
-        check_units_controlled(
-            &admitted,
-            UnitCheckOptions {
-                check_mode: Some(check_mode),
-                ..UnitCheckOptions::new(
-                    "fixture".to_owned(),
-                    &models,
-                    dependencies,
-                    limits,
-                    &cancel,
-                )
-            },
-            CheckControls {
-                function_modes: Some(function_modes),
-                ..CheckControls::default()
-            },
-        )
-        .map_err(refusal)?
-        .into_value()
-        .into_iter()
-        .next()
-        .expect("one admitted unit checks to one unit")
-    } else {
-        check(
-            &parsed,
-            crate::spine::UnitCheckOptions::new(
-                "fixture".to_owned(),
-                &models,
-                dependencies,
-                limits,
-                &cancel,
-            ),
-        )
-        .map_err(refusal)?
-        .into_value()
-    };
-    let emitted = package(&checked, limits.package, &cancel)
-        .map_err(refusal)?
-        .into_value();
-    record_declarations(&checked.package);
-    let emitted_package = emitted.package().clone();
-    Ok(ComposedUnit {
-        emitted: emitted_package,
-        emitted_unit: emitted,
-        source: checked.source.clone(),
-        package: checked.package.clone(),
-        checked,
-        models,
-    })
-}
-
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many units (libraries and the importing unit) this thread has
     /// compiled to a checked package; a test reads it to prove a refusal
     /// arrived before a later unit's compile.
     pub static UNIT_FINISHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// The `declaration` occurrence of each function of each composed
-    /// package, by the callable's own node key: the key a `function` replay
-    /// request carries for the predicate claim (FR-098).
-    static DECLARATIONS: std::cell::RefCell<BTreeMap<filament_exact::NodeKey, filament_semantic_value::provenance::OccurrenceKey>> =
-        const { std::cell::RefCell::new(BTreeMap::new()) };
-}
-
-/// Remember the `declaration` occurrence of each function of `package`.
-#[cfg(any(test, feature = "test-support"))]
-fn record_declarations(package: &pkg::CheckedPackage) {
-    use filament_exact::{Origin, Role};
-    use filament_semantic_value::provenance::OccurrenceKey;
-    let graph = package.checker_record();
-    for state in (0..).map_while(|index| graph.checked().functions().function_state(index)) {
-        if let Some(callable) = graph.checked().functions().callable(state.name()) {
-            let key = OccurrenceKey::new(
-                callable.identity().clone(),
-                Origin::new(Role::new("declaration"), 0),
-            );
-            DECLARATIONS.with(|declarations| {
-                declarations
-                    .borrow_mut()
-                    .insert(callable.identity().clone(), key);
-            });
-        }
-    }
-}
-
-/// The `declaration` occurrence of the callable `callable` in a package
-/// [`compose`]d on this thread.
-#[cfg(any(test, feature = "test-support"))]
-pub fn composed_declaration(
-    callable: &filament_exact::NodeKey,
-) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
-    DECLARATIONS.with(|declarations| declarations.borrow().get(callable).cloned())
 }
 
 /// A library the S4 source resolution compiled: its checked package and
@@ -4094,8 +3920,8 @@ impl<'a> Resolution<'a> {
         &mut self,
         frame: &mut Frame,
     ) -> Result<pkg::CheckedPackage, Box<CompileRefusal>> {
-        #[cfg(test)]
-        UNIT_FINISHES.with(|finishes| finishes.set(finishes.get() + 1));
+        #[cfg(any(test, feature = "test-support"))]
+        UNIT_FINISHES.with(|finishes| finishes.set(finishes.get().saturating_add(1)));
         let limits = self.limits;
         let raw = frame.raw.clone();
         let unit = frame.unit.clone();

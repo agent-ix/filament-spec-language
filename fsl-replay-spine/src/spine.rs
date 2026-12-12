@@ -233,7 +233,9 @@ pub struct ProfileUseResult {
 }
 
 #[cfg(test)]
-pub(crate) use lifecycle::{
+mod composition_fixture;
+#[cfg(test)]
+pub(crate) use composition_fixture::{
     compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit,
 };
 
@@ -309,8 +311,7 @@ mod protocol_proof;
 pub use crate::shared_wire::model_step::ModelStepRead;
 pub use crate::shared_wire::model_step::ModelTransitionRead;
 pub use crate::shared_wire::model_step::StepTag;
-#[cfg(test)]
-pub(crate) use native_result::reencode_clause_document as native_result_reencode_for_tests;
+
 pub(crate) use native_result::undefined_cause;
 pub(crate) use native_result::{item_record, ReasonWire};
 pub use native_result::{

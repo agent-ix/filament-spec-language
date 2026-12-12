@@ -1481,7 +1481,7 @@ mod rejection_retention_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn certificate_rejection_retention_keeps_the_owner_and_original_on_denial() {
-        let bytes = u64::try_from(SharedCertificateLocus::retained_bytes()).unwrap();
+        let bytes = u64::try_from(SharedCertificateLocus::fixture_retained_bytes()).unwrap();
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: bytes,
