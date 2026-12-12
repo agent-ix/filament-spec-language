@@ -334,14 +334,20 @@ mod tests {
     #[trace("FR-255-AC-25")]
     #[test]
     fn an_item_limit_and_the_callers_bound_conflict_at_the_items_position() {
-        let item = |value: serde_json::Value| -> document::ItemSelection {
-            serde_json::from_value(value).expect("a well-formed item")
+        let item = |max_steps| document::ItemSelection {
+            kind: Some("simulation".to_owned()),
+            simulation: Some(SimulationSelection {
+                mode: SimulationMode::Enumerate,
+                seed: None,
+                samples: None,
+                max_steps,
+                max_states: None,
+                max_state_key_bytes: None,
+            }),
+            ..document::ItemSelection::default()
         };
-        let silent =
-            item(serde_json::json!({"kind": "simulation", "simulation": {"mode": "enumerate"}}));
-        let stating = item(
-            serde_json::json!({"kind": "simulation", "simulation": {"mode": "enumerate", "max_steps": 5}}),
-        );
+        let silent = item(None);
+        let stating = item(std::num::NonZeroU64::new(5));
         let mut bounds = EngineBounds::default();
         assert!(bounds.set(Setting::SimulationMaxSteps, 2));
         let items = [silent, stating];
