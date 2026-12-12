@@ -57,6 +57,8 @@ mod prob_world;
 mod probability_forgery_support;
 #[path = "support/timed_world.rs"]
 mod timed_world;
+#[path = "it/timed_zone_checker.rs"]
+mod timed_zone_checker;
 #[path = "it/zone_replay.rs"]
 mod zone_replay;
 #[path = "it/zone_search.rs"]
