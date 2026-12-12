@@ -106,7 +106,7 @@ pub(crate) fn with_subjects<T>(
         .iter()
         .zip(clause.identity().aliases())
         .map(|(subject, alias)| {
-            let simulation = subject.simulation();
+            let simulation = crate::certificate::subject::subject_simulation(subject);
             let system = match evaluator_clause.package_subject_models() {
                 Some(models) => ModelSystem::for_hyper_alias_with_package_models(
                     simulation,
@@ -214,7 +214,7 @@ fn read_instance<T>(
             })
         })
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;
-    let input = request.subject.subjects[0].simulation().input;
+    let input = crate::certificate::subject::subject_simulation(&request.subject.subjects[0]).input;
     let package = request.subject.subjects[0].package;
     let letters = super::letters::ReplayLetters::new(
         &package,
@@ -321,9 +321,12 @@ pub(super) fn with_relation<T>(
             let identity = relation
                 .model_package_identity(alias)
                 .ok_or_else(|| shape_error("checked relation alias has no model identity"))?;
-            ModelSystem::for_model_identity(subject.simulation(), identity)
-                .map(|system| system.with_proof_bounds(&subject.proof_bounds))
-                .map_err(ReplayRefusal::Admission)
+            ModelSystem::for_model_identity(
+                crate::certificate::subject::subject_simulation(subject),
+                identity,
+            )
+            .map(|system| system.with_proof_bounds(&subject.proof_bounds))
+            .map_err(ReplayRefusal::Admission)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let systems = relation
@@ -338,7 +341,7 @@ pub(super) fn with_relation<T>(
             Ok(&owned[index])
         })
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;
-    let input = first.simulation().input;
+    let input = crate::certificate::subject::subject_simulation(first).input;
     read(&super::ModelRelationReplayInput {
         relation: &relation,
         evaluator: input.evaluator,

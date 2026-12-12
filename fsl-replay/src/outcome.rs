@@ -114,6 +114,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::certificate::CertificateRule;
 use crate::model_check::state_graph::WitnessSource;
 use crate::outcome::spine_stage::SpineStage;
+use crate::proof_result::settling::{proof_source, take_load_buffering_diagnostics};
 use crate::proof_result::verdict_label::ResultLabel;
 use crate::proof_result::{
     Certification, CrossCheck, CrossCheckVerdict, DeclineCode, IncompleteCause, InconclusiveCause,
@@ -614,7 +615,7 @@ impl BasisPreparation {
             TerminalValue::Proved { basis, .. }
                 if ItemLabel::of(record.value()) == ItemLabel::Proved
                     && record.backend_basis().is_none()
-                    && record.storage_value().proof_source().is_none() =>
+                    && proof_source(record).is_none() =>
             {
                 Some(basis)
             }
@@ -3773,7 +3774,7 @@ impl OutcomeItem {
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
     pub fn from_terminal(record: &mut TerminalRecord) -> Self {
         let mut item = Self::terminal_item(record);
-        item.load_buffering_diagnostics = record.take_load_buffering_diagnostics();
+        item.load_buffering_diagnostics = take_load_buffering_diagnostics(record);
         item
     }
 
@@ -4024,7 +4025,7 @@ impl OutcomeItem {
                 if result == ItemLabel::Proved {
                     (
                         Some(record.backend_basis().map_or_else(
-                            || match record.storage_value().proof_source() {
+                            || match proof_source(record) {
                                 Some(source) => {
                                     ProofBasisOutput::SharedSource(std::sync::Arc::clone(source))
                                 }
@@ -4306,7 +4307,7 @@ impl OutcomeItem {
             Ok(item) => item,
             Err((_, never)) => match never {},
         };
-        item.load_buffering_diagnostics = record.take_load_buffering_diagnostics();
+        item.load_buffering_diagnostics = take_load_buffering_diagnostics(record);
         Ok(item)
     }
 
@@ -4386,7 +4387,7 @@ impl OutcomeItem {
                 counterexample.ok_or(OutcomeItemError::MissingCounterexample)?,
             ));
         }
-        item.load_buffering_diagnostics = record.take_load_buffering_diagnostics();
+        item.load_buffering_diagnostics = take_load_buffering_diagnostics(record);
         Ok(item)
     }
 
@@ -6564,8 +6565,7 @@ impl OutcomeDocument {
     pub fn from_replay(result: &Result<ReplayResult, ReplayRefusal>) -> Self {
         match result {
             Ok(arm) => {
-                let row = arm
-                    .to_function_json(None)
+                let row = crate::settle::replay_result_function_json(arm, None)
                     .and_then(|row| serde_json::from_str(&row).map_err(Into::into));
                 Self::from_replay_row(arm, 0, row)
             }
@@ -10574,8 +10574,10 @@ mod tests {
             charges,
         );
         let replay = ReplayResult::Input(arm);
-        let row: Value = serde_json::from_str(&replay.to_function_json(None).expect("a row"))
-            .expect("the row is JSON");
+        let row: Value = serde_json::from_str(
+            &crate::settle::replay_result_function_json(&replay, None).expect("a row"),
+        )
+        .expect("the row is JSON");
         assert_eq!(
             result_value_of(&OutcomeDocument::from_replay(&Ok(replay))),
             json!({"kind": "replayed", "results": [row]})

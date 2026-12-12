@@ -319,7 +319,7 @@ pub fn check_simulation_certificate(
         Declared::Source(package, refinement) => (refinement, *package),
         Declared::Package(owner, refinement) => (refinement.as_ref(), *owner),
     };
-    let concrete_request = request.concrete.simulation();
+    let concrete_request = crate::certificate::subject::subject_simulation(&request.concrete);
     let budgets = Budgets::of(&concrete_request);
     let RefinementSystems {
         concrete,
@@ -383,7 +383,7 @@ struct Known {
 }
 
 struct Run<'r, 'a> {
-    refinement: &'r dyn crate::refinement::RefinementRead,
+    refinement: &'r dyn crate::refinement::read::vocabulary::RefinementRead,
     concrete: &'r ModelSystem<'a>,
     abstract_system: &'r ModelSystem<'a>,
     certificate: &'r SimulationCertificate,

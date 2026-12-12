@@ -354,6 +354,10 @@ fn reference_fault_fails_qualification_by_finding() {
 #[derive(Default)]
 struct CountingBackend {
     prepares: std::sync::atomic::AtomicU64,
+    /// When not zero, the prepare that reaches it panics, so a run that
+    /// drops the configured count stops here instead of generating the
+    /// default number of units.
+    ceiling: u64,
 }
 
 #[cfg(feature = "test-support")]
@@ -367,8 +371,14 @@ impl fsl_eval::execution::ExecutionBackend for CountingBackend {
         limits: &fsl_eval::execution::PrepareLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self::Prepared<'p>, fsl_eval::execution::PrepareFailure> {
-        self.prepares
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let prepared = self
+            .prepares
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        assert!(
+            self.ceiling == 0 || prepared < self.ceiling,
+            "the configured generated-unit count was not used: {prepared} units prepared"
+        );
         fsl_eval::execution::Interpreter.prepare(package, entries, limits, cancel)
     }
 }
@@ -405,6 +415,23 @@ fn a_replacement_unit_count_sets_the_generated_units_and_has_no_option() {
     });
     let outcome = qualify::run(&inputs).expect("the gate runs");
     assert_eq!(outcome.code, 0, "{}", outcome.stdout);
+    assert_eq!(
+        counting.prepares.load(std::sync::atomic::Ordering::Relaxed),
+        corpus_cases + 3
+    );
+
+    // The supplied-backend route, with no reference override, uses the same count.
+    let counting = CountingBackend {
+        ceiling: corpus_cases + 4,
+        ..CountingBackend::default()
+    };
+    inputs.parity = None;
+    let execution = fsl_qualification::qualify::execute_with_backends(
+        &inputs,
+        &[(filament_eval::ExecutionBackendChoice::Jit, &counting, None)],
+    )
+    .expect("the gate runs");
+    assert_eq!(execution.outcome.code, 0, "{}", execution.outcome.stdout);
     assert_eq!(
         counting.prepares.load(std::sync::atomic::Ordering::Relaxed),
         corpus_cases + 3

@@ -23,6 +23,9 @@ mod state;
 mod transition;
 pub(crate) mod witness_record;
 
+/// The authority label of a position that carries a record sample.
+pub(crate) const SAMPLE_AUTHORITY: &str = "record-sample";
+
 use ix_trace_rs::implements;
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::{Map, Value};
@@ -44,11 +47,14 @@ pub use located_reason::LocatedReason;
 pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};
 pub(crate) use transition::{
-    identity_digits, identity_from_wire, identity_octets, protocol_send_record_wire_with_budget,
-    protocol_transition_wire_with_budget, protocol_wire_from_native, write_reference_identities,
+    identity_digits, identity_from_wire, identity_octets, write_reference_identities,
 };
 pub use transition::{
     protocol_send_record_wire, protocol_transition_wire, typed_value_wire, TransitionIdentity,
+};
+pub use transition::{
+    protocol_send_record_wire_with_budget, protocol_transition_wire_with_budget,
+    protocol_wire_from_native,
 };
 
 /// The largest integer that RFC 8785 preserves exactly.
@@ -165,7 +171,7 @@ pub(crate) fn join_pointer(parts: &[&str], token: Option<&str>) -> String {
 /// The shared pointer spelling with admission before actual token scans,
 /// output capacity and copies. Allocation ownership stays with the caller.
 #[implements("FR-217-AC-11", "FR-895-AC-57")]
-pub(crate) fn join_pointer_with<E>(
+pub fn join_pointer_with<E>(
     parts: &[&str],
     token: Option<&str>,
     work: &mut impl FnMut(usize) -> Result<(), E>,

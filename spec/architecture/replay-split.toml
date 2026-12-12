@@ -13,7 +13,7 @@
 # planner (6), above the outcome document crate (5, ADR-039). The engine calls the checker (CE-7: the producer hands its run
 # to the checker; CF-3/CF-6), so the checker sits below it. Behaviour
 # submodules of the result types (`proof_result::plugin*`, `witness::derivation`,
-# `result::wire`) are owned by settle, except the plugin
+# `result::wire::replay`) are owned by settle, except the plugin
 # member reader `proof_result::plugin_read`, which the hybrid provider calls and
 # the certificate checker owns; the hybrid counterexample modules
 # `hybrid_replay::{counterexample, locus, poly, real, trace}`, which result and
@@ -35,7 +35,7 @@ items = "spec/architecture/replay-split-items.toml"
 [ratchet]
 upward = 4
 sideways = 0
-scc_modules = 20
+scc_modules = 19
 items_upward = 101
 items_sideways = 0
 
@@ -138,6 +138,9 @@ paths = [
     # refinement's phase results; the builders and checkers stay above.
     "protocol_analysis::vocabulary", "spine::protocol_structure::vocabulary",
     "refinement::outcome::vocabulary",
+    # A protocol arena's names, role steps and finding values, and a hyper
+    # product's evidence; the builders and checks stay above.
+    "protocol_analysis::arena::vocabulary", "certificate::product::vocabulary",
     # The plan domain and other data that hold no rule; the plan step and rule
     # interface stay at the planner rank.
     "plan_certificate::types::vocabulary",
@@ -164,6 +167,8 @@ paths = [
     # rank.
     "refinement::failure::vocabulary", "refinement::step::vocabulary",
     "refinement::history::vocabulary", "certificate::simulation::vocabulary",
+    # Plain replay refusal causes; the refusal behavior stays at certificate rank.
+    "execute::refusal::causes::vocabulary",
     # A task-product key is plain data; its checker stays at certificate rank.
     "certificate::task_product::key",
     # The probability document's ceilings, timed route and form, and workload
@@ -230,10 +235,10 @@ rank = 4
 paths = [
     "model_check::existential_settle", "model_check::graph_settle",
     "model_check::hyper_settle", "model_check::refinement_settle", "model_check::settle",
-    "model_check::step_safety", "model_check::step_settle",
+    "model_check::step_safety", "model_check::step_settle", "statistical::settle",
     "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_replay", "proof_result::settlement", "call_replay_context",
-    "outcome::recording_accounting", "result::wire", "settle", "settle::contract_check",
+    "outcome::recording_accounting", "result::wire::replay", "settle", "settle::contract_check",
     "settle::value_check",
 ]
 

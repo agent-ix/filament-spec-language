@@ -38,7 +38,6 @@ const CLASSES: Classes = Classes {
         "contract_check/**",
     ],
     checker_items: &[
-        ("result/wire.rs", "ProtocolWitnessWire::recording_funded"),
         (
             "hybrid/provider.rs",
             "HybridPlanAnswer::check_exact_certificate",
@@ -659,8 +658,8 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         "P-12",
         Rule::ProducerCall,
         &[(
-            "with_native_protocol_prefix",
-            &["fsl-replay/src/model_check/replay/native_wire.rs"],
+            "with_producer_native_protocol_prefix",
+            &["fsl-engine-protocol/src/protocol_analysis/native_prefix.rs"],
         )],
     ),
 ];

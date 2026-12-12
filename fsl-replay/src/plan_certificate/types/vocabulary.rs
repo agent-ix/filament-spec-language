@@ -15,6 +15,32 @@ pub struct PlanLengths {
     pub(super) max: u64,
 }
 
+impl PlanLengths {
+    /// The lengths `min..=max`; `None` when `min > max`.
+    pub const fn new(min: u64, max: u64) -> Option<Self> {
+        if min > max {
+            None
+        } else {
+            Some(Self { min, max })
+        }
+    }
+
+    /// Whether a plan of `length` steps is a value of the domain.
+    pub const fn contains(&self, length: u64) -> bool {
+        self.min <= length && length <= self.max
+    }
+
+    /// `max D`, the longest plan explored.
+    pub const fn max(&self) -> u64 {
+        self.max
+    }
+
+    /// `min D`, the shortest plan admitted by the domain.
+    pub const fn min(&self) -> u64 {
+        self.min
+    }
+}
+
 /// The objective's direction (FSpec FR-802 "Comparison").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Direction {
