@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-895-AC-56", "FR-895-AC-57", "FR-895-AC-58")]
+    #[trace("FR-895-AC-57")]
     fn native_recording_entry_preserves_bound_charge_first_denials_after_cancel() {
         for (work, storage, denied_kind, paid_kind) in [
             (
@@ -354,13 +354,7 @@ mod tests {
     }
 
     #[test]
-    #[trace(
-        "FR-895-AC-54",
-        "FR-895-AC-55",
-        "FR-895-AC-56",
-        "FR-895-AC-57",
-        "FR-895-AC-58"
-    )]
+    #[trace("FR-895-AC-57")]
     fn native_recording_entry_preserves_bound_json_first_denials_and_payload_owner() {
         let payload: serde_json::Value = serde_json::from_str(
             r#"{"record":[123456789012345678901234567890,"original owned text"]}"#,
