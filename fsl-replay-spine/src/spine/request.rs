@@ -1674,146 +1674,154 @@ fn selection(
             })
         }
         ClauseSelectionPartsKind::Temporal { name, trace, over } => {
-            let document = |key: &str| -> Result<DocumentRef, LocatedReason> {
-                let observation = named(observations, key)?;
-                if observation.format != "filament.state.snapshot/v1"
-                    || observation.role.as_deref() != Some("current")
-                {
-                    return Err(invalid(
-                        "trace",
-                        "temporal trace requires current snapshots",
-                    ));
-                }
-                Ok(observation.reference.clone())
-            };
-            // A key names a snapshot, a sample is its own position.
-            let position = |part: &TemporalPosition| match part {
-                TemporalPosition::Key(key) => document(key),
-                TemporalPosition::Sample(sample) => Ok(sample_position(sample)),
-            };
-            let positions = |parts: &[TemporalPosition]| -> Result<Vec<DocumentRef>, _> {
-                parts.iter().map(position).collect()
-            };
-            let trace = match trace {
-                TemporalTraceParts::Finite(parts) => TraceInput::Finite(positions(&parts)?),
-                TemporalTraceParts::Lasso { prefix, repeat } => TraceInput::Lasso {
-                    prefix: positions(&prefix)?,
-                    repeat: positions(&repeat)?,
-                },
-                TemporalTraceParts::Progressed(parts) => TraceInput::Progressed {
-                    trace: positions(&parts.positions)?,
-                    progress: progress_assertion(&parts.progress)?,
-                    lower_boundary: lower_boundary(parts.lower_boundary),
-                    binding: trace_binding(parts.binding),
-                },
-                TemporalTraceParts::Model(parts) => TraceInput::Model {
-                    initial: document(&parts.initial)?,
-                    universes: parts
-                        .universes
-                        .iter()
-                        .map(|key| document(key))
-                        .collect::<Result<Vec<_>, _>>()?,
-                    prefix: parts.prefix,
-                    repeat: parts.repeat,
-                    terminal_stutter: parts.terminal_stutter,
-                    max_candidates: parts.max_candidates,
-                },
-                TemporalTraceParts::Timed(parts) => {
-                    let timed_positions = |parts: &[(TemporalPosition, String)], member: &str| {
-                        parts
-                            .iter()
-                            .enumerate()
-                            .map(|(index, (part, stamp))| {
-                                Ok(TimedObservation {
-                                    document: position(part)?,
-                                    stamp: exact_rational(
-                                        stamp,
-                                        &format!("{member}[{index}].stamp"),
-                                    )?,
-                                })
-                            })
-                            .collect::<Result<Vec<_>, LocatedReason>>()
-                    };
-                    TraceInput::Timed {
-                        prefix: timed_positions(&parts.prefix, "trace.timed.prefix")?,
-                        repeat: timed_positions(&parts.repeat, "trace.timed.loop")?,
-                        period: parts
-                            .period
-                            .as_deref()
-                            .map(|period| exact_rational(period, "trace.timed.period"))
-                            .transpose()?,
-                        through: parts
-                            .through
-                            .as_deref()
-                            .map(|through| exact_rational(through, "trace.timed.through"))
-                            .transpose()?,
-                        binding: None,
-                    }
-                }
-                TemporalTraceParts::Timestamped(parts) => {
-                    let observations = parts
-                        .observations
-                        .iter()
-                        .map(|(part, stamp, order_key)| {
-                            Ok(TimestampedObservation {
-                                document: position(part)?,
-                                stamp: *stamp,
-                                order_key: order_key.as_ref().map(|order| TimestampedOrderKey {
-                                    authority: order.authority.clone(),
-                                    key: order.key,
-                                }),
-                            })
-                        })
-                        .collect::<Result<Vec<_>, LocatedReason>>()?;
-                    TraceInput::Timestamped {
-                        observations,
-                        progress: progress_assertion(&parts.progress)?,
-                        window: Box::new(TimestampedWindow {
-                            binding: Some(trace_binding(parts.binding)),
-                            authoritative_origin: matches!(
-                                parts.lower_boundary,
-                                LowerBoundaryWire::AuthoritativeOrigin
-                            ),
-                            cover: parts.cover.map(|cover| match cover {
-                                CoverWire::Exact => TimestampedCover::Exact,
-                                CoverWire::Counter { uncertainty } => {
-                                    TimestampedCover::Counter { uncertainty }
-                                }
-                                CoverWire::Bounded { uncertainty } => {
-                                    TimestampedCover::Bounded { uncertainty }
-                                }
-                            }),
-                            missing_valuations: parts
-                                .missing
-                                .iter()
-                                .map(|missing| TimestampedMissingValuation {
-                                    position: missing.position,
-                                    atom: missing.atom,
-                                })
-                                .collect(),
-                            late: *parts.late,
-                        }),
-                    }
-                }
-            };
-            Ok(match over {
-                Some((population, key)) => ClauseRunSelection::Temporal {
-                    name,
-                    trace,
-                    over: OverObject {
-                        population: PopulationKey::decode(population),
-                        key,
-                    },
-                    ledger,
-                },
-                None => ClauseRunSelection::SampledTemporal {
-                    name,
-                    trace,
-                    ledger,
-                },
-            })
+            temporal_selection(name, trace, over, observations, ledger)
         }
     }
+}
+
+#[ix_trace_rs::string_edge]
+fn temporal_selection(
+    name: String,
+    trace: TemporalTraceParts,
+    over: Option<(String, String)>,
+    observations: &BTreeMap<String, SuppliedObservation>,
+    ledger: Option<ProgressLedger>,
+) -> Result<ClauseRunSelection, LocatedReason> {
+    let document = |key: &str| -> Result<DocumentRef, LocatedReason> {
+        let observation = named(observations, key)?;
+        if observation.format != "filament.state.snapshot/v1"
+            || observation.role.as_deref() != Some("current")
+        {
+            return Err(invalid(
+                "trace",
+                "temporal trace requires current snapshots",
+            ));
+        }
+        Ok(observation.reference.clone())
+    };
+    // A key names a snapshot, a sample is its own position.
+    let position = |part: &TemporalPosition| match part {
+        TemporalPosition::Key(key) => document(key),
+        TemporalPosition::Sample(sample) => Ok(sample_position(sample)),
+    };
+    let positions = |parts: &[TemporalPosition]| -> Result<Vec<DocumentRef>, _> {
+        parts.iter().map(position).collect()
+    };
+    let trace = match trace {
+        TemporalTraceParts::Finite(parts) => TraceInput::Finite(positions(&parts)?),
+        TemporalTraceParts::Lasso { prefix, repeat } => TraceInput::Lasso {
+            prefix: positions(&prefix)?,
+            repeat: positions(&repeat)?,
+        },
+        TemporalTraceParts::Progressed(parts) => TraceInput::Progressed {
+            trace: positions(&parts.positions)?,
+            progress: progress_assertion(&parts.progress)?,
+            lower_boundary: lower_boundary(parts.lower_boundary),
+            binding: trace_binding(parts.binding),
+        },
+        TemporalTraceParts::Model(parts) => TraceInput::Model {
+            initial: document(&parts.initial)?,
+            universes: parts
+                .universes
+                .iter()
+                .map(|key| document(key))
+                .collect::<Result<Vec<_>, _>>()?,
+            prefix: parts.prefix,
+            repeat: parts.repeat,
+            terminal_stutter: parts.terminal_stutter,
+            max_candidates: parts.max_candidates,
+        },
+        TemporalTraceParts::Timed(parts) => {
+            let timed_positions = |parts: &[(TemporalPosition, String)], member: &str| {
+                parts
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (part, stamp))| {
+                        Ok(TimedObservation {
+                            document: position(part)?,
+                            stamp: exact_rational(stamp, &format!("{member}[{index}].stamp"))?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, LocatedReason>>()
+            };
+            TraceInput::Timed {
+                prefix: timed_positions(&parts.prefix, "trace.timed.prefix")?,
+                repeat: timed_positions(&parts.repeat, "trace.timed.loop")?,
+                period: parts
+                    .period
+                    .as_deref()
+                    .map(|period| exact_rational(period, "trace.timed.period"))
+                    .transpose()?,
+                through: parts
+                    .through
+                    .as_deref()
+                    .map(|through| exact_rational(through, "trace.timed.through"))
+                    .transpose()?,
+                binding: None,
+            }
+        }
+        TemporalTraceParts::Timestamped(parts) => {
+            let observations = parts
+                .observations
+                .iter()
+                .map(|(part, stamp, order_key)| {
+                    Ok(TimestampedObservation {
+                        document: position(part)?,
+                        stamp: *stamp,
+                        order_key: order_key.as_ref().map(|order| TimestampedOrderKey {
+                            authority: order.authority.clone(),
+                            key: order.key,
+                        }),
+                    })
+                })
+                .collect::<Result<Vec<_>, LocatedReason>>()?;
+            TraceInput::Timestamped {
+                observations,
+                progress: progress_assertion(&parts.progress)?,
+                window: Box::new(TimestampedWindow {
+                    binding: Some(trace_binding(parts.binding)),
+                    authoritative_origin: matches!(
+                        parts.lower_boundary,
+                        LowerBoundaryWire::AuthoritativeOrigin
+                    ),
+                    cover: parts.cover.map(|cover| match cover {
+                        CoverWire::Exact => TimestampedCover::Exact,
+                        CoverWire::Counter { uncertainty } => {
+                            TimestampedCover::Counter { uncertainty }
+                        }
+                        CoverWire::Bounded { uncertainty } => {
+                            TimestampedCover::Bounded { uncertainty }
+                        }
+                    }),
+                    missing_valuations: parts
+                        .missing
+                        .iter()
+                        .map(|missing| TimestampedMissingValuation {
+                            position: missing.position,
+                            atom: missing.atom,
+                        })
+                        .collect(),
+                    late: *parts.late,
+                }),
+            }
+        }
+    };
+    Ok(match over {
+        Some((population, key)) => ClauseRunSelection::Temporal {
+            name,
+            trace,
+            over: OverObject {
+                population: PopulationKey::decode(population),
+                key,
+            },
+            ledger,
+        },
+        None => ClauseRunSelection::SampledTemporal {
+            name,
+            trace,
+            ledger,
+        },
+    })
 }
 
 /// FR-312's selection of one temporal clause run, reconstructed against the

@@ -921,28 +921,7 @@ impl<'a> Program<'a> {
             }
         }
 
-        let slots: Vec<Option<ProtocolNodeId>> = protocol
-            .slots()
-            .scopes()
-            .binders()
-            .iter()
-            .map(|binder| binder.node())
-            .collect();
-        let binder_of: BTreeMap<ProtocolNodeId, usize> = slots
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, node)| node.map(|node| (node, slot)))
-            .collect();
-        let readers: Vec<BTreeSet<ProtocolNodeId>> = protocol
-            .slots()
-            .scopes()
-            .readers()
-            .iter()
-            .map(|readers| readers.1.iter().copied().collect())
-            .collect();
-        if readers.len() != slots.len() {
-            return Err(ProtocolRefusal::fault("readers-align-with-binders"));
-        }
+        let (slots, binder_of, readers) = protocol_slots(protocol)?;
         let package_binders = vec![None; slots.len()];
         // Slot 0 is the `over` input. Any other binder with no node (the
         // activation binder, a capture) has no value this system binds, so a
@@ -1434,25 +1413,7 @@ impl<'a> Program<'a> {
         )?;
         // A control's text includes each structural branch or case label,
         // which the package's declaration path omits.
-        let mut by_depth: Vec<_> = package.controls.values().collect();
-        by_depth.sort_by_key(|control| control.path.len());
-        let mut texts: BTreeMap<ProtocolNodeId, String> = BTreeMap::new();
-        for control in by_depth {
-            let text = match control
-                .parent
-                .and_then(|parent| package.controls.get(&parent).zip(texts.get(&parent)))
-            {
-                Some((parent, parent_text)) => {
-                    let own = control.path.last().map_or("", String::as_str);
-                    match parent.branches.iter().find(|(_, body)| *body == control.id) {
-                        Some((label, _)) => format!("{parent_text}/{label}/{own}"),
-                        None => format!("{parent_text}/{own}"),
-                    }
-                }
-                None => control.path.join("/"),
-            };
-            texts.insert(control.id, text);
-        }
+        let texts = package_control_texts(package);
         let mut controls = BTreeMap::new();
         for control in package.controls.values() {
             let step = match control.operation {
@@ -2740,6 +2701,74 @@ impl<'a> Program<'a> {
         }
         Ok(spans)
     }
+}
+
+#[implements("FR-1048-AC-1", "FR-1048-AC-2", "FR-1048-AC-3", "FR-1048-AC-4")]
+#[implements("FR-1048-AC-5", "FR-1048-AC-6", "FR-1048-AC-7", "FR-1048-AC-8")]
+#[implements("FR-208-AC-1", "FR-208-AC-3", "FR-208-AC-6", "FR-940-AC-6")]
+#[implements("FR-1048-AC-3", "FR-1048-AC-5", "FR-226-AC-9")]
+fn protocol_slots(
+    protocol: &CheckedProtocol,
+) -> Result<
+    (
+        Vec<Option<ProtocolNodeId>>,
+        BTreeMap<ProtocolNodeId, usize>,
+        Vec<BTreeSet<ProtocolNodeId>>,
+    ),
+    ProtocolRefusal,
+> {
+    let slots: Vec<Option<ProtocolNodeId>> = protocol
+        .slots()
+        .scopes()
+        .binders()
+        .iter()
+        .map(|binder| binder.node())
+        .collect();
+    let binder_of = slots
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, node)| node.map(|node| (node, slot)))
+        .collect();
+    let readers: Vec<BTreeSet<ProtocolNodeId>> = protocol
+        .slots()
+        .scopes()
+        .readers()
+        .iter()
+        .map(|readers| readers.1.iter().copied().collect())
+        .collect();
+    if readers.len() != slots.len() {
+        return Err(ProtocolRefusal::fault("readers-align-with-binders"));
+    }
+    Ok((slots, binder_of, readers))
+}
+
+#[implements("FR-1048-AC-1", "FR-1048-AC-2", "FR-1048-AC-3", "FR-1048-AC-4")]
+#[implements("FR-1048-AC-5", "FR-1048-AC-6", "FR-1048-AC-7", "FR-1048-AC-8")]
+#[implements("FR-208-AC-1", "FR-208-AC-3", "FR-208-AC-6", "FR-940-AC-6")]
+#[implements("FR-226-AC-7", "FR-226-AC-9")]
+fn package_control_texts(
+    package: &super::PackageProtocolProgram<'_>,
+) -> BTreeMap<ProtocolNodeId, String> {
+    let mut by_depth: Vec<_> = package.controls.values().collect();
+    by_depth.sort_by_key(|control| control.path.len());
+    let mut texts = BTreeMap::new();
+    for control in by_depth {
+        let text = match control
+            .parent
+            .and_then(|parent| package.controls.get(&parent).zip(texts.get(&parent)))
+        {
+            Some((parent, parent_text)) => {
+                let own = control.path.last().map_or("", String::as_str);
+                match parent.branches.iter().find(|(_, body)| *body == control.id) {
+                    Some((label, _)) => format!("{parent_text}/{label}/{own}"),
+                    None => format!("{parent_text}/{own}"),
+                }
+            }
+            None => control.path.join("/"),
+        };
+        texts.insert(control.id, text);
+    }
+    texts
 }
 
 #[cfg(test)]

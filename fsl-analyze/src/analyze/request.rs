@@ -693,38 +693,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         source_read,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
-    let needs_invocation = requested.iter().any(|requested| {
-        let family = super::claim_item_family(analysis.package, &requested.item);
-        super::claim_requires_function_invocation(&analysis.model, binding, &requested.item, family)
-    });
-    match (needs_invocation, analysis.invocation.as_ref()) {
-        (true, None) => {
-            return Err(StageFailure::Refused(
-                super::AnalyzeRefusal::InvocationRequired,
-            ));
-        }
-        (true, Some(reference)) if !reference.is_named() => {
-            return Err(StageFailure::Refused(
-                super::AnalyzeRefusal::InvocationInvalid,
-            ));
-        }
-        _ => {}
-    }
-    match (needs_invocation, analysis.source_observation.as_ref()) {
-        (true, None) => {
-            return Err(StageFailure::Refused(
-                super::AnalyzeRefusal::SourceObservationRequired,
-            ));
-        }
-        (true, Some(reference))
-            if reference.authority.is_empty() || reference.identity.is_empty() =>
-        {
-            return Err(StageFailure::Refused(
-                super::AnalyzeRefusal::SourceObservationInvalid,
-            ));
-        }
-        _ => {}
-    }
+    check_invocation_requirements(&analysis, binding, requested).map_err(StageFailure::Refused)?;
     let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
         Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
         None => (
@@ -984,6 +953,37 @@ pub(crate) fn with_analyze_bound<'a, R>(
         source_input,
         execute,
     ))
+}
+
+#[implements("FR-620-AC-21", "FR-620-AC-19", "FR-620-AC-22")]
+#[implements("FR-286-AC-40", "FR-940-AC-61", "FR-621-AC-17", "FR-621-AC-42")]
+#[implements("FR-507-AC-1", "FR-627-AC-4")]
+fn check_invocation_requirements(
+    analysis: &super::RunInput<'_>,
+    binding: &super::SubjectBinding<'_>,
+    requested: &[NegotiatedItem],
+) -> Result<(), super::AnalyzeRefusal> {
+    let needs_invocation = requested.iter().any(|requested| {
+        let family = super::claim_item_family(analysis.package, &requested.item);
+        super::claim_requires_function_invocation(&analysis.model, binding, &requested.item, family)
+    });
+    match (needs_invocation, analysis.invocation.as_ref()) {
+        (true, None) => return Err(super::AnalyzeRefusal::InvocationRequired),
+        (true, Some(reference)) if !reference.is_named() => {
+            return Err(super::AnalyzeRefusal::InvocationInvalid);
+        }
+        _ => {}
+    }
+    match (needs_invocation, analysis.source_observation.as_ref()) {
+        (true, None) => return Err(super::AnalyzeRefusal::SourceObservationRequired),
+        (true, Some(reference))
+            if reference.authority.is_empty() || reference.identity.is_empty() =>
+        {
+            return Err(super::AnalyzeRefusal::SourceObservationInvalid);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 pub(crate) struct AnalyzeExecution<'a> {
