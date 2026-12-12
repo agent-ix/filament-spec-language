@@ -40,7 +40,10 @@ pub use fsl_engine_explicit::model_check::{
     inject_spill_failure_once, keyed_initial_states, read_closed_undefined, ClosedRead,
     ProtocolFinalizer,
 };
-pub use fsl_engine_explicit::model_check::{digital, manifest};
+pub use fsl_engine_explicit::model_check::manifest;
+
+/// Analyzer-side digital-clock instance combination and native run integration.
+pub mod digital;
 
 /// Analyzer-side SMT request binding and settlement adapter.
 pub mod smt;
