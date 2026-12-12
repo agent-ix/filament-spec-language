@@ -262,27 +262,14 @@ pub fn source<N: ProbabilityOperations>(
         retained_bytes: 0,
     };
     let mut known = BTreeMap::new();
-    for state in timed
-        .initial()
-        .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?
-    {
-        if timed.places().iter().enumerate().any(|(at, place)| {
-            timed.live(place, state.discrete())
-                && state.clocks().get(at).is_none_or(|value| !value.is_zero())
-        }) {
-            // initial live ages must be zero.
-            return Err(BuildError::OutsideStage);
-        }
-        let id = intern(
-            system,
-            state.discrete().clone(),
-            &mut result,
-            &mut known,
-            &mut budget,
-            operations,
-        )?;
-        result.initial.push(id);
-    }
+    initial_states(
+        system,
+        timed,
+        &mut result,
+        &mut known,
+        &mut budget,
+        operations,
+    )?;
     for at in 0.. {
         if at == result.states.len() {
             break;
@@ -531,6 +518,38 @@ pub fn source<N: ProbabilityOperations>(
     }
     result.retained_bytes = budget.retained;
     Ok(result)
+}
+
+fn initial_states<N: ProbabilityOperations>(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    result: &mut Source,
+    known: &mut BTreeMap<Vec<u8>, usize>,
+    budget: &mut Admission<'_>,
+    operations: N,
+) -> BuildResult<()> {
+    for state in timed
+        .initial()
+        .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?
+    {
+        if timed.places().iter().enumerate().any(|(at, place)| {
+            timed.live(place, state.discrete())
+                && state.clocks().get(at).is_none_or(|value| !value.is_zero())
+        }) {
+            // initial live ages must be zero.
+            return Err(BuildError::OutsideStage);
+        }
+        let id = intern(
+            system,
+            state.discrete().clone(),
+            result,
+            known,
+            budget,
+            operations,
+        )?;
+        result.initial.push(id);
+    }
+    Ok(())
 }
 
 /// Canonical field dependency closure, independently derived from source
