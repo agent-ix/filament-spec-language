@@ -524,7 +524,8 @@ pub(crate) fn replay_outcome_wire(
     };
     let mut value = serde_json::to_value(wire)?;
     if let TemporalOutcome::Undefined(undefined) = outcome {
-        value["reason"] = Value::String(crate::undefined_reason(&undefined.cause).to_owned());
+        value["reason"] =
+            Value::String(crate::outcome::label::undefined_reason(&undefined.cause).to_owned());
     }
     Ok(value)
 }
@@ -550,7 +551,7 @@ pub(crate) fn retained_family_wire(
         occurrence_index: cause.occurrence_index,
         value_path: cause
             .source_value_path()
-            .map(|path| crate::runtime_value_path_json(path, Some(owner)))
+            .map(|path| crate::result::runtime_value_path_json(path, Some(owner)))
             .transpose()?,
     })
 }
@@ -562,7 +563,7 @@ pub(crate) fn semantic_incomplete_fields(
 ) -> Result<Option<Value>, CauseCodecError> {
     use fsl_foundation::semantic_incomplete::IncompleteProjectionState;
     match (cause.projected_fields(), owner) {
-        (_, Some(owner)) => crate::incomplete_fields_json(cause, owner),
+        (_, Some(owner)) => crate::result::incomplete_fields_json(cause, owner),
         // Only an answer that writes nothing is available without an owner.
         (Ok(None), None) => Ok(None),
         (Err(state @ IncompleteProjectionState::Unavailable), None) => {
