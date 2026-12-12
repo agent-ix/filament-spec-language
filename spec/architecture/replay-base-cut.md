@@ -24,8 +24,8 @@ boundary rule or a readiness count.
 - `replay-base-split.toml` is an inactive source-root plan for the extracted
   base. It gives mixed parents only base children. Its direction ceilings
   are zero. The inactive cycle value 19 is a placeholder within the existing
-  combined budget, not a new allowance. At activation measure both source
-  roots and split the pre-cut cycle budget between their plans: the two
+  combined budget, not a new allowance. At activation measure all three source
+  roots and split the pre-cut cycle budget between their plans: the three
   `scc_modules` ceilings for base, spine and the retained facade must sum to
   no more than the then-current pre-cut ceiling (19 at this preparation
   revision). Never duplicate an allowance between the active plans.
@@ -81,15 +81,21 @@ confirm this initial set; additions require a real moved-source reference.
 5. Compile the base and facade separately. Compiler privacy errors identify
    the exact private base items used by higher code. Widen only those items
    to `#[doc(hidden)] pub`, retain unused items as crate-private, and state
-   the number in the PR. Preserve evidence-token construction restrictions:
+   the number in the PR. Generate one machine-readable list from that compiler
+   evidence for both the guard rows and PR evidence, naming each actual higher
+   caller. Regenerate it rather than editing rows by hand. Preserve
+   evidence-token construction restrictions:
    retain higher constructors and use the already-decided lower payload or
-   settling-kit boundary. Add truthful `widened` rows for each actual caller.
+   settling-kit boundary. Derive truthful `widened` rows for each actual caller.
    Do not invent a pre-cut visibility inventory.
 6. Use explicit facade export lists. A `pub use fsl_replay_base::*`, or an
    unrestricted export of a base module containing hidden public items,
    would expose widened implementation items. Only ADR-039's facade paths
    are preserved; add no aliases or compatibility wrappers elsewhere.
 7. Forward `fsl-replay/test-support` to `fsl-replay-base/test-support`.
+   For F, forward the facade's `test-support` and `filament-extraction`
+   features to the spine's corresponding features. Keep defaults empty and
+   ordinary normal/build dependency edges free of enabled test support.
    Base unit-test fixtures stay in base; pure helpers needed by higher unit
    tests become feature-gated base test support, not normal public API.
    Preserve the existing no-shipped-test-support guard. Rehome the cfg(test)
@@ -127,8 +133,9 @@ dependencies, and unchanged bare-name member matching. Existing physical
 split-package caller tests remain in place. The facade plan invokes the
 widened-item guard for all packages; the base source-root plan has no
 `consumer_crate` and does not duplicate that check. The guard change must be
-compiled, tested and independently reviewed with the actual crate cut; it
-has not been run as a separate rollout or represented as a passing check.
+compiled, tested and independently reviewed with the actual crate cut. Its
+earlier isolated preparation checks do not qualify the future extraction
+head, unmoved source or inactive plans.
 
 ## Path-only size-ratchet transfer
 
@@ -146,18 +153,25 @@ snapshot, raise a ceiling, or split source merely to satisfy a size number.
 
 ## Validation for the actual extraction PR
 
-For lane readiness, use ix-build with requested `-j 4` and
-`--test-threads=4`. Check the new base, facade and each other touched crate
-separately with `--all-targets`. Run focused tests for the affected behavior
-and criteria, including the widened-item guard and loader cases; preserve
+For lane readiness, use ix-build with explicit `--units 2 --memory 8GiB`,
+Cargo `-j 2` and `--test-threads=2` under the shared-host allocation.
+Check the new base, spine, facade and each other touched crate separately
+with default features and `--all-targets`. Run focused tests for the affected
+behavior and criteria, including the widened-item guard and loader cases; preserve
 valid existing evidence when bodies are unchanged. Do not add tests merely
 to pin a file move, rename or former path. Review the actual facade diff,
 consumer source references and FR-1051 classifications. Obtain one fresh
-independent Codex review; its record stays on the ticket.
+independent combined-boundary review; its record stays on the ticket.
 
 Submit the ready cut to the QSL-4540 merge train. The train owns the batch's
-workspace all-target compile, final architecture/ratchet guards and any
-required high-risk full suites. Do not duplicate those as per-PR lane gates
+workspace all-target compile and final architecture/ratchet guards against
+the batch's recorded base. Its focused union includes applicable high-risk
+source/package parity, false-claim and negative controls, bytes, work and
+cancellation, moved-test discovery and independent package visibility checks.
+Feature configurations beyond defaults require a changed-path reason, not
+a blanket full-suite or all-feature sweep. READY queues the combined astra
+review; high-risk integration requires REVIEWED PASS at that same head.
+Do not duplicate the train checks as per-PR lane gates
 or merge the cut directly. Integrate main only for a real conflict or the
 train's integration step. Keep unrelated pre-existing defects with their
 owning tickets and fix forward any breakage caused by this cut.

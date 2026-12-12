@@ -10,7 +10,7 @@ sideways = 0
 # Inactive preparation placeholder, not an additional cycle allowance.
 # At activation measure all source roots and divide the existing cycle
 # budget between base, spine and facade; their sum must not exceed the
-# pre-cut budget (currently 19). Never activate both plans at 19.
+# pre-cut budget (currently 19). Never duplicate it across active plans.
 scc_modules = 19
 items_upward = 0
 items_sideways = 0
@@ -27,7 +27,7 @@ paths = [
     "instance_records", "limits", "model_check", "not_digitisable",
     "outcome", "outcome_selection_pair_test", "plan_certificate",
     "plan_certificate_transport", "probability_certificate", "product_action",
-    "proof_result", "reference_budget", "reference_codec", "refinement",
+    "proof_result", "protocol_analysis", "reference_budget", "reference_codec", "refinement",
     "result", "shared_wire", "solver_status", "spine", "statistical",
     "supplied_limits", "target", "task_transition", "test_clock_reference",
     "test_support", "timed", "value_check", "witness", "witness_entry_name",

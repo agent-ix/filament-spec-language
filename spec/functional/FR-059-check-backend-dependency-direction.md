@@ -143,6 +143,25 @@ edge. A missing policy or incomplete coverage SHALL NOT produce success.
 aggregate checks. The cross-repository direction check remains
 a separate command requiring the other repositories' checkouts.
 
+ADR-039's base and spine packages are covered by the same complete layering
+policy when their real source moves and their workspace manifests are
+registered. Their normal, dev and build edges remain distinct; test-only
+features do not permit a shipped dependency to expose test support. Each new
+library is checked independently with its default features, rather than
+relying on feature unification with the retained facade.
+
+For this staged extraction, the compiler's privacy errors identify the exact
+crate-private definitions used across the new boundary. One regenerated
+machine-readable list supplies both the existing widened-item rows and the
+change's evidence, naming each actual higher caller. There is no pre-cut
+private-item census. Definitions with no higher user retain crate-private
+visibility. The source checks of AC-25 still determine whether each widened
+row is justified; neither a compiler error alone nor an import substitutes
+for that caller check. The lower source-root plans enforce zero upward and
+sideways references. Their cycle allowances and the retained facade's share
+use the existing combined budget without increasing it; existing size
+allowances move only with their owning source sites.
+
 A `fault` module is a file `fault.rs`, any file under a `fault` directory, or
 an inline `mod fault`. A `fault` module SHALL build only fault identities,
 attach source errors, or wrap an identity in
@@ -199,7 +218,7 @@ can also be enabled without `test`.
 | FR-059-AC-16 | The AST-based `fault-helpers` check fails a new free `fault` or `malformed` helper outside the crate's designated `fault` module when its return type names `InternalFault` or `FaultEnvelope`, directly, inside another type, by `use` rename or by a same-file `type` alias, and fails a second distinct `fault` module path in a crate. It passes a domain-typed helper elsewhere, new helpers in the one designated module including a nested path, methods and unchanged baseline helpers; excludes `#[test]` and `cfg` predicates that require `test`, but counts `cfg(not(test))` and predicates that can be enabled without `test`. | Test |
 | FR-059-AC-17 | The check fails, naming the rule, file, line and path, when non-test code of a `fault` module names anything outside the permitted set by `use`, `pub use` or qualified path, including inside a permitted macro or an attribute's arguments, or has a glob import, `extern crate`, a `#[path]` module or a macro outside the permitted list; the permitted forms, tool attributes included, pass. | Test |
 | FR-059-AC-18 | Run over this workspace, the check scans exactly the workspace's `fault` modules and reports no violation of AC-17. | Test |
-| FR-059-AC-19 | Invoked as `arch-lint crate-split <plan>`, the static source check reads the selected plan, requires every source module to have a planned crate, resolves crate-root, `self`, `super`, grouped-use and re-export paths, and fails when upward references, sideways references or the largest top-level module cycle exceed the plan's ratchets. Downward references pass, and a configured facade root-surface snapshot must match the source. Any configured path-consumer inventory is checked against the crate named in that plan. | Test |
+| FR-059-AC-19 | Invoked as `arch-lint crate-split <plan>`, the static source check reads the selected plan, requires every source module to have a planned crate, resolves crate-root, `self`, `super`, grouped-use and re-export paths, and fails when upward references, sideways references or the largest top-level module cycle exceed the plan's ratchets. Downward references pass. Any configured path-consumer inventory is checked against the crate named in that plan. | Test |
 | FR-059-AC-20 | The layering command reads each configured module-direction rule and its module ownership plan, resolves Rust source references including re-exports and `super::` paths, and fails when upward or sideways references exceed the rule's configured ratchets. References toward lower-ranked modules pass. Changes to the committed module ratchets are reviewed as baseline changes and may only lower or remove them. | Test and policy review |
 | FR-059-AC-21 | `arch-lint trace-ids` gets live and retired acceptance-criterion ids from the Quire traceability model and parsed corpus, and reports unknown ids, retired ids and path-qualified Rust `trace` attributes with distinct findings. A bare marker for a live criterion passes. | Test |
 | FR-059-AC-22 | `arch-lint default-feature-lib` checks each workspace package with a library target alone, as `cargo check -p <package> --lib` with default features, and fails naming every package that does not compile. A library that calls an item another workspace member only enables behind a feature fails, although the workspace build passes. `arch-lint guards` runs it. | Test |

@@ -250,6 +250,43 @@ unchanged, subject to the occurrence's rank when it is in the facade.
 
 ### Extraction plan (QSL-4421)
 
+The base and spine extractions form one change. Its first extraction commit
+registers the base package and leaves the base and retained facade independently
+compiling. The spine follows in the same change, with the base, spine and facade
+each independently compiling under their own default features. The lower roots
+register defining modules; the existing public facade paths are preserved by
+explicit exports, never by copying the facade export list into a lower root.
+
+The physical move starts only when the four source checks on landed code find
+no higher inherent blocks on base types, no engine-used data outside its base
+owner, no base test modules naming higher items, and no base references through
+higher root exports. Affected source claims must also be released. Preparing
+manifests, module registrations and inactive guard data does not establish any
+of those conditions or activate an empty package.
+
+At the base cut, compiler privacy errors identify the crate-private items
+actually used by higher code. That evidence produces one machine-readable
+list, used both for the guard's widened-item rows and for the change's evidence;
+each row names the item and its actual higher calling package. Regenerate the
+list from the compiler evidence rather than maintaining a preliminary private
+inventory or editing its rows by hand. State its count in the change. Widen
+only those items under criterion 3; an item without a higher user stays
+crate-private. Checker-only evidence construction remains above the payload
+boundary.
+
+Test fixtures stay with their owning tests. Helpers needed across the new
+boundary are exposed only through the existing explicit `test-support` feature,
+never by enabling test support in shipped dependency edges. Forward the
+facade's existing extraction feature to its spine owner without enabling it
+by default. Source, fixture includes, manifests, layering and split ownership
+data change with their definitions. The base and spine have zero upward and
+sideways cross-boundary references. Divide the existing cycle budget among the
+base, spine and retained facade without increasing their combined ceiling;
+transfer existing size allowances by path only with the sites that moved.
+No root-surface snapshots, fingerprint pins or relocation inventories are
+introduced by this extraction. The live path-consumer check and the public
+facade guarantee remain in force.
+
 **Sideways references left by the outcome split.** All are the clause runner
 reading settlement.
 
