@@ -118,7 +118,7 @@ use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::{CheckItem, ItemRefusal, ModelCheckItem};
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 pub(crate) use fsl_replay_base::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
 use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_replay_base::result::terminal_data::IncompleteCause;

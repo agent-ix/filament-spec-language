@@ -58,7 +58,7 @@ use crate::certificate::closure::{CertificateRejection, ClosureRefusal, Temporal
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 pub use fsl_replay_base::proof_result::failed_step::{
     EvaluationOutcome, FailedStep, IncompleteLimit, UndeterminedStep,
 };

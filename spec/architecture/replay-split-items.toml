@@ -2191,3 +2191,23 @@ main = "af8e6be3ab727275ab56aae4583a6f8e498be866"
 source = "fsl-replay/src/outcome.rs"
 path = "fsl_replay::outcome::FormatOutcomeRefusal"
 bound = "OutcomeDocument::from_format<E> where for<'a> &'a E: Into<FormatOutcomeRefusal>"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::wire_ext::DbmBoundExt"
+widened = "fsl-replay-certificate-check"
+
+[[item]]
+item = "fsl_replay_base::result::wire::fairness::DeclarationKeyWire::typed"
+widened = "fsl-replay-spine"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::wire_ext::RationalObjectExt"
+widened = "fsl-replay-certificate-check"
+
+[[item]]
+item = "fsl_replay_base::reference_codec::wire_ext::StateLocusExt"
+widened = "fsl-replay-certificate-check"
+
+[[item]]
+item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::encode_recording_into"
+widened = "fsl-replay-certificate-check"

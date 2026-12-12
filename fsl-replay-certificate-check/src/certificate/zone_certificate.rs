@@ -149,7 +149,7 @@ use super::simulation::{
 use super::subject::{own_clause, CheckedSubject};
 use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use crate::refinement::read::vocabulary::RefinementRead;
 use crate::refinement::{
