@@ -37,7 +37,7 @@ pub use crate::proof_result::claim_forms::ClaimForm;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
-    Cancel, Integer, IntegerInterval, Meter, NodeKey, Outcome, Role, Undefined, Value, ValueType,
+    Cancel, IntegerInterval, Meter, NodeKey, Outcome, Role, Undefined, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
@@ -931,20 +931,6 @@ fn intersect(a: &IntegerInterval, b: &IntegerInterval) -> Option<IntegerInterval
         b.upper()
     };
     IntegerInterval::new(lower.clone(), upper.clone()).ok()
-}
-
-/// The integer values of `interval`, in ascending order.
-pub fn integers(interval: &IntegerInterval) -> impl Iterator<Item = Integer> {
-    let upper = interval.upper().clone();
-    let mut next = Some(interval.lower().clone());
-    std::iter::from_fn(move || {
-        let current = next.take()?;
-        if current > upper {
-            return None;
-        }
-        next = Some(current.add(&Integer::one()));
-        Some(current)
-    })
 }
 
 /// The value-validity record a requirement row carries; an operation-contract

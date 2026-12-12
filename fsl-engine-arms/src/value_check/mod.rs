@@ -24,11 +24,12 @@ pub mod manifest;
 use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 
+use filament_exact::{Integer, IntegerInterval};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::budget::BudgetStop;
 use fsl_replay::outcome::Stop;
 use fsl_replay::value_check::{
-    integers, ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckVerdict, ValueTarget,
+    ClaimForm, ParameterDomain, ReproducedViolation, ValueCheckVerdict, Violation,
 };
 use fsl_replay::{Cancel, Value, ValueCheckUnsupported};
 
@@ -51,10 +52,48 @@ pub enum ValueRefusal {
     Fault(InternalFault),
 }
 
+/// The complete native service the producer's higher selection owner supplies.
+///
+/// Implementations are trusted producer capabilities. Replay evidence alone
+/// does not bind an arbitrary implementation to the current target's context.
+pub trait ValueTargetService {
+    /// The selected claim form.
+    fn form(&self) -> ClaimForm;
+
+    /// Borrow the parameter domains in their declared order.
+    fn parameter_domains(&self) -> impl Iterator<Item = &ParameterDomain> + '_;
+
+    /// Whether the assignment fits this target's native domains.
+    fn admits(&self, assignment: &[Value]) -> bool;
+
+    /// Evaluate with the remaining function-body case budget.
+    ///
+    /// # Errors
+    /// Preserves the native evaluator's invariant faults.
+    fn evaluate_with_case_budget(
+        &self,
+        assignment: &[Value],
+        cancel: &Cancel,
+        function_case_limit: u64,
+    ) -> Result<(ValueCheckVerdict, u64), InternalFault>;
+
+    /// Replay the expected violation with the remaining function-body budget.
+    ///
+    /// # Errors
+    /// Preserves the native replay's invariant faults.
+    fn replay_with_case_budget(
+        &self,
+        assignment: &[Value],
+        expected: &Violation,
+        cancel: &Cancel,
+        function_case_limit: u64,
+    ) -> Result<(Option<ReproducedViolation>, u64, bool), InternalFault>;
+}
+
 /// One value-validity request item: the claim's target and its case budget.
-pub struct ValueRequest<'p> {
+pub struct ValueRequest<T> {
     /// The claim's target, with the item's bounds applied.
-    pub target: ValueTarget<'p>,
+    pub target: T,
     /// The item's `check.limits.max_cases`; absent takes the default the
     /// candidate's descriptor publishes under `bounds.max_cases`.
     pub max_cases: Option<NonZeroU64>,
@@ -117,8 +156,9 @@ pub fn replayed(reproduced: Option<ReproducedViolation>) -> ValueOutcome {
 }
 
 /// Replay `violation` at `assignment` natively and settle by the result.
-fn reproduce(
-    target: &ValueTarget<'_>,
+#[implements("FSpec-FR-483-AC-3")]
+fn reproduce<T: ValueTargetService>(
+    target: &T,
     assignment: &[Value],
     violation: &fsl_replay::value_check::Violation,
     cancel: &Cancel,
@@ -144,8 +184,9 @@ fn reproduce(
 /// Confirm a candidate violation an external source reports: `refuted` only
 /// when the evaluator violates the goal at it, `replay-parity` otherwise.
 #[doc(hidden)]
-pub fn confirm_reported(
-    target: &ValueTarget<'_>,
+#[implements("FSpec-FR-483-AC-3")]
+pub fn confirm_reported<T: ValueTargetService>(
+    target: &T,
     reported: &[Value],
     cancel: &Cancel,
     budget: u64,
@@ -197,7 +238,23 @@ struct Digit {
     current: Value,
 }
 
+/// The integer values of `interval`, in ascending order.
+#[implements("FSpec-FR-484-AC-1")]
+fn integers(interval: &IntegerInterval) -> impl Iterator<Item = Integer> {
+    let upper = interval.upper().clone();
+    let mut next = Some(interval.lower().clone());
+    std::iter::from_fn(move || {
+        let current = next.take()?;
+        if current > upper {
+            return None;
+        }
+        next = Some(current.add(&Integer::one()));
+        Some(current)
+    })
+}
+
 /// The iterator over `domain`'s values, in order.
+#[implements("FSpec-FR-484-AC-1")]
 fn values(domain: &ParameterDomain) -> Box<dyn Iterator<Item = Value>> {
     match domain {
         ParameterDomain::Integers(Some(interval)) => {
@@ -302,8 +359,8 @@ impl Iterator for UnionValues {
 ///
 /// [`ValueRefusal`] when the item settles without a check.
 #[implements("FSpec-FR-483-AC-3")]
-pub fn check_value(
-    request: &ValueRequest<'_>,
+pub fn check_value<T: ValueTargetService>(
+    request: &ValueRequest<T>,
     budget: NonZeroU64,
     cancel: &Cancel,
 ) -> Result<ValueOutcome, ValueRefusal> {
@@ -317,8 +374,8 @@ pub fn check_value(
 /// Preserves the native domain, evaluation and budget refusal.
 #[cfg(feature = "test-support")]
 #[implements("FSpec-FR-483-AC-3")]
-pub fn check_value_target(
-    target: &ValueTarget<'_>,
+pub fn check_value_target<T: ValueTargetService>(
+    target: &T,
     budget: NonZeroU64,
     cancel: &Cancel,
 ) -> Result<ValueOutcome, ValueRefusal> {
@@ -326,19 +383,15 @@ pub fn check_value_target(
 }
 
 #[implements("FSpec-FR-483-AC-3")]
-fn check_target(
-    target: &ValueTarget<'_>,
+fn check_target<T: ValueTargetService>(
+    target: &T,
     reported: Option<&[Value]>,
     budget: NonZeroU64,
     cancel: &Cancel,
 ) -> Result<ValueOutcome, ValueRefusal> {
     let form = target.form();
     let budget = budget.get();
-    let domains: Vec<&ParameterDomain> = target
-        .parameters()
-        .iter()
-        .map(|parameter| parameter.domain())
-        .collect();
+    let domains: Vec<&ParameterDomain> = target.parameter_domains().collect();
     if domains
         .iter()
         .any(|d| matches!(d, ParameterDomain::Unbounded))

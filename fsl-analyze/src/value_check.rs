@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Native value-validity integration: the higher owner supplies the engine
+//! with the selected target for every domain, evaluation and replay operation.
+
+use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_engine_arms::value_check::ValueTargetService;
+use fsl_replay::value_check::{
+    ClaimForm, ParameterDomain, ReproducedViolation, TargetParameter, ValueCheckVerdict,
+    ValueTarget, Violation,
+};
+use fsl_replay::{Cancel, Value};
+use ix_trace_rs::implements;
+
+pub use fsl_engine_arms::value_check::{
+    check_value, manifest, ValueCounterexample, ValueOutcome, ValueRefusal, ValueReport,
+    ValueRequest,
+};
+
+/// The native selection retained by an actual source or package value item.
+/// Its private target supplies both item metadata and the whole engine service.
+pub struct NativeValueTarget<'p> {
+    native: ValueTarget<'p>,
+}
+
+impl<'p> NativeValueTarget<'p> {
+    /// Retain an already selected native target without evaluating it.
+    pub fn new(native: ValueTarget<'p>) -> Self {
+        Self { native }
+    }
+
+    /// The selected function's parameters in declared order.
+    pub fn parameters(&self) -> &[TargetParameter] {
+        self.native.parameters()
+    }
+
+    /// The selected claim occurrence used by the item adapter.
+    pub fn claim(&self) -> &OccurrenceKey {
+        self.native.claim()
+    }
+}
+
+impl ValueTargetService for NativeValueTarget<'_> {
+    fn form(&self) -> ClaimForm {
+        self.native.form()
+    }
+
+    fn parameter_domains(&self) -> impl Iterator<Item = &ParameterDomain> + '_ {
+        self.native.parameters().iter().map(|p| p.domain())
+    }
+
+    #[implements("FSpec-FR-483-AC-3")]
+    fn admits(&self, assignment: &[Value]) -> bool {
+        self.native.admits(assignment)
+    }
+
+    #[implements("FR-255-AC-47")]
+    #[implements("FSpec-FR-483-AC-4")]
+    fn evaluate_with_case_budget(
+        &self,
+        assignment: &[Value],
+        cancel: &Cancel,
+        function_case_limit: u64,
+    ) -> Result<(ValueCheckVerdict, u64), InternalFault> {
+        self.native
+            .evaluate_with_case_budget(assignment, cancel, function_case_limit)
+    }
+
+    #[implements("FSpec-FR-483-AC-3")]
+    fn replay_with_case_budget(
+        &self,
+        assignment: &[Value],
+        expected: &Violation,
+        cancel: &Cancel,
+        function_case_limit: u64,
+    ) -> Result<(Option<ReproducedViolation>, u64, bool), InternalFault> {
+        self.native
+            .replay_with_case_budget(assignment, expected, cancel, function_case_limit)
+    }
+}
+
+/// The actual borrowed native selection held by a provider invocation.
+struct NativeValueTargetRef<'s, 'p>(&'s ValueTarget<'p>);
+
+impl ValueTargetService for NativeValueTargetRef<'_, '_> {
+    fn form(&self) -> ClaimForm {
+        self.0.form()
+    }
+
+    fn parameter_domains(&self) -> impl Iterator<Item = &ParameterDomain> + '_ {
+        self.0.parameters().iter().map(|p| p.domain())
+    }
+
+    #[implements("FSpec-FR-483-AC-3")]
+    fn admits(&self, assignment: &[Value]) -> bool {
+        self.0.admits(assignment)
+    }
+
+    #[implements("FR-255-AC-47")]
+    #[implements("FSpec-FR-483-AC-4")]
+    fn evaluate_with_case_budget(
+        &self,
+        assignment: &[Value],
+        cancel: &Cancel,
+        function_case_limit: u64,
+    ) -> Result<(ValueCheckVerdict, u64), InternalFault> {
+        self.0
+            .evaluate_with_case_budget(assignment, cancel, function_case_limit)
+    }
+
+    #[implements("FSpec-FR-483-AC-3")]
+    fn replay_with_case_budget(
+        &self,
+        assignment: &[Value],
+        expected: &Violation,
+        cancel: &Cancel,
+        function_case_limit: u64,
+    ) -> Result<(Option<ReproducedViolation>, u64, bool), InternalFault> {
+        self.0
+            .replay_with_case_budget(assignment, expected, cancel, function_case_limit)
+    }
+}
+
+/// Confirm a provider's candidate using its retained native selection.
+///
+/// # Errors
+/// Preserves the native producer's unsupported and invariant-fault refusals.
+#[doc(hidden)]
+#[implements("FSpec-FR-483-AC-3")]
+pub fn confirm_reported(
+    target: &ValueTarget<'_>,
+    reported: &[Value],
+    cancel: &Cancel,
+    budget: u64,
+) -> Result<(ValueOutcome, u64), ValueRefusal> {
+    fsl_engine_arms::value_check::confirm_reported(
+        &NativeValueTargetRef(target),
+        reported,
+        cancel,
+        budget,
+    )
+}
+
+/// Run the genuine native producer for an existing borrowed test-provider target.
+///
+/// # Errors
+/// Preserves the native domain, evaluation and budget refusal.
+#[cfg(feature = "test-support")]
+#[implements("FSpec-FR-483-AC-3")]
+pub fn check_value_target(
+    target: &ValueTarget<'_>,
+    budget: std::num::NonZeroU64,
+    cancel: &Cancel,
+) -> Result<ValueOutcome, ValueRefusal> {
+    fsl_engine_arms::value_check::check_value_target(&NativeValueTargetRef(target), budget, cancel)
+}
