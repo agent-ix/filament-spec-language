@@ -60,6 +60,10 @@ fn workspace_root() -> PathBuf {
 #[test]
 fn family_outcome_types_are_defined_in_no_fsl_crate() {
     let roots = crate::support::workspace::member_src_roots(&[]);
+    assert!(
+        roots.iter().any(|root| root == Path::new("tools/arch-lint")),
+        "Cargo targets rooted at tools/arch-lint/lib.rs and main.rs must be scanned"
+    );
     let directories: Vec<&str> = roots
         .iter()
         .map(|root| root.to_str().expect("workspace source roots are UTF-8"))
