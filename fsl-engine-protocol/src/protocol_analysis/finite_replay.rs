@@ -1037,6 +1037,7 @@ impl Run<'_, '_> {
     /// `over`, for the required `clause` (`None` for a protocol expression
     /// undefined at a replayed state), as an EN-1 record over the protocol
     /// subject whose replay is FR-217's.
+    #[implements("FR-941-AC-4", "FR-941-AC-5")]
     fn refute(
         &self,
         over: ModelInstance,

@@ -162,6 +162,7 @@ pub(crate) fn package_simulation_item<'a>(
             check_item(
                 index,
                 ContractRequest {
+                    subject_builder: fsl_replay::checked_subject,
                     package: None,
                     input: Some(ContractInput::Simulation(&simulation_data)),
                     claim: selected,

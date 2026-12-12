@@ -100,6 +100,11 @@ pub struct ContractRequest<'a> {
     /// The concrete subject: the model, its initial states and the
     /// universes that bound its populations.
     pub subject: ModelSimulationRequest<'a>,
+    /// The caller-selected constructor retaining the original checked owner.
+    pub subject_builder: for<'model> fn(
+        &ModelSimulationRequest<'model>,
+        Vec<fsl_foundation::bound::ProofBound>,
+    ) -> Option<fsl_replay::CheckedSubject<'model>>,
     /// The abstract subject of a simulation item; `None` otherwise.
     pub abstract_subject: Option<AbstractSubject<'a>>,
     /// The item's `check.limits.max_cases`; absent takes the descriptor
@@ -528,13 +533,12 @@ pub fn refusal(claim: &ContractClaim) -> Option<ContractCheckUnsupported> {
 fn replay_request<'a>(
     request: &ContractRequest<'a>,
 ) -> Result<fsl_replay::contract_check::ContractReplayRequest<'a>, ContractRefusal> {
-    let mut subject =
-        fsl_replay::checked_subject(&request.subject, Vec::new()).ok_or_else(|| {
-            ContractRefusal::Fault(InternalFault::new(
-                "contract-check",
-                "source-package-input-is-admitted",
-            ))
-        })?;
+    let mut subject = (request.subject_builder)(&request.subject, Vec::new()).ok_or_else(|| {
+        ContractRefusal::Fault(InternalFault::new(
+            "contract-check",
+            "source-package-input-is-admitted",
+        ))
+    })?;
     if let Some(package) = request_package(request) {
         subject.package = fsl_replay::SubjectPackage::Source {
             package,
