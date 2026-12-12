@@ -704,6 +704,18 @@ fn semantics_cannot_depend_on_the_root_crate_even_for_tests() {
         }
     });
     assert_eq!(rules.len(), 2, "both real package rules must be present");
+    // This reduced fixture drops xtask, so drop its owner-scoped rule too.
+    // Keeping it would make policy validation fail before the direction
+    // assertion below can exercise the forbidden semantics -> root edge.
+    let retained_packages = ["fsl-semantics", "filament-spec-language"];
+    policy["outside_product_tooling"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|rule| {
+            rule["package"]
+                .as_str()
+                .is_some_and(|package| retained_packages.contains(&package))
+        });
     policy["external"]
         .as_array_mut()
         .unwrap()

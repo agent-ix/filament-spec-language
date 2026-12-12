@@ -1331,7 +1331,7 @@ normal = [
     "fsl-replay",
     "fsl-route",
     "fsl-semantics",
-    "fsl-engine-explicit", # ADR-040 D-3: optional engine-probe counters.
+    "fsl-engine-explicit", # ADR-040 D-10: optional engine-probe counters.
     "filament-canonical",
 ]
 dev = []

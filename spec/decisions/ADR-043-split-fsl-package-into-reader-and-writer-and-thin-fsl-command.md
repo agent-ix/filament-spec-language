@@ -228,7 +228,7 @@ consumers:
 | `fsl-package-read` -> `fsl-cst`, `fsl-forms`, `fsl-model-intake` | dev only | Reader export tests parse fixture input, construct form records, and build package inputs. |
 | `fsl-package-read` -> `filament-specification-qualification` | optional normal under `test-support`, and dev | The feature-gated reader fixture helper reads the published model; dev tests also consume that fixture. |
 | `fsl-package-read` -> `tempfile` | optional normal under `test-support`, and dev | The feature-gated filesystem fixture helper and reader filesystem tests need temporary files. |
-| `fsl-eval` -> `fsl-package-read` | normal | Evaluation reads checked-package exports through the reader crate. |
+| `fsl-eval` -> `fsl-package-read` | normal | Evaluation selects a source-operation clause from the in-memory `CheckedPackage` through the read-owned source-operation selector. |
 | `fsl-qualification` -> `fsl-package-base` | normal | Qualification reads package data owned by the base crate. |
 
 The optional normal edges are activated only by `test-support`; they do not
