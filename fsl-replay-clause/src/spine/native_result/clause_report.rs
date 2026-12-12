@@ -299,7 +299,7 @@ fn write_document(
         package_id: binding.map(|binding| binding.package_id.clone()),
         claim: binding
             .and_then(|binding| binding.claim.as_ref())
-            .map(crate::outcome::WireLocus::of),
+            .map(fsl_replay_base::outcome::locus::WireLocus::of),
         witness,
         extraction,
         ledger,

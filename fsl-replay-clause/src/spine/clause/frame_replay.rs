@@ -36,7 +36,8 @@ use fsl_replay_base::result::{
     EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, WitnessArmResult,
     WitnessCheck,
 };
-use fsl_replay_spine::spine::{CallOutcome, CallValue, ClauseDisposition, OperationName};
+use fsl_replay_spine::spine::{CallOutcome, CallValue, OperationName};
+use super::ClauseDisposition;
 use fsl_replay_base::target::{ReplayEntry, ReplayTarget, TargetMember};
 use fsl_replay_base::witness::{ClaimedChange, EnvelopeSource, FrameCounterexample, FrameOperation};
 use fsl_replay_base::witness::WitnessEnvelope;

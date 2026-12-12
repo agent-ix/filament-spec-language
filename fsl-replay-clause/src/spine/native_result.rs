@@ -143,7 +143,7 @@ impl ClauseDispositionWire for Disposition {
                         RefusalRecord::new(record.catalog.code(), Some(record.catalog.cause()))
                             .fields(record.fields.clone());
                     refusal.locus =
-                        crate::outcome::snapshot_admission_locus(record, document, path.as_deref())
+                        fsl_replay_base::outcome::locus::snapshot_admission_locus(record, document, path.as_deref())
                             .map(RefusalLocus::from);
                     result.refusal = Some(refusal);
                 }

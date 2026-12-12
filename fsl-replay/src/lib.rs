@@ -571,6 +571,12 @@ use fsl_replay_certificate_check::hybrid;
 mod hybrid_outcome_tests;
 #[cfg(test)]
 mod probability_outcome_tests;
+#[cfg(test)]
+mod replay_funding_outcome_tests;
+#[cfg(test)]
+mod replay_complete_package_tests;
+#[cfg(test)]
+mod replay_composite_wire_tests;
 use fsl_replay_certificate_check::hybrid_replay;
 use fsl_replay_base::id_text;
 use fsl_replay_base::identity;
@@ -888,6 +894,21 @@ use ix_trace_rs::implements;
 #[cfg(test)]
 #[path = "../../tests/support/replay_packages.rs"]
 mod replay_packages;
+#[cfg(test)]
+#[path = "../../tests/support/replay_execution.rs"]
+mod replay_execution;
+#[cfg(test)]
+#[path = "../../tests/support/replay_jobs.rs"]
+mod replay_jobs;
+#[cfg(test)]
+#[path = "../../tests/support/replay_composite.rs"]
+mod replay_composite;
+#[cfg(test)]
+#[path = "../../tests/support/outcome_diagnostic.rs"]
+mod outcome_diagnostic_fixture;
+#[cfg(test)]
+#[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
+mod composition_fixture;
 
 pub use crate::proof_result::certificate_refusals::CheckerResourceRefusal;
 pub use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;

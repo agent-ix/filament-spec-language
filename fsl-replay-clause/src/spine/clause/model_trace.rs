@@ -38,7 +38,7 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::model_check::replay::{ModelTraceEnd, ModelTraceRefusal, ModelTraceRun};
-use crate::model_check::trace_engine::evaluate_model_trace;
+use fsl_replay_engine::model_check::trace_engine::evaluate_model_trace;
 use fsl_replay_spine::spine::{OverObject, TemporalUndefinedCause, TemporalVerdict, TraceInput};
 
 /// The `UndefinedEvaluation` of a replayed behaviour whose `outcome` is
@@ -476,7 +476,7 @@ pub(super) fn run_behaviours(
         Err(_) => return faulted_run("model-clause-has-letters").disposition,
     };
     let evaluator_clause = clause;
-    match crate::model_check::trace_engine::behaviour_valuations(
+    match fsl_replay_engine::model_check::trace_engine::behaviour_valuations(
         &system,
         evaluator_clause,
         &letters,
@@ -581,7 +581,7 @@ pub fn run_package_behaviours(
         ));
     };
     let evaluator_clause = clause;
-    crate::model_check::trace_engine::behaviour_valuations(
+    fsl_replay_engine::model_check::trace_engine::behaviour_valuations(
         &system,
         evaluator_clause,
         &letters,

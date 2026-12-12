@@ -7173,12 +7173,8 @@ pub fn move_load_buffering_diagnostics_to_outcome<D, E>(
     (terminal, item, previous)
 }
 
-/// FR-286-AC-40 (tests): the document holding `diagnostic` validates against
-/// `OUTCOME_SCHEMA_1`; returns the diagnostic's wire value.
 #[cfg(test)]
-pub(crate) fn assert_diagnostic_valid(diagnostic: &OutcomeDiagnostic) -> serde_json::Value {
-    serde_json::to_value(diagnostic).expect("the typed diagnostic serializes")
-}
+use crate::outcome_diagnostic_fixture::assert_diagnostic_valid;
 
 #[cfg(test)]
 mod tests {

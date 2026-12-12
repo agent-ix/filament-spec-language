@@ -42,7 +42,9 @@ use fsl_replay_base::result::{
     SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessArmResult, WitnessCheck,
     WitnessFailure,
 };
-use fsl_replay_spine::spine::{convert_outcome, CallOutcome, CallRefusal, CallValue, ClauseDisposition};
+use fsl_replay_spine::spine::{CallOutcome, CallRefusal, CallValue};
+use fsl_replay_spine::spine::call::convert_outcome;
+use super::ClauseDisposition;
 use fsl_replay_base::target::{ReplayEntry, TargetMember};
 use fsl_replay_base::witness::{EnvelopeSource, StateClauseCounterexample};
 use fsl_replay_base::witness::WitnessEnvelope;

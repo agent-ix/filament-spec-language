@@ -3,7 +3,6 @@
 //! replay from an `Input` assignment and from a witness value text, and
 //! refuse by kind, by domain and at the request's limits.
 
-use crate::settle::replay_result_function_json;
 use filament_exact::{Integer, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::supplied_stop::{
@@ -12,174 +11,8 @@ use filament_semantic_value::supplied_stop::{
 use ix_trace_rs::trace;
 
 use super::*;
+use crate::replay_composite::{fixture, fixture_with_raised_limits, int, model_fixture, Fixture};
 use fsl_replay_base::witness::{QuantityMagnitude, WitnessBinding, WitnessField, WitnessSlot};
-
-/// A compiled unit under test.
-struct Fixture {
-    source: String,
-    compiled: ComposedUnit,
-    /// Documents beyond the source: the model package.
-    provision: Vec<Vec<u8>>,
-}
-
-fn fixture(body: &str) -> Fixture {
-    let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{body}");
-    let compiled = spine(
-        &source,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-    );
-    Fixture {
-        source,
-        compiled,
-        provision: Vec::new(),
-    }
-}
-
-/// A fixture compiled under the raised S1 and S3 limits a very large source
-/// needs, as the proving run would have run it.
-fn fixture_with_raised_limits(body: &str) -> Fixture {
-    let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{body}");
-    let raised = SpineLimits {
-        source: fsl_cst::SyntaxLimits {
-            source_bytes: 1 << 28,
-            tokens: 1 << 28,
-            nodes: 1 << 28,
-            work_units: 1 << 20,
-            ..fsl_cst::SyntaxLimits::default()
-        },
-        checking: SpineLimits::default()
-            .checking
-            .with_nodes(1 << 40)
-            .with_input_bytes(1 << 40)
-            .with_work_budget(1 << 40),
-        package: fsl_replay_spine::spine::PackageEmissionLimits::default().with_output_bytes(1 << 40),
-        ..SpineLimits::default()
-    };
-    let compiled = compose(
-        SourceIdentity::new(AUTHORITY, IDENTITY),
-        IDENTITY,
-        source.as_bytes(),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        raised,
-    )
-    .expect("the unit compiles under the raised limits");
-    Fixture {
-        source,
-        compiled,
-        provision: Vec::new(),
-    }
-}
-
-/// A fixture over the `acme/orders` model package (`M::Widget`,
-/// `M::Rock`), which the request's byte provision carries.
-fn model_fixture(body: &str) -> Fixture {
-    let document = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../tests/fixtures/spine-model.semantic-ir.json"
-    ))
-    .unwrap();
-    let source = format!(
-        "language \"ix:native\" edition \"1-draft\";\n{MODEL_PROFILE}\
-         model M = \"acme/orders\";\n{body}"
-    );
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
-    let compiled = spine(&source, &packages);
-    Fixture {
-        source,
-        compiled,
-        provision: vec![document],
-    }
-}
-
-impl Fixture {
-    fn parameter(&self, function: &str) -> NodeKey {
-        parameter(&self.compiled, function, 0)
-    }
-
-    /// The declared type of `function`'s one parameter.
-    fn declared(&self, function: &str) -> ValueType {
-        let graph = self.compiled.package.checker_record();
-        let callable = graph
-            .checked()
-            .functions()
-            .callable(function)
-            .expect("declared");
-        callable.parameters()[0].1.clone()
-    }
-
-    fn record_id(&self, name: &str) -> NodeKey {
-        let types = self.compiled.package.checked().scope().types();
-        let record = types
-            .composites()
-            .find(|declaration| declaration.name() == name)
-            .expect("a declared record");
-        record.key().clone()
-    }
-
-    fn enum_id(&self, name: &str) -> NodeKey {
-        let graph = self.compiled.package.checker_record().semantic_graph();
-        let node = graph
-            .nodes()
-            .find(|node| {
-                matches!(
-                    node.nominal_payload(),
-                    Some(fsl_semantics::value::nominal_payload::NominalPayload::Enum(
-                        _
-                    ))
-                ) && node
-                    .declaration()
-                    .and_then(<[_]>::last)
-                    .is_some_and(|last| last.as_str() == name)
-            })
-            .expect("a declared enum");
-        node.key().clone()
-    }
-
-    fn request(&self, function: &str, source: ReplaySource) -> ReplayRequestWire {
-        let mut wire = request(
-            self.source.as_bytes(),
-            &self.compiled,
-            name(&[function]),
-            source,
-        );
-        wire.documents.extend(self.provision.iter().cloned());
-        wire
-    }
-
-    fn input(&self, function: &str, value: WitnessValue) -> ReplayRequestWire {
-        self.request(function, typed_input(self.parameter(function), value))
-    }
-
-    fn witness(&self, function: &str, value: &WitnessValue) -> ReplayRequestWire {
-        let parameter = self.parameter(function);
-        let text = value.to_value_text().unwrap();
-        let transcript = format!(
-            "<<<assertion|{function}|c|{}={text}>>>",
-            fsl_replay_base::test_support::pn(&parameter)
-        );
-        self.request(
-            function,
-            ReplaySource::Witness(Witness::parse(transcript).unwrap()),
-        )
-    }
-
-    /// `value` replayed on both arms.
-    fn both(
-        &self,
-        function: &str,
-        value: WitnessValue,
-    ) -> [Result<ReplayResult, ReplayRefusal>; 2] {
-        [
-            replay(self.witness(function, &value), ReplayLimits::default()),
-            replay(self.input(function, value), ReplayLimits::default()),
-        ]
-    }
-}
-
-fn int(value: i64) -> WitnessValue {
-    WitnessValue::ExactInteger(Integer::from(value))
-}
 
 fn field(name: &str, slot: WitnessSlot) -> WitnessField {
     WitnessField {
@@ -520,66 +353,6 @@ fn tc_921_a_stage_limits_counter_entry_sets_the_budget() {
     assert_eq!(raised.charges(), unlimited.charges());
 }
 
-/// TC-921: after the one input node is admitted, the same
-/// accounting entry denies the function's next evaluation charge as an
-/// incomplete no-value result with the literal work-unit limit.
-#[trace("TC-921")]
-#[test]
-fn tc_921_an_accounting_stage_limit_stops_execution_without_a_value() {
-    let fixture = fixture(
-        "function p using v(x: Int[0, 9]): Boolean pure { \
-         x < 5 and x >= 0 and x != 8 }",
-    );
-    let mut wire = fixture.input("p", int(3));
-    wire.accounting_limits.work_units = 10_000;
-    wire.stage_limits
-        .insert("accounting.work_units".to_owned(), 1);
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default()).expect("decodes");
-    assert_eq!(request.accounting_limits().work_units, 1);
-    let result = replay(wire, ReplayLimits::default()).expect("the request is admitted");
-
-    assert!(
-        result.pre_call_limit().is_none(),
-        "the integer argument is admitted"
-    );
-    assert_eq!(result.category(), Category::Incomplete);
-    assert!(matches!(
-        result.disagreement(),
-        Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
-    ));
-    let limit = result
-        .limit()
-        .expect("evaluation records its denied charge");
-    assert_eq!(limit.limit_kind, filament_exact::LimitKind::WorkUnits);
-    assert_eq!(limit.limit, 1);
-    assert_eq!(limit.consumed, 1);
-    assert_eq!(limit.next_charge, Integer::from(1_i64));
-    assert_eq!(
-        limit.charge_point,
-        filament_exact::ChargePoint::OrderingOperands
-    );
-
-    let wire: serde_json::Value = serde_json::from_str(
-        &replay_result_function_json(&result, None).expect("the incomplete result serializes"),
-    )
-    .expect("the result is JSON");
-    assert_eq!(wire["arm"], "input");
-    assert_eq!(wire["category"], "incomplete");
-    assert_eq!(wire["value"], serde_json::Value::Null);
-    assert_eq!(
-        wire["limit"],
-        serde_json::json!({
-            "kind": "work_units",
-            "bound": "1",
-            "counter": "2",
-            "field": "work_units",
-            "setting": "accounting.work_units",
-            "consumed": "1",
-            "next_charge": "1",
-            "charge_point": "ordering.operands"
-        })
-    );
-}
 
 const LEAVES: &str = "enum Color { BLUE, GREEN, RED }\n\
      enum Shade { DARK, LIGHT }\n\
@@ -882,7 +655,7 @@ fn rss(terms: usize, stage: &str) {
     if std::env::var_os("QSL_2894_RSS").is_none() {
         return;
     }
-    let hwm = fsl_bench::rss::peak_rss_kib().map_or_else(|| "?".to_owned(), |kib| kib.to_string());
+    let hwm = crate::rss_fixture::peak_rss_kib().map_or_else(|| "?".to_owned(), |kib| kib.to_string());
     eprintln!("RSS scenario=deep_sum terms={terms} stage={stage} vm_hwm_kb={hwm}");
 }
 

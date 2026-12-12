@@ -14,6 +14,10 @@ use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity};
 use fsl_model_intake::package_input;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
+use crate::replay_execution::{
+    declaration_key, input, name, parameter, proved, request, small, spine, typed_input,
+    AUTHORITY, IDENTITY, MODEL_PROFILE, PROFILE, UNLIMITED,
+};
 
 use super::recompile::{
     check_recorded_modes, locate_refinement_internals, noop_parse_call_count,
@@ -58,13 +62,12 @@ fn replay_value_parity_with_input(
 mod admitted_charge;
 use admitted_charge::admitted_charge_points;
 
-use jobs::{
+use crate::replay_jobs::{
     replay, replay_with_cancel, replay_with_cancel_and_temporal_selections,
     replay_with_temporal_selections, test_output_owner,
 };
 mod application_claim;
 mod child_composite;
-mod complete_package;
 mod composite;
 mod composite_parity;
 mod jobs;
@@ -75,10 +78,6 @@ mod unavailable_occurrence;
 mod union;
 mod value_parity_identity;
 mod variant_fields;
-
-const PROFILE: &str = "profile v = \"filament.value.complete/v1\";\n";
-/// The model profile, for units that dereference or write model queries.
-const MODEL_PROFILE: &str = "profile v = \"filament.model.complete/v1\";\n";
 
 /// FR-259-AC-6/7: replay exposes each typed path-comparison leaf's catalog pair.
 #[trace("FR-259-AC-6", "FR-259-AC-7")]
@@ -271,94 +270,6 @@ fn witness_codec_refusal_preserves_native_admission_diagnostic() {
     assert_eq!(capacity.native_allocation_requested(), None);
 }
 
-/// A checked value copy retains its own funding failure without borrowing a
-/// proof-basis or codec-specific refusal label.
-#[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]
-#[test]
-fn value_materialization_preserves_funding_failure_kind() {
-    use filament_exact::ValueFundingError;
-    use fsl_foundation::budget::OutputAdmissionFailure;
-
-    let policy = ReplayRefusal::ValueMaterialization(ValueFundingError::Policy(
-        OutputAdmissionFailure::Work {
-            limit: 17,
-            consumed: 16,
-            requested: 2,
-        },
-    ));
-    assert_eq!(policy.code(), Code::ResourceExhausted);
-    assert_eq!(policy.cause(), Some("insufficient-next-charge"));
-    assert!(matches!(
-        policy.output_admission_failure(),
-        Some(OutputAdmissionFailure::Work {
-            limit: 17,
-            consumed: 16,
-            requested: 2,
-        })
-    ));
-    assert_eq!(policy.native_allocation_requested(), None);
-    let policy_document = crate::OutcomeDocument::from_replay_refusal(&policy);
-    assert_eq!(policy_document.last_stage(), Some(crate::OutcomeStage::S8));
-    assert_eq!(policy_document.category(), Category::Incomplete);
-    let [policy_diagnostic] = policy_document.diagnostics() else {
-        panic!("one policy diagnostic");
-    };
-    assert_eq!(policy_diagnostic.code(), "resource_exhausted");
-    assert_eq!(policy_diagnostic.cause(), Some("insufficient-next-charge"));
-    assert_eq!(
-        policy_diagnostic.details(),
-        serde_json::json!({
-            "limit_kind": "work", "limit": 17, "consumed": 16,
-        })
-        .as_object()
-    );
-
-    let allocation =
-        ReplayRefusal::ValueMaterialization(ValueFundingError::Allocation { requested: 47 });
-    assert_eq!(allocation.code(), Code::ResourceExhausted);
-    assert_eq!(allocation.cause(), Some("allocation-failed"));
-    assert_eq!(allocation.output_admission_failure(), None);
-    assert_eq!(allocation.native_allocation_requested(), Some(47));
-    let allocation_document = crate::OutcomeDocument::from_replay_refusal(&allocation);
-    assert_eq!(
-        allocation_document.last_stage(),
-        Some(crate::OutcomeStage::S8)
-    );
-    assert_eq!(allocation_document.category(), Category::Incomplete);
-    let [allocation_diagnostic] = allocation_document.diagnostics() else {
-        panic!("one allocation diagnostic");
-    };
-    assert_eq!(allocation_diagnostic.cause(), Some("allocation-failed"));
-    assert_eq!(
-        allocation_diagnostic.details(),
-        serde_json::json!({
-            "requested": "47",
-        })
-        .as_object()
-    );
-
-    let capacity =
-        ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity { requested: 53 });
-    assert_eq!(capacity.code(), Code::ResourceExhausted);
-    assert_eq!(capacity.cause(), Some("reservation-size-overflow"));
-    assert_eq!(capacity.output_admission_failure(), None);
-    assert_eq!(capacity.native_allocation_requested(), None);
-    let capacity_document = crate::OutcomeDocument::from_replay_refusal(&capacity);
-    assert_eq!(
-        capacity_document.last_stage(),
-        Some(crate::OutcomeStage::S8)
-    );
-    assert_eq!(capacity_document.category(), Category::Incomplete);
-    let [capacity_diagnostic] = capacity_document.diagnostics() else {
-        panic!("one capacity diagnostic");
-    };
-    assert_eq!(
-        capacity_diagnostic.cause(),
-        Some("reservation-size-overflow")
-    );
-    assert_eq!(capacity_diagnostic.details(), None);
-}
-
 /// Replay materialization keeps the allocator and reservation-size leaves
 /// distinct while using their existing catalog pairs.
 #[trace("FR-259-AC-6", "FR-259-AC-7")]
@@ -379,25 +290,6 @@ fn replay_materialization_preserves_typed_resource_failures() {
     ));
     assert_eq!(overflow.code(), Code::ResourceExhausted);
     assert_eq!(overflow.cause(), Some("reservation-size-overflow"));
-}
-
-/// The proved unit: `small` is the predicate a counterexample refutes.
-///
-/// `f`/`p` (the QSL-22 Layer 3 exemplar's shape): `p` is a Boolean
-/// predicate whose body calls another declared function, `f`, rather than
-/// applying an operator directly to its own parameters -- the one case
-/// `small`, `flag`, `id`, `lt` and `maybe` never exercise.
-fn proved() -> String {
-    format!(
-        "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
-         function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n\
-         function flag using v(b: Boolean): Boolean pure {{ b }}\n\
-         function id using v(x: Int[0, 9]): Int[0, 9] pure {{ x }}\n\
-         function lt using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure {{ a < b }}\n\
-         function maybe using v(t: Option<Boolean>): Boolean pure {{ true }}\n\
-         function f using v(x: Int[0, 9]): Integer pure {{ x + 1 }}\n\
-         function p using v(x: Int[0, 9]): Boolean pure {{ f(x) > 3 }}\n"
-    )
 }
 
 /// A supplied-value run at the default ceilings over a handle nobody cancels.
@@ -425,140 +317,6 @@ fn refused_parameter(stopped: &argument::Stopped) -> Option<usize> {
         InputRefusal::WrongValueKind { parameter } => Some(*parameter),
         _ => None,
     }
-}
-
-const AUTHORITY: &str = "agent-ix";
-const IDENTITY: &str = "test:replay";
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
-fn spine(source: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> ComposedUnit {
-    compose(
-        SourceIdentity::new(AUTHORITY, IDENTITY),
-        IDENTITY,
-        source.as_bytes(),
-        packages,
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        SpineLimits::default(),
-    )
-    .expect("the unit compiles")
-}
-
-/// The wire node id of `function`'s parameter `index` in `compiled`.
-fn parameter(compiled: &ComposedUnit, function: &str, index: usize) -> NodeKey {
-    let graph = compiled.package.checker_record();
-    let identity = graph
-        .checked()
-        .functions()
-        .callable(function)
-        .expect("declared")
-        .identity();
-    let key = &graph
-        .semantic_graph()
-        .node(identity.clone())
-        .and_then(|node| node.function_parameters())
-        .expect("a function node")[index];
-    key.clone()
-}
-
-/// The `declaration` occurrence of `function` in the unit `compiled`: the
-/// key of the predicate claim. A unit composed on this thread must hold the
-/// function; a lookup that finds nothing there panics instead of carrying a
-/// placeholder key that would fail with a puzzling `ClaimOccurrence`.
-fn declaration_key(compiled: &ComposedUnit, function: &QualifiedName) -> OccurrenceKey {
-    let [segment] = function.segments() else {
-        panic!("declaration_key: `{function:?}` is not a single-segment function name");
-    };
-    let Some(callable) = compiled
-        .package
-        .checked()
-        .functions()
-        .callable(segment.as_str())
-    else {
-        return fsl_replay_base::target::test_key();
-    };
-    let node = callable.identity().clone();
-    crate::composition_fixture::composed_declaration(&node).unwrap_or_else(|| {
-        panic!(
-            "declaration_key: no function `{}` in the unit composed on this thread",
-            segment.as_str()
-        )
-    })
-}
-
-fn name(segments: &[&str]) -> QualifiedName {
-    QualifiedName::new(
-        segments
-            .iter()
-            .map(|segment| Identifier::new(*segment).unwrap())
-            .collect(),
-    )
-    .unwrap()
-}
-
-/// A request replaying `function` against `compiled`, whose package
-/// reference names `bytes` as its one source and whose byte provision
-/// carries exactly `bytes`.
-fn request(
-    bytes: &[u8],
-    compiled: &ComposedUnit,
-    function: QualifiedName,
-    source: ReplaySource,
-) -> ReplayRequestWire {
-    let source_invocation = matches!(&source, ReplaySource::Witness(_) | ReplaySource::Input(_))
-        .then(fsl_replay_base::test_support::test_invocation_ref);
-    let invocation = fsl_replay_base::test_support::test_invocation_ref();
-    let observation = filament_semantic_value::value_path::ObservationIdentity {
-        authority: "test".to_owned(),
-        identity: "execute-test-observation".to_owned(),
-    };
-    let documents = source_invocation
-        .as_ref()
-        .map(|source_invocation| {
-            fsl_replay_base::test_support::function_source_documents(source_invocation, &observation)
-        })
-        .unwrap_or_default();
-    ReplayRequestWire {
-        certificate: None,
-        profile_selections: vec![],
-        package: fsl_replay_base::request::package::ReplayPackage::read(compiled.emitted.bytes(), 1 << 30)
-            .expect("actual emitted replay package"),
-        dependencies: Vec::new(),
-        replay_target: fsl_replay_base::target::RequestTargetWire::function(
-            function.clone(),
-            declaration_key(compiled, &function),
-        ),
-        source,
-        invocation: Some(invocation),
-        observation: Some(observation),
-        source_invocation,
-        obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(2), None, 0),
-        backend: "kani-backend-1".to_owned(),
-        state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: UNLIMITED,
-        stage_limits: BTreeMap::new(),
-        supplied_limits: None,
-        object_environment: None,
-        declared_domains: Vec::new(),
-        byte_provision: vec![(AUTHORITY.to_owned(), IDENTITY.to_owned(), bytes.to_vec())],
-        documents,
-    }
-}
-
-fn input(parameter: NodeKey, value: i64) -> ReplaySource {
-    typed_input(parameter, WitnessValue::Integer(i128::from(value)))
 }
 
 fn static_subject_after_recompile(wire: ReplayRequestWire) -> fsl_replay_spine::spine::StaticSubject {
@@ -849,10 +607,6 @@ fn static_subject_is_stable_across_replay_runtime_variants() {
     }
 }
 
-fn typed_input(parameter: NodeKey, value: WitnessValue) -> ReplaySource {
-    ReplaySource::Input(vec![CanonicalAssignment { parameter, value }])
-}
-
 fn value_identity_matches(left: &ValueIdentity, right: &ValueIdentity) -> bool {
     matches!((&left.source, &right.source), (ReplaySource::Input(left), ReplaySource::Input(right)) if left == right)
         && left.obligation == right.obligation
@@ -862,21 +616,6 @@ fn value_identity_matches(left: &ValueIdentity, right: &ValueIdentity) -> bool {
         && left.limits == right.limits
         && left.supplied == right.supplied
         && left.generated.same_as(&right.generated)
-}
-
-/// A request replaying `small(x)` against the proved unit.
-fn small(x: i64) -> ReplayRequestWire {
-    let source = proved();
-    let compiled = spine(
-        &source,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-    );
-    request(
-        source.as_bytes(),
-        &compiled,
-        name(&["small"]),
-        input(parameter(&compiled, "small", 0), x),
-    )
 }
 
 fn function_replay_refuses_without_source_observation(wire: ReplayRequestWire) -> ReplayRefusal {

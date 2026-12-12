@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Complete replay inputs are retained and natively admitted before evaluation.
 
-use super::*;
+use crate::replay_execution::{proved, small, spine};
+use crate::replay_jobs::replay;
+use crate::{Code, ReplayLimits, ReplayRefusal};
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
+use ix_trace_rs::trace;
 
 fn emitted() -> fsl_package_base::Emission {
     let compiled = spine(
@@ -23,7 +26,11 @@ fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
     let emission = emitted();
     let wire = small(7);
     assert_eq!(wire.package.bytes(), emission.package().bytes());
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
+    let request = fsl_replay_certificate_check::request::decoder::decode(
+        wire.clone(),
+        ReplayLimits::default(),
+    )
+    .unwrap();
     assert_eq!(
         fsl_replay_certificate_check::request::decoder::to_wire(&request)
             .expect("the request has an external replay target")
@@ -49,7 +56,7 @@ fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
 fn native_package_fault_is_not_laundered_by_its_valid_name_and_sources() {
     let emission = emitted();
     let mut wire = small(7);
-    wire.package = crate::request_fixture::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::request::fixture::mutate_raw_package(&wire.package, |package| {
         package["semantic_graph"]["nodes"][0]["node_tag"] = serde_json::json!("unknown_native_tag");
     });
     let native = match filament_contract_model::read_checked_package(
@@ -62,7 +69,10 @@ fn native_package_fault_is_not_laundered_by_its_valid_name_and_sources() {
     };
     let error = replay(wire, ReplayLimits::default()).unwrap_err();
     let ReplayRefusal::PackageWithIdentity {
-        refusal: fsl_replay_base::request::package::ReplayPackageAdmissionRefusal::Refused { refusal, .. },
+        refusal:
+            fsl_replay_base::request::package::ReplayPackageAdmissionRefusal::Refused {
+                refusal, ..
+            },
         ..
     } = &error
     else {
@@ -93,11 +103,18 @@ fn original_noncanonical_package_spelling_reaches_the_native_owner_unchanged() {
     let mut bytes = emission.package().bytes().to_vec();
     bytes.insert(1, b' ');
     let mut wire = small(7);
-    wire.package = fsl_replay_base::request::package::ReplayPackage::read(&bytes, ReplayLimits::default().input_bytes).unwrap();
+    wire.package = fsl_replay_base::request::package::ReplayPackage::read(
+        &bytes,
+        ReplayLimits::default().input_bytes,
+    )
+    .unwrap();
     assert_eq!(wire.package.bytes(), bytes);
     let error = replay(wire, ReplayLimits::default()).unwrap_err();
     let ReplayRefusal::PackageWithIdentity {
-        refusal: fsl_replay_base::request::package::ReplayPackageAdmissionRefusal::Refused { refusal, .. },
+        refusal:
+            fsl_replay_base::request::package::ReplayPackageAdmissionRefusal::Refused {
+                refusal, ..
+            },
         ..
     } = &error
     else {
@@ -149,11 +166,15 @@ fn admitted_offered_package_does_not_restore_the_retired_source_staleness_check(
 #[trace("TC-1325", "FR-350-AC-16")]
 fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission() {
     let mut wire = small(7);
-    wire.package = crate::request_fixture::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::request::fixture::mutate_raw_package(&wire.package, |package| {
         package["lock"]["refinement_internals"] =
             serde_json::json!([{"refinement":"NoSuchRefinement", "internal":["tau"]}]);
     });
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
+    let request = fsl_replay_certificate_check::request::decoder::decode(
+        wire.clone(),
+        ReplayLimits::default(),
+    )
+    .unwrap();
     let error = replay(wire, ReplayLimits::default()).unwrap_err();
     let expected_pointer = "/package/lock/refinement_internals/0/refinement";
     assert_eq!(
@@ -222,12 +243,15 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
 #[trace("TC-444", "FR-098-AC-20")]
 fn malformed_raw_internal_list_refuses_at_its_full_carrier_location() {
     let mut wire = small(7);
-    wire.package = crate::request_fixture::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::request::fixture::mutate_raw_package(&wire.package, |package| {
         package["lock"]["refinement_internals"] = serde_json::json!({});
     });
-    let before = super::super::spine_run_count();
+    let before = fsl_replay_certificate_check::execute::recompile::spine_run_count();
     let error = replay(wire, ReplayLimits::default()).unwrap_err();
-    assert_eq!(super::super::spine_run_count(), before);
+    assert_eq!(
+        fsl_replay_certificate_check::execute::recompile::spine_run_count(),
+        before
+    );
     assert_eq!(error.code(), Code::InvalidPackage);
     assert_eq!(error.cause(), Some("wrong-value-kind"));
     assert_eq!(
@@ -236,10 +260,12 @@ fn malformed_raw_internal_list_refuses_at_its_full_carrier_location() {
     );
     assert!(matches!(
         error,
-        ReplayRefusal::Request(fsl_replay_base::request::ReplayRequestRefusal::PackageMember {
-            cause: fsl_replay_base::request::PackageMemberCause::WrongKind,
-            ..
-        })
+        ReplayRefusal::Request(
+            fsl_replay_base::request::ReplayRequestRefusal::PackageMember {
+                cause: fsl_replay_base::request::PackageMemberCause::WrongKind,
+                ..
+            }
+        )
     ));
 }
 
@@ -251,7 +277,7 @@ fn malformed_raw_internal_list_refuses_at_its_full_carrier_location() {
 fn a_missing_import_package_refusal_writes_the_package_reference_selection() {
     let emission = emitted();
     let mut wire = small(7);
-    wire.package = crate::request_fixture::mutate_raw_package(&wire.package, |package| {
+    wire.package = crate::request::fixture::mutate_raw_package(&wire.package, |package| {
         package["semantic_graph"]["nodes"][0]["node_tag"] = serde_json::json!("unknown_native_tag");
     });
     let CheckedPackageDispatchResult::Refused(mut native) =
@@ -280,7 +306,7 @@ fn a_missing_import_package_refusal_writes_the_package_reference_selection() {
             assert_eq!(refusal.cause(), Some("missing-selection"), "{named:?}");
             let document = crate::OutcomeDocument::from_replay_refusal(&refusal);
             let diagnostic = document.diagnostics().first().expect("one diagnostic");
-            let wire = crate::outcome::assert_diagnostic_valid(diagnostic);
+            let wire = crate::outcome_diagnostic_fixture::assert_diagnostic_valid(diagnostic);
             assert_eq!(wire["code"], "missing_import", "{wire}");
             assert_eq!(wire["cause"], "missing-selection", "{wire}");
             assert_eq!(wire["selection"], "package-reference", "{wire}");

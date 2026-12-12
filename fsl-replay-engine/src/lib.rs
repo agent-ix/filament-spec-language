@@ -29,3 +29,15 @@ mod result_fixtures;
 #[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
 mod composition_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_execution.rs"]
+mod replay_execution;
+#[cfg(test)]
+#[path = "../../tests/support/replay_jobs.rs"]
+mod replay_jobs;
+#[cfg(test)]
+#[path = "../../tests/support/replay_composite.rs"]
+mod replay_composite;
+#[cfg(test)]
+#[path = "../../fsl-bench/src/rss.rs"]
+mod rss_fixture;
