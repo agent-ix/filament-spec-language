@@ -49,6 +49,8 @@ use crate::model::intake::{
 use crate::model::key::PopulationKey;
 use crate::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use crate::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
+mod collection;
+pub use collection::{collection_kind_of_tag, collection_tag};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
@@ -988,33 +990,6 @@ pub enum RawForm<'v> {
     Record(RawRecord<'v>),
     /// `{"variant": {"type": <declaration identity>, "case": <case name>}}`.
     Variant(RawVariant<'v>),
-}
-
-/// The collection kind a value form's single tag names: `sequence`, `set`,
-/// `bag` or `ordered-set` (FR-106 "Document forms"), or `None` for any other
-/// tag.
-#[must_use]
-#[ix_trace_rs::string_edge]
-pub fn collection_kind_of_tag(tag: &str) -> Option<CollectionKind> {
-    match tag {
-        "sequence" => Some(CollectionKind::Sequence),
-        "set" => Some(CollectionKind::Set),
-        "bag" => Some(CollectionKind::Bag),
-        "ordered-set" => Some(CollectionKind::OrderedSet),
-        _ => None,
-    }
-}
-
-/// The wire tag of a collection kind: the inverse of
-/// [`collection_kind_of_tag`].
-#[must_use]
-pub fn collection_tag(kind: CollectionKind) -> &'static str {
-    match kind {
-        CollectionKind::Sequence => "sequence",
-        CollectionKind::Set => "set",
-        CollectionKind::Bag => "bag",
-        CollectionKind::OrderedSet => "ordered-set",
-    }
 }
 
 /// A `variant` value as read: the members of its payload, whichever it
@@ -3509,12 +3484,12 @@ mod tree;
 mod write;
 pub use relationships::ModelFacts;
 
-pub use document::{admit_record_sample, unit_id_named, unit_name_of, ObservationRole};
 #[cfg(feature = "test-support")]
 pub use document::{
     admit_leaf_for_test, admit_leaf_using_for_test, admit_parameters_for_test, RawObject,
     RawPopulation, RawTypeIdentity, References,
 };
+pub use document::{admit_record_sample, unit_id_named, unit_name_of, ObservationRole};
 use document::{read_document, DocumentKind};
 pub use encode::ValueEncoder;
 pub use extents::{

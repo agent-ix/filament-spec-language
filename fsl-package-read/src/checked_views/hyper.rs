@@ -155,6 +155,62 @@ fn slot(name: &str) -> Option<(String, String)> {
 }
 
 impl BarePackage<'_> {
+    fn hyper_subjects<'a>(
+        &self,
+        claim: &OccurrenceKey,
+        node: &'a CheckedSemanticNodeV2,
+        nodes: &Nodes<'a>,
+    ) -> Result<
+        (
+            Vec<String>,
+            BTreeMap<String, &'a CheckedNodeId>,
+            BTreeMap<String, Arc<str>>,
+        ),
+        BareClauseRefusal,
+    > {
+        let selected_models = self.model_selections();
+        let selected_identities: BTreeSet<&str> = selected_models
+            .iter()
+            .map(|model| model.identity.as_str())
+            .collect();
+        let mut aliases = Vec::new();
+        let mut subject_roots = BTreeMap::new();
+        let mut subject_models = BTreeMap::new();
+        // An alias may repeat an identity, so allocate once per root.
+        let mut model_identities: BTreeMap<&CheckedNodeId, Arc<str>> = BTreeMap::new();
+        for entry in group_member(&node.body, "subjects")
+            .and_then(members)
+            .ok_or_else(|| malformed(claim))?
+        {
+            let (alias, root) = binding(entry).ok_or_else(|| malformed(claim))?;
+            let root = reference(root).ok_or_else(|| malformed(claim))?;
+            let identity = match model_identities.get(root) {
+                Some(identity) => Arc::clone(identity),
+                None => {
+                    let selected = nodes.get(root).copied().ok_or_else(|| malformed(claim))?;
+                    let Some(filament_contract_model::CheckedNodeOwner::ModelRoot { identity }) =
+                        &selected.owner
+                    else {
+                        return Err(malformed(claim));
+                    };
+                    if !selected_identities.contains(identity.as_ref()) {
+                        return Err(malformed(claim));
+                    }
+                    let identity: Arc<str> = Arc::from(identity.as_ref());
+                    model_identities.insert(root, Arc::clone(&identity));
+                    identity
+                }
+            };
+            if subject_roots.insert(alias.to_owned(), root).is_some()
+                || subject_models.insert(alias.to_owned(), identity).is_some()
+            {
+                return Err(malformed(claim));
+            }
+            aliases.push(alias.to_owned());
+        }
+        Ok((aliases, subject_roots, subject_models))
+    }
+
     /// Read the temporal profile of a selected hyper clause without building
     /// its package evaluation form.
     #[implements("FR-173-AC-3", "FR-940-AC-16")]
@@ -300,47 +356,7 @@ impl BarePackage<'_> {
             return Err(malformed(claim));
         };
         let formula_root = reference(formula).ok_or_else(|| malformed(claim))?;
-        let mut aliases = Vec::new();
-        let mut subject_roots = BTreeMap::new();
-        let mut subject_models = BTreeMap::new();
-        let selected_models = self.model_selections();
-        let selected_identities: BTreeSet<&str> = selected_models
-            .iter()
-            .map(|model| model.identity.as_str())
-            .collect();
-        // An alias may repeat a large model identity already present once in
-        // the admitted graph. Keep one allocation per root, not one per alias.
-        let mut model_identities: BTreeMap<&CheckedNodeId, Arc<str>> = BTreeMap::new();
-        for entry in group_member(&node.body, "subjects")
-            .and_then(members)
-            .ok_or_else(|| malformed(claim))?
-        {
-            let (alias, root) = binding(entry).ok_or_else(|| malformed(claim))?;
-            let root = reference(root).ok_or_else(|| malformed(claim))?;
-            let identity = match model_identities.get(root) {
-                Some(identity) => Arc::clone(identity),
-                None => {
-                    let selected = nodes.get(root).copied().ok_or_else(|| malformed(claim))?;
-                    let Some(filament_contract_model::CheckedNodeOwner::ModelRoot { identity }) =
-                        &selected.owner
-                    else {
-                        return Err(malformed(claim));
-                    };
-                    if !selected_identities.contains(identity.as_ref()) {
-                        return Err(malformed(claim));
-                    }
-                    let identity: Arc<str> = Arc::from(identity.as_ref());
-                    model_identities.insert(root, Arc::clone(&identity));
-                    identity
-                }
-            };
-            if subject_roots.insert(alias.to_owned(), root).is_some()
-                || subject_models.insert(alias.to_owned(), identity).is_some()
-            {
-                return Err(malformed(claim));
-            }
-            aliases.push(alias.to_owned());
-        }
+        let (aliases, subject_roots, subject_models) = self.hyper_subjects(claim, node, &nodes)?;
         let quantifiers_term =
             group_member(&node.body, "quantifiers").ok_or_else(|| malformed(claim))?;
         let elements = members(quantifiers_term).ok_or_else(|| malformed(claim))?;

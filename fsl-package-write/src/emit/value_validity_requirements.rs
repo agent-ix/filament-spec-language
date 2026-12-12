@@ -54,6 +54,18 @@ pub(super) struct Appended {
     pub(super) renumbering: ordinals::Renumbering,
 }
 
+fn has_supported_requirements(graph: &SourceCheckedGraph) -> (bool, bool) {
+    let has_value_validity = graph
+        .requirements()
+        .values()
+        .any(|record| record.requirements().kind() == Capability::ValueValidity);
+    let has_operation_contract = graph
+        .requirements()
+        .values()
+        .any(|record| record.requirements().kind() == Capability::OperationContract);
+    (has_value_validity, has_operation_contract)
+}
+
 /// What a requirement record names (FSpec FR-825), grouped by what its
 /// omission takes with it in the omission closure (FR-062 "Packaging is
 /// all-or-nothing").
@@ -594,14 +606,7 @@ pub(super) fn append(
     let mut records = HashMap::new();
     let mut operation_records = HashMap::new();
     let mut omissions = Vec::new();
-    let has_value_validity = graph
-        .requirements()
-        .values()
-        .any(|record| record.requirements().kind() == Capability::ValueValidity);
-    let has_operation_contract = graph
-        .requirements()
-        .values()
-        .any(|record| record.requirements().kind() == Capability::OperationContract);
+    let (has_value_validity, has_operation_contract) = has_supported_requirements(graph);
     if !has_value_validity && !has_operation_contract {
         return Ok(Appended {
             records,

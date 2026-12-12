@@ -2951,6 +2951,53 @@ fn enum_member_node_ids(
     ))
 }
 
+fn push_equality_fact_witness(
+    row: &EqualityProducerEmissionRow,
+    key: &NodeKey,
+    fact: EqualityFactWitness,
+    value_type: Option<filament_exact::ValueType>,
+    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    wire_nodes: &[CheckedSemanticNodeV2],
+    witnesses: &mut Vec<EqualityFactWitnessRow>,
+) -> Result<(), EmitRefusal> {
+    let Some(structural_node) = emitted_node_ids.get(key).cloned() else {
+        if key.package() != row.application().package() {
+            return Ok(());
+        }
+        return Err(
+            fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
+                application: row.application().clone(),
+            },
+        );
+    };
+    let Some(wire_node) = wire_nodes
+        .iter()
+        .find(|node| node.node_id == structural_node)
+    else {
+        if key.package() != row.application().package() {
+            return Ok(());
+        }
+        return Err(
+            fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
+                application: row.application().clone(),
+            },
+        );
+    };
+    witnesses.push(fsl_package_base::internal::equality_fact_witness_row(
+        row.application().clone(),
+        row.checked_node().clone(),
+        row.occurrence().clone(),
+        row.source_map_entry().clone(),
+        key.clone(),
+        structural_node,
+        wire_node.owner.clone(),
+        value_type,
+        fact,
+        true,
+    ));
+    Ok(())
+}
+
 fn equality_fact_witness_rows(
     graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -2964,51 +3011,6 @@ fn equality_fact_witness_rows(
         .collect::<HashMap<_, _>>();
     let mut witnesses = Vec::new();
     for row in rows {
-        let mut add = |key: &NodeKey,
-                       fact: EqualityFactWitness,
-                       value_type: Option<filament_exact::ValueType>| {
-            // Original model keys name the selected document, while their
-            // emitted structural nodes belong to this package. Locality is
-            // established by that final node, not the opaque original key.
-            let Some(structural_node) = emitted_node_ids.get(key).cloned() else {
-                if key.package() != row.application().package() {
-                    return Ok(());
-                }
-                return Err(
-                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                        application: row.application().clone(),
-                    },
-                );
-            };
-            let Some(wire_node) = wire_nodes
-                .iter()
-                .find(|node| node.node_id == structural_node)
-            else {
-                if key.package() != row.application().package() {
-                    return Ok(());
-                }
-                return Err(
-                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                        application: row.application().clone(),
-                    },
-                );
-            };
-            let owner = wire_node.owner.clone();
-            witnesses.push(fsl_package_base::internal::equality_fact_witness_row(
-                row.application().clone(),
-                row.checked_node().clone(),
-                row.occurrence().clone(),
-                row.source_map_entry().clone(),
-                key.clone(),
-                structural_node,
-                owner,
-                value_type,
-                fact,
-                true,
-            ));
-            Ok(())
-        };
-
         let identity_type_nodes = row.producer_identity().operand_type_nodes();
         if identity_type_nodes.len() != row.producer_data().operand_type_facts().len() {
             return Err(
@@ -3031,7 +3033,8 @@ fn equality_fact_witness_rows(
                     },
                 );
             }
-            add(
+            push_equality_fact_witness(
+                row,
                 &identity_fact.node,
                 EqualityFactWitness::OperandType {
                     position: identity_fact.operand_position,
@@ -3045,6 +3048,9 @@ fn equality_fact_witness_rows(
                     },
                 },
                 Some(producer_fact.value_type.clone()),
+                emitted_node_ids,
+                wire_nodes,
+                &mut witnesses,
             )?;
         }
         if matches!(
@@ -3108,7 +3114,8 @@ fn equality_fact_witness_rows(
                         },
                     );
                 }
-                add(
+                push_equality_fact_witness(
+                    row,
                     key,
                     EqualityFactWitness::TextPlanType {
                         position,
@@ -3122,6 +3129,9 @@ fn equality_fact_witness_rows(
                         },
                     },
                     Some(typed_fact.value_type.clone()),
+                    emitted_node_ids,
+                    wire_nodes,
+                    &mut witnesses,
                 )?;
             }
         }
@@ -3161,7 +3171,8 @@ fn equality_fact_witness_rows(
                         member,
                         row.application(),
                     )?;
-                add(
+                push_equality_fact_witness(
+                    row,
                     member,
                     EqualityFactWitness::EnumMember {
                         source_declaration: source_declaration.clone(),
@@ -3175,6 +3186,9 @@ fn equality_fact_witness_rows(
                         ordered: *ordered,
                     },
                     Some((*enum_type).clone()),
+                    emitted_node_ids,
+                    wire_nodes,
+                    &mut witnesses,
                 )?;
             }
         }
@@ -3224,7 +3238,8 @@ fn equality_fact_witness_rows(
                             application: row.application().clone(),
                         }
                     })?;
-                    add(
+                    push_equality_fact_witness(
+                        row,
                         quantity_key,
                         EqualityFactWitness::Unit {
                             unit_id: unit_fact.unit_id.clone(),
@@ -3233,6 +3248,9 @@ fn equality_fact_witness_rows(
                             role,
                         },
                         None,
+                        emitted_node_ids,
+                        wire_nodes,
+                        &mut witnesses,
                     )?;
                     for dimension in &unit_fact.dimensions {
                         let exact_role = match &unit {
@@ -3286,7 +3304,8 @@ fn equality_fact_witness_rows(
                                 },
                             );
                         }
-                        add(
+                        push_equality_fact_witness(
+                            row,
                             &dimension.node,
                             EqualityFactWitness::DimensionDeclaration {
                                 unit_id: unit_fact.unit_id.clone(),
@@ -3295,6 +3314,9 @@ fn equality_fact_witness_rows(
                                 ordinal: dimension.ordinal,
                             },
                             None,
+                            emitted_node_ids,
+                            wire_nodes,
+                            &mut witnesses,
                         )?;
                         // A unit of a base dimension carries that dimension
                         // as its canonical base-dimension term. The IR
@@ -3317,7 +3339,8 @@ fn equality_fact_witness_rows(
                                 })
                                 == Some(true)
                         {
-                            add(
+                            push_equality_fact_witness(
+                                row,
                                 &dimension.node,
                                 EqualityFactWitness::DimensionDeclaration {
                                     unit_id: unit_fact.unit_id.clone(),
@@ -3327,6 +3350,9 @@ fn equality_fact_witness_rows(
                                     ordinal: 0,
                                 },
                                 None,
+                                emitted_node_ids,
+                                wire_nodes,
+                                &mut witnesses,
                             )?;
                         }
                     }
@@ -3356,7 +3382,8 @@ fn equality_fact_witness_rows(
                                     application: row.application().clone(),
                                 }
                             })?;
-                        add(
+                        push_equality_fact_witness(
+                            row,
                             &term.declaration,
                             EqualityFactWitness::DimensionTerm {
                                 unit_id: unit_fact.unit_id.clone(),
@@ -3367,6 +3394,9 @@ fn equality_fact_witness_rows(
                                 exponent: term.exponent.to_string().into_boxed_str(),
                             },
                             None,
+                            emitted_node_ids,
+                            wire_nodes,
+                            &mut witnesses,
                         )?;
                     }
                     for edge in &unit_fact.conversion_edges {
@@ -3401,7 +3431,8 @@ fn equality_fact_witness_rows(
                                     application: row.application().clone(),
                                 }
                             })?;
-                        add(
+                        push_equality_fact_witness(
+                            row,
                             &edge.source,
                             EqualityFactWitness::ConversionEdge {
                                 unit_id: unit_fact.unit_id.clone(),
@@ -3413,6 +3444,9 @@ fn equality_fact_witness_rows(
                                 offset: checked_rational(payload.offset()),
                             },
                             None,
+                            emitted_node_ids,
+                            wire_nodes,
+                            &mut witnesses,
                         )?;
                     }
                 }

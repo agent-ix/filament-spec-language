@@ -160,6 +160,29 @@ fn identify<'a>(
     Err(missing_member(member, index))
 }
 
+fn member_is_indexed(protocol: &CheckedProtocol, node: Node<'_>, member: &str) -> bool {
+    match node {
+        Node::Clause => member == "captures",
+        Node::Compensation(_) => matches!(member, "registration_captures" | "activation_captures"),
+        Node::Run(node) => matches!(
+            (
+                protocol
+                    .controls()
+                    .control(node)
+                    .map(|control| control.kind().label()),
+                member
+            ),
+            (Some("choice"), "cases.guard" | "visible")
+                | (Some("repeat"), "visible")
+                | (
+                    Some("send" | "receive" | "attempt" | "effect" | "event"),
+                    "related.from" | "related.to"
+                )
+        ),
+        Node::Role(_) | Node::Channel(_) | Node::Terminal => false,
+    }
+}
+
 fn checked_slots(slots: &CheckedSlots) -> Vec<FrameSlot> {
     slots
         .scopes()
@@ -396,31 +419,7 @@ pub(crate) fn select<'a>(
 ) -> Result<Selected<'a>, SlotSelectionFailure> {
     let (protocol, node) = identify(package, slot.node().clone(), &slot.member(), slot.index())?;
     let absent = || missing_member(&slot.member(), slot.index());
-    let indexed = match node {
-        Node::Clause => slot.member() == "captures",
-        Node::Compensation(_) => {
-            matches!(
-                slot.member(),
-                "registration_captures" | "activation_captures"
-            )
-        }
-        Node::Run(node) => matches!(
-            (
-                protocol
-                    .controls()
-                    .control(node)
-                    .map(|control| control.kind().label()),
-                slot.member()
-            ),
-            (Some("choice"), "cases.guard" | "visible")
-                | (Some("repeat"), "visible")
-                | (
-                    Some("send" | "receive" | "attempt" | "effect" | "event"),
-                    "related.from" | "related.to"
-                )
-        ),
-        Node::Role(_) | Node::Channel(_) | Node::Terminal => false,
-    };
+    let indexed = member_is_indexed(protocol, node, slot.member());
     if indexed != slot.index().is_some() {
         return Err(absent());
     }
@@ -823,15 +822,25 @@ pub struct ProtocolSlotDescriptor {
 impl ProtocolSlotDescriptor {
     /// Construct a selector request; validity is checked by the evaluation view.
     pub fn new(node: NodeKey, member: impl Into<String>, index: Option<usize>) -> Self {
-        Self { node, member: member.into(), index }
+        Self {
+            node,
+            member: member.into(),
+            index,
+        }
     }
 
     /// The requested protocol node identity.
-    pub fn node(&self) -> &NodeKey { &self.node }
+    pub fn node(&self) -> &NodeKey {
+        &self.node
+    }
     /// The exact requested protocol member.
-    pub fn member(&self) -> &str { &self.member }
+    pub fn member(&self) -> &str {
+        &self.member
+    }
     /// The requested list position, when the member is indexed.
-    pub fn index(&self) -> Option<usize> { self.index }
+    pub fn index(&self) -> Option<usize> {
+        self.index
+    }
 }
 
 /// Why a view could not select the requested checked expression.
