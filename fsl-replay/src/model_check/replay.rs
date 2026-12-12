@@ -1294,8 +1294,10 @@ fn replay_model_trace_from_package_with_target<
     let result = (|| {
         let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
         let request = match model_subject_target {
-            Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, true)?,
-            None => crate::request::decoder::decode_package_route(wire, replay_limits)?,
+            Some(target) => {
+                crate::request::decoder::decode_model_subject(wire, target, replay_limits, true)?
+            }
+            None => crate::decode_replay_request_package_route(wire, replay_limits)?,
         };
         let limits = request_limits(
             request.stage_limits(),
@@ -2372,8 +2374,10 @@ fn replay_protocol_trace_from_package_with_target<
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
     let request = match model_subject_target {
-        Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, true)?,
-        None => crate::request::decoder::decode_package_route(wire, replay_limits)?,
+        Some(target) => {
+            crate::request::decoder::decode_model_subject(wire, target, replay_limits, true)?
+        }
+        None => crate::decode_replay_request_package_route(wire, replay_limits)?,
     };
     let limits = request_limits(
         request.stage_limits(),
@@ -2878,8 +2882,10 @@ fn replay_on(
         None => (None, None),
     };
     let request = match model_subject_target {
-        Some(target) => crate::request::decoder::decode_model_subject(wire, target, replay_limits, false)?,
-        None => crate::request::decoder::decode(wire, replay_limits)?,
+        Some(target) => {
+            crate::request::decoder::decode_model_subject(wire, target, replay_limits, false)?
+        }
+        None => crate::decode_replay_request(wire, replay_limits)?,
     };
     let limits = request_limits(
         request.stage_limits(),

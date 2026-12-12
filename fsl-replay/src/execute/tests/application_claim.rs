@@ -272,7 +272,7 @@ fn tc_444_the_occurrence_key_selects_the_predicate_or_the_application_claim() {
             }]),
         );
         wire.obligation_identity = identity.clone();
-        let request = crate::request::decoder::decode(wire, ReplayLimits::default()).unwrap();
+        let request = crate::decode_replay_request(wire, ReplayLimits::default()).unwrap();
         assert_eq!(request.obligation_identity(), identity);
     }
 }

@@ -500,11 +500,11 @@ fn tc_1042_row_01_the_member_constructs_and_round_trips() {
     let graph = graph();
     let s1 = graph.s1();
     let wire = environment(graph.input("fa", graph.node("a")), &s1, false);
-    let request = crate::request::decoder::decode(wire, ReplayLimits::default()).expect("constructs");
+    let request = crate::decode_replay_request(wire, ReplayLimits::default()).expect("constructs");
     let named = request.object_environment().expect("the member");
     assert_eq!(named.identity(), &labels());
     assert_eq!(&read_object_environment(&named.to_value()).unwrap(), named);
-    let again = crate::request::decoder::decode(
+    let again = crate::decode_replay_request(
         crate::request::decoder::to_wire(&request)
             .expect("the request has an external replay target"),
         ReplayLimits::default(),

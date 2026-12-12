@@ -155,7 +155,8 @@ fn assert_reproduced(result: &Result<ReplayResult, ReplayRefusal>) {
 #[test]
 fn a_defaulted_request_is_the_request_that_states_the_defaults() {
     let unit = unit();
-    let decode = |wire| crate::request::decoder::decode(wire, ReplayLimits::default()).expect("decodes");
+    let decode =
+        |wire| crate::decode_replay_request(wire, ReplayLimits::default()).expect("decodes");
     let omitted = decode(unit.request("seq", vec![booleans(2)]));
     assert_eq!(omitted.supplied_limits(), SuppliedLimits::default());
     let stated = decode(

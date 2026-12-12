@@ -1179,7 +1179,6 @@ use compile_package
 use conditional_measure_probability_certificate
 use decode_replay_request
 use decode_replay_request_package_route
-use derive_state_clause_witness
 use digital_closed_constraint
 use digital_probability_product_key
 use digital_probability_product_key_with_delay
@@ -1243,6 +1242,7 @@ use read_object_environment
 use read_outcome_diagnostics
 use read_outcome_document
 use read_outcome_document_with_diagnostics
+use read_package_refinement
 use read_plugin_assignments
 use read_plugin_basis
 use read_plugin_cause_kind
@@ -1251,7 +1251,6 @@ use read_plugin_hybrid_counterexample
 use read_plugin_hybrid_counterexample_over
 use read_plugin_inconclusive_cause
 use read_plugin_inconclusive_cause_over
-use read_package_refinement
 use read_premise_item
 use read_probability_certificate
 use read_probability_proof_document
@@ -1278,7 +1277,6 @@ use replay
 use replay_checked_source_model_trace
 use replay_composite_parity
 use replay_finite_hyper_refutation
-use replay_frame
 use replay_free_delay_refinement_trace
 use replay_hyper_trace_tuple
 use replay_model_graph
@@ -1304,8 +1302,6 @@ use replay_protocol_trace_with_temporal_selections
 use replay_protocol_wire
 use replay_refinement_trace
 use replay_refinement_trace_accounted
-use replay_request_to_wire
-use replay_state_clause
 use replay_task_product_counterexample
 use replay_task_product_trace
 use replay_timed_counterexample

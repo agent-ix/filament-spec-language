@@ -1497,11 +1497,18 @@ impl HybridReplayResult {
             }
             HybridReplaySettlement::Inconclusive { replay, .. } => {
                 replay.static_outcome.measured_bytes()
-                    + replay.exact.as_ref().map_or(0, ExactRecord::measured_bytes)
+                    + replay.exact.as_ref().map_or(0, exact_record_measured_bytes)
             }
             HybridReplaySettlement::Incomplete { work_units } => work_units.to_string().len(),
         };
         wire_bytes + replay_bytes
+    }
+}
+
+fn exact_record_measured_bytes(record: &ExactRecord) -> usize {
+    match record {
+        ExactRecord::NotExact => 0,
+        ExactRecord::NotReproduced { at, .. } => at.to_string().len(),
     }
 }
 

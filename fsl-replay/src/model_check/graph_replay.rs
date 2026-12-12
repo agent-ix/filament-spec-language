@@ -108,7 +108,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
-    let request = crate::request::decoder::decode(wire, replay_limits)?;
+    let request = crate::decode_replay_request(wire, replay_limits)?;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
         return Err(ReplayRefusal::WrongModelGraphSource);
     };
@@ -339,7 +339,7 @@ pub fn replay_model_graph_from_package(
     replay_limits: ReplayLimits,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
-    let request = crate::request::decoder::decode_package_route(wire, replay_limits)?;
+    let request = crate::decode_replay_request_package_route(wire, replay_limits)?;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
         return Err(ReplayRefusal::WrongModelGraphSource);
     };

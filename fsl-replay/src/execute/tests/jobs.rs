@@ -9,7 +9,7 @@ pub(super) fn replay(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
-    let request = crate::request::decoder::decode(wire, limits);
+    let request = crate::decode_replay_request(wire, limits);
     crate::replay(crate::ReplayJob::new(
         request, &packages, limits, &mut owner,
     ))
@@ -34,7 +34,7 @@ pub(super) fn replay_with_temporal_selections(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
-    let request = crate::request::decoder::decode(wire, limits);
+    let request = crate::decode_replay_request(wire, limits);
     crate::replay(crate::ReplayJob {
         route: crate::ReplayRoute::Source {
             temporal_selections: selections,
@@ -50,7 +50,7 @@ pub(super) fn replay_with_cancel(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
-    let request = crate::request::decoder::decode(wire, limits);
+    let request = crate::decode_replay_request(wire, limits);
     crate::replay(crate::ReplayJob {
         cancel: Some(cancel),
         ..crate::ReplayJob::new(request, &packages, limits, &mut owner)
@@ -65,7 +65,7 @@ pub(super) fn replay_with_cancel_and_temporal_selections(
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let mut owner = test_output_owner(&wire);
-    let request = crate::request::decoder::decode(wire, limits);
+    let request = crate::decode_replay_request(wire, limits);
     crate::replay(crate::ReplayJob {
         route: crate::ReplayRoute::Source {
             temporal_selections: selections,

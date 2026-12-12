@@ -85,16 +85,6 @@ pub enum ExactRecord {
     },
 }
 
-impl ExactRecord {
-    /// The encoded contribution of this replay result to its retained record.
-    pub(crate) fn measured_bytes(&self) -> usize {
-        match self {
-            Self::NotExact => 0,
-            Self::NotReproduced { at, .. } => at.to_string().len(),
-        }
-    }
-}
-
 /// FSpec FR-193's exact checks 1 to 5.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ExactCheck {

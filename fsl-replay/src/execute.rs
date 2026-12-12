@@ -46,9 +46,9 @@ use crate::hybrid_replay::{
 };
 
 use crate::limits::CallerLimits;
-use crate::request::{ReplayRequest, ReplayRequestRefusal};
 #[cfg(test)]
 use crate::request::decoder::ReplayRequestWire;
+use crate::request::{ReplayRequest, ReplayRequestRefusal};
 use crate::result::{
     EvaluatedValue, HybridReplayRecord, HybridReplayResult, HybridReplaySettlement, InputArmResult,
     ObservedTemporalResult, ReplayResult, ReplayResultVerdict, WitnessArmResult, WitnessCheck,

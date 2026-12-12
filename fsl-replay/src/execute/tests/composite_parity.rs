@@ -310,7 +310,7 @@ impl Unit {
             ReplaySource::Input(vec![]),
         );
         wire.declared_domains = domains;
-        let decoded = crate::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
+        let decoded = crate::decode_replay_request(wire.clone(), ReplayLimits::default()).unwrap();
         let limits = request_limits(
             decoded.stage_limits(),
             decoded.accounting_limits(),
@@ -1321,7 +1321,7 @@ fn prepared(
     crate::execute::composite_site::Site,
 ) {
     let wire = unit.wire(function, claim, vec![]);
-    let request = crate::request::decoder::decode(wire, ReplayLimits::default()).unwrap();
+    let request = crate::decode_replay_request(wire, ReplayLimits::default()).unwrap();
     let limits = request_limits(
         request.stage_limits(),
         request.accounting_limits(),
@@ -1390,7 +1390,7 @@ fn tc_907_a_preimage_the_encoder_refuses_never_yields_an_identity() {
     let (request, compiled, mut site) = prepared(&unit, "f", &claim);
     let mut zero_wire = unit.wire("f", &claim, vec![]);
     zero_wire.obligation_identity = crate::ObligationIdentity::new(crate::fixture_node(0), None, 0);
-    let zero = crate::request::decoder::decode(zero_wire, ReplayLimits::default()).unwrap();
+    let zero = crate::decode_replay_request(zero_wire, ReplayLimits::default()).unwrap();
     assert!(matches!(
         identity_tie(&zero, &compiled, &site, &claim),
         Err(ReplayRefusal::ScalarIdentity(cause))

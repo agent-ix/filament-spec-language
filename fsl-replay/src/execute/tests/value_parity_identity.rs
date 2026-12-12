@@ -67,7 +67,7 @@ fn retained_request(source: &str, function: &str, value: i64) -> ReplayRequestWi
         input(located.site.parameters[0].1.clone(), value),
     );
     assert_eq!(
-        crate::request::decoder::decode(wire.clone(), ReplayLimits::default())
+        crate::decode_replay_request(wire.clone(), ReplayLimits::default())
             .unwrap()
             .package_name(),
         "fixture"
@@ -486,7 +486,7 @@ fn tc_1252_the_supplied_ceilings_bind_into_the_claim() {
 /// its byte provision consistent so the request still decodes.
 fn make_unrecompilable(wire: &mut ReplayRequestWire) {
     let bytes = b"this is not a unit";
-    let request = crate::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
+    let request = crate::decode_replay_request(wire.clone(), ReplayLimits::default()).unwrap();
     let source = &request.sources()[0];
     let (authority, identity) = (source.authority().to_owned(), source.identity().to_owned());
     wire.byte_provision = vec![(authority, identity, bytes.to_vec())];
@@ -520,9 +520,10 @@ fn tc_1252_a_profile_selection_refuses_before_the_recompile() {
                 crate::ObligationIdentity::new(crate::fixture_node(0), None, 0);
         }
         if stale {
-            wire.package = crate::request::decoder::tests::mutate_raw_package(&wire.package, |package| {
-                package["name"] = serde_json::json!("other")
-            });
+            wire.package =
+                crate::request::decoder::tests::mutate_raw_package(&wire.package, |package| {
+                    package["name"] = serde_json::json!("other")
+                });
         }
         // A recompile would refuse this source: the refusal comes before it.
         make_unrecompilable(&mut wire);

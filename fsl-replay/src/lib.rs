@@ -168,9 +168,8 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] =
 pub mod plan_certificate;
 pub mod plan_certificate_transport;
 pub use certificate::plan::{
-    check_plan_certificate, PlanCertificateCheckFailure,
-    PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
-    PlanCertificateRule,
+    check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
+    PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
 };
 pub mod planner;
 mod probability_certificate;
@@ -240,7 +239,7 @@ pub(crate) fn replay_with_fixture_packages(
             output_bytes: u64::MAX,
         },
     );
-    let request = crate::request::decoder::decode(wire, limits);
+    let request = crate::decode_replay_request(wire, limits);
     replay(crate::ReplayJob::new(
         request,
         &packages,
@@ -284,16 +283,6 @@ pub use build_inventory::{
 };
 pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
-};
-pub use proof_result::plugin_replay::ReplayRunToken;
-pub use spine::call_requirements::{
-    call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
-    RunWithRequirements,
-};
-pub use spine::call_site::{
-    call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
-    CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
-    ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
 };
 pub use certificate::closed_form::check::{
     check_closed_form, CertificateRefusal, ClaimTriple, ClosedFormResult,
@@ -372,10 +361,20 @@ pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
+pub use limits::model_check_limits::ProbabilityDocumentIoLimits;
 pub use limits::spine_limits::{StageLimitNameRefusal, StageLimits};
 pub use limits::CertificateCheckLimits;
-pub use limits::model_check_limits::ProbabilityDocumentIoLimits;
 pub use proof_result::certificate_locus::{CertificateLocus, QueryPart};
+pub use proof_result::plugin_replay::ReplayRunToken;
+pub use spine::call_requirements::{
+    call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
+    RunWithRequirements,
+};
+pub use spine::call_site::{
+    call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
+    CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
+    ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
+};
 // FR-491: the state-clause evaluation entry and its typed result, at the root
 // so CG names them without naming `spine` (ADR-011 FB-05, T-12 rule (a)).
 pub use clause_evaluation::{
@@ -388,9 +387,7 @@ pub use filament_checked::integer_division::AdmittedIntegerDivision;
 pub use fsl_semantics::check::admit_integer_division;
 pub use fsl_semantics::value::{DefinitionReference, DefinitionRole};
 
-pub use crate::hybrid_replay::{
-    ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay,
-};
+pub use crate::hybrid_replay::{ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay};
 pub use crate::proof_result::bound_dimension::BoundDimension;
 pub use crate::proof_result::solver_basis::ClaimHorizon;
 pub use crate::proof_result::solver_basis::NegativeHorizon;
@@ -399,14 +396,13 @@ pub use crate::proof_result::solver_basis::SolverHorizon;
 pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
-pub use spine::call_site::value_identity::{
-    value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
-};
-pub use spine::compile::{CompileRequest, CompileUnit};
 pub use compile_entry::{
     acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
     compile_package,
 };
+#[cfg(test)]
+pub(crate) use composite::parity::{identity_tie, parity_preimage};
+pub use composite::{replay_composite_parity, settle_verified_shadow};
 pub use composite::{
     CompositeParityReport, CompositeParityResult, IncompleteStage, VerifiedShadowReport,
     VerifiedShadowResult,
@@ -420,13 +416,10 @@ pub use execute::refusal::causes::{
 #[cfg(feature = "bench-counters")]
 pub use execute::ParseCounts;
 pub use execute::{
-    parity_obligation, replay, replay_operator_parity,
-    replay_value_parity, BoundEntries, Domain, ParityArgument,
-    ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport, ValueParityResult,
+    parity_obligation, replay, replay_operator_parity, replay_value_parity, BoundEntries, Domain,
+    ParityArgument, ParityPreimage, ReplayJob, ReplayRefusal, ReplayRoute, ValueParityReport,
+    ValueParityResult,
 };
-pub use composite::{replay_composite_parity, settle_verified_shadow};
-#[cfg(test)]
-pub(crate) use composite::parity::{identity_tie, parity_preimage};
 pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
@@ -506,6 +499,10 @@ pub use model_check::hyper_smt_outcome::{
 pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
 pub use proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
 pub use settle::exact_probabilistic::settle_exact_prob_build_issue;
+pub use spine::call_site::value_identity::{
+    value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
+};
+pub use spine::compile::{CompileRequest, CompileUnit};
 pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's
 /// narrow downstream surface (FR-315).
@@ -517,21 +514,21 @@ pub mod replay {
 pub use crate::proof_result::verdict_label::CertificateChecker;
 pub use crate::proof_result::verdict_label::Execution;
 pub use crate::proof_result::verdict_label::ResultLabel;
+pub use limits::model_check_limits::{
+    ExactProbLimit, ExactProbLimits, ModelCheckLimits, DEFAULT_EXACT_PROB_MAX_CLOCKS,
+    DEFAULT_EXACT_PROB_MAX_CLOCK_CAP, DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE,
+    DEFAULT_EXACT_PROB_MAX_ITERATIONS, DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS,
+    DEFAULT_EXACT_PROB_MAX_PRECISION_BITS, DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS,
+    DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS, DEFAULT_EXACT_PROB_PRECISION_BITS,
+    DEFAULT_MAX_AUTOMATON_STATES, DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WALK_STEPS,
+    DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES,
+};
 pub use model_check::identity::{
     node_occurrence, ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal, StateGraphIdentity,
 };
 pub use model_check::item::{
     CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
     ModelCheckItem, OwnedCheckItem, Translation,
-};
-pub use limits::model_check_limits::{
-    ExactProbLimit, ExactProbLimits, ModelCheckLimits,
-    DEFAULT_EXACT_PROB_MAX_CLOCKS, DEFAULT_EXACT_PROB_MAX_CLOCK_CAP,
-    DEFAULT_EXACT_PROB_MAX_CLOCK_SCALE, DEFAULT_EXACT_PROB_MAX_ITERATIONS,
-    DEFAULT_EXACT_PROB_MAX_POLICY_ITERATIONS, DEFAULT_EXACT_PROB_MAX_PRECISION_BITS,
-    DEFAULT_EXACT_PROB_MAX_RATIONAL_BITS, DEFAULT_EXACT_PROB_MAX_WITNESS_PATHS,
-    DEFAULT_EXACT_PROB_PRECISION_BITS, DEFAULT_MAX_AUTOMATON_STATES, DEFAULT_MAX_RELATION_TUPLES,
-    DEFAULT_MAX_WALK_STEPS, DEFAULT_MAX_WITNESS_SET, DEFAULT_WITNESS_SAMPLES,
 };
 pub use model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED};
 pub use model_check::outcome::{
@@ -630,21 +627,19 @@ pub use refinement::read::vocabulary::{
     RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
 };
 pub use refinement::{
-    AbstractClass, AbstractInitial, AbstractProtocolBinding,
+    read_package_refinement, AbstractClass, AbstractInitial, AbstractProtocolBinding,
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
-    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot,
-    HistoryValues, LivenessHalf, MappedState, MappingFailure,
-    MappingUndetermined, OpenArgumentRows, PackageRefinement,
-    read_package_refinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
+    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot, HistoryValues,
+    LivenessHalf, MappedState, MappingFailure, MappingUndetermined, OpenArgumentRows,
+    PackageRefinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
     ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
     ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
     ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError,
-    RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex,
-    StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
-    UnsteppedConstruct,
+    RefinementSystems, RefinementWitness, RefinementWitnessError, RequiredTemporalFairness,
+    SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex, StepResult, StepVerdict,
+    StepViewRefusal, SubjectRefusal, Taken, Undetermined, UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
 pub use filament_semantic_value::declaration::EqualityOperator;
@@ -659,7 +654,6 @@ pub use crate::proof_result::cross_check_vocabulary::CrossCheckRefusal;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckRun;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckVerdict;
 pub use crate::proof_result::cross_check_vocabulary::SmtCrossCheckTool;
-pub use proof_result::axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 pub use exact_probabilistic::{
     ExactProbabilityCertificate, ExactProbabilityValue, ProbabilisticCounterexample,
     ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityWitnessPath,
@@ -672,8 +666,7 @@ pub use instance_records::{
     InstanceVerdict, UnfinishedFold,
 };
 pub use not_digitisable::{
-    digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable,
-    NotDigitisableRule,
+    digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable, NotDigitisableRule,
 };
 pub use outcome::diagnostic::OutcomeDiagnostic;
 pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
@@ -728,31 +721,30 @@ pub use probability_certificate::{
     write_measure_probability_certificate, write_on_each_window_document,
     write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
-    write_scheduler_choice,
-    write_value_bounds_certificate, write_value_bounds_measure_certificate,
+    write_scheduler_choice, write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,
     ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput,
-    DigitalProductKeyRead, DigitalTail,
-    ExactProbabilityAcceptance, ExactProbabilityCertificateCheck, GeneralLongRunControl,
-    GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
-    LongRunProbabilityComponent, LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind,
-    MeasureProbabilityDocument, OnEachInstances, OnEachOutcome, OnEachWindowActivation,
-    OnEachWindowDocument, OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot,
-    ProbabilityCertificateDocument, ProbabilityCertificateLocus, ProbabilityCertificatePart,
-    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
-    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
-    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, ProbabilityKeyAdmission,
-    ProbabilityLimitReading, ProbabilityObjective, ProbabilityPackageRequest,
-    ProbabilityProductKey, ProbabilityProofDocument, ProbabilityRewardObjective,
-    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
-    ProbabilityStateEvent, ProbabilityValueFreeAcceptance, ProbabilityWitnessError,
-    ProbabilityWitnessReplay, ProofProfile, RegionClock, RegionKey, ReproducedProbabilityWitness,
-    ReproducedTimedChain, ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument,
-    ResetLongRunInterval, ResetLongRunProjection, ResetLongRunRealization, ResetLongRunScope,
-    ResetLongRunSide, TimedChain, TimedChainBranch, TimedChainState, TimedProbabilityForm,
-    TimedProbabilityObjective, TimedProbabilityRoute, ValueBoundsMeasureCertificate,
-    ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
+    DigitalProductKeyRead, DigitalTail, ExactProbabilityAcceptance,
+    ExactProbabilityCertificateCheck, GeneralLongRunControl, GeneralLongRunDocument,
+    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
+    LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument,
+    OnEachInstances, OnEachOutcome, OnEachWindowActivation, OnEachWindowDocument,
+    OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilityCertificateDocument,
+    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
+    ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentError,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityDocumentPathSegment,
+    ProbabilityDocumentWireLocus, ProbabilityKeyAdmission, ProbabilityLimitReading,
+    ProbabilityObjective, ProbabilityPackageRequest, ProbabilityProductKey,
+    ProbabilityProofDocument, ProbabilityRewardObjective, ProbabilitySourceError,
+    ProbabilitySourceLimits, ProbabilitySourceRequest, ProbabilityStateEvent,
+    ProbabilityValueFreeAcceptance, ProbabilityWitnessError, ProbabilityWitnessReplay,
+    ProofProfile, RegionClock, RegionKey, ReproducedProbabilityWitness, ReproducedTimedChain,
+    ResetLongRunAnchor, ResetLongRunControl, ResetLongRunDocument, ResetLongRunInterval,
+    ResetLongRunProjection, ResetLongRunRealization, ResetLongRunScope, ResetLongRunSide,
+    TimedChain, TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
+    TimedProbabilityRoute, ValueBoundsMeasureCertificate, ValueBoundsPolicyHint,
+    ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
     WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
 };
 #[cfg(feature = "test-support")]
@@ -770,6 +762,7 @@ pub use product_action::{
     ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer,
     NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
+pub use proof_result::axes::{ActivationAxis, ExecutionAxis, OutcomeAxes, TruthAxis};
 pub use proof_result::native_prefix_refusal::{
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
 };
@@ -883,30 +876,15 @@ pub use object_environment::{
     ObjectEnvironmentRefusal, ObjectEnvironmentWriteError,
 };
 pub use object_reference_witness::{object_reference_witness, ObjectReferenceError};
+pub use request::decoder::{
+    decode as decode_replay_request, decode_package_route as decode_replay_request_package_route,
+    ReplayRequestWire,
+};
 pub use request::{
     ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
     PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
     ReplayRequestRefusal, StateEnvironment,
 };
-pub use request::decoder::ReplayRequestWire;
-/// Decode a replay request from its validated wire representation.
-#[implements("FR-071-AC-33")]
-pub fn decode_replay_request(
-    wire: ReplayRequestWire,
-    limits: ReplayLimits,
-) -> Result<ReplayRequest, ReplayRequestRefusal> {
-    request::decoder::decode(wire, limits)
-}
-
-/// Decode a replay request whose package inputs come from its documents.
-#[implements("FR-850-AC-1", "FR-940-AC-1")]
-pub fn decode_replay_request_package_route(
-    wire: ReplayRequestWire,
-    limits: ReplayLimits,
-) -> Result<ReplayRequest, ReplayRequestRefusal> {
-    request::decoder::decode_package_route(wire, limits)
-}
-
 /// Convert a decoded request back to its wire representation.
 #[implements("FR-071-AC-1", "FR-071-AC-34")]
 pub fn replay_request_to_wire(
@@ -943,9 +921,7 @@ pub use scalar::{
     Refinement, ScalarAgreementView, ScalarClaim, ScalarOperand, ScalarOperation, ScalarOperator,
     ScalarOutcome, ValueClaim, ValueIdentity, VerifiedShadow,
 };
-pub use spine::clause::{
-    DerivationRefusal, FrameReplayResult, StateClauseReplayResult,
-};
+pub use spine::clause::{DerivationRefusal, FrameReplayResult, StateClauseReplayResult};
 
 /// Decode a frame replay request before passing typed request data to the spine.
 #[implements("FR-116-AC-1")]
@@ -955,7 +931,7 @@ pub fn replay_frame(
     envelope: &WitnessEnvelope<FrameCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
-    let request = crate::request::decoder::decode(wire, replay_limits)?;
+    let request = crate::decode_replay_request(wire, replay_limits)?;
     spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits)
 }
 
@@ -967,7 +943,7 @@ pub fn replay_state_clause(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
-    let request = crate::request::decoder::decode(wire, replay_limits)?;
+    let request = crate::decode_replay_request(wire, replay_limits)?;
     spine::clause::state_clause_replay::replay_state_clause(
         request,
         packages,
@@ -984,7 +960,8 @@ pub fn derive_state_clause_witness(
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    let request = crate::request::decoder::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
+    let request =
+        crate::decode_replay_request(wire, replay_limits).map_err(ReplayRefusal::Request)?;
     spine::clause::derive_state_clause_witness_from_request(
         request,
         packages,
@@ -1099,7 +1076,7 @@ mod redaction_tests {
             documents: vec![],
         };
         let valid_request =
-            crate::request::decoder::decode(valid_wire, crate::ReplayLimits::default()).unwrap();
+            crate::decode_replay_request(valid_wire, crate::ReplayLimits::default()).unwrap();
         let looked_up = valid_request
             .byte_provision()
             .get(&crate::DefinitionSourceRef::new(

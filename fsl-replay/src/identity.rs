@@ -20,7 +20,7 @@ use serde_json::{Map, Value as Json};
 
 /// The wire shape a [`DefinitionSourceRef`] decodes from: `(authority,
 /// identity)` -- FR-001's two source labels. Named once here and reused by
-/// every envelope's wire struct (`replay::request::decoder::ReplayRequestWire`) that
+/// every envelope's wire struct (`replay::request::ReplayRequestWire`) that
 /// carries a list of these, and read and written only by
 /// [`DefinitionSourceRef::from_wire`] and [`DefinitionSourceRef::to_wire`].
 pub(crate) type SourceRefWire = (String, String);

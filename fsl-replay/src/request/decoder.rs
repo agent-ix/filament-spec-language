@@ -238,7 +238,8 @@ enum Provision {
 /// checks happen before the byte provision or package reference is read
 /// at all: no package lookup or byte-provision access is observed
 /// before either refusal.
-pub(crate) fn decode(
+#[implements("FR-071-AC-33")]
+pub fn decode(
     wire: ReplayRequestWire,
     limits: ReplayLimits,
 ) -> Result<ReplayRequest, ReplayRequestRefusal> {
@@ -249,7 +250,8 @@ pub(crate) fn decode(
 /// bytes. The request's documents supply package inputs; source entries do
 /// not resolve or compile package sources, but remain available for the
 /// function-source observation admission selected by FR-197.
-pub(crate) fn decode_package_route(
+#[implements("FR-850-AC-1", "FR-940-AC-1")]
+pub fn decode_package_route(
     wire: ReplayRequestWire,
     limits: ReplayLimits,
 ) -> Result<ReplayRequest, ReplayRequestRefusal> {
