@@ -28,19 +28,14 @@ use filament_exact::{Cancel, Value};
 use filament_exact::{Integer, IntegerInterval};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::budget::BudgetStop;
-use fsl_replay::value_check::ReproducedViolation;
 use fsl_replay_base::outcome::label::Stop;
 use fsl_replay_base::proof_result::claim_forms::ClaimForm;
 use fsl_replay_base::proof_result::ValueCheckUnsupported;
 use fsl_replay_base::value_check::vocabulary::{ParameterDomain, ValueCheckVerdict, Violation};
 
 /// The value-validity producer's specialization of replay's base outcome frame.
-pub type ValueOutcome = fsl_replay_base::outcome::engine::ValueOutcome<
-    Box<ReproducedViolation>,
-    Stop,
-    ClaimForm,
-    ValueCheckUnsupported,
->;
+pub type ValueOutcome<E> =
+    fsl_replay_base::outcome::engine::ValueOutcome<Box<E>, Stop, ClaimForm, ValueCheckUnsupported>;
 
 /// Why the arm settles without a check.
 #[derive(Debug)]
@@ -58,6 +53,9 @@ pub enum ValueRefusal {
 /// Implementations are trusted producer capabilities. Replay evidence alone
 /// does not bind an arbitrary implementation to the current target's context.
 pub trait ValueTargetService {
+    /// The native replay evidence retained by the higher selection owner.
+    type Evidence;
+
     /// The selected claim form.
     fn form(&self) -> ClaimForm;
 
@@ -88,7 +86,7 @@ pub trait ValueTargetService {
         expected: &Violation,
         cancel: &Cancel,
         function_case_limit: u64,
-    ) -> Result<(Option<ReproducedViolation>, u64, bool), InternalFault>;
+    ) -> Result<(Option<Self::Evidence>, u64, bool), InternalFault>;
 }
 
 /// One value-validity request item: the claim's target and its case budget.
@@ -149,7 +147,7 @@ pub(crate) fn judge(verdict: ValueCheckVerdict) -> Step {
 /// search and its replay share one evaluator, so only a reported candidate
 /// (or an evaluator that is not deterministic) reaches it.
 #[doc(hidden)]
-pub fn replayed(reproduced: Option<ReproducedViolation>) -> ValueOutcome {
+pub fn replayed<E>(reproduced: Option<E>) -> ValueOutcome<E> {
     match reproduced {
         Some(reproduced) => ValueOutcome::Refuted(Box::new(reproduced)),
         None => ValueOutcome::ReplayParity,
@@ -165,7 +163,7 @@ fn reproduce<T: ValueTargetService>(
     cancel: &Cancel,
     budget: u64,
     used: u64,
-) -> Result<(ValueOutcome, u64), ValueRefusal> {
+) -> Result<(ValueOutcome<T::Evidence>, u64), ValueRefusal> {
     let remaining = budget.saturating_sub(used);
     if remaining == 0 {
         return Ok((ValueOutcome::MaxCases(budget), 0));
@@ -191,7 +189,7 @@ pub fn confirm_reported<T: ValueTargetService>(
     reported: &[Value],
     cancel: &Cancel,
     budget: u64,
-) -> Result<(ValueOutcome, u64), ValueRefusal> {
+) -> Result<(ValueOutcome<T::Evidence>, u64), ValueRefusal> {
     // A candidate that is no assignment of the target (wrong arity, type or
     // outside its domain) is not a violation the native replay can
     // reproduce: `replay-parity`, never a fault.
@@ -364,7 +362,7 @@ pub fn check_value<T: ValueTargetService>(
     request: &ValueRequest<T>,
     budget: NonZeroU64,
     cancel: &Cancel,
-) -> Result<ValueOutcome, ValueRefusal> {
+) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
     check_target(&request.target, request.reported.as_deref(), budget, cancel)
 }
 
@@ -379,7 +377,7 @@ pub fn check_value_target<T: ValueTargetService>(
     target: &T,
     budget: NonZeroU64,
     cancel: &Cancel,
-) -> Result<ValueOutcome, ValueRefusal> {
+) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
     check_target(target, None, budget, cancel)
 }
 
@@ -389,7 +387,7 @@ fn check_target<T: ValueTargetService>(
     reported: Option<&[Value]>,
     budget: NonZeroU64,
     cancel: &Cancel,
-) -> Result<ValueOutcome, ValueRefusal> {
+) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
     let form = target.form();
     let budget = budget.get();
     let domains: Vec<&ParameterDomain> = target.parameter_domains().collect();
@@ -486,21 +484,21 @@ fn check_target<T: ValueTargetService>(
 
 /// The record a refuted item keeps: the reproduced violation.
 #[derive(Debug)]
-pub struct ValueCounterexample {
+pub struct ValueCounterexample<E> {
     /// The claim's `{node, occurrence}`.
     pub claim: filament_semantic_value::provenance::OccurrenceKey,
     /// The parameters' node identities, in the order of the assignment.
     pub parameters: Vec<filament_exact::NodeKey>,
     /// The reproduced violation.
-    pub reproduced: ReproducedViolation,
+    pub reproduced: E,
 }
 
 /// What the arm reports for one item.
 #[doc(hidden)]
-pub enum ValueReport {
+pub enum ValueReport<E> {
     /// The arm's finding, with the counterexample's identity.
     Found(
-        ValueOutcome,
+        ValueOutcome<E>,
         Vec<filament_exact::NodeKey>,
         filament_semantic_value::provenance::OccurrenceKey,
     ),
@@ -543,6 +541,6 @@ mod tests {
     /// counterexample; one that does is `refuted`.
     #[test]
     fn a_replay_that_does_not_reproduce_is_replay_parity() {
-        assert!(matches!(replayed(None), ValueOutcome::ReplayParity));
+        assert!(matches!(replayed::<()>(None), ValueOutcome::ReplayParity));
     }
 }

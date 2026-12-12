@@ -282,7 +282,7 @@ mod tests {
             basis: fsl_replay_base::proof_result::SettlementBasis::Unsettled,
             execution: fsl_replay_base::proof_result::verdict_label::Execution::Completed,
             truth: fsl_replay_base::proof_result::verdict_label::Truth::Pending,
-            method: fsl_replay::EXPLICIT_STATE,
+            method: "explicit-state",
             max_depth: None,
             limits: [
                 (
