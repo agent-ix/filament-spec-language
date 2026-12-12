@@ -5,7 +5,6 @@ pub use fsl_engine_protocol::protocol_analysis::recording::*;
 
 use fsl_engine_protocol::protocol_analysis::recording as producer;
 use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPackage;
-#[cfg(feature = "test-support")]
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -488,6 +487,54 @@ mod tests {
                     .expect("project compact index"),
                 serde_json::to_value(compact_index).expect("serialize compact index")
             );
+
+            let spent = original.0.lock().unwrap().consumed();
+            assert!(spent.work > 0 && spent.storage > 0);
+            (operations.charge)(
+                native,
+                NativeJoinChargeKind::Work,
+                u128::from(1_000_000 - spent.work),
+            )
+            .expect("consume the remaining original work allowance");
+            let exhausted = original.0.lock().unwrap().consumed();
+            assert_eq!(exhausted.work, 1_000_000);
+            assert_eq!(exhausted.storage, spent.storage);
+
+            let first = (operations.project_workflow_instance)(native, &workflow_instance)
+                .expect_err("projection cannot replenish preconsumed original work");
+            assert!(matches!(
+                &first,
+                NativeProtocolPrefixRefusal::Budget {
+                    denied,
+                    consumed,
+                    limits,
+                    locus: Some(actual),
+                } if denied.kind == NativeJoinChargeKind::Work
+                    && denied.amount == 1
+                    && *consumed == exhausted
+                    && limits.work == 1_000_000
+                    && limits.storage == 1_000_000
+                    && *actual == native.locus
+            ));
+            assert_eq!(original.0.lock().unwrap().consumed(), exhausted);
+
+            let repeated = (operations.project_role_instance)(native, &role_instance)
+                .expect_err("another typed projection retains the first original denial");
+            assert_eq!(repeated, first);
+            assert_eq!(original.0.lock().unwrap().consumed(), exhausted);
+
+            cancel.cancel(CancelCause::Requested);
+            let later = NativeSubject {
+                locus: NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(21),
+                    form: "later-recording-projection",
+                },
+                ..native
+            };
+            let after_cancel = (operations.project_workflow_instance)(later, &workflow_instance)
+                .expect_err("cancellation cannot replace or resume the first unpaid projection");
+            assert_eq!(after_cancel, first);
+            assert_eq!(original.0.lock().unwrap().consumed(), exhausted);
         });
     }
 }
