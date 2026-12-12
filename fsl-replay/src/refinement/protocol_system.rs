@@ -63,7 +63,7 @@ pub(crate) fn protocol_new_package<'a>(
 
 /// Open the selected protocol system using the model and bindings already
 /// admitted for the refinement's abstract subject.
-#[implements("FR-148-AC-6", "FR-148-AC-8", "FR-148-AC-13")]
+#[implements("FR-148-AC-6", "FR-148-AC-8")]
 pub(crate) fn protocol_new<'a>(
     model: ModelSystem<'a>,
     subject: &ProtocolSubject<'a>,
@@ -344,7 +344,7 @@ pub fn protocol_environment_fairness(
 
 /// FR-148's specification assumptions, including only operation-class
 /// fairness rows on clauses directly required by the selected protocol.
-#[implements("FR-148-AC-6", "FR-148-AC-8", "FR-148-AC-13")]
+#[implements("FR-148-AC-6", "FR-148-AC-8")]
 pub(crate) fn protocol_assumption_fairness(
     owner: &AbstractProtocolSystem<'_>,
 ) -> Result<Vec<ProtocolAssumptionFairness>, ProtocolFairnessError> {

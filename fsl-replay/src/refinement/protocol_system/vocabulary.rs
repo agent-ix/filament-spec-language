@@ -4,7 +4,6 @@
 
 use fsl_eval::simulation::protocol::{ProtocolSystem, Ra, Sc, Tso};
 use fsl_foundation::budget::Budget;
-use ix_trace_rs::implements;
 
 use crate::refinement::vocabulary::RequiredTemporalFairness;
 
@@ -26,7 +25,6 @@ pub struct AbstractProtocolSystem<'a> {
 
 impl AbstractProtocolSystem<'_> {
     /// Return the declared name of this protocol system.
-    #[implements("FR-630-AC-13")]
     pub fn protocol_name(&self) -> &str {
         &self.protocol
     }
