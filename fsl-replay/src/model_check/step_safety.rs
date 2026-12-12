@@ -21,8 +21,8 @@ use crate::certificate::closure::CertificateRejection;
 use crate::certificate::smt::{
     check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
 };
-use crate::certificate::zone_certificate::CertificateCheckLimits;
-use crate::certificate::{CertificateLocus, CertificateRule, QueryPart};
+use crate::CertificateCheckLimits;
+use crate::{CertificateLocus, CertificateRule, QueryPart};
 use crate::execute::ReplayRefusal;
 use crate::model_check::settle::{
     row_inconclusive, row_proof, row_refused, row_refuted, row_stopped_run, Row,

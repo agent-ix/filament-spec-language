@@ -355,6 +355,7 @@ normal = [
     "fsl-package-base",
     "fsl-package-read",
     "fsl-replay-base",
+    "fsl-replay-certificate-check",
     "fsl-replay-spine",
     "fsl-route",
     "fsl-semantics",
@@ -381,6 +382,7 @@ exact_normal = [
     "fsl-package-base",
     "fsl-package-read",
     "fsl-replay-base",
+    "fsl-replay-certificate-check",
     "fsl-replay-spine",
     "fsl-route",
     "fsl-semantics",
@@ -754,8 +756,8 @@ sideways = 0
 [[module_rules]]
 name = "fsl-replay"
 plan = "spec/architecture/replay-split.toml"
-upward = 5
-sideways = 5
+upward = 0
+sideways = 0
 
 [[module_rules]]
 name = "fsl-eval"
@@ -1475,5 +1477,68 @@ build = []
 [[module_rules]]
 name = "fsl-replay-spine"
 plan = "spec/architecture/replay-spine-split.toml"
+upward = 0
+sideways = 0
+
+[[packages]]
+name = "fsl-replay-certificate-check"
+layer = "6"
+core = true
+normal = [
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-eval",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-specification-qualification",
+    "filament-walk",
+    "fsl-cst",
+    "fsl-eval",
+    "fsl-forms",
+    "fsl-foundation",
+    "fsl-package-base",
+    "fsl-package-read",
+    "fsl-replay-base",
+    "fsl-replay-spine",
+    "fsl-route",
+    "fsl-semantics",
+]
+exact_normal = [
+    "base64",
+    "filament-canonical",
+    "filament-checked",
+    "filament-contract-model",
+    "filament-eval",
+    "filament-exact",
+    "filament-semantic-value",
+    "filament-specification-qualification",
+    "filament-walk",
+    "fsl-cst",
+    "fsl-eval",
+    "fsl-forms",
+    "fsl-foundation",
+    "fsl-package-base",
+    "fsl-package-read",
+    "fsl-replay-base",
+    "fsl-replay-spine",
+    "fsl-route",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "jsonschema",
+    "num-bigint",
+    "num-integer",
+    "num-traits",
+    "serde",
+    "serde_json",
+    "serde_path_to_error",
+    "thiserror",
+]
+dev = ["fsl-model-intake"]
+build = []
+
+[[module_rules]]
+name = "fsl-replay-certificate-check"
+plan = "spec/architecture/replay-certificate-check-split.toml"
 upward = 0
 sideways = 0
