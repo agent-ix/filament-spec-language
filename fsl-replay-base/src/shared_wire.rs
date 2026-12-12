@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-037's FSL wire module: the one declared type of each value more than
 //! one format writes and reads (FSpec FR-331's State locus, FR-181's source
-//! transition identity, FR-413's claim bound, FR-418's DBM entry and the
-//! checked-package v2 `Rational` object).
+//! transition identity, FR-418's DBM entry and the checked-package v2
+//! `Rational` object).
 //!
 //! Each type has one `Serialize` writer and one strict `read`, which names the
 //! member at fault and why. Each format maps that [`WireDefect`] to its own
 //! refusal codes, and runs its own ordered member checks over the type's
 //! `MEMBERS` first where its refusal order is specified.
 
-pub mod bound;
+mod locus;
 mod dbm;
 pub mod diagnostic;
 mod diagnostic_measure;
-pub mod graph_evidence;
 mod located_reason;
 pub mod model_step;
 pub mod node_id_text;
@@ -21,6 +20,7 @@ mod rational;
 pub mod request_clocks;
 mod state;
 mod transition;
+pub(crate) mod wire_values;
 
 /// The authority label of a position that carries a record sample.
 #[doc(hidden)]
@@ -30,7 +30,6 @@ use ix_trace_rs::implements;
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::{Map, Value};
 
-pub use bound::{BoundForm, ProbabilisticBound};
 pub use dbm::DbmBound;
 pub(crate) use dbm::INFINITY;
 pub use diagnostic::{
@@ -45,11 +44,14 @@ pub(crate) use diagnostic_measure::{
     measure_node as measure_diagnostic_node, Admission as DiagnosticNodeAdmission,
 };
 pub use located_reason::LocatedReason;
+pub use locus::{WireLocus, WireNode, WireNodeExt};
+pub(crate) use locus::WireOccurrence;
 pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};
 pub use transition::{
     identity_from_wire, identity_octets,
 };
+pub use wire_values::{StateGraphInstance, TaskTransitionWire};
 pub(crate) use transition::{identity_digits, write_reference_identities,
 };
 pub use transition::{

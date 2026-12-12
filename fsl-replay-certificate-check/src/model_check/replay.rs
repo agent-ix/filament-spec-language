@@ -115,7 +115,8 @@ use crate::request::decoder::ReplayRequestWire;
 use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::target::{ModelSubjectTarget, ReplayTarget};
-use crate::witness::{FamilyPayload, WitnessEnvelope};
+use crate::witness::WitnessEnvelope;
+use fsl_replay_base::witness_payload::FamilyPayload;
 
 use fsl_replay_base::model_check::replay::vocabulary;
 pub use vocabulary::{

@@ -16,7 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::Arc;
 
 use super::TransitionIdentity;
-use crate::outcome::WireLocus;
+use crate::shared_wire::WireLocus;
 use fsl_foundation::{Code, RequestIndex};
 
 pub use fsl_foundation::budget::{DiagnosticItemContext, DiagnosticReadContext};

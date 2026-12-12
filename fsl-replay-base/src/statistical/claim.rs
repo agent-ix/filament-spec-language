@@ -6,7 +6,7 @@
 
 use filament_exact::Rational;
 
-use crate::shared_wire::bound::verdict::BoundComparison;
+use crate::model_check::bound::verdict::BoundComparison;
 
 /// The form of a probabilistic claim, as EN-4 decides it (ADR-024 PF-1 to
 /// PF-6).

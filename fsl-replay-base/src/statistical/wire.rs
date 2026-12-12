@@ -6,7 +6,7 @@ use serde_json::{json, Value as Json};
 
 use crate::outcome::counterexample::{self, CounterexampleWireError};
 use crate::outcome::UnspelledMember;
-use crate::shared_wire::bound::verdict::{Decision, SampledUndefined};
+use crate::model_check::bound::verdict::{Decision, SampledUndefined};
 use crate::statistical::claim::Coverage;
 use crate::statistical::verdict::StatisticalVerdict;
 
@@ -147,7 +147,7 @@ pub fn statistical_verdict_wire(
             None if test.undefined.is_some()
                 || test.decision
                     == Decision::Undecided(
-                        crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor,
+                        crate::model_check::bound::verdict::UndecidedCause::UndecidedSuccessor,
                     ) => {}
             None => return Err(CounterexampleWireError::Unspelled("test estimate")),
         }
@@ -220,7 +220,7 @@ pub fn statistical_verdict_wire(
         .collect();
     let mut value = serde_json::json!({
         "decision": decision,
-        "bound": crate::shared_wire::ProbabilisticBound::from(&verdict.bound),
+        "bound": crate::model_check::bound::ProbabilisticBound::from(&verdict.bound),
         "basis": basis,
         "provenance": provenance,
         "tests": tests,
@@ -231,7 +231,7 @@ pub fn statistical_verdict_wire(
         None if rejection.is_some()
             || verdict.decision
                 == Decision::Undecided(
-                    crate::shared_wire::bound::verdict::UndecidedCause::UndecidedSuccessor,
+                    crate::model_check::bound::verdict::UndecidedCause::UndecidedSuccessor,
                 ) => {}
         None => return Err(CounterexampleWireError::Unspelled("verdict estimate")),
     }

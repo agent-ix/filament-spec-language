@@ -35,16 +35,17 @@ use crate::model_check::hyper_counterexample::HyperCounterexample;
 use crate::product_action::ProductAction;
 use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 use crate::proof_result::refinement_values::{RefinementFailure, StepRejection};
-use crate::shared_wire::graph_evidence::{
+use crate::model_check::graph_evidence::{
     GraphArm, GraphBinding, GraphEvidenceDocument, GraphEvidenceTag, GraphInstanceDocument,
     GraphUndefinedDocument, GraphWhereDocument, GraphWitnessDocument, ModelPathDocument,
     ModelPathTag, PredicateLetter, UndefinedEvaluationTag,
 };
 use crate::shared_wire::model_step::{ModelStepRead, ModelTransitionRead, StepTag};
 use crate::shared_wire::{
-    protocol_send_record_wire, protocol_transition_wire, write_reference_identities,
-    ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect, WireDefectKind,
+    protocol_send_record_wire, protocol_transition_wire, StateLocus, TransitionIdentity,
+    WireDefect, WireDefectKind,
 };
+use crate::model_check::bound::ProbabilisticBound;
 
 /// Why a counterexample has no wire spelling here.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -1662,20 +1663,15 @@ fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireErro
 /// reference every result writes (graph evidence, a counterexample or exact
 /// entry binding, a protocol subject): its identity is the lowercase
 /// hexadecimal of the key's UTF-8 bytes.
-#[implements("FR-628-AC-4", "FR-741-AC-7")]
 pub(super) fn typed_reference(
     reference_value: &ObjectReference,
 ) -> Result<Json, CounterexampleWireError> {
-    let mut written = engine_reference(reference_value)?;
-    write_reference_identities(&mut written, "")
-        .map_err(|_| CounterexampleWireError::Unspelled("object reference"))?;
-    Ok(written)
+    crate::reference_codec::typed_reference(reference_value)
+        .ok_or(CounterexampleWireError::Unspelled("object reference"))
+
 }
 
-/// `reference` in the engine's own spelling, its identity the key text. A
-/// transition identity holds its receiver in this spelling and its writer
-/// respells it; every other written reference goes through
-/// [`typed_reference`].
+/// `reference` in the engine's own spelling, its identity the key text.
 fn engine_reference(reference: &ObjectReference) -> Result<Json, CounterexampleWireError> {
     fsl_eval::simulation::model::value_json(&Value::Reference(reference.clone()))
         .ok_or(CounterexampleWireError::Unspelled("object reference"))

@@ -28,7 +28,7 @@ use crate::proof_result::scalar_agreement::ScalarAgreement;
 use crate::proof_result::solver_basis::{SolverHorizon, SolverMethod};
 use crate::reference_codec::{ReferenceOutput, ReferenceOutputError};
 use crate::result::{DisagreementCause, ReplayResult, WitnessSettlement};
-use crate::shared_wire::bound::verdict::Decision;
+use crate::model_check::bound::verdict::Decision;
 use crate::shared_wire::diagnostic::{DiagnosticReadError, RecordedDiagnosticStream};
 use crate::statistical::verdict::StatisticalVerdict;
 use filament_checked::key::DeclarationKey;
