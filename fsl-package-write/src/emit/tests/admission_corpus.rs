@@ -1398,6 +1398,81 @@ fn row_empty_refinement() -> (String, Vec<Vec<u8>>) {
     (unit, vec![abstract_document, concrete_document])
 }
 
+/// The source map must not call a refinement eligible for generated proof
+/// occurrences when an abstract clock place is intentionally unmapped.
+#[trace("FR-322-AC-87", "FR-322-AC-88")]
+#[test]
+fn an_unmapped_abstract_clock_keeps_only_refinement_declaration_provenance() {
+    let abstract_package = "example/refinement-abstract";
+    let concrete_package = "example/refinement-concrete";
+    let renamed = |package: &str| {
+        config_version_unit::DOMAIN_PACKAGE.replace(
+            config_version_unit::PACKAGE_IDENTITY,
+            package,
+        )
+    };
+    let mut abstract_document: Value =
+        serde_json::from_str(&renamed(abstract_package)).expect("the abstract document is JSON");
+    let config_version = abstract_document["types"]
+        .as_array_mut()
+        .expect("the model declares types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == format!("ix://{abstract_package}/ConfigVersion"))
+        .expect("the abstract model declares ConfigVersion");
+    let version_number = config_version["fields"][0].clone();
+    let clock_identity = format!("ix://{abstract_package}/ConfigVersion/y");
+    let mut clock = version_number;
+    clock["identity"] = json!(clock_identity);
+    clock["name"] = json!("y");
+    clock["typeRef"] = json!("ix://filament/native/Clock");
+    clock["origin"]["generated"]["generatorIdentity"] = json!(clock_identity);
+    clock["origin"]["generated"]["inputIdentities"] = json!([clock_identity]);
+    config_version["fields"].as_array_mut().unwrap().push(clock);
+    let abstract_document =
+        crate::emit::tests::wire_bytes(&abstract_document).expect("the document serializes");
+    let concrete_document: Value =
+        serde_json::from_str(&renamed(concrete_package)).expect("the concrete document is JSON");
+    let concrete_document =
+        crate::emit::tests::wire_bytes(&concrete_document).expect("the document serializes");
+    let unit = format!(
+        "{COMPLETE_V1_HEADER}profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+         profile t = \"filament.temporal.complete/v1\";\n\
+         model A = {abstract_package:?};\n\
+         model C = {concrete_package:?};\n\
+         dimension Time;\n\
+         unit ms : Time = rational(1, 1);\n\
+         time A dense unit ms;\n\
+         refinement R using inf abstract A concrete C {{\n\
+           population A::config_history from C::config_history;\n\
+           object A::ConfigVersion from C::ConfigVersion {{\n\
+             versionNumber = self.versionNumber;\n\
+             parent = self.parent;\n\
+           }}\n\
+           step C::ConfigVersion::attemptUpdate -> A::ConfigVersion::attemptUpdate(self);\n\
+         }}\n"
+    );
+    let package =
+        modelled_with_documents(&unit, &[abstract_document, concrete_document], Vec::new());
+    let emission = emit_checked(&package).expect("the refinement package emits");
+    let wire = wire(&emission);
+    let refinement = nodes(&wire)
+        .iter()
+        .find(|node| node["node_tag"] == "relation" && node["semantic_form"] == "refinement")
+        .expect("the refinement node is emitted");
+    assert_eq!(
+        refinement["occurrences"],
+        json!([{"role": "declaration", "ordinal": 0}])
+    );
+    let source_rows: Vec<_> = wire["source_map"]
+        .as_array()
+        .expect("the source map is an array")
+        .iter()
+        .filter(|entry| entry["node_id"] == refinement["node_id"])
+        .collect();
+    assert_eq!(source_rows.len(), 1);
+    assert_eq!(source_rows[0]["role"], "declaration");
+}
+
 /// The declaration occurrence is provenance rather than refinement identity:
 /// moving the authored declaration changes its source-map region while the
 /// refinement node and package identities stay fixed.

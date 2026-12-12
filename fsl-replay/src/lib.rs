@@ -338,7 +338,14 @@ pub use certificate::subject::{
     ModelTraceSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     TimedReplay,
 };
+pub use certificate::task_product::wire::{
+    task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,
+    task_product_to_wire_with_references,
+};
 pub use certificate::task_product::{
+    task_product_closed_finite_product, task_product_closed_no_release_product,
+    task_product_matches_checked_task_set, task_product_no_release_from_plan,
+    task_queue_bound_candidate_max_jobs, task_queue_bounds_from_evaluator_task_set,
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
     TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason,
@@ -616,18 +623,19 @@ pub use proof_result::refinement_values::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
     RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
 };
+pub use refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 pub use refinement::read::vocabulary::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
 };
 pub use refinement::{
-    AbstractClass, AbstractInitial, AbstractProtocolBinding, AbstractProtocolSystem,
+    AbstractClass, AbstractInitial, AbstractProtocolBinding,
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
     CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot,
     HistoryValues, LivenessHalf, MappedState, MappingFailure,
     MappingUndetermined, OpenArgumentRows, PackageRefinement,
-    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
+    read_package_refinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
     ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
     ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
@@ -662,7 +670,10 @@ pub use instance_records::{
     combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceRecordStep,
     InstanceVerdict, UnfinishedFold,
 };
-pub use not_digitisable::{digital_closed_constraint, NotDigitisable, NotDigitisableRule};
+pub use not_digitisable::{
+    digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable,
+    NotDigitisableRule,
+};
 pub use outcome::diagnostic::OutcomeDiagnostic;
 pub use outcome::label::{undefined_reason, ItemLabel, Operation, OUTCOME_FORMAT};
 pub use outcome::locus::OutcomeLocus;

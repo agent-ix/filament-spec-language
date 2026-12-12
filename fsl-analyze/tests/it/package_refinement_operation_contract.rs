@@ -710,7 +710,7 @@ fn package_refinement_extent_includes_unmapped_concrete_invariant_contexts() {
     let refinement_view =
         fsl_package::AnalysisView::operation_contract_refinement_view(&bare, &refinement_node)
             .expect("the admitted refinement view");
-    let package_refinement = fsl_replay::PackageRefinement::read(
+    let package_refinement = fsl_replay::read_package_refinement(
         refinement_view,
         &bare,
         &input,
