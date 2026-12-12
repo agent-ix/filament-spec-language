@@ -143,13 +143,14 @@ use fsl_foundation::Setting;
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,
 };
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
     undefined_finding, ClosureStutter, CounterexampleKind, Lasso, ModelStep, StepSite,
     TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_replay_base::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
 use fsl_replay_base::model_check::item::{Instance, ItemRefusal, ModelCheckItem};
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
 use fsl_replay_base::model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
@@ -352,7 +353,7 @@ pub(super) fn check<'a>(
 #[derive(Clone, Copy)]
 pub(super) struct ProtocolLivenessOptions<'c> {
     pub(super) workers: usize,
-    pub(super) limits: fsl_replay_base::limits::model_check_limits::ModelCheckLimits,
+    pub(super) limits: ModelCheckLimits,
     pub(super) fingerprint: Option<super::FingerprintOptions>,
     pub(super) spill_memory_ceiling_bytes: Option<u64>,
     pub(super) ignore_memory_constraints: bool,
@@ -1443,7 +1444,7 @@ struct RunRequest<'p> {
     partial_order: bool,
     /// Add an unfair self-loop at every model state (FR-380).
     stutter_closure: bool,
-    limits: fsl_replay_base::limits::model_check_limits::ModelCheckLimits,
+    limits: ModelCheckLimits,
     meter: ScalarLimits,
     max_candidates: u64,
     #[cfg(feature = "engine-probe")]
@@ -2500,114 +2501,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
 }
 
 #[cfg(test)]
-mod key_encoding_tests {
-    use super::{canonical_api, PropertyKey};
-    use crate::model_check::product::ProductKey;
-    use filament_semantic_value::identity_limits::IdentityLimits;
-    use fsl_eval::automaton::GbaBuilder;
-    use ix_trace_rs::trace;
-    use serde_json::{json, Value};
-
-    #[trace("TC-453", "FR-101-AC-2")]
-    #[test]
-    fn product_key_matches_the_canonical_array_encoding() {
-        let mut automaton = GbaBuilder::new();
-        let after = automaton.add_state();
-        let properties = [PropertyKey::Undefined, PropertyKey::After(after.index())];
-        let mut checked_literal = false;
-        for model in [
-            json!({"type": "simulation-state", "objects": [{"key": "rover", "speed": 300}]}),
-            json!({"type": "simulation-state", "label": "quote \" and slash \\", "empty": []}),
-        ] {
-            let identity = IdentityLimits::default();
-            let model_bytes = filament_canonical::to_vec(
-                &model,
-                filament_canonical::Limits::new(identity.input_bytes),
-            )
-            .expect("the representative model key is canonical");
-            let model_document =
-                ProductKey::<canonical_api::CanonicalValue, PropertyKey>::read_model_value(
-                    &model_bytes,
-                    identity.input_bytes,
-                )
-                .expect("the representative model key can be read");
-            for property in properties {
-                let product = filament_canonical::to_vec(
-                    &ProductKey {
-                        model: model.clone(),
-                        property,
-                    },
-                    filament_canonical::Limits::new(identity.input_bytes),
-                )
-                .expect("the representative product key is canonical");
-                let reused = ProductKey::<canonical_api::CanonicalValue, _>::
-                    canonical_bytes_with_model_value(
-                        &model_document,
-                        property,
-                        identity.input_bytes,
-                    )
-                    .expect("the cached model key composes within the identity limit");
-                if !checked_literal {
-                    let model_literal =
-                        br#"{"objects":[{"key":"rover","speed":300}],"type":"simulation-state"}"#;
-                    let product_literal = br#"[{"objects":[{"key":"rover","speed":300}],"type":"simulation-state"},["undefined"]]"#;
-                    assert_eq!(model_bytes.as_slice(), model_literal);
-                    assert_eq!(product.as_slice(), product_literal);
-                    assert_eq!(reused.as_slice(), product_literal);
-                    checked_literal = true;
-                }
-                assert_eq!(reused, product);
-                let property_value = match property {
-                    PropertyKey::After(index) => json!(["after", index]),
-                    PropertyKey::Undefined => json!(["undefined"]),
-                };
-                let expected = filament_canonical::to_vec(
-                    &json!([model.clone(), property_value]),
-                    filament_canonical::Limits::new(identity.input_bytes),
-                )
-                .expect("the expected two-component array is canonical");
-                assert_eq!(product, expected);
-
-                let decoded: Value = serde_json::from_slice(&product)
-                    .expect("the product bytes remain valid canonical JSON");
-                assert_eq!(decoded[0], model);
-
-                let boundary = identity.with_input_bytes(
-                    u64::try_from(expected.len().saturating_sub(1))
-                        .expect("the representative key length fits u64"),
-                );
-                let reused_error = ProductKey::<canonical_api::CanonicalValue, _>::
-                    canonical_bytes_with_model_value(
-                        &model_document,
-                        property,
-                        boundary.input_bytes,
-                    )
-                    .expect_err("the reused product key exceeds the one-byte-short limit");
-                let product_error = filament_canonical::to_vec(
-                    &ProductKey {
-                        model: model.clone(),
-                        property,
-                    },
-                    filament_canonical::Limits::new(boundary.input_bytes),
-                )
-                .expect_err("the product key exceeds the one-byte-short limit");
-                let expected_error = filament_canonical::to_vec(
-                    &json!([model.clone(), property_value]),
-                    filament_canonical::Limits::new(boundary.input_bytes),
-                )
-                .expect_err("the expected array exceeds the same limit");
-                assert!(matches!(
-                    (reused_error, product_error, expected_error),
-                    (
-                        filament_canonical::Error::Limit(reused),
-                        filament_canonical::Error::Limit(product),
-                        filament_canonical::Error::Limit(expected),
-                    ) if reused == product && product == expected
-                ));
-            }
-        }
-    }
-}
+mod key_encoding_tests;
 
 impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
     type State = LState<S::State>;
@@ -4167,7 +4061,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         Ok(match halt {
             Halt::Meter(counter) => reached(
                 ModelCheckLimit::EvaluationMeter { counter },
-                fsl_replay_base::model_check::limits::meter_bound(&self.request.meter, counter),
+                meter_bound(&self.request.meter, counter),
             ),
             Halt::Cancelled(source) => Ending::Stopped(IncompleteCause::Cancelled { source }, None),
             Halt::FamilyIncomplete(cause) => Ending::Stopped(
@@ -4190,7 +4084,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             Halt::Expansion(stop) => match stop.limit {
                 Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
                     ModelCheckLimit::EvaluationMeter { counter },
-                    fsl_replay_base::model_check::limits::meter_bound(&self.request.meter, counter),
+                    meter_bound(&self.request.meter, counter),
                 ),
                 Some(ExpansionLimit::MaxCandidates) => {
                     reached(ModelCheckLimit::MaxCandidates, self.request.max_candidates)
@@ -4879,10 +4773,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
                     limit: ModelCheckLimit::EvaluationMeter { counter },
-                    value: fsl_replay_base::model_check::limits::meter_bound(
-                        &self.request.meter,
-                        counter,
-                    ),
+                    value: meter_bound(&self.request.meter, counter),
                 }),
             )),
             QuotientStop::Cancelled => self.cancelled(),
