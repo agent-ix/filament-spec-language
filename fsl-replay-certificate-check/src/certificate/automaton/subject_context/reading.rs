@@ -84,7 +84,9 @@ pub(crate) fn over_for_run(
                     root: claim.clone(),
                 })?;
             return Ok((
-                identity.over().cloned(),
+                Some(fsl_package_read::source_read::retained_temporal_over(
+                    package, node, claim, identity, selections,
+                )?),
                 facts
                     .capture_parameters()
                     .iter()

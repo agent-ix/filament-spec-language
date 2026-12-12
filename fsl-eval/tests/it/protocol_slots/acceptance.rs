@@ -1190,7 +1190,7 @@ fn assert_reader_admits(package: &CheckedPackage) {
     fsl_package::read_import_view(
         package,
         &emission,
-        fsl_semantics::library::LibraryName::new(package.emitted_package_name().unwrap()).unwrap(),
+        fsl_semantics::library::LibraryName::new(fsl_package::emitted_package_name(package).unwrap()).unwrap(),
         &input,
         &mut admitted,
         fsl_package::V2ReadLimits::fixture(),

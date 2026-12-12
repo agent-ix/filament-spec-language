@@ -60,7 +60,9 @@ pub mod selected_rows;
 #[doc(hidden)]
 pub use clause_root::emitted_identity as emitted_clause_identity;
 pub(crate) use clause_root::resolve_clause_root_base;
-pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
+pub use clause_root::{
+    clause_roots, resolve_clause_root, retained_temporal_over, ClauseRoot, ClauseRootUnresolved,
+};
 mod hybrid;
 #[cfg(all(test, not(feature = "test-support")))]
 pub(crate) use hybrid::value_type_of as hybrid_value_type_of;

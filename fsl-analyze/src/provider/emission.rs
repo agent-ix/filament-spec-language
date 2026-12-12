@@ -19,7 +19,7 @@ pub(crate) fn emit_selected(
     if !fsl_package::has_original_source_operation(package) {
         return fsl_package::emit(package, &request);
     }
-    if selections.is_empty() && package.remembered_emission().is_some() {
+    if selections.is_empty() && fsl_package::remembered_emission(package).is_some() {
         return fsl_package::emit(package, &EmitRequest::new(limits));
     }
     let cancel = Cancel::new();

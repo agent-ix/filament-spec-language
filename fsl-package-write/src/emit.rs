@@ -249,7 +249,7 @@ fn check_dependency_emission(
     import: &Import,
     emit: EmitLimits,
 ) -> Result<Arc<Emission>, LinkRefusal> {
-    let emission = match import.package.remembered_emission() {
+    let emission = match remembered_emission(&import.package) {
         Some(emission) => emission,
         None => Arc::new(
             if checked_data::source_use_owner(&import.package).is_some() {
@@ -13536,8 +13536,8 @@ pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;
 pub use request::{
-    emit, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, Package, ProtocolResults,
-    RegionResolver,
+    emit, emitted_package_name, remembered_emission, Analysis, Dependency, EmitPurpose,
+    EmitRequest, Linked, Package, ProtocolResults, RegionResolver,
 };
 use request::{emit_placed, purpose};
 mod reference_sets;

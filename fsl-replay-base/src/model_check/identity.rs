@@ -146,7 +146,7 @@ impl ClauseIdentity {
         cancel: &Cancel,
         emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || {
+        Self::resolve_reading(package, clause, temporal_clock_selections, || {
             read_back(
                 provide,
                 package,
@@ -171,7 +171,7 @@ impl ClauseIdentity {
         read: &AdmittedPackageRead<'_>,
         clause: &CheckedTemporalClause,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || Ok(IdentityRead::Held(read.admitted())))
+        Self::resolve_reading(package, clause, &[], || Ok(IdentityRead::Held(read.admitted())))
     }
 
     /// The identity for a run over `simulation`: [`Self::resolve_in`] over the
@@ -189,7 +189,7 @@ impl ClauseIdentity {
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || {
+        Self::resolve_reading(package, clause, temporal_clock_selections, || {
             read_for_run(provide, simulation, package, temporal_clock_selections, cancel)
         })
     }
@@ -198,6 +198,7 @@ impl ClauseIdentity {
     fn resolve_reading<'a>(
         package: &CheckedPackage,
         clause: &CheckedTemporalClause,
+        selections: &[TemporalClockSelection],
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let node = package
@@ -236,8 +237,10 @@ impl ClauseIdentity {
         let root = match read.lookup(EmissionIdentityKind::Temporal, &triple)? {
             RootLookup::Retained(identity) => {
                 return Ok(Self {
+                    over: Some(fsl_package_read::source_read::retained_temporal_over(
+                        package, node, &triple, identity, selections,
+                    )?),
                     occurrence: triple,
-                    over: identity.over().cloned(),
                     captures: facts
                         .capture_parameters()
                         .iter()

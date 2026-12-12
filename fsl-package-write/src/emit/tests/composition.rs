@@ -1692,13 +1692,25 @@ fn a_same_named_package_cannot_replace_the_selected_emission() {
     let expected = emit_checked(&original.package).expect("original emission");
     let replacement = emit_checked(&different.package).expect("distinct emission");
     assert_ne!(expected.package().bytes(), replacement.package().bytes());
-    fsl_package_base::internal::checked_package::remember_emission(&original.package, &replacement);
+    // Even the same payload shape in another caller's slot grants no access
+    // to the real writer's retained emission. The old setter is compile-fail.
+    let foreign = fsl_package_base::internal::checked_package::writer_state::<
+        std::sync::RwLock<Option<Arc<Emission>>>,
+    >(&original.package);
+    *foreign.write().expect("foreign slot") = Some(Arc::new(replacement));
     let selected = check_dependency_emission(
-        &Import { identity: original.identity, package: original.package },
+        &Import {
+            identity: original.identity,
+            package: original.package,
+        },
         crate::EmitLimits::fixture(),
-    ).expect("the original graph still emits");
-    assert_eq!(selected.package().bytes(), expected.package().bytes(),
-        "a shared checked graph must retain its own emission");
+    )
+    .expect("the original graph still emits");
+    assert_eq!(
+        selected.package().bytes(),
+        expected.package().bytes(),
+        "a shared checked graph must retain its own emission"
+    );
 }
 
 #[trace("FR-640-AC-17")]
@@ -1721,12 +1733,19 @@ fn mixed_closure_refuses_an_active_dependency_before_reading_bytes() {
     );
     let before = crate::read::strict_read_count();
     let result = fsl_package_read::read_import_view(
-        package.package(), package.artifact_identity().clone(), root.identity,
+        package.package(),
+        package.artifact_identity().clone(),
+        root.identity,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &mut fsl_package_read::AdmittedPackages::default(),
-        crate::V2ReadLimits::fixture(), &closure,
+        crate::V2ReadLimits::fixture(),
+        &closure,
     );
-    assert!(result.is_err(), "a dependency cannot be its own ancestor");
+    assert!(matches!(
+        result,
+        Err(fsl_package_read::ImportViewRefusal::DependencyCycle { identity })
+            if identity.as_str() == "test/a"
+    ));
     assert_eq!(crate::read::strict_read_count(), before);
 }
 
@@ -1751,9 +1770,15 @@ fn a_diamond_reads_each_completed_dependency_once() {
     let mut admitted = crate::read::AdmittedPackages::default();
     let before = crate::read::strict_read_count();
     crate::read_import_view(
-        &root.package, &emission, root.identity, &models, &mut admitted,
-        crate::V2ReadLimits::fixture(), crate::EmitLimits::fixture(),
-    ).expect("the full diamond admits");
+        &root.package,
+        &emission,
+        root.identity,
+        &models,
+        &mut admitted,
+        crate::V2ReadLimits::fixture(),
+        crate::EmitLimits::fixture(),
+    )
+    .expect("the full diamond admits");
     assert!(admitted.package(&shared.identity).is_some());
     assert_eq!(crate::read::strict_read_count() - before, 4);
 }

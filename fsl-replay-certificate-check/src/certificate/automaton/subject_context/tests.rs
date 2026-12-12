@@ -623,19 +623,25 @@ fn caller_identity_limits_survive_own_context_construction_and_admission() {
     assert_eq!(limit.actual(), u128::from(bytes));
 }
 
-#[trace("FR-621-AC-31", "FR-338-AC-5")]
-#[test]
-fn graph_only_identity_cannot_omit_or_substitute_the_checked_over_parameter() {
+fn resolve_graph_only(
+    unit: &crate::spine::ComposedUnit,
+    over: Option<filament_exact::NodeKey>,
+) -> Result<
+    (
+        Option<filament_exact::NodeKey>,
+        Vec<Option<filament_exact::NodeKey>>,
+    ),
+    fsl_replay_base::model_check::identity::ClauseRootRefusal,
+> {
     use crate::certificate::subject::{OwnClause, SubjectPackage};
     use fsl_eval::simulation::model::{ExpansionLimits, ModelCheckInput, ModelSimulationRequest};
     use fsl_package_base::{
         internal::{emission_graph_from_parts, emission_identity},
-        wire_id::WireGraph, AnalysisEmission, ClosureProvision, EmissionIdentityKind, EmitRefusal,
-        PackageProvision,
+        wire_id::WireGraph,
+        AnalysisEmission, ClosureProvision, EmissionIdentityKind, EmitRefusal, PackageProvision,
     };
 
-    let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
-    let node = declaration(&unit);
+    let node = declaration(unit);
     let claim = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let limits = crate::spine::SpineLimits::default();
     let simulation = ModelSimulationRequest {
@@ -650,34 +656,65 @@ fn graph_only_identity_cannot_omit_or_substitute_the_checked_over_parameter() {
         meter: fsl_replay_base::limits::AccountingLimits::default().0,
         emit: limits.package.emit(),
     };
-    let resolve = |over| {
-        let graph = emission_graph_from_parts(
-            WireGraph::read_package_bytes(unit.emitted.bytes()).expect("the genuine graph"),
-            Default::default(),
-            vec![(claim.clone(), emission_identity(EmissionIdentityKind::Temporal, over), 0)],
-        );
-        let provision = PackageProvision::new(
-            AnalysisEmission::GraphOnly {
-                graph,
-                refusal: EmitRefusal::ProtocolResultsRequired,
-            },
-            ClosureProvision::default(),
-        );
-        super::reading::over_for_run(
-            &simulation,
-            &SubjectPackage::Source { package: &unit.package, read: None },
-            &OwnClause::Source(node),
-            &claim,
-            &[],
-            &filament_exact::Cancel::new(),
-            Some(&provision),
-        )
-    };
+    let graph = emission_graph_from_parts(
+        WireGraph::read_package_bytes(unit.emitted.bytes()).expect("the genuine graph"),
+        Default::default(),
+        vec![(
+            claim.clone(),
+            emission_identity(EmissionIdentityKind::Temporal, over),
+            0,
+        )],
+    );
+    let provision = PackageProvision::new(
+        AnalysisEmission::GraphOnly {
+            graph,
+            refusal: EmitRefusal::ProtocolResultsRequired,
+        },
+        ClosureProvision::default(),
+    );
+    super::reading::over_for_run(
+        &simulation,
+        &SubjectPackage::Source {
+            package: &unit.package,
+            read: None,
+        },
+        &OwnClause::Source(node),
+        &claim,
+        &[],
+        &filament_exact::Cancel::new(),
+        Some(&provision),
+    )
+}
+
+#[trace("FR-621-AC-31", "FR-337-AC-5")]
+#[test]
+fn graph_only_identity_cannot_omit_or_substitute_the_checked_over_parameter() {
+    let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
+    let node = declaration(&unit);
+    let claim = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
     let checked = node.over().clone();
     assert_ne!(&checked, claim.node());
-    assert_eq!(resolve(Some(checked.clone())).expect("correct parameter").0, Some(checked));
-    let omitted = resolve(None);
-    let substituted = resolve(Some(claim.node().clone()));
-    assert!(omitted.is_err() && substituted.is_err(),
-        "unbound graph identities accepted: omitted {omitted:?}, substituted {substituted:?}");
+    assert_eq!(
+        resolve_graph_only(&unit, Some(checked.clone()))
+            .expect("correct parameter")
+            .0,
+        Some(checked)
+    );
+    let omitted = resolve_graph_only(&unit, None);
+    let substituted = resolve_graph_only(&unit, Some(claim.node().clone()));
+    assert!(
+        omitted.is_err() && substituted.is_err(),
+        "unbound graph identities accepted: omitted {omitted:?}, substituted {substituted:?}"
+    );
+}
+
+#[trace("FR-621-AC-31")]
+#[test]
+fn graph_only_identity_cannot_claim_an_unselected_event_clock_is_available() {
+    let unit = fixture(EVENT, "on origin", "eventually[0,2] holds(c.level = 1)");
+    let over = declaration(&unit).over().clone();
+    assert!(matches!(
+        resolve_graph_only(&unit, Some(over)),
+        Err(fsl_replay_base::model_check::identity::ClauseRootRefusal::Unresolved(_))
+    ));
 }

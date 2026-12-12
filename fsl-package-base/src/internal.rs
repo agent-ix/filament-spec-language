@@ -57,8 +57,9 @@ pub mod checked_package {
         }
     }
 
-    /// Record a linked dependency closure on a freshly linked package.
-    pub fn set_link_closure(
+    /// Record the closure only while constructing a fresh package.
+    /// An existing shared graph cannot acquire another link snapshot.
+    fn set_link_closure(
         package: &mut CheckedPackage,
         dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
         selections: BTreeMap<LibraryName, ResolvedDependency>,
@@ -92,12 +93,41 @@ pub mod checked_package {
         crate::checked_package::dependency_chain(length)
     }
 
-    /// Store the writer's latest complete emission for this package.
-    pub fn remember_emission(package: &CheckedPackage, emission: &Emission) {
-        *package
-            .emission
+    /// Obtain the default state for a writer-private type on this exact graph.
+    /// Callers can neither supply a value nor name the writer's cache type.
+    /// Changes to the checked graph invalidate all such state.
+    ///
+    /// ```compile_fail,E0425
+    /// use fsl_package_base::{CheckedPackage, Emission};
+    /// use ix_trace_rs::trace;
+    /// #[trace("FR-640-AC-16", "FR-640-AC-17")]
+    /// fn inject(package: &CheckedPackage, other: &Emission) {
+    ///     fsl_package_base::internal::checked_package::remember_emission(package, other);
+    /// }
+    /// ```
+    pub fn writer_state<T: Default + Send + Sync + 'static>(package: &CheckedPackage) -> Arc<T> {
+        use std::any::TypeId;
+        let key = TypeId::of::<T>();
+        let current = package
+            .writer_state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        if let Some(value) = current.and_then(|state| state.downcast::<T>().ok()) {
+            return value;
+        }
+        // Run Default outside the lock and recheck after upgrading.
+        let value = Arc::new(T::default());
+        let mut slots = package
+            .writer_state
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(emission.clone()));
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(existing) = slots.get(&key).cloned().and_then(|state| state.downcast::<T>().ok()) {
+            return existing;
+        }
+        slots.insert(key, value.clone());
+        value
     }
 
     /// The linked checked graph and its admitted emission for one dependency.

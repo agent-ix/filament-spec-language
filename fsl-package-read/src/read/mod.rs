@@ -97,7 +97,15 @@ pub fn read_import_view(
         })
         .collect::<Result<_, _>>()?;
 
+    // A provision can mix individually valid artifacts. No child lock has
+    // been verified yet, so do not infer acyclicity from the supplied map.
+    let mut active = BTreeSet::from([identity.clone()]);
     while let Some((dependency, expanded)) = pending.pop() {
+        if !expanded && active.contains(&dependency) {
+            return Err(ImportViewRefusal::DependencyCycle {
+                identity: dependency,
+            });
+        }
         if admitted.0.contains_key(&dependency) {
             continue;
         }
@@ -110,6 +118,7 @@ pub fn read_import_view(
                     refusal: None,
                 })?;
         if !expanded {
+            active.insert(dependency.clone());
             pending.push((dependency.clone(), true));
             for selection in emission
                 .package()
@@ -124,6 +133,9 @@ pub fn read_import_view(
                         identity: dependency.clone(),
                     }
                 })?;
+                if active.contains(&child) {
+                    return Err(ImportViewRefusal::DependencyCycle { identity: child });
+                }
                 if !admitted.0.contains_key(&child) {
                     pending.push((child, false));
                 }
@@ -166,6 +178,7 @@ pub fn read_import_view(
                 identity: emission.artifact_identity().clone(),
             });
         }
+        active.remove(&dependency);
         admitted.0.insert(dependency, Arc::clone(&read.admitted));
     }
 
@@ -790,6 +803,12 @@ pub enum ImportViewRefusal {
         /// The emitter's refusal, or `None` when the emission omits nodes.
         refusal: Option<Box<EmitRefusal>>,
     },
+    /// A dependency selected an ancestor in the active reader traversal.
+    #[error("dependency cycle through {identity}")]
+    DependencyCycle {
+        /// The first library selected twice on the current path.
+        identity: LibraryName,
+    },
     /// A closure entry names a library no package of the closure has.
     /// A broken invariant of `CheckedPackage::link_with`, which records
     /// only recomputed ids of packages it holds.
@@ -851,6 +870,7 @@ impl ImportViewRefusal {
                 ..
             } => refusal.code(),
             Self::Emission { refusal: None, .. } => Code::UnsupportedProjection,
+            Self::DependencyCycle { .. } => Code::InvalidPackage,
             Self::ArtifactIdentity { .. } => Code::InvalidSourceMap,
             Self::UnheldDependency { .. } | Self::Evidence { .. } => Code::RuntimeInvariant,
             Self::Read { refusal, .. } => match refusal.as_ref() {

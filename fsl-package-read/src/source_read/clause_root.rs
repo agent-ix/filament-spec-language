@@ -133,6 +133,78 @@ pub fn emitted_identity(
     )))
 }
 
+/// Bind a graph-only row to the original checked declaration. The writer
+/// cannot choose a parameter or make an unconfigured clock available.
+///
+/// # Errors
+/// Refuses a different occurrence, parameter or missing declaration clock.
+pub fn retained_temporal_over(
+    package: &fsl_package_base::CheckedPackage,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+    occurrence: &OccurrenceKey,
+    identity: &fsl_package_base::EmissionIdentity,
+    selections: &[fsl_package_base::TemporalClockSelection],
+) -> Result<NodeKey, ClauseRootUnresolved> {
+    use filament_checked::model::temporal::TemporalProfile;
+    use filament_contract_model::ClockConfiguration;
+    let unresolved = || ClauseRootUnresolved {
+        root: occurrence.clone(),
+    };
+    let record = package.checker_record();
+    let facts = record
+        .temporal_clause_facts_of(node)
+        .ok_or_else(unresolved)?;
+    if *occurrence != OccurrenceKey::new(node.identity().clone(), node.claim().clone())
+        || identity.over() != Some(node.over())
+    {
+        return Err(unresolved());
+    }
+    let profile = node.clause().profile();
+    let needs_clock = match profile {
+        TemporalProfile::InfiniteTrace => false,
+        TemporalProfile::Timed => !matches!(
+            node.clause().over().1,
+            filament_exact::ValueType::Reference(_)
+        ),
+        TemporalProfile::EventPositionFalseExtension
+        | TemporalProfile::FixedSampleFalseExtension
+        | TemporalProfile::TimestampedEventFiniteWindow => true,
+    };
+    if needs_clock {
+        let region = record
+            .checked()
+            .occurrences()
+            .resolve(node.identity(), node.claim())
+            .and_then(|location| record.region(location))
+            .ok_or_else(unresolved)?;
+        let source = region.source();
+        let mut matching = selections.iter().filter(|selection| {
+            &selection.source == source
+                && selection.declaration_span == facts.span()
+                && selection.trace.is_none()
+        });
+        let selection = matching.next().ok_or_else(unresolved)?;
+        let selected = match &selection.clock {
+            ClockConfiguration::EventPosition { .. } => {
+                TemporalProfile::EventPositionFalseExtension
+            }
+            ClockConfiguration::FixedSample { .. } => TemporalProfile::FixedSampleFalseExtension,
+            ClockConfiguration::TimestampedEvent { .. } => {
+                TemporalProfile::TimestampedEventFiniteWindow
+            }
+            ClockConfiguration::Timed { .. } => TemporalProfile::Timed,
+        };
+        if matching.next().is_some()
+            || selected != profile
+            || selection.definition.authority.as_ref() != "agent-ix"
+            || selection.definition.identity.as_ref() != profile.identity()
+        {
+            return Err(unresolved());
+        }
+    }
+    Ok(node.over().clone())
+}
+
 /// The clause root of `node`'s `claim` occurrence `occurrence`.
 fn root(
     node: NodeKey,

@@ -4,6 +4,29 @@
 use super::*;
 use ix_trace_rs::implements;
 
+// The concrete type stays private to the operations that perform emission.
+// A different writer, even of the same library name, has no access to this slot.
+#[derive(Default)]
+struct LatestEmission(RwLock<Option<Arc<Emission>>>);
+
+fn remember_emission(package: &CheckedPackage, emission: &Emission) {
+    let cache = checked_data::writer_state::<LatestEmission>(package);
+    *cache.0.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some(Arc::new(emission.clone()));
+}
+
+/// The last emission the writer recorded on this checked graph.
+pub fn remembered_emission(package: &CheckedPackage) -> Option<Arc<Emission>> {
+    let cache = checked_data::writer_state::<LatestEmission>(package);
+    let held = cache.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    held.clone()
+}
+
+/// The declared package name when this graph has a remembered emission.
+pub fn emitted_package_name(package: &CheckedPackage) -> Option<&str> {
+    remembered_emission(package).map(|_| package.checked().package_name())
+}
+
 /// Places each occurrence `check` recorded at a source region.
 pub type RegionResolver<'a> = dyn Fn(&Location) -> Option<SourceRegion> + 'a;
 
@@ -394,7 +417,7 @@ impl purpose::Run for Package<'_> {
             None => {
                 if remembers {
                     require_protocol_results_for_refusals(package)?;
-                    if let Some(emission) = package.remembered_emission() {
+                    if let Some(emission) = remembered_emission(package) {
                         return remembered_within(&emission, limits, package.checker_record());
                     }
                 }
@@ -405,7 +428,7 @@ impl purpose::Run for Package<'_> {
         require_protocol_results_for_refusals(package)?;
         let emission = emit_placed(package, request, regions, cancel, None)?;
         if remembers {
-            fsl_package_base::internal::checked_package::remember_emission(package, &emission);
+            remember_emission(package, &emission);
         }
         Ok(emission)
     }
@@ -422,10 +445,7 @@ impl purpose::Run for Package<'_> {
             && request.temporal_selections.is_none()
             && emission.omitted().is_empty()
         {
-            fsl_package_base::internal::checked_package::remember_emission(
-                operation.package,
-                &emission,
-            );
+            remember_emission(operation.package, &emission);
         }
         Ok(emission)
     }
@@ -443,7 +463,7 @@ impl purpose::Run for Dependency {
         let mut selected = request.for_purpose(Package::default());
         selected.temporal_selections = Some(request.temporal_selections.unwrap_or_default());
         let emission = <Package<'_> as purpose::Run>::over(&selected, package)?;
-        fsl_package_base::internal::checked_package::remember_emission(package, &emission);
+        remember_emission(package, &emission);
         Ok(emission)
     }
 
@@ -454,10 +474,7 @@ impl purpose::Run for Dependency {
     ) -> Self::Output<'p> {
         let emission = operation.pass(request, None)?;
         if emission.omitted().is_empty() {
-            fsl_package_base::internal::checked_package::remember_emission(
-                operation.package,
-                &emission,
-            );
+            remember_emission(operation.package, &emission);
         }
         Ok(emission)
     }

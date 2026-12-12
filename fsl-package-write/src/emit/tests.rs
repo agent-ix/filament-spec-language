@@ -3982,7 +3982,7 @@ fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
         let mut graphs = graphs.into_iter();
         let mut package = CheckedPackage::link(graphs.next().expect("the leaf graph"));
         for (level, graph) in graphs.enumerate() {
-            assert!(package.remembered_emission().is_none());
+            assert!(crate::remembered_emission(&package).is_none());
             let identity = lib(&format!("test/chain-{level}"));
             let dependency = Arc::new(package);
             package = crate::link_with(
@@ -3997,11 +3997,11 @@ fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
             let linked = package
                 .dependency_emission(&identity)
                 .expect("link snapshot");
-            let remembered = dependency.remembered_emission().expect("link emitted it");
+            let remembered = crate::remembered_emission(&dependency).expect("link emitted it");
             assert_eq!(linked.package().bytes(), remembered.package().bytes());
             assert_eq!(package.dependency_selections().len(), level + 1);
         }
-        assert!(package.remembered_emission().is_none());
+        assert!(crate::remembered_emission(&package).is_none());
         let fresh = crate::emit(&package, &crate::EmitRequest::new(ceiling()))
             .expect("the fresh root emits");
         let repeated = crate::emit(
@@ -5213,10 +5213,9 @@ fn a_node_a_state_clause_places_does_not_move_to_a_type_name() {
 #[test]
 fn a_package_remembers_its_emission_and_link_with_reuses_it() {
     let shared = Arc::new(dependency("test/units"));
-    assert!(shared.remembered_emission().is_none());
+    assert!(crate::remembered_emission(&shared).is_none());
     let first = emit_checked(&shared).expect("the dependency emits");
-    let remembered = shared
-        .remembered_emission()
+    let remembered = crate::remembered_emission(&shared)
         .expect("the emit remembers its emission");
     assert_eq!(remembered.package(), first.package());
     let again = emit_checked(&shared).expect("a repeat emit");
@@ -5245,7 +5244,7 @@ fn a_package_remembers_its_emission_and_link_with_reuses_it() {
         crate::EmitLimits::fixture(),
     )
     .expect("the root links");
-    assert!(unemitted.remembered_emission().is_some());
+    assert!(crate::remembered_emission(&unemitted).is_some());
 }
 
 /// QSL-1448: an unselected dimension package is refused rather than minted

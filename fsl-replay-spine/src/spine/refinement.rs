@@ -129,6 +129,7 @@ fn group(refusal: &CompileRefusal) -> Group {
                 | ImportViewRefusal::RootEmission { .. }
                 | ImportViewRefusal::Emission { .. }
                 | ImportViewRefusal::ArtifactIdentity { .. }
+                | ImportViewRefusal::DependencyCycle { .. }
                 | ImportViewRefusal::UnheldDependency { .. }
                 | ImportViewRefusal::Evidence { .. } => Group::Setup,
             },

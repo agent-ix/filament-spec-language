@@ -544,5 +544,5 @@ fn a_denied_explicit_owner_keeps_its_first_denial_and_reuses_no_partial_output()
         spent,
         "a fused denial spends nothing further"
     );
-    assert!(fixture.package.remembered_emission().is_none());
+    assert!(crate::remembered_emission(&fixture.package).is_none());
 }
