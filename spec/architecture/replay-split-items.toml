@@ -594,7 +594,7 @@ item = "fsl_replay_base::outcome::front_end_values::ParseReportExt"
 widened = "fsl-replay-spine"
 
 [[item]]
-item = "fsl_replay_base::outcome::label::kernel_undefined_reason"
+item = "fsl_replay_base::shared_wire::diagnostic::kernel_undefined_reason"
 widened = "fsl-replay-engine"
 
 [[item]]
@@ -602,7 +602,7 @@ item = "fsl_replay_base::outcome::locus::WireLocusExt"
 widened = "fsl-replay-outcome"
 
 [[item]]
-item = "fsl_replay_base::outcome::locus::WireNodeExt"
+item = "fsl_replay_base::shared_wire::locus::WireNodeExt"
 widened = "fsl-replay-outcome"
 
 [[item]]
@@ -1322,7 +1322,7 @@ item = "fsl_replay_base::shared_wire::SAMPLE_AUTHORITY"
 widened = "fsl-replay-spine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::bound::verdict::UndecidedCauseExt"
+item = "fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt"
 widened = "fsl-replay-outcome"
 
 [[item]]
@@ -1390,51 +1390,51 @@ item = "fsl_replay_base::shared_wire::transition::identity_octets"
 widened = "fsl-replay-spine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire"
+item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire"
 widened = "fsl-replay-engine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::deciding_node"
+item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::deciding_node"
 widened = "fsl-replay-engine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::encode_recording_into"
+item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::encode_recording_into"
 widened = "fsl-replay-certificate-check"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::equal_record_using"
+item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::equal_record_using"
 widened = "fsl-replay-engine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::of"
+item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::of"
 widened = "fsl-replay-engine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::recording"
+item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::recording"
 widened = "fsl-replay-certificate-check"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::trace_position"
+item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::trace_position"
 widened = "fsl-replay-engine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::validate"
+item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::validate"
 widened = "fsl-replay-engine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::RecordWire"
+item = "fsl_replay_base::result::wire::witness_record::RecordWire"
 widened = "fsl-replay-settle"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::RecordWire::of"
+item = "fsl_replay_base::result::wire::witness_record::RecordWire::of"
 widened = "fsl-replay-settle"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::RecordWire::read_state"
+item = "fsl_replay_base::result::wire::witness_record::RecordWire::read_state"
 widened = "fsl-replay-spine"
 
 [[item]]
-item = "fsl_replay_base::shared_wire::witness_record::RecordWire::validate_state"
+item = "fsl_replay_base::result::wire::witness_record::RecordWire::validate_state"
 widened = "fsl-replay-spine"
 
 [[item]]
