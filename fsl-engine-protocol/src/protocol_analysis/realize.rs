@@ -38,12 +38,12 @@ use fsl_package::protocol_view::ViewRefusal;
 use fsl_replay::protocol_analysis::arena::vocabulary::{ArenaNames, FindingValue, RoleStep};
 use fsl_replay::protocol_analysis::arena::{self, Arena, ArenaError, Seen};
 use fsl_replay::protocol_analysis::{
-    protocol_premises_from_view, replay_realizability_counterexample, AnalysisOutcome,
-    AnalyzerIdentity, AssessedRoot, AssessedRootDraft, BoundsDraft, BranchDefeat, Closure,
-    DeliveryPremise, InconclusiveCause, MissingMember, ObservationClass, Play, PlayStep,
-    PremiseRefusal, ProtocolAnalysisKey, ProtocolAnalysisResult, RealizabilityCounterexample,
-    RealizabilityDisagreement, RealizabilityKeyDraft, RealizabilityWitness, RoleStrategy,
-    RunBudget, RunLimit, StrategyAction, UnsupportedCause, UnsupportedSlug,
+    protocol_premises_from_view, AnalysisOutcome, AnalyzerIdentity, AssessedRoot,
+    AssessedRootDraft, BoundsDraft, BranchDefeat, Closure, DeliveryPremise, InconclusiveCause,
+    MissingMember, ObservationClass, Play, PlayStep, PremiseRefusal, ProtocolAnalysisKey,
+    ProtocolAnalysisResult, RealizabilityCounterexample, RealizabilityDisagreement,
+    RealizabilityKeyDraft, RealizabilityWitness, RoleStrategy, RunBudget, RunLimit, StrategyAction,
+    UnsupportedCause, UnsupportedSlug,
 };
 use fsl_replay::ModelCheckLimit;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -663,8 +663,25 @@ pub fn realize(
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    counterexample_replay: for<'system, 'model> fn(
+        &Arena<'system, 'model>,
+        &ProtocolAnalysisKey,
+        &AssessedRoot,
+        &RealizabilityCounterexample,
+        &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Result<(), RealizabilityDisagreement>,
+        ArenaError,
+    >,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    realize_accounted(package, request, cancel, &mut |_| {}, output_admission)
+    realize_accounted(
+        package,
+        request,
+        cancel,
+        &mut |_| {},
+        output_admission,
+        counterexample_replay,
+    )
 }
 
 #[implements("FR-621-AC-37")]
@@ -675,8 +692,26 @@ pub fn realize_accounted(
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    counterexample_replay: for<'system, 'model> fn(
+        &Arena<'system, 'model>,
+        &ProtocolAnalysisKey,
+        &AssessedRoot,
+        &RealizabilityCounterexample,
+        &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Result<(), RealizabilityDisagreement>,
+        ArenaError,
+    >,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    decide(package, request, cancel, &|_| {}, capture, output_admission)
+    decide(
+        package,
+        request,
+        cancel,
+        &|_| {},
+        capture,
+        output_admission,
+        counterexample_replay,
+    )
 }
 
 /// [`realize`] with each forced refutation passed through `edit` before the
@@ -692,6 +727,16 @@ pub fn realize_tampered(
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    counterexample_replay: for<'system, 'model> fn(
+        &Arena<'system, 'model>,
+        &ProtocolAnalysisKey,
+        &AssessedRoot,
+        &RealizabilityCounterexample,
+        &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Result<(), RealizabilityDisagreement>,
+        ArenaError,
+    >,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
     decide(
         package,
@@ -700,6 +745,7 @@ pub fn realize_tampered(
         edit,
         &mut |_| {},
         output_admission,
+        counterexample_replay,
     )
 }
 
@@ -729,6 +775,16 @@ fn decide(
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     capture: &mut dyn FnMut(RunBudget),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    counterexample_replay: for<'system, 'model> fn(
+        &Arena<'system, 'model>,
+        &ProtocolAnalysisKey,
+        &AssessedRoot,
+        &RealizabilityCounterexample,
+        &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Result<(), RealizabilityDisagreement>,
+        ArenaError,
+    >,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
     if cancel.poll() {
         return Err(RealizabilityRefusal::Cancelled(
@@ -745,7 +801,15 @@ fn decide(
         &key,
         metered(
             &meter,
-            search(admitted, budget, cancel, edit, capture, output_admission),
+            search(
+                admitted,
+                budget,
+                cancel,
+                edit,
+                capture,
+                output_admission,
+                counterexample_replay,
+            ),
         )?,
     ))
 }
@@ -758,6 +822,16 @@ fn search(
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     capture: &mut dyn FnMut(RunBudget),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    counterexample_replay: for<'system, 'model> fn(
+        &Arena<'system, 'model>,
+        &ProtocolAnalysisKey,
+        &AssessedRoot,
+        &RealizabilityCounterexample,
+        &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Result<(), RealizabilityDisagreement>,
+        ArenaError,
+    >,
 ) -> Result<Settled, RealizabilityRefusal> {
     let key = &admitted.key;
     let root = &admitted.root;
@@ -790,7 +864,13 @@ fn search(
             return Ok(Settled::Inconclusive(InconclusiveCause::Unforced));
         };
         edit(&mut counterexample);
-        return game.replayed(key, root, counterexample, output_admission);
+        return game.replayed(
+            key,
+            root,
+            counterexample,
+            output_admission,
+            counterexample_replay,
+        );
     }
     let mut strategies = Vec::new();
     let mut unforced = false;
@@ -812,7 +892,13 @@ fn search(
             } else if let Some((a, b)) = forced_pair(&held) {
                 let mut counterexample = indistinguishable(&nodes, &game, key, root, role, a, b)?;
                 edit(&mut counterexample);
-                return game.replayed(key, root, counterexample, output_admission);
+                return game.replayed(
+                    key,
+                    root,
+                    counterexample,
+                    output_admission,
+                    counterexample_replay,
+                );
             } else {
                 unforced = true;
             }
@@ -889,6 +975,16 @@ pub fn replay_counterexample(
     request: RealizabilityRequest<'_>,
     counterexample: &RealizabilityCounterexample,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    counterexample_replay: for<'system, 'model> fn(
+        &Arena<'system, 'model>,
+        &ProtocolAnalysisKey,
+        &AssessedRoot,
+        &RealizabilityCounterexample,
+        &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Result<(), RealizabilityDisagreement>,
+        ArenaError,
+    >,
 ) -> Result<Option<Result<(), RealizabilityDisagreement>>, RealizabilityRefusal> {
     let admitted = admit(package, &request)?;
     let Ok(system) = admitted.system else {
@@ -898,7 +994,7 @@ pub fn replay_counterexample(
         system: &system,
         names: admitted.names,
     };
-    Ok(Some(replay_realizability_counterexample(
+    Ok(Some(counterexample_replay(
         &arena,
         &admitted.key,
         &admitted.root,
@@ -1034,15 +1130,20 @@ impl Game<'_, '_> {
         root: &AssessedRoot,
         counterexample: RealizabilityCounterexample,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        counterexample_replay: for<'system, 'model> fn(
+            &Arena<'system, 'model>,
+            &ProtocolAnalysisKey,
+            &AssessedRoot,
+            &RealizabilityCounterexample,
+            &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Result<
+            Result<(), RealizabilityDisagreement>,
+            ArenaError,
+        >,
     ) -> Result<Settled, RealizabilityRefusal> {
         Ok(
-            match replay_realizability_counterexample(
-                &self.arena,
-                key,
-                root,
-                &counterexample,
-                output_admission,
-            )? {
+            match counterexample_replay(&self.arena, key, root, &counterexample, output_admission)?
+            {
                 Ok(()) => Settled::Refuted(counterexample),
                 Err(_) => Settled::Inconclusive(InconclusiveCause::ReplayDisagreed),
             },

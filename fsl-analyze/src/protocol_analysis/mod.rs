@@ -4,10 +4,11 @@
 pub mod conformance;
 mod item;
 mod project;
+mod realize;
 pub mod recording;
 pub mod recording_workflow_bindings;
 pub(crate) use fsl_engine_protocol::protocol_analysis::{
-    finite_replay, obligation_order, realize, recording_input, recording_request,
+    finite_replay, obligation_order, recording_input, recording_request,
 };
 
 pub(crate) use item::settle;
@@ -27,13 +28,13 @@ pub use fsl_engine_protocol::protocol_analysis::project::{
     ProjectionOutcome, ProjectionRefusal, ProjectionRequest,
 };
 pub use project::project;
-#[cfg(feature = "test-support")]
-pub use fsl_engine_protocol::protocol_analysis::realize::realize_tampered;
 pub use fsl_engine_protocol::protocol_analysis::realize::{
-    realize, replay_counterexample, replay_strategy, RealizabilityOutcome, RealizabilityRefusal,
-    RealizabilityRequest, ANALYZER,
+    replay_strategy, RealizabilityOutcome, RealizabilityRefusal, RealizabilityRequest, ANALYZER,
 };
 pub use fsl_engine_protocol::protocol_analysis::step_view::protocol_step_view;
 pub use fsl_engine_protocol::protocol_analysis::subject::{
     protocol_subject, protocol_subject_from_input, SubjectBindings, SubjectPackage, SubjectRefusal,
 };
+#[cfg(feature = "test-support")]
+pub use realize::realize_tampered;
+pub use realize::{realize, replay_counterexample};
