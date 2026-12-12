@@ -374,7 +374,7 @@ fn protocol_assumption_witness_on(
 
 fn assumption_sources_match(
     refinement: &dyn RefinementRead,
-    protocol: &crate::refinement::AbstractProtocolSystem<'_>,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     identities: &[crate::refinement::AssumptionIdentity],
 ) -> Result<bool, ReplayRefusal> {
     for identity in identities {
@@ -496,7 +496,7 @@ impl From<ReplayRefusal> for InitialClosureStop {
 fn protocol_initial_closure(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
-    protocol: &crate::refinement::AbstractProtocolSystem<'_>,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     concrete: &fsl_eval::simulation::model::ModelSimState,
     target: &[u8],
 ) -> Result<Option<InitialClosure>, InitialClosureStop> {
@@ -640,7 +640,7 @@ struct AssumptionLasso<'a> {
 fn assumption_lasso_matches(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
-    protocol: &crate::refinement::AbstractProtocolSystem<'_>,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     lasso: AssumptionLasso<'_>,
 ) -> Result<bool, ReplayRefusal> {
     let AssumptionLasso {
@@ -2633,7 +2633,7 @@ enum ProtocolHiddenGraph {
 /// configuration, or the settlement a stop or an undecided contract ends the
 /// replay with.
 fn protocol_enabled_at(
-    protocol: &crate::refinement::AbstractProtocolSystem<'_>,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     candidate: &crate::refinement::ProtocolCandidate,
 ) -> Result<Result<Vec<ModelTransition>, RefinementTraceSettlement>, ReplayRefusal> {
     let expansion = match protocol_successors(protocol, candidate) {
@@ -2674,7 +2674,7 @@ fn protocol_enabled_at(
 /// with its own enabledness and its own taken application.
 #[implements("FR-899-AC-1")]
 fn protocol_hidden_graph(
-    protocol: &crate::refinement::AbstractProtocolSystem<'_>,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
     loop_trail: &[RefinementPosition],
     loop_taken: &[Taken],
 ) -> Result<ProtocolHiddenGraph, ReplayRefusal> {

@@ -51530,7 +51530,6 @@ baseline	fsl-replay	reexport	refinement::AbstractInitial
 origin	fsl-replay	reexport	refinement::AbstractProtocolBinding
 baseline	fsl-replay	reexport	refinement::AbstractProtocolBinding
 origin	fsl-replay	reexport	refinement::AbstractProtocolSystem
-baseline	fsl-replay	reexport	refinement::AbstractProtocolSystem
 origin	fsl-replay	reexport	refinement::AssumptionIdentity
 baseline	fsl-replay	reexport	refinement::AssumptionIdentity
 origin	fsl-replay	reexport	refinement::AssumptionOrigin

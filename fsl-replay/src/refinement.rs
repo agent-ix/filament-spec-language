@@ -14,6 +14,9 @@ mod liveness;
 pub(crate) mod map;
 mod outcome;
 pub(crate) mod package;
+#[cfg(feature = "test-support")]
+pub mod protocol_system;
+#[cfg(not(feature = "test-support"))]
 pub(crate) mod protocol_system;
 mod protocol_witness;
 pub(crate) mod read;
@@ -27,12 +30,6 @@ pub(crate) use clock_enabled::ClockReadError;
 pub use clock_enabled::{loop_segments, Segment};
 pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
 // The values the base crate owns keep their `refinement` paths through the root.
-pub use self::protocol_system::vocabulary::AbstractProtocolSystem;
-#[cfg(feature = "test-support")]
-pub use self::protocol_system::{
-    protocol_bound_replay_retained, protocol_environment_fairness, protocol_initial,
-    protocol_replay_retained, protocol_replay_transitions, protocol_state_key, protocol_successors,
-};
 pub use crate::proof_result::assumption_witness::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, PairedAssumptionPath, PairedAssumptionStep, ProtocolAssumptionReason,

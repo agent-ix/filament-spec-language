@@ -619,8 +619,9 @@ pub use refinement::read::vocabulary::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
     RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
 };
+pub use refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 pub use refinement::{
-    AbstractClass, AbstractInitial, AbstractProtocolBinding, AbstractProtocolSystem,
+    AbstractClass, AbstractInitial, AbstractProtocolBinding,
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
     CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot,
