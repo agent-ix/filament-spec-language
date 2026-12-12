@@ -16,7 +16,7 @@
 //! `CheckedHybridModel` and the checked bodies of the functions its terms
 //! call, by the indices the trace carries. Neither reads source.
 
-mod certificate;
+pub(crate) mod certificate;
 mod class;
 pub(crate) mod counterexample;
 #[cfg(test)]
@@ -31,12 +31,14 @@ mod poly;
 mod poly2;
 mod rat_func;
 mod real;
+mod record;
 mod section;
 mod signal;
 #[cfg(test)]
 pub(crate) mod stack;
 mod static_replay;
 pub(crate) mod trace;
+mod vocabulary;
 
 #[cfg(test)]
 mod tests;
@@ -45,9 +47,7 @@ use filament_exact::LimitKind;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridModelIndex};
 
-pub(crate) use crate::proof_result::hybrid_record::{
-    ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay,
-};
+pub(crate) use certificate::Rule;
 pub(crate) use certificate::{box_advance, box_hull, box_tube, box_within, probe_flowpipe_claim};
 pub use certificate::{
     check_certificate, read_certificate, Acceptance, CertificateOutcome, CertificateRefusal,
@@ -64,10 +64,12 @@ pub use expand::ExpansionGap;
 pub use fsl_foundation::diagnostic::JsonPointer;
 pub use interval::{Interval, Tri};
 pub use real::{ExactReal, Root};
+pub use record::{ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay};
 pub use trace::{
     admit, ExactInterval, HybridTrace, HybridWireRefusal, TraceBefore, TraceFault, TraceJump,
     TraceRefusal, TraceState,
 };
+pub use vocabulary::UnsupportedConstruct;
 
 /// The outcome of exact replay (FR-450 "Outputs").
 #[derive(Clone, Debug, PartialEq)]

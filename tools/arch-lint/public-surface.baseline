@@ -34580,15 +34580,13 @@ origin	fsl-replay	enum	proof_result::cross_check::CrossCheckVerdict
 origin	fsl-replay	enum	proof_result::cross_check::RecordedWarningView
 baseline	fsl-replay	enum	proof_result::recorded_warning::RecordedWarningView	replaces	fsl-replay	enum	proof_result::cross_check::RecordedWarningView
 origin	fsl-replay	enum	proof_result::cross_check::SmtCrossCheckTool
-baseline	fsl-replay	enum	proof_result::hybrid_record::ExactRecord	replaces	fsl-replay	enum	hybrid_replay::ExactRecord
-baseline	fsl-replay	enum	proof_result::hybrid_record::StaticCheck	replaces	fsl-replay	enum	hybrid_replay::StaticCheck
-baseline	fsl-replay	enum	proof_result::hybrid_record::StaticReplay	replaces	fsl-replay	enum	hybrid_replay::StaticReplay
+baseline	fsl-replay	enum	hybrid_replay::record::ExactRecord	replaces	fsl-replay	enum	hybrid_replay::ExactRecord
+baseline	fsl-replay	enum	hybrid_replay::record::StaticCheck	replaces	fsl-replay	enum	hybrid_replay::StaticCheck
+baseline	fsl-replay	enum	hybrid_replay::record::StaticReplay	replaces	fsl-replay	enum	hybrid_replay::StaticReplay
 origin	fsl-replay	enum	proof_result::plugin_refusal::FslOnlyCause
-baseline	fsl-replay	enum	proof_result::plugin_refusal::FslOnlyCause
+baseline	fsl-replay	enum	proof_result::vocabulary::FslOnlyCause	replaces	fsl-replay	enum	proof_result::plugin_refusal::FslOnlyCause
 origin	fsl-replay	enum	proof_result::plugin_refusal::PluginResultRefusal
-baseline	fsl-replay	enum	proof_result::plugin_refusal::PluginResultRefusal
 origin	fsl-replay	enum	proof_result::plugin_refusal::ValueFault
-baseline	fsl-replay	enum	proof_result::plugin_refusal::ValueFault
 origin	fsl-replay	enum	proof_result::plugin_replay::PluginReplayRefusal
 baseline	fsl-replay	enum	proof_result::plugin_replay::PluginReplayRefusal
 baseline	fsl-replay	enum	proof_result::solver_basis::ClaimHorizon	replaces	fsl-replay	enum	hybrid::ClaimHorizon
@@ -36009,15 +36007,15 @@ baseline	fsl-replay	field	hybrid::provider::OptionRefusal::option
 origin	fsl-replay	field	hybrid::provider::OptionRefusal::value
 baseline	fsl-replay	field	hybrid::provider::OptionRefusal::value
 origin	fsl-replay	field	hybrid::provider::UnsupportedConstruct::form
-baseline	fsl-replay	field	hybrid::provider::UnsupportedConstruct::form
+baseline	fsl-replay	field	hybrid_replay::vocabulary::UnsupportedConstruct::form	replaces	fsl-replay	field	hybrid::provider::UnsupportedConstruct::form
 origin	fsl-replay	field	hybrid::provider::UnsupportedConstruct::mode
-baseline	fsl-replay	field	hybrid::provider::UnsupportedConstruct::mode
+baseline	fsl-replay	field	hybrid_replay::vocabulary::UnsupportedConstruct::mode	replaces	fsl-replay	field	hybrid::provider::UnsupportedConstruct::mode
 origin	fsl-replay	field	hybrid::provider::UnsupportedConstruct::site
-baseline	fsl-replay	field	hybrid::provider::UnsupportedConstruct::site
+baseline	fsl-replay	field	hybrid_replay::vocabulary::UnsupportedConstruct::site	replaces	fsl-replay	field	hybrid::provider::UnsupportedConstruct::site
 origin	fsl-replay	field	hybrid::provider::UnsupportedConstruct::term
-baseline	fsl-replay	field	hybrid::provider::UnsupportedConstruct::term
+baseline	fsl-replay	field	hybrid_replay::vocabulary::UnsupportedConstruct::term	replaces	fsl-replay	field	hybrid::provider::UnsupportedConstruct::term
 origin	fsl-replay	field	hybrid::provider::UnsupportedConstruct::variable
-baseline	fsl-replay	field	hybrid::provider::UnsupportedConstruct::variable
+baseline	fsl-replay	field	hybrid_replay::vocabulary::UnsupportedConstruct::variable	replaces	fsl-replay	field	hybrid::provider::UnsupportedConstruct::variable
 origin	fsl-replay	field	hybrid_replay::ExpressionLocus::site
 baseline	fsl-replay	field	hybrid_replay::ExpressionLocus::site
 origin	fsl-replay	field	hybrid_replay::ExpressionLocus::term
@@ -37869,8 +37867,8 @@ origin	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::refusal
 baseline	fsl-replay	field	proof_result::cross_check_vocabulary::CrossCheckRefused::refusal	replaces	fsl-replay	field	proof_result::cross_check::CrossCheckRefused::refusal
 baseline	fsl-replay	field	proof_result::cross_check_vocabulary::CrossCheck::tool	replaces	fsl-replay	field	proof_result::cross_check::CrossCheck::tool
 baseline	fsl-replay	field	proof_result::cross_check_vocabulary::CrossCheck::verdict	replaces	fsl-replay	field	proof_result::cross_check::CrossCheck::verdict
-baseline	fsl-replay	field	proof_result::hybrid_record::ReplayRecord::exact	replaces	fsl-replay	field	hybrid_replay::ReplayRecord::exact
-baseline	fsl-replay	field	proof_result::hybrid_record::ReplayRecord::static_outcome	replaces	fsl-replay	field	hybrid_replay::ReplayRecord::static_outcome
+baseline	fsl-replay	field	hybrid_replay::record::ReplayRecord::exact	replaces	fsl-replay	field	hybrid_replay::ReplayRecord::exact
+baseline	fsl-replay	field	hybrid_replay::record::ReplayRecord::static_outcome	replaces	fsl-replay	field	hybrid_replay::ReplayRecord::static_outcome
 origin	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused::original
 baseline	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused::original
 origin	fsl-replay	field	proof_result::plugin_refusal::PluginInconclusiveRefused::refusal
@@ -43011,22 +43009,18 @@ baseline	fsl-replay	method	proof_result::recorded_warning::TerminalRecord::cross
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::from_smt_settlement
 origin	fsl-replay	method	proof_result::cross_check::TerminalRecord::with_cross_check
 baseline	fsl-replay	method	proof_result::cross_check_vocabulary::SmtCrossCheckTool::name	replaces	fsl-replay	method	proof_result::cross_check::SmtCrossCheckTool::name
-baseline	fsl-replay	method	proof_result::hybrid_record::ExactCheck::number	replaces	fsl-replay	method	hybrid_replay::ExactCheck::number
-baseline	fsl-replay	method	proof_result::hybrid_record::StaticCheck::number	replaces	fsl-replay	method	hybrid_replay::StaticCheck::number
+baseline	fsl-replay	method	hybrid_replay::record::ExactCheck::number	replaces	fsl-replay	method	hybrid_replay::ExactCheck::number
+baseline	fsl-replay	method	hybrid_replay::record::StaticCheck::number	replaces	fsl-replay	method	hybrid_replay::StaticCheck::number
 origin	fsl-replay	method	proof_result::plugin::TerminalRecord::from_hybrid_plugin_proof
 origin	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_counterexample
 origin	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_inconclusive
 origin	fsl-replay	method	proof_result::plugin::TerminalRecord::from_plugin_proof
 origin	fsl-replay	method	proof_result::plugin_refusal::FslOnlyCause::as_str
-baseline	fsl-replay	method	proof_result::plugin_refusal::FslOnlyCause::as_str
+baseline	fsl-replay	method	proof_result::vocabulary::FslOnlyCause::as_str	replaces	fsl-replay	method	proof_result::plugin_refusal::FslOnlyCause::as_str
 origin	fsl-replay	method	proof_result::plugin_refusal::PluginResultRefusal::catalog
-baseline	fsl-replay	method	proof_result::plugin_refusal::PluginResultRefusal::catalog
 origin	fsl-replay	method	proof_result::plugin_refusal::PluginResultRefusal::diagnostic
-baseline	fsl-replay	method	proof_result::plugin_refusal::PluginResultRefusal::diagnostic
 origin	fsl-replay	method	proof_result::plugin_refusal::PluginResultRefusal::record
-baseline	fsl-replay	method	proof_result::plugin_refusal::PluginResultRefusal::record
 origin	fsl-replay	method	proof_result::plugin_refusal::ValueFault::as_str
-baseline	fsl-replay	method	proof_result::plugin_refusal::ValueFault::as_str
 origin	fsl-replay	method	proof_result::plugin_replay::PluginReplayContext::new
 baseline	fsl-replay	method	proof_result::plugin_replay::PluginReplayContext::new
 origin	fsl-replay	method	proof_result::plugin_replay::PluginReplayContext::request
@@ -52991,7 +52985,7 @@ baseline	fsl-replay	struct	hybrid::provider::HybridSolveRequest
 origin	fsl-replay	struct	hybrid::provider::OptionRefusal
 baseline	fsl-replay	struct	hybrid::provider::OptionRefusal
 origin	fsl-replay	struct	hybrid::provider::UnsupportedConstruct
-baseline	fsl-replay	struct	hybrid::provider::UnsupportedConstruct
+baseline	fsl-replay	struct	hybrid_replay::vocabulary::UnsupportedConstruct	replaces	fsl-replay	struct	hybrid::provider::UnsupportedConstruct
 origin	fsl-replay	struct	hybrid_replay::ReplayRecord
 origin	fsl-replay	struct	hybrid_replay::UndefinedInstant
 baseline	fsl-replay	struct	hybrid_replay::UndefinedInstant
@@ -53429,7 +53423,7 @@ baseline	fsl-replay	struct	proof_result::certificate_refusals::TaskProductWireEr
 origin	fsl-replay	struct	proof_result::cross_check::CrossCheck
 origin	fsl-replay	struct	proof_result::cross_check::CrossCheckRefused
 baseline	fsl-replay	struct	proof_result::cross_check_vocabulary::CrossCheckRefused	replaces	fsl-replay	struct	proof_result::cross_check::CrossCheckRefused
-baseline	fsl-replay	struct	proof_result::hybrid_record::ReplayRecord	replaces	fsl-replay	struct	hybrid_replay::ReplayRecord
+baseline	fsl-replay	struct	hybrid_replay::record::ReplayRecord	replaces	fsl-replay	struct	hybrid_replay::ReplayRecord
 origin	fsl-replay	struct	proof_result::plugin_refusal::PluginInconclusiveRefused
 baseline	fsl-replay	struct	proof_result::plugin_refusal::PluginInconclusiveRefused
 origin	fsl-replay	struct	proof_result::plugin_replay::PluginReplayContext
@@ -57129,58 +57123,46 @@ origin	fsl-replay	variant	proof_result::cross_check::SmtCrossCheckTool::Z3
 baseline	fsl-replay	variant	proof_result::cross_check_vocabulary::CrossCheckRefusal::EmptyTool	replaces	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::EmptyTool
 baseline	fsl-replay	variant	proof_result::cross_check_vocabulary::CrossCheckRefusal::NoTableRow	replaces	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::NoTableRow
 baseline	fsl-replay	variant	proof_result::cross_check_vocabulary::CrossCheckRefusal::NotAnSmtProof	replaces	fsl-replay	variant	proof_result::cross_check::CrossCheckRefusal::NotAnSmtProof
-baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Dwell	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Dwell
-baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Initial	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Initial
-baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Jump	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Jump
-baseline	fsl-replay	variant	proof_result::hybrid_record::ExactCheck::Loop	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Loop
-baseline	fsl-replay	variant	proof_result::hybrid_record::ExactRecord::NotExact	replaces	fsl-replay	variant	hybrid_replay::ExactRecord::NotExact
-baseline	fsl-replay	variant	proof_result::hybrid_record::ExactRecord::NotReproduced	replaces	fsl-replay	variant	hybrid_replay::ExactRecord::NotReproduced
-baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::End	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::End
-baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Initial	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Initial
-baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Invariant	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Invariant
-baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Jump	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Jump
-baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Loop	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Loop
-baseline	fsl-replay	variant	proof_result::hybrid_record::StaticCheck::Time	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Time
-baseline	fsl-replay	variant	proof_result::hybrid_record::StaticReplay::Consistent	replaces	fsl-replay	variant	hybrid_replay::StaticReplay::Consistent
-baseline	fsl-replay	variant	proof_result::hybrid_record::StaticReplay::Inconsistent	replaces	fsl-replay	variant	hybrid_replay::StaticReplay::Inconsistent
+baseline	fsl-replay	variant	hybrid_replay::record::ExactCheck::Dwell	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Dwell
+baseline	fsl-replay	variant	hybrid_replay::record::ExactCheck::Initial	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Initial
+baseline	fsl-replay	variant	hybrid_replay::record::ExactCheck::Jump	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Jump
+baseline	fsl-replay	variant	hybrid_replay::record::ExactCheck::Loop	replaces	fsl-replay	variant	hybrid_replay::ExactCheck::Loop
+baseline	fsl-replay	variant	hybrid_replay::record::ExactRecord::NotExact	replaces	fsl-replay	variant	hybrid_replay::ExactRecord::NotExact
+baseline	fsl-replay	variant	hybrid_replay::record::ExactRecord::NotReproduced	replaces	fsl-replay	variant	hybrid_replay::ExactRecord::NotReproduced
+baseline	fsl-replay	variant	hybrid_replay::record::StaticCheck::End	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::End
+baseline	fsl-replay	variant	hybrid_replay::record::StaticCheck::Initial	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Initial
+baseline	fsl-replay	variant	hybrid_replay::record::StaticCheck::Invariant	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Invariant
+baseline	fsl-replay	variant	hybrid_replay::record::StaticCheck::Jump	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Jump
+baseline	fsl-replay	variant	hybrid_replay::record::StaticCheck::Loop	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Loop
+baseline	fsl-replay	variant	hybrid_replay::record::StaticCheck::Time	replaces	fsl-replay	variant	hybrid_replay::StaticCheck::Time
+baseline	fsl-replay	variant	hybrid_replay::record::StaticReplay::Consistent	replaces	fsl-replay	variant	hybrid_replay::StaticReplay::Consistent
+baseline	fsl-replay	variant	hybrid_replay::record::StaticReplay::Inconsistent	replaces	fsl-replay	variant	hybrid_replay::StaticReplay::Inconsistent
 origin	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::KaniVacuousProof
-baseline	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::KaniVacuousProof
+baseline	fsl-replay	variant	proof_result::vocabulary::FslOnlyCause::KaniVacuousProof	replaces	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::KaniVacuousProof
 origin	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::PremiseUnproved
-baseline	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::PremiseUnproved
+baseline	fsl-replay	variant	proof_result::vocabulary::FslOnlyCause::PremiseUnproved	replaces	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::PremiseUnproved
 origin	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ProofNotCertified
-baseline	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ProofNotCertified
+baseline	fsl-replay	variant	proof_result::vocabulary::FslOnlyCause::ProofNotCertified	replaces	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ProofNotCertified
 origin	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ProviderAnswerUnconfirmed
-baseline	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ProviderAnswerUnconfirmed
+baseline	fsl-replay	variant	proof_result::vocabulary::FslOnlyCause::ProviderAnswerUnconfirmed	replaces	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ProviderAnswerUnconfirmed
 origin	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ReplayParity
-baseline	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ReplayParity
+baseline	fsl-replay	variant	proof_result::vocabulary::FslOnlyCause::ReplayParity	replaces	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ReplayParity
 origin	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ReplayRefused
-baseline	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ReplayRefused
+baseline	fsl-replay	variant	proof_result::vocabulary::FslOnlyCause::ReplayRefused	replaces	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::ReplayRefused
 origin	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::TransferNotPreserving
-baseline	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::TransferNotPreserving
+baseline	fsl-replay	variant	proof_result::vocabulary::FslOnlyCause::TransferNotPreserving	replaces	fsl-replay	variant	proof_result::plugin_refusal::FslOnlyCause::TransferNotPreserving
 origin	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::CertificationNotTrusted
-baseline	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::CertificationNotTrusted
 origin	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::CoreOnlyBasis
-baseline	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::CoreOnlyBasis
 origin	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::FslOnlyCause
-baseline	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::FslOnlyCause
 origin	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::Malformed
-baseline	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::Malformed
 origin	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::MissingCounterexample
-baseline	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::MissingCounterexample
 origin	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::MissingMember
-baseline	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::MissingMember
 origin	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::UnknownMember
-baseline	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::UnknownMember
 origin	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::UnknownSpelling
-baseline	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::UnknownSpelling
 origin	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::Unsupported
-baseline	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::Unsupported
 origin	fsl-replay	variant	proof_result::plugin_refusal::ValueFault::InvalidValue
-baseline	fsl-replay	variant	proof_result::plugin_refusal::ValueFault::InvalidValue
 origin	fsl-replay	variant	proof_result::plugin_refusal::ValueFault::MissingMember
-baseline	fsl-replay	variant	proof_result::plugin_refusal::ValueFault::MissingMember
 origin	fsl-replay	variant	proof_result::plugin_refusal::ValueFault::WrongValueKind
-baseline	fsl-replay	variant	proof_result::plugin_refusal::ValueFault::WrongValueKind
 origin	fsl-replay	variant	proof_result::plugin_replay::PluginReplayRefusal::DuplicateBoundKey
 baseline	fsl-replay	variant	proof_result::plugin_replay::PluginReplayRefusal::DuplicateBoundKey
 origin	fsl-replay	variant	proof_result::plugin_replay::PluginReplayRefusal::Fault
@@ -73145,3 +73127,21 @@ baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_prob
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
 # active fingerprint: 0x78d1cff7d3ed2523
+baseline	fsl-replay	enum	proof_result::vocabulary::PluginResultRefusal	replaces	fsl-replay	enum	proof_result::plugin_refusal::PluginResultRefusal
+baseline	fsl-replay	enum	proof_result::vocabulary::ValueFault	replaces	fsl-replay	enum	proof_result::plugin_refusal::ValueFault
+baseline	fsl-replay	method	proof_result::vocabulary::PluginResultRefusal::catalog	replaces	fsl-replay	method	proof_result::plugin_refusal::PluginResultRefusal::catalog
+baseline	fsl-replay	method	proof_result::vocabulary::PluginResultRefusal::diagnostic	replaces	fsl-replay	method	proof_result::plugin_refusal::PluginResultRefusal::diagnostic
+baseline	fsl-replay	method	proof_result::vocabulary::PluginResultRefusal::record	replaces	fsl-replay	method	proof_result::plugin_refusal::PluginResultRefusal::record
+baseline	fsl-replay	method	proof_result::vocabulary::ValueFault::as_str	replaces	fsl-replay	method	proof_result::plugin_refusal::ValueFault::as_str
+baseline	fsl-replay	variant	proof_result::vocabulary::PluginResultRefusal::CertificationNotTrusted	replaces	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::CertificationNotTrusted
+baseline	fsl-replay	variant	proof_result::vocabulary::PluginResultRefusal::CoreOnlyBasis	replaces	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::CoreOnlyBasis
+baseline	fsl-replay	variant	proof_result::vocabulary::PluginResultRefusal::FslOnlyCause	replaces	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::FslOnlyCause
+baseline	fsl-replay	variant	proof_result::vocabulary::PluginResultRefusal::Malformed	replaces	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::Malformed
+baseline	fsl-replay	variant	proof_result::vocabulary::PluginResultRefusal::MissingCounterexample	replaces	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::MissingCounterexample
+baseline	fsl-replay	variant	proof_result::vocabulary::PluginResultRefusal::MissingMember	replaces	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::MissingMember
+baseline	fsl-replay	variant	proof_result::vocabulary::PluginResultRefusal::UnknownMember	replaces	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::UnknownMember
+baseline	fsl-replay	variant	proof_result::vocabulary::PluginResultRefusal::UnknownSpelling	replaces	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::UnknownSpelling
+baseline	fsl-replay	variant	proof_result::vocabulary::PluginResultRefusal::Unsupported	replaces	fsl-replay	variant	proof_result::plugin_refusal::PluginResultRefusal::Unsupported
+baseline	fsl-replay	variant	proof_result::vocabulary::ValueFault::InvalidValue	replaces	fsl-replay	variant	proof_result::plugin_refusal::ValueFault::InvalidValue
+baseline	fsl-replay	variant	proof_result::vocabulary::ValueFault::MissingMember	replaces	fsl-replay	variant	proof_result::plugin_refusal::ValueFault::MissingMember
+baseline	fsl-replay	variant	proof_result::vocabulary::ValueFault::WrongValueKind	replaces	fsl-replay	variant	proof_result::plugin_refusal::ValueFault::WrongValueKind

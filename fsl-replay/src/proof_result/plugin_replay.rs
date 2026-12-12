@@ -18,13 +18,13 @@ use std::sync::Arc;
 
 use super::settling::{settled_record, SettledEvidence};
 use super::{InconclusiveCause, TerminalRecord, TerminalValue};
-use crate::spine::call_site::value_identity::IdentityEncodeError;
 use crate::execute::{process_provider_obligation, BoundEntries};
 use crate::identity::{DeclaredDomain, DefinitionSourceRef};
 use crate::limits::spine_limits::is_replay_wire_stage_setting;
 use crate::limits::CallerLimits;
 use crate::outcome::OutcomeDiagnostic;
 use crate::request::{DependencyEntryWire, ReplayRequestWire, StateEnvironment};
+use crate::spine::call_site::value_identity::IdentityEncodeError;
 use crate::spine::{AdmittedModels, CheckedUnit, EmittedUnit};
 use crate::witness::{CanonicalAssignment, ReplaySource};
 use filament_checked::model::capability::Capability;

@@ -380,10 +380,10 @@ pub use filament_checked::integer_division::AdmittedIntegerDivision;
 pub use fsl_semantics::check::admit_integer_division;
 pub use fsl_semantics::value::{DefinitionReference, DefinitionRole};
 
-pub use crate::proof_result::hybrid_record::{
+pub use crate::hybrid_replay::{
     ExactCheck, ExactRecord, ReplayRecord, StaticCheck, StaticReplay,
 };
-pub use crate::proof_result::solver_basis::BoundDimension;
+pub use crate::proof_result::bound_dimension::BoundDimension;
 pub use crate::proof_result::solver_basis::ClaimHorizon;
 pub use crate::proof_result::solver_basis::NegativeHorizon;
 pub use crate::proof_result::solver_basis::SolverCoverage;

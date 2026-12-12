@@ -425,8 +425,7 @@ impl TerminalRecordSettlement for TerminalRecord {
         item: &crate::ObligationIdentity,
         reproduced: &crate::ReproducedProbabilityWitness,
     ) -> Option<Self> {
-        (item == &reproduced.evidence().item)
-            .then(|| refuted_record(request_index, backend, None))
+        (item == &reproduced.evidence().item).then(|| refuted_record(request_index, backend, None))
     }
     fn refuted_by_timed_chain(
         request_index: RequestIndex,
@@ -434,8 +433,7 @@ impl TerminalRecordSettlement for TerminalRecord {
         item: &crate::ObligationIdentity,
         reproduced: &crate::ReproducedTimedChain,
     ) -> Option<Self> {
-        (item == reproduced.item())
-            .then(|| refuted_record(request_index, backend, None))
+        (item == reproduced.item()).then(|| refuted_record(request_index, backend, None))
     }
     fn refuted_by_finite_hyper(
         request_index: RequestIndex,
@@ -495,7 +493,11 @@ impl TerminalRecordSettlement for TerminalRecord {
 
 /// The record of a value whose `refuted` form the caller has already tied to
 /// the counterexample its settlement retains.
-fn of_value(request_index: RequestIndex, backend: BackendId, value: TerminalValue) -> TerminalRecord {
+fn of_value(
+    request_index: RequestIndex,
+    backend: BackendId,
+    value: TerminalValue,
+) -> TerminalRecord {
     if matches!(value.native_value(), TerminalValue::Refuted) {
         refuted_record(request_index, backend, None)
     } else {

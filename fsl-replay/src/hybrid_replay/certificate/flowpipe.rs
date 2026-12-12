@@ -20,7 +20,7 @@ use super::machine::{
 };
 use super::wire::WireStep;
 use super::{names, reject, shaped, step_pointer, At, Fail, ProofCoverage, Rule};
-use crate::hybrid::BoundDimension;
+use crate::proof_result::bound_dimension::BoundDimension;
 
 struct St {
     mode: usize,

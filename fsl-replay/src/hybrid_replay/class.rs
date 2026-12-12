@@ -13,8 +13,8 @@ use std::ops::ControlFlow;
 
 use super::counterexample::TermLocus;
 use super::expand::{Exp, Expander};
+use super::UnsupportedConstruct;
 use super::{ExpressionSite, HybridReplayMeter, HybridReplayRefusal};
-use crate::hybrid::UnsupportedConstruct;
 
 /// Whether a term is read as a number or as a Boolean.
 #[derive(Clone, Copy)]

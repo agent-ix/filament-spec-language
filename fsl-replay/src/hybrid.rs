@@ -9,9 +9,10 @@
 //! ([`SolverResult::settle`]), and a provider's own claim about its
 //! soundness is never read: [`SolverMethod`] has no such field.
 
+pub(crate) use crate::proof_result::bound_dimension::BoundDimension;
 pub(crate) use crate::proof_result::solver_basis::{
-    BoundDimension, ClaimHorizon, NegativeHorizon, SolverCoverage, SolverHorizon, SolverMethod,
-    SolverOutcome, SolverStop,
+    ClaimHorizon, NegativeHorizon, SolverCoverage, SolverHorizon, SolverMethod, SolverOutcome,
+    SolverStop,
 };
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use ix_trace_rs::implements;
@@ -40,6 +41,7 @@ use fsl_semantics::check::{CheckedHybridClaim, HybridClock, HybridHorizon};
 mod locus;
 mod process_request;
 mod provider;
+pub use crate::hybrid_replay::UnsupportedConstruct;
 pub use locus::{hybrid_locus_site, hybrid_locus_wire};
 pub use process_request::{
     AdmittedHybridProcessItem, AdmittedHybridProcessRequest, HybridProcessDependency,
@@ -49,7 +51,7 @@ pub use process_request::{
 pub use provider::{
     check_exact_hybrid_plan_certificate, HybridAnswer, HybridEntryRefusal, HybridPlanAnswer,
     HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest, HybridPlanVerdict,
-    HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal, UnsupportedConstruct,
+    HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal,
 };
 
 /// FSpec FR-193's table: whether the method, outcome and coverage form a sound
