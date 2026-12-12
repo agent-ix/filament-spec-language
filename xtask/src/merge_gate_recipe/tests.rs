@@ -629,7 +629,7 @@ fn churn_regression_paths_select_their_exact_tagged_guards() {
     let model = plan(workspace_root(), &["fsl-eval/src/simulation/model.rs"]);
     assert!(model.selectors.iter().any(|selector| {
         selector.package == "fsl-analyze"
-            && selector.target == TestTarget::Integration("it_model_check".to_owned())
+            && selector.target == TestTarget::Integration("it_protocol".to_owned())
             && selector.filter.as_deref()
                 == Some("protocol_bounded_lasso::echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps")
             && selector.exact
