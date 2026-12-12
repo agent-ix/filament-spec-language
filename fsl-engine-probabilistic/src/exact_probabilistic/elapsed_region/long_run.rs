@@ -8,7 +8,9 @@
 use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_exact::{IntegerDecimalBudget, Reservation};
 use fsl_eval::simulation::model::{GuardedStep, ModelKeyError, TimedSystem};
-use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
+#[cfg(test)]
+use fsl_replay::ProbabilityKeyAdmission;
+use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 

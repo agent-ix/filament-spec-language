@@ -4,7 +4,9 @@
 use crate::exact_probabilistic::route::ProbabilityFunding;
 use filament_exact::{IntegerDecimalBudget, Reservation};
 use fsl_eval::simulation::model::ModelKeyError;
-use fsl_replay::{ClockPlace, ProbabilityDocumentError, ProbabilityKeyAdmission, Schedule};
+#[cfg(test)]
+use fsl_replay::ProbabilityKeyAdmission;
+use fsl_replay::{ClockPlace, ProbabilityDocumentError, Schedule};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 

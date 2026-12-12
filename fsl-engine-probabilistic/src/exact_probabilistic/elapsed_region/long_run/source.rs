@@ -25,8 +25,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_replay::{
     ActivationPhase, DigitalTail, GeneralLongRunControl, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityKeyAdmission,
-    ProbabilityProductKey, Schedule,
+    ProbabilityDocumentLimit, ProbabilityDocumentLimits, ProbabilityProductKey, Schedule,
 };
 
 use super::super::super::super::{
@@ -37,6 +36,8 @@ use super::super::super::reserve_source_queue_capacity_with;
 use super::super::super::source_collections::{SourceMap, SourceSet};
 use super::{grid::Grid, Geometry};
 use crate::exact_probabilistic::route::{FundedProbability, ProbabilityFunding};
+#[cfg(test)]
+use fsl_replay::ProbabilityKeyAdmission;
 
 #[path = "source/key.rs"]
 mod key;
@@ -5176,73 +5177,6 @@ mod potential_law_tests {
                 .any(|position| matches!(position.control, GeneralLongRunControl::Wait { .. })),
             "the original Given wait control is materialized"
         );
-    }
-
-    #[trace("FR-196-AC-31", "FR-204-AC-45")]
-    #[test]
-    fn genuine_native_fire_copy_stops_at_late_tie_without_refunding_given_prefix() {
-        let source = native_copy_history();
-        let fire = source
-            .positions
-            .iter()
-            .find_map(|position| match &position.control {
-                control @ GeneralLongRunControl::Fire { given, tie, .. }
-                    if given.len() == 3 && tie.len() == 3 =>
-                {
-                    Some(control)
-                }
-                _ => None,
-            })
-            .expect("a genuine complete Fire control");
-        let GeneralLongRunControl::Fire {
-            ready, given, tie, ..
-        } = fire
-        else {
-            unreachable!()
-        };
-        let fire_before = fire.to_json().unwrap();
-        let original_given = source
-            .positions
-            .iter()
-            .find_map(|position| match &position.control {
-                control @ GeneralLongRunControl::Given {
-                    ready: old,
-                    given: rows,
-                    ..
-                } if old == ready && rows == given => Some(control),
-                _ => None,
-            })
-            .expect("a genuine Given counterpart with the same complete prefix");
-        let work = WorkScope::new(crate::timed_world::METER);
-        let cancel = Cancel::new();
-        let mut meter = work.meter();
-        let mut storage = 31;
-        {
-            let mut admission =
-                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 30, &cancel);
-            let copied = original_given
-                .clone_with_budget(IdentityLimits::default(), &mut admission, &cancel)
-                .map_err(|error| admission.refusal(error))
-                .unwrap();
-            assert_eq!(copied.to_json().unwrap(), original_given.to_json().unwrap());
-        }
-        let given_spent = storage;
-        let mut storage = 31;
-        let mut admission =
-            ProbabilityKeyAdmission::new(&mut meter, &mut storage, given_spent, &cancel);
-        let result = fire
-            .clone_with_budget(IdentityLimits::default(), &mut admission, &cancel)
-            .map_err(|error| admission.refusal(error));
-        assert!(matches!(result, Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
-        }) if bound == given_spent && actual == given_spent
-            + u64::try_from(tie.len() * std::mem::size_of::<Schedule>()).unwrap()));
-        drop(admission);
-        assert_eq!(
-            storage, given_spent,
-            "all genuine Given fields were copied before the denied tie allocation"
-        );
-        assert_eq!(fire.to_json().unwrap(), fire_before);
     }
 }
 

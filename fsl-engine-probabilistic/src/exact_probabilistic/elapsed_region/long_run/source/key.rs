@@ -5,8 +5,8 @@ use filament_exact::{Cancel, IntegerDecimalBudget, ObjectReference, Reservation}
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay::{
-    ClaimClock, ClockPlace, Corner, ProbabilityDocumentError, ProbabilityKeyAdmission,
-    ProbabilityProductKey, RegionClock, RegionKey,
+    ClaimClock, ClockPlace, Corner, ProbabilityDocumentError, ProbabilityProductKey, RegionClock,
+    RegionKey,
 };
 use ix_trace_rs::implements;
 

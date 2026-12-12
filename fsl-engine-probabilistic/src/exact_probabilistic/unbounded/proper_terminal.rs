@@ -5,7 +5,7 @@ use super::*;
 use crate::exact_probabilistic::route::{ProbabilityFunding, ProbabilityOperations};
 use filament_exact::{IntegerDecimalBudget, RationalArithmetic, Reservation};
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget};
-use fsl_replay::{ProbabilityDocumentError, ProbabilityKeyAdmission};
+use fsl_replay::ProbabilityDocumentError;
 
 fn denied<'fund>(admission: &mut impl ProbabilityFunding<'fund>) -> UnboundedError {
     match admission.refusal(ModelKeyError::Denied) {
