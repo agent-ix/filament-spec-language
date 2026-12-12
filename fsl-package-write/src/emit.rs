@@ -242,8 +242,7 @@ pub fn link_with_prepared(
     Ok(package)
 }
 
-/// The imported package's emission, checked to hold complete bytes under the
-/// imported library name. A remembered emission is reused when available.
+/// Reuse or emit complete bytes for the selected graph under its imported name.
 #[cfg(feature = "std")]
 fn check_dependency_emission(
     import: &Import,

@@ -1749,7 +1749,7 @@ fn mixed_closure_refuses_an_active_dependency_before_reading_bytes() {
     assert_eq!(crate::read::strict_read_count(), before);
 }
 
-#[trace("FR-640-AC-17", "FR-264-AC-7")]
+#[trace("FR-640-AC-17")]
 #[test]
 fn a_diamond_reads_each_completed_dependency_once() {
     let shared = dependency("test/shared", POSITIVE);
