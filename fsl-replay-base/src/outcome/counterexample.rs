@@ -1533,19 +1533,21 @@ fn read_protocol_subject(
     })
 }
 
-fn rational(value: &Rational) -> Json {
+pub(crate) fn rational(value: &Rational) -> Json {
     json!({
         "numerator": value.numerator().to_string(),
         "denominator": value.denominator().to_string(),
     })
 }
 
-fn state(key: &fsl_eval::simulation::StateKey) -> Result<Json, CounterexampleWireError> {
+pub(crate) fn state(key: &fsl_eval::simulation::StateKey) -> Result<Json, CounterexampleWireError> {
     serde_json::to_value(StateLocus::from(key))
         .map_err(|_| CounterexampleWireError::Unspelled("state key"))
 }
 
-fn model_transition(identity: &ModelTransition) -> Result<Json, CounterexampleWireError> {
+pub(crate) fn model_transition(
+    identity: &ModelTransition,
+) -> Result<Json, CounterexampleWireError> {
     serde_json::to_value(TransitionIdentity::borrowed(identity))
         .map_err(|_| CounterexampleWireError::Unspelled("transition"))
 }
@@ -1722,253 +1724,11 @@ fn undefined(
 
 /// The FR-410 `where` of an undefined sample: its test, trace, position and
 /// state. FR-364's `locus` is not here: the verdict does not hold the claim.
-pub(super) fn sampled_undefined_wire(
-    undefined: &crate::statistical::SampledUndefined,
-) -> Result<Json, CounterexampleWireError> {
-    let site = &undefined.evaluation.site;
-    Ok(json!({
-        "type": "undefined-evaluation",
-        "where": {
-            "position": site.position,
-            "state_key": state(&site.state_key)?,
-            "test": undefined.test,
-            "trace_index": undefined.trace.to_string(),
-        },
-        "cause": undefined_reason(&undefined.evaluation.cause),
-    }))
-}
-
 /// A `binding` member (FSpec FR-410): the typed reference, or `null`.
 #[implements("FR-267-AC-32")]
 #[doc(hidden)]
-pub fn binding_wire(
-    binding: Option<&ObjectReference>,
-) -> Result<Json, CounterexampleWireError> {
+pub fn binding_wire(binding: Option<&ObjectReference>) -> Result<Json, CounterexampleWireError> {
     binding.map_or(Ok(Json::Null), typed_reference)
-}
-
-/// The declarations of the sampled subject a witness is spelled with.
-pub trait WitnessDeclarations {
-    /// `value` in FSpec FR-181 typed canonical form; `None` when it has none.
-    fn typed_value(&self, value: &filament_exact::Value) -> Option<Json>;
-
-    /// `transition` as an FSpec FR-181 transition identity; `None` when a
-    /// member of it has no spelling.
-    fn transition(&self, transition: &ModelTransition) -> Option<Json>;
-
-    /// `transition` without its random arguments (ADR-024 PM-2); `None` for
-    /// an operation the subject does not apply.
-    fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition>;
-}
-
-/// [`WitnessDeclarations`] over a sampled model subject: the engine's typed
-/// form of each value and transition, its object identities spelled by the
-/// shared FSpec FR-181 writer.
-pub struct SampledSpelling<'s, 'r> {
-    system: &'s fsl_eval::simulation::model::ModelSystem<'r>,
-}
-
-impl<'s, 'r> SampledSpelling<'s, 'r> {
-    /// Spell with the declarations of the subject that was sampled.
-    pub fn new(system: &'s fsl_eval::simulation::model::ModelSystem<'r>) -> Self {
-        Self { system }
-    }
-}
-
-impl WitnessDeclarations for SampledSpelling<'_, '_> {
-    fn typed_value(&self, value: &filament_exact::Value) -> Option<Json> {
-        let mut written = self.system.typed_value(value)?;
-        write_reference_identities(&mut written, "").ok()?;
-        Some(written)
-    }
-
-    fn transition(&self, transition: &ModelTransition) -> Option<Json> {
-        model_transition(transition).ok()
-    }
-
-    fn scheduled(&self, transition: &ModelTransition) -> Option<ModelTransition> {
-        self.system.scheduled_transition(transition)
-    }
-}
-
-/// The scheduled identity of `transition`, spelled.
-fn scheduled_wire(
-    transition: &ModelTransition,
-    declarations: &dyn WitnessDeclarations,
-) -> Option<Json> {
-    declarations.transition(&declarations.scheduled(transition)?)
-}
-
-/// One sampled witness step (FSpec FR-410 "Sampled witness"): its transition
-/// and post-state, its scheduled identity, its random values, its delay over
-/// a timed subject, every draw it consumed in consumption order and its
-/// rewards. A stutter step is the `stutter` arm with no draw and no reward.
-///
-/// The error is the pointer, rooted at the step, of the first member with no
-/// spelling.
-#[implements("FSpec-FR-410-AC-6")]
-fn sampled_step_wire(
-    step: &fsl_eval::simulation::SampledStep,
-    declarations: &dyn WitnessDeclarations,
-) -> Result<Json, super::UnspelledMember> {
-    use fsl_eval::simulation::model::TransitionId;
-    use fsl_eval::simulation::DrawValue;
-    let post_state =
-        state(&step.post_state).map_err(|_| super::UnspelledMember::new("/post_state"))?;
-    let TransitionId::Operation(transition) = &step.transition else {
-        return Ok(json!({
-            "transition": {"type": "stutter"},
-            "post_state": post_state,
-            "scheduled": {"type": "stutter"},
-            "random": [],
-            "draws": [],
-            "rewards": [],
-        }));
-    };
-    let identity = declarations
-        .transition(transition)
-        .ok_or_else(|| super::UnspelledMember::new("/transition".to_owned()))?;
-    let scheduled = scheduled_wire(transition, declarations)
-        .ok_or_else(|| super::UnspelledMember::new("/scheduled".to_owned()))?;
-    let mut random = Vec::with_capacity(step.random.len());
-    for (index, value) in step.random.iter().enumerate() {
-        random.push(
-            declarations
-                .typed_value(value)
-                .ok_or_else(|| super::UnspelledMember::new(format!("/random/{index}")))?,
-        );
-    }
-    let mut draws = Vec::with_capacity(step.draws.len());
-    for (index, draw) in step.draws.iter().enumerate() {
-        draws.push(match &draw.value {
-            DrawValue::Delay { identity, delay } => json!({
-                "choice": draw.choice,
-                "delay": {
-                    "identity": scheduled_wire(identity, declarations)
-                        .ok_or_else(|| super::UnspelledMember::new(format!("/draws/{index}/delay/identity")))?,
-                    "delay": rational(delay),
-                },
-            }),
-            DrawValue::Item { selected } => json!({
-                "choice": draw.choice.ok_or_else(|| super::UnspelledMember::new(format!("/draws/{index}/choice")))?,
-                "item": selected,
-            }),
-        });
-    }
-    let mut rewards = Vec::with_capacity(step.rewards.len());
-    for (index, (name, value)) in step.rewards.iter().enumerate() {
-        rewards.push(json!({
-            "name": name.as_str(),
-            "value": declarations
-                .typed_value(value)
-                .ok_or_else(|| super::UnspelledMember::new(format!("/rewards/{index}/value")))?,
-        }));
-    }
-    let mut written = json!({
-        "transition": identity,
-        "post_state": post_state,
-        "scheduled": scheduled,
-        "random": random,
-        "draws": draws,
-        "rewards": rewards,
-    });
-    if let Some(delay) = &step.delay {
-        written["delay"] = rational(delay);
-    }
-    Ok(written)
-}
-
-/// A timed run's `end` (FSpec FR-410 "Sampled witness"): the crossing step,
-/// a time-lock with its state and stamp, a dense idle tail or a window read
-/// in full. The error is the pointer, rooted at `end`, of the first member
-/// with no spelling.
-fn sampled_end_wire(
-    end: &fsl_eval::simulation::SampleEnd,
-    declarations: &dyn WitnessDeclarations,
-) -> Result<Json, super::UnspelledMember> {
-    use fsl_eval::simulation::SampleEnd;
-    Ok(match end {
-        SampleEnd::Crossing(step) => json!({
-            "type": "crossing",
-            "step": sampled_step_wire(step, declarations).map_err(|member| member.under("/step"))?,
-        }),
-        SampleEnd::DenseIdleTail => json!({"type": "idle-tail"}),
-        SampleEnd::Complete => json!({"type": "complete"}),
-        SampleEnd::TimeLock { state: key, stamp } => json!({
-            "type": "time-lock",
-            "state": state(key).map_err(|_| super::UnspelledMember::new("/state"))?,
-            "stamp": rational(stamp),
-        }),
-    })
-}
-
-/// One sampled witness (FSpec FR-410 "Sampled witness"), its values spelled
-/// with the sampled subject's `declarations`: each step's scheduled identity,
-/// random values, draws in consumption order and rewards, and over a timed
-/// subject the run's `end`. A timed long-run walk's witness ends `complete`:
-/// it draws no step from its last position and has no window.
-///
-/// # Errors
-///
-/// [`super::UnspelledMember`] naming the first member with no spelling; a
-/// censored measure needs its finite horizon.
-#[implements("FSpec-FR-410-AC-7")]
-#[implements("FSpec-FR-410-AC-14")]
-pub fn sampled_witness_wire(
-    witness: &crate::statistical::verdict::SampledWitness,
-    declarations: &dyn WitnessDeclarations,
-) -> Result<Json, super::UnspelledMember> {
-    use crate::statistical::claim::{MeasureHorizon, MeasureValue};
-    use crate::statistical::verdict::WitnessValue;
-    let unspelled = |at: String| super::UnspelledMember { at };
-    let value = match &witness.value {
-        WitnessValue::Event(holds) => json!({"type": "event", "value": holds}),
-        WitnessValue::Fraction(fraction) | WitnessValue::Measure(MeasureValue::Value(fraction)) => {
-            json!({"type": "measure", "value": {"value": rational(fraction)}})
-        }
-        WitnessValue::Measure(MeasureValue::Censored { horizon }) => {
-            let Some(horizon) = horizon else {
-                return Err(unspelled("/value/horizon".to_owned()));
-            };
-            let horizon = match horizon {
-                MeasureHorizon::Steps(value) => json!({
-                    "value": {"numerator": value.to_string(), "denominator": "1"}
-                }),
-                MeasureHorizon::Time { value, unit } => json!({
-                    "value": rational(value),
-                    "unit": unit,
-                }),
-            };
-            json!({"type": "censored", "horizon": horizon})
-        }
-        WitnessValue::Undefined(evaluation) => {
-            sampled_undefined_wire(&crate::statistical::SampledUndefined {
-                test: witness.test,
-                trace: witness.trace,
-                evaluation: evaluation.clone(),
-            })
-            .map_err(|_| unspelled("/value".to_owned()))?
-        }
-    };
-    let mut steps = Vec::with_capacity(witness.steps.len());
-    for (index, step) in witness.steps.iter().enumerate() {
-        steps.push(
-            sampled_step_wire(step, declarations)
-                .map_err(|member| unspelled(format!("/steps/{index}{}", member.at)))?,
-        );
-    }
-    let mut written = json!({
-        "test": witness.test,
-        "trace_index": witness.trace.to_string(),
-        "steps": steps,
-        "probability": rational(&witness.path_probability),
-        "value": value,
-    });
-    if let Some(end) = &witness.end {
-        written["end"] = sampled_end_wire(end, declarations)
-            .map_err(|member| unspelled(format!("/end{}", member.at)))?;
-    }
-    Ok(written)
 }
 
 fn race(race: &Race) -> Result<Json, CounterexampleWireError> {

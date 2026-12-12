@@ -18,7 +18,6 @@ pub mod recording_header;
 pub mod recording_vocabulary;
 pub mod schema;
 pub mod spine_stage;
-pub mod statistical_wire;
 pub mod unspelled;
 pub mod wire_values;
 
@@ -40,7 +39,6 @@ pub use recording_vocabulary::{
     OutcomeReadError, ProtocolConformanceFrame, PublishedGlobal, PublishedPrefix,
     PublishedRecording, RecordingConformanceOutput, RecordingResultCause,
 };
-pub use statistical_wire::statistical_verdict_wire;
 pub use unspelled::UnspelledMember;
 pub use wire_values::{StateGraphInstance, TaskTransitionWire};
 
