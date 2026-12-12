@@ -653,6 +653,16 @@ pub use filament_semantic_value::declaration::EqualityOperator;
 // The typed identity and catalog code a `TerminalRecord` and a
 // `TerminalValue` are built from, so the code generator, which depends on
 // this crate alone, names them without naming `fsl_foundation`.
+pub use crate::probability_certificate::document::key::{
+    activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
+    model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
+    reset_product_key_with_budget,
+};
+pub use crate::probability_certificate::model_state_product_key;
+pub use crate::probability_certificate::witness::{
+    subsystem_from_bytes, subsystem_from_long_run, subsystem_from_measure_document,
+    subsystem_from_reset_long_run, subsystem_from_value_bound, subsystem_from_weighted_long_run,
+};
 pub use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 pub use crate::proof_result::claim_forms::ProbabilityBoundSide;
 pub use crate::proof_result::claim_forms::SubsystemBoundKind;

@@ -226,7 +226,7 @@ fn offered_for(
     let mut offered = found.clone();
     offered.item = item.clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::from_value_bound(
+        fsl_replay::subsystem_from_value_bound(
             &base,
             fsl_replay::SubsystemBoundKind::Lower,
             &values,
@@ -893,7 +893,7 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
         )
         .unwrap()
         .0;
-    let initial = ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap();
+    let initial = fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap();
     let malformed = json!({
         "identity": {
             "node_id": fsl_foundation::node_wire::node_key_to_json(item_identity.node()).unwrap(),
@@ -911,12 +911,7 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
         "ranking": [{"state": encoded(&initial), "rank": 1}],
     });
     let malformed = fsl_foundation::canonical_json::encode(&malformed).unwrap();
-    let subsystem = fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
-        &malformed,
-        limits(),
-        &Cancel::new(),
-    )
-    .unwrap();
+    let subsystem = fsl_replay::subsystem_from_bytes(&malformed, limits(), &Cancel::new()).unwrap();
     let witness = ProbabilisticCounterexample {
         item: item_identity,
         binding: Some(binding.reference),

@@ -409,7 +409,7 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
                 &cancel,
             )
             .map_err(|error| admission.refusal(error))?;
-        fsl_replay::ProbabilityProductKey::for_model_state_with_budget(
+        fsl_replay::model_product_key_with_budget(
             reference,
             &raw,
             IdentityLimits::default(),
@@ -428,7 +428,7 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
         )
         .unwrap()
         .0;
-    let expected = fsl_replay::ProbabilityProductKey::for_model_state(reference, &raw).unwrap();
+    let expected = fsl_replay::model_state_product_key(reference, &raw).unwrap();
     assert_eq!(key, expected);
     let mut exact = 0;
     assert_eq!(encode(measured, &mut exact).unwrap(), expected);
@@ -497,7 +497,7 @@ fn full_product_reservation_phase_polls_actual_requested_and_deadline_causes() {
         .0;
     let binding = claim_binding(&system, world.claim("Lower")).unwrap();
     let reference = binding.as_ref().map(|b| &b.reference);
-    let expected = fsl_replay::ProbabilityProductKey::for_model_state(reference, &raw).unwrap();
+    let expected = fsl_replay::model_state_product_key(reference, &raw).unwrap();
     // Exercise both the real caller admission and a reservation provider that
     // leaves cancellation polling to the product wrapper. The trigger is an
     // actual parse/staging/output reservation, after the initial work charge.
@@ -524,7 +524,7 @@ fn full_product_reservation_phase_polls_actual_requested_and_deadline_causes() {
                 admission,
                 reserved: 0,
             };
-            let result = fsl_replay::ProbabilityProductKey::for_model_state_with_budget(
+            let result = fsl_replay::model_product_key_with_budget(
                 reference,
                 &raw,
                 IdentityLimits::default(),

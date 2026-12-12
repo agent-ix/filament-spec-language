@@ -636,7 +636,7 @@ fn a_stopped_bounded_check_names_what_stopped_it() {
 #[trace("FR-196-AC-6", "FR-201-AC-9")]
 #[test]
 fn a_formula_product_embeds_the_real_complete_monitor_without_inner_transport() {
-    use fsl_replay::{ProbabilityDocumentIoLimits, ProbabilityProductKey};
+    use fsl_replay::{model_product_key, ProbabilityDocumentIoLimits};
     let bounded = bounded("eventually[0,2] holds(c.value = 2)", |n| Some(n == 2));
     let translation = bounded.translation();
     let monitor = translation
@@ -644,10 +644,10 @@ fn a_formula_product_embeds_the_real_complete_monitor_without_inner_transport() 
         .expect("actual FR338 key");
     let model = bounded.state_key(0);
     let binding = reference(&bounded.fixture.package, &bounded.fixture.documents, "c");
-    let key = ProbabilityProductKey::for_formula_state(
+    let key = model_product_key(
         Some(&binding),
         model.as_bytes(),
-        &monitor,
+        Some(&monitor),
         ProbabilityDocumentIoLimits::default(),
         &Cancel::new(),
     )

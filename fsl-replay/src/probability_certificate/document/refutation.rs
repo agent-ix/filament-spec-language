@@ -993,13 +993,7 @@ pub(super) fn scheduled_choices(
         let encoded = (|| {
             let bytes =
                 system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
-            ProbabilityProductKey::for_model_state_with_budget(
-                reference,
-                &bytes,
-                identity,
-                &mut admission,
-                cancel,
-            )
+            model_product_key_with_budget(reference, &bytes, identity, &mut admission, cancel)
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
@@ -1142,13 +1136,7 @@ pub(super) fn randomized_scheduled_choices(
         let encoded = (|| {
             let bytes =
                 system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
-            ProbabilityProductKey::for_model_state_with_budget(
-                reference,
-                &bytes,
-                identity,
-                &mut admission,
-                cancel,
-            )
+            model_product_key_with_budget(reference, &bytes, identity, &mut admission, cancel)
         })();
         encoded.map_err(|error| admission.refusal(error))
     };
@@ -1254,13 +1242,7 @@ pub(super) fn enabled_schedules(
         let encoded = (|| {
             let bytes =
                 system.state_key_bytes_with_budget(state, identity, &mut admission, cancel)?;
-            ProbabilityProductKey::for_model_state_with_budget(
-                reference,
-                &bytes,
-                identity,
-                &mut admission,
-                cancel,
-            )
+            model_product_key_with_budget(reference, &bytes, identity, &mut admission, cancel)
         })();
         encoded.map_err(|error| admission.refusal(error))
     };

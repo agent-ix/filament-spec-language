@@ -1186,7 +1186,7 @@ fn product_key(
         )
         .unwrap()
         .0;
-    fsl_replay::ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
+    fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
 }
 
 /// One claimed component: its states, value, bias per state and policy.
