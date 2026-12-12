@@ -44,7 +44,7 @@ pub(crate) mod zone_certificate;
 mod tests {
     use super::*;
     use crate::certificate::closure::ProductStateRef;
-    use crate::certificate::simulation::{FailedStep, UndeterminedStep};
+    use crate::certificate::simulation::{undetermined_step, FailedStep};
     use crate::hybrid_replay::HybridCertificateRule as Hybrid;
     use crate::refinement::Undetermined;
     use fsl_eval::automaton::AutomatonStateKey;
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn a_step_form_locus_must_agree_with_its_rule_on_edge_and_verdict() {
         let verdict = || {
-            Some(Box::new(FailedStep::Undetermined(UndeterminedStep::new(
+            Some(Box::new(FailedStep::Undetermined(undetermined_step(
                 Undetermined::UndecidedSuccessor,
             ))))
         };
@@ -396,6 +396,82 @@ mod tests {
                 rule == CertificateRule::StepFails,
                 "{rule:?}"
             );
+        }
+    }
+
+    /// FR-149-AC-8 (TC-556): an `Undetermined` step verdict writes its cause
+    /// and the evaluation outcome the checker derived from it, and the
+    /// serialized form satisfies FSpec's provider schema.
+    #[trace("TC-556", "FR-149-AC-8")]
+    #[test]
+    fn an_undetermined_step_verdict_serializes_as_the_wire_form_table_lists() {
+        use crate::refinement::map::{EvalFailure, MappingRowRef, MappingUndetermined};
+        use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
+        use fsl_eval::simulation::model::ClauseOutcome;
+
+        let kinds = [
+            (
+                FailedStep::Undetermined(undetermined_step(Undetermined::Mapping(Box::new(
+                    MappingUndetermined {
+                        row: MappingRowRef::Object {
+                            concrete_type: filament_checked::key::DeclarationKey {
+                                package: "p".to_owned(),
+                                node: "Counter".to_owned(),
+                            },
+                        },
+                        object: None,
+                        cause: EvalFailure::Evaluation(Box::new(ClauseOutcome::Incomplete(
+                            Incomplete {
+                                limit_kind: LimitKind::IntegerBits,
+                                limit: 8,
+                                consumed: 8,
+                                next_charge: Integer::from(1_i64),
+                                charge_point: ChargePoint::GraphExpand,
+                            },
+                        ))),
+                    },
+                )))),
+                serde_json::json!({
+                    "kind": "Undetermined",
+                    "cause": "MappingUndetermined",
+                    "evaluation": {"outcome": "incomplete", "limit": "integer_bits"},
+                }),
+            ),
+            (
+                FailedStep::Undetermined(undetermined_step(Undetermined::UndecidedSuccessor)),
+                serde_json::json!({
+                    "kind": "Undetermined",
+                    "cause": "UndecidedSuccessor",
+                    "evaluation": {"outcome": "refused"},
+                }),
+            ),
+        ];
+        let published = |path: &str| -> serde_json::Value {
+            let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
+            serde_json::from_slice(bytes).expect("the schema is JSON")
+        };
+        let schema = published("proposals/backend-provider-v1/schema.json");
+        let definition = serde_json::json!({
+            "$schema": schema["$schema"],
+            "$defs": schema["$defs"],
+            "$ref": "#/$defs/StepVerdict",
+        });
+        let compiled = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .with_document(
+                "urn:filament:checked-package:v2".to_owned(),
+                published("proposals/checked-package-v2/schema.json"),
+            )
+            .compile(&definition)
+            .expect("the schema compiles");
+        for (verdict, expected) in kinds {
+            let wire = serde_json::to_value(&verdict).expect("serializes");
+            assert_eq!(wire, expected);
+            let verdict_check = compiled.validate(&wire);
+            if let Err(errors) = verdict_check {
+                let errors: Vec<_> = errors.map(|error| error.to_string()).collect();
+                panic!("a serialized FR-149 step verdict violates the schema: {errors:?}\n{wire}");
+            }
         }
     }
 }

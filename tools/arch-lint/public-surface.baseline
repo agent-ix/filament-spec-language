@@ -41186,7 +41186,6 @@ baseline	fsl-replay	method	certificate::settlement::ModelCheckSettlementError::r
 origin	fsl-replay	method	certificate::simulation::CertifiedPosition::candidate_clock_block_count
 baseline	fsl-replay	method	certificate::simulation::CertifiedPosition::candidate_clock_block_count
 origin	fsl-replay	method	certificate::simulation::EvaluationOutcome::meter_counter
-baseline	fsl-replay	method	certificate::simulation::EvaluationOutcome::meter_counter
 origin	fsl-replay	method	certificate::simulation::IncompleteLimit::as_str
 baseline	fsl-replay	method	proof_result::failed_step::IncompleteLimit::as_str	replaces	fsl-replay	method	certificate::simulation::IncompleteLimit::as_str
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::cause
@@ -41194,7 +41193,6 @@ baseline	fsl-replay	method	proof_result::failed_step::UndeterminedStep::cause	re
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::evaluation
 baseline	fsl-replay	method	proof_result::failed_step::UndeterminedStep::evaluation	replaces	fsl-replay	method	certificate::simulation::UndeterminedStep::evaluation
 origin	fsl-replay	method	certificate::simulation::UndeterminedStep::new
-baseline	fsl-replay	method	certificate::simulation::UndeterminedStep::new
 origin	fsl-replay	method	certificate::smt::SmtProofBasis::proof_basis
 baseline	fsl-replay	method	certificate::smt::SmtProofBasis::proof_basis
 origin	fsl-replay	method	certificate::task_product::TaskArrivalKind::as_str
@@ -43278,7 +43276,6 @@ origin	fsl-replay	method	refinement::failure::ProtocolPathRef::to_trace
 baseline	fsl-replay	method	refinement::failure::ProtocolPathRef::to_trace
 origin	fsl-replay	method	refinement::failure::RefinementFailure::position
 origin	fsl-replay	method	refinement::failure::Undetermined::cause
-baseline	fsl-replay	method	refinement::failure::Undetermined::cause
 origin	fsl-replay	method	refinement::history::HistoryValues::get
 baseline	fsl-replay	method	refinement::history::HistoryValues::get
 origin	fsl-replay	method	refinement::history::HistoryValues::iter
@@ -43296,7 +43293,6 @@ baseline	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_along
 origin	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_by
 baseline	fsl-replay	method	refinement::liveness::AbstractClass::is_taken_by
 origin	fsl-replay	method	refinement::outcome::SafetyUndecided::cause
-baseline	fsl-replay	method	refinement::outcome::SafetyUndecided::cause
 origin	fsl-replay	method	refinement::package::PackageRefinement::read
 baseline	fsl-replay	method	refinement::package::PackageRefinement::read
 origin	fsl-replay	method	refinement::package::PackageRefinementRefusal::pending_fact
@@ -45914,7 +45910,6 @@ origin	fsl-replay	reexport	EvaluationOutcome
 origin	fsl-replay	reexport	EvaluationOutcome::Incomplete
 origin	fsl-replay	reexport	EvaluationOutcome::Refused
 origin	fsl-replay	reexport	EvaluationOutcome::meter_counter
-baseline	fsl-replay	reexport	EvaluationOutcome::meter_counter
 origin	fsl-replay	reexport	ExactCheck::Dwell
 baseline	fsl-replay	reexport	ExactCheck::Dwell
 origin	fsl-replay	reexport	ExactCheck::Initial
@@ -49842,10 +49837,10 @@ baseline	fsl-replay	reexport	UndefinedSite::time
 origin	fsl-replay	reexport	UndefinedSite::transition
 baseline	fsl-replay	reexport	UndefinedSite::transition
 origin	fsl-replay	reexport	UndeterminedStep
+baseline	fsl-replay	reexport	UndeterminedStep
 origin	fsl-replay	reexport	UndeterminedStep::cause
 origin	fsl-replay	reexport	UndeterminedStep::evaluation
 origin	fsl-replay	reexport	UndeterminedStep::new
-baseline	fsl-replay	reexport	UndeterminedStep::new
 origin	fsl-replay	reexport	UnfinishedFold
 baseline	fsl-replay	reexport	UnfinishedFold
 origin	fsl-replay	reexport	Unresolved
@@ -73149,4 +73144,4 @@ baseline	fsl-package-base	reexport	NativeJoinLimits::budget	replaces	fsl-package
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::package_probabilistic_facts	replaces	fsl-eval	method	simulation::model::input::ModelCheckInput::probabilistic_facts
 baseline	fsl-semantics	method	check::SourceCheckedGraph::checked	replaces	fsl-semantics	method	check::SourceCheckedGraph::checked_type_nodes
 # origin fingerprint: 0x91aa513ae3d4eec5
-# active fingerprint: 0xfcc0fd23655a2ed0
+# active fingerprint: 0x78d1cff7d3ed2523

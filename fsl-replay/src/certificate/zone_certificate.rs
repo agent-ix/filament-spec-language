@@ -138,7 +138,10 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 use super::closure::CertificateRejection;
-use super::simulation::{position_matches, CertifiedPosition, EvaluationOutcome, FailedStep};
+use super::simulation::{
+    evaluation_meter_counter, evaluation_of_undetermined, failed_step_of, position_matches,
+    CertifiedPosition,
+};
 use super::subject::{own_clause, CheckedSubject};
 use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
@@ -3160,7 +3163,7 @@ impl<O> Checker<'_, '_, O> {
                     self.unsound(&failed)?;
                     if !entry {
                         let verdict =
-                            FailedStep::of(failed, Some(step.transition())).ok_or_else(|| {
+                            failed_step_of(failed, Some(step.transition())).ok_or_else(|| {
                                 Halt::Refusal(ZoneCertificateRefusal::Fault(
                                     CheckerFault::RefinementStep,
                                 ))
@@ -3328,7 +3331,7 @@ impl<O> Checker<'_, '_, O> {
             StepVerdict::Stopped(reached) => stop(reached.limit, reached.value),
             StepVerdict::Fault(_) => Err(fault(CheckerFault::RefinementStep)),
             StepVerdict::Undetermined(undetermined) => {
-                match EvaluationOutcome::of_undetermined(undetermined).meter_counter() {
+                match evaluation_meter_counter(evaluation_of_undetermined(undetermined)) {
                     Some(counter) => stop(
                         ModelCheckLimit::EvaluationMeter { counter },
                         crate::meter_bound(&self.timed.system().meter(), counter),
