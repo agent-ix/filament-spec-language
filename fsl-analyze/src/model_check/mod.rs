@@ -9,7 +9,7 @@ pub(crate) use fsl_engine_explicit::model_check::scripted;
 pub(crate) use fsl_engine_explicit::model_check::ProtocolFinalizer;
 pub use fsl_engine_explicit::model_check::{
     admit, alias_provisions, alias_system, check_and_settle_state_graph,
-    check_and_settle_state_graph_with_accounting, check_hyper, check_model, check_model_relation,
+    check_and_settle_state_graph_with_accounting, check_model, check_model_relation,
     check_model_relation_input, check_protocol, check_protocol_constrained, check_refinement,
     check_single_existential, check_state_graph, closure, generators, instance_groups,
     not_preserving, preserves, protocol_certificate_request, retain, retain_reduced, unoffered,
@@ -27,7 +27,7 @@ pub use fsl_engine_explicit::model_check::{
     TableForm,
 };
 pub(crate) use fsl_engine_explicit::model_check::{
-    check_hyper_capturing_reductions, check_model_relation_input_with_accounting,
+    check_model_relation_input_with_accounting,
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
     check_protocol_finalizing_with_accounting, check_refinement_with_accounting,
     check_single_existential_capturing, digitisable, fair_summary, fair_walk, false_extension,
@@ -44,6 +44,10 @@ pub use fsl_engine_explicit::model_check::manifest;
 
 /// Analyzer-side digital-clock instance combination and native run integration.
 pub mod digital;
+
+mod hyper;
+pub use hyper::check_hyper;
+pub(crate) use hyper::check_hyper_capturing_reductions;
 
 /// Analyzer-side SMT request binding and settlement adapter.
 pub mod smt;

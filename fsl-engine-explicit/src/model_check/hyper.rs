@@ -147,8 +147,8 @@ use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{
     AppliedReduction, BoundCovers, Combined, HyperCounterexample, HyperCounterexampleKind,
     HyperLocus, HyperOutcome, HyperReductionCause, HyperStep, HyperTrace, HyperUndefined,
-    IncompleteCause, InstanceFold, InstanceRecordStep, InstanceVerdict, ModelCheckLimit,
-    ModelCheckLimits, ModelStep, ReachedLimit, ReductionCause, RunStats, UndecidedCause,
+    IncompleteCause, InstanceVerdict, ModelCheckLimit, ModelCheckLimits, ModelStep, ReachedLimit,
+    ReductionCause, RunStats, UndecidedCause,
 };
 
 use ix_trace_rs::implements;
@@ -238,6 +238,12 @@ pub struct HyperCheckRequest<'a> {
 
 /// Decide an HP-2 (FR-176), HP-3 (FR-177) or HP-6 (FR-178) item.
 ///
+/// The caller supplies faithful producer instance combination: pull native
+/// verdicts in canonical order, preserve the instance-selection rules, stop
+/// pulling when the item settles, and propagate a pull refusal before finish.
+/// Return `None` only for an unfinished combination. The callback type does
+/// not enforce faithfulness for arbitrary supplied operations.
+///
 /// # Errors
 ///
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it
@@ -247,10 +253,16 @@ pub struct HyperCheckRequest<'a> {
 pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
+    combine_instances: fn(
+        NonZeroUsize,
+        &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
+    ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
-    check_hyper_inner(request, cancel, None, None)
+    check_hyper_inner(request, cancel, None, None, combine_instances)
 }
 
+/// The analyzer's accounting-aware producer entry, requiring the same faithful
+/// instance combination operation as [`check_hyper`].
 #[implements("FR-621-AC-37")]
 #[doc(hidden)]
 pub fn check_hyper_capturing_reductions(
@@ -258,8 +270,18 @@ pub fn check_hyper_capturing_reductions(
     cancel: &Cancel,
     used: &std::cell::Cell<bool>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    combine_instances: fn(
+        NonZeroUsize,
+        &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
+    ) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
-    check_hyper_inner(request, cancel, Some(used), Some(accounting))
+    check_hyper_inner(
+        request,
+        cancel,
+        Some(used),
+        Some(accounting),
+        combine_instances,
+    )
 }
 
 #[implements("FR-126-AC-33", "FR-126-AC-35", "FR-621-AC-37")]
@@ -268,6 +290,7 @@ fn check_hyper_inner(
     cancel: &Cancel,
     used_reductions: Option<&std::cell::Cell<bool>>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    combine_instances: CombineInstances,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
@@ -353,6 +376,7 @@ fn check_hyper_inner(
     };
     let copy = clause.fairness_preserving_copy_group();
     let run = Run {
+        combine_instances,
         accounting: accounting.map(RefCell::new),
         used_reductions,
         request: &request,
@@ -843,35 +867,17 @@ fn instance_verdict(outcome: Option<HyperOutcome>) -> InstanceVerdict<Option<Hyp
     }
 }
 
-/// An [`InstanceFold`] over `instances`, which a decided clause has at least
-/// one of.
-fn instance_fold(
-    instances: &[Vec<ParameterBinding>],
-) -> Result<InstanceFold<Option<HyperOutcome>>, ModelCheckRefusal> {
-    NonZeroUsize::new(instances.len())
-        .map(InstanceFold::new)
-        .ok_or_else(|| fault("a-decided-clause-has-an-instance"))
-}
-
 /// The item's outcome over its instances, or `None` when every instance held.
 /// A refutation keeps its own counts; an earlier outcome is restated with
 /// everything the run explored.
-fn combined(
-    fold: InstanceFold<Option<HyperOutcome>>,
-    totals: &Totals,
-) -> Result<Option<HyperOutcome>, ModelCheckRefusal> {
-    Ok(
-        match fold
-            .finish()
-            .map_err(|_| fault("every-instance-was-decided"))?
-        {
-            Combined::Refuted { outcome, .. } => outcome,
-            Combined::Stopped { outcome, .. } | Combined::NotProved { outcome, .. } => {
-                outcome.map(|outcome| restated(outcome, totals))
-            }
-            Combined::Proved { .. } => None,
-        },
-    )
+fn combined(combined: Combined<Option<HyperOutcome>>, totals: &Totals) -> Option<HyperOutcome> {
+    match combined {
+        Combined::Refuted { outcome, .. } => outcome,
+        Combined::Stopped { outcome, .. } | Combined::NotProved { outcome, .. } => {
+            outcome.map(|outcome| restated(outcome, totals))
+        }
+        Combined::Proved { .. } => None,
+    }
 }
 
 /// `outcome` of an earlier instance, with the counts of everything the run
@@ -1017,7 +1023,13 @@ struct PartnerPath<'p> {
     last: Option<PartnerStep<'p>>,
 }
 
+type CombineInstances = fn(
+    NonZeroUsize,
+    &mut dyn FnMut() -> Result<Option<InstanceVerdict<Option<HyperOutcome>>>, ModelCheckRefusal>,
+) -> Result<Option<Combined<Option<HyperOutcome>>>, ModelCheckRefusal>;
+
 struct Run<'r, 'a> {
+    combine_instances: CombineInstances,
     accounting: Option<RefCell<&'r mut Result<ItemAccounting, AccountingError>>>,
     used_reductions: Option<&'r std::cell::Cell<bool>>,
     request: &'r HyperCheckRequest<'a>,
@@ -1179,15 +1191,21 @@ impl<'a> Run<'_, 'a> {
         holds: impl FnOnce(&[Explored<'x, 'a>], &Totals) -> Result<HyperOutcome, ModelCheckRefusal>,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let mut explored = Vec::with_capacity(instances.len());
-        let mut fold = instance_fold(instances)?;
-        for instance in instances {
+        let count = NonZeroUsize::new(instances.len())
+            .ok_or_else(|| fault("a-decided-clause-has-an-instance"))?;
+        let combine_instances = self.combine_instances;
+        let mut remaining = instances.iter();
+        let mut next = || {
+            let Some(instance) = remaining.next() else {
+                return Ok(None);
+            };
             let (run, outcome) = decide(instance, &mut totals)?;
             explored.extend(run);
-            if fold.push(instance_verdict(outcome)) == InstanceRecordStep::Stop {
-                break;
-            }
-        }
-        match combined(fold, &totals)? {
+            Ok(Some(instance_verdict(outcome)))
+        };
+        let selected = combine_instances(count, &mut next)?
+            .ok_or_else(|| fault("every-instance-was-decided"))?;
+        match combined(selected, &totals) {
             Some(outcome) => Ok(outcome),
             None => holds(&explored, &totals),
         }
