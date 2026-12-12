@@ -6,8 +6,8 @@
 //! counterexample is the driver's wire record, not a FSL type; this module sees
 //! only its replay.
 
-use super::settling::{refuted_record, settled_record, SettledEvidence};
-use super::{InconclusiveCause, TerminalRecord, TerminalValue};
+use crate::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::proof_result::{InconclusiveCause, TerminalRecord, TerminalValue};
 use crate::execute::ReplayRefusal;
 use crate::result::{InputSettlement, ReplayResult};
 use filament_semantic_value::catalog::Category;
@@ -57,8 +57,8 @@ pub fn plugin_counterexample_record(
 
 #[cfg(test)]
 mod retained_cause_tests {
-    use super::super::vocabulary::{FslOnlyCause, PluginResultRefusal};
-    use super::super::ProofBasis;
+    use crate::proof_result::vocabulary::{FslOnlyCause, PluginResultRefusal};
+    use crate::proof_result::ProofBasis;
     use super::*;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
@@ -104,7 +104,7 @@ mod retained_cause_tests {
             actual.basis(),
             ProofBasis::BoundedComplete { depth: 3 }
         ));
-        assert_eq!(actual.certification(), super::super::Certification::Trusted);
+        assert_eq!(actual.certification(), crate::proof_result::Certification::Trusted);
         assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
     }
 
@@ -118,7 +118,7 @@ mod retained_cause_tests {
             BackendId::new("plugin"),
             InconclusiveCause::ProofNotCertified {
                 basis: Some(basis),
-                certification: super::super::Certification::Trusted,
+                certification: crate::proof_result::Certification::Trusted,
             },
         )
         .unwrap_err();
@@ -134,7 +134,7 @@ mod retained_cause_tests {
             panic!("the owned native cause must be returned on refusal");
         };
         assert!(std::ptr::eq(basis.as_ref(), original));
-        assert_eq!(certification, super::super::Certification::Trusted);
+        assert_eq!(certification, crate::proof_result::Certification::Trusted);
     }
 }
 

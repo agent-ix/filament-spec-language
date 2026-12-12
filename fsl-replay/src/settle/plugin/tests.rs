@@ -13,14 +13,14 @@ use fsl_foundation::{BackendId, Code, RequestIndex, SourceIdentity};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::super::plugin_read::{
+use crate::proof_result::plugin_read::{
     read_plugin_assignments, read_plugin_basis, read_plugin_certification,
     read_plugin_inconclusive_cause,
 };
-use super::super::plugin_replay::{
+use crate::proof_result::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
 };
-use super::super::*;
+use crate::proof_result::*;
 use crate::bounds::ReplayLimits;
 use crate::execute::{process_provider_obligation, BoundEntries};
 use crate::limits::CallerLimits;

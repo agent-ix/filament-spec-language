@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Proof adapters that depend on replay execution.
-pub(crate) mod cross_check;
-pub(crate) mod plugin;
 pub(crate) mod plugin_read;
 pub(crate) mod plugin_replay;
 pub(crate) mod settlement;

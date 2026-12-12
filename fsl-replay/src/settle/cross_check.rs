@@ -3,17 +3,17 @@
 //! cross-check, row for row with FSpec FR-349's cross-check table. The
 //! backend runs both solvers; this module settles what they reported.
 
-use super::cross_check_vocabulary::CrossCheckRefused;
-use super::cross_check_vocabulary::{
+use crate::proof_result::cross_check_vocabulary::CrossCheckRefused;
+use crate::proof_result::cross_check_vocabulary::{
     CrossCheck, CrossCheckRefusal, CrossCheckRun, CrossCheckVerdict,
 };
-use super::settling::{
+use crate::proof_result::settling::{
     cross_check_disagreement, refuted_record, set_cross_check, settled_record, SettledEvidence,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
-use super::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
+use crate::proof_result::{Certification, InconclusiveCause, ProofBasis, TerminalRecord, TerminalValue};
 use crate::SmtProofSettlement;
 
 /// FR-290's table applied to a terminal record: the SMT backend's settlement

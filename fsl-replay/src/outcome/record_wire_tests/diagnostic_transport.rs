@@ -2,7 +2,7 @@
 //! Diagnostic streams carried from a terminal record into the outcome document.
 
 use crate::bounds::ReplayLimits;
-use crate::proof_result::cross_check::TerminalRecordCrossCheck;
+use crate::settle::cross_check::TerminalRecordCrossCheck;
 use crate::proof_result::diagnostic_transport_tests::{grant, source, with_stop};
 use crate::proof_result::*;
 use filament_exact::CancelCause;
