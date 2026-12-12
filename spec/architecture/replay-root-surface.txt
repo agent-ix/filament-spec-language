@@ -1138,6 +1138,7 @@ use behaviour_valuations
 use build_inventory
 use call_requirements_for
 use call_site
+use cancelled_model_terminal
 use canonical_rational
 use certificate_identity_wire
 use certify_step_records
@@ -1204,7 +1205,10 @@ use locate_in_checked
 use materialize_recording_read_json
 use materialize_recording_read_json_with_ordinary_items
 use meter_bound
+use model_terminal
+use model_terminal_with_owner
 use move_load_buffering_diagnostics_to_outcome
+use move_model_diagnostics_to_terminal
 use node_occurrence
 use not_digitisable_from_state_graph
 use object_reference_witness
@@ -1309,6 +1313,7 @@ use replay_timed_counterexample
 use replay_timed_refinement_trace
 use replay_value_parity
 use reproduce_finite_hyper_refutation
+use retain_model_terminal
 use run_with_replay_context
 use run_with_requirements
 use runtime_value_path_json
@@ -1372,6 +1377,7 @@ use temporal_wire
 use temporal_wire_from_initial
 use test_trace_wire
 use timed_certificate_model_state
+use try_map_model_diagnostics
 use undefined_finding
 use undefined_reason
 use value_parity_obligation

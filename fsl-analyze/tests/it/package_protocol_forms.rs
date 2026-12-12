@@ -826,11 +826,9 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 .expect("the original paired request admits both backend identity holders");
             let backend = BackendId::new(backend_name);
             let mut records = [
-                failed
-                    .into_terminal(RequestIndex::new(0), backend.clone())
+                fsl_replay::model_terminal(failed, RequestIndex::new(0), backend.clone())
                     .expect("failed item"),
-                normal
-                    .into_terminal(RequestIndex::new(1), backend)
+                fsl_replay::model_terminal(normal, RequestIndex::new(1), backend)
                     .expect("normal sibling"),
             ];
             let document =
