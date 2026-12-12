@@ -11579,24 +11579,23 @@ fn recorded_location<'g>(
 }
 
 #[implements("FR-640-AC-15", "FR-621-AC-31")]
-fn temporal_binding_rows(
-    graph: &SourceCheckedGraph,
-    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
-    producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
-    nodes: &[CheckedSemanticNodeV2],
-    source_map: &[CheckedSourceMapEntry],
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum MissingClockKind {
+    CompensationTemplate,
+    Await,
+    Other,
+}
+
+type TemporalSelectionKey = (
+    fsl_foundation::source::provenance::RawSourceRef,
+    usize,
+    usize,
+    Option<Box<str>>,
+);
+
+fn selected_clock_selections(
     selections: &[TemporalClockSelection],
-    capture: Option<&mut AnalysisGraphCapture>,
-) -> Result<WrittenTemporalRows, EmitRefusal> {
-    use filament_checked::model::temporal::TemporalProfile;
-
-    #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-    enum MissingClockKind {
-        CompensationTemplate,
-        Await,
-        Other,
-    }
-
+) -> Result<BTreeMap<TemporalSelectionKey, &TemporalClockSelection>, EmitRefusal> {
     let mut selected = BTreeMap::new();
     for selection in selections {
         let (_, _, source, declaration_span, trace) =
@@ -11616,6 +11615,45 @@ fn temporal_binding_rows(
             );
         }
     }
+    Ok(selected)
+}
+
+fn temporal_aux_indexes<'a>(
+    nodes: &'a [CheckedSemanticNodeV2],
+    emitted_node_ids: &'a HashMap<NodeKey, CheckedNodeId>,
+) -> (
+    HashMap<Vec<&'a str>, &'a CheckedNodeId>,
+    BTreeMap<&'a CheckedNodeId, &'a NodeKey>,
+) {
+    let compensation_nodes = nodes
+        .iter()
+        .filter(|node| is_compensation_node(node))
+        .filter_map(|node| {
+            let declaration = node.declaration.as_ref()?;
+            let path = declaration
+                .qualified_name
+                .iter()
+                .map(AsRef::as_ref)
+                .collect();
+            Some((path, &node.node_id))
+        })
+        .collect();
+    let key_of_id = emitted_node_ids.iter().map(|(key, id)| (id, key)).collect();
+    (compensation_nodes, key_of_id)
+}
+
+fn temporal_binding_rows(
+    graph: &SourceCheckedGraph,
+    emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    nodes: &[CheckedSemanticNodeV2],
+    source_map: &[CheckedSourceMapEntry],
+    selections: &[TemporalClockSelection],
+    capture: Option<&mut AnalysisGraphCapture>,
+) -> Result<WrittenTemporalRows, EmitRefusal> {
+    use filament_checked::model::temporal::TemporalProfile;
+
+    let mut selected = selected_clock_selections(selections)?;
 
     let mut rows = Vec::new();
     let mut keyed = TemporalBindingRows::default();
@@ -11949,21 +11987,7 @@ fn temporal_binding_rows(
     // and shares the one array with the clause rows. Its profile is the one
     // its `using` alias selects; a `timed` template's selection is checked and
     // takes no row, and an infinite-trace template reads no clock.
-    let compensation_nodes: HashMap<Vec<&str>, &CheckedNodeId> = nodes
-        .iter()
-        .filter(|node| is_compensation_node(node))
-        .filter_map(|node| {
-            let declaration = node.declaration.as_ref()?;
-            let path = declaration
-                .qualified_name
-                .iter()
-                .map(AsRef::as_ref)
-                .collect();
-            Some((path, &node.node_id))
-        })
-        .collect();
-    let key_of_id: BTreeMap<&CheckedNodeId, &NodeKey> =
-        emitted_node_ids.iter().map(|(key, id)| (id, key)).collect();
+    let (compensation_nodes, key_of_id) = temporal_aux_indexes(nodes, emitted_node_ids);
     for (protocol, protocol_facts) in checked.protocols().iter().zip(graph.protocol_facts()) {
         let source = graph.source().clone();
         for (template_index, template) in protocol.obligations().compensations().iter().enumerate()
