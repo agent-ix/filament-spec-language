@@ -10,7 +10,7 @@
 use fsl_semantics::check::NegotiationOutcome;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
-use crate::exact_probabilistic::ExactProbabilityCertificate;
+use crate::probability_certificate_data::ExactProbabilityCertificate;
 use crate::hybrid_replay::{HybridTrace, ReplayRecord};
 use crate::model_check::limits::ModelCheckLimit;
 use crate::model_check::state_graph::{StateGraphPropertyForm, WitnessSource};

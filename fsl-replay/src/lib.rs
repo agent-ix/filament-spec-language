@@ -1410,9 +1410,11 @@ pub use crate::proof_result::cross_check_vocabulary::CrossCheckRun;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckVerdict;
 pub use crate::proof_result::cross_check_vocabulary::SmtCrossCheckTool;
 pub use exact_probabilistic::{
-    ExactProbabilityCertificate, ExactProbabilityValue, ProbabilisticCounterexample,
-    ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness, ProbabilityWitnessPath,
-    ProbabilityWitnessStep,
+    ProbabilisticCounterexample, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
+    ProbabilityWitnessPath, ProbabilityWitnessStep,
+};
+pub use fsl_replay_base::probability_certificate_data::{
+    ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificatePart,
 };
 pub use filament_contract_model::{std001_code, Std001Code};
 pub use fsl_foundation::{BackendId, Code, RequestIndex};

@@ -45,6 +45,7 @@ pub mod limits;
 pub mod outcome;
 pub mod plan_certificate_transport;
 pub mod product_action;
+pub mod probability_certificate_data;
 pub mod proof_result;
 pub mod reference_budget;
 pub mod reference_codec;
