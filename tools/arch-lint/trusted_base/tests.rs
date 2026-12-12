@@ -2553,7 +2553,7 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
         }
     }
     let mut checker = Vec::new();
-    for root in ["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check"] {
+    for root in data::FSL.classes.by_file {
         files(&repository().join(root).join("src"), &mut checker);
     }
     const CALLS: [&str; 11] = [
