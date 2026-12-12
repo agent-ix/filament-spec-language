@@ -19,8 +19,8 @@ use fsl_replay::{
     CertificateRequest, CertificateRule, CertifiedItem, ExactProbabilityCertificateCheck,
     ExactProbabilityValue, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
     ProbabilityCertificateDocument, ProbabilityCheckSubject, ProbabilityDocumentLimits,
-    ProbabilityObjective, ProbabilityProductKey, ProbabilitySubjectInput, ProofCertificate,
-    TemporalCertificateCheck, ZoneCertificate, ZoneCertificateRequest, ZoneCertificateVerdict,
+    ProbabilityObjective, ProbabilitySubjectInput, ProofCertificate, TemporalCertificateCheck,
+    ZoneCertificate, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::implements;
@@ -342,8 +342,7 @@ fn probability(mutation: u8, index: usize, byte: u8) {
         .state_key(&initial[0], Default::default())
         .expect("complete model key")
         .0;
-    let root =
-        ProbabilityProductKey::for_model_state(None, &model_key).expect("complete unbound key");
+    let root = fsl_replay::model_state_product_key(None, &model_key).expect("complete unbound key");
     let claims = world.package.checked().probabilistic_model().claims();
     assert_eq!(claims.len(), 1);
     let claim = claims[0]

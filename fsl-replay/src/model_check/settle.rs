@@ -18,12 +18,17 @@
 
 pub use crate::proof_result::verdict_label::Truth;
 pub(crate) use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
+pub(crate) mod record;
 mod vocabulary;
 use fsl_foundation::{
     budget::{OutputAdmission, OutputAdmissionFailure},
     BackendId, RequestIndex,
 };
 use ix_trace_rs::implements;
+use record::{
+    model_record_cancellation, model_record_from_parts, store_model_record_cancellation,
+    ModelCheckRecord,
+};
 pub(super) use vocabulary::Row;
 
 use filament_exact::{Cancel, Value, ValueType};
@@ -38,13 +43,12 @@ use crate::certificate::smt::{
     check_smt_proof, validate_smt_proof_basis, SmtProofCheck, SmtProofOutcome,
 };
 use crate::execute::ReplayRefusal;
-use crate::model_check::counterexample::TemporalCounterexample;
 use crate::limits::model_check_limits::ModelCheckLimits;
+use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::outcome::{MemoryCause, ModelCheckOutcome, ReductionCause, RunStats};
 use crate::model_check::replay::{
     no_value_cause, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
-    StrongFairnessHint,
 };
 use crate::proof_result::proof_certificate::ProofCertificate;
 use crate::proof_result::settling::{
@@ -53,10 +57,9 @@ use crate::proof_result::settling::{
 };
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, ProofBasis, RecordWarning, RecordWarnings, SettlementBasis,
-    SharedCertificateLocus, StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord,
-    TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
-    WeakAccessFailure as OutcomeWeakAccessFailure,
+    MemoryBoundMember, ProofBasis, RecordWarning, SettlementBasis, SharedCertificateLocus,
+    StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord, TerminalRecordRefusal,
+    TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ProtocolSubject;
@@ -73,68 +76,6 @@ pub const EXPLICIT_STATE: &str = "explicit-state";
 
 /// The settlement method of an EN-3 induction record (FR-182).
 pub const K_INDUCTION: &str = "k-induction";
-
-/// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
-/// of this crate construct one, so a `refuted` record always came from a
-/// reproduced replay.
-#[derive(Debug)]
-#[non_exhaustive]
-pub struct ModelCheckRecord<
-    T: SubjectTransition = ModelTransition,
-    D = crate::RecordedDiagnosticStream,
-> {
-    /// Structured canonical refusal from the independent certificate checker.
-    pub canonical_refusal: Option<fsl_eval::simulation::EncodingRefusal>,
-    /// The terminal value.
-    pub value: TerminalValue,
-    /// Its FSpec FR-360 label.
-    pub label: ResultLabel,
-    /// Its FSpec FR-243 basis.
-    pub basis: SettlementBasis,
-    /// The execution status.
-    pub execution: Execution,
-    /// The truth.
-    pub truth: Truth,
-    /// The settlement method, optionally naming the selected state constraint.
-    pub method: String,
-    /// The search horizon a V-5 record states.
-    pub depth: Option<u64>,
-    /// Each limit of the run with the value it used.
-    pub limits: [(ModelCheckLimit, u64); 3],
-    /// The limit the run reached, when one stopped it.
-    pub limit_reached: Option<ReachedLimit>,
-    /// The counterexample a `refuted` record carries.
-    pub counterexample: Option<Box<TemporalCounterexample<T>>>,
-    /// The strong constraints that would exclude a `refuted` liveness
-    /// lasso (FR-133), each a warning diagnostic beside the counterexample.
-    /// They are outside it, its replay identity and the obligation
-    /// identity, and change no verdict.
-    pub hints: Vec<StrongFairnessHint>,
-    /// The warnings EN-1's pre-check raised (FR-226): each beside the
-    /// value, outside the counterexample, its replay identity and the
-    /// obligation identity, and changing no verdict.
-    pub warnings: RecordWarnings,
-    /// The independently owned diagnostic stream, when generated.
-    /// Absence establishes neither completion nor route applicability.
-    pub load_buffering_diagnostics: Option<D>,
-    /// The native verdict-phase cancellation snapshot, before diagnostics.
-    pub(crate) verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
-    /// The memory bound the run used and whether it was reached (ADR-025
-    /// MB-2, FR-225); `None` for a subject whose memory model has no bound,
-    /// such as one under `sc`.
-    pub memory_bound: Option<StatedMemoryBound>,
-    /// The instance bound the run used and whether it was reached (ADR-027
-    /// AE-4, FR-209); `None` for a protocol that does not activate `on each`
-    /// and for a model subject.
-    pub instance_bound: Option<StatedInstanceBound>,
-    /// The run's exploration counts (FR-621 `exploration`); `None` for a
-    /// record no explicit-state run produced.
-    pub exploration: Option<RunStats>,
-    /// The qualified-core checker that accepted the proof's certificate
-    /// (FR-282), present exactly on a `proved` record whose certificate a
-    /// core checker accepted.
-    pub checker: Option<CertificateChecker>,
-}
 
 /// A borrowed view of the original model-check outcome retained by a
 /// [`SettledModelCheck`].
@@ -294,62 +235,79 @@ fn record_of_value(
     }
 }
 
-impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
-    /// Consume a settlement when only its terminal value remains relevant.
-    pub(crate) fn into_value(self) -> TerminalValue {
-        self.value
-    }
+/// Move this diagnostic field into an already prepared terminal record.
+/// Return this model record with the field absent, the target owning the
+/// original field, and the target's previous field. All verdict and evidence
+/// fields stay in their original holders. This move allocates nothing and
+/// does not establish that the two supplied records describe the same run.
+/// The caller prepares the terminal record through the ordinary settlement
+/// route before diagnostic production can stop.
+#[implements("FR-226-AC-6", "FR-226-AC-16")]
+#[must_use]
+pub fn move_model_diagnostics_to_terminal<T: SubjectTransition, D, E>(
+    record: ModelCheckRecord<T, D>,
+    terminal: crate::TerminalRecord<E>,
+) -> (ModelCheckRecord<T>, crate::TerminalRecord<D>, Option<E>) {
+    let mut diagnostic = None;
+    let model = match try_map_model_diagnostics(record, |original| {
+        diagnostic = original;
+        Ok::<_, (Option<D>, core::convert::Infallible)>(None::<crate::RecordedDiagnosticStream>)
+    }) {
+        Ok(model) => model,
+        Err((_, never)) => match never {},
+    };
+    let mut previous = None;
+    let terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
+        previous = original;
+        Ok::<_, (Option<E>, core::convert::Infallible)>(diagnostic)
+    }) {
+        Ok(terminal) => terminal,
+        Err((_, never)) => match never {},
+    };
+    (model, terminal, previous)
+}
 
-    /// Move this diagnostic field into an already prepared terminal record.
-    /// Return this model record with the field absent, the target owning the
-    /// original field, and the target's previous field. All verdict and evidence
-    /// fields stay in their original holders. This move allocates nothing and
-    /// does not establish that the two supplied records describe the same run.
-    /// The caller prepares the terminal record through the ordinary settlement
-    /// route before diagnostic production can stop.
-    #[implements("FR-226-AC-6", "FR-226-AC-16")]
-    #[must_use]
-    pub fn move_load_buffering_diagnostics_to_terminal<E>(
-        self,
-        terminal: crate::TerminalRecord<E>,
-    ) -> (ModelCheckRecord<T>, crate::TerminalRecord<D>, Option<E>) {
-        let mut diagnostic = None;
-        let model = match self.try_map_load_buffering_diagnostics(|original| {
-            diagnostic = original;
-            Ok::<_, (Option<D>, core::convert::Infallible)>(None::<crate::RecordedDiagnosticStream>)
-        }) {
-            Ok(model) => model,
-            Err((_, never)) => match never {},
-        };
-        let mut previous = None;
-        let terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
-            previous = original;
-            Ok::<_, (Option<E>, core::convert::Infallible)>(diagnostic)
-        }) {
-            Ok(terminal) => terminal,
-            Err((_, never)) => match never {},
-        };
-        (model, terminal, previous)
-    }
-
-    /// Convert the independently owned diagnostic field while moving all verdict
-    /// and evidence fields unchanged. On refusal, return this original holder
-    /// and the converter's original failure; no pair, point or cause is copied.
-    /// The converter retains its own admission policy. This transfer allocates
-    /// nothing and supplies no diagnostic completion or provenance authority.
-    ///
-    /// # Errors
-    /// The converter returns the original diagnostic field and failure by move.
-    #[implements("FR-226-AC-6", "FR-226-AC-16")]
-    #[allow(
-        clippy::result_large_err,
-        reason = "Return the original native holder by move without allocating after a diagnostic denial"
-    )]
-    pub fn try_map_load_buffering_diagnostics<E, F>(
-        self,
-        convert: impl FnOnce(Option<D>) -> Result<Option<E>, (Option<D>, F)>,
-    ) -> Result<ModelCheckRecord<T, E>, (Self, F)> {
-        let Self {
+/// Convert the independently owned diagnostic field while moving all verdict
+/// and evidence fields unchanged. On refusal, return this original holder
+/// and the converter's original failure; no pair, point or cause is copied.
+/// The converter retains its own admission policy. This transfer allocates
+/// nothing and supplies no diagnostic completion or provenance authority.
+///
+/// # Errors
+/// The converter returns the original diagnostic field and failure by move.
+#[implements("FR-226-AC-6", "FR-226-AC-16")]
+#[allow(
+    clippy::result_large_err,
+    reason = "Return the original native holder by move without allocating after a diagnostic denial"
+)]
+pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
+    record: ModelCheckRecord<T, D>,
+    convert: impl FnOnce(Option<D>) -> Result<Option<E>, (Option<D>, F)>,
+) -> Result<ModelCheckRecord<T, E>, (ModelCheckRecord<T, D>, F)> {
+    let verdict_cancellation = model_record_cancellation(&record);
+    let ModelCheckRecord {
+        canonical_refusal,
+        value,
+        label,
+        basis,
+        execution,
+        truth,
+        method,
+        depth,
+        limits,
+        limit_reached,
+        counterexample,
+        hints,
+        warnings,
+        load_buffering_diagnostics,
+        memory_bound,
+        instance_bound,
+        exploration,
+        checker,
+        ..
+    } = record;
+    match convert(load_buffering_diagnostics) {
+        Ok(load_buffering_diagnostics) => Ok(model_record_from_parts(
             canonical_refusal,
             value,
             label,
@@ -369,9 +327,9 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
             instance_bound,
             exploration,
             checker,
-        } = self;
-        match convert(load_buffering_diagnostics) {
-            Ok(load_buffering_diagnostics) => Ok(ModelCheckRecord {
+        )),
+        Err((load_buffering_diagnostics, original)) => Err((
+            model_record_from_parts(
                 canonical_refusal,
                 value,
                 label,
@@ -391,35 +349,11 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
                 instance_bound,
                 exploration,
                 checker,
-            }),
-            Err((load_buffering_diagnostics, original)) => Err((
-                Self {
-                    canonical_refusal,
-                    value,
-                    label,
-                    basis,
-                    execution,
-                    truth,
-                    method,
-                    depth,
-                    limits,
-                    limit_reached,
-                    counterexample,
-                    hints,
-                    warnings,
-                    load_buffering_diagnostics,
-                    verdict_cancellation,
-                    memory_bound,
-                    instance_bound,
-                    exploration,
-                    checker,
-                },
-                original,
-            )),
-        }
+            ),
+            original,
+        )),
     }
 }
-
 /// A model record could not be split into its terminal and native views.
 #[derive(Debug)]
 pub enum ModelCheckTerminalRetentionError<T: SubjectTransition> {
@@ -439,89 +373,129 @@ pub enum ModelCheckTerminalRetentionError<T: SubjectTransition> {
     },
 }
 
-impl<T: SubjectTransition> ModelCheckRecord<T> {
-    /// The request cancellation captured before late diagnostic work, when
-    /// this settlement has a separate diagnostic phase.
-    #[implements("FR-226-AC-13")]
-    pub fn verdict_cancellation(&self) -> Option<fsl_foundation::budget::VerdictCancellation> {
-        self.verdict_cancellation
-    }
+/// Enforce genuine verdict-phase cancellation while moving its independent
+/// diagnostics. This performs no replay, point projection or pair copy.
+#[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
+pub fn cancelled_model_terminal<T: SubjectTransition>(
+    record: ModelCheckRecord<T>,
+    request_index: RequestIndex,
+    backend: BackendId,
+    source: filament_exact::CancelCause,
+) -> TerminalRecord {
+    let terminal = TerminalRecord::incomplete(
+        request_index,
+        backend,
+        IncompleteCause::Cancelled { source },
+    );
+    record_provenance(
+        terminal,
+        RetainedProvenance {
+            warnings: None,
+            verdict_cancellation: model_record_cancellation(&record),
+            load_buffering_diagnostics: record.load_buffering_diagnostics,
+        },
+    )
+}
 
-    /// Enforce genuine verdict-phase cancellation while moving its independent
-    /// diagnostics. This performs no replay, point projection or pair copy.
-    #[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
-    pub fn into_cancelled_terminal(
-        self,
-        request_index: RequestIndex,
-        backend: BackendId,
-        source: filament_exact::CancelCause,
-    ) -> TerminalRecord {
-        let terminal = TerminalRecord::incomplete(
-            request_index,
-            backend,
-            IncompleteCause::Cancelled { source },
-        );
-        record_provenance(
-            terminal,
-            RetainedProvenance {
-                warnings: None,
-                verdict_cancellation: self.verdict_cancellation,
-                load_buffering_diagnostics: self.load_buffering_diagnostics,
-            },
-        )
-    }
-
-    /// Split the terminal's value from this source record under `output_owner`.
-    /// The terminal receives one admitted value handle; the returned native
-    /// record keeps its metadata and the sibling handle. Its diagnostics name
-    /// the terminal through `diagnostic_link`, while the original diagnostic
-    /// stream moves only to the terminal. Load-buffering warnings share one
-    /// source admitted with the terminal value; other warnings keep their
-    /// existing owned projection.
-    ///
-    /// # Errors
-    /// Returns the original record and typed failure if its refuted value
-    /// lacks reproduced evidence or the request owner refuses shared storage.
-    #[implements("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-331-AC-87")]
-    #[allow(
-        clippy::result_large_err,
-        reason = "Return the original model record unchanged on validation or output admission failure"
-    )]
-    pub fn into_terminal_retaining<DLink>(
-        mut self,
-        request_index: RequestIndex,
-        backend: BackendId,
-        output_owner: &mut OutputAdmission,
-        diagnostic_link: impl FnOnce(Option<&crate::RecordedDiagnosticStream>) -> Option<DLink>,
-    ) -> Result<(TerminalRecord, ModelCheckRecord<T, DLink>), ModelCheckTerminalRetentionError<T>>
+/// Split the terminal's value from this source record under `output_owner`.
+/// The terminal receives one admitted value handle; the returned native
+/// record keeps its metadata and the sibling handle. Its diagnostics name
+/// the terminal through `diagnostic_link`, while the original diagnostic
+/// stream moves only to the terminal. Load-buffering warnings share one
+/// source admitted with the terminal value; other warnings keep their
+/// existing owned projection.
+///
+/// # Errors
+/// Returns the original record and typed failure if its refuted value
+/// lacks reproduced evidence or the request owner refuses shared storage.
+#[implements("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-331-AC-87")]
+#[allow(
+    clippy::result_large_err,
+    reason = "Return the original model record unchanged on validation or output admission failure"
+)]
+pub fn retain_model_terminal<T: SubjectTransition, DLink>(
+    record: ModelCheckRecord<T>,
+    request_index: RequestIndex,
+    backend: BackendId,
+    output_owner: &mut OutputAdmission,
+    diagnostic_link: impl FnOnce(Option<&crate::RecordedDiagnosticStream>) -> Option<DLink>,
+) -> Result<(TerminalRecord, ModelCheckRecord<T, DLink>), ModelCheckTerminalRetentionError<T>> {
+    if matches!(record.value.native_value(), TerminalValue::Refuted)
+        && record.counterexample.is_none()
     {
-        if matches!(self.value.native_value(), TerminalValue::Refuted)
-            && self.counterexample.is_none()
-        {
-            return Err(ModelCheckTerminalRetentionError::Terminal {
-                original: self,
-                refusal: TerminalRecordRefusal::RefutedWithoutCounterexample,
-            });
-        }
+        return Err(ModelCheckTerminalRetentionError::Terminal {
+            original: record,
+            refusal: TerminalRecordRefusal::RefutedWithoutCounterexample,
+        });
+    }
 
-        let (native_warnings, record_value, terminal_value, retained_warnings) =
-            match self.warnings.try_split_with_value(self.value, output_owner) {
-                Ok(parts) => parts,
-                Err((warnings, value, failure)) => {
-                    return Err(ModelCheckTerminalRetentionError::OutputAdmission {
-                        original: Self {
-                            warnings,
-                            value,
-                            ..self
-                        },
-                        failure,
-                    });
-                }
-            };
-        self.warnings = native_warnings;
-        self.value = record_value;
-        let diagnostic_link = diagnostic_link(self.load_buffering_diagnostics.as_ref());
-        let Self {
+    let verdict_cancellation = model_record_cancellation(&record);
+    let ModelCheckRecord {
+        canonical_refusal,
+        value,
+        label,
+        basis,
+        execution,
+        truth,
+        method,
+        depth,
+        limits,
+        limit_reached,
+        counterexample,
+        hints,
+        warnings,
+        load_buffering_diagnostics,
+        memory_bound,
+        instance_bound,
+        exploration,
+        checker,
+        ..
+    } = record;
+    let (warnings, value, terminal_value, retained_warnings) =
+        match warnings.try_split_with_value(value, output_owner) {
+            Ok(parts) => parts,
+            Err((warnings, value, failure)) => {
+                return Err(ModelCheckTerminalRetentionError::OutputAdmission {
+                    original: model_record_from_parts(
+                        canonical_refusal,
+                        value,
+                        label,
+                        basis,
+                        execution,
+                        truth,
+                        method,
+                        depth,
+                        limits,
+                        limit_reached,
+                        counterexample,
+                        hints,
+                        warnings,
+                        load_buffering_diagnostics,
+                        verdict_cancellation,
+                        memory_bound,
+                        instance_bound,
+                        exploration,
+                        checker,
+                    ),
+                    failure,
+                });
+            }
+        };
+    let diagnostic_link = diagnostic_link(load_buffering_diagnostics.as_ref());
+
+    let terminal = record_of_value(request_index, backend, terminal_value);
+    let terminal = record_provenance(
+        terminal,
+        RetainedProvenance {
+            warnings: retained_warnings,
+            verdict_cancellation,
+            load_buffering_diagnostics,
+        },
+    );
+
+    Ok((
+        terminal,
+        model_record_from_parts(
             canonical_refusal,
             value,
             label,
@@ -535,127 +509,88 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             counterexample,
             hints,
             warnings,
-            load_buffering_diagnostics,
+            diagnostic_link,
             verdict_cancellation,
             memory_bound,
             instance_bound,
             exploration,
             checker,
-        } = self;
+        ),
+    ))
+}
 
-        let terminal = record_of_value(request_index, backend, terminal_value);
-        let terminal = record_provenance(
-            terminal,
-            RetainedProvenance {
-                warnings: retained_warnings,
-                verdict_cancellation,
-                load_buffering_diagnostics,
-            },
-        );
-
-        Ok((
-            terminal,
-            ModelCheckRecord {
-                canonical_refusal,
-                value,
-                label,
-                basis,
-                execution,
-                truth,
-                method,
-                depth,
-                limits,
-                limit_reached,
-                counterexample,
-                hints,
-                warnings,
-                load_buffering_diagnostics: diagnostic_link,
-                verdict_cancellation,
-                memory_bound,
-                instance_bound,
-                exploration,
-                checker,
-            },
-        ))
-    }
-
-    /// This record as the FR-331 terminal record of the item at
-    /// `request_index`, produced by `backend` (FR-280, FR-281). Its
-    /// counterexample stays on this record: the terminal record carries the
-    /// value alone.
-    ///
-    /// # Errors
-    ///
-    /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
-    /// `refuted` value with no counterexample: the settlement keeps one only
-    /// when replay reproduced it.
-    #[implements("FR-226-AC-6")]
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    pub fn into_terminal(
-        self,
-        request_index: RequestIndex,
-        backend: BackendId,
-    ) -> Result<TerminalRecord, TerminalRecordRefusal> {
-        let Self {
-            value,
-            counterexample,
+/// This record as the FR-331 terminal record of the item at
+/// `request_index`, produced by `backend` (FR-280, FR-281). Its
+/// counterexample stays on this record: the terminal record carries the
+/// value alone.
+///
+/// # Errors
+///
+/// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
+/// `refuted` value with no counterexample: the settlement keeps one only
+/// when replay reproduced it.
+#[implements("FR-226-AC-6")]
+#[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+pub fn model_terminal<T: SubjectTransition>(
+    record: ModelCheckRecord<T>,
+    request_index: RequestIndex,
+    backend: BackendId,
+) -> Result<TerminalRecord, TerminalRecordRefusal> {
+    let verdict_cancellation = model_record_cancellation(&record);
+    let ModelCheckRecord {
+        value,
+        counterexample,
+        load_buffering_diagnostics,
+        warnings,
+        ..
+    } = record;
+    let terminal = TerminalRecord::of_model_settlement(
+        request_index,
+        backend,
+        value,
+        counterexample.as_deref(),
+    )?;
+    let terminal = attach_warnings(warnings, terminal);
+    Ok(record_provenance(
+        terminal,
+        RetainedProvenance {
+            warnings: None,
             verdict_cancellation,
             load_buffering_diagnostics,
-            warnings,
-            ..
-        } = self;
-        let terminal = TerminalRecord::of_model_settlement(
-            request_index,
-            backend,
-            value,
-            counterexample.as_deref(),
-        )?;
-        let terminal = attach_warnings(warnings, terminal);
-        Ok(record_provenance(
-            terminal,
-            RetainedProvenance {
-                warnings: None,
-                verdict_cancellation,
-                load_buffering_diagnostics,
-            },
-        ))
-    }
+        },
+    ))
 }
-
-impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
-    /// Split this record's terminal value under the request owner and return
-    /// the admitted handle for its terminal row. The native record keeps the
-    /// sibling handle and all of its replay evidence.
-    ///
-    /// # Errors
-    /// Returns the original owner refusal without changing this record.
-    pub fn to_terminal_with_owner(
-        &mut self,
-        request_index: RequestIndex,
-        backend: BackendId,
-        output_owner: &mut OutputAdmission,
-    ) -> Result<TerminalRecord, OutputAdmissionFailure> {
-        let original = std::mem::replace(&mut self.value, TerminalValue::Failed);
-        let (terminal_value, record_value) = match original.try_split_for_retention(output_owner) {
-            Ok(values) => values,
-            Err((value, failure)) => {
-                self.value = value;
-                return Err(failure);
-            }
-        };
-        self.value = record_value;
-        let terminal = record_of_value(request_index, backend, terminal_value);
-        Ok(record_provenance(
-            terminal,
-            RetainedProvenance {
-                warnings: None,
-                verdict_cancellation: self.verdict_cancellation,
-                load_buffering_diagnostics: None,
-            },
-        ))
-    }
+/// Split this record's terminal value under the request owner and return
+/// the admitted handle for its terminal row. The native record keeps the
+/// sibling handle and all of its replay evidence.
+///
+/// # Errors
+/// Returns the original owner refusal without changing this record.
+pub fn model_terminal_with_owner<T: SubjectTransition, D>(
+    record: &mut ModelCheckRecord<T, D>,
+    request_index: RequestIndex,
+    backend: BackendId,
+    output_owner: &mut OutputAdmission,
+) -> Result<TerminalRecord, OutputAdmissionFailure> {
+    let original = std::mem::replace(&mut record.value, TerminalValue::Failed);
+    let (terminal_value, record_value) = match original.try_split_for_retention(output_owner) {
+        Ok(values) => values,
+        Err((value, failure)) => {
+            record.value = value;
+            return Err(failure);
+        }
+    };
+    record.value = record_value;
+    let terminal = record_of_value(request_index, backend, terminal_value);
+    Ok(record_provenance(
+        terminal,
+        RetainedProvenance {
+            warnings: None,
+            verdict_cancellation: model_record_cancellation(record),
+            load_buffering_diagnostics: None,
+        },
+    ))
 }
-
 /// FR-127: settle `outcome`, a run under `limits`, as one terminal record. A
 /// `Holds` outcome settles only after its certificate is checked for `certificate` under `limits` and `cancel`:
 /// a closure by [`check_closure`], a component certificate (a liveness proof)
@@ -1154,8 +1089,10 @@ fn settle_protocol_check_product(
         },
         replay,
     )?;
-    product.record.verdict_cancellation =
-        Some(fsl_foundation::budget::VerdictCancellation::capture(cancel));
+    store_model_record_cancellation(
+        &mut product.record,
+        Some(fsl_foundation::budget::VerdictCancellation::capture(cancel)),
+    );
     let bound = match SubjectMemory::of(
         &certificate.subject.memory,
         certificate.max_store_buffer,
@@ -1568,27 +1505,27 @@ fn settle_with_source<T: SubjectTransition>(
         },
         _ => None,
     };
-    let mut record = ModelCheckRecord {
-        canonical_refusal: row.canonical_refusal,
-        value: row.value,
-        label: row.label,
-        basis: row.basis,
-        execution: row.execution,
-        truth: row.truth,
-        method: EXPLICIT_STATE.to_owned(),
+    let mut record = model_record_from_parts(
+        row.canonical_refusal,
+        row.value,
+        row.label,
+        row.basis,
+        row.execution,
+        row.truth,
+        EXPLICIT_STATE.to_owned(),
         depth,
-        limits: limits.used(),
-        limit_reached: row.limit_reached,
-        counterexample: None,
+        limits.used(),
+        row.limit_reached,
+        None,
         hints,
-        warnings: Vec::new().into(),
-        load_buffering_diagnostics: None,
-        verdict_cancellation: None,
-        memory_bound: None,
-        instance_bound: None,
-        exploration: has_exploration.then_some(stats),
+        Vec::new().into(),
+        None,
+        None,
+        None,
+        None,
+        has_exploration.then_some(stats),
         checker,
-    };
+    );
     let source = match outcome {
         ModelCheckOutcome::Holds { certificate, stats } => {
             RetainedModelCheckSource::Holds { certificate, stats }
@@ -1617,27 +1554,27 @@ fn stopped_record<T: SubjectTransition>(
     limits: &ModelCheckLimits,
     exploration: Option<RunStats>,
 ) -> ModelCheckRecord<T> {
-    ModelCheckRecord {
-        canonical_refusal: row.canonical_refusal,
-        value: row.value,
-        label: row.label,
-        basis: row.basis,
-        execution: row.execution,
-        truth: row.truth,
-        method: EXPLICIT_STATE.to_owned(),
-        depth: None,
-        limits: limits.used(),
-        limit_reached: row.limit_reached,
-        counterexample: None,
-        hints: Vec::new(),
-        warnings: Vec::new().into(),
-        load_buffering_diagnostics: None,
-        verdict_cancellation: None,
-        memory_bound: None,
-        instance_bound: None,
+    model_record_from_parts(
+        row.canonical_refusal,
+        row.value,
+        row.label,
+        row.basis,
+        row.execution,
+        row.truth,
+        EXPLICIT_STATE.to_owned(),
+        None,
+        limits.used(),
+        row.limit_reached,
+        None,
+        Vec::new(),
+        Vec::new().into(),
+        None,
+        None,
+        None,
+        None,
         exploration,
-        checker: None,
-    }
+        None,
+    )
 }
 
 /// `proved` on `basis`, `Certified`: a core check stands behind it.
@@ -2181,7 +2118,7 @@ mod diagnostic_handoff_tests {
         let caller = Cancel::new();
         let _counting = caller.count_charges();
         let snapshot = VerdictCancellation::capture(&caller);
-        record.verdict_cancellation = Some(snapshot);
+        store_model_record_cancellation(&mut record, Some(snapshot));
         let limits = filament_canonical::Limits::new(1024);
         let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
             .expect("canonical native transition");
@@ -2241,8 +2178,7 @@ mod diagnostic_handoff_tests {
             Err(BudgetStop::Cancelled(CancelCause::Deadline))
         ));
         let usage_before = owner.usage();
-        let terminal = record
-            .into_terminal(RequestIndex::new(7), BackendId::new("en-1"))
+        let terminal = model_terminal(record, RequestIndex::new(7), BackendId::new("en-1"))
             .expect("actual native record projects to its terminal record");
         assert!(matches!(
             terminal.value(),
@@ -2340,7 +2276,7 @@ mod diagnostic_handoff_tests {
             |_, _| panic!("cancelled work has no counterexample"),
         )
         .expect("cancelled outcome settles");
-        record.verdict_cancellation = Some(snapshot);
+        store_model_record_cancellation(&mut record, Some(snapshot));
         let diagnostic_stop = owner
             .retain(1)
             .expect_err("diagnostics observe the actual request cancellation without polling it");
@@ -2357,7 +2293,7 @@ mod diagnostic_handoff_tests {
             .expect("zero-grant cancellation needs no shared allocation"),
         );
         let terminal =
-            record.into_cancelled_terminal(RequestIndex::new(4), BackendId::new("en-1"), source);
+            cancelled_model_terminal(record, RequestIndex::new(4), BackendId::new("en-1"), source);
         assert_eq!(terminal.verdict_cancellation(), Some(snapshot));
         assert!(matches!(
             terminal.value(),
@@ -2426,9 +2362,8 @@ mod diagnostic_handoff_tests {
         )
         .expect("cancelled outcome settles");
         let snapshot = VerdictCancellation::capture(&caller);
-        record.verdict_cancellation = Some(snapshot);
-        let terminal = record
-            .into_terminal(RequestIndex::new(2), BackendId::new("en-1"))
+        store_model_record_cancellation(&mut record, Some(snapshot));
+        let terminal = model_terminal(record, RequestIndex::new(2), BackendId::new("en-1"))
             .expect("cancelled native settlement projects unchanged");
         assert!(matches!(
             terminal.value(),
@@ -2529,7 +2464,7 @@ mod retained_terminal_tests {
         }
     }
 
-    #[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    #[trace("FR-226-AC-6")]
     #[test]
     fn model_terminal_retention_splits_value_and_returns_original_on_denial() {
         let cause = dynamically_retained_cause();
@@ -2537,14 +2472,14 @@ mod retained_terminal_tests {
             work_units: 0,
             output_bytes: u64::MAX,
         });
-        let (terminal, native) = record_with(TerminalValue::Incomplete(cause))
-            .into_terminal_retaining(
-                RequestIndex::new(3),
-                BackendId::new("en-1"),
-                &mut owner,
-                |_| None::<()>,
-            )
-            .expect("the owner admits one shared source");
+        let (terminal, native) = retain_model_terminal(
+            record_with(TerminalValue::Incomplete(cause)),
+            RequestIndex::new(3),
+            BackendId::new("en-1"),
+            &mut owner,
+            |_| None::<()>,
+        )
+        .expect("the owner admits one shared source");
         let crate::TerminalValue::IncompleteShared(terminal_cause) = storage_value(&terminal)
         else {
             panic!("the terminal keeps its funded shared native cause")
@@ -2564,14 +2499,14 @@ mod retained_terminal_tests {
             IncompleteCause::PrecisionBudget { lower, .. } => lower.as_ref() as *const _,
             _ => unreachable!("the dynamic retention fixture has a precision source"),
         };
-        let error = record_with(TerminalValue::Incomplete(denied_cause))
-            .into_terminal_retaining(
-                RequestIndex::new(3),
-                BackendId::new("en-1"),
-                &mut denied_owner,
-                |_| None::<()>,
-            )
-            .expect_err("the owner refuses an unfunded source");
+        let error = retain_model_terminal(
+            record_with(TerminalValue::Incomplete(denied_cause)),
+            RequestIndex::new(3),
+            BackendId::new("en-1"),
+            &mut denied_owner,
+            |_| None::<()>,
+        )
+        .expect_err("the owner refuses an unfunded source");
         let ModelCheckTerminalRetentionError::OutputAdmission { original, failure } = error else {
             panic!("the owner denial retains the source record")
         };
@@ -2595,14 +2530,14 @@ mod retained_terminal_tests {
             work_units: 0,
             output_bytes: u64::MAX,
         });
-        let error = record_with(TerminalValue::Refuted)
-            .into_terminal_retaining(
-                RequestIndex::new(3),
-                BackendId::new("en-1"),
-                &mut invalid_owner,
-                |_| None::<()>,
-            )
-            .expect_err("a refuted value needs reproduced evidence before splitting");
+        let error = retain_model_terminal(
+            record_with(TerminalValue::Refuted),
+            RequestIndex::new(3),
+            BackendId::new("en-1"),
+            &mut invalid_owner,
+            |_| None::<()>,
+        )
+        .expect_err("a refuted value needs reproduced evidence before splitting");
         assert!(matches!(
             error,
             ModelCheckTerminalRetentionError::Terminal {
@@ -2613,7 +2548,7 @@ mod retained_terminal_tests {
         assert_eq!(invalid_owner.output_bytes(), 0);
     }
 
-    #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-331-AC-87")]
+    #[trace("FR-226-AC-6", "FR-226-AC-13")]
     #[test]
     fn model_terminal_retention_shares_original_warnings_and_restores_them_on_denial() {
         let limits = filament_canonical::Limits::new(1024);
@@ -2633,14 +2568,14 @@ mod retained_terminal_tests {
             work_units: 0,
             output_bytes: u64::MAX,
         });
-        let (terminal, native) = record
-            .into_terminal_retaining(
-                RequestIndex::new(3),
-                BackendId::new("en-1"),
-                &mut owner,
-                |_| None::<()>,
-            )
-            .expect("the original warning list and value share one admitted source transaction");
+        let (terminal, native) = retain_model_terminal(
+            record,
+            RequestIndex::new(3),
+            BackendId::new("en-1"),
+            &mut owner,
+            |_| None::<()>,
+        )
+        .expect("the original warning list and value share one admitted source transaction");
         assert_eq!(native.warnings.as_ptr(), warnings_storage);
         let [RecordWarning::LoadBufferingShape { load, .. }] = &native.warnings[..] else {
             panic!("the native record retains its original warning");
@@ -2652,10 +2587,10 @@ mod retained_terminal_tests {
             work_units: 0,
             output_bytes: u64::MAX,
         });
-        record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        }))
-        .into_terminal_retaining(
+        retain_model_terminal(
+            record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            })),
             RequestIndex::new(3),
             BackendId::new("en-1"),
             &mut value_owner,
@@ -2680,14 +2615,14 @@ mod retained_terminal_tests {
             work_units: 0,
             output_bytes: value_only_bytes,
         });
-        let error = record
-            .into_terminal_retaining(
-                RequestIndex::new(3),
-                BackendId::new("en-1"),
-                &mut denied_owner,
-                |_| None::<()>,
-            )
-            .expect_err("the same owner must admit the extra warning source too");
+        let error = retain_model_terminal(
+            record,
+            RequestIndex::new(3),
+            BackendId::new("en-1"),
+            &mut denied_owner,
+            |_| None::<()>,
+        )
+        .expect_err("the same owner must admit the extra warning source too");
         let ModelCheckTerminalRetentionError::OutputAdmission { original, failure } = error else {
             panic!("the denial returns the original full native record");
         };

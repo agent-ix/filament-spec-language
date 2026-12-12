@@ -11,10 +11,9 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use ix_trace_rs::implements;
 
-use super::{
-    zero, MonitorStep, ObjectiveKind, PlanLengths, PlanRules, PlanSearchError, PlanStep, PlanView,
-    ReportedPlan,
-};
+use crate::plan_source::{PlanOperations, PlanPrefix};
+
+use super::{zero, MonitorStep, ObjectiveKind, PlanLengths, PlanSearchError, ReportedPlan};
 
 /// The operation name `step` invokes, read from the system's operations.
 pub fn operation_name<'s>(system: &'s ModelSystem<'_>, step: &ModelTransition) -> Option<&'s str> {
@@ -35,15 +34,16 @@ pub fn operation_name<'s>(system: &'s ModelSystem<'_>, step: &ModelTransition) -
 /// goal fails, the length is not in `lengths` or the objective is undefined,
 /// and [`PlanSearchError::RuleStopped`] when an evaluation is stopped.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-pub fn replay<R: PlanRules>(
+pub fn replay<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
+    ops: &O,
     rules: &mut R,
-    plan: &ReportedPlan,
+    plan: &ReportedPlan<O::Step>,
     lengths: PlanLengths,
     kind: ObjectiveKind,
-) -> Result<Rational, PlanSearchError> {
-    if rules.probabilistic() {
-        return replay_probabilistic(system, rules, plan, lengths, kind);
+) -> Result<Rational, PlanSearchError<O::Stop>> {
+    if ops.probabilistic(rules) {
+        return replay_probabilistic(system, ops, rules, plan, lengths, kind);
     }
     let Some(start) = system
         .try_initial()
@@ -72,13 +72,14 @@ pub fn replay<R: PlanRules>(
     let mut validated_steps = Vec::with_capacity(plan.steps.len());
     for (index, step) in plan.steps.iter().enumerate() {
         let expected = key(&plan.states[index + 1])?;
-        let reached = if let Some(operations) = rules.native_operations() {
-            let selected = selected_outcome(
+        let reached = if let Some(operations) = ops.native_operations(rules) {
+            let selected = selected_outcome::<R, O>(
                 system,
+                ops,
                 &plan.states[index],
                 &operations,
-                |candidate| candidate == step.invocation(),
-                |ordinal, state| Ok(ordinal == step.outcome_ordinal() && key(state)? == expected),
+                |candidate| candidate == ops.invocation(step),
+                |ordinal, state| Ok(ordinal == ops.outcome_ordinal(step) && key(state)? == expected),
             )?;
             if let Some((validated, _)) = selected {
                 validated_steps.push(validated);
@@ -87,7 +88,7 @@ pub fn replay<R: PlanRules>(
                 false
             }
         } else {
-            if step.outcome_ordinal().is_some() {
+            if ops.outcome_ordinal(step).is_some() {
                 return Err(PlanSearchError::ReplayRejected(
                     "an outcome ordinal is not admitted by this native integration",
                 ));
@@ -97,7 +98,7 @@ pub fn replay<R: PlanRules>(
                 .map_err(PlanSearchError::expansion)?;
             let mut reached = false;
             for (candidate, state) in &expansion.successors {
-                if candidate == step.invocation() && key(state)? == expected {
+                if candidate == ops.invocation(step) && key(state)? == expected {
                     reached = true;
                     break;
                 }
@@ -110,9 +111,9 @@ pub fn replay<R: PlanRules>(
         if !reached {
             return Err(PlanSearchError::ReplayFailed {
                 step: index,
-                operation: operation_name(system, step)
+                operation: operation_name(system, ops.invocation(step))
                     .map(str::to_owned)
-                    .unwrap_or_else(|| step.operation().to_owned()),
+                    .unwrap_or_else(|| ops.invocation(step).operation().to_owned()),
             });
         }
         let candidate = validated_steps
@@ -120,35 +121,37 @@ pub fn replay<R: PlanRules>(
             .ok_or(PlanSearchError::ReplayRejected(
                 "a replayed step did not retain its native identity",
             ))?;
-        let prefix = PlanView {
+        let prefix = PlanPrefix {
             states: &plan.states[..=index],
             steps: &validated_steps,
             scenarios: &[],
             probability: None,
         };
-        let prepared = rules
-            .prepare_step(&prefix, &candidate, &plan.states[index + 1])
+        let prepared = ops
+            .prepare_step(rules, prefix, &candidate, &plan.states[index + 1])
             .map_err(PlanSearchError::rule_stopped)?;
         let Some(prepared) = prepared else {
             return Err(PlanSearchError::ReplayFailed {
                 step: index,
-                operation: operation_name(system, step)
+                operation: operation_name(system, ops.invocation(step))
                     .map(str::to_owned)
-                    .unwrap_or_else(|| step.operation().to_owned()),
+                    .unwrap_or_else(|| ops.invocation(step).operation().to_owned()),
             });
         };
-        if prepared.delay() != step.delay() {
+        if ops.delay(&prepared) != ops.delay(&step) {
             return Err(PlanSearchError::ReplayFailed {
                 step: index,
-                operation: operation_name(system, step)
+                operation: operation_name(system, ops.invocation(step))
                     .map(str::to_owned)
-                    .unwrap_or_else(|| step.operation().to_owned()),
+                    .unwrap_or_else(|| ops.invocation(step).operation().to_owned()),
             });
         }
         validated_steps.push(prepared);
     }
     for state in &plan.states {
-        match super::admission(system, state).map_err(|stop| native_failure(system, stop))? {
+        match super::admission(system, state)
+            .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
+        {
             super::Admission::Admitted => {}
             super::Admission::Violated => {
                 return Err(PlanSearchError::ReplayRejected(
@@ -166,13 +169,13 @@ pub fn replay<R: PlanRules>(
         scenarios: plan.scenarios.clone(),
         steps: validated_steps,
     };
-    check_rules(rules, &validated)?;
+    check_rules(ops, rules, &validated)?;
     if !u64::try_from(plan.steps.len()).is_ok_and(|length| lengths.contains(length)) {
         return Err(PlanSearchError::ReplayRejected(
             "the plan length is not a value of the domain",
         ));
     }
-    objective_value(rules, &validated, kind)
+    objective_value(ops, rules, &validated, kind)
 }
 
 /// Re-derive every random draw and adversarial successor for a fixed open-loop
@@ -180,18 +183,19 @@ pub fn replay<R: PlanRules>(
 /// choices. The recorded final distribution must match this independent run.
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
 #[implements("FR-262-AC-14")]
-fn replay_probabilistic<R: PlanRules>(
+fn replay_probabilistic<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
+    ops: &O,
     rules: &mut R,
-    plan: &ReportedPlan,
+    plan: &ReportedPlan<O::Step>,
     lengths: PlanLengths,
     kind: ObjectiveKind,
-) -> Result<Rational, PlanSearchError> {
+) -> Result<Rational, PlanSearchError<O::Stop>> {
     use super::distribution;
     let cancel = filament_exact::Cancel::new();
     let Some(start) = system
         .try_initial()
-        .map_err(|stop| native_failure(system, stop))?
+        .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
         .into_iter()
         .next()
     else {
@@ -200,20 +204,21 @@ fn replay_probabilistic<R: PlanRules>(
     let rejected = || PlanSearchError::ReplayRejected("the probabilistic plan is not admissible");
     let mut initial = distribution::initial(
         start.clone(),
-        rules
-            .policy_states()
+        ops.policy_states(rules)
             .map_err(PlanSearchError::rule_stopped)?,
     );
-    match super::admission(system, &start).map_err(|stop| native_failure(system, stop))? {
+    match super::admission(system, &start)
+        .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
+    {
         super::Admission::Admitted => {}
         super::Admission::Violated => return Err(rejected()),
         super::Admission::Undetermined(invariant) => {
             return Err(PlanSearchError::InvariantUndetermined(invariant));
         }
     }
-    for policy in 0..rules.policy_count() {
-        match rules
-            .policy_start(policy, &start)
+    for policy in 0..ops.policy_count(rules) {
+        match ops
+            .policy_start(rules, policy, &start)
             .map_err(PlanSearchError::rule_stopped)?
         {
             MonitorStep::Continue(monitor) => initial.outcomes[0].monitors.push(monitor),
@@ -224,53 +229,56 @@ fn replay_probabilistic<R: PlanRules>(
     let mut states = vec![start];
     let mut steps = Vec::with_capacity(plan.steps.len());
     for (index, recorded) in plan.steps.iter().enumerate() {
-        let scheduled = recorded.scheduled_identity().ok_or_else(rejected)?;
-        let actions = distribution::common_actions(system, &scenarios, &cancel).map_err(
-            |error| match error {
-                distribution::AdvanceError::Expansion(stop) => native_failure(system, stop),
+        let scheduled = ops.scheduled_identity(recorded).ok_or_else(rejected)?;
+        let actions = distribution::common_actions::<R, O>(system, ops, &scenarios, &cancel)
+            .map_err(|error| match error {
+                distribution::AdvanceError::Expansion(stop) => {
+                    native_failure::<R, O>(system, ops, stop)
+                }
                 distribution::AdvanceError::RetainedNativeEvaluation(original) => {
                     PlanSearchError::RetainedNativeEvaluation(original)
                 }
                 distribution::AdvanceError::RetainedFamilyIncomplete(source) => {
-                    PlanSearchError::rule_stopped(super::RuleStop::RetainedFamilyIncomplete(source))
+                    PlanSearchError::rule_stopped(ops.retained_rule_stop(source))
                 }
                 distribution::AdvanceError::Undecided => rejected(),
                 distribution::AdvanceError::StateKey => PlanSearchError::StateKey,
-            },
-        )?;
+            })?;
         let action = actions
             .into_iter()
             .find(|action| action.identity == *scheduled)
             .ok_or_else(rejected)?;
         let draw = action.draws.first().ok_or_else(rejected)?;
-        let candidate =
-            PlanStep::from_action(&action, draw, system).map_err(PlanSearchError::rule_stopped)?;
-        let Some(mut reached) = distribution::advance_scenarios(
-            system, &scenarios, scheduled, &cancel,
-        )
-        .map_err(|error| match error {
-            distribution::AdvanceError::Expansion(stop) => native_failure(system, stop),
-            distribution::AdvanceError::RetainedNativeEvaluation(original) => {
-                PlanSearchError::RetainedNativeEvaluation(original)
-            }
-            distribution::AdvanceError::RetainedFamilyIncomplete(source) => {
-                PlanSearchError::rule_stopped(super::RuleStop::RetainedFamilyIncomplete(source))
-            }
-            distribution::AdvanceError::Undecided => rejected(),
-            distribution::AdvanceError::StateKey => PlanSearchError::StateKey,
-        })?
+        let candidate = ops
+            .from_action(&action, draw, system)
+            .map_err(PlanSearchError::rule_stopped)?;
+        let Some(mut reached) =
+            distribution::advance_scenarios::<R, O>(system, ops, &scenarios, scheduled, &cancel)
+                .map_err(|error| match error {
+                    distribution::AdvanceError::Expansion(stop) => {
+                        native_failure::<R, O>(system, ops, stop)
+                    }
+                    distribution::AdvanceError::RetainedNativeEvaluation(original) => {
+                        PlanSearchError::RetainedNativeEvaluation(original)
+                    }
+                    distribution::AdvanceError::RetainedFamilyIncomplete(source) => {
+                        PlanSearchError::rule_stopped(ops.retained_rule_stop(source))
+                    }
+                    distribution::AdvanceError::Undecided => rejected(),
+                    distribution::AdvanceError::StateKey => PlanSearchError::StateKey,
+                })?
         else {
             return Err(PlanSearchError::ReplayFailed {
                 step: index,
-                operation: operation_name(system, recorded.invocation())
-                    .unwrap_or(recorded.invocation().operation())
+                operation: operation_name(system, ops.invocation(recorded))
+                    .unwrap_or(ops.invocation(recorded).operation())
                     .to_owned(),
             });
         };
         for scenario in &mut reached {
             for outcome in &mut scenario.outcomes {
                 match super::admission(system, &outcome.state)
-                    .map_err(|stop| native_failure(system, stop))?
+                    .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
                 {
                     super::Admission::Admitted => {}
                     super::Admission::Violated => return Err(rejected()),
@@ -278,10 +286,10 @@ fn replay_probabilistic<R: PlanRules>(
                         return Err(PlanSearchError::InvariantUndetermined(invariant));
                     }
                 }
-                for policy in 0..rules.policy_count() {
+                for policy in 0..ops.policy_count(rules) {
                     let previous = outcome.monitors.get(policy).ok_or_else(rejected)?;
-                    match rules
-                        .policy_advance(policy, previous, &outcome.state)
+                    match ops
+                        .policy_advance(rules, policy, previous, &outcome.state)
                         .map_err(PlanSearchError::rule_stopped)?
                     {
                         MonitorStep::Continue(next) => outcome.monitors[policy] = next,
@@ -295,21 +303,21 @@ fn replay_probabilistic<R: PlanRules>(
             .and_then(|scenario| scenario.outcomes.first())
             .map(|outcome| outcome.state.clone())
             .ok_or_else(rejected)?;
-        let prefix = PlanView {
+        let prefix = PlanPrefix {
             states: &states,
             steps: &steps,
             scenarios: &scenarios,
             probability: None,
         };
-        let prepared = rules
-            .prepare_step(&prefix, &candidate, &representative)
+        let prepared = ops
+            .prepare_step(rules, prefix, &candidate, &representative)
             .map_err(PlanSearchError::rule_stopped)?
             .ok_or_else(rejected)?;
-        if prepared.delay() != recorded.delay() {
+        if ops.delay(&prepared) != ops.delay(&recorded) {
             return Err(PlanSearchError::ReplayFailed {
                 step: index,
-                operation: operation_name(system, recorded.invocation())
-                    .unwrap_or(recorded.invocation().operation())
+                operation: operation_name(system, ops.invocation(recorded))
+                    .unwrap_or(ops.invocation(recorded).operation())
                     .to_owned(),
             });
         }
@@ -319,7 +327,7 @@ fn replay_probabilistic<R: PlanRules>(
     }
     if states.len() != plan.states.len()
         || states.iter().zip(&plan.states).any(|(actual, recorded)| {
-            state_key(system, actual).ok() != state_key(system, recorded).ok()
+            state_key::<O::Stop>(system, actual).ok() != state_key::<O::Stop>(system, recorded).ok()
         })
         || distribution::key(system, &scenarios, u64::MAX).ok()
             != distribution::key(system, &plan.scenarios, u64::MAX).ok()
@@ -338,11 +346,14 @@ fn replay_probabilistic<R: PlanRules>(
         scenarios,
         steps,
     };
-    check_rules(rules, &validated)?;
-    objective_value(rules, &validated, kind)
+    check_rules(ops, rules, &validated)?;
+    objective_value(ops, rules, &validated, kind)
 }
 
-fn state_key(system: &ModelSystem<'_>, state: &ModelSimState) -> Result<Vec<u8>, PlanSearchError> {
+fn state_key<E: std::fmt::Debug>(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+) -> Result<Vec<u8>, PlanSearchError<E>> {
     system
         .state_key(
             state,
@@ -359,13 +370,14 @@ fn state_key(system: &ModelSystem<'_>, state: &ModelSimState) -> Result<Vec<u8>,
 /// # Errors
 /// [`PlanSearchError::ReplayFailed`] at the first operation with no enabled
 /// invocation, and every error [`replay`] gives.
-pub fn substitute<R: PlanRules>(
+pub fn substitute<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
+    ops: &O,
     rules: &mut R,
     operations: &[String],
     lengths: PlanLengths,
     kind: ObjectiveKind,
-) -> Result<(ReportedPlan, Rational), PlanSearchError> {
+) -> Result<(ReportedPlan<O::Step>, Rational), PlanSearchError<O::Stop>> {
     let Some(start) = system
         .try_initial()
         .map_err(PlanSearchError::expansion)?
@@ -383,9 +395,10 @@ pub fn substitute<R: PlanRules>(
         let Some(current) = plan.states.last() else {
             return Err(PlanSearchError::InitialStates(0));
         };
-        let selected = if let Some(operations) = rules.native_operations() {
-            selected_outcome(
+        let selected = if let Some(operations) = ops.native_operations(rules) {
+            selected_outcome::<R, O>(
                 system,
+                ops,
                 current,
                 &operations,
                 |candidate| operation_name(system, candidate) == Some(name.as_str()),
@@ -400,10 +413,10 @@ pub fn substitute<R: PlanRules>(
                 .into_iter()
                 .filter(|(step, _)| operation_name(system, step) == Some(name.as_str()))
                 .map(|(step, state)| {
-                    let step = PlanStep::from(step);
-                    Ok((rules.step_key(&step)?, step, state))
+                    let step = ops.from_transition(step);
+                    Ok((ops.step_key(rules, &step)?, step, state))
                 })
-                .collect::<Result<_, super::RuleStop>>()
+                .collect::<Result<_, O::Stop>>()
                 .map_err(PlanSearchError::rule_stopped)?;
             candidates.sort_by(|left, right| left.0.cmp(&right.0));
             candidates
@@ -420,7 +433,7 @@ pub fn substitute<R: PlanRules>(
         plan.steps.push(step);
         plan.states.push(state);
     }
-    let value = replay(system, rules, &plan, lengths, kind)?;
+    let value = replay(system, ops, rules, &plan, lengths, kind)?;
     Ok((plan, value))
 }
 
@@ -429,13 +442,14 @@ pub fn substitute<R: PlanRules>(
 /// including the absence rule for a single outcome.
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
-fn selected_outcome(
+fn selected_outcome<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
+    ops: &O,
     state: &ModelSimState,
     operations: &[(filament_exact::EffectiveId, String)],
     mut invocation: impl FnMut(&ModelTransition) -> bool,
-    mut outcome: impl FnMut(Option<u64>, &ModelSimState) -> Result<bool, PlanSearchError>,
-) -> Result<Option<(PlanStep, ModelSimState)>, PlanSearchError> {
+    mut outcome: impl FnMut(Option<u64>, &ModelSimState) -> Result<bool, PlanSearchError<O::Stop>>,
+) -> Result<Option<(O::Step, ModelSimState)>, PlanSearchError<O::Stop>> {
     use fsl_eval::simulation::model::{
         ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
@@ -458,13 +472,8 @@ fn selected_outcome(
                 outcome: ordinal,
             } => match outcome(ordinal, state) {
                 Ok(true) => {
-                    match PlanStep::from_native(
-                        transition.clone(),
-                        ordinal,
-                        receiver,
-                        arguments,
-                        system,
-                    ) {
+                    match ops.from_native(transition.clone(), ordinal, receiver, arguments, system)
+                    {
                         Ok(step) => selected = Some((step, state.clone())),
                         Err(stop) => failure = Some(PlanSearchError::rule_stopped(stop)),
                     }
@@ -482,10 +491,9 @@ fn selected_outcome(
                     Control::Continue
                 }
                 ClauseOutcome::Incomplete(incomplete) => {
-                    failure = Some(PlanSearchError::rule_stopped(super::RuleStop::Accounting {
-                        counter: incomplete.limit_kind.as_str(),
-                        value: incomplete.limit,
-                    }));
+                    failure = Some(PlanSearchError::rule_stopped(
+                        ops.accounting_stop(incomplete.limit_kind.as_str(), incomplete.limit),
+                    ));
                     Control::Stop
                 }
                 ClauseOutcome::Allocation { .. } => {
@@ -494,8 +502,8 @@ fn selected_outcome(
                 }
                 ClauseOutcome::FamilyIncomplete(_) => {
                     failure = Some(PlanSearchError::rule_stopped(
-                        super::RuleStop::RetainedFamilyIncomplete(
-                            super::RetainedPlanSemanticIncomplete::new(outcome)
+                        ops.retained_rule_stop(
+                            ops.retain_semantic_incomplete(outcome)
                                 .expect("the original event was classified as semantic incomplete"),
                         ),
                     ));
@@ -512,23 +520,23 @@ fn selected_outcome(
                 }
             },
         })
-        .map_err(|stop| native_failure(system, stop))?;
+        .map_err(|stop| native_failure::<R, O>(system, ops, stop))?;
     if let Some(error) = failure {
         return Err(error);
     }
     Ok(selected)
 }
 
-fn native_failure(
+fn native_failure<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
+    ops: &O,
     stop: fsl_eval::simulation::ExpansionStop,
-) -> PlanSearchError {
+) -> PlanSearchError<O::Stop> {
     match stop.limit {
         Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(kind)) => {
-            PlanSearchError::rule_stopped(super::RuleStop::Accounting {
-                counter: kind.as_str(),
-                value: super::accounting_limit(system, kind),
-            })
+            PlanSearchError::rule_stopped(
+                ops.accounting_stop(kind.as_str(), super::accounting_limit(system, kind)),
+            )
         }
         Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates) | None => {
             PlanSearchError::expansion(stop)
@@ -536,21 +544,25 @@ fn native_failure(
     }
 }
 
-fn rejected() -> PlanSearchError {
+fn rejected<E: std::fmt::Debug>() -> PlanSearchError<E> {
     PlanSearchError::ReplayRejected("a policy or the goal fails on the plan")
 }
 
 /// Re-evaluate every policy and the goal on a replayed plan.
-fn check_rules<R: PlanRules>(rules: &mut R, plan: &ReportedPlan) -> Result<(), PlanSearchError> {
+fn check_rules<R, O: PlanOperations<R>>(
+    ops: &O,
+    rules: &mut R,
+    plan: &ReportedPlan<O::Step>,
+) -> Result<(), PlanSearchError<O::Stop>> {
     let (Some(first), Some(last)) = (plan.states.first(), plan.states.last()) else {
         return Err(rejected());
     };
-    if rules.probabilistic() && !plan.scenarios.is_empty() {
+    if ops.probabilistic(rules) && !plan.scenarios.is_empty() {
         for scenario in &plan.scenarios {
             for outcome in &scenario.outcomes {
-                for policy in 0..rules.policy_count() {
-                    if !rules
-                        .policy_accepts(policy, &outcome.monitors[policy], &outcome.state)
+                for policy in 0..ops.policy_count(rules) {
+                    if !ops
+                        .policy_accepts(rules, policy, &outcome.monitors[policy], &outcome.state)
                         .map_err(PlanSearchError::rule_stopped)?
                     {
                         return Err(rejected());
@@ -559,38 +571,41 @@ fn check_rules<R: PlanRules>(rules: &mut R, plan: &ReportedPlan) -> Result<(), P
             }
         }
     } else {
-        for policy in 0..rules.policy_count() {
-            let mut monitor = match rules
-                .policy_start(policy, first)
+        for policy in 0..ops.policy_count(rules) {
+            let mut monitor = match ops
+                .policy_start(rules, policy, first)
                 .map_err(PlanSearchError::rule_stopped)?
             {
                 MonitorStep::Continue(monitor) => monitor,
                 MonitorStep::Reject => return Err(rejected()),
             };
             for state in &plan.states[1..] {
-                monitor = match rules
-                    .policy_advance(policy, &monitor, state)
+                monitor = match ops
+                    .policy_advance(rules, policy, &monitor, state)
                     .map_err(PlanSearchError::rule_stopped)?
                 {
                     MonitorStep::Continue(next) => next,
                     MonitorStep::Reject => return Err(rejected()),
                 };
             }
-            if !rules
-                .policy_accepts(policy, &monitor, last)
+            if !ops
+                .policy_accepts(rules, policy, &monitor, last)
                 .map_err(PlanSearchError::rule_stopped)?
             {
                 return Err(rejected());
             }
         }
     }
-    let view = PlanView {
+    let view = PlanPrefix {
         states: &plan.states,
         steps: &plan.steps,
         scenarios: &plan.scenarios,
         probability: None,
     };
-    if !rules.goal(&view).map_err(PlanSearchError::rule_stopped)? {
+    if !ops
+        .goal(rules, view)
+        .map_err(PlanSearchError::rule_stopped)?
+    {
         return Err(rejected());
     }
     Ok(())
@@ -599,38 +614,39 @@ fn check_rules<R: PlanRules>(rules: &mut R, plan: &ReportedPlan) -> Result<(), P
 /// The plan's objective, recomputed: the sum of its step costs or the
 /// objective expression. An undefined value is not admissible (FSpec
 /// FR-802).
-fn objective_value<R: PlanRules>(
+fn objective_value<R, O: PlanOperations<R>>(
+    ops: &O,
     rules: &mut R,
-    plan: &ReportedPlan,
+    plan: &ReportedPlan<O::Step>,
     kind: ObjectiveKind,
-) -> Result<Rational, PlanSearchError> {
+) -> Result<Rational, PlanSearchError<O::Stop>> {
     let undefined = PlanSearchError::ReplayRejected("the plan's objective is undefined");
     let value = match kind {
-        ObjectiveKind::General => rules
-            .objective(&plan.view())
+        ObjectiveKind::General => ops
+            .objective(rules, plan.view())
             .map_err(PlanSearchError::rule_stopped)?,
         ObjectiveKind::StepSum => {
             let mut sum = Some(super::StepTotal::from_rational(zero()));
             for index in 0..plan.steps.len() {
-                let view = PlanView {
+                let view = PlanPrefix {
                     states: &plan.states[..=index + 1],
                     steps: &plan.steps[..=index],
                     scenarios: &[],
                     probability: None,
                 };
-                let cost = rules
-                    .step_cost_typed(&view, index)
+                let cost = ops
+                    .step_cost_typed(rules, view, index)
                     .map_err(PlanSearchError::rule_stopped)?;
                 sum = match (sum, cost) {
-                    (Some(total), Some(cost)) => rules
-                        .extend_step_sum(&view, &total, &cost)
+                    (Some(total), Some(cost)) => ops
+                        .extend_step_sum(rules, view, &total, &cost)
                         .map_err(PlanSearchError::rule_stopped)?,
                     _ => None,
                 };
             }
             match sum {
-                Some(total) => rules
-                    .step_sum_objective(&plan.view(), &total.value)
+                Some(total) => ops
+                    .step_sum_objective(rules, plan.view(), &total.value)
                     .map_err(PlanSearchError::rule_stopped)?,
                 None => None,
             }

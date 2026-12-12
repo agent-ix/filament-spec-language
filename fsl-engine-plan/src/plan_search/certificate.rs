@@ -11,38 +11,59 @@ use fsl_foundation::setting::Setting;
 use fsl_package::CheckedPackage;
 use fsl_replay::plan_certificate_transport::CertificateKind;
 use fsl_semantics::check::CheckedSynthesis;
+use ix_trace_rs::implements;
+
+use crate::plan_source::PlanOperations;
 
 use super::{
-    certificate_outcome, checker_stop_cause, limit_reached, zero, NodeKey, ObjectiveKind,
-    PlanCertificateChecker, PlanLengths, PlanLimit, PlanRules, PlanSearchLimits, PlanStopCause,
-    Search,
+    certificate_outcome, limit_reached, zero, NodeKey, ObjectiveKind, PlanCertificateChecker,
+    PlanLengths, PlanLimit, PlanSearchLimits, PlanStopCause, Search,
 };
 
-/// Production checker adapter bound to the checked package and synthesis
-/// declaration. This lives at the analyzer/replay boundary; replay's planner
-/// reader remains independent of the rank-2 checker.
-pub struct CheckedPackagePlanCertificateChecker<'a> {
+/// Checker adapter bound to the checked package, synthesis declaration and
+/// caller-selected independent checker. Checking borrows the admitted search
+/// model and shares its meter.
+pub struct CheckedPackagePlanCertificateChecker<'a, E: std::fmt::Debug, T> {
     package: &'a CheckedPackage,
     synthesis: &'a CheckedSynthesis,
     policies: Vec<&'a TemporalClauseNode>,
+    map_stop: fn(fsl_replay::PlanCertificateCheckStop) -> PlanStopCause<E, T>,
+    checker: for<'r> fn(
+        fsl_replay::PlanCertificateCheckRequest<'r>,
+    ) -> Result<
+        fsl_replay::PlanCertificateOutcome,
+        fsl_replay::PlanCertificateCheckStop,
+    >,
 }
 
-impl<'a> CheckedPackagePlanCertificateChecker<'a> {
-    /// Bind independent checking to the checked package and synthesis.
+impl<'a, E: std::fmt::Debug, T> CheckedPackagePlanCertificateChecker<'a, E, T> {
+    /// Bind the caller's independent checker to the checked package and synthesis.
     pub fn new(
         package: &'a CheckedPackage,
         synthesis: &'a CheckedSynthesis,
         policies: Vec<&'a TemporalClauseNode>,
+        map_stop: fn(fsl_replay::PlanCertificateCheckStop) -> PlanStopCause<E, T>,
+        checker: for<'r> fn(
+            fsl_replay::PlanCertificateCheckRequest<'r>,
+        ) -> Result<
+            fsl_replay::PlanCertificateOutcome,
+            fsl_replay::PlanCertificateCheckStop,
+        >,
     ) -> Self {
         Self {
             package,
             synthesis,
             policies,
+            checker,
+            map_stop,
         }
     }
 }
 
-impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> {
+impl<E: std::fmt::Debug, T> super::PlanCertificateChecker<E, T>
+    for CheckedPackagePlanCertificateChecker<'_, E, T>
+{
+    #[implements("FR-755-AC-1", "FR-755-AC-2")]
     fn check(
         &mut self,
         system: &ModelSystem<'_>,
@@ -50,8 +71,8 @@ impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> 
         budget: Budget,
         cancel: &Cancel,
         plan_value: Option<&Rational>,
-    ) -> Result<CertificateOutcome, PlanStopCause> {
-        fsl_replay::check_plan_certificate(fsl_replay::PlanCertificateCheckRequest {
+    ) -> Result<CertificateOutcome, PlanStopCause<E, T>> {
+        (self.checker)(fsl_replay::PlanCertificateCheckRequest {
             package: self.package,
             synthesis: self.synthesis,
             system,
@@ -62,7 +83,7 @@ impl super::PlanCertificateChecker for CheckedPackagePlanCertificateChecker<'_> 
             plan_value,
         })
         .map(certificate_outcome)
-        .map_err(checker_stop_cause)
+        .map_err(self.map_stop)
     }
 }
 
@@ -113,32 +134,32 @@ pub enum CertificateOutcome {
 
 /// One certificate entry: its search node, value and successor records.
 #[derive(Clone, Debug)]
-pub struct Entry {
+pub struct Entry<S> {
     key: NodeKey,
     state: ModelSimState,
     scenarios: Vec<super::PlanScenario>,
     monitors: Vec<Vec<u8>>,
     /// The entry that admitted this node and the step, for re-reading the
     /// node's representative prefix.
-    parent: Option<(usize, super::PlanStep)>,
+    parent: Option<(usize, S)>,
     /// `pi` for a potential certificate (`None` is no reachable goal); the
     /// goal node's objective value for a closure certificate.
     value: Option<Rational>,
     /// One record per enabled, prefix-admissible step, in step order: the
     /// step and the successor's entry index.
-    successors: Vec<(super::PlanStep, usize)>,
+    successors: Vec<(S, usize)>,
 }
 
 /// A written certificate.
 #[derive(Clone, Debug)]
-pub struct Certificate {
+pub struct Certificate<S> {
     kind: CertificateKind,
     objective: ObjectiveKind,
     merges: bool,
-    entries: Vec<Entry>,
+    entries: Vec<Entry<S>>,
 }
 
-impl Certificate {
+impl<S> Certificate<S> {
     /// The number of entries.
     pub fn entries(&self) -> u64 {
         u64::try_from(self.entries.len()).unwrap_or(u64::MAX)
@@ -165,15 +186,16 @@ impl Certificate {
     }
 
     /// Substitute valid reached bytes without relying on a malformed codec.
-    pub(crate) fn forge_policy_states<R: PlanRules>(
+    pub(crate) fn forge_policy_states<R, O: PlanOperations<R>>(
         &mut self,
         entry: usize,
         source: usize,
         rules: &mut R,
-    ) -> Result<(), super::RuleStop> {
+        ops: &O,
+    ) -> Result<(), O::Stop> {
         if let Some(source) = self.entries.get(source) {
-            let monitors = rules.copy_policy_states(&source.monitors)?;
-            let key_monitors = rules.copy_policy_states(&monitors)?;
+            let monitors = ops.copy_policy_states(rules, &source.monitors)?;
+            let key_monitors = ops.copy_policy_states(rules, &monitors)?;
             if let Some(entry) = self.entries.get_mut(entry) {
                 entry.key.monitors = key_monitors;
                 entry.monitors = monitors;
@@ -209,8 +231,9 @@ impl Certificate {
 
 /// Convert the producer's certificate into replay's data-only, base-owned
 /// representation before the independent checker reads it.
-pub(crate) fn transport(
-    certificate: Certificate,
+pub(crate) fn transport<R, O: PlanOperations<R>>(
+    ops: &O,
+    certificate: Certificate<O::Step>,
     lengths: PlanLengths,
     limits: PlanSearchLimits,
 ) -> fsl_replay::plan_certificate_transport::PlanCertificateTransport {
@@ -219,7 +242,7 @@ pub(crate) fn transport(
         PlanCertificateCheckConfig, PlanCertificateEntry, PlanCertificateTransport,
     };
 
-    let step = |step: super::PlanStep| step.into_certificate_step();
+    let step = |step: O::Step| ops.into_certificate_step(step);
 
     PlanCertificateTransport {
         kind: certificate.kind,
@@ -279,10 +302,10 @@ pub(crate) fn transport(
 /// Write the certificate of a complete exploration, entries in the
 /// canonical exploration order (layers by step count, each in FSpec
 /// FR-801's within-layer order).
-pub(crate) fn write<R: PlanRules>(
-    search: &mut Search<'_, '_, R, impl PlanCertificateChecker>,
+pub(crate) fn write<R, O: PlanOperations<R>>(
+    search: &mut Search<'_, '_, R, O, impl PlanCertificateChecker<O::Stop, O::Retained>>,
     kind: CertificateKind,
-) -> Result<Certificate, PlanStopCause> {
+) -> Result<Certificate<O::Step>, PlanStopCause<O::Stop, O::Retained>> {
     let deepest = search
         .nodes
         .iter()
@@ -323,16 +346,16 @@ pub(crate) fn write<R: PlanRules>(
             Ok(Entry {
                 key: node.key.with_monitors(
                     search
-                        .rules
-                        .copy_policy_states(&node.key.monitors)
-                        .map_err(super::stop_cause)?,
+                        .ops
+                        .copy_policy_states(search.rules, &node.key.monitors)
+                        .map_err(|stop| search.ops.stop_cause(stop))?,
                 ),
                 state: node.state.clone(),
                 scenarios: node.scenarios.clone(),
                 monitors: search
-                    .rules
-                    .copy_policy_states(&node.key.monitors)
-                    .map_err(super::stop_cause)?,
+                    .ops
+                    .copy_policy_states(search.rules, &node.key.monitors)
+                    .map_err(|stop| search.ops.stop_cause(stop))?,
                 parent: node
                     .parent
                     .as_ref()
@@ -348,20 +371,20 @@ pub(crate) fn write<R: PlanRules>(
                     .collect(),
             })
         })
-        .collect::<Result<_, PlanStopCause>>()?;
+        .collect::<Result<_, PlanStopCause<O::Stop, O::Retained>>>()?;
     Ok(Certificate {
         kind,
         objective: search.kind,
-        merges: search.rules.merges_prefixes(),
+        merges: search.ops.merges_prefixes(search.rules),
         entries,
     })
 }
 
 /// `pi(n)`: the least remaining cost to a goal node, `None` when none is
 /// reachable within the length bound.
-fn potentials<R: PlanRules>(
-    search: &mut Search<'_, '_, R, impl PlanCertificateChecker>,
-) -> Result<Vec<Option<Rational>>, PlanStopCause> {
+fn potentials<R, O: PlanOperations<R>>(
+    search: &mut Search<'_, '_, R, O, impl PlanCertificateChecker<O::Stop, O::Retained>>,
+) -> Result<Vec<Option<Rational>>, PlanStopCause<O::Stop, O::Retained>> {
     let mut pi: Vec<Option<Rational>> = vec![None; search.nodes.len()];
     let deepest = search
         .nodes
@@ -379,9 +402,9 @@ fn potentials<R: PlanRules>(
             for (_, target, cost) in &node.successors {
                 if let Some(rest) = &pi[*target] {
                     if let Some(through) = search
-                        .rules
-                        .add_objective_values(cost, rest)
-                        .map_err(super::stop_cause)?
+                        .ops
+                        .add_objective_values(search.rules, cost, rest)
+                        .map_err(|stop| search.ops.stop_cause(stop))?
                     {
                         if best.as_ref().is_none_or(|kept| through < *kept) {
                             best = Some(through);

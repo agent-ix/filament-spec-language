@@ -276,6 +276,34 @@ facade. Every site in the Context table is cut before the writer is extracted:
    the package's other source units. Eliminating this residual producer
    choice requires a primary-source marker in the wire and is outside this
    restructure; a wire revision that adds that marker is the follow-up.
+5. **The abstract model's join rows are plain evidence.** A zone refinement
+   also carries `AbstractModelJoinSupply`, containing only the emitted
+   identity and equality rows needed to link the source identities
+   to the admitted abstract package. The native joins check node references,
+   owners, forms and occurrences. The checker checks the row counts and
+   refuses missing or failed joins before opening either model. This rule
+   is local to refinement. Slot calls keep their deferred refusals.
+
+   Each admitted operation anchor on a source object needs its own row.
+   The member and operation facts must line up with the object rows. A
+   declared effect rules out a query. An empty frame alone cannot prove
+   that an operation returns a result. Two matching rows can therefore
+   agree on a wrong query flag where the package lacks that information.
+   The checker still takes the operation from its own checked source.
+
+   The bytes cannot prove which source operation supplied the rows. For
+   example, changing a model declaration’s `original_identity` fails its
+   join, but swapping two valid source `record_key` values can succeed.
+   A bare world built from those rows associates each name with the other
+   record’s key. A consumer relying on that mapping could accept a claim
+   about the wrong record. The refinement checker can accept the swapped
+   evidence. Once the two admitted packages and refinement nodes match,
+   it opens both models from its own checked source. Thus the swap cannot
+   substitute a declaration in the system it checks. This also preserves
+   the untimed model’s attributes when a mixed package projects only the
+   timed side. The diagnostic-source choice above is independent of this
+   limitation. A future wire format could carry the associations needed
+   to derive both joins from the bytes.
 
 To agree on QSL-4425 before the rank-2 extraction:
 

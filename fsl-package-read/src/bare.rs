@@ -2597,6 +2597,7 @@ mod model_enum;
 mod model_tuple;
 mod model_union;
 mod observation;
+mod refinement;
 pub use observation::PreparedProtocolModel;
 mod state_model;
 pub use state_model::{

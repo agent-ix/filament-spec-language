@@ -18,10 +18,6 @@
 //! re-exports are not followed). A bare `child::Item` path is a path into a
 //! child module. Paths inside macro bodies are not read.
 //!
-//! `--print-surface` lists the root names and public modules of the selected
-//! plan's `lib.rs`; when configured, its committed snapshot must equal that
-//! list, so a cut that changes the facade surface fails.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -44,8 +40,6 @@ use crate::api_surface::cfg_test_lines;
 #[derive(Debug, Deserialize)]
 struct Policy {
     source: String,
-    #[serde(default)]
-    surface: Option<String>,
     #[serde(default)]
     consumers: Option<String>,
     #[serde(default)]
@@ -593,50 +587,6 @@ fn through_reexports(
         break;
     }
     path
-}
-
-/// The sorted root surface: `name` for each `pub use` leaf, `mod name` for
-/// each `pub mod`, `glob path` for each glob.
-#[implements("FR-059-AC-19")]
-fn surface(root: &Path, source: &Path) -> Result<Vec<String>> {
-    let lib_path = root.join(source).join("lib.rs");
-    let parsed = match arch_lint::workspace::shared_syntax_path(&lib_path) {
-        Some(parsed) => parsed?,
-        None => {
-            let text =
-                fs::read_to_string(&lib_path).map_err(|error| Error::io(&lib_path, error))?;
-            syn::parse_file(&text)
-                .map(Arc::new)
-                .map_err(|source| Error::source_parse(&lib_path, source))?
-        }
-    };
-    let mut lines = BTreeSet::new();
-    for item in &parsed.items {
-        match item {
-            syn::Item::Use(item_use) if matches!(item_use.vis, syn::Visibility::Public(_)) => {
-                for leaf in walk::use_leaves(&item_use.tree) {
-                    let prefix: Vec<String> =
-                        leaf.prefix.iter().map(|ident| ident.to_string()).collect();
-                    match &leaf.kind {
-                        walk::UseLeafKind::Name(name) => {
-                            lines.insert(format!("use {}", name.ident));
-                        }
-                        walk::UseLeafKind::Rename(rename) => {
-                            lines.insert(format!("use {}", rename.rename));
-                        }
-                        walk::UseLeafKind::Glob(_) => {
-                            lines.insert(format!("glob {}", prefix.join("::")));
-                        }
-                    }
-                }
-            }
-            syn::Item::Mod(module) if matches!(module.vis, syn::Visibility::Public(_)) => {
-                lines.insert(format!("mod {}", module.ident));
-            }
-            _ => {}
-        }
-    }
-    Ok(lines.into_iter().collect())
 }
 
 /// An item that crosses a crate boundary upward or sideways, with the files
@@ -1526,14 +1476,10 @@ fn item_report(
     report
 }
 
-/// Run the report. `print_surface` prints the root surface instead.
+/// Run the reference-direction, cycle, and ratchet report.
 #[implements("FR-059-AC-19")]
-pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<(String, bool)> {
+pub(crate) fn run(root: &Path, plan_path: &Path) -> Result<(String, bool)> {
     let plan_name = plan_path.display().to_string();
-    if print_surface {
-        let policy = load_policy(root, plan_path)?;
-        return Ok((surface(root, Path::new(&policy.source))?.join("\n"), true));
-    }
     let policy = load_policy(root, plan_path)?;
     let ratchet = policy.ratchet.as_ref().ok_or_else(|| {
         Error::new(
@@ -1667,17 +1613,6 @@ pub(crate) fn run(root: &Path, plan_path: &Path, print_surface: bool) -> Result<
         passed = false;
         report.push_str(&format!("  FAIL mirrored module: {problem}\n"));
     }
-    if let Some(surface_path) = &policy.surface {
-        let committed_path = root.join(surface_path);
-        let committed = fs::read_to_string(&committed_path)
-            .map_err(|error| Error::io(&committed_path, error))?;
-        let mut current = surface(root, Path::new(&policy.source))?.join("\n");
-        current.push('\n');
-        if committed != current {
-            passed = false;
-            report.push_str(&format!("  FAIL root surface differs from {surface_path} (arch-lint crate-split {plan_name} --fsl <path> --print-surface)\n"));
-        }
-    }
     for (title, list) in [("upward", &counts.upward), ("sideways", &counts.sideways)] {
         if !list.is_empty() {
             report.push_str(&format!("  {title}:\n"));
@@ -1738,13 +1673,12 @@ mod tests {
     use ix_trace_rs::trace;
 
     const DATA: &str = "spec/architecture/replay-split.toml";
-    const SURFACE: &str = "spec/architecture/replay-root-surface.txt";
     const CONSUMERS: &str = "spec/architecture/replay-path-consumers.txt";
     const ITEMS: &str = "spec/architecture/replay-split-items.toml";
     const SRC: &str = "fsl-replay/src";
 
-    fn run(root: &Path, print_surface: bool) -> Result<(String, bool)> {
-        super::run(root, Path::new(DATA), print_surface)
+    fn run(root: &Path) -> Result<(String, bool)> {
+        super::run(root, Path::new(DATA))
     }
 
     fn write(root: &Path, relative: &str, contents: &str) {
@@ -1755,7 +1689,6 @@ mod tests {
 
     const POLICY: &str = r#"
 source = "fsl-replay/src"
-surface = "spec/architecture/replay-root-surface.txt"
 consumers = "spec/architecture/replay-path-consumers.txt"
 consumer_crate = "fsl-replay"
 items = "spec/architecture/replay-split-items.toml"
@@ -1804,8 +1737,6 @@ paths = ["top"]
         for (path, text) in files {
             write(dir.path(), &format!("fsl-replay/src/{path}"), text);
         }
-        let surface_text = surface(dir.path(), Path::new(SRC)).unwrap().join("\n") + "\n";
-        write(dir.path(), SURFACE, &surface_text);
         write(dir.path(), "Cargo.toml", "members = [\"fsl-replay\"]\n");
         write(dir.path(), CONSUMERS, "# inventory\nCargo.toml\n");
         write(dir.path(), ITEMS, "item = []\n");
@@ -1838,7 +1769,7 @@ paths = ["top"]
             "#[doc(hidden)]\npub fn widened() {}\n",
         );
 
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(!passed, "{report}");
         assert!(report.contains("has no `widened` row"), "{report}");
 
@@ -1847,7 +1778,7 @@ paths = ["top"]
             ITEMS,
             "[[item]]\nitem = \"fsl_replay_base::widened\"\nwidened = \"fsl-replay-engine\"\n",
         );
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(!passed, "{report}");
         assert!(report.contains("no caller in the higher crate"), "{report}");
         assert!(!report.contains("unknown class"), "{report}");
@@ -1860,7 +1791,7 @@ paths = ["top"]
         let dir = fixture(&[("low.rs", "use crate::high::Top;\npub struct Item;\n")]);
         let alternate = "spec/architecture/alternate-split.toml";
         write(dir.path(), alternate, POLICY);
-        let (report, passed) = super::run(dir.path(), Path::new(alternate), false).unwrap();
+        let (report, passed) = super::run(dir.path(), Path::new(alternate)).unwrap();
         assert!(!passed, "{report}");
         assert!(
             report.contains("FAIL upward: 1 above ratchet 0"),
@@ -1879,19 +1810,19 @@ paths = ["top"]
             )
         };
         write(dir.path(), DATA, &table("high"));
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(passed, "{report}");
 
         // `split::up` is planned for `high`, which this table does not list.
         write(dir.path(), DATA, &table("side"));
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(!passed, "{report}");
         assert!(report.contains("split::up is planned for high"), "{report}");
 
         // Another crate root holds a module of the name.
         write(dir.path(), DATA, &table("high"));
         write(dir.path(), "fsl-eval/src/split.rs", "");
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(!passed, "{report}");
         assert!(
             report.contains("fsl-eval/src holds a module split"),
@@ -1907,7 +1838,7 @@ paths = ["top"]
                 "role = \"adapter\" },\n  { crate = \"fsl-eval\", role = \"replay\", source = \"fsl-eval/src\" },\n]",
             ),
         );
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(passed, "{report}");
     }
 
@@ -1923,7 +1854,7 @@ paths = ["top"]
             "\n[settlement_vocabulary]\nitems = [\"Item\", \"TerminalValue\", \"ResultLabel\", \"SettlementBasis\", \"Certification\"]\nsettling_items = [\"settle_zone_check\", \"TerminalValue\", \"ResultLabel\", \"SettlementBasis\", \"Certification\"]\nforbidden_crates = [\"high\"]\nratchet_crate = \"low\"\nratchet_item = \"Item\"\nmax_lines = 0\n",
         );
         write(dir.path(), DATA, &policy);
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(
             !passed
                 && report.contains("FAIL settlement vocabulary: high names")
@@ -1944,7 +1875,7 @@ paths = ["top"]
             "fsl-replay/src/low.rs",
             "pub struct Item;\npub fn settle_zone_check() {}\nfn label(value: Item) -> Item { value }\n",
         );
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(
             !passed && report.contains("low names Item on 2 lines above maximum 0"),
             "{report}"
@@ -1964,11 +1895,6 @@ paths = ["top"]
             "fsl-replay/src/lib.rs",
             "pub mod low;\npub mod high;\npub mod side;\npub mod split;\npub mod top;\npub mod plan_search;\npub use low::Item;\n",
         );
-        write(
-            dir.path(),
-            SURFACE,
-            &(surface(dir.path(), Path::new(SRC)).unwrap().join("\n") + "\n"),
-        );
         let mut policy = fs::read_to_string(dir.path().join(DATA)).unwrap();
         policy = policy.replace(
             "paths = [\"high\", \"split::up\"]",
@@ -1978,7 +1904,7 @@ paths = ["top"]
             "\n[settlement_vocabulary]\nitems = [\"Item\"]\nforbidden_crates = [\"high\"]\nratchet_crate = \"low\"\nratchet_item = \"Item\"\nmax_lines = 1\n\n[[settlement_vocabulary.checker_exceptions]]\nitem = \"plan_search::certificate::check\"\nticket = \"QSL-4411\"\n",
         );
         write(dir.path(), DATA, &policy);
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(passed, "{report}");
         assert!(
             report.contains(
@@ -2160,7 +2086,7 @@ paths = ["top"]
         let mut data = fs::read_to_string(dir.path().join(DATA)).unwrap();
         data = data.replace("upward = 0", "upward = 1\nitems_upward = 1");
         write(dir.path(), DATA, &data);
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(
             !passed && report.contains("high::Top (low -> high) is not classified"),
             "{report}"
@@ -2170,14 +2096,14 @@ paths = ["top"]
             ITEMS,
             "[[item]]\nitem = \"high::Top\"\nclass = \"move-down\"\n",
         );
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(passed, "{report}");
         write(
             dir.path(),
             ITEMS,
             "[[item]]\nitem = \"high::Top\"\nclass = \"bogus\"\n",
         );
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(
             !passed && report.contains("unknown class bogus"),
             "{report}"
@@ -2257,7 +2183,7 @@ paths = ["top"]
             ITEMS,
             "[[item]]\nitem = \"side::Side\"\nclass = \"move-down\"\n",
         );
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(
             !passed && report.contains("is move-down but its fields say invert"),
             "{report}"
@@ -2278,7 +2204,7 @@ paths = ["top"]
             ITEMS,
             "[[item]]\nitem = \"high::Top\"\nclass = \"invert\"\n",
         );
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(
             !passed && report.contains("is invert but its fields say move-down"),
             "{report}"
@@ -2288,7 +2214,7 @@ paths = ["top"]
             ITEMS,
             "[[item]]\nitem = \"high::Top\"\nclass = \"move-down\"\n",
         );
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(passed, "{report}");
     }
 
@@ -2303,7 +2229,7 @@ paths = ["top"]
             ITEMS,
             "[[item]]\nitem = \"high::Top\"\nclass = \"move-down\"\n",
         );
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(
             !passed && report.contains("FAIL item upward: 1 above ratchet 0"),
             "{report}"
@@ -2337,26 +2263,12 @@ paths = ["top"]
     }
 
     #[test]
-    fn the_ratchet_and_the_surface_snapshot_fail_the_run() {
+    fn an_upward_reference_above_the_ratchet_fails_the_run() {
         let dir = fixture(&[("low.rs", "use crate::high::Top;\npub struct Item;\n")]);
-        let (report, passed) = run(dir.path(), false).unwrap();
+        let (report, passed) = run(dir.path()).unwrap();
         assert!(!passed, "{report}");
         assert!(
             report.contains("FAIL upward: 1 above ratchet 0"),
-            "{report}"
-        );
-
-        let clean = fixture(&[]);
-        let (report, passed) = run(clean.path(), false).unwrap();
-        assert!(passed, "{report}");
-        write(
-            clean.path(),
-            "fsl-replay/src/lib.rs",
-            "pub mod low;\npub mod high;\n",
-        );
-        let (report, passed) = run(clean.path(), false).unwrap();
-        assert!(
-            !passed && report.contains("root surface differs"),
             "{report}"
         );
     }

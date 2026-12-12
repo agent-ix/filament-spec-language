@@ -686,7 +686,7 @@ pub(super) fn fair_end_component_keys(
                             cancel,
                         )
                         .map_err(|error| admission.refusal(error))?;
-                    let successor_key = ProbabilityProductKey::for_model_state_with_budget(
+                    let successor_key = model_product_key_with_budget(
                         reference,
                         &bytes,
                         identity_limits,

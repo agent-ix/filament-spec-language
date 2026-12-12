@@ -261,7 +261,10 @@ pub use fsl_package_write::checked_node_id_of;
 /// Test-only instrumentation for focused package regression tests.
 #[cfg(all(feature = "std", feature = "test-support"))]
 #[doc(hidden)]
-pub use fsl_package_write::test_support;
+pub mod test_support {
+    pub use fsl_package_read::read_import_view;
+    pub use fsl_package_write::test_support::*;
+}
 
 #[cfg(feature = "std")]
 pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinFailure};

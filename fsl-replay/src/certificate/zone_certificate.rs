@@ -128,8 +128,12 @@ use fsl_eval::simulation::model::{
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_package::{BarePackage, CheckedPackage};
-use fsl_package_base::{AnalysisEmission, EmitRefusal, EmittedPackage, PackageProvision};
+use fsl_package_base::{
+    AnalysisEmission, CheckedPackage, EmitRefusal, EmittedPackage, PackageProvision,
+};
+use fsl_package_read::{
+    equality_file::ReadEqualityRows, BarePackage, BareSupply, ReadIdentityRows,
+};
 use fsl_package_read::{read_import_view, resolve_state_graph_root, AdmittedPackages};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_semantics::library::LibraryName;
@@ -147,15 +151,17 @@ use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::IncompleteCause;
+use crate::refinement::read::vocabulary::RefinementRead;
 use crate::refinement::{
     check_initial, check_step, open_systems, CandidateStep, ConcreteStep, RefinementPosition,
     StepVerdict, SubjectRefusal, Taken,
 };
-use crate::refinement::read::vocabulary::RefinementRead;
 use crate::timed::{clock_constraints, follow_carries};
 
 #[cfg(test)]
 mod byte_pin_tests;
+#[cfg(test)]
+mod join_supply_tests;
 #[cfg(test)]
 mod obligation_tests;
 #[cfg(test)]
@@ -192,6 +198,23 @@ pub struct AbstractPackageProvision {
     pub package: EmittedPackage,
     /// The source identity used only for reader diagnostic loci.
     pub artifact_identity: RawSourceRef,
+    /// The plain identity and equality rows used to join the admitted package
+    /// into the checker's model intake.
+    pub join_supply: AbstractModelJoinSupply,
+}
+
+/// The identity and equality rows admitted beside an abstract package.
+///
+/// These rows are data for the reader's joins. The zone checker validates
+/// them against the admitted package before opening the two models. The
+/// bytes cannot authenticate every key-to-record association. Both roles
+/// use the checker-owned declarations after the package identities match.
+#[derive(Clone)]
+pub struct AbstractModelJoinSupply {
+    /// The exact identity rows supplied for the abstract package.
+    pub identities: ReadIdentityRows,
+    /// The exact equality rows supplied for the abstract package.
+    pub equality: ReadEqualityRows,
 }
 
 /// One certificate node as the checker reads it.
@@ -254,7 +277,7 @@ pub struct ZoneCertificateRequest<'a> {
     /// Package-route subjects return `Ok(None)`. A typed producer refusal is
     /// retained and consulted only by the refinement path that reads this
     /// provision; other certificate items preserve their existing result.
-    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
+    pub package_provision: Result<Option<PackageProvision>, fsl_package_read::ImportViewRefusal>,
     /// The alias of the model whose time source and timed model the
     /// subject is read under (FR-230).
     pub model: &'a str,
@@ -913,6 +936,7 @@ fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<
 
 #[implements("FR-125-AC-7")]
 #[implements("FR-245-AC-1", "FR-1051-AC-4")]
+#[implements("FR-245-AC-16")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
@@ -974,9 +998,6 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     // FR-245 "Refinement form": both packages recompiled, the part's
     // identity compared before any system is opened.
     let opened;
-    let mut abstract_admitted;
-    let abstract_bare;
-    let abstract_model;
     let system;
     let (concrete, refined) = match request.item.clone() {
         CertifiedItem::Refinement {
@@ -1045,7 +1066,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             }
             let abstract_name = LibraryName::new(abstract_provision.package.name())
                 .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-            abstract_admitted = AdmittedPackages::default();
+            let mut abstract_admitted = AdmittedPackages::default();
             read_import_view(
                 &abstract_provision.package,
                 abstract_provision.artifact_identity.clone(),
@@ -1064,20 +1085,17 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &abstract_provision.artifact_identity,
             )
             .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
-            abstract_bare = BarePackage::new(abstract_checked);
-            abstract_model = fsl_eval::simulation::model::PackageModelInput::of(
-                &abstract_bare,
-                simulation.packages,
-                simulation.normalization,
-            )
-            .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
-            opened = open_systems(
-                &refinement,
-                &simulation,
-                &abstract_model,
-                abstract_initial.to_vec(),
-            )
-            .map_err(subject_refusal)?;
+            let mut join_budget = simulation.emit.read_limits().native_join_budget();
+            bare_from_abstract_model_join_supply(
+                abstract_checked,
+                &abstract_provision.join_supply,
+                &mut join_budget,
+            )?;
+            // The identities above establish that both roles name this same
+            // package. Reuse the checker-owned source declarations for both.
+            // A byte projection can omit the untimed side of a mixed model.
+            opened = open_systems(&refinement, &simulation, source, abstract_initial.to_vec())
+                .map_err(subject_refusal)?;
             (
                 &opened.concrete,
                 Some(Refined {
@@ -1301,6 +1319,27 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         Err(Halt::Verdict(verdict)) => Ok(verdict),
         Err(Halt::Refusal(refusal)) => Err(refusal),
     }
+}
+
+#[implements("FR-245-AC-16")]
+fn bare_from_abstract_model_join_supply<'p, O>(
+    package: &'p filament_contract_model::CheckedPackageV2,
+    supply: &'p AbstractModelJoinSupply,
+    join_budget: &mut filament_contract_model::NativeJoinBudget,
+) -> Result<BarePackage<'p>, ZoneCertificateRefusal<O>> {
+    let bare = BarePackage::new(package)
+        .with_supply(
+            BareSupply {
+                identities: &supply.identities,
+                equality: Some(&supply.equality),
+            },
+            join_budget,
+        )
+        .map_err(|_| ZoneCertificateRefusal::UnsupportedItem)?;
+    if !bare.has_refinement_supply(join_budget) {
+        return Err(ZoneCertificateRefusal::UnsupportedItem);
+    }
+    Ok(bare)
 }
 
 /// A clause: its TT-1 atom, or `None` for a TT-2 clause its automaton

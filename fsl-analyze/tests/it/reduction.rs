@@ -1651,6 +1651,7 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
         outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            fsl_analyze::analyze::checked_model_subject,
             &world.subject(),
             &[],
             &ModelCheckItem::DeadlockFreedom,

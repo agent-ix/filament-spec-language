@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use ix_trace_rs::{implements, trace};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 /// The memory a Storm container may use.
 const STORM_MEMORY: &str = "4g";
@@ -35,7 +34,15 @@ pub(crate) struct StormPin {
 #[serde(rename_all = "kebab-case")]
 pub(crate) struct TcheckerPin {
     pub(crate) commit: String,
-    pub(crate) tck_reach_sha256: String,
+}
+
+/// Describes only the configured source pin; it does not verify the local binary.
+#[implements("FR-1051-AC-34")]
+pub(crate) fn tchecker_source_evidence(pin: &TcheckerPin) -> String {
+    format!(
+        "oracle source revision as configured; local binary identity not verified: {}",
+        pin.commit
+    )
 }
 
 pub(crate) fn pins() -> Pins {
@@ -363,10 +370,6 @@ impl fmt::Display for Tool {
 pub(crate) enum Failure {
     /// No program at the path, or none that can be started.
     Absent(Tool, PathBuf),
-    /// `pins.toml` holds no digest to compare with.
-    Unpinned(Tool),
-    /// The program is not the pinned binary.
-    Digest(Tool, String),
     /// The run ended with other than success: its status and error text.
     Exit(Tool, String),
     /// The run passed its time limit and was stopped.
@@ -378,10 +381,6 @@ impl fmt::Display for Failure {
         match self {
             Self::Absent(tool, path) => {
                 write!(formatter, "{tool}: no program at {}", path.display())
-            }
-            Self::Unpinned(tool) => write!(formatter, "{tool}: pins.toml holds no digest"),
-            Self::Digest(tool, found) => {
-                write!(formatter, "{tool}: SHA-256 {found} is not the pinned one")
             }
             Self::Exit(tool, detail) => write!(formatter, "{tool}: {detail}"),
             Self::TimedOut(tool, limit) => {
@@ -399,21 +398,12 @@ pub(crate) struct Invocation {
     pub(crate) stop: Option<Command>,
 }
 
-/// The run of `program` as `tck-reach`, once its bytes have the pinned digest.
+/// The run of the supplied `program` as `tck-reach`.
 #[implements("FR-1051-AC-30")]
-pub(crate) fn tck_reach(pin: &TcheckerPin, program: &Path) -> Result<Invocation, Failure> {
+pub(crate) fn tck_reach(program: &Path) -> Result<Invocation, Failure> {
     let tool = Tool::TckReach;
-    let bytes = std::fs::read(program).map_err(|_| Failure::Absent(tool, program.to_owned()))?;
-    if pin.tck_reach_sha256.is_empty() {
-        return Err(Failure::Unpinned(tool));
-    }
-    let found: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    if found != pin.tck_reach_sha256 {
-        return Err(Failure::Digest(tool, found));
-    }
+    let _program =
+        std::fs::File::open(program).map_err(|_| Failure::Absent(tool, program.to_owned()))?;
     Ok(Invocation {
         tool,
         command: Command::new(program),
@@ -543,8 +533,7 @@ fn shell(script: &str) -> Invocation {
 #[test]
 fn a_program_that_does_not_exist_fails_naming_the_tool() {
     let missing = Path::new("/nonexistent/fsl-oracle");
-    let pin = pins().tchecker;
-    let refused = tck_reach(&pin, missing).err().expect("nothing to run");
+    let refused = tck_reach(missing).err().expect("nothing to run");
     assert!(matches!(refused, Failure::Absent(Tool::TckReach, _)));
 
     let docker = storm(
@@ -562,25 +551,31 @@ fn a_program_that_does_not_exist_fails_naming_the_tool() {
 
 #[trace("FR-1051-AC-30")]
 #[test]
-fn only_the_binary_with_the_pinned_digest_is_run() {
+fn tck_reach_does_not_require_a_local_binary_digest() {
     let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fsl-oracle-digest");
-    std::fs::write(&program, b"abc").expect("the scratch file is written");
-    // SHA-256 of the three bytes `abc`, FIPS 180-2 appendix B.1.
-    let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    let pin = |tck_reach_sha256: &str| TcheckerPin {
-        commit: String::new(),
-        tck_reach_sha256: tck_reach_sha256.to_owned(),
+    std::fs::write(
+        &program,
+        b"a local build need not match a host-specific digest",
+    )
+    .expect("the scratch file is written");
+    let invocation = tck_reach(&program).expect("the readable program is invoked");
+    assert_eq!(invocation.command.get_program(), program.as_os_str());
+    assert!(matches!(
+        tck_reach(Path::new("/nonexistent/fsl-oracle")),
+        Err(Failure::Absent(Tool::TckReach, _))
+    ));
+}
+
+#[trace("FR-1051-AC-34")]
+#[test]
+fn tchecker_source_evidence_does_not_claim_binary_identity() {
+    let pin = TcheckerPin {
+        commit: "fa36f8aa26bc642510d92b56def4b6220845a588".to_owned(),
     };
-    assert!(tck_reach(&pin(digest), &program).is_ok());
-    assert!(matches!(
-        tck_reach(&pin(""), &program),
-        Err(Failure::Unpinned(Tool::TckReach))
-    ));
-    let other = digest.replace("ba78", "ba79");
-    assert!(matches!(
-        tck_reach(&pin(&other), &program),
-        Err(Failure::Digest(Tool::TckReach, found)) if found == digest
-    ));
+    assert_eq!(
+        tchecker_source_evidence(&pin),
+        "oracle source revision as configured; local binary identity not verified: fa36f8aa26bc642510d92b56def4b6220845a588"
+    );
 }
 
 #[trace("FR-1051-AC-30")]

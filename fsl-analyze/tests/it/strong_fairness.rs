@@ -376,6 +376,7 @@ pub(crate) fn settle_en1(
         outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            fsl_analyze::analyze::checked_model_subject,
             &subject(
                 &fixture.package,
                 &fixture.documents,

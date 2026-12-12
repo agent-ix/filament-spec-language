@@ -35,7 +35,6 @@ mod evaluator_closure_cases;
 mod family_sums;
 mod float_callables;
 mod float_rounding;
-mod fr400_old_paths;
 mod ieee_node_charges;
 mod ieee_ordering_route_parity;
 mod int_arithmetic_expected_type;

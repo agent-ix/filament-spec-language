@@ -2371,7 +2371,7 @@ fn refute_window_subsystem(request: RefuteWindowSubsystem<'_, '_>) -> EngineRepo
             cancel,
         )
         .and_then(|bytes| {
-            fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+            fsl_replay::subsystem_from_bytes(
                 &bytes,
                 accounting::document(accounting, document_limits),
                 cancel,

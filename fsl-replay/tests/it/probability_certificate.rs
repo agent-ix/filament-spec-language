@@ -155,8 +155,8 @@ fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityPr
         )
         .expect("model key")
         .0;
-    let product = ProbabilityProductKey::for_model_state(None, &model_key)
-        .expect("the owner form is embedded");
+    let product =
+        fsl_replay::model_state_product_key(None, &model_key).expect("the owner form is embedded");
     (checker, product)
 }
 
@@ -268,7 +268,7 @@ fn typed_value_coverage_and_order_rejections_name_the_values_member() {
         check(&system, claims(&world), &node, &valid),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
-    let foreign = ProbabilityProductKey::for_model_state(
+    let foreign = fsl_replay::model_state_product_key(
         None,
         include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"),
     )

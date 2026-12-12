@@ -5100,7 +5100,8 @@ impl<'c> Builder<'_, '_, 'c> {
         budget: &mut dyn ModelKeyBudget,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
         let key = match pending {
-            Some(pending) => key.with_pending_with_budget(
+            Some(pending) => fsl_replay::pending_product_key_with_budget(
+                &key,
                 &pending.identity_bytes,
                 IdentityLimits::default(),
                 budget,
@@ -5119,7 +5120,8 @@ impl<'c> Builder<'_, '_, 'c> {
                             .flatten()
                     })
                     .ok_or(ModelKeyError::Unsupported("original activation instance"))?;
-                key.with_activation_with_budget(
+                fsl_replay::activated_product_key_with_budget(
+                    &key,
                     instance,
                     phase,
                     IdentityLimits::default(),

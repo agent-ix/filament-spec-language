@@ -1382,7 +1382,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
         .unwrap();
         document.identity = offered.item.clone();
         offered.subsystem = Some(Box::new(
-            fsl_replay::ProbabilitySubsystemCertificate::from_document(
+            fsl_replay::subsystem_from_measure_document(
                 &document,
                 document_limits(),
                 &Cancel::new(),
@@ -1417,12 +1417,8 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
     document.values[0].value = ratio(1, 7);
     let mut offered = token.evidence().clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::from_document(
-            &document,
-            document_limits(),
-            &Cancel::new(),
-        )
-        .unwrap(),
+        fsl_replay::subsystem_from_measure_document(&document, document_limits(), &Cancel::new())
+            .unwrap(),
     ));
     let replay = subject.replay_witness(
         &offered.item,
@@ -1626,7 +1622,7 @@ fn replay_mean_document(
 ) -> Result<fsl_replay::ProbabilityWitnessReplay, fsl_replay::ProbabilityWitnessError> {
     let mut offered = baseline.clone();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+        fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(document).unwrap(),
             document_limits(),
             &Cancel::new(),
@@ -1656,12 +1652,8 @@ fn settle_mean_document(
         world.request(name, ModelCheckLimits::default()),
         move |witness| {
             witness.subsystem = Some(Box::new(
-                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
-                    &bytes,
-                    document_limits(),
-                    &Cancel::new(),
-                )
-                .unwrap(),
+                fsl_replay::subsystem_from_bytes(&bytes, document_limits(), &Cancel::new())
+                    .unwrap(),
             ));
         },
     );
@@ -2709,12 +2701,8 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
         move |witness| {
             witness.scheduler = policy.clone();
             witness.subsystem = Some(Box::new(
-                fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
-                    &bytes,
-                    document_limits(),
-                    &Cancel::new(),
-                )
-                .unwrap(),
+                fsl_replay::subsystem_from_bytes(&bytes, document_limits(), &Cancel::new())
+                    .unwrap(),
             ));
         },
     );
@@ -2781,7 +2769,7 @@ fn a_live_mean_bound_checker_limit_or_cancellation_cannot_produce_a_token() {
         .clone();
     let document = mean_bound(&offered, false, false);
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+        fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(&document).unwrap(),
             document_limits(),
             &Cancel::new(),
@@ -3266,7 +3254,7 @@ fn a_partial_lower_expands_only_named_states_and_their_immediate_successors() {
     );
     offered.scheduler.clear();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+        fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(&document).unwrap(),
             document_limits(),
             &Cancel::new(),
@@ -3651,7 +3639,7 @@ fn a_restored_named_state_is_not_expanded_from_an_anchored_state_with_equal_byte
     assert!(full["values"].as_array().unwrap().len() > named.len());
     offered.scheduler.clear();
     offered.subsystem = Some(Box::new(
-        fsl_replay::ProbabilitySubsystemCertificate::from_bytes(
+        fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(&document).unwrap(),
             document_limits(),
             &Cancel::new(),

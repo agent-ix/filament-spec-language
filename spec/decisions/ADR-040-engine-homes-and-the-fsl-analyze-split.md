@@ -111,9 +111,9 @@ Equal-rank crates have no edge between them.
 | A2 | `fsl-engine-zone` | EN-6 and EN-7: `zone_check` without `settle.rs`, `schedulability`, `task_admission`, `tie_rule` | 23,017 |
 | A2 | `fsl-engine-statistical` | EN-4: `statistical` | 11,190 |
 | A2 | `fsl-engine-protocol` | ADR-036: `protocol_analysis` without its adapter files | 22,145 |
-| A2 | `fsl-engine-plan` | FR-650: `plan_search`, `plan_source` | 7,612 |
+| A2 | `fsl-engine-plan` | FR-650: `plan_search` and the required producer operation interface in `plan_source`; native reader bindings remain in the analyzer | 7,612 |
 | A2 | `fsl-engine-arms` | the `value-validity` and `operation-contract` arms: `value_check`, `contract_check`, without their `settle` functions | 3,083 |
-| A3 | `fsl-analyze` | `analyze`, `provider`, `plan`, `step_simulation`, `monitor_root`, and the protocol adapter files `protocol_analysis/item.rs`, `conformance.rs`, `recording_workflow_bindings.rs` | about 94,800 |
+| A3 | `fsl-analyze` | `analyze`, `provider`, `plan`, `step_simulation`, `monitor_root`; native plan reader, step and stop bindings in `plan_adapter`, `plan_search` and `plan_source`; and the protocol adapter files `protocol_analysis/item.rs`, `conformance.rs`, `recording_workflow_bindings.rs` | about 94,800 |
 
 Line counts are of today's files and move with them; the A0 and A3 totals
 are estimates because a few items move by item, not by file. Every crate is
@@ -264,7 +264,6 @@ extra rules below are tables in that plan file, not separate subcommands.
 | producer / checker | `arch-lint trusted-base` (FR-1051): it fails on a workspace crate in no class, so each new crate joins the producer row of `trusted_base/data.rs` in the PR that creates it. Engine-crate and kernel rows in `layering.toml` list neither `fsl-replay-certificate-check` nor `fsl-replay-settle`, nor the replay engine rank once the arena cut (D-2) lands | with each crate |
 | engine / settlement | a settlement-vocabulary table in the plan file: shipped code of an `fsl-engine-*` crate names no item of FR-1051 settling code and none of `TerminalValue`, `ResultLabel`, `SettlementBasis` or `Certification`; zero from the start. The count in `fsl-analyze` (181 lines in 21 files today) is a ratchet | with QSL-4411 |
 | mirrored names | an owner table in the plan file: each name of D-3 maps to its crate and role, and a module of that name in another crate fails | with the extraction |
-| facade surface | `spec/architecture/analyze-root-surface.txt`: the tool fails when `fsl-analyze`'s root surface differs from it, as `replay-root-surface.txt` does for the replay facade | with the extraction |
 | SCC kernels | QSL-4385's guard (no producer SCC routine outside the kernel), re-pointed to `fsl-engine-kernel`; QSL-4386 on the checker side | with those tickets |
 
 ### D-8 Order of pull requests
@@ -303,9 +302,8 @@ named exception with its ticket (QSL-4411).
 `fsl-analyze` keeps its whole root surface: the 21 `pub mod` paths and the
 root items (`read_package_refinement`, `CATALOG_PAIRS`) of `fsl-analyze/src/lib.rs`.
 They are `pub use` lines of the moved modules, the facade form ADR-039
-allows, extended to `fsl-analyze`. The surface is recorded in
-`spec/architecture/analyze-root-surface.txt` and guarded (D-7). No lower
-crate depends on `fsl-analyze` to recover a path. Consumers of
+allows, extended to `fsl-analyze`. No lower crate depends on `fsl-analyze` to
+recover a path. Consumers of
 `fsl_analyze` paths on main today:
 
 | Consumer | Modules named |

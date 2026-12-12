@@ -74,7 +74,7 @@ pub use source::*;
 #[cfg(feature = "test-support")]
 pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
-mod witness;
+pub(crate) mod witness;
 pub use witness::*;
 mod monitor_member;
 pub use monitor_member::MonitorMember;
@@ -95,194 +95,6 @@ pub use crate::exact_probabilistic::{
     ProbabilityCertificatePart, ProbabilityCertificateRejection, ProbabilityCertificateRule,
 };
 pub use crate::product_action::ProbabilityProductKey;
-
-impl ProbabilityProductKey {
-    pub(crate) fn same_model_state_with_limits(
-        &self,
-        other: &Self,
-        limits: ProbabilityDocumentIoLimits,
-        cancel: &Cancel,
-        storage: &mut u64,
-    ) -> Result<bool, ProbabilityDocumentError> {
-        document::same_model_state_key(self, other, limits, cancel, storage)
-    }
-
-    pub(crate) fn same_product_key_with_limits(
-        &self,
-        other: &Self,
-        limits: ProbabilityDocumentIoLimits,
-        cancel: &Cancel,
-        storage: &mut u64,
-    ) -> Result<bool, ProbabilityDocumentError> {
-        document::same_product_key(self, other, limits, cancel, storage)
-    }
-
-    /// The key of an untimed model state whose claim control is absent: an
-    /// unbounded reachability form, which has no monitor, accumulator or
-    /// pending draw (FR-196). `binding` is the claim's bound `over` reference,
-    /// encoded as FR-181's reference triple, and
-    /// `model_bytes` the bare canonical FR-181 form returned by
-    /// `ModelSystem::state_key`. The parsed form is wrapped once with the
-    /// `filament.simulation.state-key/v1` domain. Construction uses finite
-    /// 1 GiB input/output and cumulative working-storage defaults. This is
-    /// the key the checker enumerates for the same state,
-    /// so a certificate built with it names the checker's states.
-    ///
-    /// # Errors
-    ///
-    /// [`ExactProbabilityGraphError::ExpansionRefused`] if the key cannot be
-    /// encoded.
-    pub fn for_model_state(
-        binding: Option<&ObjectReference>,
-        model_bytes: &[u8],
-    ) -> Result<Self, ExactProbabilityGraphError> {
-        product_key(binding, model_bytes)
-    }
-
-    /// This key with its `on each` instance and activation phase members set
-    /// (FR-196): the key of the same model state read as one instance of an
-    /// `on each` claim, waiting for or past its first activating position.
-    ///
-    /// # Errors
-    /// A malformed key, the exhausted certificate ceiling or the supplied
-    /// cancellation cause.
-    pub fn with_activation(
-        &self,
-        instance: &ObjectReference,
-        phase: ActivationPhase,
-        limits: ProbabilityDocumentIoLimits,
-        cancel: &Cancel,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        document::activated_product_key(self, instance, phase, limits, cancel)
-    }
-
-    /// Set the original instance and phase through the existing activation
-    /// encoder, admitting parsing, staging and output against the same caller.
-    ///
-    /// # Errors
-    /// Original cancellation, caller denial, identity ceiling and allocator
-    /// causes are retained in the shared model-key error vocabulary.
-    #[implements("FR-196-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
-    pub fn with_activation_with_budget(
-        &self,
-        instance: &ObjectReference,
-        phase: ActivationPhase,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &Cancel,
-    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
-        document::activated_product_key_with_budget(self, instance, phase, identity, budget, cancel)
-    }
-
-    /// Attach an original native drawn payload to an ordinary complete key.
-    /// All other slots, including an existing reset root, retain their bytes.
-    /// The source must have an absent or native tied pending member.
-    ///
-    /// # Errors
-    /// Original caller denial, cancellation, malformed key or pending syntax.
-    #[implements("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
-    pub fn with_pending_with_budget(
-        &self,
-        pending: &[u8],
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &Cancel,
-    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
-        document::pending_product_key_with_budget(self, pending, identity, budget, cancel)
-    }
-
-    /// Identify the original initial root of a reset-process state.
-    /// A single root retains the original eight-member encoding byte for byte.
-    /// This operation accepts an ordinary complete key, never an already rooted key.
-    ///
-    /// # Errors
-    /// Refuses an invalid root index or key, and retains the caller's admission
-    /// and cancellation failures.
-    #[implements("FR-196-AC-18", "FR-196-AC-28", "FSpec-FR-412-AC-41")]
-    pub fn with_reset_root_with_budget(
-        &self,
-        root: u32,
-        root_count: usize,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &Cancel,
-    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
-        document::reset_product_key_with_budget(self, root, root_count, identity, budget, cancel)
-    }
-
-    /// Construct the unbounded FR-196 key with caller byte/storage admission.
-    /// The input is the bare canonical form returned by `ModelSystem::state_key`.
-    ///
-    /// # Errors
-    ///
-    /// Malformed/noncanonical input, the actual exhausted certificate ceiling,
-    /// or the supplied cancellation cause; no partial key is returned.
-    pub fn for_model_state_with_limits(
-        binding: Option<&ObjectReference>,
-        model_bytes: &[u8],
-        limits: ProbabilityDocumentIoLimits,
-        cancel: &Cancel,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        document::model_product_key(binding, model_bytes, None, limits, cancel)
-    }
-
-    /// Construct a complete untimed key under the identity owner's byte policy.
-    /// The same caller budget admits canonical parsing, staging and output.
-    ///
-    /// # Errors
-    /// Caller denial, cancellation, identity byte or allocator refusal remain
-    /// distinct in the model owner's error vocabulary.
-    pub fn for_model_state_with_budget(
-        binding: Option<&ObjectReference>,
-        model_bytes: &[u8],
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &Cancel,
-    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
-        document::model_product_key_with_budget(binding, model_bytes, identity, budget, cancel)
-    }
-
-    /// Construct a formula product using the parsed complete FR-338 key.
-    /// Formula context and state membership still require independent checking.
-    ///
-    /// # Errors
-    ///
-    /// The same admission/cancellation refusals as `for_model_state_with_limits`,
-    /// or a malformed automaton envelope.
-    pub fn for_formula_state(
-        binding: Option<&ObjectReference>,
-        model_bytes: &[u8],
-        monitor: &fsl_eval::automaton::AutomatonStateKey,
-        limits: ProbabilityDocumentIoLimits,
-        cancel: &Cancel,
-    ) -> Result<Self, ProbabilityDocumentError> {
-        document::model_product_key(binding, model_bytes, Some(monitor), limits, cancel)
-    }
-
-    /// Construct the complete formula key using the raw identity policy and
-    /// the caller's cumulative work and storage admission.
-    ///
-    /// # Errors
-    /// Returns the owner's identity/encoding refusal or caller denial. A denied
-    /// budget retains the precise caller work/storage/cancellation cause.
-    pub fn for_formula_state_with_budget(
-        binding: Option<&ObjectReference>,
-        model_bytes: &[u8],
-        monitor: &fsl_eval::automaton::AutomatonStateKey,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &Cancel,
-    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
-        document::formula_product_key_with_budget(
-            binding,
-            model_bytes,
-            Some(monitor),
-            identity,
-            budget,
-            cancel,
-        )
-    }
-}
 
 /// Encode the FR-196 canonical ProductKey for one admitted digital state.
 ///
@@ -908,7 +720,7 @@ fn enumerate_model_graph<P: StatePredicate>(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-        product_key(binding, &model_bytes)
+        model_state_product_key(binding, &model_bytes)
     };
     enumerate_model_graph_with_keys(
         system,
@@ -1316,13 +1128,29 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
     })
 }
 
-fn product_key(
+/// The key of an untimed model state whose claim control is absent: an
+/// unbounded reachability form, which has no monitor, accumulator or
+/// pending draw (FR-196). `binding` is the claim's bound `over` reference,
+/// encoded as FR-181's reference triple, and
+/// `model_bytes` the bare canonical FR-181 form returned by
+/// `ModelSystem::state_key`. The parsed form is wrapped once with the
+/// `filament.simulation.state-key/v1` domain. Construction uses finite
+/// 1 GiB input/output and cumulative working-storage defaults. This is
+/// the key the checker enumerates for the same state,
+/// so a certificate built with it names the checker's states.
+///
+/// # Errors
+///
+/// [`ExactProbabilityGraphError::ExpansionRefused`] if the key cannot be
+/// encoded.
+pub fn model_state_product_key(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
 ) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
-    ProbabilityProductKey::for_model_state_with_limits(
+    document::model_product_key(
         binding,
         model_bytes,
+        None,
         ProbabilityDocumentIoLimits::default(),
         &Cancel::new(),
     )
