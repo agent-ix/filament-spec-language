@@ -30,6 +30,11 @@ mod witness;
 mod witness_entry_name;
 mod written_operation;
 
+pub use proof_result::native_prefix_refusal::{
+    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+};
+pub use reference_codec::clone_recording_json_with_budget;
+
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(all(not(test), feature = "test-support"))]

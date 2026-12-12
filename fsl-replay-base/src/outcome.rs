@@ -24,7 +24,10 @@ pub(crate) mod wire_values;
 
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
 pub(crate) use counterexample::ProtocolWireKind;
-pub use counterexample::{CounterexampleWireError, TemporalCounterexampleReadRefusal};
+pub use counterexample::{
+    read_protocol_step, read_protocol_step_owned, read_protocol_step_owned_with_budget,
+    CounterexampleWireError, ProtocolWireStep, TemporalCounterexampleReadRefusal,
+};
 pub use diagnostic::OutcomeDiagnostic;
 pub use label::{undefined_reason, ItemLabel, ResultLimit, Stop, OUTCOME_SCHEMA_1};
 pub use locus::{OutcomeLocus, WireLocus};
