@@ -115,6 +115,7 @@ pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
 pub use outcome::{read_protocol_step, read_protocol_step_owned, ProtocolWireStep};
 pub use reference_codec::admit_native_value_bytes;
+pub use reference_codec::written_native_json_with_budget;
 pub use reference_codec::{
     with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
     ReferenceHelper, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind, ReferenceScope,
@@ -284,11 +285,11 @@ pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
 };
 pub use proof_result::plugin_replay::ReplayRunToken;
-pub use request::call_requirements::{
+pub use spine::call_requirements::{
     call_requirements_for, run_with_requirements, CallRequirement, CallRequirements,
     RunWithRequirements,
 };
-pub use request::call_site::{
+pub use spine::call_site::{
     call_site, locate_in_checked, CallSite, CallSiteContext, CallSiteRefusal, CallSiteSelection,
     CallSiteUnit, ClauseName, ClauseSite, FieldName, FieldSite, FunctionSite, ImportedFunctionName,
     ImportedFunctionSite, OperationSite, PopulationSite, ValueParitySite,
@@ -397,7 +398,7 @@ pub use crate::proof_result::solver_basis::SolverHorizon;
 pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
-pub use request::call_site::value_identity::{
+pub use spine::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
 pub use spine::compile::{CompileRequest, CompileUnit};
@@ -622,21 +623,25 @@ pub use proof_result::refinement_values::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
     RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
 };
+pub use refinement::read::vocabulary::{
+    FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,
+    RefinementRead, RefinementWorld, RefinementWorldView, StepMapping,
+};
 pub use refinement::{
     AbstractClass, AbstractInitial, AbstractProtocolBinding, AbstractProtocolSystem,
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
-    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, FieldMapping, HiddenSlot,
-    HistoryValues, LivenessHalf, MappedState, MappingExpression, MappingFailure, MappingTarget,
-    MappingUndetermined, ObjectMapping, OpenArgumentRows, PackageRefinement,
-    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep, PopulationMapping,
+    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot,
+    HistoryValues, LivenessHalf, MappedState, MappingFailure,
+    MappingUndetermined, OpenArgumentRows, PackageRefinement,
+    PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
     ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
     ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
-    ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
-    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementReplayRequest,
+    RefinementSystems, RefinementWitness, RefinementWitnessError,
     RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, SourceRefinement, StateIndex,
-    StepMapping, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
+    StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
     UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
@@ -718,6 +723,7 @@ pub use probability_certificate::{
     write_measure_probability_certificate, write_on_each_window_document,
     write_probability_certificate, write_probability_proof_document,
     write_probability_proof_document_with_work_scope, write_reset_long_run_probability_certificate,
+    write_scheduler_choice,
     write_value_bounds_certificate, write_value_bounds_measure_certificate,
     write_value_bounds_proof_document, write_weighted_long_run_probability_certificate,
     ActivationPhase, BoundMembers, CertificateRole, ChainRefusal, ClaimBinding, ClaimClock,

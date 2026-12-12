@@ -4,12 +4,12 @@
 //! This deliberately has its own budget scope and successor walk. The replay
 //! checker keeps a separate implementation in `model_check::replay::native_wire`.
 
-use crate::NativeProtocolPrefixMember;
 use filament_exact::{EffectiveId, ObjectReference};
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition, Sc,
 };
 use fsl_eval::simulation::StateKey;
+use fsl_replay::{NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, ProtocolWireStep};
 use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
 use serde_json::Value as Json;
@@ -37,7 +37,7 @@ enum ProducerProtocolStepMismatch {
     reason = "a native successor, its supplied-member mismatch, or the caller's typed refusal"
 )]
 fn matching_producer_protocol_successor<M: MemoryModel, E, W>(
-    step: &crate::ProtocolWireStep,
+    step: &ProtocolWireStep,
     successors: impl IntoIterator<Item = (ProtocolTransition, ProtocolState<M>)>,
     mut before_next: impl FnMut() -> Result<(), E>,
     mut transition_wire: impl FnMut(&ProtocolTransition) -> Result<Option<W>, E>,
@@ -104,7 +104,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         &self,
         actual: &T,
         supplied: &filament_exact::Value,
-    ) -> Result<bool, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<bool, NativeProtocolPrefixRefusal> {
         let actual = self.scope.native_wire_bytes(actual)?;
         let supplied = self.supplied_value_bytes(supplied)?;
         self.scope
@@ -118,7 +118,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         &self,
         step: usize,
         supplied: &filament_exact::Value,
-    ) -> Result<Option<bool>, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Option<bool>, NativeProtocolPrefixRefusal> {
         self.scope.work(1)?;
         let Some(transition) = self.transitions.get(step) else {
             return Ok(None);
@@ -144,7 +144,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
     fn supplied_value_bytes(
         &self,
         supplied: &filament_exact::Value,
-    ) -> Result<Vec<u8>, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Vec<u8>, NativeProtocolPrefixRefusal> {
         self.scope.encoded(|writer| {
             self.scope
                 .remember(self.scope.key(self.system.model().write_value_with_budget(
@@ -165,7 +165,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         population: &PopulationKey,
         key: &str,
         declared: &EffectiveId,
-    ) -> Result<Option<ObjectReference>, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Option<ObjectReference>, NativeProtocolPrefixRefusal> {
         self.scope.poll()?;
         self.scope.remember(
             self.scope
@@ -186,7 +186,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         &self,
         step: usize,
         supplied: &Json,
-    ) -> Result<Option<bool>, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Option<bool>, NativeProtocolPrefixRefusal> {
         self.scope.work(1)?;
         let Some(transition) = self.transitions.get(step) else {
             return Ok(None);
@@ -204,7 +204,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         };
         let written = self
             .scope
-            .key(crate::shared_wire::protocol_wire_from_native(
+            .key(fsl_replay::shared_wire::protocol_wire_from_native(
                 &native,
                 self.scope.original.1,
                 &mut ProducerNativeProtocolPrefixModelBudget(self.scope),
@@ -215,10 +215,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
 
     /// Admit JSON ownership at the producer boundary before its authentic owner moves it.
     #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
-    pub fn admit_json_ownership(
-        &self,
-        value: &Json,
-    ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    pub fn admit_json_ownership(&self, value: &Json) -> Result<(), NativeProtocolPrefixRefusal> {
         self.scope
             .key(fsl_eval::simulation::model::admit_json_payload_ownership(
                 value,
@@ -229,7 +226,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
 
     /// Admit original work before inspecting the next native entry.
     #[implements("FR-895-AC-56", "FR-895-AC-57")]
-    pub fn admit_work(&self, units: u128) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    pub fn admit_work(&self, units: u128) -> Result<(), NativeProtocolPrefixRefusal> {
         self.scope
             .charge(filament_contract_model::NativeJoinChargeKind::Work, units)
     }
@@ -239,17 +236,14 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         &self,
         items: &mut Vec<T>,
         additional: usize,
-    ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<(), NativeProtocolPrefixRefusal> {
         self.scope.work(1)?;
         self.scope.remember(self.scope.reserve(items, additional))
     }
     /// Admit logical ownership transfer, separate from already funded capacity.
     /// The caller supplies its authentic owner tariff, never a clone estimate.
     #[implements("FR-895-AC-54", "FR-895-AC-57")]
-    pub fn admit_owned_storage(
-        &self,
-        units: u128,
-    ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    pub fn admit_owned_storage(&self, units: u128) -> Result<(), NativeProtocolPrefixRefusal> {
         self.scope.charge(
             filament_contract_model::NativeJoinChargeKind::Storage,
             units,
@@ -261,15 +255,14 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
     pub fn node_key_json(
         &self,
         node: &filament_exact::NodeKey,
-    ) -> Result<Json, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Json, NativeProtocolPrefixRefusal> {
         self.scope.work(1)?;
         let bytes = self.scope.native_wire_bytes(node)?;
-        self.scope
-            .key(crate::reference_codec::written_native_json_with_budget(
-                &bytes,
-                &mut ProducerNativeProtocolPrefixModelBudget(self.scope),
-                self.scope.cancel,
-            ))
+        self.scope.key(fsl_replay::written_native_json_with_budget(
+            &bytes,
+            &mut ProducerNativeProtocolPrefixModelBudget(self.scope),
+            self.scope.cancel,
+        ))
     }
 
     /// Compare a built-in codec value with the shared protocol wire spelling
@@ -280,12 +273,12 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         &self,
         value: &T,
         supplied: &Json,
-    ) -> Result<bool, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<bool, NativeProtocolPrefixRefusal> {
         self.scope.work(1)?;
         let native = self.scope.native_wire_bytes(value)?;
         let written = self
             .scope
-            .key(crate::shared_wire::protocol_wire_from_native(
+            .key(fsl_replay::shared_wire::protocol_wire_from_native(
                 &native,
                 self.scope.original.1,
                 &mut ProducerNativeProtocolPrefixModelBudget(self.scope),
@@ -301,7 +294,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         &self,
         step: usize,
         supplied: &Json,
-    ) -> Result<Option<bool>, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Option<bool>, NativeProtocolPrefixRefusal> {
         self.scope.work(1)?;
         let Some(effect) = self
             .transitions
@@ -343,20 +336,20 @@ struct ProducerNativeProtocolPrefixScope<'a> {
     position: std::cell::Cell<usize>,
     form: std::cell::Cell<&'static str>,
     source: filament_contract_model::NativeJoinLocusSource,
-    refused: std::cell::RefCell<Option<crate::NativeProtocolPrefixRefusal>>,
+    refused: std::cell::RefCell<Option<NativeProtocolPrefixRefusal>>,
 }
 impl ProducerNativeProtocolPrefixScope<'_> {
     #[implements("FR-895-AC-57")]
     fn remember<T>(
         &self,
-        result: Result<T, crate::NativeProtocolPrefixRefusal>,
-    ) -> Result<T, crate::NativeProtocolPrefixRefusal> {
+        result: Result<T, NativeProtocolPrefixRefusal>,
+    ) -> Result<T, NativeProtocolPrefixRefusal> {
         // Candidate wire/number mismatches own admitted diagnostic strings.
         // Return them once; they are not a resource latch to clone here.
         if matches!(
             &result,
-            Err(crate::NativeProtocolPrefixRefusal::JsonRead(_)
-                | crate::NativeProtocolPrefixRefusal::NumberHintMismatch { .. })
+            Err(NativeProtocolPrefixRefusal::JsonRead(_)
+                | NativeProtocolPrefixRefusal::NumberHintMismatch { .. })
         ) {
             return result;
         }
@@ -370,9 +363,9 @@ impl ProducerNativeProtocolPrefixScope<'_> {
     }
     fn stopped(
         budget: &filament_contract_model::NativeJoinBudget,
-    ) -> Option<crate::NativeProtocolPrefixRefusal> {
+    ) -> Option<NativeProtocolPrefixRefusal> {
         if let Some(denied) = budget.first_unpaid() {
-            Some(crate::NativeProtocolPrefixRefusal::Budget {
+            Some(NativeProtocolPrefixRefusal::Budget {
                 denied,
                 consumed: budget.consumed(),
                 limits: filament_contract_model::NativeJoinCharge {
@@ -383,7 +376,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
             })
         } else {
             budget.first_unpaid_read_storage().map(|attempted| {
-                crate::NativeProtocolPrefixRefusal::ReadStorage {
+                NativeProtocolPrefixRefusal::ReadStorage {
                     attempted,
                     consumed: budget.read_storage_consumed(),
                     limit: budget.read_storage_limit(),
@@ -392,18 +385,18 @@ impl ProducerNativeProtocolPrefixScope<'_> {
             })
         }
     }
-    fn original_stop(&self) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    fn original_stop(&self) -> Result<(), NativeProtocolPrefixRefusal> {
         let result = {
             let budget = self
                 .original
                 .0
                 .lock()
-                .map_err(|_| crate::NativeProtocolPrefixRefusal::Poisoned)?;
+                .map_err(|_| NativeProtocolPrefixRefusal::Poisoned)?;
             Self::stopped(&budget).map_or(Ok(()), Err)
         };
         self.remember(result)
     }
-    fn poll(&self) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    fn poll(&self) -> Result<(), NativeProtocolPrefixRefusal> {
         if let Some(error) = self.refused.borrow().as_ref() {
             return Err(error.clone());
         }
@@ -412,14 +405,14 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         self.cancel.poll();
         self.original_stop()?;
         self.remember(self.cancel.tripped().map_or(Ok(()), |cause| {
-            Err(crate::NativeProtocolPrefixRefusal::Cancelled(cause))
+            Err(NativeProtocolPrefixRefusal::Cancelled(cause))
         }))
     }
     fn charge(
         &self,
         kind: filament_contract_model::NativeJoinChargeKind,
         amount: u128,
-    ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<(), NativeProtocolPrefixRefusal> {
         self.charge_at(
             kind,
             amount,
@@ -434,20 +427,20 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         kind: filament_contract_model::NativeJoinChargeKind,
         amount: u128,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<(), NativeProtocolPrefixRefusal> {
         self.poll()?;
         let result = {
             let mut budget = self
                 .original
                 .0
                 .lock()
-                .map_err(|_| crate::NativeProtocolPrefixRefusal::Poisoned)?;
+                .map_err(|_| NativeProtocolPrefixRefusal::Poisoned)?;
             if let Some(error) = Self::stopped(&budget) {
                 Err(error)
             } else {
                 budget
                     .accounted_charge(kind, amount, locus)
-                    .map_err(|denied| crate::NativeProtocolPrefixRefusal::Budget {
+                    .map_err(|denied| NativeProtocolPrefixRefusal::Budget {
                         denied,
                         consumed: budget.consumed(),
                         limits: filament_contract_model::NativeJoinCharge {
@@ -461,13 +454,13 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         self.remember(result)?;
         self.poll()
     }
-    fn work(&self, units: usize) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    fn work(&self, units: usize) -> Result<(), NativeProtocolPrefixRefusal> {
         self.charge(
             filament_contract_model::NativeJoinChargeKind::Work,
             units as u128,
         )
     }
-    fn admit(&self, bytes: usize) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    fn admit(&self, bytes: usize) -> Result<(), NativeProtocolPrefixRefusal> {
         self.charge(
             filament_contract_model::NativeJoinChargeKind::Storage,
             bytes as u128,
@@ -477,29 +470,30 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         &self,
         list: &mut Vec<T>,
         extra: usize,
-    ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
-        let needed =
-            list.len()
-                .checked_add(extra)
-                .ok_or(crate::NativeProtocolPrefixRefusal::Key(
-                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-                ))?;
+    ) -> Result<(), NativeProtocolPrefixRefusal> {
+        let needed = list
+            .len()
+            .checked_add(extra)
+            .ok_or(NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ))?;
         if needed > list.capacity() {
             let capacity = list
                 .capacity()
                 .checked_mul(2)
-                .ok_or(crate::NativeProtocolPrefixRefusal::Key(
+                .ok_or(NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
                 ))?
                 .max(needed);
-            let bytes = capacity.checked_mul(size_of::<T>()).ok_or(
-                crate::NativeProtocolPrefixRefusal::Key(
-                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-                ),
-            )?;
+            let bytes =
+                capacity
+                    .checked_mul(size_of::<T>())
+                    .ok_or(NativeProtocolPrefixRefusal::Key(
+                        fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                    ))?;
             self.admit(bytes)?;
             list.try_reserve_exact(capacity - list.len()).map_err(|_| {
-                crate::NativeProtocolPrefixRefusal::Key(
+                NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
                         fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
                     ),
@@ -508,11 +502,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         }
         Ok(())
     }
-    fn push<T>(
-        &self,
-        list: &mut Vec<T>,
-        value: T,
-    ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    fn push<T>(&self, list: &mut Vec<T>, value: T) -> Result<(), NativeProtocolPrefixRefusal> {
         self.work(1)?;
         self.reserve(list, 1)?;
         list.push(value);
@@ -521,22 +511,22 @@ impl ProducerNativeProtocolPrefixScope<'_> {
     fn key<T>(
         &self,
         result: Result<T, fsl_eval::simulation::model::ModelKeyError>,
-    ) -> Result<T, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<T, NativeProtocolPrefixRefusal> {
         self.original_stop()?;
         if let Some(error) = self.refused.borrow().as_ref() {
             return Err(error.clone());
         }
         result.map_err(|error| match error {
             fsl_eval::simulation::model::ModelKeyError::Cancelled(cause) => {
-                crate::NativeProtocolPrefixRefusal::Cancelled(cause)
+                NativeProtocolPrefixRefusal::Cancelled(cause)
             }
-            other => crate::NativeProtocolPrefixRefusal::Key(other),
+            other => NativeProtocolPrefixRefusal::Key(other),
         })
     }
     fn expansion<T>(
         &self,
         result: Result<T, fsl_eval::simulation::model::ModelKeyExpansionError>,
-    ) -> Result<T, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<T, NativeProtocolPrefixRefusal> {
         self.original_stop()?;
         if let Some(error) = self.refused.borrow().as_ref() {
             return Err(error.clone());
@@ -544,17 +534,17 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         result.map_err(|error| match error {
             fsl_eval::simulation::model::ModelKeyExpansionError::Key(
                 fsl_eval::simulation::model::ModelKeyError::Cancelled(cause),
-            ) => crate::NativeProtocolPrefixRefusal::Cancelled(cause),
-            other => crate::NativeProtocolPrefixRefusal::Expansion(other),
+            ) => NativeProtocolPrefixRefusal::Cancelled(cause),
+            other => NativeProtocolPrefixRefusal::Expansion(other),
         })
     }
     fn native_wire_bytes<T: fsl_eval::simulation::protocol::ProtocolWireEncode + ?Sized>(
         &self,
         value: &T,
-    ) -> Result<Vec<u8>, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Vec<u8>, NativeProtocolPrefixRefusal> {
         self.encoded(|writer| {
             value.encode_protocol_wire_into(writer, &mut |reason| {
-                let _ = self.remember::<()>(Err(crate::NativeProtocolPrefixRefusal::Key(
+                let _ = self.remember::<()>(Err(NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Unsupported(reason),
                 )));
                 filament_canonical::Error::ReservationDenied { requested: 0 }
@@ -567,7 +557,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         encode: impl FnOnce(
             &mut filament_canonical::Writer<'_, ProducerNativeProtocolPrefixOutput<'_, '_>>,
         ) -> Result<(), filament_canonical::Error>,
-    ) -> Result<Vec<u8>, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<Vec<u8>, NativeProtocolPrefixRefusal> {
         self.poll()?;
         let mut output = ProducerNativeProtocolPrefixOutput {
             scope: self,
@@ -590,17 +580,17 @@ impl ProducerNativeProtocolPrefixScope<'_> {
             }
             Err(error) => self.remember(Err(match error {
                 filament_canonical::Error::Allocation { .. }
-                | filament_canonical::Error::Limit(_) => crate::NativeProtocolPrefixRefusal::Key(
+                | filament_canonical::Error::Limit(_) => NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
                         fsl_eval::simulation::EncodingRefusal::of(&error, self.original.1),
                     ),
                 ),
                 filament_canonical::Error::ReservationDenied { .. } => {
-                    crate::NativeProtocolPrefixRefusal::Key(
+                    NativeProtocolPrefixRefusal::Key(
                         fsl_eval::simulation::model::ModelKeyError::Denied,
                     )
                 }
-                _ => crate::NativeProtocolPrefixRefusal::Fault(
+                _ => NativeProtocolPrefixRefusal::Fault(
                     "the original built-in protocol codec encodes",
                 ),
             })),
@@ -612,8 +602,8 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         &self,
         parts: &[&str],
         token: Option<&str>,
-    ) -> Result<String, crate::NativeProtocolPrefixRefusal> {
-        let pointer = crate::shared_wire::join_pointer_with(
+    ) -> Result<String, NativeProtocolPrefixRefusal> {
+        let pointer = fsl_replay::shared_wire::join_pointer_with(
             parts,
             token,
             &mut |units| self.work(units),
@@ -621,7 +611,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
                 self.admit(bytes)?;
                 let mut text = String::new();
                 text.try_reserve_exact(bytes).map_err(|_| {
-                    crate::NativeProtocolPrefixRefusal::Key(
+                    NativeProtocolPrefixRefusal::Key(
                         fsl_eval::simulation::model::ModelKeyError::Encoding(
                             fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
                         ),
@@ -630,7 +620,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
                 Ok(text)
             },
             &mut || {
-                crate::NativeProtocolPrefixRefusal::Key(
+                NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
                 )
             },
@@ -643,7 +633,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         &self,
         written: &StateKey,
         supplied: &StateKey,
-    ) -> Result<bool, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<bool, NativeProtocolPrefixRefusal> {
         self.work(1)?;
         let written = written.as_bytes();
         let supplied = supplied.as_bytes();
@@ -657,9 +647,9 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         &self,
         written: &[u8],
         supplied: &Json,
-    ) -> Result<bool, crate::NativeProtocolPrefixRefusal> {
+    ) -> Result<bool, NativeProtocolPrefixRefusal> {
         let maximum = u64::try_from(written.len()).map_err(|_| {
-            crate::NativeProtocolPrefixRefusal::Key(
+            NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
             )
         })?;
@@ -676,13 +666,13 @@ impl ProducerNativeProtocolPrefixScope<'_> {
                 }
                 return Err(match error {
                     filament_canonical::ReadError::Allocation { requested } => {
-                        crate::NativeProtocolPrefixRefusal::Key(
+                        NativeProtocolPrefixRefusal::Key(
                             fsl_eval::simulation::model::ModelKeyError::Encoding(
                                 fsl_eval::simulation::EncodingRefusal::Allocation { requested },
                             ),
                         )
                     }
-                    _ => crate::NativeProtocolPrefixRefusal::Fault(
+                    _ => NativeProtocolPrefixRefusal::Fault(
                         "original protocol writer produces canonical JSON",
                     ),
                 });
@@ -830,7 +820,7 @@ impl filament_canonical::Reservation for ProducerNativeProtocolPrefixReservation
             | filament_canonical::ReservationRequest::Initialized { bytes, .. } => {
                 self.0.admit(bytes)
             }
-            _ => self.0.remember(Err(crate::NativeProtocolPrefixRefusal::Key(
+            _ => self.0.remember(Err(NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::Unsupported(
                     "canonical admission request",
                 ),
@@ -859,10 +849,10 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
     initial_state: usize,
-    steps: &[crate::ProtocolWireStep],
+    steps: &[ProtocolWireStep],
     cancel: &filament_exact::Cancel,
     visit: impl for<'p> FnOnce(ProducerNativeProtocolPrefixView<'p, M>) -> R,
-) -> Result<R, crate::NativeProtocolPrefixRefusal> {
+) -> Result<R, NativeProtocolPrefixRefusal> {
     let actual_cancel = verify_producer_native_protocol_owner(system, original, cancel)?;
     let scope = ProducerNativeProtocolPrefixScope {
         original,
@@ -879,7 +869,7 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
         .downcast_ref::<Sc>()
         .is_none()
     {
-        return Err(crate::NativeProtocolPrefixRefusal::Key(
+        return Err(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Unsupported(
                 "native prefix memory ownership",
             ),
@@ -894,7 +884,7 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
             &mut ProducerNativeProtocolPrefixModelBudget(&scope),
             &actual_cancel,
         ))?
-        .ok_or(crate::NativeProtocolPrefixRefusal::Initial {
+        .ok_or(NativeProtocolPrefixRefusal::Initial {
             index: initial_state,
         })?;
     let key = scope.key(system.concrete_key_with_budget(
@@ -917,11 +907,9 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
         scope.work(1)?;
         scope.reserve(&mut positions, 1)?;
         scope.reserve(&mut transitions, 1)?;
-        let current = positions
-            .last()
-            .ok_or(crate::NativeProtocolPrefixRefusal::Fault(
-                "native prefix retains its initial checkpoint",
-            ))?;
+        let current = positions.last().ok_or(NativeProtocolPrefixRefusal::Fault(
+            "native prefix retains its initial checkpoint",
+        ))?;
         let (expansion, cut) =
             scope.expansion(system.concrete_successors_for_prefix_with_budget(
                 &current.state,
@@ -936,12 +924,14 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
             |transition| {
                 scope.form.set("protocol-native-prefix-transition");
                 scope
-                    .key(crate::shared_wire::protocol_transition_wire_with_budget(
-                        transition,
-                        original.1,
-                        &mut ProducerNativeProtocolPrefixModelBudget(&scope),
-                        &actual_cancel,
-                    ))
+                    .key(
+                        fsl_replay::shared_wire::protocol_transition_wire_with_budget(
+                            transition,
+                            original.1,
+                            &mut ProducerNativeProtocolPrefixModelBudget(&scope),
+                            &actual_cancel,
+                        ),
+                    )
                     .map(Some)
             },
             |transition| {
@@ -949,12 +939,14 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
                 transition
                     .send_record()
                     .map(|record| {
-                        scope.key(crate::shared_wire::protocol_send_record_wire_with_budget(
-                            record,
-                            original.1,
-                            &mut ProducerNativeProtocolPrefixModelBudget(&scope),
-                            &actual_cancel,
-                        ))
+                        scope.key(
+                            fsl_replay::shared_wire::protocol_send_record_wire_with_budget(
+                                record,
+                                original.1,
+                                &mut ProducerNativeProtocolPrefixModelBudget(&scope),
+                                &actual_cancel,
+                            ),
+                        )
                     })
                     .transpose()
             },
@@ -973,7 +965,7 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
         let (transition, next, key) = match matched {
             Ok(matched) => matched,
             Err(_) if cut.memory || cut.messages || cut.instances => {
-                return Err(crate::NativeProtocolPrefixRefusal::Limited {
+                return Err(NativeProtocolPrefixRefusal::Limited {
                     step: index,
                     memory: cut.memory,
                     messages: cut.messages,
@@ -981,7 +973,7 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
                 });
             }
             Err(member) => {
-                return Err(crate::NativeProtocolPrefixRefusal::Mismatch {
+                return Err(NativeProtocolPrefixRefusal::Mismatch {
                     step: index,
                     member: match member {
                         ProducerProtocolStepMismatch::Transition => {
@@ -1028,7 +1020,7 @@ fn admit_producer_native_prefix_transfer<M: MemoryModel + 'static>(
     state: &ProtocolState<M>,
     transition: Option<&ProtocolTransition>,
     scope: &ProducerNativeProtocolPrefixScope<'_>,
-) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+) -> Result<(), NativeProtocolPrefixRefusal> {
     scope.key(system.admit_prefix_ownership(
         state,
         transition,
@@ -1041,15 +1033,15 @@ fn verify_producer_native_protocol_owner<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
-) -> Result<filament_exact::Cancel, crate::NativeProtocolPrefixRefusal> {
+) -> Result<filament_exact::Cancel, NativeProtocolPrefixRefusal> {
     let Some((actual, identity)) = system.model().input().reference_budget() else {
-        return Err(crate::NativeProtocolPrefixRefusal::MissingBudget);
+        return Err(NativeProtocolPrefixRefusal::MissingBudget);
     };
     if !std::sync::Arc::ptr_eq(actual, &original.0) {
-        return Err(crate::NativeProtocolPrefixRefusal::ForeignBudget);
+        return Err(NativeProtocolPrefixRefusal::ForeignBudget);
     }
     if identity != original.1 || system.identity_limits() != original.1 {
-        return Err(crate::NativeProtocolPrefixRefusal::IdentityPolicy {
+        return Err(NativeProtocolPrefixRefusal::IdentityPolicy {
             expected: original.1,
             input: identity,
             system: system.identity_limits(),
@@ -1058,9 +1050,9 @@ fn verify_producer_native_protocol_owner<M: MemoryModel>(
     let actual_cancel = system
         .model()
         .plan_cancel_handle()
-        .ok_or(crate::NativeProtocolPrefixRefusal::MissingCancellation)?;
+        .ok_or(NativeProtocolPrefixRefusal::MissingCancellation)?;
     if actual_cancel != *cancel {
-        return Err(crate::NativeProtocolPrefixRefusal::ForeignCancellation);
+        return Err(NativeProtocolPrefixRefusal::ForeignCancellation);
     }
     Ok(actual_cancel)
 }
