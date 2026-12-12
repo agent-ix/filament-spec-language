@@ -23,6 +23,8 @@ pub fn project(
     project_accounted(package, request, cancel, &mut |_| {})
 }
 
+#[implements("FR-621-AC-37")]
+#[implements("FR-276-AC-7")]
 pub(crate) fn project_accounted(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
