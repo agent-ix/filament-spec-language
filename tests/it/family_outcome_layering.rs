@@ -59,25 +59,13 @@ fn workspace_root() -> PathBuf {
 #[trace("FR-090-AC-9", "TC-390", "FR-401-AC-3")]
 #[test]
 fn family_outcome_types_are_defined_in_no_fsl_crate() {
-    let definitions = xtask::definition_scan::scan_dirs(
-        &workspace_root(),
-        &[
-            "src",
-            "fsl-foundation/src",
-            "fsl-cst/src",
-            "fsl-forms/src",
-            "fsl-semantics/src",
-            "fsl-semantics-library/src",
-            "fsl-semantics-check/src",
-            "fsl-package/src",
-            "fsl-eval/src",
-            "fsl-replay/src",
-            "fsl-replay-base/src",
-            "fsl-replay-spine/src",
-            "fsl-replay-certificate-check/src",
-        ],
-    )
-    .expect("the definition scan runs cleanly");
+    let roots = crate::support::workspace::member_src_roots(&[]);
+    let directories: Vec<&str> = roots
+        .iter()
+        .map(|root| root.to_str().expect("workspace source roots are UTF-8"))
+        .collect();
+    let definitions = xtask::definition_scan::scan_dirs(&workspace_root(), &directories)
+        .expect("the definition scan runs cleanly");
     for name in CORE_TYPES {
         let locations = definitions.items.get(name).cloned().unwrap_or_default();
         assert!(
@@ -638,13 +626,20 @@ fn construct_enablers(packages: &[PackageDependencies]) -> Vec<String> {
     found
 }
 
-/// FR-400-AC-1: `fsl-semantics-check` is the only crate that enables
-/// `filament-checked`'s `construct` feature, in any table.
+/// FR-400-AC-1: only `fsl-semantics-check` enables `construct` in a shipped
+/// dependency; `fsl-eval-kernel` enables it only in its dev-dependencies for
+/// differential test inputs.
 #[trace("FR-400-AC-1", "TC-390")]
 #[test]
-fn only_fsl_semantics_check_enables_the_construct_feature() {
+fn only_fsl_semantics_check_ships_the_construct_feature() {
     let enablers = construct_enablers(&workspace_dependencies());
-    assert_eq!(enablers, ["fsl-semantics-check in [dependencies]"]);
+    assert_eq!(
+        enablers,
+        [
+            "fsl-eval-kernel in [dev-dependencies]",
+            "fsl-semantics-check in [dependencies]"
+        ]
+    );
 }
 
 /// FR-400-AC-1: a fixture manifest in which `fsl-eval` enables `construct`
