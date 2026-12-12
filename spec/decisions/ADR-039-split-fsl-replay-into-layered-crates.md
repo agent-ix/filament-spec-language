@@ -354,7 +354,11 @@ constructors that take it stay inherent in base.
 **Operation-contract and realizability data (QSL-4419).** The engine crates
 name this data, so it is at base rank. `contract_check::vocabulary` holds the
 claim, the subject, the cases, the counterexample, its wire document and
-`ContractRefusal`; it stays FR-1051 checker code (`contract_check/**`).
+`ContractRefusal`, together with the public route facts `ContractSimulationData`
+and `ContractTargetData`; it stays FR-1051 checker code (`contract_check/**`).
+The target's evaluation, encoding and replay remain private free functions in
+the certificate-rank parent. The route facts keep their original native owners
+and grant no checker evidence construction authority.
 `protocol_analysis::strategy`, the realizability artifacts, is remapped whole.
 `ReadDocument` and `ReproducedContractViolation` do not move: only the checker
 builds the token (criterion 3). The certificate-rank

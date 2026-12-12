@@ -578,6 +578,173 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
     }
 }
 
+/// A real initial mapping violation replays through the package's checked owner.
+#[trace("FR-940-AC-54", "FSpec-FR-485-AC-9", "FSpec-FR-485-AC-18")]
+#[test]
+fn package_initial_contract_violation_replays_against_its_checked_owner() {
+    use fsl_replay::contract_check::{
+        read_contract_counterexample_document, replay_contract_counterexample,
+        ContractCounterexampleDocument, ContractObligation, ContractReplayRequest, ReadDocument,
+    };
+
+    let ws = Workspace::new("package-initial-contract-violation-replay");
+    let (_request_path, request, world) = prepare_refinement_request_variant(
+        &ws,
+        &refinement_fixture::cas_refines_counter(),
+        json!([{"claim": "CasRefinesCounter", "kind": "operation-contract"}]),
+        false,
+        refinement_fixture::Variant {
+            concrete_value: 1,
+            ..refinement_fixture::Variant::CAS
+        },
+    );
+    let (members, bytes) = package_selection(&ws, &request["request"]);
+    let compiled =
+        fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).expect("the handoff compiles");
+    let read_limits = fsl_package::V2ReadLimits::fixture();
+    let admitted = fsl_package::admit_checked_package(&bytes, compiled.packages(), read_limits)
+        .expect("the package bytes admit");
+    let mut budget = read_limits.native_join_budget();
+    let identities = fsl_package::ReadIdentityRows::read(
+        &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json")))
+            .expect("identity rows are readable"),
+        &admitted,
+        &mut budget,
+    )
+    .expect("identity rows admit");
+    let equality = fsl_package::ReadEqualityRows::read(
+        &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
+            .expect("equality rows are readable"),
+        &admitted,
+    )
+    .expect("equality rows admit");
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .expect("identity and equality rows join");
+    let input = fsl_eval::simulation::model::PackageModelInput::of(
+        &bare,
+        compiled.packages(),
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+    )
+    .expect("package model input");
+
+    let package_run = package_analyze(&ws, &members);
+    let item = package_run.item(0);
+    let claim_document = &item["request"]["claim"];
+    let node_document = &claim_document["node"];
+    let package_name = node_document["package"]
+        .as_str()
+        .expect("the package claim has a namespace");
+    let path = node_document["path"]
+        .as_array()
+        .expect("the package claim has a node path")
+        .iter()
+        .map(|segment| {
+            filament_exact::PathSegment::Text(
+                segment
+                    .as_str()
+                    .expect("the claim path uses text segments")
+                    .to_owned(),
+            )
+        })
+        .collect();
+    let node_ordinal = node_document["ordinal"]
+        .as_u64()
+        .expect("the package claim node has an ordinal");
+    let node = filament_exact::NodeKey::new(package_name, path, node_ordinal)
+        .expect("the package claim key is valid");
+    let occurrence = &claim_document["occurrence"];
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+        node,
+        filament_exact::Origin::new(
+            filament_exact::Role::new(
+                occurrence["role"]
+                    .as_str()
+                    .expect("the generated claim has a role"),
+            ),
+            occurrence["ordinal"]
+                .as_u64()
+                .expect("the generated claim has an ordinal"),
+        ),
+    );
+    assert_eq!(claim.origin().ordinal(), 0, "the initial occurrence");
+    let native_request = fsl_analyze::contract_check::ContractRequest {
+        subject_builder: fsl_replay::checked_subject,
+        package: Some(compiled.checked()),
+        input: None,
+        claim: fsl_analyze::contract_check::select_contract(compiled.checked(), &claim)
+            .expect("selects the initial rule"),
+        subject: world.concrete_request(crate::counter::UNLIMITED),
+        abstract_subject: Some(fsl_analyze::contract_check::AbstractSubject {
+            package: compiled.checked(),
+            initial: vec![world.abstract_initial()],
+        }),
+        max_cases: None,
+    };
+    let outcome = fsl_analyze::contract_check::check_contract(
+        native_request,
+        &fsl_replay::Cancel::new(),
+    )
+    .expect("the source-native contract check runs");
+    let fsl_analyze::contract_check::ContractOutcome::Refuted(_, wire) = outcome else {
+        panic!("the initial mapping violation is refuted: {outcome:?}");
+    };
+    let document: ContractCounterexampleDocument = serde_json::from_value(
+        wire.as_ref()
+            .as_ref()
+            .expect("the source-native counterexample serializes")
+            .clone(),
+    )
+    .expect("the source-native result carries a real contract document");
+    assert_eq!(document.obligation, ContractObligation::SimulationInitial);
+    assert_eq!(document.executions.len(), 1);
+
+    let mut simulation = world.concrete_request(crate::counter::UNLIMITED);
+    simulation.input = input.input();
+    let subject = fsl_replay::checked_subject(&simulation, Vec::new()).expect("checked owner");
+    assert!(matches!(
+        subject.package,
+        fsl_replay::SubjectPackage::Package(_)
+    ));
+    let replay = ContractReplayRequest {
+        subject,
+        claim,
+        abstract_initial: vec![world.abstract_initial()],
+    };
+    let ReadDocument::Reproduced(reproduced) =
+        read_contract_counterexample_document(&replay, &document).expect("package document replay")
+    else {
+        panic!("the package's initial mapping violation must reproduce");
+    };
+    assert!(
+        replay_contract_counterexample(&replay, reproduced.counterexample())
+            .expect("package native replay")
+            .is_some(),
+        "the independently read evidence also reproduces through the native entry"
+    );
+    let mut wrong_claim = document;
+    wrong_claim.violated.occurrence.ordinal = 1;
+    assert!(matches!(
+        read_contract_counterexample_document(&replay, &wrong_claim)
+            .expect("mismatched claim is a replay refusal"),
+        ReadDocument::NotReproduced(_)
+    ));
+    let mut wrong_native_claim = reproduced.counterexample().clone();
+    wrong_native_claim.violated = filament_semantic_value::provenance::OccurrenceKey::new(
+        wrong_native_claim.violated.node().clone(),
+        filament_exact::Origin::new(filament_exact::Role::new("generated"), 1),
+    );
+    assert!(replay_contract_counterexample(&replay, &wrong_native_claim)
+        .expect("mismatched native claim is a replay refusal")
+        .is_none());
+}
+
 /// Open abstract operation arguments retain source extent and route parity.
 #[trace("FR-940-AC-54")]
 #[test]
