@@ -3,8 +3,8 @@
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_plan::plan_search::{
-    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanScenario, PlanSearchError,
-    PlanStopCause, StepTotal,
+    Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanSearchError, PlanStopCause,
+    StepTotal,
 };
 use fsl_engine_plan::plan_source::{PlanOperations, PlanPrefix};
 use fsl_eval::simulation::model::{

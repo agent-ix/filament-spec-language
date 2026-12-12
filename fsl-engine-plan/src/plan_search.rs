@@ -161,16 +161,6 @@ pub enum PlanStopCause<E: std::fmt::Debug, T> {
     MeterIncomplete(filament_exact::Incomplete),
 }
 
-impl<E: std::fmt::Debug, T> PlanStopCause<E, T> {
-    /// Preserve a semantic family cause in the planning result.
-    #[implements("FR-090-AC-27")]
-    pub(crate) fn from_family_incomplete(
-        cause: fsl_foundation::semantic_incomplete::SemanticIncomplete,
-    ) -> Self {
-        Self::FamilySemanticIncomplete(Box::new(cause))
-    }
-}
-
 /// The search and objective-exclusion counts (FSpec FR-801, FR-802).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PlanExplored {
@@ -336,10 +326,6 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
 impl<E: std::fmt::Debug> PlanSearchError<E> {
     fn expansion(stop: ExpansionStop) -> Self {
         Self::Expansion(Box::new(stop))
-    }
-
-    fn native_evaluation(outcome: fsl_eval::simulation::model::ClauseOutcome) -> Self {
-        Self::NativeEvaluation(Box::new(outcome))
     }
 
     fn rule_stopped(stop: E) -> Self {
@@ -1771,7 +1757,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 if let Err(stop) =
                     written.forge_policy_states(*entry, *source, &mut *self.rules, self.ops)
                 {
-                    return self.stopped(self.ops.stop_cause(stop));
+                    let cause = self.ops.stop_cause(stop);
+                    return self.stopped(cause);
                 }
             }
             Some(PlanFault::ForgeInitialValue { value }) => {

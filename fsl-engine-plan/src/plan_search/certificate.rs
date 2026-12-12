@@ -383,7 +383,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
 /// `pi(n)`: the least remaining cost to a goal node, `None` when none is
 /// reachable within the length bound.
 fn potentials<R, O: PlanOperations<R>>(
-    search: &mut Search<'_, '_, R, impl PlanCertificateChecker>,
+    search: &mut Search<'_, '_, R, O, impl PlanCertificateChecker<O::Stop, O::Retained>>,
 ) -> Result<Vec<Option<Rational>>, PlanStopCause<O::Stop, O::Retained>> {
     let mut pi: Vec<Option<Rational>> = vec![None; search.nodes.len()];
     let deepest = search

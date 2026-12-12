@@ -12,7 +12,7 @@ use fsl_engine_plan::plan_search::{ObjectiveEvaluation, StepTotal};
 use fsl_engine_plan::plan_source::{PlanOperations, PlanPrefix};
 use fsl_eval::simulation::model::{Action, Draw, ScheduledIdentity, SharedClauseOutcome};
 use fsl_replay::plan_certificate::{
-    CheckedPlanReader, PlanRules, PlanStep, PlanView, RetainedPlanSemanticIncomplete, RuleStop,
+    PlanRules, PlanStep, PlanView, RetainedPlanSemanticIncomplete, RuleStop,
 };
 use fsl_replay::plan_certificate_transport::CertificateStep;
 

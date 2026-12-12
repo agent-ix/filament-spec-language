@@ -33,7 +33,7 @@
 //!   product-closure checker, SMT encoders, plan policy).
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
-use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
+use fsl_replay::plan_certificate::{RetainedPlanSemanticIncomplete, RuleStop};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
