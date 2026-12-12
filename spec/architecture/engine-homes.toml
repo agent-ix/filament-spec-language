@@ -60,7 +60,9 @@ paths = ["monitor", "monitor_session", "monitor_entries", "monitor_plan"]
 [[crates]]
 name = "fsl-engine-explicit"
 rank = 2
-paths = ["model_check"]
+# The producer now has its own source root. The four remaining model_check
+# files under this plan's analyzer source are the facade and native adapters.
+paths = []
 
 [[crates]]
 name = "fsl-engine-probabilistic"
@@ -86,8 +88,7 @@ name = "fsl-engine-protocol"
 rank = 2
 paths = [
     "protocol_analysis::manifest", "protocol_analysis::obligation_order",
-    "protocol_analysis::profile", "protocol_analysis::project",
-    "protocol_analysis::realize", "protocol_analysis::recording",
+    "protocol_analysis::profile", "protocol_analysis::recording",
     "protocol_analysis::recording_input", "protocol_analysis::recording_request",
     "protocol_analysis::recording_workflow_bindings",
     "protocol_analysis::step_view", "protocol_analysis::subject",
@@ -119,9 +120,12 @@ paths = [
     # files above and these adapter files.
     "protocol_analysis", "protocol_analysis::item",
     "protocol_analysis::conformance",
-    # `model_check::smt` reads the claim item and settles the solver's
-    # proof, so it is an adapter file.
-    "model_check::smt",
+    # Native operation bindings stay above the extracted protocol producer.
+    "protocol_analysis::project", "protocol_analysis::realize",
+    # The facade binds state-graph settlement and checked subjects; digital
+    # and hyper bind native instance combination; smt binds claim settlement.
+    # More specific kernel paths above retain their existing lower owner.
+    "model_check",
     "shared_world", "test_support", "native_allocation_location_fixture",
     "test_ids", "letters", "counter", "units", "timed_world",
     "timed_hand_models", "zone_search", "zone_orbits",
@@ -139,6 +143,8 @@ owners = [
     { crate = "fsl-analyze", role = "adapter" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
     { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
+    # ADR-040 D-3/D-4: independent model evidence replay has its checker home.
+    { crate = "fsl-replay-certificate-check", role = "checker", source = "fsl-replay-certificate-check/src" },
 ]
 
 [[mirrored_modules]]
@@ -174,6 +180,8 @@ owners = [
     { crate = "fsl-engine-kernel", role = "kernel" },
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
     { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
+    # ADR-040 D-3/D-4: independent contract-case replay has its checker home.
+    { crate = "fsl-replay-certificate-check", role = "checker", source = "fsl-replay-certificate-check/src" },
 ]
 
 [[mirrored_modules]]
