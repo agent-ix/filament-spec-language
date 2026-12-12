@@ -5,7 +5,7 @@ pub use fsl_engine_protocol::protocol_analysis::recording_workflow_bindings::{
     RecordingWorkflowBinding, RecordingWorkflowBindings, WorkflowBindingsShapeError,
 };
 #[cfg(feature = "test-support")]
-use fsl_engine_protocol::protocol_analysis::recording::{
+use super::recording::{
     assess_selected_recording_native, assess_selected_recording_native_prefixes, NativeSubject,
     RecordingAssessment, RecordingRefusal, RecordingSelection,
 };

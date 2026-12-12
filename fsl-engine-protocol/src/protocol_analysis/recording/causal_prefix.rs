@@ -12,6 +12,7 @@ use ix_trace_rs::implements;
 pub(crate) fn recording_counterexample_indices_funded<
     M: fsl_eval::simulation::protocol::MemoryModel,
 >(
+    operations: &super::NativeRecordingOperations<M>,
     assessment: &RecordingAssessment,
     admitted: &AdmittedRecording,
     deciding_key: Option<&filament_exact::NodeKey>,
@@ -19,17 +20,8 @@ pub(crate) fn recording_counterexample_indices_funded<
     at_least: usize,
 ) -> Result<(Vec<usize>, Option<usize>), RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind::Work;
-    let super::NativeSubject {
-        system,
-        original,
-        cancel,
-        locus,
-    } = native;
     let mut charge = |kind, amount| {
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
-            system, original, cancel, kind, amount, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)
+        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
     };
     charge(Work, 1)?;
     let decisive = assessment.decisive_obligation().ok_or_else(|| {
@@ -359,20 +351,15 @@ pub(super) fn causal_prefix_order_core(
 /// Its caller retains the same kept vector as the existing original-index argument.
 #[implements("FR-895-AC-58", "FR-895-AC-61")]
 pub(crate) fn recording_prefix_bytes_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+    operations: &super::NativeRecordingOperations<M>,
     assessment: &RecordingAssessment,
     admitted: &AdmittedRecording,
     kept: &[usize],
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    native: super::NativeSubject<'_, '_, M>,
 ) -> Result<Vec<u8>, RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind as K;
     let mut charge = |kind, amount| {
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
-            system, original, cancel, kind, amount, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)
+        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
     };
     prefix_check_kept(admitted, kept, &mut charge)?;
     // The first existing serializer pass scans the actual admitted input's
@@ -1162,19 +1149,20 @@ macro_rules! owned_prefix_dispatch {
 pub(crate) fn recording_counterexample_payload_funded<
     M: fsl_eval::simulation::protocol::MemoryModel,
 >(
+    operations: &super::NativeRecordingOperations<M>,
     assessment: &RecordingAssessment,
     admitted: &AdmittedRecording,
     kept_local: &[usize],
-    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-    original: &fsl_eval::simulation::model::ReferenceBudget,
-    cancel: &filament_exact::Cancel,
-    locus: filament_contract_model::NativeJoinLocus,
+    native: super::NativeSubject<'_, '_, M>,
 ) -> Result<serde_json::Value, RecordingRefusal> {
+    let super::NativeSubject {
+        system,
+        original,
+        cancel,
+        locus,
+    } = native;
     let mut charge = |kind, amount| {
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
-            system, original, cancel, kind, amount, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)
+        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
     };
     prefix_check_kept(admitted, kept_local, &mut charge)?;
     let view = BorrowedRecordingPrefix {
@@ -1723,39 +1711,27 @@ type RetainedCounterexample = (Vec<u8>, serde_json::Value, Vec<usize>, Option<us
 /// Select one actual causal subset and prepare its byte and owned-value forms
 /// while the original admission is live. Move the same map to original scope last.
 #[implements("FR-895-AC-57", "FR-895-AC-58", "FR-895-AC-61")]
-pub fn recording_counterexample_retained_funded<
-    M: fsl_eval::simulation::protocol::MemoryModel,
->(
+pub fn recording_counterexample_retained_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
+    operations: &super::NativeRecordingOperations<M>,
     assessment: &RecordingAssessment,
     admitted: &AdmittedRecording,
     deciding_key: Option<&filament_exact::NodeKey>,
     native: super::NativeSubject<'_, '_, M>,
     at_least: usize,
 ) -> Result<RetainedCounterexample, RecordingRefusal> {
-    let super::NativeSubject {
-        system,
-        original,
-        cancel,
-        locus,
-    } = native;
     let (mut kept, position) = recording_counterexample_indices_funded(
+        operations,
         assessment,
         admitted,
         deciding_key,
         native,
         at_least,
     )?;
-    let bytes = recording_prefix_bytes_funded(
-        assessment, admitted, &kept, system, original, cancel, locus,
-    )?;
-    let payload = recording_counterexample_payload_funded(
-        assessment, admitted, &kept, system, original, cancel, locus,
-    )?;
+    let bytes = recording_prefix_bytes_funded(operations, assessment, admitted, &kept, native)?;
+    let payload =
+        recording_counterexample_payload_funded(operations, assessment, admitted, &kept, native)?;
     causal_original_indices(&mut kept, admitted, &mut |kind, amount| {
-        fsl_replay::protocol_analysis::admit_native_protocol_charge(
-            system, original, cancel, kind, amount, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)
+        (operations.charge)(native, kind, amount).map_err(RecordingRefusal::native_prefix_failure)
     })?;
     Ok((bytes, payload, kept, position))
 }
