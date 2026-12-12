@@ -21,7 +21,7 @@ use filament_exact::{Integer, Rational};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem, TransitionId};
 use fsl_eval::simulation::{
-    replay_record, SampleStop, SampledDisagreement, SampledPosition, SampledRecord, SampledReplay,
+    replay_record, SampleStop, SampledDisagreement, SampledRecord, SampledReplay,
     SampledReplayRefusal, TransitionSystem,
 };
 use fsl_semantics::check::NegotiationOutcome;
