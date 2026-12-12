@@ -8,5 +8,5 @@ version = "2.0.0"
 image = "movesrwth/storm@sha256:99d5a50daba4b814f34667d7383a720c723cde71fe7d572022443ab7ffd67eaf"
 
 [tchecker]
-# MIT. TChecker v0.8, built from this commit.
+# MIT. The configured TChecker source revision is recorded below.
 commit = "fa36f8aa26bc642510d92b56def4b6220845a588"
