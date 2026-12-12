@@ -2,6 +2,7 @@
 //! Bind source compilation to the package writer. The checker retains the
 //! request, its evidence and the admission and verdict operations.
 
+use ix_trace_rs::implements;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::{model::ReferenceBudget, protocol::ProtocolTransition};
@@ -47,6 +48,7 @@ use crate::probability_certificate::{ProbabilityWork, Task};
 
 impl ProbabilityWork<'_, '_> {
     /// Execute the checker-selected operation once with the production writer.
+    #[implements("FR-282-AC-20", "FR-875-AC-9", "FR-875-AC-10")]
     pub fn compile(self) {
         match self.0 {
             Task::Certificate { request, reply } => {

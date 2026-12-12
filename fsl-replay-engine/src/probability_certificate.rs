@@ -3,6 +3,7 @@
 //! Only rank 3 can open a pending request. Its producer implementation in
 //! source_replay binds the writer and can never choose the verdict.
 
+use ix_trace_rs::implements;
 use fsl_replay_certificate_check::probability_certificate::{
     CompiledProbability, ProbabilityPreparation, ProbabilitySourceError,
 };
@@ -41,6 +42,7 @@ pub(crate) enum Task<'slot, 'request> {
 
 impl<'slot, 'request> ProbabilityWork<'slot, 'request> {
     /// Pair an admitted request with the checker’s reply slot.
+    #[implements("FR-282-AC-20")]
     pub fn certificate(
         request: ProbabilityPreparation<'request>,
         reply: &'slot mut Option<Result<CompiledProbability<'request>, ProbabilitySourceError>>,
@@ -50,6 +52,7 @@ impl<'slot, 'request> ProbabilityWork<'slot, 'request> {
     }
 
     /// Keep the source and the checker’s exact kernel options together.
+    #[implements("FR-875-AC-9", "FR-875-AC-10")]
     pub fn kernel(
         subject: CheckSubject<'request>,
         options: UnitCheckOptions<'request>,
