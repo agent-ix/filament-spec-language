@@ -9,6 +9,7 @@ use fsl_semantics::check::{
     SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal,
 };
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
 
 use super::{
     link_with_prepared, original_source_operation, provide_closure_emissions,
@@ -35,6 +36,7 @@ impl SourceWriter for UseEmissionBudget {
         Self::new(limits, cancel)
     }
 
+    #[implements("FSpec-FR-322-AC-666")]
     fn prepare(
         &mut self,
         request: SourcePreparation<'_>,
@@ -46,6 +48,7 @@ impl SourceWriter for UseEmissionBudget {
         UseEmissionBudget::source_refusal(refusal)
     }
 
+    #[implements("FSpec-FR-322-AC-666")]
     fn link(
         self,
         graph: SourceCheckedGraph,
@@ -63,6 +66,7 @@ impl SourceWriter for UseEmissionBudget {
         temporal_clock_selection(source, span, clock)
     }
 
+    #[implements("FSpec-FR-322-AC-666")]
     fn dependency(
         package: &CheckedPackage,
         selections: &[TemporalClockSelection],
@@ -77,6 +81,7 @@ impl SourceWriter for UseEmissionBudget {
         )
     }
 
+    #[implements("FSpec-FR-322-AC-666")]
     fn protocols<'a>(
         &'a mut self,
         package: &'a CheckedPackage,
@@ -94,6 +99,7 @@ impl SourceWriter for UseEmissionBudget {
             .map(Into::into)
     }
 
+    #[implements("FR-640-AC-17")]
     fn dependencies(
         package: &CheckedPackage,
         limits: EmitLimits,

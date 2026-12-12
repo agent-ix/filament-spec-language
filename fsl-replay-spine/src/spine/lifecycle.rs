@@ -3395,6 +3395,7 @@ fn emit_refusal(refusal: fsl_package_base::EmitRefusal) -> Box<CompileRefusal> {
 /// E4 over one checked package, refusing a wire that would omit nodes: a
 /// package missing part of the checked graph is partial output, which E4
 /// never writes (ADR-011 §2.3).
+#[implements("FSpec-FR-322-AC-666")]
 fn emit_unit<W: SourceWriter>(
     package: &pkg::CheckedPackage,
     selections: &[fsl_package_base::TemporalClockSelection],
@@ -4125,6 +4126,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         self.check_frame(root)
     }
 
+    #[implements("FR-640-AC-17")]
     fn check_frame(&mut self, mut root: Frame) -> Result<pkg::CheckedPackage, Box<CompileRefusal>> {
         let mut libraries: Vec<Library> = Vec::new();
         loop {

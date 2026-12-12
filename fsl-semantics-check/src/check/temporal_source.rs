@@ -78,6 +78,7 @@ impl<'a> SourcePreparation<'a> {
 
     /// Charge and check the original input once. Only successful checking can
     /// fill the caller's result slot. The budget owner gets its identity.
+    #[implements("FSpec-FR-322-AC-666")]
     pub fn check<B: SourceUseBudget>(
         self,
         budget: &mut B,

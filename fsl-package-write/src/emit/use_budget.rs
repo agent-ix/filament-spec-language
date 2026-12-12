@@ -131,6 +131,7 @@ impl UseEmissionBudget {
         ))
     }
 
+    #[implements("FSpec-FR-322-AC-666")]
     pub(super) fn prepare_source(
         &mut self,
         request: fsl_semantics::check::SourcePreparation<'_>,
