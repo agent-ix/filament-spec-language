@@ -43,7 +43,8 @@ use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
 };
 use crate::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
-use crate::request::{ReplayRequest, ReplayRequestWire};
+use crate::request::decoder::ReplayRequestWire;
+use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::witness::ReplaySource;
 use crate::written_operation::OperationIdentities;

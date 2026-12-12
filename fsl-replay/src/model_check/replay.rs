@@ -109,7 +109,8 @@ use crate::model_check::counterexample::{
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use crate::model_check::race_replay::reproduces;
-use crate::request::{ReplayRequest, ReplayRequestWire};
+use crate::request::decoder::ReplayRequestWire;
+use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::target::{ModelSubjectTarget, ReplayTarget};
 use crate::witness::{FamilyPayload, WitnessEnvelope};

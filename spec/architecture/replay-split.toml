@@ -17,8 +17,9 @@
 # member reader `proof_result::plugin_read`, which the hybrid provider calls and
 # the certificate checker owns; the hybrid counterexample modules
 # `hybrid_replay::{counterexample, locus, poly, real, trace}`, which result and
-# witness types hold, are owned by the envelopes; `request` by the
-# spine; `spine::protocol_premises` and `spine::protocol_structure` by the
+# witness types hold, are owned by the envelopes; `request` data is an envelope,
+# `request::decoder` is certificate-rank, and its call requirement/site records
+# remain spine-owned; `spine::protocol_premises` and `spine::protocol_structure` by the
 # engine (`spine::protocol_proof` names nothing above the spine and stays
 # there). The result-side module
 # `refinement_query`, which only lib.rs re-exports, is owned by the engine.
@@ -45,7 +46,7 @@ package = "fsl-replay-base"
 rank = 0
 # FrameOperation is target-owned; witness re-exports its existing public path.
 paths = [
-    "bounds", "fault", "heavy_test", "id_text", "identity",
+    "bounds", "fault", "heavy_test", "id_text", "identity", "request",
     "limits", "proof_result", "reference_budget", "result", "result::identity_admission",
     "written_operation",
     "shared_wire", "solver_status", "supplied_limits", "target", "test_clock_reference",
@@ -192,7 +193,7 @@ rank = 1
 paths = [
     "admitted", "application", "backends", "build_inventory",
     "execute::scalar_site::walk",
-    "object_environment", "object_reference_witness", "replay_model_input", "request", "scalar::operator",
+    "object_environment", "object_reference_witness", "replay_model_input", "scalar::operator",
     "source_inventory", "spine", "spine_eval_api", "request::call_requirements", "request::call_site",
 ]
 
@@ -218,6 +219,7 @@ paths = [
     "probability_certificate::region_key::claim_clock_cap",
     "probability_certificate::region_key::claim_clock_place",
     "certificate::timed_explore", "proof_result::plugin_read",
+    "request::decoder",
     "refinement", "contract_check", "not_digitisable",
     "execute::recompile", "execute::refusal",
     "model_check::finite_hyper_replay", "model_check::graph_evidence_read",

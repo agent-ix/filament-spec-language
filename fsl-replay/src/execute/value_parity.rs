@@ -28,13 +28,14 @@ use super::{
     request_limits, select, Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
 use crate::bounds::ReplayLimits;
-use crate::spine::call_site::value_identity::{
-    declaration_occurrence, value_parity_obligation, value_parity_preimage,
-};
 use crate::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue};
-use crate::request::{ReplayRequest, ReplayRequestWire};
+use crate::request::decoder::ReplayRequestWire;
+use crate::request::ReplayRequest;
 use crate::scalar::{
     evaluated, scalar_agreement, Evaluated, ScalarClaim, ScalarOutcome, ValueClaim, ValueIdentity,
+};
+use crate::spine::call_site::value_identity::{
+    declaration_occurrence, value_parity_obligation, value_parity_preimage,
 };
 use crate::target::ReplayEntry;
 use fsl_foundation::QualifiedName;

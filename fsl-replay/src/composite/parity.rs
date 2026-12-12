@@ -41,7 +41,8 @@ use crate::execute::ScalarIdentityMismatch;
 use crate::execute::{
     consumed, function_target, recompile, request_limits, Recompiled, ReplayRefusal,
 };
-use crate::request::{ReplayRequest, ReplayRequestWire};
+use crate::request::decoder::ReplayRequestWire;
+use crate::request::ReplayRequest;
 use crate::scalar::{
     scalar_agreement, CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome,
     FalsifiedParity, NativeParityObservation, OperandIdentity, OperandRefusal, Refinement,

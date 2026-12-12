@@ -48,14 +48,19 @@ first:
 
 | Rank | Crate | Holds |
 | --- | --- | --- |
-| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result (including `proof_result::axes`), request-independent limits and identity types, wire shapes, and shared canonical model-key admission (`product_action::key_scope`); `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
-| 1 | `fsl-replay-spine` | Compile and request admission, the spine stages, call sites, object environments, object-reference witness construction and generic emitted-unit lifecycle |
-| 2 | `fsl-replay-certificate-check` | The independent certificate checkers: `certificate`, `hybrid`, `hybrid_replay` except its base modules, `probability_certificate*` |
+| 0 | `fsl-replay-base` | The envelopes: result, witness, proof-result (including `proof_result::axes`), typed `ReplayRequest` data and plain request member types, request-independent limits and identity types, wire shapes, and shared canonical model-key admission (`product_action::key_scope`); `target::FrameOperation` is owned here and re-exported by `witness`; the hybrid counterexample, its codec and the exact real numbers it holds (`hybrid_replay::{counterexample, locus, poly, real, trace}`) |
+| 1 | `fsl-replay-spine` | Compile and consume decoded request data, the spine stages, call sites, object environments, object-reference witness construction and generic emitted-unit lifecycle |
+| 2 | `fsl-replay-certificate-check` | The independent certificate checkers and request wire decoding: `certificate`, `hybrid`, `hybrid_replay` except its base modules, `probability_certificate*`, and `request::decoder` |
 | 3 | `fsl-replay-engine` | The producers: `execute`, `model_check`, `refinement`, `composite`, `statistical`, `protocol_analysis`, `scalar` and the other analyses; the compile entries (`compile_entry`), which return the recompile's `ReplayRefusal` |
 | 4 | `fsl-replay-clause`, `fsl-replay-settle` | The clause runner, including frame and state-clause replay callers, state-clause outcome derivation and the canonical atom printer (`canonical_atom`); settlement of results, including the same-run plugin replay context (`call_replay_context`). Equal rank, no reference between them (see the extraction plan) |
 | 5 | `fsl-replay-outcome` | The outcome document reader and writer, which assembles documents from spine, engine, clause and settlement values |
 | 6 | `fsl-replay-planner` | The planner, which reads outcome documents |
 | top | `fsl-replay` | The facade: re-exports only |
+
+`ReplayRequest` and its plain members are envelope data. `request::decoder` owns
+`ReplayRequestWire` and decoding at certificate rank. The public facade keeps
+the wire-taking frame and state-clause entry points and passes the decoded
+request to spine functions, which do not name the wire type or call its decoder.
 
 The checker sits below the engine because the engine calls it: the producer
 hands its run to the checker, which shares nothing with the producer's

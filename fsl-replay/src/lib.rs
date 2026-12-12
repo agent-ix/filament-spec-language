@@ -207,6 +207,7 @@ mod written_operation;
 pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
 use fsl_package::{ModelIdentity, ObligationIdentity};
+use ix_trace_rs::implements;
 
 #[cfg(test)]
 pub(crate) fn package_input_for_wire(
@@ -877,8 +878,9 @@ pub use object_reference_witness::{object_reference_witness, ObjectReferenceErro
 pub use request::{
     ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
     PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
-    ReplayRequestRefusal, ReplayRequestWire, StateEnvironment,
+    ReplayRequestRefusal, StateEnvironment,
 };
+pub use request::decoder::ReplayRequestWire;
 pub use result::{
     incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,
     CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, HybridReplayRecord,
@@ -908,9 +910,54 @@ pub use scalar::{
     ScalarOutcome, ValueClaim, ValueIdentity, VerifiedShadow,
 };
 pub use spine::clause::{
-    derive_state_clause_witness, replay_frame, replay_state_clause, DerivationRefusal,
-    FrameReplayResult, StateClauseReplayResult,
+    DerivationRefusal, FrameReplayResult, StateClauseReplayResult,
 };
+
+/// Decode a frame replay request before passing typed request data to the spine.
+#[implements("FR-116-AC-1")]
+pub fn replay_frame(
+    wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    envelope: &WitnessEnvelope<FrameCounterexample>,
+    replay_limits: ReplayLimits,
+) -> Result<FrameReplayResult, ReplayRefusal> {
+    let request = ReplayRequest::decode(wire, replay_limits)?;
+    spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits)
+}
+
+/// Decode a state-clause replay request before passing typed request data to the spine.
+#[implements("FR-122-AC-1")]
+pub fn replay_state_clause(
+    wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    envelope: &WitnessEnvelope<StateClauseCounterexample>,
+    replay_limits: ReplayLimits,
+) -> Result<StateClauseReplayResult, ReplayRefusal> {
+    let request = ReplayRequest::decode(wire, replay_limits)?;
+    spine::clause::state_clause_replay::replay_state_clause(
+        request,
+        packages,
+        envelope,
+        replay_limits,
+    )
+}
+
+/// Decode a state-clause request before deriving its settled witness.
+#[implements("FR-269-AC-1")]
+pub fn derive_state_clause_witness(
+    wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    envelope: &WitnessEnvelope<StateClauseCounterexample>,
+    replay_limits: ReplayLimits,
+) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
+    let request = ReplayRequest::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
+    spine::clause::derive_state_clause_witness_from_request(
+        request,
+        packages,
+        envelope,
+        replay_limits,
+    )
+}
 pub use witness::{
     CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault, EnvelopeSource, FamilyPayload,
     FrameCounterexample, FrameOperation, MalformedTranscript, NoPayload, ObservedTemporalEnvelope,

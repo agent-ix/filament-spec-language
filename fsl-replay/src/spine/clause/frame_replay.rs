@@ -30,7 +30,7 @@ use crate::execute::{
     ReplayRefusal,
 };
 use crate::identity::DefinitionSourceRef;
-use crate::request::{ReplayRequest, ReplayRequestWire};
+use crate::request::ReplayRequest;
 use crate::result::{
     EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, WitnessArmResult,
     WitnessCheck,
@@ -138,13 +138,12 @@ impl FrameReplayResult {
 /// Admission and the domain package re-normalization run under the request's
 /// `stage_limits` entries for their settings, or their published defaults.
 #[implements("FR-116-AC-1")]
-pub fn replay_frame(
-    wire: ReplayRequestWire,
+pub(crate) fn replay_frame(
+    request: ReplayRequest,
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<FrameCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
-    let request = ReplayRequest::decode(wire, replay_limits)?;
     // FR-116's three envelope checks, in order, after decode and before the
     // recompile.
     let Some(replay_target) = request.replay_target() else {

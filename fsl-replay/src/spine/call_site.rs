@@ -816,7 +816,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{call_site, CallSite, CallSiteContext, CallSiteRefusal, FunctionSite};
-    use crate::request::{ReplayRequestWire, StateEnvironment};
+    use crate::request::decoder::ReplayRequestWire;
+    use crate::request::StateEnvironment;
     use crate::spine::DependencyInput;
     use crate::witness::{CanonicalAssignment, ReplaySource};
     use fsl_foundation::QualifiedName;
