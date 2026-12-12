@@ -6134,7 +6134,8 @@ fn settle(
             })
         })?,
         EngineReport::Statistical(statistical, output) => boxed_arm(|| {
-            let mut terminal_record = statistical.into_terminal(index, backend);
+            let mut terminal_record =
+                fsl_replay::settle::statistical_terminal_record(*statistical, index, backend);
             if let Some(transition) = output.transition {
                 terminal_record = terminal_record.with_backend_transition(transition);
             }
