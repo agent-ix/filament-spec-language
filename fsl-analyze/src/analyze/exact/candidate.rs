@@ -150,6 +150,7 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
         self.0.read_identity(bytes, identity)
     }
 
+    #[implements("FR-196-AC-6", "FR-204-AC-45")]
     fn ordinary_region_key(
         &mut self,
         key: &fsl_replay::RegionKey,
@@ -171,6 +172,7 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
         )
     }
 
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     fn pending_product_key(
         &mut self,
         key: &ProbabilityProductKey,
@@ -181,6 +183,7 @@ impl<'a> crate::exact_probabilistic::route::ProbabilityFunding<'a>
         fsl_replay::pending_product_key_with_budget(key, pending, identity, &mut self.0, cancel)
     }
 
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     fn activated_product_key(
         &mut self,
         key: &ProbabilityProductKey,
