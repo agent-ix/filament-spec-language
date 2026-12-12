@@ -782,7 +782,6 @@ mod plan_schedule_tests {
                 limits,
                 &cancel,
             ),
-            Default::default(),
         )
         .expect("the actual hybrid and synthesis declarations check")
         .into_value()

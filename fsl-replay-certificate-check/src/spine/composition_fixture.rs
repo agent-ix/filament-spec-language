@@ -54,7 +54,6 @@ pub fn compose(
     let checked = fixture_check(
         (&parsed).into(),
         UnitCheckOptions::new("fixture".to_owned(), &models, dependencies, limits, &cancel),
-        Default::default(),
     )?
     .into_value();
     let emitted = fixture_package(&checked, &[], limits.package, &cancel)?.into_value();

@@ -45,7 +45,6 @@ fn checked(functions: &str, body: &str) -> spine::CheckedUnit {
             limits,
             &cancel,
         ),
-        Default::default(),
     )
     .expect("native function and finite clause check")
     .into_value()

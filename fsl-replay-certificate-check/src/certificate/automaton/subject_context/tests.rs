@@ -58,7 +58,6 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
             limits,
             &cancel,
         ),
-        Default::default(),
     )
     .expect("the actual source declaration checks")
     .into_value();

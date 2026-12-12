@@ -7,7 +7,6 @@ use fsl_foundation::diagnostic::Staged;
 use fsl_package::UseEmissionBudget;
 
 use super::{
-    lifecycle::{check_controlled, CheckControls},
     CheckSubject, CheckedUnit, CompileRefusal, EmittedUnit, FrontEndFailure, PackageEmissionLimits,
     ParsedUnitSource, RequestClocks, TemporalClockSelection, UnitCheckOptions,
 };
@@ -16,9 +15,16 @@ use super::{
 pub fn fixture_check(
     subject: CheckSubject<'_>,
     options: UnitCheckOptions<'_>,
-    controls: CheckControls<'_>,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
-    check_controlled::<UseEmissionBudget>(subject, options, controls)
+    super::check::<UseEmissionBudget>(subject, options)
+}
+
+/// Use the compiler's protocol continuation mode with no function-mode override.
+pub fn fixture_continuation(
+    subject: CheckSubject<'_>,
+    options: UnitCheckOptions<'_>,
+) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+    super::check_for_continuation::<UseEmissionBudget>(subject, options, None)
 }
 
 /// Resolve the request's actual clock selections against its checked declarations.

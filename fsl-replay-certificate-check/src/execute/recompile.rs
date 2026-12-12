@@ -179,7 +179,7 @@ mod unit {
         pub bytes: &'a [u8],
     }
 
-    pub(in crate::execute) fn refusal(failure: spine::FrontEndFailure) -> ReplayRefusal {
+    fn refusal(failure: spine::FrontEndFailure) -> ReplayRefusal {
         match failure {
             fsl_foundation::diagnostic::StageFailure::RefusedWithPayload(
                 refusal,
@@ -210,14 +210,37 @@ mod unit {
         }
     }
 
-    pub(in crate::execute) fn prepare_unit(
-        unit: &SourceIdentity,
-        path: &str,
-        bytes: &[u8],
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
-        limits: SpineLimits,
-        cancel: &Cancel,
-    ) -> Result<(spine::ParsedUnitSource, spine::AdmittedModels), ReplayRefusal> {
+    pub(in crate::execute) struct UnitInputs<'a> {
+        pub unit: SpineUnit<'a>,
+        pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+        pub dependencies: &'a DependencyInput,
+        pub execution_points: &'a spine::StateClauseExecutionPoints,
+        pub temporal_selections: &'a [fsl_package_base::TemporalClockSelection],
+        pub integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
+        pub limits: SpineLimits,
+    }
+
+    pub(in crate::execute) fn compile_unit(
+        inputs: UnitInputs<'_>,
+        check: impl FnOnce(spine::CheckSubject<'_>, spine::UnitCheckOptions<'_>)
+            -> Result<fsl_foundation::diagnostic::Staged<spine::CheckedUnit>, spine::FrontEndFailure>,
+        package_unit: impl FnOnce(&spine::CheckedUnit, &[fsl_package_base::TemporalClockSelection],
+            spine::PackageEmissionLimits, &Cancel)
+            -> Result<fsl_foundation::diagnostic::Staged<spine::EmittedUnit>, spine::FrontEndFailure>,
+    ) -> Result<Recompiled, ReplayRefusal> {
+        let UnitInputs {
+            unit, packages, dependencies, execution_points, temporal_selections,
+            integer_division, limits,
+        } = inputs;
+        let SpineUnit {
+            identity: unit,
+            package,
+            path,
+            bytes,
+        } = unit;
+        #[cfg(any(test, feature = "test-support"))]
+        SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
+        let cancel = Cancel::new();
         let parsed = spine::parse_for_continuation(
             &ParseRequest {
                 source: unit,
@@ -225,14 +248,47 @@ mod unit {
                 bytes,
             },
             limits.source,
-            cancel,
+            &cancel,
         )
         .map_err(refusal)?
         .into_value();
-        let models = spine::select(&parsed, packages, limits.model, cancel)
+        let models = spine::select(&parsed, packages, limits.model, &cancel)
             .map_err(refusal)?
             .into_value();
-        Ok((parsed, models))
+        let checked = check(
+            spine::CheckSubject {
+                parsed: &parsed,
+                execution_points: Some(execution_points),
+            },
+            spine::UnitCheckOptions {
+                integer_division,
+                temporal_selections,
+                ..spine::UnitCheckOptions::new(
+                    package.as_str().to_owned(),
+                    &models,
+                    dependencies,
+                    limits,
+                    &cancel,
+                )
+            },
+        )
+        .map_err(refusal)?
+        .into_value();
+        let emitted = package_unit(
+            &checked,
+            temporal_selections,
+            limits.package,
+            &cancel,
+        )
+        .map_err(refusal)?
+        .into_value();
+        Ok(Recompiled {
+            checked,
+            emitted,
+            package: package.clone(),
+            packages: packages.clone(),
+            model_limits: limits.model,
+        })
     }
 
     #[allow(
@@ -252,55 +308,17 @@ mod unit {
         >,
         limits: SpineLimits,
     ) -> Result<Recompiled, ReplayRefusal> {
-        let SpineUnit {
-            identity: unit,
-            package,
-            path,
-            bytes,
-        } = unit;
-        #[cfg(any(test, feature = "test-support"))]
-        SPINE_RUNS.with(|runs| runs.set(runs.get() + 1));
-        let cancel = Cancel::new();
-        let (parsed, models) = prepare_unit(unit, path, bytes, packages, limits, &cancel)?;
-        let checked = spine::check_for_continuation::<W>(
-            spine::CheckSubject {
-                parsed: &parsed,
-                execution_points: Some(execution_points),
+        compile_unit(
+            UnitInputs {
+                unit, packages, dependencies, execution_points, temporal_selections,
+                integer_division, limits,
             },
-            spine::UnitCheckOptions {
-                integer_division,
-                temporal_selections,
-                ..spine::UnitCheckOptions::new(
-                    package.as_str().to_owned(),
-                    &models,
-                    dependencies,
-                    limits,
-                    &cancel,
-                )
-            },
-            function_modes,
+            |subject, options| spine::check_for_continuation::<W>(subject, options, function_modes),
+            spine::package_with_temporal_selections::<W>,
         )
-        .map_err(refusal)?
-        .into_value();
-        let emitted = spine::package_with_temporal_selections::<W>(
-            &checked,
-            temporal_selections,
-            limits.package,
-            &cancel,
-        )
-        .map_err(refusal)?
-        .into_value();
-        Ok(Recompiled {
-            checked,
-            emitted,
-            package: package.clone(),
-            packages: packages.clone(),
-            model_limits: limits.model,
-        })
     }
 }
-#[cfg(test)]
-pub(super) use unit::{prepare_unit, refusal as unit_refusal};
+pub(super) use unit::{compile_unit, UnitInputs};
 #[cfg(feature = "test-support")]
 pub use unit::{run_spine_with_temporal_selections_and_execution_points, SpineUnit};
 #[cfg(not(feature = "test-support"))]

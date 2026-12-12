@@ -74,7 +74,6 @@ fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
             check_mode: Some(CheckMode::Linked),
             ..UnitCheckOptions::new(name.to_owned(), &models, &dependencies, limits, &cancel)
         },
-        Default::default(),
     )
     .expect("the unit checks")
     .into_value();
