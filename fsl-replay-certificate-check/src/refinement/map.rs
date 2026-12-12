@@ -18,8 +18,9 @@
 //! outranks every row outcome; of the row outcomes the first undefined one
 //! outranks the first undetermined one (FSpec FR-377 "Failure precedence").
 
+<<<<<<< HEAD:fsl-replay-certificate-check/src/refinement/map.rs
 pub use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined};
-pub(crate) use fsl_replay_base::proof_result::refinement_values::{MappingRowRef, ObjectKey, StepArgument};
+pub(crate) use fsl_replay_base::model_check::counterexample::{MappingRowRef, ObjectKey, StepArgument};
 use std::collections::BTreeMap;
 
 use super::read::vocabulary::{

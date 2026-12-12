@@ -7,7 +7,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_semantics::model::state::ModelState;
 
-use crate::proof_result::refinement_values::{MappingRowRef, MappingUndetermined, ObjectKey};
+use crate::model_check::counterexample::{MappingRowRef, ObjectKey};
+use crate::proof_result::refinement_values::MappingUndetermined;
 
 /// An abstract field a refinement leaves open, on one abstract object
 /// (ADR-020 AX-2).

@@ -9,8 +9,9 @@ use fsl_eval::temporal::UndefinedCause;
 use ix_trace_rs::implements;
 use serde::{Serialize, Serializer};
 
+use crate::model_check::counterexample::{RefinementFailure, StepRejection};
 use crate::model_check::counterexample::{UndefinedEvaluation, UndefinedLocus};
-use crate::proof_result::refinement_values::{RefinementFailure, StepRejection, Undetermined};
+use crate::proof_result::refinement_values::Undetermined;
 use crate::result::terminal_data::ModelCheckLimit;
 
 /// The limit an incomplete evaluation ran out of.

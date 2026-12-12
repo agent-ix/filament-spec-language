@@ -1369,10 +1369,11 @@ pub use refinement_query::{
     RefinementQueryRequest, RefinementQuerySubject, RefinementUniverse,
 };
 
-pub use proof_result::refinement_values::{
+pub use fsl_replay_base::model_check::counterexample::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
-    RefinementTraceSettlement, StepArgument, StepRejection, TerminalSuccessDirection,
+    StepArgument, StepRejection, TerminalSuccessDirection,
 };
+pub use proof_result::refinement_values::RefinementTraceSettlement;
 pub use fsl_replay_base::refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 pub use fsl_replay_base::refinement::read::vocabulary::{
     FieldMapping, MappingExpression, MappingTarget, ObjectMapping, PopulationMapping,

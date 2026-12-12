@@ -235,7 +235,6 @@ pub mod protocol_analysis {
 
 /// Refinement data and sealed stored projections.
 pub mod refinement {
-    pub use crate::proof_result::refinement_values::{MappingRowRef, ObjectKey, RefinementFailure};
     pub mod failure {
         pub mod vocabulary;
     }

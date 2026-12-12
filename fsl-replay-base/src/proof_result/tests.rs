@@ -1,5 +1,5 @@
-use crate::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 use super::*;
+use crate::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 
 #[test]
 #[ix_trace_rs::trace("FR-630-AC-14")]
@@ -14,7 +14,9 @@ fn retained_refinement_parity_rejects_other_original_settlements() {
             value: 7,
         }),
         RefinementTraceSettlement::Reproduced {
-            failure: crate::refinement::RefinementFailure::InitialNotAbstract { initial: 7 },
+            failure: crate::model_check::counterexample::RefinementFailure::InitialNotAbstract {
+                initial: 7,
+            },
             mapped: Vec::new(),
         },
     ] {

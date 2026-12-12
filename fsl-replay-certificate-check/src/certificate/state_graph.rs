@@ -60,7 +60,6 @@ use crate::certificate::closure::{CertificateRejection, ClosureRefusal, Temporal
 use crate::certificate::subject::CheckedSubject;
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
-<<<<<<< HEAD:fsl-replay-certificate-check/src/certificate/state_graph.rs
 use crate::state_key::is_model_state_key;
 pub(crate) use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
