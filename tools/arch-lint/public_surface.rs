@@ -1866,9 +1866,15 @@ fn reexport_candidates(
             && (glob || path.len() >= target.len())
     };
     let mut candidates = BTreeMap::<(ApiKey, Vec<String>), ReexportCandidate>::new();
-    for item in items
-        .values()
-        .filter(|item| item.key.package == package && matches_path(&item.path))
+    let package_start = ApiKey {
+        package: package.to_owned(),
+        kind: String::new(),
+        path: String::new(),
+    };
+    for (_, item) in items
+        .range(package_start..)
+        .take_while(|(key, _)| key.package == package)
+        .filter(|(_, item)| matches_path(&item.path))
     {
         if item.key.kind == "reexport" {
             if let Some(target) = item.alias_of.as_ref().and_then(|key| items.get(key)) {
@@ -1892,10 +1898,10 @@ fn reexport_candidates(
             },
         );
     }
-    for ((alias_package, alias_path), targets) in caller_aliases {
-        if alias_package != package {
-            continue;
-        }
+    for ((_, alias_path), targets) in caller_aliases
+        .range((package.to_owned(), String::new())..)
+        .take_while(|((alias_package, _), _)| alias_package == package)
+    {
         let path: Vec<String> = alias_path.split("::").map(str::to_owned).collect();
         if !matches_path(&path) {
             continue;
