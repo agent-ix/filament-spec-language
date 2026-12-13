@@ -10,7 +10,8 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A scheme-less population matching more than one source declaration.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("source population {population} is ambiguous among {declarations:?}")]
 pub struct AmbiguousUniversePopulation {
     /// The selected snapshot population name.
     pub population: String,

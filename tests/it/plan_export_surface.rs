@@ -3197,6 +3197,13 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         "equal bytes independently admitted cannot relabel an original record"
     );
     let mut changed = refinement_key.clone();
+    changed.temporal.as_mut().unwrap().subject = "{".to_owned();
+    assert!(
+        matches!(settle(package, [(&changed, &native.records[0]), premises[1]], Some(&read)),
+        Err(fsl_replay::planner::TransferSettlementRefusal::Subject(source)) if source.is_eof()),
+        "the checked entry retains the original malformed-subject parser refusal"
+    );
+    let mut changed = refinement_key.clone();
     let mut wrong_universes: Value =
         serde_json::from_str(&changed.temporal.as_ref().unwrap().subject).unwrap();
     let abstract_wire: Value =

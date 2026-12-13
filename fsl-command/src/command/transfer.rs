@@ -9,7 +9,7 @@ use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, CertificationPolicy};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
-use serde_json::Map;
+use serde_json::{json, Map};
 
 use super::{
     check_sources, intake_with_bytes, wire, FileCounts, FormalSource, NativeResult, Result,
@@ -209,6 +209,26 @@ impl Transfer<'_> {
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::AnalyzeDocument(
                         error,
                     ) => super::analyze::analyze_document_cause(error),
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Settlement(refusal) => {
+                        match refusal {
+                            fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
+                            fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
+                            fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
+                                let message = source.to_string();
+                                RunCause::TransferSelection {
+                                    stage: "admit", member: "/refinement_transfer".to_owned(),
+                                    cause: "ambiguous-name", code: Code::AmbiguousDeclaration,
+                                    message,
+                                    details: serde_json::Map::from_iter([
+                                        ("population".to_owned(), json!(source.population)),
+                                        ("declarations".to_owned(), json!(source.declarations.iter().map(|declaration| {
+                                            json!({"package": declaration.package, "node": declaration.node})
+                                        }).collect::<Vec<_>>())),
+                                    ]),
+                                }
+                            }
+                        }
+                    }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
                         RunCause::AnalyzeFault
                     }

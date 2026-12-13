@@ -750,6 +750,8 @@ pub enum TransferExecutionFailure {
     SuppliedPremise(SuppliedPremiseRefusal),
     /// Native analyze could not settle a selected premise.
     AnalyzeDocument(AnalyzeDocumentError),
+    /// The original checked transfer admission or subject-wire refusal.
+    Settlement(fsl_replay::planner::TransferSettlementRefusal),
     /// A checked invariant or internal serialization failed.
     Fault,
     /// An internally built item selection did not satisfy its wire schema.
@@ -1010,7 +1012,7 @@ pub fn execute_transfer(
             certification,
             None,
         )
-        .map_err(|_| TransferExecutionFailure::Fault)?;
+        .map_err(TransferExecutionFailure::Settlement)?;
         step_for_step = Some(result.step_for_step.clone());
         values.push(result.value);
         transfers.push(TransferClauseResult {

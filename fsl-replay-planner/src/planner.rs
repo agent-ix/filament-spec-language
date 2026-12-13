@@ -101,4 +101,5 @@ pub(crate) use step_for_step::ContradictoryFact;
 pub use step_for_step::{StepArm, StepForStep, StepRow};
 pub use transfer::{
     settle_transfer, SettledTransfer, TransferFacts, TransferPremiseValue, TransferSettlement,
+    TransferSettlementRefusal,
 };
