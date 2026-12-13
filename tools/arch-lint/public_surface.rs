@@ -626,6 +626,12 @@ struct ApiItem {
 }
 
 #[derive(Clone, Debug)]
+struct ReexportCandidate {
+    item: ApiItem,
+    reportable: bool,
+}
+
+#[derive(Clone, Debug)]
 struct Reexport {
     package: String,
     module: Vec<String>,
@@ -1692,7 +1698,7 @@ fn resolve_reexports(
             for candidate in candidates {
                 let mut exported = reexport.module.clone();
                 if reexport.glob {
-                    exported.extend(candidate.path[target.len()..].iter().cloned());
+                    exported.extend(candidate.item.path[target.len()..].iter().cloned());
                 } else {
                     exported.push(
                         reexport
@@ -1701,9 +1707,18 @@ fn resolve_reexports(
                             .or_else(|| target.last().cloned())
                             .unwrap_or_default(),
                     );
-                    exported.extend(candidate.path[target.len()..].iter().cloned());
+                    exported.extend(candidate.item.path[target.len()..].iter().cloned());
                 }
-                insert_reexport(items, &reexport, exported, Some(candidate.key));
+                if candidate.reportable {
+                    insert_reexport(items, &reexport, exported, Some(candidate.item.key));
+                } else {
+                    insert_caller_alias(
+                        caller_aliases,
+                        &reexport.package,
+                        exported,
+                        candidate.item.key,
+                    );
+                }
             }
             continue;
         }
@@ -1722,7 +1737,8 @@ fn resolve_reexports(
                 for candidate in fallback_candidates {
                     let mut exported = reexport.module.clone();
                     if reexport.glob {
-                        exported.extend(candidate.path[relative_target.len()..].iter().cloned());
+                        exported
+                            .extend(candidate.item.path[relative_target.len()..].iter().cloned());
                     } else {
                         exported.push(
                             reexport
@@ -1731,9 +1747,15 @@ fn resolve_reexports(
                                 .or_else(|| relative_target.last().cloned())
                                 .unwrap_or_default(),
                         );
-                        exported.extend(candidate.path[relative_target.len()..].iter().cloned());
+                        exported
+                            .extend(candidate.item.path[relative_target.len()..].iter().cloned());
                     }
-                    insert_caller_alias(caller_aliases, &reexport.package, exported, candidate.key);
+                    insert_caller_alias(
+                        caller_aliases,
+                        &reexport.package,
+                        exported,
+                        candidate.item.key,
+                    );
                 }
                 continue;
             }
@@ -1769,7 +1791,7 @@ fn resolve_reexports(
         for candidate in candidates {
             let mut exported = reexport.module.clone();
             if reexport.glob {
-                exported.extend(candidate.path[target.len()..].iter().cloned());
+                exported.extend(candidate.item.path[target.len()..].iter().cloned());
             } else {
                 exported.push(
                     reexport
@@ -1778,9 +1800,14 @@ fn resolve_reexports(
                         .or_else(|| target.last().cloned())
                         .unwrap_or_default(),
                 );
-                exported.extend(candidate.path[target.len()..].iter().cloned());
+                exported.extend(candidate.item.path[target.len()..].iter().cloned());
             }
-            insert_caller_alias(caller_aliases, &reexport.package, exported, candidate.key);
+            insert_caller_alias(
+                caller_aliases,
+                &reexport.package,
+                exported,
+                candidate.item.key,
+            );
         }
     }
 }
@@ -1792,17 +1819,23 @@ fn reexport_candidates(
     package: &str,
     target: &[String],
     glob: bool,
-) -> Vec<ApiItem> {
+) -> Vec<ReexportCandidate> {
     let matches_path = |path: &[String]| {
         path.starts_with(target)
             && (!glob || path.len() > target.len())
             && (glob || path.len() >= target.len())
     };
-    let mut candidates = BTreeMap::<(ApiKey, Vec<String>), ApiItem>::new();
+    let mut candidates = BTreeMap::<(ApiKey, Vec<String>), ReexportCandidate>::new();
     for item in items.values().filter(|item| {
         item.key.package == package && item.key.kind != "reexport" && matches_path(&item.path)
     }) {
-        candidates.insert((item.key.clone(), item.path.clone()), item.clone());
+        candidates.insert(
+            (item.key.clone(), item.path.clone()),
+            ReexportCandidate {
+                item: item.clone(),
+                reportable: true,
+            },
+        );
     }
     for ((alias_package, alias_path), targets) in caller_aliases {
         if alias_package != package {
@@ -1817,7 +1850,12 @@ fn reexport_candidates(
                 continue;
             };
             item.path = path.clone();
-            candidates.insert((item.key.clone(), path.clone()), item);
+            candidates
+                .entry((item.key.clone(), path.clone()))
+                .or_insert(ReexportCandidate {
+                    item,
+                    reportable: false,
+                });
         }
     }
     candidates.into_values().collect()
