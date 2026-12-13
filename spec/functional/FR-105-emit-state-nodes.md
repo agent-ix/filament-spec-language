@@ -317,17 +317,22 @@ The parsing intake SHALL retain the existing native clause form's expression
 spans instead of discarding them after parsing. Lowering SHALL use the
 existing state-clause expression and StateCondition capture mechanism under
 the authenticated ModelOperationClause root. S4 SHALL refuse an imported
-emission with unavailable genuine model source authority or capture; it
+emission with unavailable genuine native source capture; it
 shall not substitute a unit span, fabricated artifact byte offset, graph
-order, or synthesized unit name. Source/embedding authority and the exact
-source-relative paths follow FSpec FR-341 and FR-322.
+order, or synthesized unit name. The source authority is the selected model
+identity and the source identity is the original clause DeclarationKey node.
+Offsets address the exact decoded UTF-8 clause.text after checked subtraction
+of the native parser wrapper prefix. Missing original-artifact byte authority
+does not refuse emission. The same clause-text source and offsets locate
+checking refusals and captured StateCondition paths, following FSpec FR-341
+and FR-322.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-105-AC-20 | A selected model operation with two Filament requires and one ensures emits all three checked bodies with their original positions and authenticated operation/kind association. Strict reading preserves parameters, result and shared anchor; equal conditions at distinct positions stay distinct. A foreign clause at index zero followed by Filament at one retains position one. Removing a required row is refused by admission. | Test |
-| FR-105-AC-21 | The imported-clause parser retains its native expression spans and lowering captures the same checked body under ModelOperationClause. A source/package round trip preserves the original model-source expression region and relative location path through StateCondition use_locations, with no imported claim_names row; an ordinary named clause remains requestable beside it. Missing genuine source authority or capture refuses emission. | Test |
+| FR-105-AC-21 | The imported-clause parser retains its native expression spans and lowering captures the same checked body under ModelOperationClause. A source/package round trip preserves the genuine clause-text expression region and relative location path through StateCondition use_locations, with no imported claim_names row; an ordinary named clause remains requestable beside it. Source authority is the selected model identity, identity is the original clause DeclarationKey node, and offsets are real byte spans within exact UTF-8 clause.text. Missing genuine native source capture refuses emission; absent original-artifact byte authority does not. | Test |
 | FR-105-AC-1 | The ConfigVersion unit of FR-104-AC-1 emits exactly three `state_clause` nodes (kinds `invariant`, `invariant`, `postcondition`), one `operation_anchor` (context `ConfigVersion`, operation `"attemptUpdate"`) and one `frame`, whose `modifies` is exactly (`ConfigVersion` node, `versionNumber`) with scope `every-object` and whose `creates`, `deletes` and `deletes_scoped` are empty. The package holds no `model`/`field_declaration`, `model`/`operation_declaration`, `state`/`snapshot` or `state`/`transition` node. | Test (TC-462); covered |
 | FR-105-AC-2 | Each emitted node's body, `semantic_type`, `dependencies` and occurrences match the Outputs table; `VersionAdvances`'s condition is a `filament.op.boolean.and` of two `filament.op.boolean.implies` applications, the first antecedent the `result` read and the second its `filament.op.boolean.not`: the first consequent is a `filament.op.integer.eq` whose left operand is the `filament.op.numeric.convert` of the post field read of `versionNumber` into `Integer` and whose right operand is a `filament.op.integer.add` of a `filament.op.state.pre` application over that field read and the literal 1, with no `filament.op.numeric.narrow` node; the second consequent is a `filament.op.integer.eq` of the post field read and a `filament.op.state.pre` application over it; `NoCycle`'s holds a `filament.op.model.reaches_field` application whose member is `{kind: "field", declaration: <ConfigVersion node>, name: "parent"}`, the same member shape `ParentOrder`'s `self.parent` read carries. | Test (TC-462); covered |
 | FR-105-AC-3 | The emitted package passes FSL's I2 read (`fsl-package` `checked_v2` reader), including its frame step. | Test (TC-463) |
