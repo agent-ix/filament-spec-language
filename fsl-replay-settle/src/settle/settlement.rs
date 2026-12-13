@@ -7,7 +7,8 @@ use fsl_package::ObligationIdentity;
 use fsl_replay_base::hybrid_replay::counterexample::HybridCounterexample;
 use fsl_replay_certificate_check::model_check::finite_hyper_replay::ReproducedFiniteHyperRefutation;
 use fsl_replay_certificate_check::probability_certificate::{
-    ExactProbabilityCertificateCheck, ReproducedProbabilityWitness, ReproducedTimedChain,
+    ExactProbabilityAcceptance, ExactProbabilityCertificateCheck, ReproducedProbabilityWitness,
+    ReproducedTimedChain,
 };
 use crate::model_check::hyper_settle::HyperRecord;
 use filament_exact::ObjectReference;
@@ -305,8 +306,8 @@ impl ProofBasisSettlement for ProofBasis {
 /// Pair the values retained independently by the checker in initial-state order.
 #[implements("FR-1042-AC-36", "FR-203-AC-24", "FR-125-AC-9")]
 fn interval_entries(
-    lower: &fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance,
-    upper: Option<&fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance>,
+    lower: &ExactProbabilityAcceptance,
+    upper: Option<&ExactProbabilityAcceptance>,
     upper_end: &ExactBound,
     extremum: Option<Extremum>,
     binding: Option<ObjectReference>,
@@ -343,25 +344,35 @@ fn interval_entries(
         }
         None => None,
     };
-    lower_values.iter().zip(bindings).enumerate().map(|(position, ((initial, low), binding))| {
-        let low = low.as_ref()?;
-        let upper = match upper_values {
-            Some(values) => {
-                let (other, high) = values.get(position)?;
-                let high = high.as_ref()?;
-                if other != initial || low > high { return None; }
-                ExactBound::Finite(ExactRational::new(high.clone()))
-            }
-            None => upper_end.clone(),
-        };
-        Some(ExactEntry {
-            initial: *initial,
-            binding: binding.clone(),
-            instance: None,
-            value: ExactOrBounds::Bounds { lower: ExactRational::new(low.clone()), upper },
-            extremum,
+    lower_values
+        .iter()
+        .zip(bindings)
+        .enumerate()
+        .map(|(position, ((initial, low), binding))| {
+            let low = low.as_ref()?;
+            let upper = match upper_values {
+                Some(values) => {
+                    let (other, high) = values.get(position)?;
+                    let high = high.as_ref()?;
+                    if other != initial || low > high {
+                        return None;
+                    }
+                    ExactBound::Finite(ExactRational::new(high.clone()))
+                }
+                None => upper_end.clone(),
+            };
+            Some(ExactEntry {
+                initial: *initial,
+                binding: binding.clone(),
+                instance: None,
+                value: ExactOrBounds::Bounds {
+                    lower: ExactRational::new(low.clone()),
+                    upper,
+                },
+                extremum,
+            })
         })
-    }).collect()
+        .collect()
 }
 
 impl TerminalRecordSettlement for TerminalRecord {
