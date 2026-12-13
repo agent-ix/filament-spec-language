@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
-//! The root surfaces filament-protocol uses:
-//! complete-V1 editor tooling over `fsl-cst`, and the
-//! editor tooling. The language stages live in the `fsl-*` layer crates
-//! (ADR-011 §6.1); this crate re-exports none of them.
+//! Editor tooling over the complete-V1 syntax tree (`complete`, built on
+//! `fsl-cst`) and the package [`VERSION`].
+//!
+//! The language stages are the `fsl-*` crates; this crate re-exports none of
+//! them. The `population-fixtures` feature adds `population_fixtures`, the
+//! Contract IR v2 population fixture writer.
 /// The version of this package as built, which `cargo xtask qualify` reports
 /// as the FSL version (FR-567-AC-5).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

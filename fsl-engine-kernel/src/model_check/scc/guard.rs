@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A source scan that keeps the SCC kernel the one decomposition in
-//! `fsl-analyze/src`.
+//! `fsl-engine-kernel/src`.
 //!
 //! It reports, outside the kernel's own files:
 //!

@@ -9,7 +9,8 @@
 //! integer, the open fraction classes in ascending order, and the saturated.
 //!
 //! The checker writes its own region and successor with a different
-//! representation (`fsl-replay`, `document/timed/region.rs`); the two share
+//! representation (`fsl-replay-certificate-check`,
+//! `probability_certificate/document/timed/region.rs`); the two share
 //! nothing but the wire type [`fsl_replay_base::probability_certificate::region_key::types::ClockPlace`] (FR-921).
 
 use std::collections::{BTreeMap, BTreeSet};

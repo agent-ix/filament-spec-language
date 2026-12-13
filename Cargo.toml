@@ -59,7 +59,7 @@ publish = false
 edition = "2021"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
-description = "Native finite-state specification syntax and source diagnostics"
+description = "Editor tooling over the complete-V1 syntax tree and the FSL package version."
 
 [features]
 default = []

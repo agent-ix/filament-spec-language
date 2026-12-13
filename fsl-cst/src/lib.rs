@@ -14,10 +14,8 @@
 //! (layer F) -- no module imports the FSL root crate or a SEAM module
 //! (ADR-011 §6.1's leaf-of-FSL-workspace rule for layer 1).
 //!
-//! The root crate's `complete` module stays home to `editor`, `edit` (tooling
-//! built on this layer) and `package` (ADR-011 §6.2 layer 3, moving with
-//! X-6); it repoints its own uses of the layer-1 types here and
-//! re-exports none of them (ADR-011 §7.2).
+//! The root crate's `complete` module (its editor and edit tooling) is built
+//! on this crate and re-exports none of its types (ADR-011 §7.2).
 
 #![forbid(unsafe_code)]
 // The `productions!` macro recurses once per production.

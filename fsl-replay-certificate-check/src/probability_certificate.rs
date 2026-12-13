@@ -1728,7 +1728,7 @@ enum GraphCycles {
 /// Check exact reachability values on a checker-owned graph.
 ///
 /// The graph representation and this evaluator are independent of
-/// `fsl-analyze`. Under [`GraphCycles::Reject`] a cyclic graph is an error.
+/// `fsl-engine-probabilistic` and `fsl-analyze`. Under [`GraphCycles::Reject`] a cyclic graph is an error.
 /// Under [`GraphCycles::CollapseNonprogressive`] closed nonprogressive action
 /// components are reconstructed here and checked against their best exit
 /// values before ordinary Bellman equations are checked.

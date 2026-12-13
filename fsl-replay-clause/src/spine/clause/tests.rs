@@ -1583,7 +1583,7 @@ fn run_clause_evaluates_the_same_identity_family() {
 /// ([`super::call::convert_outcome`]) maps the kernel `CheckedInvariant`
 /// refusal to `Err(RunRefusal::Fault(InternalFault { stage: "S6a",
 /// invariant: "checked-program-invariant", .. }))`
-/// (`fsl-replay/src/spine/call.rs:526-528`); `run_clause`'s own further
+/// (`fsl-replay-spine/src/spine/call.rs`); `run_clause`'s own further
 /// wrapping (`clause.rs`'s `EvaluateFault` arm) reports stage `evaluate`,
 /// category `internal-failure`, no `outcome` member, and FR-100's
 /// internal-failure exit status (30) for both this kernel invariant and a

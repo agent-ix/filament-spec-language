@@ -2,7 +2,7 @@
 //! FR-244's zone certificate and FR-245's check of it in the qualified core
 //! (ADR-026 CF-1, CF-3, CF-4, CF-6).
 //!
-//! EN-6, the zone search in `fsl-analyze`, returns a [`ZoneCertificate`]
+//! EN-6, the zone search in `fsl-engine-zone`, returns a [`ZoneCertificate`]
 //! with every proof. [`check_zone_certificate`] verifies it with the core's
 //! own zones ([`super::zone`]), reading nothing from the search but the
 //! certificate. It re-admits the subject, rebuilds its timed reading and
