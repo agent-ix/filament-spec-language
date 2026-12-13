@@ -750,21 +750,11 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     for consumer in &packages {
         let mut aliases = consumer.dependencies.clone();
         aliases.extend(consumer.dev_dependencies.clone());
-        let source_root = consumer.root.join("src");
-        let sources = source_files(&workspace_root, &source_root, false)?;
-        for source in &sources {
-            let inherited_aliases = inherited_module_aliases(
-                &workspace_root,
-                &source_root,
-                source,
-                &sources,
-                &aliases,
-            )?;
+        for source in source_files(&workspace_root, &consumer.root.join("src"), false)? {
             let source_uses = file_uses(
                 &workspace_root,
-                source,
+                &source,
                 &aliases,
-                &inherited_aliases,
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
@@ -782,7 +772,6 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &workspace_root,
                 &source,
                 &aliases,
-                &BTreeMap::new(),
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
@@ -1140,7 +1129,6 @@ fn collect_api_items(
         }
         let mut imports = ImportCollector {
             dependencies: &package.dependencies,
-            inherited_aliases: &BTreeMap::new(),
             local_aliases: BTreeMap::new(),
             references: BTreeSet::new(),
         };
@@ -2496,12 +2484,10 @@ fn type_path(ty: &syn::Type) -> Option<Vec<String>> {
     )
 }
 
-#[implements("FR-060-AC-11")]
 fn file_uses(
     workspace_root: &Path,
     path: &Path,
     aliases: &BTreeMap<String, String>,
-    inherited_aliases: &BTreeMap<String, Reference>,
     type_paths: &BTreeSet<Reference>,
     item_index: &ItemIndex,
     trait_items_by_owner: &BTreeMap<Reference, Vec<Reference>>,
@@ -2510,7 +2496,6 @@ fn file_uses(
     let syntax = syntax_file(workspace_root, path)?;
     let mut imports = ImportCollector {
         dependencies: aliases,
-        inherited_aliases,
         local_aliases: BTreeMap::new(),
         references: BTreeSet::new(),
     };
@@ -2533,48 +2518,8 @@ fn file_uses(
     Ok(visitor.references)
 }
 
-#[implements("FR-060-AC-11")]
-fn inherited_module_aliases(
-    workspace_root: &Path,
-    source_root: &Path,
-    source: &Path,
-    sources: &[PathBuf],
-    dependencies: &BTreeMap<String, String>,
-) -> Result<BTreeMap<String, Reference>, String> {
-    let module = module_path(source_root, source);
-    let Some(parent_module) = module.get(..module.len().saturating_sub(1)) else {
-        return Ok(BTreeMap::new());
-    };
-    if module.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let Some(parent_source) = sources
-        .iter()
-        .find(|candidate| module_path(source_root, candidate) == parent_module)
-    else {
-        return Ok(BTreeMap::new());
-    };
-    let inherited = inherited_module_aliases(
-        workspace_root,
-        source_root,
-        parent_source,
-        sources,
-        dependencies,
-    )?;
-    let syntax = syntax_file(workspace_root, parent_source)?;
-    let mut imports = ImportCollector {
-        dependencies,
-        inherited_aliases: &inherited,
-        local_aliases: BTreeMap::new(),
-        references: BTreeSet::new(),
-    };
-    imports.visit_file(&syntax);
-    Ok(imports.local_aliases)
-}
-
 struct ImportCollector<'a> {
     dependencies: &'a BTreeMap<String, String>,
-    inherited_aliases: &'a BTreeMap<String, Reference>,
     local_aliases: BTreeMap<String, Reference>,
     references: BTreeSet<Reference>,
 }
@@ -2614,32 +2559,7 @@ impl ImportCollector<'_> {
         let Some(first) = segments.first() else {
             return;
         };
-        if first == "super" {
-            let Some(parent_name) = segments.get(1) else {
-                if glob {
-                    self.local_aliases.extend(
-                        self.inherited_aliases
-                            .iter()
-                            .map(|(name, reference)| (name.clone(), reference.clone())),
-                    );
-                    self.references
-                        .extend(self.inherited_aliases.values().cloned());
-                }
-                return;
-            };
-            let Some(mut reference) = self.inherited_aliases.get(parent_name).cloned() else {
-                return;
-            };
-            reference.path.extend(segments[2..].iter().cloned());
-            reference.glob = glob;
-            self.references.insert(reference.clone());
-            if !glob {
-                let name = local_name.or_else(|| segments.last().cloned());
-                if let Some(name) = name {
-                    self.local_aliases.insert(name, reference);
-                }
-            }
-        } else if let Some(package) = self.dependencies.get(first) {
+        if let Some(package) = self.dependencies.get(first) {
             let reference = Reference {
                 package: package.clone(),
                 path: segments[1..].to_vec(),
@@ -3843,116 +3763,6 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
         assert!(!paths.contains(&"test_or_support"));
         assert!(!paths.contains(&"AllSupport"));
         assert!(!paths.contains(&"MacroUsed"));
-    }
-
-    #[test]
-    #[trace("FR-060-AC-11")]
-    fn nested_imports_and_cross_crate_reexports_mark_their_definitions_used() {
-        let root = tempfile::tempdir().expect("fixture root");
-        let write = |relative: &str, contents: &str| {
-            let path = root.path().join(relative);
-            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
-            fs::write(path, contents).expect("fixture file");
-        };
-        write(
-            "Cargo.toml",
-            "[workspace]\nmembers = [\"fsl-route\", \"fsl-semantics-model\", \"fsl-semantics\", \"consumer\"]\nresolver = \"2\"\n",
-        );
-        write(
-            "fsl-route/Cargo.toml",
-            "[package]\nname = \"fsl-route\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        );
-        write(
-            "fsl-route/src/lib.rs",
-            "pub struct Registry;\nimpl Registry { pub fn candidates(&self) {} pub fn candidates_for_evidence(&self) {} pub fn restrict_to_state_graph_form(&self) {} pub fn restrict_to_options_and_timing(&self) {} }\n",
-        );
-        write(
-            "fsl-semantics-model/Cargo.toml",
-            "[package]\nname = \"fsl-semantics-model\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-        );
-        write(
-            "fsl-semantics-model/src/lib.rs",
-            "pub mod model { pub mod observation; }\n",
-        );
-        write(
-            "fsl-semantics-model/src/model/observation.rs",
-            "mod collection;\npub use collection::{collection_kind_of_tag, collection_tag};\n",
-        );
-        write(
-            "fsl-semantics-model/src/model/observation/collection.rs",
-            "pub fn collection_kind_of_tag() {}\npub fn collection_tag() {}\n",
-        );
-        write(
-            "fsl-semantics/Cargo.toml",
-            "[package]\nname = \"fsl-semantics\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nfsl-semantics-model = { path = \"../fsl-semantics-model\" }\n",
-        );
-        write("fsl-semantics/src/lib.rs", "pub mod model;\n");
-        write(
-            "fsl-semantics/src/model.rs",
-            "pub mod observation { pub use fsl_semantics_model::model::observation::{collection_kind_of_tag, collection_tag}; }\n",
-        );
-        write(
-            "consumer/Cargo.toml",
-            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nfsl-route = { path = \"../fsl-route\" }\nfsl-semantics = { path = \"../fsl-semantics\" }\n",
-        );
-        write("consumer/src/lib.rs", "mod document;\npub fn consume() { fsl_semantics::model::observation::collection_kind_of_tag(); fsl_semantics::model::observation::collection_tag(); }\n");
-        write(
-            "consumer/src/document.rs",
-            "use fsl_route::Registry;\nmod resolve_item;\n",
-        );
-        write(
-            "consumer/src/document/resolve_item.rs",
-            "use super::*;\npub fn invoke(registry: &Registry) { registry.candidates(); registry.candidates_for_evidence(); registry.restrict_to_state_graph_form(); registry.restrict_to_options_and_timing(); }\n",
-        );
-
-        let scan = scan_public_surface(root.path()).expect("workspace scan");
-        let caller_backed = [
-            ("fsl-route", "method", "Registry::candidates"),
-            ("fsl-route", "method", "Registry::candidates_for_evidence"),
-            (
-                "fsl-route",
-                "method",
-                "Registry::restrict_to_state_graph_form",
-            ),
-            (
-                "fsl-route",
-                "method",
-                "Registry::restrict_to_options_and_timing",
-            ),
-            (
-                "fsl-semantics-model",
-                "function",
-                "model::observation::collection::collection_kind_of_tag",
-            ),
-            (
-                "fsl-semantics-model",
-                "function",
-                "model::observation::collection::collection_tag",
-            ),
-        ];
-        for (package, kind, path) in caller_backed {
-            let key = ApiKey {
-                package: package.to_owned(),
-                kind: kind.to_owned(),
-                path: path.to_owned(),
-            };
-            assert!(scan.items.contains(&key), "item was scanned: {key}");
-            assert!(
-                !scan.unused.contains_key(&key),
-                "caller-backed item should not be reported unused: {key}"
-            );
-        }
-        for name in ["collection_kind_of_tag", "collection_tag"] {
-            let key = ApiKey {
-                package: "fsl-semantics".to_owned(),
-                kind: "reexport".to_owned(),
-                path: format!("model::observation::{name}"),
-            };
-            assert!(
-                !scan.unused.contains_key(&key),
-                "used facade reexport should not be reported unused: {key}"
-            );
-        }
     }
 
     #[trace("FR-060-AC-11")]
