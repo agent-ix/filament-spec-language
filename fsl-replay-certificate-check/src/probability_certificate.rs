@@ -54,6 +54,7 @@ pub(crate) fn claims_match_evaluator(
 
 mod bounded;
 mod bounded_monitor;
+mod initial_roots;
 mod key_admission;
 pub use key_admission::ProbabilityKeyAdmission;
 mod cyclic;
@@ -555,7 +556,10 @@ struct CheckedInitialValues {
     // The instance each entry of `values` was read for, in the same order.
     bindings: Vec<Option<ObjectReference>>,
     // The `on each` object beside an `over` binding, in the same order.
-    instances: Vec<Option<ObjectReference>>,
+    // `None` for one entry per initial root of an unconditional claim, which
+    // has no instance and states the claim's extremum; a conditional entry
+    // states none.
+    instances: Option<Vec<Option<ObjectReference>>>,
 }
 
 impl ExactProbabilityAcceptance {
@@ -2535,6 +2539,7 @@ enum CertificateValues {
     Rejected(ProbabilityCertificateRejection),
 }
 
+#[implements("FR-1042-AC-18", "FR-1042-AC-36")]
 fn certificate_values(
     graph: &CheckerGraph,
     certificate: &ExactProbabilityCertificate,
@@ -2576,14 +2581,6 @@ fn certificate_values(
         }
     }
     if values.len() != graph.states.len() && allow_partial_lower {
-        if !values.contains_key(&graph.initial) {
-            return Ok(CertificateValues::Rejected(
-                ProbabilityCertificateRejection {
-                    rule: ProbabilityCertificateRule::Malformed,
-                    at: ProbabilityCertificateLocus::Member("values"),
-                },
-            ));
-        }
         let named = values.keys().cloned().collect::<BTreeSet<_>>();
         for key in graph.states.keys() {
             values

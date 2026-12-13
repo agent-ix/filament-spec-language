@@ -8,6 +8,8 @@ pub trait InitialCoverage {
     fn initial_values(&self) -> Option<&[(u32, Option<Rational>)]>;
     fn initial_bindings(&self) -> Option<&[Option<ObjectReference>]>;
     fn initial_instances(&self) -> Option<&[Option<ObjectReference>]>;
+    /// Whether the checker retained one value for every unconditional initial root.
+    fn covers_every_root(&self) -> bool;
     fn initial_entries_match(&self, entries: &[crate::ExactEntry]) -> bool;
 }
 
@@ -27,7 +29,13 @@ impl InitialCoverage for ExactProbabilityAcceptance {
     fn initial_instances(&self) -> Option<&[Option<ObjectReference>]> {
         self.initial_values
             .as_ref()
-            .map(|coverage| coverage.instances.as_slice())
+            .and_then(|coverage| coverage.instances.as_deref())
+    }
+
+    fn covers_every_root(&self) -> bool {
+        self.initial_values
+            .as_ref()
+            .is_some_and(|coverage| coverage.instances.is_none())
     }
 
     fn initial_entries_match(&self, entries: &[crate::ExactEntry]) -> bool {
@@ -35,12 +43,11 @@ impl InitialCoverage for ExactProbabilityAcceptance {
             return true;
         };
         let mut offered = entries.iter();
-        for (((initial, value), binding), instance) in coverage
-            .values
-            .iter()
-            .zip(&coverage.bindings)
-            .zip(&coverage.instances)
+        let instances = coverage.instances.as_deref();
+        for (position, ((initial, value), binding)) in
+            coverage.values.iter().zip(&coverage.bindings).enumerate()
         {
+            let instance = instances.and_then(|instances| instances.get(position));
             let Some(value) = value else {
                 continue;
             };
@@ -49,8 +56,8 @@ impl InitialCoverage for ExactProbabilityAcceptance {
             };
             if entry.initial != *initial
                 || entry.binding != *binding
-                || entry.instance != *instance
-                || entry.extremum.is_some()
+                || entry.instance != instance.cloned().flatten()
+                || (entry.extremum.is_some() && instances.is_some())
                 || !matches!(&entry.value, crate::ExactOrBounds::Exact { value: offered } if offered.value() == value)
             {
                 return false;

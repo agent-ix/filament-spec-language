@@ -18,7 +18,7 @@ mod tests {
             initial_values: Some(CheckedInitialValues {
                 values: vec![(0, None), (1, Some(value.clone()))],
                 bindings: vec![None, None],
-                instances: vec![None, None],
+                instances: Some(vec![None, None]),
             }),
         };
         let entry = crate::ExactEntry {

@@ -90,8 +90,8 @@ pub fn decide_fair_reachability_threshold(
         }
         UnboundedOutcome::PrecisionBudget { lower, upper } => {
             Ok(UnboundedOutcome::PrecisionBudget {
-                lower: complement(&upper),
-                upper: complement(&lower),
+                lower: evaluation.restrict(upper.iter().map(complement).collect()),
+                upper: evaluation.restrict(lower.iter().map(complement).collect()),
             })
         }
         stopped @ UnboundedOutcome::Stopped(_) => Ok(stopped),

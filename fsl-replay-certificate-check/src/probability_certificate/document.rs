@@ -2282,6 +2282,7 @@ fn check_document_with_control(
             accepted.bound = offer.side;
         }
     }
+    check = super::initial_roots::retain(check, system, claims, item, limits, cancel, work)?;
     Ok(check)
 }
 
@@ -3138,18 +3139,18 @@ fn check_dtmc_expected_reward_exact(
         selected_root = Some(match selected_root {
             None => (root.clone(), is_infinite, value),
             Some((previous_root, previous_infinite, previous)) => {
-                let take = match objective {
-                    ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => {
-                        (!is_infinite && previous_infinite)
-                            || (is_infinite == previous_infinite && value < previous)
-                    }
-                    ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => {
-                        (is_infinite && !previous_infinite)
-                            || (is_infinite == previous_infinite && value > previous)
-                    }
-                    ProbabilityObjective::Workload => {
-                        return Err(ProbabilityDocumentError::Unsupported)
-                    }
+                // A plain workload takes the end its bound reads (FR-203-AC-24).
+                let least = match objective {
+                    ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => true,
+                    ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => false,
+                    ProbabilityObjective::Workload => matches!(bound, Bound::AtLeast(_)),
+                };
+                let take = if least {
+                    (!is_infinite && previous_infinite)
+                        || (is_infinite == previous_infinite && value < previous)
+                } else {
+                    (is_infinite && !previous_infinite)
+                        || (is_infinite == previous_infinite && value > previous)
                 };
                 if take {
                     (root.clone(), is_infinite, value)
@@ -3293,7 +3294,8 @@ fn check_threshold(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_threshold_at(&graph.initial, values, bound, check_bound, limits, cancel)
+    let root = super::initial_roots::least_favourable(graph, |key| values.get(key), bound, cancel)?;
+    check_threshold_at(root, values, bound, check_bound, limits, cancel)
 }
 
 pub(super) fn check_threshold_at(

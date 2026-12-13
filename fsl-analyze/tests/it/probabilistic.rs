@@ -64,6 +64,7 @@ mod provider_schema_support;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 mod reward_evaluator_port;
+mod several_initial_bounds;
 mod source_value_support;
 mod stack_safe_exact;
 mod state_probabilistic_replay;

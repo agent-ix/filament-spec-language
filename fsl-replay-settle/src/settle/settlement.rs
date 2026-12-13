@@ -243,9 +243,6 @@ impl ProofBasisSettlement for ProofBasis {
         let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
             return None;
         };
-        if claim.initial_values().is_some() || counterpart.initial_values().is_some() {
-            return None;
-        }
         let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
             (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
             (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
@@ -262,25 +259,13 @@ impl ProofBasisSettlement for ProofBasis {
         if claim.bound()? != side_kind || lower.value() > upper.value() {
             return None;
         }
-        let (lower_value, upper_value) = (
-            ExactRational::new(lower.value().clone()),
-            ExactBound::Finite(ExactRational::new(upper.value().clone())),
-        );
+        let upper_value = ExactBound::Finite(ExactRational::new(upper.value().clone()));
         Some(Self::ValueBounds {
-            lower: lower_value.clone(),
+            lower: ExactRational::new(lower.value().clone()),
             upper: upper_value.clone(),
             method,
             exploration: BoundsExploration::Complete,
-            entries: vec![ExactEntry {
-                initial: 0,
-                binding,
-                instance: None,
-                value: ExactOrBounds::Bounds {
-                    lower: lower_value,
-                    upper: upper_value,
-                },
-                extremum,
-            }],
+            entries: interval_entries(lower, Some(upper), &upper_value, extremum, binding)?,
             reductions: Vec::new(),
         })
     }
@@ -305,26 +290,78 @@ impl ProofBasisSettlement for ProofBasis {
                 return None;
             }
         }
-        let lower = ExactRational::new(claim.value().clone());
-        let entry_upper = upper.clone();
+        let entries = interval_entries(claim, None, &upper, extremum, binding)?;
         Some(Self::ValueBounds {
-            lower: lower.clone(),
+            lower: ExactRational::new(claim.value().clone()),
             upper,
             method,
             exploration: BoundsExploration::Partial,
-            entries: vec![ExactEntry {
-                initial: 0,
-                binding,
-                instance: None,
-                value: ExactOrBounds::Bounds {
-                    lower,
-                    upper: entry_upper,
-                },
-                extremum,
-            }],
+            entries,
             reductions: Vec::new(),
         })
     }
+}
+
+/// Pair the values retained independently by the checker in initial-state order.
+#[implements("FR-1042-AC-36", "FR-203-AC-24", "FR-125-AC-9")]
+fn interval_entries(
+    lower: &fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance,
+    upper: Option<&fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance>,
+    upper_end: &ExactBound,
+    extremum: Option<Extremum>,
+    binding: Option<ObjectReference>,
+) -> Option<Vec<ExactEntry>> {
+    let Some(lower_values) = lower.initial_values() else {
+        if upper.is_some_and(|upper| upper.initial_values().is_some()) {
+            return None;
+        }
+        return Some(vec![ExactEntry {
+            initial: 0,
+            binding,
+            instance: None,
+            value: ExactOrBounds::Bounds {
+                lower: ExactRational::new(lower.value().clone()),
+                upper: upper_end.clone(),
+            },
+            extremum,
+        }]);
+    };
+    let bindings = lower.initial_bindings()?;
+    if !lower.covers_every_root() || bindings.len() != lower_values.len() {
+        return None;
+    }
+    let upper_values = match upper {
+        Some(upper) => {
+            let values = upper.initial_values()?;
+            if !upper.covers_every_root()
+                || upper.initial_bindings() != Some(bindings)
+                || values.len() != lower_values.len()
+            {
+                return None;
+            }
+            Some(values)
+        }
+        None => None,
+    };
+    lower_values.iter().zip(bindings).enumerate().map(|(position, ((initial, low), binding))| {
+        let low = low.as_ref()?;
+        let upper = match upper_values {
+            Some(values) => {
+                let (other, high) = values.get(position)?;
+                let high = high.as_ref()?;
+                if other != initial || low > high { return None; }
+                ExactBound::Finite(ExactRational::new(high.clone()))
+            }
+            None => upper_end.clone(),
+        };
+        Some(ExactEntry {
+            initial: *initial,
+            binding: binding.clone(),
+            instance: None,
+            value: ExactOrBounds::Bounds { lower: ExactRational::new(low.clone()), upper },
+            extremum,
+        })
+    }).collect()
 }
 
 impl TerminalRecordSettlement for TerminalRecord {
