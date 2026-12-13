@@ -782,6 +782,7 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
 /// FR-237 "Undefined evaluation": FR-128's comparison of the first
 /// undefined evaluation over the model states, and the claimed position's
 /// time stamp and clock valuation against the replayed ones.
+#[implements("FR-237-AC-18")]
 fn timed_undefined(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
@@ -843,6 +844,7 @@ fn timed_undefined(
 
 /// A derived timed item's contracts precede its terminal predicate at each
 /// replayed position. Terminality uses timed enabledness at that valuation.
+#[implements("FR-237-AC-18")]
 fn first_timed_undefined(
     timed: &TimedSystem<'_, '_>,
     positions: &[Position],

@@ -3930,6 +3930,7 @@ impl<O> Checker<'_, '_, O> {
     /// node some of whose valuations enable no step after any delay. Read
     /// under the aM coverage, a deadlocked real valuation has a bisimilar
     /// deadlocked one in some node.
+    #[implements("FR-245-AC-17")]
     fn deadlocked(&self, node: usize) -> Step<bool, O> {
         let state = self.state(node)?;
         if !self.timed.is_quiescent(state).or_else(undecided)? {

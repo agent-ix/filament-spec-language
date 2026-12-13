@@ -2474,6 +2474,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         clippy::type_complexity,
         reason = "no deadlock, a deadlock at entry, or one only after a delay"
     )]
+    #[implements("FR-124-AC-10", "FR-124-AC-11", "FR-239-AC-17")]
     fn deadlock(&mut self, node: usize) -> Result<Option<Result<Badness, ()>>, Halt> {
         let state = self.nodes[node].state.clone();
         if !self.timed(self.timed.is_quiescent(&state))? {
@@ -2842,6 +2843,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     }
 
     /// FR-241: the counterexample through the real edges to `node`.
+    #[implements("FR-239-AC-17")]
     fn counterexample(
         &mut self,
         node: usize,
@@ -2879,6 +2881,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// its stages and its number of idle-tail stutters) to a violation at
     /// `state`, whose divergence test from the path's last zone is
     /// `escape`.
+    #[implements("FR-239-AC-17")]
     pub(super) fn finite_counterexample(
         &mut self,
         (initial, stages, stutters): (usize, Vec<super::concretise::Stage>, usize),
