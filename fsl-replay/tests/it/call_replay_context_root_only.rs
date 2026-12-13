@@ -68,7 +68,7 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
         identity: "selected-observation".to_owned(),
     };
     let source_documents =
-        fsl_replay::test_support::function_source_documents(&source_invocation, &observation);
+        fsl_replay_base::test_support::function_source_documents(&source_invocation, &observation);
     let result = run_with_replay_context(fsl_replay::ReplayContextRun {
         unit: fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
