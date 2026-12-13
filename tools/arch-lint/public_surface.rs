@@ -3428,12 +3428,39 @@ mod tests {
         let (report, passed) = check_with_baseline(root.path(), baseline).expect("check runs");
         assert!(passed, "{report}");
 
+        let source = ApiKey {
+            package: "fsl-semantics".to_owned(),
+            kind: "struct".to_owned(),
+            path: "check::Moved".to_owned(),
+        };
+        let correct_owner = ApiKey {
+            package: "fsl-semantics-check".to_owned(),
+            kind: "struct".to_owned(),
+            path: "check::Moved".to_owned(),
+        };
+        assert!(source_split_replacement_is_planned(
+            root.path(),
+            &correct_owner,
+            &source
+        ));
+
+        let wrong_owner = ApiKey {
+            package: "fsl-semantics-foreign".to_owned(),
+            kind: "struct".to_owned(),
+            path: "check::Moved".to_owned(),
+        };
+        assert!(!source_split_replacement_is_planned(
+            root.path(),
+            &wrong_owner,
+            &source
+        ));
+
         let wrong_path = ApiKey {
             package: "fsl-semantics-check".to_owned(),
             kind: "struct".to_owned(),
             path: "unlisted::Moved".to_owned(),
         };
-        let source = ApiKey {
+        let wrong_path_origin = ApiKey {
             package: "fsl-semantics".to_owned(),
             kind: "struct".to_owned(),
             path: "unlisted::Moved".to_owned(),
@@ -3441,7 +3468,7 @@ mod tests {
         assert!(!source_split_replacement_is_planned(
             root.path(),
             &wrong_path,
-            &source
+            &wrong_path_origin
         ));
     }
 
