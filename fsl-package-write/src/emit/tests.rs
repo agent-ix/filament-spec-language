@@ -2484,12 +2484,10 @@ fn emit_checked_places_occurrences_at_the_form_spans() {
         Err(EmitRefusal::UnlocatedOccurrence { .. })
     ));
 }
-
 /// A unit whose function `f` calls another, `g` -- FR-065-AC-3's own
 /// scenario: a call's own source occurrence, not a declaration's.
 const CALL_TEXT: &[u8] =
     b"function g using v(): Boolean pure { true }\nfunction f using v(): Boolean pure { g() }\n";
-
 /// The unique "g()" span in [`CALL_TEXT`].
 fn call_span() -> fsl_foundation::Span {
     let text = std::str::from_utf8(CALL_TEXT).unwrap();
@@ -2499,7 +2497,6 @@ fn call_span() -> fsl_foundation::Span {
         end: start + "g()".len(),
     }
 }
-
 /// `f`'s own declaration span in [`CALL_TEXT`]: from `function f` to the
 /// unit's end.
 fn f_declaration_span() -> fsl_foundation::Span {
@@ -2512,7 +2509,6 @@ fn f_declaration_span() -> fsl_foundation::Span {
         end: text.len(),
     }
 }
-
 /// `g`, with real spans: every occurrence `emit_checked` walks must resolve
 /// a region (`emit_checked_places_occurrences_at_the_form_spans`'s own
 /// "a package whose form carries no spans has no region to place" case,
