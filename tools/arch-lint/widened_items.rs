@@ -1128,6 +1128,28 @@ mod tests {
         assert!(found.iter().any(|line| line.contains("returns a verdict")), "{found:?}");
     }
 
+    #[test]
+    #[trace("FR-059-AC-25", "FR-289-AC-3")]
+    fn a_sibling_module_alias_cannot_hide_an_owned_verdict() {
+        let base = "pub struct TerminalRecord; mod types; #[doc(hidden)] pub fn mint() -> types::Stored { todo!() }";
+        let dir = fixture("", base, "fn read() { app_base::mint(); }", "");
+        write(dir.path(), "app-base/src/types.rs", "pub type Stored = Box<crate::TerminalRecord>;");
+        let found = problems(&dir, &[("app_base::mint", "app-engine")]);
+        assert_eq!(found, ["app_base::mint: a widened constructor returns a verdict"]);
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn an_inferred_receiver_cannot_hide_an_unlisted_caller() {
+        let base = "pub struct Widget; impl Widget { #[doc(hidden)] pub fn widened(&self) {} }
+                    pub fn make() -> Widget { Widget }";
+        let dir = fixture("", base, "fn allowed() { app_base::Widget.widened(); }", "app-base = {}\n");
+        let row = ("app_base::Widget::widened", "app-engine");
+        assert!(problems(&dir, &[row]).is_empty());
+        write(dir.path(), "tool/src/lib.rs", "fn call() { app_base::make().widened(); }");
+        assert_eq!(problems(&dir, &[row]), ["app_base::Widget::widened: unlisted caller tool"]);
+    }
+
     fn facade_problems(
         dir: &tempfile::TempDir,
         base_item: &str,
