@@ -3601,13 +3601,16 @@ pub enum TerminalRecordRefusal {
     RefutedWithoutCounterexample,
 }
 
+/// Public envelope spelling, retaining the default uninhabited authority.
+pub type ProofResultEnvelope<'a, A = std::convert::Infallible> = ProofResultEnvelopeStorage<'a, A>;
+
 /// FR-069/ADR-013 O-24: the typed proof-result envelope for one requested
 /// item. No public constructor other than [`read_backend_provider_envelope`]
 /// (FR-069-CON-1): a caller cannot name an arbitrary category directly.
 ///
 /// filament:canonical
 #[derive(Debug)]
-pub struct ProofResultEnvelope<'a, A = std::convert::Infallible> {
+pub struct ProofResultEnvelopeStorage<'a, A> {
     category: Category,
     record: &'a TerminalStorage<A>,
     source: &'a BackendProviderSource<A>,
@@ -3615,7 +3618,7 @@ pub struct ProofResultEnvelope<'a, A = std::convert::Infallible> {
     inconclusive_cause: Option<ReportedInconclusiveCause<'a>>,
 }
 
-impl<A> ProofResultEnvelope<'_, A> {
+impl<A> ProofResultEnvelopeStorage<'_, A> {
     /// The item's ADR-013 O-16 category.
     pub fn category(&self) -> Category {
         self.category
@@ -3866,7 +3869,7 @@ fn read_backend_provider_envelope_in_context<'a, A>(
     Ok(source
         .items
         .iter()
-        .map(|record| ProofResultEnvelope {
+        .map(|record| ProofResultEnvelopeStorage {
             category: record.value().category(),
             inconclusive_cause: record.value().inconclusive_cause(),
             record,
@@ -3922,7 +3925,7 @@ fn validate_provider_diagnostic_context<'a>(
     Ok(())
 }
 
-impl<A> ProofResultEnvelope<'_, A> {
+impl<A> ProofResultEnvelopeStorage<'_, A> {
     /// Borrow the one source retained by every envelope, preserving original
     /// terminal causes and permitting repeated reads without cloning records.
     /// An empty slice has no source; envelopes assembled from different reads

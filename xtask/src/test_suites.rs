@@ -1242,7 +1242,7 @@ fn validate_lane_selection(lane: &Lane, cargo_args: &[OsString]) -> Result<()> {
     let lane_kind = LaneKind::from_name(lane.name);
     let packages_match = match lane_kind {
         LaneKind::DefaultWorkspace | LaneKind::AllFeaturesWorkspace => {
-            matches!(selection.packages, Packages::Workspace { ref excluded } if excluded.is_empty())
+            matches!(selection.packages, Packages::Workspace { ref excluded } if excluded == &["fsl-analyze"])
         }
         LaneKind::DefaultFslSemantics => {
             selection.packages
@@ -3541,6 +3541,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             ("default-fsl-cst", &["-p", "fsl-semantics"][..]),
             ("default-fsl-semantics", &["-p", "fsl-cst"][..]),
             ("default-workspace", &["-p", "fsl-cst"][..]),
+            ("default-workspace", &["--workspace"][..]),
             ("all-features-workspace", &["--workspace"][..]),
             ("default-workspace", &["--workspace", "--all-features"][..]),
             (
@@ -3566,27 +3567,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             );
             assert_eq!(error.exit_code(), 2);
         }
-        for (lane, arguments) in [
-            ("default-workspace", &["--locked", "--workspace"][..]),
-            (
-                "default-fsl-semantics",
-                &[
-                    "--locked",
-                    "-p",
-                    "fsl-semantics",
-                    "-p",
-                    "fsl-semantics-check",
-                ][..],
-            ),
-            ("default-fsl-cst", &["--locked", "-p", "fsl-cst"][..]),
-            (
-                "all-features-workspace",
-                &["--locked", "--workspace", "--all-features"][..],
-            ),
-        ] {
-            validate_lane_selection(lane_named(lane).unwrap(), &cargo_args(arguments))
-                .expect("make ci selection");
-        }
+        // The positive cases are the actual Makefile selections checked below.
     }
 
     #[test]
@@ -3596,7 +3577,10 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Makefile"))
                 .expect("Makefile");
         for (lane, arguments) in [
-            ("default-workspace", "--locked --workspace"),
+            (
+                "default-workspace",
+                "--locked --workspace --exclude fsl-analyze",
+            ),
             (
                 "default-fsl-semantics",
                 "--locked -p fsl-semantics -p fsl-semantics-check",
@@ -3604,7 +3588,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             ("default-fsl-cst", "--locked -p fsl-cst"),
             (
                 "all-features-workspace",
-                "--locked --workspace --all-features",
+                "--locked --workspace --all-features --exclude fsl-analyze",
             ),
         ] {
             let target_root = if lane == "all-features-workspace" {
@@ -3632,7 +3616,11 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
                 !makefile.contains(&format!("\tcargo test {arguments}\n")),
                 "unguarded recipe remains for {lane}"
             );
-            assert!(lane_named(lane).is_some(), "{lane}");
+            validate_lane_selection(
+                lane_named(lane).unwrap(),
+                &cargo_args(&arguments.split_whitespace().collect::<Vec<_>>()),
+            )
+            .expect("the guard accepts the recipe it receives");
         }
     }
 

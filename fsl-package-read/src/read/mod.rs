@@ -413,7 +413,7 @@ fn occurrence(
 /// "Operand index segments"): every id the package holds resolves its index
 /// segments against this graph.
 pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireIdError> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
     let graph = package.resolved_graph();
     let ids: Vec<_> = graph
@@ -431,7 +431,7 @@ pub(crate) fn wire_graph_with(
     package: &CheckedPackageV2,
     budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
 ) -> Result<WireGraph, crate::wire_id::WireGraphPreparationError> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
     let graph = package.resolved_graph();
     WireGraph::try_with_operand_rows(

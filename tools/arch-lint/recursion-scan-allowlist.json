@@ -107,55 +107,6 @@
     },
     {
       "kind": "direct-function",
-      "item_path": "fsl_package::emit::extent_agreement::replace_bounded_identity",
-      "source": "fsl-package/src/emit/extent_agreement.rs",
-      "reason_code": "test_only",
-      "evidence": "test_only:fsl-package/src/emit/extent_agreement.rs"
-    },
-    {
-      "kind": "direct-function",
-      "item_path": "fsl_package::emit::timed_order::Graph<'g>::member_key",
-      "source": "fsl-package/src/emit/timed_order.rs",
-      "reason_code": "structurally_bounded_input",
-      "evidence": "bound:1"
-    },
-    {
-      "kind": "recursive-type",
-      "item_path": "fsl_package::bare::BarePackage",
-      "source": "fsl-package/src/bare.rs",
-      "reason_code": "structurally_bounded_input",
-      "evidence": "bound:1"
-    },
-    {
-      "kind": "recursive-type",
-      "item_path": "fsl_package::reader_protocol_projection::WireIndex",
-      "source": "fsl-package/src/reader_protocol_projection.rs",
-      "reason_code": "structurally_bounded_input",
-      "evidence": "bound:1"
-    },
-    {
-      "kind": "direct-function",
-      "item_path": "fsl_replay::probability_certificate::document::measure::read_wire",
-      "source": "fsl-replay/src/probability_certificate/document/measure.rs",
-      "reason_code": "depth_guard",
-      "evidence": "guard:depth_gt_1"
-    },
-    {
-      "kind": "direct-function",
-      "item_path": "fsl_replay::request::package::json_value",
-      "source": "fsl-replay/src/request/package.rs",
-      "reason_code": "structurally_bounded_input",
-      "evidence": "bound:CLOCK_OBJECT_LEVELS"
-    },
-    {
-      "kind": "direct-function",
-      "item_path": "fsl_replay::certificate::alethe::Step::follows",
-      "source": "fsl-replay/src/certificate/alethe.rs",
-      "reason_code": "structurally_bounded_input",
-      "evidence": "bound:one_redirect"
-    },
-    {
-      "kind": "direct-function",
       "item_path": "fsl_semantics_check::check::check::integer_division_range::infer",
       "source": "fsl-semantics-check/src/check/check/integer_division_range.rs",
       "reason_code": "structurally_bounded_input",
@@ -191,27 +142,6 @@
     },
     {
       "kind": "direct-function",
-      "item_path": "fsl_semantics::model::observation::encode::native_json",
-      "source": "fsl-semantics/src/model/observation/encode.rs",
-      "reason_code": "structurally_bounded_input",
-      "evidence": "bound:nested_flag_two_levels"
-    },
-    {
-      "kind": "direct-function",
-      "item_path": "fsl_semantics::model::observation::tree::native_object",
-      "source": "fsl-semantics/src/model/observation/tree.rs",
-      "reason_code": "structurally_bounded_input",
-      "evidence": "bound:nested_flag_two_levels"
-    },
-    {
-      "kind": "recursive-type",
-      "item_path": "fsl_semantics::model::observation::NativeObject",
-      "source": "fsl-semantics/src/model/observation.rs",
-      "reason_code": "structurally_bounded_input",
-      "evidence": "bound:nested_flag_two_levels"
-    },
-    {
-      "kind": "direct-function",
       "item_path": "arch_lint::graph::find_cycles",
       "source": "tools/arch-lint/graph.rs",
       "reason_code": "structurally_bounded_input",
@@ -219,31 +149,10 @@
     },
     {
       "kind": "direct-function",
-      "item_path": "xtask::qualification::adapters::front_end_failure",
-      "source": "xtask/src/qualification/adapters.rs",
-      "reason_code": "structurally_bounded_input",
-      "evidence": "bound:1"
-    },
-    {
-      "kind": "direct-function",
       "item_path": "fsl_hybrid_reference::refute::Run<'_,'_>::search",
       "source": "fsl-hybrid-reference/src/refute.rs",
       "reason_code": "depth_guard",
       "evidence": "guard:REFINE_DEPTH_MAX"
-    },
-    {
-      "kind": "direct-function",
-      "item_path": "fsl_jit::translate::Compiler<'a,'m>::function",
-      "source": "fsl-jit/src/translate.rs",
-      "reason_code": "depth_guard",
-      "evidence": "guard:MAX_DEPTH"
-    },
-    {
-      "kind": "direct-function",
-      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit",
-      "source": "fsl-jit/src/translate.rs",
-      "reason_code": "depth_guard",
-      "evidence": "guard:MAX_DEPTH"
     },
     {
       "kind": "recursive-type",
@@ -258,6 +167,1651 @@
       "source": "fsl-command/src/command/request_shape.rs",
       "reason_code": "structurally_bounded_input",
       "evidence": "bound:static_request_schema"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "arch_lint::fault_helpers::collect_items",
+      "source": "tools/arch-lint/fault_helpers.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::ItemMod.inline_children"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "arch_lint::fault_helpers::collect_module",
+      "source": "tools/arch-lint/fault_helpers.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::ItemMod.inline_children"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "arch_lint::run",
+      "source": "tools/arch-lint/main.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:run_guards.non_group_subcommands"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "arch_lint::run_guards",
+      "source": "tools/arch-lint/main.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:run_guards.non_group_subcommands"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_analyze::analyze::exact::build_refusal",
+      "source": "fsl-analyze/src/analyze/exact.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ProbabilityDocumentError::Subject_to_ProductRefusal::Admission"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_analyze::analyze::exact::document_failure",
+      "source": "fsl-analyze/src/analyze/exact.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ProbabilityDocumentError::Subject_to_ProductRefusal::Admission"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_analyze::protocol_analysis::item::finite_replay_report_fault",
+      "source": "fsl-analyze/src/protocol_analysis/item.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:PackageClause_to_Admission_once"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_analyze::protocol_analysis::item::package_clause_failure",
+      "source": "fsl-analyze/src/protocol_analysis/item.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:PackageClause_to_Admission_once"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_command::command::request_shape::collect",
+      "source": "fsl-command/src/command/request_shape.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:static_request_schema"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_command::command::request_shape::descend",
+      "source": "fsl-command/src/command/request_shape.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:static_request_schema"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_engine_explicit::model_check::digital::Digital<'q,'r,'s,'a,L>::continues",
+      "source": "fsl-engine-explicit/src/model_check/digital.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:continues_forces_universal_reading"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_engine_explicit::model_check::digital::Digital<'q,'r,'s,'a,L>::expand",
+      "source": "fsl-engine-explicit/src/model_check/digital.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:continues_forces_universal_reading"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_engine_explicit::model_check::digital::Digital<'q,'r,'s,'a,L>::grow",
+      "source": "fsl-engine-explicit/src/model_check/digital.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:continues_forces_universal_reading"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_call",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_composite_construction",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_connective",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_conversions",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_fold",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_if",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_logic_and_integer",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_numeric_arithmetic",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_position",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_position_inner",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_query_population",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_reads_and_collections",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_recursive_arithmetic_continuation",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_recursive_call_pair",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_recursive_left_chain",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_jit::translate::Emitter<'_,'_,'_>::emit_tail",
+      "source": "fsl-jit/src/translate.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_DEPTH"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_package_read::read::test_support::fixture_evidence",
+      "source": "fsl-package-read/src/read/test_support.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-package-read/read/test_support"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_package_read::read::test_support::supply_dependency_packages",
+      "source": "fsl-package-read/src/read/test_support.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-package-read/read/test_support"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_package_read::reader_protocol_projection::bounded_map_type",
+      "source": "fsl-package-read/src/reader_protocol_projection.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:CheckedPackageV2.acyclic_semantic_type_operands"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_package_read::reader_protocol_projection::collection_node_type",
+      "source": "fsl-package-read/src/reader_protocol_projection.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:CheckedPackageV2.acyclic_semantic_type_operands"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_package_read::reader_protocol_projection::declared_value_type",
+      "source": "fsl-package-read/src/reader_protocol_projection.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:CheckedPackageV2.acyclic_semantic_type_operands"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_package_read::reader_protocol_projection::node_value_type",
+      "source": "fsl-package-read/src/reader_protocol_projection.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:CheckedPackageV2.acyclic_semantic_type_operands"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_package_read::source_read::ClosureReader<'_>::admit_closure",
+      "source": "fsl-package-read/src/source_read.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:ClosureReader::admit_closure.pending"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_package_read::source_read::ClosureReader<'_>::read_emitted",
+      "source": "fsl-package-read/src/source_read.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:ClosureReader::admit_closure.pending"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_package_read::source_read::ClosureReader<'_>::supply",
+      "source": "fsl-package-read/src/source_read.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:ClosureReader::admit_closure.pending"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_certificate_check::probability_certificate::document::general_long_run::from_node_with_scope",
+      "source": "fsl-replay-certificate-check/src/probability_certificate/document/general_long_run.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ModelKeyScope.work_and_nested_key_bytes"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_certificate_check::probability_certificate::document::general_long_run::read_key_with_scope",
+      "source": "fsl-replay-certificate-check/src/probability_certificate/document/general_long_run.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ModelKeyScope.work_and_nested_key_bytes"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_certificate_check::probability_certificate::document::key::admit_general_node_with_scope",
+      "source": "fsl-replay-certificate-check/src/probability_certificate/document/key.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ModelKeyScope.work_and_nested_key_bytes"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_certificate_check::state_key::model_form",
+      "source": "fsl-replay-certificate-check/src/state_key.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:timed_model_form_for.discrete_subnode"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_certificate_check::state_key::timed_model_form",
+      "source": "fsl-replay-certificate-check/src/state_key.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:timed_model_form_for.discrete_subnode"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_certificate_check::state_key::timed_model_form_for",
+      "source": "fsl-replay-certificate-check/src/state_key.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:timed_model_form_for.discrete_subnode"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::canonical::canonical_oracle::Forms<'_>::oracle_canonical_child",
+      "source": "fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::canonical::canonical_oracle::Forms<'_>::oracle_canonical_composite",
+      "source": "fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::canonical::canonical_oracle::Forms<'_>::oracle_canonical_elements",
+      "source": "fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::canonical::canonical_oracle::Forms<'_>::oracle_canonical_input",
+      "source": "fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::canonical::canonical_oracle::Forms<'_>::oracle_canonical_positions",
+      "source": "fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::read_oracle::Forms<'_>::oracle_read_at",
+      "source": "fsl-replay-spine/src/spine/run_value/read_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::read_oracle::Forms<'_>::oracle_read_collection",
+      "source": "fsl-replay-spine/src/spine/run_value/read_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::read_oracle::Forms<'_>::oracle_read_composite",
+      "source": "fsl-replay-spine/src/spine/run_value/read_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::read_oracle::Forms<'_>::oracle_read_map",
+      "source": "fsl-replay-spine/src/spine/run_value/read_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::read_oracle::Forms<'_>::oracle_read_member",
+      "source": "fsl-replay-spine/src/spine/run_value/read_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::read_oracle::Forms<'_>::oracle_read_option",
+      "source": "fsl-replay-spine/src/spine/run_value/read_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::read_oracle::Forms<'_>::oracle_read_optional_field",
+      "source": "fsl-replay-spine/src/spine/run_value/read_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::read_oracle::Forms<'_>::oracle_read_record",
+      "source": "fsl-replay-spine/src/spine/run_value/read_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::read_oracle::Forms<'_>::oracle_read_tuple",
+      "source": "fsl-replay-spine/src/spine/run_value/read_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "call-cycle",
+      "item_path": "fsl_replay_spine::spine::run_value::read_oracle::Forms<'_>::oracle_read_union",
+      "source": "fsl-replay-spine/src/spine/run_value/read_oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-replay-spine/src/spine/run_value/canonical/canonical_oracle.rs"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::api_surface::has_cfg_test::visit",
+      "source": "tools/arch-lint/api_surface.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::Meta.cfg_subpredicates"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::fault_helpers::collect_fault_modules",
+      "source": "tools/arch-lint/fault_helpers.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::ItemMod.contents"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::panic_ratchet::test_only_module_declarations::collect",
+      "source": "tools/arch-lint/panic_ratchet.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::ItemMod.contents"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::public_surface::ImportCollector<'_>::record_use",
+      "source": "tools/arch-lint/public_surface.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::UseTree.children"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::public_surface::UseVisitor<'_>::binding",
+      "source": "tools/arch-lint/public_surface.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::Expr.subexpression"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::public_surface::UseVisitor<'_>::local_type_from_type",
+      "source": "tools/arch-lint/public_surface.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::Type.inner"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::public_surface::UseVisitor<'_>::resolve_type",
+      "source": "tools/arch-lint/public_surface.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::Type.inner"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::public_surface::flatten_use",
+      "source": "tools/arch-lint/public_surface.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::UseTree.children"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::public_surface::outer_type_path",
+      "source": "tools/arch-lint/public_surface.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::Type.inner"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::public_surface::pattern_name",
+      "source": "tools/arch-lint/public_surface.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::Pat.inner"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::read_errors::catches_all",
+      "source": "tools/arch-lint/read_errors.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::Pat.subpatterns"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::string_errors::type_key",
+      "source": "tools/arch-lint/string_errors.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::Type.inner"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::test_binary_size::collect_mods",
+      "source": "tools/arch-lint/test_binary_size.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:syn::ItemMod.contents"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::too_many_arguments::rust_source_count",
+      "source": "tools/arch-lint/too_many_arguments.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:workspace_source_directory_depth"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "arch_lint::trace_ids::source_files",
+      "source": "tools/arch-lint/trace_ids.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:workspace_source_directory_depth"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_analyze::analyze::cancelled_terminal",
+      "source": "fsl-analyze/src/analyze.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:EngineReport.original_accounting_wrappers"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_analyze::analyze::has_replay_materialization_failure",
+      "source": "fsl-analyze/src/analyze.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:EngineReport.original_accounting_wrappers"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_analyze::analyze::retained_accounting",
+      "source": "fsl-analyze/src/analyze.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:EngineReport.original_accounting_wrappers"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_analyze::hybrid_plan_rendering::checked_term_text",
+      "source": "fsl-analyze/src/hybrid_plan_rendering.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:HybridTerm.checked_subterms"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_analyze::provider::ScalarSexpParser<'a,'c>::parse",
+      "source": "fsl-analyze/src/provider.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:SCALAR_MODEL_MAX_DEPTH"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_analyze::provider::settle_record",
+      "source": "fsl-analyze/src/provider.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ProviderReport.report_wrappers"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_engine_explicit::model_check::check::lanes::keyable",
+      "source": "fsl-engine-explicit/src/model_check/check/lanes.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ValueType.Option_layers"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_engine_explicit::model_check::hyper::certificate::Analysis::impl[Refined]::outcome",
+      "source": "fsl-engine-explicit/src/model_check/hyper/certificate.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Analysis.inherent_method_one_hop"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_engine_explicit::model_check::hyper::certificate::Analysis::impl[Refined]::removed",
+      "source": "fsl-engine-explicit/src/model_check/hyper/certificate.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Analysis.inherent_method_one_hop"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_engine_explicit::model_check::hyper::certificate::Analysis::impl[Refined]::vertices",
+      "source": "fsl-engine-explicit/src/model_check/hyper/certificate.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Analysis.inherent_method_one_hop"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_engine_kernel::model_check::scc::guard::sources",
+      "source": "fsl-engine-kernel/src/model_check/scc/guard.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-engine-kernel/src/model_check/scc/guard.rs"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval::simulation::model::frames::result_local",
+      "source": "fsl-eval/src/simulation/model/frames.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:CheckedNode.Coerce_operands"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval::simulation::model::frames::typed_literal",
+      "source": "fsl-eval/src/simulation/model/frames.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:CheckedNode.literal_operands"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval::simulation::model::initial_domain::ranged::first_generated::through",
+      "source": "fsl-eval/src/simulation/model/initial_domain/ranged.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:initial_stages.len"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval::simulation::model::letters::ClauseLetters<'_,'_>::capture_key_into",
+      "source": "fsl-eval/src/simulation/model/letters.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Value.Option_and_capture_payload"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval::simulation::model::packed::PackedValueType::new",
+      "source": "fsl-eval/src/simulation/model/packed.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:PackedValueType::new.depth_gt_16"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval::value::expression::collection_write::oracle::Walk<'_,'_,'_>::occurrences_recursive",
+      "source": "fsl-eval/src/value/expression/collection_write/oracle.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval.test-support_recursive_oracles"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval::value::expression::evaluate::recursive_chains::Machine<'a,'m,N>::located_recursive",
+      "source": "fsl-eval/src/value/expression/evaluate/recursive_chains.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval.test-support_recursive_oracles"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval::value::expression::evaluate::recursive_chains::Machine<'a,'m,N>::navigated_recursive",
+      "source": "fsl-eval/src/value/expression/evaluate/recursive_chains.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval.test-support_recursive_oracles"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval::value::expression::evaluate::recursive_chains::Machine<'a,'m,N>::reads_witnessed_recursive",
+      "source": "fsl-eval/src/value/expression/evaluate/recursive_chains.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval.test-support_recursive_oracles"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval::value::expression::post_targets::always_defined_recursive",
+      "source": "fsl-eval/src/value/expression/post_targets.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval.test-support_recursive_oracles"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::formula::Ir::future",
+      "source": "fsl-eval-kernel/src/automaton/formula.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Window.shifted_lower_zero_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::monitor::Gba::impl[SafetyAutomaton]::acceptance_sets",
+      "source": "fsl-eval-kernel/src/automaton/monitor.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Gba.inherent_acceptance_sets_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::monitor::Gba::impl[SafetyAutomaton]::state_count",
+      "source": "fsl-eval-kernel/src/automaton/monitor.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Gba.inherent_state_count_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::timed_claim::tests::Lowering<'_>::lower_recursive",
+      "source": "fsl-eval-kernel/src/automaton/timed_claim.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::timed_claim::tests::Lowering<'_>::past_recursive",
+      "source": "fsl-eval-kernel/src/automaton/timed_claim.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::timed_claim::tests::past_value_recursive",
+      "source": "fsl-eval-kernel/src/automaton/timed_claim.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::timed_claim::tests::random_past",
+      "source": "fsl-eval-kernel/src/automaton/timed_claim.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::timed_window::tests::random_expr",
+      "source": "fsl-eval-kernel/src/automaton/timed_window.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::timed_window::tests::read_recursive",
+      "source": "fsl-eval-kernel/src/automaton/timed_window.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::timed_window::tests::read_root_recursive",
+      "source": "fsl-eval-kernel/src/automaton/timed_window.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::timed_window::tests::state_recursive",
+      "source": "fsl-eval-kernel/src/automaton/timed_window.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_eval_kernel::automaton::timed_window::tests::top_recursive",
+      "source": "fsl-eval-kernel/src/automaton/timed_window.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_foundation::runtime_value_path_wire::node_text_complexity::visit",
+      "source": "fsl-foundation/src/runtime_value_path_wire.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:NodeKeyView.segment_subkeys"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_hybrid_reference::model_kernel::resources::Stop::impl[From<ExpansionGap>]::from",
+      "source": "fsl-hybrid-reference/src/model_kernel/resources.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:HybridReplayRefusal.From_one_conversion"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_model_intake::hybrid::equality_value::find",
+      "source": "fsl-model-intake/src/hybrid.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ExprRef.conjunction_subtree"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_model_intake::hybrid::exact_literal_ref",
+      "source": "fsl-model-intake/src/hybrid.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ExprRef.Negate_operands"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_model_intake::hybrid::invariant_bound::find",
+      "source": "fsl-model-intake/src/hybrid.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ExprRef.conjunction_subtree"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_package_base::obligation_identity::node_from_wire",
+      "source": "fsl-package-base/src/obligation_identity.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_OBLIGATION_NODE_DEPTH"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_package_read::equality_file::stack_safety::mirror",
+      "source": "fsl-package-read/src/equality_file/stack_safety.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-package-read/equality_file/stack_safety"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_package_read::equality_file::stack_safety::recursive_value_type_from",
+      "source": "fsl-package-read/src/equality_file/stack_safety.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-package-read/equality_file/stack_safety"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_package_write::emit::extent_agreement::replace_bounded_identity",
+      "source": "fsl-package-write/src/emit/extent_agreement.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-package-write/src/emit/extent_agreement.rs"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_package_write::emit::timed_order::Graph<'g>::member_key",
+      "source": "fsl-package-write/src/emit/timed_order.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:TimedModelForm.Invariant_to_Constraint_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_qualification::qualification::adapters::front_end_failure",
+      "source": "fsl-qualification/src/qualification/adapters.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:StageFailure.RefusedWithPayload_to_Refused_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::outcome::label::ItemLabel::of",
+      "source": "fsl-replay-base/src/outcome/label.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:TerminalValue.Shared_and_ProofView_original"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::proof_result::axes::OutcomeAxes::of_record",
+      "source": "fsl-replay-base/src/proof_result/axes.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:TerminalValue.Shared_and_ProofView_original"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedFieldRow::impl[FieldMapping]::expression",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedFieldRow::impl[FieldMapping]::field",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedObjectRow::impl[ObjectMapping]::abstract_type",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedObjectRow::impl[ObjectMapping]::concrete_type",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedObjectRow::impl[ObjectMapping]::fields",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedObjectRow::impl[ObjectMapping]::hidden",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedPopulationRow::impl[PopulationMapping]::abstract_population",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedPopulationRow::impl[PopulationMapping]::concrete_population",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedPopulationRow::impl[PopulationMapping]::order_key",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedStepRow::impl[StepMapping]::class",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::refinement::read::vocabulary::source::CheckedStepRow::impl[StepMapping]::target",
+      "source": "fsl-replay-base/src/refinement/read/vocabulary/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_row.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_base::request::package::json_value",
+      "source": "fsl-replay-base/src/request/package.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:CLOCK_OBJECT_LEVELS"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::certificate::alethe::Step::follows",
+      "source": "fsl-replay-certificate-check/src/certificate/alethe.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Rule.EqReflexive_to_Refl_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::certificate::automaton::formula::Ir::future",
+      "source": "fsl-replay-certificate-check/src/certificate/automaton/formula.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Window.shifted_lower_zero_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::certificate::automaton::monitor::Gba::impl[SafetyAutomaton]::acceptance_sets",
+      "source": "fsl-replay-certificate-check/src/certificate/automaton/monitor.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Gba.inherent_acceptance_sets_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::certificate::automaton::monitor::Gba::impl[SafetyAutomaton]::state_count",
+      "source": "fsl-replay-certificate-check/src/certificate/automaton/monitor.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Gba.inherent_state_count_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::certificate::closure::captures::keyable",
+      "source": "fsl-replay-certificate-check/src/certificate/closure/captures.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ValueType.Option_layers"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::certificate::zone::proofs::choose_updates",
+      "source": "fsl-replay-certificate-check/src/certificate/zone/proofs.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:kani.zone_preimage_dimension"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::model_check::finite_hyper_replay::checked_body::bare_cursor::CheckedNode<'a>::impl[Cursor<'a>]::at",
+      "source": "fsl-replay-certificate-check/src/model_check/finite_hyper_replay/checked_body/bare_cursor.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:bare_cursor.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::model_check::finite_hyper_replay::checked_body::bare_cursor::CheckedNode<'a>::impl[Cursor<'a>]::kind",
+      "source": "fsl-replay-certificate-check/src/model_check/finite_hyper_replay/checked_body/bare_cursor.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:bare_cursor.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::model_check::finite_hyper_replay::checked_body::bare_cursor::CheckedNode<'a>::impl[Cursor<'a>]::location",
+      "source": "fsl-replay-certificate-check/src/model_check/finite_hyper_replay/checked_body/bare_cursor.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:bare_cursor.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::model_check::finite_hyper_replay::checked_body::bare_cursor::CheckedNode<'a>::impl[Cursor<'a>]::value_type",
+      "source": "fsl-replay-certificate-check/src/model_check/finite_hyper_replay/checked_body/bare_cursor.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:bare_cursor.inherent_accessor_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::model_check::replay::native_wire::first_difference::walk",
+      "source": "fsl-replay-certificate-check/src/model_check/replay/native_wire.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:serde_json.Value.subtree"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_certificate_check::probability_certificate::document::measure::read_wire",
+      "source": "fsl-replay-certificate-check/src/probability_certificate/document/measure.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:depth_gt_1"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_engine::probability_certificate::source::detach_node_ids",
+      "source": "fsl-replay-engine/src/probability_certificate/source.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:detach_node_ids.parts_2"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_planner::planner::result_pair::valid_effective_type",
+      "source": "fsl-replay-planner/src/planner/result_pair.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:owner_effective_type.JSON_subtree"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_spine::spine::writer::fsl_package::UseEmissionBudget::impl[SourceWriter]::dependencies",
+      "source": "fsl-replay-spine/src/spine/writer.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:UseEmissionBudget.inherent_method_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_spine::spine::writer::fsl_package::UseEmissionBudget::impl[SourceWriter]::dependency",
+      "source": "fsl-replay-spine/src/spine/writer.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:UseEmissionBudget.inherent_method_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_spine::spine::writer::fsl_package::UseEmissionBudget::impl[SourceWriter]::link",
+      "source": "fsl-replay-spine/src/spine/writer.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:UseEmissionBudget.inherent_method_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_spine::spine::writer::fsl_package::UseEmissionBudget::impl[SourceWriter]::prepare",
+      "source": "fsl-replay-spine/src/spine/writer.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:UseEmissionBudget.inherent_method_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_spine::spine::writer::fsl_package::UseEmissionBudget::impl[SourceWriter]::protocols",
+      "source": "fsl-replay-spine/src/spine/writer.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:UseEmissionBudget.inherent_method_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_spine::spine::writer::fsl_package::UseEmissionBudget::impl[SourceWriter]::selection",
+      "source": "fsl-replay-spine/src/spine/writer.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:UseEmissionBudget.inherent_method_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_replay_spine::spine::writer::fsl_package::UseEmissionBudget::impl[SourceWriter]::source_refusal",
+      "source": "fsl-replay-spine/src/spine/writer.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:UseEmissionBudget.inherent_method_once"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_semantics_check::check::check::contextual",
+      "source": "fsl-semantics-check/src/check/check.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ExprRef.conditional_branches"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_semantics_check::check::hybrid_synthesis::real_term",
+      "source": "fsl-semantics-check/src/check/hybrid_synthesis.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:Expression.arena_operand_tree"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_semantics_check::check::hyper_clause_tests::decoded_arguments::stack_safe_decodable_argument_tests::decodable_argument_recursive",
+      "source": "fsl-semantics-check/src/check/hyper_clause_tests/decoded_arguments.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:hyper_clause_tests.decoded_arguments"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_semantics_library::library::extension::first_unknown_member",
+      "source": "fsl-semantics-library/src/library/extension.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:KnownMembers.nested_schema"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_semantics_model::model::observation::encode::native_json",
+      "source": "fsl-semantics-model/src/model/observation/encode.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:nested_flag_two_levels"
+    },
+    {
+      "kind": "direct-function",
+      "item_path": "fsl_semantics_model::model::observation::tree::native_object",
+      "source": "fsl-semantics-model/src/model/observation/tree.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:nested_flag_two_levels"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_analyze::analyze::EngineReport",
+      "source": "fsl-analyze/src/analyze.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:EngineReport.original_accounting_wrappers"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_analyze::analyze::document::admitted::CompositionSettlementRefusal",
+      "source": "fsl-analyze/src/analyze/document/admitted.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:NativeLimit.original_refusal_once"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_analyze::provider::ProviderReport",
+      "source": "fsl-analyze/src/provider.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ProviderReport.report_wrappers"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_analyze::provider::ScalarSexp",
+      "source": "fsl-analyze/src/provider.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:SCALAR_MODEL_MAX_DEPTH"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_engine_probabilistic::exact_probabilistic::digital::WindowShape",
+      "source": "fsl-engine-probabilistic/src/exact_probabilistic/digital.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:WindowShape::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_engine_probabilistic::exact_probabilistic::residual::Nnf",
+      "source": "fsl-engine-probabilistic/src/exact_probabilistic/residual.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Nnf::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_engine_probabilistic::exact_probabilistic::residual::Operands",
+      "source": "fsl-engine-probabilistic/src/exact_probabilistic/residual.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Operands::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_engine_probabilistic::exact_probabilistic::residual::Residual",
+      "source": "fsl-engine-probabilistic/src/exact_probabilistic/residual.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Operands::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_engine_probabilistic::exact_probabilistic::residual::Source",
+      "source": "fsl-engine-probabilistic/src/exact_probabilistic/residual.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Source::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval::simulation::model::domain::Domain",
+      "source": "fsl-eval/src/simulation/model/domain.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Domain::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval::simulation::model::domain::Space",
+      "source": "fsl-eval/src/simulation/model/domain.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Space::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval::simulation::model::packed::PackedValueType",
+      "source": "fsl-eval/src/simulation/model/packed.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:PackedValueType::new.depth_gt_16"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval::simulation::protocol::BorrowedKeyPart",
+      "source": "fsl-eval/src/simulation/protocol.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:BorrowedKeyPart.protocol_key_schema"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval::smt::expression::Sym",
+      "source": "fsl-eval/src/smt/expression.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Sym::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval::smt::script::Term",
+      "source": "fsl-eval/src/smt/script.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Term::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval::temporal::covered::Node",
+      "source": "fsl-eval/src/temporal/covered.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Node::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval::temporal::stream::Res",
+      "source": "fsl-eval/src/temporal/stream.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Res::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval_kernel::automaton::timed_claim::PastExpr",
+      "source": "fsl-eval-kernel/src/automaton/timed_claim.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:PastExpr::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval_kernel::automaton::timed_claim::tests::Mirror",
+      "source": "fsl-eval-kernel/src/automaton/timed_claim.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval_kernel::automaton::timed_window::Expr",
+      "source": "fsl-eval-kernel/src/automaton/timed_window.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Expr::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval_kernel::automaton::timed_window::tests::Derived",
+      "source": "fsl-eval-kernel/src/automaton/timed_window.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-eval-kernel.automaton.test-support"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval_kernel::encoding::Enc",
+      "source": "fsl-eval-kernel/src/encoding.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Enc::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval_kernel::encoding::SharedEnc",
+      "source": "fsl-eval-kernel/src/encoding.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Enc::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval_kernel::fairness::refine::Analysis",
+      "source": "fsl-eval-kernel/src/fairness/refine.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Analysis::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_eval_kernel::fairness::refine::Outcome",
+      "source": "fsl-eval-kernel/src/fairness/refine.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Analysis::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_monitor::monitor_entries::Expr",
+      "source": "fsl-monitor/src/monitor_entries.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Expr::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_base::obligation_identity::NodeIdentityWire",
+      "source": "fsl-package-base/src/obligation_identity.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_OBLIGATION_NODE_DEPTH"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_base::obligation_identity::NodeSegmentWire",
+      "source": "fsl-package-base/src/obligation_identity.rs",
+      "reason_code": "depth_guard",
+      "evidence": "guard:MAX_OBLIGATION_NODE_DEPTH"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_base::verification_plan::VerificationPlanNodeIdentity",
+      "source": "fsl-package-base/src/verification_plan.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:VerificationPlanNodeIdentity::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_base::verification_plan::VerificationPlanPathSegment",
+      "source": "fsl-package-base/src/verification_plan.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:VerificationPlanNodeIdentity::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_read::bare::BarePackage",
+      "source": "fsl-package-read/src/bare.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:BarePackage.dependency_views_flat_new_artifacts"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_read::equality_file::Json",
+      "source": "fsl-package-read/src/equality_file.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Json::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_read::equality_file::stack_safety::derived::Json",
+      "source": "fsl-package-read/src/equality_file/stack_safety.rs",
+      "reason_code": "test_only",
+      "evidence": "test_only:fsl-package-read/equality_file/stack_safety"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_read::protocol_occurrence::Term",
+      "source": "fsl-package-read/src/protocol_occurrence.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Term::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_read::reader_protocol_projection::WireIndex",
+      "source": "fsl-package-read/src/reader_protocol_projection.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:WireIndex.dependencies_flat_new_indexes"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::certificate::zone_certificate::vocabulary::ComponentReason",
+      "source": "fsl-replay-base/src/certificate/zone_certificate/vocabulary.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Components::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::certificate::zone_certificate::vocabulary::Components",
+      "source": "fsl-replay-base/src/certificate/zone_certificate/vocabulary.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Components::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::outcome::front_end_refusal::CompileRefusal",
+      "source": "fsl-replay-base/src/outcome/front_end_refusal.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:NestedRefusal::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::outcome::front_end_refusal::NestedRefusal",
+      "source": "fsl-replay-base/src/outcome/front_end_refusal.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:NestedRefusal::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::proof_result::TerminalValue",
+      "source": "fsl-replay-base/src/proof_result.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:TerminalValue.Shared_and_ProofView_original"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::proof_result::proof_certificate::Component",
+      "source": "fsl-replay-base/src/proof_result/proof_certificate.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:ComponentWitness::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::proof_result::proof_certificate::ComponentWitness",
+      "source": "fsl-replay-base/src/proof_result/proof_certificate.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:ComponentWitness::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::refinement::failure::vocabulary::ProtocolPathNode",
+      "source": "fsl-replay-base/src/refinement/failure/vocabulary.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:ProtocolPathNode::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::result::wire::fairness::EffectiveIdRead",
+      "source": "fsl-replay-base/src/result/wire/fairness.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:EffectiveIdRead::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::value_check::vocabulary::ParameterDomain",
+      "source": "fsl-replay-base/src/value_check/vocabulary.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:checked_parameter_union_payload_types"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::witness::value::WitnessField",
+      "source": "fsl-replay-base/src/witness/value.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:WitnessValue::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::witness::value::WitnessSlot",
+      "source": "fsl-replay-base/src/witness/value.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:WitnessValue::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_base::witness::value::WitnessValue",
+      "source": "fsl-replay-base/src/witness/value.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:WitnessValue::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_certificate_check::certificate::alethe::Sexpr",
+      "source": "fsl-replay-certificate-check/src/certificate/alethe.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:read_sexprs.stack"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_certificate_check::hybrid_replay::exact::Formula",
+      "source": "fsl-replay-certificate-check/src/hybrid_replay/exact.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Formula::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_certificate_check::hybrid_replay::expand::Exp",
+      "source": "fsl-replay-certificate-check/src/hybrid_replay/expand.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Exp::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_certificate_check::hybrid_replay::expand::RecursiveCall",
+      "source": "fsl-replay-certificate-check/src/hybrid_replay/expand.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Exp::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_certificate_check::probability_certificate::document::measure::Conditional",
+      "source": "fsl-replay-certificate-check/src/probability_certificate/document/measure.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:MeasureProbabilityDocument::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_certificate_check::probability_certificate::document::measure::MeasureProbabilityDocument",
+      "source": "fsl-replay-certificate-check/src/probability_certificate/document/measure.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:MeasureProbabilityDocument::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_certificate_check::probability_certificate::document::timed::residual::Owed",
+      "source": "fsl-replay-certificate-check/src/probability_certificate/document/timed/residual.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Owed::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_certificate_check::probability_certificate::document::timed::residual::Written",
+      "source": "fsl-replay-certificate-check/src/probability_certificate/document/timed/residual.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Written::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_certificate_check::smt::independent_query::expression::Sym",
+      "source": "fsl-replay-certificate-check/src/smt/independent_query/expression.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Sym::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_certificate_check::smt::independent_query::script::Term",
+      "source": "fsl-replay-certificate-check/src/smt/independent_query/script.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Term::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_clause::spine::clause::ClauseDisposition",
+      "source": "fsl-replay-clause/src/spine/clause.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ClauseDisposition.original_stage_wrappers"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_replay_engine::scalar_smt::script::Term",
+      "source": "fsl-replay-engine/src/scalar_smt/script.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Term::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::claims::PathNode",
+      "source": "fsl-semantics-check/src/check/claims.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:PathNode::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::hybrid::HybridFormula",
+      "source": "fsl-semantics-check/src/check/hybrid.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:HybridFormula::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::hybrid::HybridTerm",
+      "source": "fsl-semantics-check/src/check/hybrid.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:HybridTerm::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::probabilistic::claim::ClockPartDraft",
+      "source": "fsl-semantics-check/src/check/probabilistic/claim.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:PredicateDraft::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::probabilistic::claim::PredicateDraft",
+      "source": "fsl-semantics-check/src/check/probabilistic/claim.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:PredicateDraft::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::probabilistic::node_key::Statement",
+      "source": "fsl-semantics-check/src/check/probabilistic/node_key.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Statement::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::refusal::TemporalCause",
+      "source": "fsl-semantics-check/src/check/refusal.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:TemporalCause::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::source_facts::probabilistic::ClaimPredicateFacts",
+      "source": "fsl-semantics-check/src/check/source_facts/probabilistic.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ClockPartFacts.data_predicate_without_clock_parts"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::source_facts::probabilistic::ClockPartFacts",
+      "source": "fsl-semantics-check/src/check/source_facts/probabilistic.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:ClockPartFacts.data_predicate_without_clock_parts"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::source_facts::timed::PartFacts",
+      "source": "fsl-semantics-check/src/check/source_facts/timed.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:PartFacts::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::timed_model::PartDraft",
+      "source": "fsl-semantics-check/src/check/timed_model.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:PartDraft::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_check::check::timed_model::reading::Known",
+      "source": "fsl-semantics-check/src/check/timed_model/reading.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:Known::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_model::model::index::ModelIndex",
+      "source": "fsl-semantics-model/src/model/index.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:ModelIndex::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_model::model::observation::NativeObject",
+      "source": "fsl-semantics-model/src/model/observation.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:nested_flag_two_levels"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_semantics_model::model::population::PopulationBinding",
+      "source": "fsl-semantics-model/src/model/population.rs",
+      "reason_code": "structurally_bounded_input",
+      "evidence": "bound:PopulationBinding.pre_anchor_pre_state"
     }
   ]
 }

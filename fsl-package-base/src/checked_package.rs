@@ -81,39 +81,108 @@ pub(crate) use crate::{EmitLimits, EmittedPackage};
 ///
 /// filament:canonical
 pub struct CheckedPackage {
-    pub(crate) graph: Arc<SourceCheckedGraph>,
+    graph: Arc<SourceCheckedGraph>,
     /// The exact declaration and record-field rows model intake issued for
     /// this package's selected documents (FR-400): Contract IR rows, so no
     /// part of the checked graph.
     #[cfg(feature = "std")]
-    pub(crate) selected_rows: Arc<fsl_semantics::model::intake::SelectedExactRows>,
+    selected_rows: Arc<fsl_semantics::model::intake::SelectedExactRows>,
     #[cfg(feature = "std")]
-    pub(crate) source_use_owner: Option<Arc<std::sync::Mutex<crate::UseEmissionBudgetState>>>,
+    source_use_owner: Option<Arc<std::sync::Mutex<crate::UseEmissionBudgetState>>>,
     /// E4's checked dependency closure: each directly imported package's
     /// own checked package, compiled from its source, by library name
     /// ([`Self::link_with`]). Shared: one
     /// library compile serves every import that reaches it (ADR-015 D-1).
-    pub(crate) dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
+    dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
     /// The resolved library closure (FR-307):
     /// one selection per library identity, over the direct imports and every
     /// dependency's own closure, keyed by the library identity an import
     /// names. [`LibraryName`]'s order is UTF-8 byte order, the order FR-322
     /// writes (ADR-015 D-3).
-    pub(crate) selections: BTreeMap<LibraryName, ResolvedDependency>,
+    selections: BTreeMap<LibraryName, ResolvedDependency>,
     /// The linking owner's immutable snapshot. Only the owner can name
     /// its type. Changing this package's abstraction never re-links imports.
     #[cfg(feature = "std")]
-    pub(crate) link_snapshot: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    link_snapshot: Option<Arc<dyn std::any::Any + Send + Sync>>,
     /// Identities named by this unit's imports. Kept separately because a
     /// direct identity may first be reached through another import's lock.
     /// Only `link_with` and the emitter read it, so it exists with `std`.
     #[cfg(feature = "std")]
-    pub(crate) direct_imports: BTreeSet<LibraryName>,
+    direct_imports: BTreeSet<LibraryName>,
     /// Per-graph storage. Only the writer can name its private cache type.
     /// Binding a new graph drops every slot, including the writer's.
     #[cfg(feature = "std")]
-    pub(crate) writer_state:
-        RwLock<BTreeMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>>,
+    writer_state: RwLock<BTreeMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>>,
+}
+
+#[cfg(feature = "std")]
+impl CheckedPackage {
+    pub(crate) fn set_source_use_owner(
+        &mut self,
+        owner: Arc<std::sync::Mutex<crate::UseEmissionBudgetState>>,
+    ) {
+        self.source_use_owner = Some(owner);
+    }
+
+    pub(crate) fn source_use_owner(
+        &self,
+    ) -> Option<&Arc<std::sync::Mutex<crate::UseEmissionBudgetState>>> {
+        self.source_use_owner.as_ref()
+    }
+
+    #[implements("FR-640-AC-16", "FR-640-AC-17")]
+    pub(crate) fn writer_state<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        use std::any::TypeId;
+        let key = TypeId::of::<T>();
+        let current = self
+            .writer_state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        if let Some(value) = current.and_then(|state| state.downcast::<T>().ok()) {
+            return value;
+        }
+        // Run Default outside the lock and recheck after upgrading.
+        let value = Arc::new(T::default());
+        let mut slots = self
+            .writer_state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(existing) = slots
+            .get(&key)
+            .cloned()
+            .and_then(|state| state.downcast::<T>().ok())
+        {
+            return existing;
+        }
+        slots.insert(key, value.clone());
+        value
+    }
+
+    /// Only the owner of the original private snapshot type can read it.
+    #[implements("FR-640-AC-17")]
+    pub(crate) fn link_snapshot<T: 'static>(&self) -> Option<&T> {
+        self.link_snapshot.as_deref()?.downcast_ref()
+    }
+
+    /// Store link data once, on a fresh package. A raw emission map is
+    /// never interpreted by base and cannot stand in for the writer's type.
+    #[implements("FR-640-AC-17")]
+    pub(crate) fn linked<T: Send + Sync + 'static>(
+        graph: SourceCheckedGraph,
+        dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
+        selections: BTreeMap<LibraryName, ResolvedDependency>,
+        snapshot: T,
+        direct_imports: BTreeSet<LibraryName>,
+    ) -> Self {
+        let mut package = CheckedPackage::link(graph);
+        package.dependencies = dependencies;
+        package.selections = selections;
+        package.link_snapshot = Some(Arc::new(snapshot));
+        package.direct_imports = direct_imports;
+        package
+    }
 }
 
 /// One library identity's selection in a package's resolved closure, and the

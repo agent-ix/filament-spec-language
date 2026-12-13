@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use crate::term_scan::deep::{on_small_stack, DEPTH};
 use ix_trace_rs::trace;

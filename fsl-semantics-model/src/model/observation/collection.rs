@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use filament_exact::CollectionKind;
 
 /// The collection kind a value form's single tag names: `sequence`, `set`,

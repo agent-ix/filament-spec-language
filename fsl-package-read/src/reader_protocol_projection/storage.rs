@@ -99,6 +99,8 @@ fn visit_kind<'input, S: ReaderStorageSink<'input>>(
 ) -> Result<(), S::Error> {
     sink.work(1)?;
     match kind {
+        #[cfg(seam_probe)]
+        NodeKind::__SeamProbe => Ok(()),
         NodeKind::Literal(literal) => sink.value(&literal.0),
         NodeKind::Field { field, .. } => sink.record_field(field),
         NodeKind::TupleProject { declaration, .. }

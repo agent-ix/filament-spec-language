@@ -48,7 +48,7 @@ pub mod checked_package {
 
     /// The resolved dependency closure retained by a checked package.
     pub fn selections(package: &CheckedPackage) -> &BTreeMap<LibraryName, ResolvedDependency> {
-        &package.selections
+        package.dependency_selections()
     }
 
     /// The package selected by one resolved dependency.
@@ -84,14 +84,14 @@ pub mod checked_package {
         package: &mut CheckedPackage,
         owner: Arc<Mutex<UseEmissionBudgetState>>,
     ) {
-        package.source_use_owner = Some(owner);
+        package.set_source_use_owner(owner);
     }
 
     /// The retained original source-use owner, if present.
     pub fn source_use_owner(
         package: &CheckedPackage,
     ) -> Option<&Arc<Mutex<UseEmissionBudgetState>>> {
-        package.source_use_owner.as_ref()
+        package.source_use_owner()
     }
 
     /// Build the same long dependency closure used by the reader stack test.
@@ -116,38 +116,13 @@ pub mod checked_package {
     /// ```
     #[implements("FR-640-AC-16", "FR-640-AC-17")]
     pub fn writer_state<T: Default + Send + Sync + 'static>(package: &CheckedPackage) -> Arc<T> {
-        use std::any::TypeId;
-        let key = TypeId::of::<T>();
-        let current = package
-            .writer_state
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&key)
-            .cloned();
-        if let Some(value) = current.and_then(|state| state.downcast::<T>().ok()) {
-            return value;
-        }
-        // Run Default outside the lock and recheck after upgrading.
-        let value = Arc::new(T::default());
-        let mut slots = package
-            .writer_state
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(existing) = slots
-            .get(&key)
-            .cloned()
-            .and_then(|state| state.downcast::<T>().ok())
-        {
-            return existing;
-        }
-        slots.insert(key, value.clone());
-        value
+        package.writer_state()
     }
 
     /// Only the owner of the original private snapshot type can read it.
     #[implements("FR-640-AC-17")]
     pub fn link_snapshot<T: 'static>(package: &CheckedPackage) -> Option<&T> {
-        package.link_snapshot.as_deref()?.downcast_ref()
+        package.link_snapshot()
     }
 
     /// Store link data once, on a fresh package. A raw emission map is
@@ -160,12 +135,7 @@ pub mod checked_package {
         snapshot: T,
         direct_imports: BTreeSet<LibraryName>,
     ) -> CheckedPackage {
-        let mut package = CheckedPackage::link(graph);
-        package.dependencies = dependencies;
-        package.selections = selections;
-        package.link_snapshot = Some(Arc::new(snapshot));
-        package.direct_imports = direct_imports;
-        package
+        CheckedPackage::linked(graph, dependencies, selections, snapshot, direct_imports)
     }
 }
 

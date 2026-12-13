@@ -958,6 +958,8 @@ impl<'a> CheckedPlanReader<'a> {
         );
         match evaluation {
             Ok(evaluation) => match evaluation.outcome {
+                #[cfg(seam_probe)]
+                filament_eval::FamilyOutcome::__SeamProbe => Ok(Evaluated::Undefined),
                 filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
                     Ok(Evaluated::Value(value))
                 }
