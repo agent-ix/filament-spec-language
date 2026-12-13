@@ -286,6 +286,21 @@ pub type ReferenceBudget = (
 );
 
 impl<'a> ModelCheckInput<'a> {
+    /// Resolve an authored model alias on the source route or an admitted
+    /// model identity on either route. Package hyper aliases are resolved by
+    /// their clause's authenticated subject mapping before this lookup.
+    #[implements("FR-173-AC-6")]
+    pub(super) fn model_identity(&self, model: &str) -> Option<&str> {
+        self.source
+            .and_then(|package| package.checked().model_package_identity(model))
+            .or_else(|| {
+                self.model_selections
+                    .iter()
+                    .find(|selection| selection.identity == model)
+                    .map(|selection| selection.identity.as_str())
+            })
+    }
+
     /// The original checked identity of a selectable current-state constraint.
     pub fn constraint_node(&self, name: &str) -> Option<NodeKey> {
         self.state_clauses

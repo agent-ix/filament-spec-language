@@ -169,8 +169,9 @@ fn settle_existential_from(
                 .aliases()
                 .first()
                 .ok_or(ProductClosureRefusal::Input("HP-5-subject"))?;
-            let system = ModelSystem::for_alias(subject.simulation.clone(), alias.as_str())
-                .map_err(|_| ProductClosureRefusal::Input("HP-5-subject"))?;
+            let system =
+                ModelSystem::for_hyper_alias(subject.simulation.clone(), &clause, alias.as_str())
+                    .map_err(|_| ProductClosureRefusal::Input("HP-5-subject"))?;
             let (instance, over) =
                 bind_checked(instance, &clause, |ty| system.claim_instances(ty))?;
             let request = ExistentialRequest {
