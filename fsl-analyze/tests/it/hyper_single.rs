@@ -115,6 +115,243 @@ fn settle_at_depth(
 /// A start whose first vault has output 1 already.
 const MIXED: [(i64, i64); 2] = [(0, 1), (1, 0)];
 
+#[trace("FR-1051-AC-38", "FR-181-AC-12", "FR-173-AC-6")]
+#[test]
+fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &MIXED,
+        "hyper Possible using ep over behaviours (v: V::Vault) exists trace b of V \
+         { eventually [0, 2] holds(v.h @ b = 1) }",
+    );
+    let honest = world
+        .run_single(ModelCheckLimits::default(), None, &Cancel::new())
+        .expect("false claim runs")
+        .instances
+        .remove(0);
+    assert!(matches!(honest.outcome, ExistentialOutcome::Trapped { .. }));
+    let binding = honest.instance.clone();
+    assert_eq!(
+        settle_instance(&world, honest, ModelCheckLimits::default()).record.label,
+        ResultLabel::Refuted
+    );
+
+    let true_world = World::new(
+        Vault::Secure,
+        false,
+        &MIXED,
+        "hyper Possible using ep over behaviours (v: V::Vault) exists trace b of V \
+         { eventually [0, 2] holds(v.h @ b = v.h @ b) }",
+    );
+    let witness = true_world
+        .run_single(ModelCheckLimits::default(), None, &Cancel::new())
+        .expect("true claim runs")
+        .instances
+        .remove(0);
+    let ExistentialOutcome::ClosedWitnessed { paths } = &witness.outcome else {
+        panic!("true claim has closed witnesses");
+    };
+    let paths = paths.clone();
+    assert_eq!(paths.len(), 2);
+    assert_eq!(
+        settle_instance(&true_world, witness, ModelCheckLimits::default()).record.label,
+        ResultLabel::Proved
+    );
+    let subjects = [world.subject()];
+    let request = ProductClosureRequest {
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: world
+                .extra
+                .clause
+                .occurrence()
+                .expect("authored claim")
+                .clone(),
+            position_limit: u64::MAX,
+        },
+        meter: UNLIMITED,
+    };
+    let mut malformed = vec![
+        vec![],
+        vec![paths[0].clone()],
+        vec![paths[1].clone(), paths[0].clone()],
+    ];
+    let mut outside = paths.clone();
+    outside[1].initial = u32::MAX;
+    malformed.push(outside);
+    let duplicates = paths.iter().map(|path| vec![path.clone(), path.clone()]);
+    for paths in duplicates.chain(malformed) {
+        let forged = ExistentialInstanceOutcome {
+            certificate: None,
+            instance: binding.clone(),
+            outcome: ExistentialOutcome::ClosedWitnessed { paths },
+            sampled: vec![],
+            walks_stopped: 0,
+            stats: Default::default(),
+        };
+        let result = fsl_replay::settle_existential(
+            &request,
+            forged,
+            &StateGraphMethod {
+                limits: ModelCheckLimits::default(),
+                max_depth: None,
+                seed: 0,
+                state_constraint: false,
+            },
+            &mut fixture_output_admission(),
+            &Cancel::new(),
+        );
+        match result {
+            Err(fsl_replay::ExistentialSettlementRefusal::Product(
+                fsl_replay::ProductClosureRefusal::Input("HP-5-witness-initials"),
+            )) => {}
+            Err(other) => panic!("unexpected witness refusal: {other}"),
+            Ok(record) => assert_ne!(
+                record.record.label, ResultLabel::Proved,
+                "duplicate or malformed witnesses proved a false claim"
+            ),
+        }
+    }
+}
+
+/// No path was judged when the subject has no initial state.
+#[trace("FR-1051-AC-38", "FR-181-AC-7")]
+#[test]
+fn closed_existential_without_initials_has_no_certified_witness() {
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &[],
+        "hyper Possible using ep over behaviours () exists trace b of V { true }",
+    );
+    let subjects = [world.subject()];
+    let request = ProductClosureRequest {
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: world
+                .extra
+                .clause
+                .occurrence()
+                .expect("authored claim")
+                .clone(),
+            position_limit: u64::MAX,
+        },
+        meter: UNLIMITED,
+    };
+    let result = fsl_replay::settle_existential(
+        &request,
+        ExistentialInstanceOutcome {
+            certificate: None,
+            instance: vec![],
+            outcome: ExistentialOutcome::ClosedWitnessed { paths: vec![] },
+            sampled: vec![],
+            walks_stopped: 0,
+            stats: Default::default(),
+        },
+        &StateGraphMethod {
+            limits: ModelCheckLimits::default(),
+            max_depth: None,
+            seed: 0,
+            state_constraint: false,
+        },
+        &mut fixture_output_admission(),
+        &Cancel::new(),
+    );
+    match result {
+        Err(fsl_replay::ExistentialSettlementRefusal::Product(
+            fsl_replay::ProductClosureRefusal::Input("HP-5-witness-initials"),
+        )) => {}
+        Err(other) => panic!("unexpected empty-scope refusal: {other}"),
+        Ok(record) => assert_ne!(record.record.label, ResultLabel::Proved),
+    }
+}
+
+/// A trap outside the admitted scope cannot refute the body `true`.
+#[trace("FR-1051-AC-40")]
+#[test]
+fn closed_existential_traps_are_bound_to_an_admitted_initial() {
+    for starts in [&MIXED[..], &[]] {
+        let world = World::new(
+            Vault::Secure,
+            false,
+            starts,
+            "hyper Possible using ep over behaviours () exists trace b of V { true }",
+        );
+        let subjects = [world.subject()];
+        let request = ProductClosureRequest {
+            subject: fsl_replay::CheckedProductSubject {
+                subjects: subjects
+                    .iter()
+                    .map(|subject| {
+                        fsl_replay::checked_subject(
+                            &subject.simulation,
+                            subject.proof_bounds.clone(),
+                        )
+                        .expect("native checked owner")
+                    })
+                    .collect(),
+                claim: world
+                    .extra
+                    .clause
+                    .occurrence()
+                    .expect("authored claim")
+                    .clone(),
+                position_limit: u64::MAX,
+            },
+            meter: UNLIMITED,
+        };
+        for initial in [
+            u32::try_from(starts.len()).expect("small fixture"),
+            u32::MAX,
+        ] {
+            let result = fsl_replay::settle_existential(
+                &request,
+                ExistentialInstanceOutcome {
+                    certificate: None,
+                    instance: vec![],
+                    outcome: ExistentialOutcome::Trapped {
+                        stem: ModelPath {
+                            initial,
+                            steps: vec![],
+                        },
+                    },
+                    sampled: vec![],
+                    walks_stopped: 0,
+                    stats: Default::default(),
+                },
+                &StateGraphMethod {
+                    limits: ModelCheckLimits::default(),
+                    max_depth: None,
+                    seed: 0,
+                    state_constraint: false,
+                },
+                &mut fixture_output_admission(),
+                &Cancel::new(),
+            );
+            match result {
+                Err(fsl_replay::ExistentialSettlementRefusal::Product(
+                    fsl_replay::ProductClosureRefusal::Input("HP-5-trap-initial"),
+                )) => {}
+                Err(other) => panic!("unexpected trap refusal: {other}"),
+                Ok(record) => panic!("forged trap settled {:?}", record.record.value),
+            }
+        }
+    }
+}
+
 /// The clause of one `exists` with the fairness text `fair` over `body`.
 fn clause(fair: &str, body: &str) -> String {
     format!(

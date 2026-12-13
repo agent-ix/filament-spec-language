@@ -640,8 +640,17 @@ fn settle_closed(
                 }
                 Ok(found)
             };
+            let initial_count =
+                fsl_eval::simulation::TransitionSystem::try_initial(system)?.len();
             match &instance.outcome {
                 ExistentialOutcome::ClosedWitnessed { paths } => {
+                    if initial_count == 0 || paths.len() != initial_count
+                        || paths.iter().enumerate().any(|(index, path)| {
+                            usize::try_from(path.initial).ok() != Some(index)
+                        })
+                    {
+                        return Err(ProductClosureRefusal::Input("HP-5-witness-initials"));
+                    }
                     let mut all = Ok(true);
                     for path in paths {
                         let initial = usize::try_from(path.initial).unwrap_or(usize::MAX);
@@ -654,11 +663,7 @@ fn settle_closed(
                         }
                     }
                     match all {
-                        Ok(true)
-                            if paths.len()
-                                == fsl_eval::simulation::TransitionSystem::try_initial(system)?
-                                    .len() =>
-                        {
+                        Ok(true) => {
                             evidence = Some(GraphEvidence::Witness {
                                 paths: paths
                                     .iter()
@@ -686,6 +691,9 @@ fn settle_closed(
                 }
                 ExistentialOutcome::Trapped { stem } => {
                     let initial = usize::try_from(stem.initial).unwrap_or(usize::MAX);
+                    if initial >= initial_count {
+                        return Err(ProductClosureRefusal::Input("HP-5-trap-initial"));
+                    }
                     match judged(initial, None) {
                         Ok(false) => {
                             evidence = Some(GraphEvidence::Trap {

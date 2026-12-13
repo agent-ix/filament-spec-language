@@ -32,7 +32,7 @@ use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::model_check::replay::ModelTraceSettlement;
 use crate::model_check::settle::{
-    row_failed, row_incomplete, row_inconclusive, row_proof, row_proved, row_refused, row_refuted,
+    row_failed, row_incomplete, row_inconclusive, row_proof, row_refused, row_refuted,
     row_stopped_run, row_unsupported, Execution, ResultLabel, Row, Truth, EXPLICIT_STATE,
     K_INDUCTION,
 };
@@ -513,7 +513,7 @@ fn settle_hyper_check_with(
                 ..
             } => row_proof(
                 ProofBasis::Exhaustive,
-                Certification::Certified,
+                Certification::Uncertified,
                 SettlementBasis::ClosedScope,
             ),
             HyperOutcome::Holds { certificates, .. }
@@ -592,7 +592,11 @@ fn settle_hyper_check_with(
                 row
             }
             HyperOutcome::HoldsClosed { .. } => {
-                row_proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+                row_proof(
+                    ProofBasis::Exhaustive,
+                    Certification::Uncertified,
+                    SettlementBasis::ClosedScope,
+                )
             }
             HyperOutcome::HoldsUnchecked { .. } => {
                 row_incomplete(IncompleteCause::CertificateUnchecked, None)
@@ -1230,7 +1234,7 @@ mod holding_source_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
+    #[trace("FR-182-AC-1", "FR-1051-AC-36", "FSpec-FR-331-AC-87")]
     fn committed_closed_proof_moves_its_original_reductions_into_the_record() {
         let reductions = vec![AppliedReduction::CopySwap {
             classes: vec![vec!["left".to_owned(), "right".to_owned()]],
@@ -1262,14 +1266,14 @@ mod holding_source_tests {
             &Cancel::new(),
             |_, _| unreachable!("a closed proof has no counterexample"),
         )
-        .expect("closed execution scope is certified without a product certificate");
+        .expect("closed execution scope settles uncertified without a product certificate");
         let record = settled.record();
         assert_eq!(record.exploration, Some(stats));
         assert!(matches!(
             record.value.native_value(),
             TerminalValue::Proved {
                 basis: ProofBasis::Reduced { .. },
-                certification: Certification::Certified,
+                certification: Certification::Uncertified,
             }
         ));
         let restored = settled
