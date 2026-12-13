@@ -638,7 +638,9 @@ fn qsl4498_reward_entries_cover_both_orders_modes_and_single_root_controls() {
                 ] {
                     let record = run(&world, name, |limits| limits.max_rational_bits = bits);
                     let (basis, document) = proved(&record);
-                    assert_entries(basis, &values, aggregate, bits != 5);
+                    // The single cost-10 control fits the five-bit exact budget;
+                    // cost 40 needs six bits and takes the interval path.
+                    assert_entries(basis, &values, aggregate, bits != 5 || order == [2]);
                     assert!(
                         matches!(
                             check(&world, name, &document),
