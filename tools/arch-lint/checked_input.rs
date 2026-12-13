@@ -1852,23 +1852,47 @@ mod tests {
     #[trace("TC-745", "FR-270-AC-4")]
     fn tc_745_the_workspace_and_an_independent_plant_are_reported() {
         let findings = baseline_findings();
-        assert!(
-            findings.iter().any(|finding| {
-                finding.file == "fsl-replay-base/src/request.rs"
-                    && finding.function == "decoded_dependency"
-                    && finding.rule == Rule::Signature
-            }),
-            "the actual decoded_dependency boundary remains visible"
+        let actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| {
+                finding.file
+                    == "fsl-eval/src/value/expression/bare_tests/population_collection_package.rs"
+            })
+            .map(|finding| {
+                (
+                    finding.line,
+                    finding.function.as_str(),
+                    finding.named.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                (16, "population_collection_package", "fsl_cst::parse"),
+                (25, "population_collection_package", "fsl_forms::build_unit"),
+                (
+                    42,
+                    "population_collection_package",
+                    "PackageDeclarations::check"
+                ),
+            ],
+            "these are the unedited workspace's real findings"
         );
 
         let workspace_error = run(&workspace_root())
             .expect_err("the unedited workspace must report its actual finding");
-        assert!(
-            workspace_error
-                .to_string()
-                .contains("fsl-replay-base/src/request.rs:186: signature"),
-            "actual workspace findings: {workspace_error}"
-        );
+        let real_findings = workspace_error.to_string();
+        for expected in [
+            "population_collection_package.rs:16: reconstruction",
+            "population_collection_package.rs:25: reconstruction",
+            "population_collection_package.rs:42: reconstruction",
+        ] {
+            assert!(
+                real_findings.contains(expected),
+                "actual findings: {real_findings}"
+            );
+        }
 
         let copy = planted_copy(&[(EVAL_PLANT, "pub fn plant(e: &fsl_forms::Expression) {}\n")]);
         let planted_error = run(copy.path()).expect_err("the planted signature must fail the gate");
@@ -1878,7 +1902,7 @@ mod tests {
             rendered.contains("fsl-eval/src/plant.rs:1: signature"),
             "planted and real findings: {rendered}"
         );
-        assert!(rendered.contains("fsl-replay-base/src/request.rs:186: signature"));
+        assert!(rendered.contains("population_collection_package.rs:16: reconstruction"));
     }
 
     /// TC-745 keeps the live `decoded_dependency` signature visible, and the
