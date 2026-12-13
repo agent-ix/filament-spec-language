@@ -3225,6 +3225,7 @@ fn operation_clause_declarations(
                 .ok_or_else(broken)?;
             Ok(OperationClauseDeclaration {
                 clause: clause.clone(),
+                owner: operation.owner.clone(),
                 context: owner.clone(),
                 operation: construct::clause_operation(owner, declaration.clone()),
             })
@@ -3290,10 +3291,12 @@ fn type_invariant_declarations(
                 context,
                 applies_to,
                 span,
-                carried: !package.records.iter().any(|record| {
-                    record.key() == &invariant.owner
-                        && matches!(record, DomainPackageRecord::PersistenceInterface(_))
-                }),
+                carried: roles.role(&invariant.clause)
+                    != Some(crate::model::type_invariant::ClauseRole::Guard)
+                    && !package.records.iter().any(|record| {
+                        record.key() == &invariant.owner
+                            && matches!(record, DomainPackageRecord::PersistenceInterface(_))
+                    }),
             })
         })
         .collect()
@@ -5415,6 +5418,7 @@ impl PackageDeclarations {
                     .collect(),
             );
             let domain_package = model.view.domain_package();
+            model_spellings.set_domain_namespaces(package, domain_package);
             model_spellings.set_unbounded_rationals(
                 package,
                 domain_package

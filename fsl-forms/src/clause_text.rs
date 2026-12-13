@@ -8,12 +8,18 @@
 //! back out. S1 and S2 each run exactly as they do over a unit; nothing here
 //! reads an expression a second way.
 
-use fsl_cst::{CompleteDiagnostic, SyntaxLimits, ParserContext};
+use filament_exact::Cancel;
+use fsl_cst::{CompleteDiagnostic, ParserContext, SyntaxLimits};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::implements;
 
 use crate::dispatch::{build_unit, FormsRefusal};
-use crate::syntax::{DeclarationForm, Expression, TypeForm};
+use crate::syntax::{DeclarationForm, Expression, StateClauseForm, TypeForm};
+
+const CLAUSE_PREFIX: &str = "language \"ix:native\" edition \"1-draft\";\nprofile p = \"filament.value.complete/v1\";\npre Clause using p on M::T::op { ";
+
+/// Offset of the first authored byte in the parser's clause wrapper.
+pub const CLAUSE_TEXT_OFFSET: usize = CLAUSE_PREFIX.len();
 
 /// Why a clause text did not become an [`Expression`].
 #[derive(Clone, Debug)]
@@ -37,24 +43,37 @@ pub fn parse_clause_text(
     text: &str,
     limits: SyntaxLimits,
 ) -> Result<Expression, ClauseTextRefusal> {
-    let unit = format!(
-        "language \"ix:native\" edition \"1-draft\";\nprofile p = \"filament.value.complete/v1\";\npre Clause using p on M::T::op {{ {text} }}\n"
-    );
-    let parsed = fsl_cst::parse(
+    parse_clause_form(context, text, limits, &Cancel::new()).map(|clause| clause.body)
+}
+
+/// Parse the same expression as [`parse_clause_text`], retaining its S2 spans
+/// in the clause wrapper so a caller can map them back to the authored source.
+pub fn parse_clause_form(
+    context: &ParserContext,
+    text: &str,
+    limits: SyntaxLimits,
+    cancel: &Cancel,
+) -> Result<StateClauseForm, ClauseTextRefusal> {
+    let unit = format!("{CLAUSE_PREFIX}{text} }}\n");
+    let parsed = fsl_cst::parse_with_cancel(
         context,
         SourceIdentity::new("clause-text", "operation-clause"),
         "clause.native",
         unit.as_bytes(),
         limits,
+        cancel,
     )
     .map_err(ClauseTextRefusal::Source)?;
+    if let Some(diagnostic) = parsed.diagnostics().first() {
+        return Err(ClauseTextRefusal::Source(Box::new(diagnostic.clone())));
+    }
     let built =
         build_unit(&parsed).map_err(|refusal| ClauseTextRefusal::Forms(Box::new(refusal)))?;
     let (_, forms) = built.into_parts();
     let mut forms = forms.into_iter();
     match (forms.next(), forms.next()) {
         (Some(parsed), None) => match parsed.into_form() {
-            DeclarationForm::StateClause(clause) => Ok(clause.body),
+            DeclarationForm::StateClause(clause) => Ok(*clause),
             _ => Err(ClauseTextRefusal::NotOneExpression),
         },
         _ => Err(ClauseTextRefusal::NotOneExpression),

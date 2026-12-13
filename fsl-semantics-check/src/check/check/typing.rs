@@ -134,7 +134,9 @@ fn int_type(
 /// the enum both declare. Neither declaration is a position of the checked
 /// tree, so the one locus is the name.
 fn qualified_name_refusal(refusal: SemanticCheckRefusal, name: &NameForm) -> SemanticCheckRefusal {
-    if name.is_qualified() && matches!(refusal.cause.as_ref(), CheckCause::MissingName(_)) {
+    if name.is_qualified()
+        && matches!(refusal.cause.as_ref(), CheckCause::MissingName(missing) if missing == &name.name)
+    {
         SemanticCheckRefusal {
             location: refusal.location,
             cause: Box::new(CheckCause::MissingQualifiedName(name.clone())),

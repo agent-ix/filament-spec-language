@@ -30,8 +30,9 @@ pub(crate) enum ResolvedTarget<'a, V> {
 /// (declaration, position) pairs, in declaration order.
 fn unions<'a>(typer: &Typer<'a>, qualifier: &str, member: &str) -> Vec<(NodeKey, usize)> {
     let scope = typer.scope();
-    scope
-        .named_types(typer.source_owner(), qualifier)
+    typer
+        .source_scope()
+        .named_types(qualifier)
         .iter()
         .filter_map(|named| match named {
             ValueType::Composite(declaration) => {
@@ -46,8 +47,9 @@ fn unions<'a>(typer: &Typer<'a>, qualifier: &str, member: &str) -> Vec<(NodeKey,
 /// Whether a declared union is named `qualifier`.
 fn names_a_union(typer: &Typer<'_>, qualifier: &str) -> bool {
     let scope = typer.scope();
-    scope
-        .named_types(typer.source_owner(), qualifier)
+    typer
+        .source_scope()
+        .named_types(qualifier)
         .iter()
         .any(|named| {
             matches!(named, ValueType::Composite(declaration)
@@ -72,12 +74,17 @@ pub(crate) fn resolve_target<'a, V>(
     let Some((qualifier, member)) = name.rsplit_once("::") else {
         return existing().map(ResolvedTarget::Value);
     };
+    typer.check_domain_qualifier(name, location)?;
     let scope = typer.scope();
     let declared = unions(typer, qualifier, member);
-    let enums: Vec<NodeKey> = scope
-        .enum_members_named(name)
-        .map(|(binding, _)| binding.declaration.key())
-        .collect();
+    let enums: Vec<NodeKey> = if typer.is_domain_clause() {
+        Vec::new()
+    } else {
+        scope
+            .enum_members_named(name)
+            .map(|(binding, _)| binding.declaration.key())
+            .collect()
+    };
     let import = name.split_once("::").and_then(|(alias, imported)| {
         let import = typer.imported(alias)?;
         ImportedNames::of(&import.view)

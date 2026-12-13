@@ -155,6 +155,7 @@ impl StateClauseDeclaration {
     fn view(&self) -> ClauseView<'_> {
         ClauseView {
             source_owner: self.source_owner.as_ref(),
+            domain_owner: None,
             kind: self.kind,
             complete_value: is_complete_value(&self.selection),
             context: Some(self.context.clone()),
@@ -188,6 +189,8 @@ pub(crate) fn is_complete_value(selection: &AuthoredProfileSelection) -> bool {
 pub(crate) struct ClauseView<'a> {
     /// Declaring source unit, when the view came from authored source.
     pub(crate) source_owner: Option<&'a fsl_foundation::source::provenance::RawSourceRef>,
+    /// The original type whose package qualifies a carried clause's names.
+    pub(crate) domain_owner: Option<&'a DeclarationKey>,
     pub(crate) kind: StateClauseKind,
     /// Whether the selected profile is the complete-value one.
     pub(crate) complete_value: bool,
@@ -874,6 +877,7 @@ fn check_clause_typed(
         form.clause_kind(),
     )
     .with_source_owner(form.source_owner.cloned())
+    .with_domain_owner(form.domain_owner)
     .with_cancel(input.cancel)
     .with_complete_value(form.complete_value)
     .with_context(cx.reborrow(input.scope));

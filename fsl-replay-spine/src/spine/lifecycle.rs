@@ -1735,6 +1735,53 @@ pub fn select(
     })
 }
 
+/// Run the input-production parser on one inventory fence under S1 limits.
+#[cfg(feature = "filament-extraction")]
+pub(super) fn parse_inventory_clause(
+    context: &fsl_cst::ParserContext,
+    body: &str,
+    limits: SourceLimits,
+    cancel: &Cancel,
+) -> Result<Staged<Result<fsl_forms::StateClauseForm, fsl_forms::ClauseTextRefusal>>, FrontEndFailure> {
+    let input_bytes = fsl_forms::CLAUSE_TEXT_OFFSET.saturating_add(body.len()).saturating_add(3);
+    stage(cancel, &|_| Some(input_bytes), |work| {
+        let parsed = charged(cancel, &mut work.s1, || {
+            fsl_forms::parse_clause_form(context, body, limits, cancel)
+        });
+        match parsed {
+            Err(fsl_forms::ClauseTextRefusal::Source(diagnostic)) if diagnostic.limit().is_some() => {
+                Err(Box::new(CompileRefusal::Source(diagnostic)))
+            }
+            other => Ok(other),
+        }
+    })
+}
+
+/// Admit the model for an inventory fence and attach only its parsed
+/// clause. Other authored clauses are checked by their own fence requests.
+#[cfg(feature = "filament-extraction")]
+pub(super) fn select_inventory_clause(
+    parsed: &ParsedUnitSource,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: ModelNormalizationLimits,
+    cancel: &Cancel,
+    owner: &filament_checked::key::DeclarationKey,
+    clause_id: &str,
+    expression: fsl_forms::Expression,
+) -> Result<Staged<Option<AdmittedModels>>, FrontEndFailure> {
+    stage(cancel, &|_| None, |work| {
+        let models = charged(cancel, &mut work.i1, || {
+            admit_models(parsed, packages, limits, cancel)
+        })?;
+        Ok::<_, Box<CompileRefusal>>(models
+            .with_inventory_clause(owner, clause_id, expression)
+            .map(|models| AdmittedModels {
+                models,
+                packages: packages.clone(),
+            }))
+    })
+}
+
 /// I1 for an admitted source-unit list: admit every unit's model selections
 /// together against `packages`, preserving all aliases and normalizing the
 /// aggregate once. `source_limits` bounds model clause parsing after
@@ -3310,19 +3357,28 @@ fn select_models(
     limits: ModelNormalizationLimits,
     cancel: &Cancel,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
-    let raw = parsed.source().reference();
-    let models = admit_unit_with_cancel(&parsed.unit.selections().models, packages, limits, cancel)
-        .map_err(|refusal| {
-            Box::new(CompileRefusal::Intake {
-                region: region(raw, refusal.span),
-                refusal,
-            })
-        })?;
+    let models = admit_models(parsed, packages, limits, cancel)?;
     let source_limits = parsed.syntax.effective_limits();
     parse_type_invariants(
         parse_operation_clauses(models, source_limits)?,
         source_limits,
     )
+}
+
+fn admit_models(
+    parsed: &ParsedUnitSource,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: ModelNormalizationLimits,
+    cancel: &Cancel,
+) -> Result<SelectedModels, Box<CompileRefusal>> {
+    let raw = parsed.source().reference();
+    admit_unit_with_cancel(&parsed.unit.selections().models, packages, limits, cancel)
+        .map_err(|refusal| {
+            Box::new(CompileRefusal::Intake {
+                region: region(raw, refusal.span),
+                refusal,
+            })
+        })
 }
 
 /// FR-366: parses the text of each type-level `Invariant` clause of `model`

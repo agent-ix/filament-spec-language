@@ -131,6 +131,7 @@ pub(crate) fn check_terminal<'a>(
     };
     let view = ClauseView {
         source_owner: None,
+        domain_owner: None,
         kind: StateClauseKind::Invariant,
         complete_value: super::state_clause::is_complete_value(&declaration.selection),
         context: context.clone(),

@@ -3779,17 +3779,6 @@ fn check_fences_argv(
             bytes,
         });
     }
-    let artifacts: Vec<_> = loaded
-        .iter()
-        .map(|artifact| fsl_replay::spine::FenceArtifact {
-            path: &artifact.path,
-            bytes: &artifact.bytes,
-            identity: fsl_foundation::SourceIdentity::new(
-                "file",
-                format!("{}#{}", root.display(), artifact.path),
-            ),
-        })
-        .collect();
     let module_roots: Vec<_> = module_roots
         .iter()
         .map(|path| {
@@ -3867,6 +3856,21 @@ fn check_fences_argv(
                     id: artifact.id.clone(),
                 },
             )
+        })
+        .collect();
+    let artifacts: Vec<_> = loaded
+        .iter()
+        .map(|artifact| {
+            let document = admitted.artifacts.get(&artifact.path);
+            let id = document.map_or("spec", |document| document.id.as_str());
+            fsl_replay::spine::FenceArtifact {
+                path: &artifact.path,
+                bytes: &artifact.bytes,
+                identity: fsl_foundation::SourceIdentity::new(
+                    "file",
+                    format!("ix://{}/{id}", admitted.identity),
+                ),
+            }
         })
         .collect();
     let request = fsl_replay::spine::FenceCheckRequest {
@@ -7802,7 +7806,7 @@ mod filament_fence_route_tests {
     );
 
     #[test]
-    #[trace("TC-901", "FR-355-AC-5")]
+    #[trace("TC-901", "FR-355-AC-1", "FR-355-AC-5")]
     fn check_fences_reads_only_named_artifacts_and_is_distinct_from_markdown_check() {
         let directory = tempfile::tempdir().expect("temporary CLI bundle");
         let root = directory.path();
@@ -7814,7 +7818,7 @@ mod filament_fence_route_tests {
         .expect("bundle metadata");
         fs::write(
             root.join("spec/functional/account.md"),
-            "---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### display\n\n```text\nnot a quire expression\n```\n",
+            "---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Notes\n\n### display\n\n```text\nplain explanatory text\n```\n",
         )
         .expect("named artifact");
         fs::write(
@@ -7839,7 +7843,29 @@ mod filament_fence_route_tests {
         .expect("check route matches");
         let document = serde_json::to_value(result.value).expect("outcome JSON");
         assert_eq!(document["operation"], "check_fences");
+        assert_eq!(document["category"], "success", "{document:#?}");
         assert_eq!(document["items"], serde_json::json!([]));
+
+        let account = root.join("spec/functional/account.md");
+        let authored = fs::read_to_string(&account)
+            .expect("authored artifact")
+            .replace("## Notes", "## Invariants")
+            .replace("```text\nplain explanatory text", "```filament\nself.account_id > 0");
+        fs::write(&account, authored).expect("positive Filament clause");
+        let result = check_argv(
+            root,
+            request.to_string().as_bytes(),
+            &RequestOverrides::default(),
+        )
+        .expect("fence command parses")
+        .expect("the named artifact's Filament clause checks");
+        let document = serde_json::to_value(result.value).expect("outcome JSON");
+        let items = document["items"].as_array().expect("fence report items");
+        let [item] = items.as_slice() else {
+            panic!("one authored Filament clause, got {document:#?}");
+        };
+        assert_eq!(item["clause"], "display");
+        assert_eq!(item["category"], "success");
 
         let mixed = serde_json::json!({
             "argv": [

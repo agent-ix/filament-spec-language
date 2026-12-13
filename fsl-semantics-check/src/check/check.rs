@@ -989,17 +989,32 @@ filament_semantic_value::debug_with_struct!(Scope, "Scope" { types: plain, model
 pub(crate) struct SourceScope<'a> {
     pub(crate) scope: &'a Scope,
     pub(crate) source: Option<&'a RawSourceRef>,
+    domain_owner: Option<&'a DeclarationKey>,
 }
 
 impl<'a> SourceScope<'a> {
+    fn domain_qualifier(&self, name: &str) -> Option<&'a DeclarationKey> {
+        self.domain_owner.filter(|_| name.contains("::"))
+    }
+
     /// Every type `name` binds in this unit; see [`Scope::named_types`].
     pub(crate) fn named_types(&self, name: &str) -> &'a [ValueType] {
-        self.scope.named_types(self.source, name)
+        match self.domain_qualifier(name) {
+            Some(owner) => self
+                .scope
+                .model_spellings
+                .domain_type(owner, name)
+                .map_or(&[], |binding| binding.types.as_slice()),
+            None => self.scope.named_types(self.source, name),
+        }
     }
 
     /// The unit `name` names in this unit; see [`Scope::unit_named`].
     pub(crate) fn unit_named(&self, name: &str) -> Option<filament_exact::UnitId> {
-        self.scope.unit_named(self.source, name)
+        match self.domain_qualifier(name) {
+            Some(owner) => self.scope.model_spellings.domain_unit(owner, name),
+            None => self.scope.unit_named(self.source, name),
+        }
     }
 
     /// The packages declaring the bare unit `name`; see
@@ -1011,15 +1026,37 @@ impl<'a> SourceScope<'a> {
     /// Whether `name` names an unbounded package Rational in this unit; see
     /// [`ModelSpellings::unbounded_rational`](super::model_spelling::ModelSpellings::unbounded_rational).
     pub(crate) fn unbounded_rational(&self, name: &str) -> bool {
-        self.scope
-            .model_spellings
-            .unbounded_rational(self.source, name)
+        let spellings = &self.scope.model_spellings;
+        match self.domain_qualifier(name) {
+            Some(owner) => spellings.domain_unbounded_rational(owner, name),
+            None => spellings.unbounded_rational(self.source, name),
+        }
     }
 
     /// The object type `name` names in this unit; see
     /// [`Scope::object_type_named`].
     pub(crate) fn object_type_named(&self, name: &str) -> Option<EffectiveId> {
-        self.scope.object_type_named(self.source, name)
+        match self.domain_qualifier(name) {
+            Some(owner) => self.scope.model_spellings.domain_type(owner, name)?.object.clone(),
+            None => self.scope.object_type_named(self.source, name),
+        }
+    }
+
+    fn variant_type_named(&self, name: &str) -> Option<&'a VariantTypeDeclaration> {
+        match self.domain_qualifier(name) {
+            Some(owner) => {
+                let binding = self.scope.model_spellings.domain_type(owner, name)?;
+                self.scope.variant_type(binding.variant.clone()?)
+            }
+            None => self.scope.variant_type_named(self.source, name),
+        }
+    }
+
+    fn variant_case_named(&self, name: &str) -> Option<(EnumShape, &'a EnumValue)> {
+        let (type_name, case) = name.rsplit_once("::")?;
+        let declared = self.variant_type_named(type_name)?;
+        let member = declared.members().iter().find(|value| value.case() == case)?;
+        Some((declared.shape(), member))
     }
 
     /// The selected package this unit binds its model alias `alias` to, for
@@ -1917,6 +1954,7 @@ impl Scope {
         SourceScope {
             scope: self,
             source,
+            domain_owner: None,
         }
     }
 
@@ -1991,22 +2029,6 @@ impl Scope {
                 self.variant_types.get(position)
             }
         }
-    }
-
-    /// The runtime member of the case `name` (`T::Case`), written in the
-    /// source unit `source`, names, with its variant type's enum shape.
-    pub(crate) fn variant_case_named(
-        &self,
-        source: Option<&RawSourceRef>,
-        name: &str,
-    ) -> Option<(EnumShape, &EnumValue)> {
-        let (type_name, case) = name.rsplit_once("::")?;
-        let declared = self.variant_type_named(source, type_name)?;
-        let member = declared
-            .members()
-            .iter()
-            .find(|value| value.case() == case)?;
-        Some((declared.shape(), member))
     }
 
     /// Whether `name` is the case name of some variant type.
@@ -2579,6 +2601,7 @@ struct Local {
 pub(crate) struct Typer<'a> {
     scope: &'a Scope,
     source_owner: Option<fsl_foundation::source::provenance::RawSourceRef>,
+    domain_owner: Option<&'a DeclarationKey>,
     complete_value: bool,
     /// Protocol captures still check divisor definedness before a profile
     /// refusal, as required by FR-381's total-initializer rule.
@@ -3363,6 +3386,7 @@ impl<'a> Typer<'a> {
         Self {
             scope,
             source_owner: None,
+            domain_owner: None,
             complete_value: scope.complete_value,
             protocol_capture_definedness: false,
             model_family: false,
@@ -3412,12 +3436,42 @@ impl<'a> Typer<'a> {
         self.source_owner.as_ref()
     }
 
+    #[must_use]
+    pub(crate) fn with_domain_owner(mut self, owner: Option<&'a DeclarationKey>) -> Self {
+        self.domain_owner = owner;
+        self
+    }
+
     /// The package scope as this pass's source unit reads its type names.
     pub(crate) fn source_scope(&self) -> SourceScope<'_> {
-        self.scope.in_source(self.source_owner.as_ref())
+        SourceScope {
+            domain_owner: self.domain_owner,
+            ..self.scope.in_source(self.source_owner.as_ref())
+        }
+    }
+
+    /// Admit a qualified expression target through its domain owner's namespace.
+    pub(crate) fn check_domain_qualifier(
+        &self,
+        name: &str,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        if let (Some(owner), Some((qualifier, _))) = (self.domain_owner, name.split_once("::")) {
+            if !self.scope.model_spellings.names_owner_namespace(owner, qualifier) {
+                return Err(refuse(location, CheckCause::MissingName(qualifier.to_owned())));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_domain_clause(&self) -> bool {
+        self.domain_owner.is_some()
     }
 
     pub(crate) fn imported(&self, qualifier: &str) -> Option<&'a super::AdmittedImport> {
+        if self.is_domain_clause() {
+            return None;
+        }
         let scope: &'a Scope = self.scope;
         scope.imported_for_source(self.source_owner.as_ref(), qualifier)
     }
@@ -4436,8 +4490,15 @@ impl<'a> Typer<'a> {
                 }
             }
         }
-        let members: Vec<(&EnumBinding, &EnumValue)> =
-            self.scope.enum_members_named(name).collect();
+        let members: Vec<(&EnumBinding, &EnumValue)> = if self
+            .source_scope()
+            .domain_qualifier(name)
+            .is_some()
+        {
+            Vec::new()
+        } else {
+            self.scope.enum_members_named(name).collect()
+        };
         match members.as_slice() {
             [(binding, member)] => {
                 // ADR-013 O-14/OQ-D: the literal's rank is its case's own
@@ -4474,10 +4535,8 @@ impl<'a> Typer<'a> {
         expected: Option<&ValueType>,
         location: &Location,
     ) -> Result<NodeDraft, SemanticCheckRefusal> {
-        if let Some((shape, member)) = self
-            .scope
-            .variant_case_named(self.source_owner.as_ref(), name)
-        {
+        let names = self.source_scope();
+        if let Some((shape, member)) = names.variant_case_named(name) {
             let rank = u32::try_from(member.position())
                 .expect("an admitted variant type has far fewer than u32::MAX members");
             return Ok(node(
@@ -4490,10 +4549,7 @@ impl<'a> Typer<'a> {
             ));
         }
         if let Some((type_name, case)) = name.rsplit_once("::") {
-            if let Some(declared) = self
-                .scope
-                .variant_type_named(self.source_owner.as_ref(), type_name)
-            {
+            if let Some(declared) = names.variant_type_named(type_name) {
                 let owner = declared
                     .name()
                     .rsplit("::")
@@ -4508,7 +4564,7 @@ impl<'a> Typer<'a> {
                     },
                 ));
             }
-            if self.scope.names_enum(type_name) {
+            if names.domain_qualifier(name).is_none() && self.scope.names_enum(type_name) {
                 // FR-317-AC-6 gives source enum members the same diagnostic
                 // as undeclared model variant cases.
                 return Err(refuse(
@@ -4518,6 +4574,14 @@ impl<'a> Typer<'a> {
                         case: case.to_owned(),
                     },
                 ));
+            }
+            if let Some(owner) = names.domain_qualifier(name) {
+                if let Some((_, member)) = type_name.split_once("::") {
+                    return Err(refuse(
+                        location,
+                        CheckCause::MissingName(format!("ix://{}/{member}", owner.package)),
+                    ));
+                }
             }
         }
         if self.signatures.declares(name)

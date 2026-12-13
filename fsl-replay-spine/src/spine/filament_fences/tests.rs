@@ -7,6 +7,7 @@ use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::source_map::{Layout, Segment, SourceMap};
 use fsl_foundation::{Setting, Source, SourceIdentity, Span};
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
 use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, FilamentFenceCheckCause};
@@ -61,10 +62,46 @@ fn tier() -> Entry {
     }
 }
 
+fn domain(id: &str, title: &str, members: &[&str]) -> Entry {
+    let mut text =
+        format!("---\nid: {id}\ntitle: {title}\nobject: domain\ntype: domain\nrelationships:\n");
+    for member in members {
+        text.push_str(&format!(
+            "  - target: ix://fixture/domain/{member}\n    type: contains\n"
+        ));
+    }
+    text.push_str(&format!(
+        "---\n# {title}\n\n## Bounded Context\n\nA domain for the inventory fence tests.\n"
+    ));
+    Entry {
+        path: format!("spec/functional/{id}.md"),
+        bytes: text.into_bytes(),
+    }
+}
+
 fn run(
     entries: &[Entry],
     limits: CheckLimits,
     cancel: &Cancel,
+) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
+    run_with_input(entries, limits, cancel, "Shop", ModelPackageInput::clone)
+}
+
+fn run_with_alias(
+    entries: &[Entry],
+    limits: CheckLimits,
+    cancel: &Cancel,
+    alias: &str,
+) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
+    run_with_input(entries, limits, cancel, alias, namespace_fixture_input)
+}
+
+fn run_with_input(
+    entries: &[Entry],
+    limits: CheckLimits,
+    cancel: &Cancel,
+    alias: &str,
+    input: fn(&ModelPackageInput) -> ModelPackageInput,
 ) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
     let artifacts: Vec<_> = entries
         .iter()
@@ -74,22 +111,7 @@ fn run(
             identity: SourceIdentity::new("test", format!("ix://test/{}", entry.path)),
         })
         .collect();
-    let module_roots = [PathBuf::from(MODULE)];
-    let intake_artifacts: Vec<_> = entries
-        .iter()
-        .map(|entry| fsl_model_intake::ArtifactInput {
-            path: &entry.path,
-            bytes: &entry.bytes,
-        })
-        .collect();
-    let admitted = fsl_model_intake::package_input_from_inventory(
-        std::path::Path::new(ROOT),
-        &intake_artifacts,
-        &module_roots,
-        limits.spine.model.intake.input_bytes,
-        cancel,
-    )
-    .map_err(|failure| match failure {
+    let admitted = admit(entries, limits, cancel).map_err(|failure| match failure {
         fsl_model_intake::InventoryPackageFailure::InputLimit(limit) => {
             fsl_foundation::diagnostic::StageFailure::Limit(limit)
         }
@@ -99,7 +121,7 @@ fn run(
         failure => {
             fsl_foundation::diagnostic::StageFailure::Refused(FilamentFenceCheckCause::Intake {
                 code: fsl_foundation::Code::InvalidModelBinding,
-                detail: failure.to_string(),
+                detail: format!("{failure:?}"),
             })
         }
     })?;
@@ -117,11 +139,61 @@ fn run(
         .collect();
     let request = FenceCheckRequest {
         inventory: &artifacts,
-        package: &admitted.input,
+        package: &input(&admitted.input),
         artifacts: &metadata,
-        alias: "Accounts",
+        alias,
     };
-    check_fences::<fsl_package::UseEmissionBudget>(&request, limits, cancel).map(|staged| staged.into_value())
+    check_fences::<fsl_package::UseEmissionBudget>(&request, limits, cancel)
+        .map(|staged| staged.into_value())
+}
+
+/// Qualified-scope tests start with neutral FCD input. The pinned frontend
+/// supplies namespace members and still emits their authoring edges as
+/// navigable relationships. PLAT-34 owns fixing that producer projection.
+fn namespace_fixture_input(input: &ModelPackageInput) -> ModelPackageInput {
+    let mut documents = Vec::new();
+    for (_, document) in input.iter() {
+        let mut tree = document.tree().clone();
+        for definition in tree["types"]
+            .as_array_mut()
+            .expect("authored type definitions")
+        {
+            if definition["kind"]["name"] == "domain" {
+                let definition = definition.as_object_mut().expect("namespace definition");
+                if let Some(relations) = definition.remove("relationships") {
+                    assert!(relations
+                        .as_array()
+                        .expect("membership authoring edges")
+                        .iter()
+                        .all(|relation| relation["sourceEnd"]["role"] == "contains"));
+                }
+            }
+        }
+        documents.push(serde_json::to_vec(&tree).expect("neutral fixture bytes"));
+    }
+    fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
+        .expect("valid neutral package containing namespace members")
+}
+
+fn admit(
+    entries: &[Entry],
+    limits: CheckLimits,
+    cancel: &Cancel,
+) -> Result<fsl_model_intake::InventoryPackage, fsl_model_intake::InventoryPackageFailure> {
+    let inventory: Vec<_> = entries
+        .iter()
+        .map(|entry| fsl_model_intake::ArtifactInput {
+            path: &entry.path,
+            bytes: &entry.bytes,
+        })
+        .collect();
+    fsl_model_intake::package_input_from_inventory(
+        std::path::Path::new(ROOT),
+        &inventory,
+        &[PathBuf::from(MODULE)],
+        limits.spine.model.intake.input_bytes,
+        cancel,
+    )
 }
 
 fn clauses() -> Vec<(&'static str, &'static str)> {
@@ -249,9 +321,11 @@ fn enumeration_references_are_checked_against_the_bundle() {
         "enum_sequence_query",
         "let tiers: Sequence<Accounts::tier>[1, 1] = sequence[Accounts::tier::Gold] in size(filter(x in tiers: true)) = 1",
     ));
-    source_clauses.push(("unsupported_object_navigation", "deref(self).verified"));
-    let entries = inventory(account(&source_clauses, false), Some(tier()));
-    let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
+    source_clauses.push(("object_navigation", "deref(self).verified"));
+    let mut entries = inventory(account(&source_clauses, false), Some(tier()));
+    entries.push(domain("Accounts", "AccountContext", &["account"]));
+    let report = run_with_alias(&entries, CheckLimits::default(), &Cancel::new(), "Shop")
+        .expect("inventory intake");
     assert_eq!(report.fences.len(), 5);
     assert!(
         report.fences[..2]
@@ -265,24 +339,314 @@ fn enumeration_references_are_checked_against_the_bundle() {
     assert_eq!(report.fences[3].category, Category::Success);
     assert!(report.fences[3].diagnostics.is_empty());
 
-    let Some(diagnostic) = report.fences[4].diagnostics.first() else {
-        panic!(
-            "expected unsupported object navigation: {:#?}",
-            report.fences[4]
-        );
-    };
-    let diagnostic = &diagnostic.diagnostic;
     assert_eq!(
-        diagnostic.code(),
-        "unsupported_construct",
+        report.fences[4].category,
+        Category::Success,
         "unexpected object-navigation result: {:#?}",
         report.fences[4]
     );
+    assert!(report.fences[4].diagnostics.is_empty());
+}
+
+#[test]
+#[trace("FR-355-AC-11", "FR-366-AC-13", "FSpec-FR-470-AC-3")]
+fn owner_namespace_and_refusal_loci_do_not_depend_on_the_inventory_alias() {
+    let mut entries = inventory(
+        account(
+            &[
+                (
+                    "admitted_namespace",
+                    "Accounts::tier::Gold = Accounts::tier::Gold",
+                ),
+                ("first_importer", "Shop::tier::Gold = Accounts::tier::Gold"),
+                (
+                    "second_importer",
+                    "External::tier::Gold = Accounts::tier::Gold",
+                ),
+                (
+                    "display_title",
+                    "AccountContext::tier::Gold = Accounts::tier::Gold",
+                ),
+                (
+                    "foreign_owner",
+                    "Billing::tier::Gold = Accounts::tier::Gold",
+                ),
+            ],
+            true,
+        ),
+        Some(tier()),
+    );
+    entries.extend([
+        domain("Accounts", "AccountContext", &["account"]),
+        domain("Billing", "BillingContext", &["tier"]),
+    ]);
+    let limits = CheckLimits::default();
+    let cancel = Cancel::new();
+    let shop = run_with_alias(&entries, limits, &cancel, "Shop").expect("inventory as Shop");
+    let external =
+        run_with_alias(&entries, limits, &cancel, "External").expect("inventory as External");
+    assert_eq!(shop, external);
+    assert_eq!(shop.fences.len(), 5);
+    assert_eq!(shop.fences[0].category, Category::Success);
+    for (fence, qualifier) in
+        shop.fences[1..]
+            .iter()
+            .zip(["Shop", "External", "AccountContext", "Billing"])
+    {
+        let [diagnostic] = fence.diagnostics.as_slice() else {
+            panic!("one unresolved qualifier for {fence:#?}");
+        };
+        assert_eq!(diagnostic.diagnostic.code(), "missing_declaration");
+        assert_eq!(diagnostic.diagnostic.cause(), Some("missing-name"));
+        assert!(
+            diagnostic.diagnostic.message().contains(&format!("`{qualifier}`")),
+            "unresolved qualifier missing from the refusal: {diagnostic:#?}"
+        );
+        assert!(
+            matches!(
+                diagnostic.diagnostic.locus(),
+                Some(crate::OutcomeLocus::Located { file, span })
+                    if file == &entries[1].path && span.start.line == fence.first_line
+                        && span.start.column == 1 && span.end.column == qualifier.len() + 1
+            ),
+            "{qualifier} was not located at its authored token: {diagnostic:#?}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-366-AC-13", "FSpec-FR-470-AC-1", "FSpec-FR-470-AC-3")]
+fn native_selection_carries_the_same_case_keys_under_both_aliases() {
+    use crate::spine::{check, parse, select, DependencyInput, ParseRequest, UnitCheckOptions};
+    use filament_checked::node::{CheckedLiteral, NodeKind};
+    use filament_exact::Value;
+
+    let limits = CheckLimits::default();
+    let cancel = Cancel::new();
+    let assert_case = |case_qualifier: &str, alias: &str| {
+        let body = format!("{case_qualifier}::tier::Gold = {case_qualifier}::tier::Gold");
+        let mut entries = inventory(account(&[("GoldCase", &body)], false), Some(tier()));
+        entries.push(domain("Accounts", "AccountContext", &["account"]));
+        entries.push(domain("Billing", "BillingContext", &["tier"]));
+        let admitted = admit(&entries, limits, &cancel).expect("package of authored clauses");
+        let unit = format!(
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel {alias} = \"fixture/domain\";\n"
+        );
+        let identity = SourceIdentity::new("test", "carried");
+        let parsed = parse(
+            &ParseRequest {
+                source: &identity,
+                path: "carried.native",
+                bytes: unit.as_bytes(),
+            },
+            limits.spine.source,
+            &cancel,
+        )
+        .expect("unit parses")
+        .into_value();
+        let package = namespace_fixture_input(&admitted.input);
+        let models = select(&parsed, &package, limits.spine.model, &cancel)
+            .expect("carried clause parses")
+            .into_value();
+        check::<fsl_package::UseEmissionBudget>(
+            &parsed,
+            UnitCheckOptions::new(
+                "carried".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits.spine,
+                &cancel,
+            ),
+        )
+    };
+    let mut prior = None;
+    for alias in ["Shop", "External"] {
+        let checked = assert_case("Accounts", alias).expect("owner namespace checks");
+        let invariants = checked
+            .value()
+            .package()
+            .checker_record()
+            .checked()
+            .type_invariants();
+        let [invariant] = invariants else {
+            panic!("one carried invariant: {invariants:?}");
+        };
+        assert_eq!(
+            invariant.clause().node,
+            "ix://fixture/domain/account/GoldCase"
+        );
+        let keys: Vec<_> = invariant
+            .body()
+            .children()
+            .into_iter()
+            .filter_map(|node| match node.kind() {
+                NodeKind::Literal(CheckedLiteral(Value::Enum(value))) => {
+                    Some(value.variant().clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0], keys[1]);
+        let graph = checked.value().package().checker_record().semantic_graph();
+        assert!(graph.selected_model_enum_members().any(|(_, member)| {
+            member.selected_document.as_ref() == "fixture/domain"
+                && member.member_original_identity.as_ref() == "ix://fixture/domain/variant/tier-Gold"
+                && member.variant == keys[0]
+        }));
+        if let Some(prior) = prior.replace(keys.clone()) {
+            assert_eq!(keys, prior);
+        }
+        for wrong in ["Shop", "External", "AccountContext", "Billing"] {
+            let error = assert_case(wrong, alias).expect_err("foreign qualifier refuses");
+            let fsl_foundation::diagnostic::StageFailure::Refused(refusal) = error else {
+                panic!("expected a typed refusal, got {error:?}");
+            };
+            let super::CompileRefusal::Check { refusals } = refusal.as_ref() else {
+                panic!("expected an S3 refusal, got {refusal:?}");
+            };
+            assert_eq!(refusals.len(), 1);
+            let refusal = &refusals[0];
+            assert_eq!(
+                refusal.type_invariant_clause().unwrap().node,
+                "ix://fixture/domain/account/GoldCase"
+            );
+            assert!(
+                matches!(
+                    refusal.type_invariant_cause(),
+                    Some(fsl_semantics::check::CheckCause::MissingName(segment)) if segment == wrong
+                ),
+                "{refusal:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[trace(
+    "FR-355-AC-11",
+    "FR-103-AC-15",
+    "FSpec-FR-470-AC-9",
+    "FSpec-FR-470-AC-10"
+)]
+fn inventory_checks_record_and_machine_invariants_guards_and_contracts() {
+    let mut entries = inventory(account(&clauses(), false), Some(tier()));
+    entries.push(domain(
+        "Accounts",
+        "AccountContext",
+        &["account", "credit", "lifecycle"],
+    ));
+    entries.push(Entry {
+        path: "spec/functional/credit.md".to_owned(),
+        bytes: br#"---
+id: credit
+title: Credit
+object: value_object
+type: value_object
+---
+# Credit
+
+## Properties
+
+| Field | Type | Multiplicity | Constraints |
+|-------|------|--------------|-------------|
+| amount | Integer | 1 | |
+
+## Invariants
+
+### PositiveAmount
+
+```filament
+self.amount >= 0 and Accounts::tier::Gold = Accounts::tier::Gold
+```
+"#
+        .to_vec(),
+    });
+    entries.push(Entry {
+        path: "spec/functional/lifecycle.md".to_owned(),
+        bytes: br#"---
+id: lifecycle
+title: Lifecycle
+object: state_machine
+type: state_machine
+---
+# Lifecycle
+
+## Properties
+
+| Field | Type | Multiplicity | Constraints |
+|-------|------|--------------|-------------|
+| ready | Boolean | 1 | |
+
+## Invariants
+
+### Ready
+
+```filament
+self.ready implies Accounts::tier::Gold = Accounts::tier::Gold
+```
+
+### FinishGuard
+
+```filament
+self.ready and Accounts::tier::Gold = Accounts::tier::Gold
+```
+
+### Finished
+
+```filament
+pre(self.ready) implies Accounts::tier::Gold = Accounts::tier::Gold
+```
+
+## Operations
+
+### finish
+
+Finish the lifecycle.
+
+Post: Finished
+
+## States
+
+| State | Description |
+|-------|-------------|
+| Open | Open |
+| Closed | Closed |
+
+## Transitions
+
+| From | To | Trigger | Guard | Emits |
+|------|----|---------|-------|-------|
+| Open | Closed | finish | FinishGuard | |
+"#
+        .to_vec(),
+    });
+    let limits = CheckLimits::default();
+    let cancel = Cancel::new();
+    let first = run_with_alias(&entries, limits, &cancel, "Shop").expect("four authored roles");
+    let second = run_with_alias(&entries, limits, &cancel, "External").expect("second alias");
+    assert_eq!(first, second);
     assert_eq!(
-        diagnostic.cause(),
-        Some("expression-form"),
-        "unexpected object-navigation cause: {:#?}",
-        report.fences[4]
+        first
+            .fences
+            .iter()
+            .map(|fence| fence.clause.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "first_order_requires_verification",
+            "suspension_has_timestamp",
+            "PositiveAmount",
+            "Ready",
+            "FinishGuard",
+            "Finished",
+        ],
+    );
+    assert!(
+        first
+            .fences
+            .iter()
+            .all(|fence| fence.category == Category::Success && fence.diagnostics.is_empty()),
+        "{first:#?}"
     );
 }
 

@@ -55,6 +55,7 @@ impl TypeInvariantDeclaration {
     pub(crate) fn view(&self) -> ClauseView<'_> {
         ClauseView {
             source_owner: None,
+            domain_owner: Some(&self.invariant.owner),
             kind: StateClauseKind::Invariant,
             complete_value: false,
             context: Some(self.context.clone()),

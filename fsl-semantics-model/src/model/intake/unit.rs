@@ -319,6 +319,69 @@ impl SelectedModels {
         })
     }
 
+    /// Attach just the authored clause identified by a verified inventory fence.
+    /// The other clauses remain unparsed so a refusal is local to this fence.
+    pub fn with_inventory_clause(
+        mut self,
+        owner: &DeclarationKey,
+        clause_id: &str,
+        expression: Expression,
+    ) -> Option<Self> {
+        let entry = self.entries.iter_mut().find(|entry| {
+            entry.view.domain_package().model_selection.identity == owner.package
+        })?;
+        let clauses = entry
+            .view
+            .domain_package()
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                DomainPackageRecord::Clause(clause) if &clause.owner == owner => Some(clause),
+                _ => None,
+            });
+        let (position, clause) = clauses.enumerate().find(|(_, clause)| {
+            crate::model::intake::member_identity_name(&owner.node, &clause.key.node)
+                == Some(clause_id)
+        })?;
+        match entry.view.type_clause_roles().role(&clause.key)? {
+            ClauseRole::Invariant | ClauseRole::Guard => {
+                entry.type_invariants.push(ParsedTypeInvariant {
+                    clause: clause.key.clone(),
+                    owner: owner.clone(),
+                    position,
+                    expression,
+                });
+            }
+            ClauseRole::Contract => {
+                for record in &entry.view.domain_package().records {
+                    let DomainPackageRecord::OperationMember(operation) = record else {
+                        continue;
+                    };
+                    for (kind, entries) in [
+                        (OperationClauseKind::Requires, &operation.requires),
+                        (OperationClauseKind::Ensures, &operation.ensures),
+                    ] {
+                        entry.operation_clauses.extend(
+                            entries
+                                .iter()
+                                .filter(|entry| entry.clause == clause.key)
+                                .map(|entry| ParsedOperationClause {
+                                    operation: operation.key.clone(),
+                                    kind,
+                                    position: entry.position,
+                                    artifact: entry.artifact.clone(),
+                                    span: entry.span,
+                                    expression: expression.clone(),
+                                }),
+                        );
+                    }
+                }
+            }
+            ClauseRole::Unevaluated => return None,
+        }
+        Some(self)
+    }
+
     /// The work the operation has consumed so far, for one limit kind.
     pub fn consumed(&self, kind: crate::model::accounting::NormalizationLimitKind) -> u64 {
         self.meter.consumed(kind)
