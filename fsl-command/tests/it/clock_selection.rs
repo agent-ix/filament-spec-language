@@ -149,6 +149,89 @@ fn refusal(output: &Output) -> Value {
     serde_json::from_slice(&output.stderr).expect("a refusal envelope")
 }
 
+#[trace("FR-503-AC-8", "FR-640-AC-3", "FR-933-AC-3")]
+#[test]
+fn a_later_named_clock_refusal_preserves_the_kept_state_clause() {
+    use fsl_command::command::{self, CheckInputs, RunCause};
+    use fsl_replay::spine::CompileRefusal;
+
+    let directory = tempfile::tempdir().unwrap();
+    let clean = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        profile t = \"filament.temporal.timed/v1\";\n\
+        dimension Time; unit ms : Time = rational(1, 1000);\n\
+        record Reading { level: Int[0, 9]; }\n\
+        object State { level: Int[0, 9]; }\n\
+        temporal Due using t over (r: Reading) clock \"plant\" on origin { eventually[0,2] holds(true) }\n";
+    let combined = format!("{clean}invariant Bad using v on State at current {{ self.level }}\n");
+    for (clocks, clock_cause) in [
+        (json!({}), "missing-clock-selection"),
+        (
+            json!({"plant": {"kind": "event_position", "sequence_authority": "events"}}),
+            "clock-kind-mismatch",
+        ),
+    ] {
+        let control = write(
+            directory.path(),
+            clean,
+            "compile.json",
+            &compile_request(clocks.clone()),
+        );
+        let control = compile_file(&control);
+        let control = refusal(&control);
+        assert_eq!(control["stage"], "emit", "{control}");
+        assert_eq!(control["details"]["cause"], clock_cause, "{control}");
+
+        let path = write(
+            directory.path(),
+            &combined,
+            "compile.json",
+            &compile_request(clocks),
+        );
+        let error = command::compile(&command::CompileRequest::new(&path))
+            .err()
+            .expect("the state clause and the clock both refuse");
+        let RunCause::Spine(failure) = &error.cause else {
+            panic!("checker refusal: {error:?}");
+        };
+        let CompileRefusal::Check { refusals } = &failure.refusal else {
+            panic!("the later clock cannot replace the earlier clause: {error:?}");
+        };
+        assert_eq!(refusals.len(), 2, "{refusals:?}");
+        assert_eq!(
+            refusals[0].cause.cause(),
+            Some("non-boolean-root"),
+            "{refusals:?}"
+        );
+        assert_eq!(refusals[1].cause.cause(), Some(clock_cause), "{refusals:?}");
+        let compiled: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(
+                &error.outcome_document(fsl_replay::Operation::Package),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let diagnostics = compiled["diagnostics"]
+            .as_array()
+            .expect("compile diagnostics");
+        assert_eq!(diagnostics.len(), 2, "{compiled}");
+        assert_eq!(diagnostics[0]["cause"], "non-boolean-root", "{compiled}");
+        assert_eq!(diagnostics[1]["cause"], clock_cause, "{compiled}");
+        let checked = command::check_outcome(
+            &directory.path().join("unit.native"),
+            &CheckInputs::default(),
+        );
+        let checked: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(checked.document()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            checked["diagnostics"][0]["cause"], "non-boolean-root",
+            "{checked}"
+        );
+    }
+}
+
 /// FR-640-AC-1 (TC-1660): `clocks` configures the event-position,
 /// fixed-sample and timestamped-event clocks of record-subject clauses by
 /// clock name, in one unit that mixes the three profiles and in units of one

@@ -346,8 +346,10 @@ pub(in crate::check) fn check(
     // of the checks"); one whose abstract side is a protocol subject
     // waits for the checked protocol clauses as a whole; its refusals do
     // not stop the unit before the clauses are checked.
+    let mut unit_refusals = Vec::new();
     let outcome = check_model_refinements(&mut typing, &mut refinements).and_then(|()| {
-        let (clauses, unit_refusals) = gate(&mut typing, &mut refinements, clauses)?;
+        let (clauses, kept) = gate(&mut typing, &mut refinements, clauses)?;
+        unit_refusals = kept;
         let access_views = access_views(typing.unit, model_inputs.as_ref());
         admit_model_types(
             model_inputs,
@@ -363,11 +365,14 @@ pub(in crate::check) fn check(
             &remaining.regions,
             protocol_check_refusals,
         )?;
-        Ok((protocols, clauses, unit_refusals, access_views))
+        Ok((protocols, clauses, access_views))
     });
-    let (checked, clauses, unit_refusals, access_views) = match outcome {
+    let (checked, clauses, access_views) = match outcome {
         Ok(found) => found,
-        Err(found) => return Err(with_deferred(found, refinements.deferred())),
+        Err(found) => {
+            unit_refusals.extend(with_deferred(found, refinements.deferred()));
+            return Err(unit_refusals);
+        }
     };
     let (mut refinements, selected_protocols): (Vec<_>, Vec<_>) =
         finish_refinements(&mut typing, refinements, &checked)

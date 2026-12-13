@@ -226,7 +226,7 @@ fn each_policy_makes_a_fixed_number_of_charges() {
 /// Units with defects in different stages: each of the three policies
 /// reports exactly this list, in this order. The strict list leads with the
 /// refused protocol's own refusal and ends at the refinements.
-#[trace("TC-541", "FR-136-AC-8")]
+#[trace("TC-541", "FR-136-AC-8", "FR-503-AC-8")]
 #[test]
 fn defects_in_different_stages_report_in_a_fixed_order_under_each_policy() {
     const CLAUSE: &str = "error InvalidModelBinding/conflicting-binding sc";
@@ -249,7 +249,7 @@ fn defects_in_different_stages_report_in_a_fixed_order_under_each_policy() {
         ),
         (
             BAD_INVARIANT.to_owned() + &protocols + BAD_TEMPORAL,
-            [&[INVALID], &[INVALID], &[LATE]],
+            [&[INVALID], &[INVALID], &[INVALID, LATE]],
         ),
         (
             BAD_INVARIANT.to_owned() + &protocols,
@@ -257,7 +257,7 @@ fn defects_in_different_stages_report_in_a_fixed_order_under_each_policy() {
         ),
         (
             BAD_INVARIANT.to_owned() + &protocols + &rows,
-            [&[INVALID, ROW], &[INVALID, ROW], &[ROW]],
+            [&[INVALID, ROW], &[INVALID, ROW], &[INVALID, ROW]],
         ),
         (
             BAD_FUNCTION.to_owned() + BAD_INVARIANT + &broken_fill() + BAD_TEMPORAL,
@@ -276,6 +276,62 @@ fn defects_in_different_stages_report_in_a_fixed_order_under_each_policy() {
             assert_eq!(reported(&text, entry), expected, "{text}");
         }
     }
+}
+
+/// A later meter stop must remain in the error list beside the kept clause.
+#[trace("FR-503-AC-8")]
+#[test]
+fn a_reached_work_budget_keeps_the_refused_state_clause() {
+    let text = header(true) + BAD_INVARIANT + FUNCTION + TEMPORAL + &fill("") + &refinement(ROWS);
+    for budget in [16, 32, 64] {
+        let refusals = assembled(&text)
+            .check_with_protocol_continuation_and_cancel(
+                CheckMode::Linked,
+                CheckingLimits::default().with_work_budget(budget),
+                &crate::check::test_support::ZeroRewardEvaluator,
+                &Cancel::new(),
+            )
+            .expect_err("the later stages reach the work budget");
+        assert_eq!(
+            refusals[0].cause.cause(),
+            Some("non-boolean-root"),
+            "{refusals:?}"
+        );
+        assert_eq!(
+            refusals
+                .iter()
+                .filter(|refusal| refusal.cause.cause() == Some("non-boolean-root"))
+                .count(),
+            1,
+            "{refusals:?}"
+        );
+        assert!(
+            matches!(
+                refusals.last().map(|refusal| refusal.cause.unwrapped()),
+                Some(CheckCause::ResourceExhausted(_))
+            ),
+            "{refusals:?}"
+        );
+    }
+}
+
+/// An assembled graph's own checks cannot replace the kept clause refusal.
+#[trace("FR-503-AC-8")]
+#[test]
+fn graph_checks_keep_the_refused_state_clause() {
+    let text = header(true)
+        + BAD_INVARIANT
+        + SOLO
+        + "abstraction Bindings using v { type M::Absent to \"missing::Type\"; }\n";
+    let text = text.replace("filament.value.complete/v1", "filament.model.complete/v1");
+    let after = checked_through(assembled(&text), Entry::Continuation, &Cancel::new())
+        .expect_err("the assembled graph cannot resolve the abstraction binding");
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert_eq!(after[0].cause.cause(), Some("non-boolean-root"));
+    assert!(
+        matches!(after[1].cause.unwrapped(), CheckCause::Abstraction(_)),
+        "{after:?}"
+    );
 }
 
 /// The continuation policy keeps checking past a refused state clause: the

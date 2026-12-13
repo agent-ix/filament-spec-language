@@ -723,13 +723,37 @@ fn model_configuration(
     }
 }
 
+/// Resolve a missing S3 clock against the by-name request: a supplied member
+/// of another kind is a kind mismatch, including in a later refusal.
+pub(crate) fn normalize_check_clock_refusals(
+    clocks: &RequestClocks,
+    refusals: &mut [fsl_semantics::check::SemanticCheckRefusal],
+) {
+    use fsl_semantics::check::{CheckCause, ClockSelectionFault, TemporalCause};
+
+    for refusal in refusals {
+        let CheckCause::Temporal(cause) = &mut *refusal.cause else {
+            continue;
+        };
+        let TemporalCause::ClockSelection { fault, clock, .. } = &mut **cause else {
+            continue;
+        };
+        if matches!(fault, ClockSelectionFault::MissingClockSelection) {
+            if let Some(member) = clocks.get(clock) {
+                *fault = ClockSelectionFault::ClockKindMismatch {
+                    supplied: clock_kind(member),
+                };
+            }
+        }
+    }
+}
+
 /// FR-640, FR-933: the stage-`emit` clock-selection refusal of a check
 /// refusal `refusal` that S3 gave a role-clock timed clause for want of a
 /// fitting `timed` configuration, when the request's `clocks` member is the
 /// configuration's source; `None` for any other refusal. A member S3 did not
-/// read (of another kind) is the declaration's kind mismatch.
+/// read (of another kind) is normalized before this projection.
 pub(crate) fn check_clock_refusal(
-    clocks: &RequestClocks,
     refusal: &fsl_semantics::check::SemanticCheckRefusal,
     regions: &fsl_semantics::check::DeclarationRegions,
 ) -> Option<Box<CompileRefusal>> {
@@ -749,14 +773,9 @@ pub(crate) fn check_clock_refusal(
         return None;
     };
     let (cause, supplied, unit) = match fault {
-        ClockSelectionFault::MissingClockSelection => match clocks.get(clock) {
-            Some(member) => (
-                ClockSelectionCause::ClockKindMismatch,
-                Some(clock_kind(member)),
-                None,
-            ),
-            None => (ClockSelectionCause::MissingClockSelection, None, None),
-        },
+        ClockSelectionFault::MissingClockSelection => {
+            (ClockSelectionCause::MissingClockSelection, None, None)
+        }
         ClockSelectionFault::ClockKindMismatch { supplied } => (
             ClockSelectionCause::ClockKindMismatch,
             Some(*supplied),
