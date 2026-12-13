@@ -1215,11 +1215,12 @@ action transport, second reward expression or new unit algebra is added.
   use FR-202's separate lower-certificate counterexample role; it does not
   serialize infinity as a finite exact result value or settle the false claim as
   unsupported.
-- Either workload bound side SHALL be checked inclusively at the initial
-  complete key under existing S3 expected-reward admission. For a minimum
-  or maximum over admitted initial roots, the checker SHALL retain every
-  root and select that actual extremum, with positive infinity greater than
-  every finite value. In particular,
+- Either workload bound side SHALL be checked inclusively under existing S3
+  expected-reward admission. Over admitted initial roots the checker SHALL
+  retain every root and select the actual extremum, with positive infinity
+  greater than every finite value: the minimum or maximum the claim's
+  optimization names, and under a plain workload the least root value for
+  `>=` and the greatest for `<=` (FR-203). In particular,
   zero is a valid expected-reward threshold; the probability-threshold
   endpoint policy SHALL NOT be imposed on reward bounds. Wrong values
   SHALL reject `InequalityFails`, wrong ranks `RankBroken`, and an otherwise
