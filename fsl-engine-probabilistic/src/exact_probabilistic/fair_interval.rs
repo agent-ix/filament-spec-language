@@ -21,7 +21,7 @@ use super::{
 /// derives them; the numeric reachability interval is then produced by FR-198's
 /// outward-rounded solver.
 #[implements("FR-200-AC-11")]
-#[implements("FR-198-AC-4", "FR-203-AC-23")]
+#[implements("FR-198-AC-8", "FR-203-AC-23")]
 pub fn decide_fair_reachability_threshold(
     product: &ProbProduct,
     target: &[bool],
