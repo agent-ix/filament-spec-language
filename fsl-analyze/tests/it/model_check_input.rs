@@ -420,11 +420,12 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     }
 }
 
-/// The dense reader retains a derived unit's nominal conversion chain and
-/// accepts a clock guard over a directly declared unit.
-#[trace("FR-940-AC-6", "FR-230-AC-5")]
+/// A derived time unit is a timed definition the direct dense reader does not
+/// reconstruct, so it publishes no partial table; a clock guard over a direct
+/// unit is read, as the package route's timed guards are.
+#[trace("FR-940-AC-6")]
 #[test]
-fn package_direct_dense_reader_preserves_derived_units_and_reads_timed_guards() {
+fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
     for (body, direct) in [
         (crate::timed_world::DENSE.to_owned(), false),
         (
@@ -468,36 +469,17 @@ fn package_direct_dense_reader_preserves_derived_units_and_reads_timed_guards() 
         };
         let bare = bare(&handoff);
         let read =
-            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
-                .expect("derived dense units and direct timed guards are readable");
-        let (_, sources) = bare
-            .direct_dense_tables(read.refinement_model())
-            .expect("dense tables");
-        let source = &sources[0];
-        assert_eq!(source.nominal_nodes.len(), if direct { 2 } else { 3 });
-        let unit = source
-            .nominal_nodes
-            .iter()
-            .find(|node| &node.key == read.input().time_sources[0].unit_node())
-            .expect("the selected ms unit");
-        let Some(fsl_semantics::value::nominal_payload::NominalPayload::Unit(payload)) =
-            unit.nominal_payload()
-        else {
-            panic!("the selected unit retains its conversion");
-        };
-        let factor = filament_exact::Rational::new(
-            filament_exact::Integer::from(1_i64),
-            filament_exact::Integer::from(if direct { 1_i64 } else { 1000_i64 }),
-        )
-        .expect("the exact conversion factor");
-        assert_eq!(payload.factor(), &factor);
-        assert!(payload.offset().is_zero());
-        assert_eq!(payload.target().is_some(), !direct);
-        if let Some(target) = payload.target() {
-            assert!(
-                source.nominal_nodes.iter().any(|node| &node.key == target),
-                "the original target unit remains in the nominal chain"
-            );
+            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default());
+        if direct {
+            assert!(read.is_ok(), "the direct guard is read: {:?}", read.err());
+        } else {
+            assert!(matches!(
+                read,
+                Err(fsl_eval::simulation::model::PendingPackageForm::Form {
+                    form: fsl_package::UnreadModelForm::TimedModel,
+                    ..
+                })
+            ));
         }
         assert!(
             PackageModelInput::of_timed_trace(
