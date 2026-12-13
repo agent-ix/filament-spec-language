@@ -16,7 +16,7 @@ each refusal at the artifact's path, line and column, keeps checking after a
 refusal, ignores fences of other languages, and is deterministic and
 cancellable.
 
-Scope: FR-355-AC-1 to FR-355-AC-11.
+Scope: FR-355-AC-1 to FR-355-AC-12.
 
 ## Test Procedure
 
@@ -64,6 +64,9 @@ inventory's model alias unless specified.
     in `Accounts`. Check under `Shop` and `External`. In separate fences
     substitute either import alias, the namespace display title, or the id
     of a namespace that lists another owner.
+12. Run the argv adapter and the command library call over the same
+    explicit files and aliases. Call the library once with no artifacts and
+    once with no module roots.
 
 Tag the tests `#[trace("TC-901", "FR-355-AC-n")]`.
 
@@ -98,3 +101,5 @@ Tag the tests `#[trace("TC-901", "FR-355-AC-n")]`.
   diagnostic loci. The qualified names through `Accounts` and each owner
   and role check. The unauthorized qualifiers refuse at their authored
   tokens.
+- Step 12: the two entries return equal outcomes. Each empty selection
+  returns a command refusal.

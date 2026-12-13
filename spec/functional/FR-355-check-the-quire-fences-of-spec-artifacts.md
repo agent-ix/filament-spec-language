@@ -51,6 +51,10 @@ are shared with FSpec FR-470.
   module identity.
 - `alias`: the caller's model selection alias (FR-056). A domain clause
   resolves its own namespace independently of this alias (FSpec FR-470).
+- The command layer exposes the same inventory operation to a library
+  caller with a root, at least one module root, at least one relative
+  artifact path, and the alias. The entry is available when Filament
+  extraction is enabled and the caller needs no request file.
 - `limits`: FR-056's `ModelNormalizationLimitsV1` and the S1 to S3 stage
   limits, each caller-configurable with its published default (ADR-029
   LC-4).
@@ -125,6 +129,7 @@ limit, and `StageFailure::Cancelled` when the run is cancelled.
 | FR-355-AC-9 | `check_fences` and its callees read no filesystem path, process environment, clock, or search location beyond the operation's explicit inputs. | Inspection |
 | FR-355-AC-10 | An inventory with an invalid clause tag (`quire`, `fsl`, `Filament`, `QUIRE`, empty, unknown or malformed namespaced) under `Invariants`, alone or beside a valid `filament` fence, returns a typed whole-inventory refusal and no `FenceReport`. Accepted Filament fences keep the original clause id, source identity and mapped span; generated synthetic identities use `#filament-N`, never `#quire-N`. Nonsemantic Notes fences and valid carried-language clauses do not become Filament results. | Test |
 | FR-355-AC-11 | An inventory with an object, a record value type and a state machine checks each owner's authored invariant. Aliases `Shop` and `External` yield equal results and original fence loci. A namespace title, an importer alias or a namespace that does not list the owner refuses `missing-name` at the authored qualifier. | Test |
+| FR-355-AC-12 | The command library entry and the argv adapter return equal serialized outcomes and exit codes for the same explicit root, module roots, artifact paths and alias. The library entry retains the typed outcome, including when inventory intake refuses. An empty artifact or module-root selection refuses the command request before the library reads any files. | Test (TC-901) |
 
 ## Dependencies
 
