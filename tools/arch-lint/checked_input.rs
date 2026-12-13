@@ -1846,10 +1846,10 @@ mod tests {
         );
     }
 
-    /// TC-745 step 4: the unedited workspace reports its real findings, and
-    /// a planted signature is reported alongside them.
+    /// TC-745 keeps the real workspace findings visible, and a planted
+    /// signature still fails the gate alongside them.
     #[test]
-    #[trace("TC-745", "FR-270-AC-4")]
+    #[trace("TC-745", "FR-270-AC-1")]
     fn tc_745_the_workspace_and_an_independent_plant_are_reported() {
         let findings = baseline_findings();
         let actual: BTreeSet<_> = findings
@@ -1872,6 +1872,11 @@ mod tests {
                 ),
             ]),
             "these are the unedited workspace's real findings"
+        );
+        assert_eq!(
+            findings.len(),
+            actual.len(),
+            "no unrelated workspace findings are hidden by this control"
         );
 
         let workspace_error = run(&workspace_root())
