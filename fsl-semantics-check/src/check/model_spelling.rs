@@ -185,6 +185,7 @@ impl ModelSpellings {
 
     /// The one package and member reachable through an owner's self alias.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-103-AC-15", "FR-366-AC-13", "FSpec-FR-470-AC-3")]
     fn domain_member<'p, 'n>(
         &'p self,
         owner: &DeclarationKey,

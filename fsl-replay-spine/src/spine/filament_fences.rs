@@ -136,6 +136,7 @@ impl FilamentFenceCheckCause {
     "FR-355-AC-8",
     "FR-355-AC-9",
     "FR-355-AC-10",
+    "FR-355-AC-11"
 )]
 pub fn check_fences<W: super::SourceWriter>(
     request: &FenceCheckRequest<'_>,
@@ -514,6 +515,7 @@ fn result_for_failure(
     }
 }
 
+#[implements("FR-355-AC-2", "FR-355-AC-4")]
 fn malformed_clause(refusal: ClauseTextRefusal) -> (Category, OutcomeDiagnostic, Option<Span>) {
     let (refusal, span) = match refusal {
         ClauseTextRefusal::Source(diagnostic) => {
@@ -553,6 +555,7 @@ fn malformed_clause(refusal: ClauseTextRefusal) -> (Category, OutcomeDiagnostic,
     )
 }
 
+#[implements("FR-355-AC-4", "FR-355-AC-8", "FR-355-AC-11")]
 fn map_diagnostic(
     map: &fsl_foundation::source_map::SourceMap,
     path: &str,

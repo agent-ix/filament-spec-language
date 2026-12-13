@@ -1737,6 +1737,7 @@ pub fn select(
 
 /// Run the input-production parser on one inventory fence under S1 limits.
 #[cfg(feature = "filament-extraction")]
+#[implements("FR-355-AC-4", "FR-355-AC-6")]
 pub(super) fn parse_inventory_clause(
     context: &fsl_cst::ParserContext,
     body: &str,
@@ -1760,6 +1761,7 @@ pub(super) fn parse_inventory_clause(
 /// Admit the model for an inventory fence and attach only its parsed
 /// clause. Other authored clauses are checked by their own fence requests.
 #[cfg(feature = "filament-extraction")]
+#[implements("FR-355-AC-6", "FR-355-AC-11")]
 pub(super) fn select_inventory_clause(
     parsed: &ParsedUnitSource,
     packages: &fsl_semantics::model::intake::ModelPackageInput,

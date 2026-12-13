@@ -3451,6 +3451,7 @@ impl<'a> Typer<'a> {
     }
 
     /// Admit a qualified expression target through its domain owner's namespace.
+    #[implements("FR-103-AC-15", "FR-366-AC-13", "FSpec-FR-470-AC-3")]
     pub(crate) fn check_domain_qualifier(
         &self,
         name: &str,
@@ -4529,6 +4530,7 @@ impl<'a> Typer<'a> {
     #[implements("FR-360-AC-4")]
     #[implements("FR-360-AC-5")]
     #[implements("FR-317-AC-6")]
+    #[implements("FR-103-AC-15", "FR-366-AC-13", "FSpec-FR-470-AC-3")]
     fn variant_case(
         &self,
         name: &str,

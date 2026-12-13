@@ -48,6 +48,7 @@ pub fn parse_clause_text(
 
 /// Parse the same expression as [`parse_clause_text`], retaining its S2 spans
 /// in the clause wrapper so a caller can map them back to the authored source.
+#[implements("FR-355-AC-4")]
 pub fn parse_clause_form(
     context: &ParserContext,
     text: &str,

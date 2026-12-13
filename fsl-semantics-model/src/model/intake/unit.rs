@@ -321,6 +321,7 @@ impl SelectedModels {
 
     /// Attach just the authored clause identified by a verified inventory fence.
     /// The other clauses remain unparsed so a refusal is local to this fence.
+    #[implements("FR-355-AC-6", "FR-355-AC-11")]
     pub fn with_inventory_clause(
         mut self,
         owner: &DeclarationKey,
