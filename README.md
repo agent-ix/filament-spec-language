@@ -440,7 +440,8 @@ workspace, ordered from the bottom layer up. The
 </picture>
 
 The Class column uses the certificate-checking classes: trusted base, producer,
-checker, facade and tool. The replay crates are classed file by file.
+checker and tool. The replay crates are classed file by file. `fsl-semantics`,
+`fsl-package` and `fsl-replay` are facades; see below.
 
 | Crate | Layer | Class | Contents |
 | --- | --- | --- | --- |
@@ -448,20 +449,20 @@ checker, facade and tool. The replay crates are classed file by file.
 | `fsl-cst` | 1 | trusted base | Lexer, recovering parser, declarative grammar, lossless syntax tree and formatter. |
 | `fsl-forms` | 2 | trusted base | Parsed, unchecked forms for each declaration family. |
 | `fsl-source` | I3 | trusted base | Reads a fenced rule from Quire Markdown and keeps its document source map. |
-| `fsl-semantics` | 3 | facade | Re-exports the four semantics crates below. |
+| `fsl-semantics` | 3 | trusted base | Re-exports the four semantics crates below. |
 | `fsl-semantics-value` | 3, rank 0 | trusted base | Semantic values and identity rules. |
 | `fsl-semantics-model` | 3, rank 1 | trusted base | Domain model semantics. |
 | `fsl-semantics-library` | 3, rank 2 | trusted base | Reusable semantic libraries. |
 | `fsl-semantics-check` | 3, rank 3 | trusted base | The checker: check core, family checkers and checked source metadata. |
 | `fsl-model-intake` | 3, adapter | producer | Reads filament-core-data model documents into FSL's model input. |
-| `fsl-package` | 4 | facade | Re-exports the three package crates below. |
+| `fsl-package` | 4 | producer | Re-exports the three package crates below. |
 | `fsl-package-base` | 4, rank 0 | trusted base | Checked-package, emission and refusal records. |
 | `fsl-package-read` | 4, rank 1 | trusted base | Readers over admitted `checked-package/v2` values. |
 | `fsl-package-write` | 4, rank 2 | producer | Checked-package writers and emission. |
 | `fsl-route` | R | trusted base | Capability-backend registry and router. |
 | `fsl-eval-kernel` | 5 | producer | Source-free property evaluation kernels and canonical encoding data. |
 | `fsl-eval` | 5 | trusted base | Reference evaluator over the checked package, and finite exploration. |
-| `fsl-replay` | 6 | facade | Re-exports the replay crates below: compile, replay and the result envelopes. |
+| `fsl-replay` | 6 | per file | Re-exports the replay crates below: compile, replay and the result envelopes. |
 | `fsl-replay-base` | 6, rank 0 | per file | Replay envelopes, shared vocabulary and wire codecs. |
 | `fsl-replay-spine` | 6, rank 1 | per file | Source compilation, request admission and unit lifecycle. |
 | `fsl-replay-certificate-check` | 6, rank 2 | per file | The independent certificate checks and replay request admission. |

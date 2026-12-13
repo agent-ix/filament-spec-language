@@ -30,8 +30,8 @@ The command also refuses in these cases:
 
 ## Read the output
 
-The first three lines name the branch head, `origin/main` and the merge-base,
-then `OVERLAP: none`, then `VERDICT: ACCEPT`. Each later line is one command,
+The first line names the PR head, `origin/main` and the merge-base. The next
+lines are `OVERLAP: none` and `VERDICT: ACCEPT`. Each later line is one command,
 in this order:
 
 1. `cargo test ... --no-run` commands that compile each selected test target.
