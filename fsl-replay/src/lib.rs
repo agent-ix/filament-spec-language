@@ -934,7 +934,7 @@ pub mod spine {
         result::wire::fairness::fairness_wire,
     };
     pub(crate) use fsl_replay_spine::spine::{
-        call::{convert_outcome, run_reading},
+        call::convert_outcome,
         lifecycle::{
             check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
         },

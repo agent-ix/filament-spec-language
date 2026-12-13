@@ -35,6 +35,20 @@ pub fn check<'a>(
     spine::check::<UseEmissionBudget>(subject, options)
 }
 
+/// Compile the clause with its recorded function modes under the ordinary check policy.
+pub fn check_clause(
+    subject: CheckSubject<'_>,
+    options: UnitCheckOptions<'_>,
+    function_modes: Option<&std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
+) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+    use spine::lifecycle::{check_controlled, CheckControls};
+    check_controlled::<UseEmissionBudget>(
+        subject,
+        options,
+        CheckControls { function_modes, ..CheckControls::default() },
+    )
+}
+
 /// Run [`spine::check_with_profile_catalog`] with the package writer.
 pub fn check_with_profile_catalog<'a>(
     subject: impl Into<CheckSubject<'a>>,
@@ -169,4 +183,12 @@ pub fn check_native_fences(
     cancel: &Cancel,
 ) -> Result<Staged<NativeFenceReport>, StageFailure<FenceCheckCause>> {
     spine::check_native_fences::<UseEmissionBudget>(request, limits, cancel)
+}
+
+/// Read the replay context from the same fixed-writer operation as the call.
+pub fn run_reading<T>(
+    request: RunRequest<'_>,
+    read: impl FnOnce(&CheckedUnit, &EmittedUnit, &AdmittedModels) -> Result<T, Box<RunRefusal>>,
+) -> Result<(CallOutcome, T), Box<RunRefusal>> {
+    spine::call::run_reading::<UseEmissionBudget, _>(request, read)
 }

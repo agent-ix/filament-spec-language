@@ -1682,7 +1682,7 @@ fn run_compiling(
         } else {
             temporal_selections.to_vec()
         };
-        let checked = front_end::check_controlled::<fsl_package::UseEmissionBudget>(
+        let checked = fsl_replay_engine::spine::check_clause(
             front_end::CheckSubject::from(&parsed),
             front_end::UnitCheckOptions {
                 temporal_selections: &check_selections,
@@ -1695,10 +1695,7 @@ fn run_compiling(
                     &cancel,
                 )
             },
-            front_end::CheckControls {
-                function_modes,
-                ..front_end::CheckControls::default()
-            },
+            function_modes,
         )?
         .into_value();
         let package_selections = if by_name {

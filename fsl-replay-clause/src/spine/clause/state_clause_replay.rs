@@ -35,7 +35,8 @@ use fsl_replay_engine::execute::{
     separating_records_equal_with_funding, separation_refusal, settle_separation,
     stopped_reason, wrong_target, SeparationOutcome,
 };
-use fsl_replay_certificate_check::execute::recompile::{recompile, request_limits, Recompiled};
+use fsl_replay_engine::compile_entry::recompile;
+use fsl_replay_certificate_check::execute::recompile::{request_limits, Recompiled};
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_base::identity::DefinitionSourceRef;
 use fsl_replay_certificate_check::request::ReplayRequest;
@@ -380,7 +381,7 @@ pub(crate) fn prepare_state_clause(
         work_units: request.accounting_limits().work_units,
         output_bytes: fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
     });
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
+    let compiled = recompile(&request, packages, &limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().checker_record();

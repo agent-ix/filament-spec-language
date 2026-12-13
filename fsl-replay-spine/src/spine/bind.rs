@@ -13,7 +13,7 @@
 
 use crate::spine::lifecycle::AdmittedModelsExt as _;
 use filament_contract_model::{
-    CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageEvidence,
+    CheckedNodeId, CheckedPackageEvidence,
     CheckedPackageV2, CheckedParameterDeclarationError,
     CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError,
     CheckedScalarOperandRange,
@@ -23,7 +23,6 @@ use filament_exact::{Cancel, Integer, Value, ValueType};
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_package_base::CheckedPackage;
 use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::state::CompositeBounds;
@@ -301,7 +300,7 @@ pub fn bind_scalar_operands(
         admitted,
         graph: &graph,
         models,
-        checked: checked.package(),
+        checked,
     };
     match bind(&package, call, occurrence, environment, cancel) {
         Ok(bound) => Ok(BindOutcome::Bound(bound)),
@@ -318,7 +317,7 @@ struct Package<'a> {
     /// `admitted`'s graph, against which its ids' index segments resolve.
     pub graph: &'a WireGraph,
     pub models: &'a AdmittedModels,
-    pub checked: &'a CheckedPackage,
+    pub checked: &'a CheckedUnit,
 }
 );
 
@@ -330,7 +329,7 @@ fn bind(
     objects: &ObjectEnvironment,
     cancel: &Cancel,
 ) -> Result<BoundScalarOperands, Halt> {
-    let checked = package.checked;
+    let checked = package.checked.package();
     let selected = select(checked, &call.function)?;
     let arguments = bind_arguments(selected.parameters, &call.arguments)?;
     let types = checked.checked().scope().types();
@@ -356,7 +355,7 @@ fn bind(
         types,
         cancel,
     )?;
-    let (application, origin) = locate(checked, package.graph, call, occurrence)?;
+    let (application, origin) = locate(package.checked, package.graph, call, occurrence)?;
     let operands = package
         .admitted
         .scalar_application_operands(&application, &origin)
@@ -414,11 +413,12 @@ fn supplied_positions(parameters: &[(String, ValueType)], call: &Call) -> Vec<us
 /// node, in the order FR-367 Behavior 2 states.
 #[ix_trace_rs::string_edge]
 fn locate(
-    checked: &CheckedPackage,
+    unit: &CheckedUnit,
     wire: &WireGraph,
     call: &Call,
     occurrence: &ScalarOccurrence,
 ) -> Result<(CheckedNodeId, filament_contract_model::CheckedOccurrence), BindRefusal> {
+    let checked = unit.package();
     let identity = |cause| BindRefusal::ScalarIdentity(cause);
     if occurrence.function != call.function {
         return Err(identity(BindIdentityCause::Function {
@@ -462,10 +462,7 @@ fn locate(
                 if *function == call.function)
         })
         .ok_or_else(absent)?;
-    let checked_origin = CheckedOccurrence {
-        role: CheckedOccurrenceRole::from_wire(origin.role().as_str()).ok_or_else(absent)?,
-        ordinal: origin.ordinal(),
-    };
+    let checked_origin = unit.checked_occurrence(origin).ok_or_else(absent)?;
     let application = wire.wire_id(&node).map_err(|_| not_a_node())?;
     Ok((application, checked_origin))
 }
@@ -503,7 +500,7 @@ impl<'a> Resolver<'a> {
         parameters: &'a [(String, ValueType)],
         arguments: &'a [Value],
     ) -> Result<Self, Box<RunRefusal>> {
-        let checked = package.checked;
+        let checked = package.checked.package();
         let callable = checked
             .checked()
             .functions()

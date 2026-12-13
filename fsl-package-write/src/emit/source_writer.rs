@@ -4,10 +4,8 @@
 use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
-use fsl_package_base::internal::source::{ProtocolProvision, SourceWriter};
-use fsl_semantics::check::{
-    SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal,
-};
+use fsl_package_base::internal::source::ProtocolProvision;
+use fsl_semantics::check::{SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -28,28 +26,19 @@ impl<'a> From<ProtocolEmission<'a>> for ProtocolProvision<'a> {
     }
 }
 
-impl SourceWriter for UseEmissionBudget {
-    type Admitted = AdmittedPackages;
-    type ClosureError = ImportViewRefusal;
-
-    fn begin(limits: EmitLimits, cancel: &Cancel) -> Self {
-        Self::new(limits, cancel)
-    }
-
+impl UseEmissionBudget {
+    /// Prepare source captures under the original allowance.
     #[implements("FSpec-FR-322-AC-666")]
-    fn prepare(
+    pub fn prepare(
         &mut self,
         request: SourcePreparation<'_>,
     ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>> {
         self.prepare_source(request)
     }
 
-    fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
-        UseEmissionBudget::source_refusal(refusal)
-    }
-
+    /// Consume the original source owner to link its checked graph.
     #[implements("FSpec-FR-322-AC-666")]
-    fn link(
+    pub fn link(
         self,
         graph: SourceCheckedGraph,
         imports: Vec<Import>,
@@ -58,7 +47,8 @@ impl SourceWriter for UseEmissionBudget {
         link_with_prepared(graph, imports, limits, self)
     }
 
-    fn selection(
+    /// Select the declared source clock.
+    pub fn selection(
         source: fsl_foundation::source::provenance::RawSourceRef,
         span: fsl_foundation::Span,
         clock: filament_contract_model::ClockConfiguration,
@@ -66,8 +56,9 @@ impl SourceWriter for UseEmissionBudget {
         temporal_clock_selection(source, span, clock)
     }
 
+    /// Emit a dependency with its original prepared operation.
     #[implements("FSpec-FR-322-AC-666")]
-    fn dependency(
+    pub fn dependency(
         package: &CheckedPackage,
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
@@ -81,8 +72,9 @@ impl SourceWriter for UseEmissionBudget {
         )
     }
 
+    /// Emit the checked protocol package and retain its output identity.
     #[implements("FSpec-FR-322-AC-666")]
-    fn protocols<'a>(
+    pub fn protocols<'a>(
         &'a mut self,
         package: &'a CheckedPackage,
         selections: &[TemporalClockSelection],
@@ -110,12 +102,13 @@ impl SourceWriter for UseEmissionBudget {
         Ok(produced.into())
     }
 
+    /// Read dependency emissions from the admitted closure.
     #[implements("FR-640-AC-17")]
-    fn dependencies(
+    pub fn dependencies(
         package: &CheckedPackage,
         limits: EmitLimits,
-        admitted: Option<&Self::Admitted>,
-    ) -> Result<BTreeMap<LibraryName, Emission>, Self::ClosureError> {
+        admitted: Option<&AdmittedPackages>,
+    ) -> Result<BTreeMap<LibraryName, Emission>, ImportViewRefusal> {
         provide_closure_emissions(package, limits, admitted)
     }
 }

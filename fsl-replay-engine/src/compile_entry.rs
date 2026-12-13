@@ -16,6 +16,17 @@ use fsl_replay_spine::spine::{DependencyInput, EmittedUnit};
 use fsl_package::UseEmissionBudget;
 use fsl_replay_certificate_check::execute::{compilation, ReplayRefusal};
 
+/// Recompile a clause's admitted source with the producer's writer.
+pub fn recompile(
+    request: &fsl_replay_certificate_check::request::ReplayRequest,
+    packages: &ModelPackageInput,
+    limits: &fsl_replay_base::limits::CallerLimits,
+) -> Result<fsl_replay_certificate_check::execute::recompile::Recompiled, ReplayRefusal> {
+    fsl_replay_certificate_check::execute::recompile::recompile::<UseEmissionBudget>(
+        request, packages, limits,
+    )
+}
+
 /// Compile and emit a package under the supplied stage and replay limits.
 pub fn compile_package(
     request: CompileRequest<'_>,
