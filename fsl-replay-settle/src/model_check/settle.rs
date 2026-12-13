@@ -20,14 +20,14 @@ use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 use fsl_replay_base::model_check::outcome::UndecidedCauseExt as _;
 pub use fsl_replay_base::proof_result::verdict_label::Truth;
 pub(crate) use fsl_replay_base::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel};
-pub(crate) use fsl_replay_base::model_check::settle::record;
+pub mod record;
 use fsl_replay_base::model_check::settle::vocabulary;
 use fsl_foundation::{
     budget::{OutputAdmission, OutputAdmissionFailure},
     BackendId, RequestIndex,
 };
 use ix_trace_rs::implements;
-use fsl_replay_base::model_check::settle::record::{
+use self::record::{
     model_record_cancellation, model_record_from_parts, store_model_record_cancellation,
     ModelCheckRecord,
 };

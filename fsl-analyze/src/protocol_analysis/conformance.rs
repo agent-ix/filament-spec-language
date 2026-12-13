@@ -3005,7 +3005,7 @@ fn every_behavior_result(
         }
     };
     crate::analyze::accounting::update(accounting, |accounting| {
-        crate::analyze::accounting::model_metadata(
+        crate::analyze::settlement::accounting::model_metadata(
             accounting,
             &record,
             crate::analyze::settlement::accounting::exploration_method(&record.value),

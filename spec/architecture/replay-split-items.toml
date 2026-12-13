@@ -426,22 +426,6 @@ item = "fsl_replay_base::model_check::outcome::UndecidedCauseExt"
 widened = "fsl-replay-settle"
 
 [[item]]
-item = "fsl_replay_base::model_check::settle::record::ModelCheckRecordExt"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::model_check::settle::record::model_record_cancellation"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::model_check::settle::record::model_record_from_parts"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::model_check::settle::record::store_model_record_cancellation"
-widened = "fsl-replay-settle"
-
-[[item]]
 item = "fsl_replay_base::model_check::settle::vocabulary::Row"
 widened = "fsl-replay-settle"
 

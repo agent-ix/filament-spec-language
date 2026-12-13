@@ -20,8 +20,13 @@ pub use item::{projection_item, realizability_item};
 pub(crate) use item::{projection_item_owned, realizability_item_owned};
 
 pub use fsl_engine_protocol::protocol_analysis::finite_replay::{
-    ClaimReport, FiniteReplayReport, SuppliedTrace, TraceDefect,
+    SuppliedTrace, TraceDefect,
 };
+type ProtocolRecord = fsl_replay::ModelCheckRecord<fsl_eval::simulation::protocol::ProtocolTransition>;
+/// Formula result with the original protocol settlement.
+pub type ClaimReport = finite_replay::ClaimReport<ProtocolRecord>;
+/// Finite trace result with the original protocol settlement.
+pub type FiniteReplayReport = finite_replay::FiniteReplayReport<ProtocolRecord>;
 pub use fsl_engine_protocol::protocol_analysis::manifest;
 pub use fsl_engine_protocol::protocol_analysis::profile::{unsupported_construct, Profile};
 pub use fsl_engine_protocol::protocol_analysis::project::{

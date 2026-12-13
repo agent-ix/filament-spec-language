@@ -334,6 +334,13 @@ impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer
     type Evaluation = Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>;
     type Replay = Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>;
     type SettlementError = fsl_replay::ModelCheckSettlementError;
+    type Record = fsl_replay::ModelCheckRecord<fsl_eval::simulation::protocol::ProtocolTransition>;
+
+    fn counterexample(record: &Self::Record) -> Option<
+        &fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+    > {
+        record.counterexample.as_deref()
+    }
 
     #[implements("FR-941-AC-4")]
     fn evaluate<M: fsl_eval::simulation::protocol::MemoryModel>(
@@ -447,6 +454,13 @@ impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMater
     type Evaluation = Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>;
     type Replay = Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>;
     type SettlementError = fsl_replay::ModelCheckSettlementError;
+    type Record = fsl_replay::ModelCheckRecord<fsl_eval::simulation::protocol::ProtocolTransition>;
+
+    fn counterexample(record: &Self::Record) -> Option<
+        &fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+    > {
+        record.counterexample.as_deref()
+    }
 
     #[implements("FR-941-AC-4")]
     fn evaluate<M: fsl_eval::simulation::protocol::MemoryModel>(

@@ -180,7 +180,6 @@ pub mod model_check {
         pub mod vocabulary;
     }
     pub mod settle {
-        pub mod record;
         pub mod vocabulary;
     }
     pub mod state_graph;
