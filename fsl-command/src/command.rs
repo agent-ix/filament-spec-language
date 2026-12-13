@@ -2146,13 +2146,11 @@ impl RunError {
                 ])
             }
             RunCause::MonitorRefused(refusal) => refusal.document(),
-            RunCause::Replay(failure) => {
-                fsl_replay::OutcomeDocument::from_replay_refusal(&failure.refusal)
-            }
+            RunCause::Replay(failure) => OutcomeDocument::from_replay_refusal(&failure.refusal),
             RunCause::ReplayOutput {
                 error,
                 row_position,
-            } => fsl_replay::OutcomeDocument::from_replay_output_failure(*row_position, error),
+            } => OutcomeDocument::from_replay_output_failure(*row_position, error),
             RunCause::Source(failure) => OutcomeDocument::new(operation, None, self.category())
                 .with_diagnostics(vec![fsl_replay::spine::from_source_diagnostic(
                     &failure.diagnostic,
