@@ -160,11 +160,13 @@ pub fn admission_evidence(
 }
 
 /// Run [`spine::run`] with the package writer.
+#[implements("FR-100-AC-27")]
 pub fn run(request: RunRequest<'_>) -> Result<spine::CallExecution, Box<RunRefusal>> {
     spine::run::<UseEmissionBudget>(request)
 }
 
 /// Run [`spine::call_requirements::run_with_requirements`] with the package writer.
+#[implements("FR-100-AC-27")]
 pub fn run_with_requirements<T>(
     request: RunRequest<'_>,
     read: impl FnOnce(&CheckedUnit, &CallRequirements) -> T,
@@ -214,6 +216,7 @@ pub fn check_native_fences(
 }
 
 /// Read the replay context from the same fixed-writer operation as the call.
+#[implements("FR-100-AC-27")]
 pub fn run_reading<T>(
     request: RunRequest<'_>,
     read: impl FnOnce(&CheckedUnit, &EmittedUnit, &AdmittedModels) -> Result<T, Box<RunRefusal>>,

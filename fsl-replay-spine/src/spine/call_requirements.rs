@@ -163,6 +163,7 @@ pub struct RunWithRequirements {
 
 impl RunWithRequirements {
     /// The engine actually entered, absent for a pre-evaluation admission result.
+    #[implements("FR-100-AC-27")]
     pub fn backend(&self) -> Option<filament_eval::ExecutionBackendChoice> {
         self.backend
     }
@@ -206,7 +207,7 @@ impl RunWithRequirements {
 /// members. A `value-validity` record with no owner, or one whose owner names
 /// no function of the package, is a `RunRefusal::Fault` of stage `spine-run`
 /// and invariant `requirement-owner-known`.
-#[implements("FR-621-AC-31")]
+#[implements("FR-621-AC-31", "FR-100-AC-27")]
 pub fn run_with_requirements<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
     read: impl FnOnce(&crate::spine::CheckedUnit, &CallRequirements) -> T,

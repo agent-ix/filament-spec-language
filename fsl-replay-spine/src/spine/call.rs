@@ -829,7 +829,7 @@ impl<'a> RunRequest<'a> {
 ///
 /// A supplied backend runs the call `call.backend` names; a backend that is
 /// not supplied refuses before any stage as [`RunRefusal::Unsupported`].
-#[implements("FR-640-AC-2", "FR-296-AC-4")]
+#[implements("FR-640-AC-2", "FR-296-AC-4", "FR-100-AC-27")]
 pub fn run<W: super::SourceWriter>(
     request: RunRequest<'_>,
 ) -> Result<CallExecution, Box<RunRefusal>> {
@@ -842,7 +842,7 @@ pub fn run<W: super::SourceWriter>(
 /// checked graph", FR-404 "One compile"): the value `read` returns comes from
 /// the same compile as the call. A refusal before the call, including a cancel, returns
 /// before `read` runs.
-#[implements("FR-640-AC-2")]
+#[implements("FR-640-AC-2", "FR-100-AC-27")]
 #[doc(hidden)]
 pub fn run_reading<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
@@ -870,7 +870,7 @@ pub(crate) enum CallEmissionPolicy {
     Requirements,
 }
 
-#[implements("NFR-141-AC-10", "FR-621-AC-31")]
+#[implements("NFR-141-AC-10", "FR-621-AC-31", "FR-100-AC-27")]
 pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
     emission_policy: CallEmissionPolicy,
@@ -1002,7 +1002,7 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
 /// argument admission and evaluation accounting while reusing the checked
 /// package, emitted package and admitted model set.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-640-AC-2")]
+#[implements("FR-640-AC-2", "FR-100-AC-27")]
 #[doc(hidden)]
 pub fn run_compiled(
     checked: &super::CheckedUnit,
@@ -1028,7 +1028,7 @@ pub fn run_compiled(
 
 #[allow(clippy::too_many_arguments)]
 #[ix_trace_rs::string_edge]
-#[implements("FR-621-AC-31")]
+#[implements("FR-621-AC-31", "FR-100-AC-27")]
 fn run_compiled_with_emission(
     checked: &super::CheckedUnit,
     models: &super::AdmittedModels,

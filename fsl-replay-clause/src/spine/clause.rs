@@ -2251,7 +2251,7 @@ pub fn run_program_batch(
     run_program_batch_with_compile(compilation, selections, compile_program_context)
 }
 
-#[implements("FR-621-AC-31")]
+#[implements("FR-621-AC-31", "FR-100-AC-27")]
 fn run_program_batch_with_compile(
     compilation: ProgramCompilationRequest,
     selections: Vec<ProgramBatchSelection>,

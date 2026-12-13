@@ -780,7 +780,7 @@ pub struct Executed {
 /// listed the entry unsupported; [`CallFailure::Limit`] when `prepare`
 /// reached a prepare limit; [`CallFailure::Cancelled`] or
 /// [`CallFailure::Fault`] from `prepare` or the run; otherwise the run's.
-#[implements("FR-279-AC-6", "FR-403-AC-13")]
+#[implements("FR-279-AC-6", "FR-279-AC-7", "FR-403-AC-13")]
 pub fn execute(
     package: &CheckedPackage,
     request: &ExecuteRequest,

@@ -104,6 +104,7 @@ impl Drop for NativeResultDocument {
 }
 
 impl NativeResult {
+    #[implements("FR-100-AC-27")]
     pub(super) fn backend(&self) -> Option<filament_eval::ExecutionBackendChoice> {
         self.2
     }
@@ -1456,6 +1457,7 @@ fn spine_locus(locus: fsl_replay::spine::CallLocus) -> types::SpineLocus {
 
 /// FR-100: render `spine-run-result/1`, the outcome mapping's stdout
 /// document and FR-301 exit status, from `fsl_replay::spine::run`'s result.
+#[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result(
     source: &FormalSource,
     function: &str,
@@ -1474,6 +1476,7 @@ pub(super) fn spine_run_result(
     )
 }
 
+#[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_source(
     source: &fsl_foundation::Source,
     function: &str,
@@ -1500,6 +1503,7 @@ pub(super) fn spine_run_result_for_source(
 /// FR-1039 "Outputs": the run result of a call over a selected checked
 /// package, equal to the source route's with the request's `package`
 /// selection echoed where a source run names its program.
+#[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package(
     package: &serde_json::Value,
     function: &str,
@@ -1516,6 +1520,7 @@ pub(super) fn spine_run_result_for_package(
     )
 }
 
+#[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package_with_items(
     package: &serde_json::Value,
     function: &str,
@@ -1539,6 +1544,7 @@ enum RunEcho<'a> {
     Package(&'a serde_json::Value),
 }
 
+#[implements("FR-100-AC-27", "FR-295-AC-4")]
 fn spine_run_document(
     echo: RunEcho<'_>,
     function: &str,

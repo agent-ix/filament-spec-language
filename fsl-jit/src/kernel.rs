@@ -195,6 +195,7 @@ struct ContinuationRecord {
 
 impl<'a> KernelState<'a> {
     /// The state before any operation, metering into `meter`.
+    #[implements("NFR-130-AC-5")]
     pub(crate) fn new(
         meter: &'a mut Meter,
         graph: &'a SourceCheckedGraph,
@@ -254,6 +255,7 @@ impl<'a> KernelState<'a> {
 }
 
 /// Admit a root or nested frame without changing the live count on denial.
+#[implements("NFR-130-AC-4", "NFR-130-AC-5")]
 pub(crate) fn admit_live_frame(
     live: u64,
     next: &Integer,
@@ -272,7 +274,13 @@ pub(crate) fn admit_live_frame(
 }
 
 /// Run `op` on the operands `a` and `b` over `state`.
-#[implements("FR-560-AC-2", "FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+#[implements(
+    "FR-560-AC-2",
+    "FR-1056-AC-1",
+    "FR-1056-AC-2",
+    "FR-1056-AC-3",
+    "NFR-130-AC-5"
+)]
 pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Result<i64, Halt> {
     let KernelState {
         meter,

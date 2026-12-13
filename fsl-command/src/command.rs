@@ -285,6 +285,7 @@ pub struct RunResult {
 
 impl RunResult {
     /// The engine that ran this call, absent when evaluation was not entered.
+    #[implements("FR-100-AC-27")]
     pub fn backend(&self) -> Option<filament_eval::ExecutionBackendChoice> {
         self.value.backend()
     }
@@ -6696,7 +6697,7 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
     })
 }
 
-#[implements("FR-296-AC-4")]
+#[implements("FR-296-AC-4", "FR-296-AC-5", "FR-100-AC-27")]
 fn execute_prepared(
     prepared: PreparedRun,
     settle: &settle::Settle<'_>,

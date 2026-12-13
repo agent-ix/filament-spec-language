@@ -86,6 +86,7 @@ pub(crate) const RESULT_OFFSET: i32 = std::mem::offset_of!(EntryFrame<'static>, 
 
 impl<'a> EntryFrame<'a> {
     /// A frame with nothing failed, metering into `meter`.
+    #[implements("NFR-130-AC-5")]
     pub(crate) fn new(
         meter: &'a mut Meter,
         ops: &'a [Op],

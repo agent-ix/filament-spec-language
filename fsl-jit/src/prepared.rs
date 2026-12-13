@@ -106,6 +106,7 @@ impl<'a> CallableEntry<'a> {
     ///
     /// # Errors
     /// As [`PreparedEntries::call`].
+    #[implements("FR-294-AC-4")]
     pub fn call(
         &self,
         arguments: &[Value],
@@ -155,7 +156,7 @@ fn refused_prepared<'p>(
 }
 
 impl Jit {
-    #[implements("FR-279-AC-6")]
+    #[implements("FR-279-AC-6", "FR-294-AC-3")]
     fn prepare_using<'p>(
         &self,
         package: &'p CheckedPackage,
@@ -419,6 +420,7 @@ fn stopped(
     })
 }
 
+#[implements("NFR-130-AC-5")]
 fn frame_occurrences(arguments: &[Value]) -> Integer {
     arguments
         .iter()
@@ -430,6 +432,7 @@ impl PreparedEntries for PreparedJit<'_> {
         &self.unsupported
     }
 
+    #[implements("NFR-130-AC-4", "NFR-130-AC-5")]
     fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
         self.call_metered(request)
     }
@@ -544,7 +547,7 @@ impl PreparedEntries for PreparedJit<'_> {
         }
     }
 
-    #[implements("FR-279-AC-6")]
+    #[implements("FR-279-AC-6", "FR-294-AC-3")]
     fn evaluate_expression(
         &self,
         _expression: &filament_checked::model::expression::ExpressionRecord,
@@ -641,6 +644,7 @@ impl<'p> PreparedJit<'p> {
     ///
     /// # Errors
     /// As [`PreparedEntries::call`].
+    #[implements("NFR-130-AC-4", "NFR-130-AC-5", "FR-294-AC-4")]
     pub fn call_metered(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry: function,
