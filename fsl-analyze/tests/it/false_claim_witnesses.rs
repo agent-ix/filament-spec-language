@@ -201,7 +201,6 @@ fn r19_a_witness_naming_a_satisfying_initial_state_is_rejected_threshold_missed(
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Analyze `claim` of `world`, altering its witness before replay.
 /// A disconnected scheduler witness cannot be renamed to a satisfying root:
 /// its scheduler rows cover the old component, not the named root's chain.
 #[trace("FR-202-AC-49")]

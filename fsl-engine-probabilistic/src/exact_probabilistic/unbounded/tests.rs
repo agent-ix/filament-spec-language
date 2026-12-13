@@ -1466,8 +1466,8 @@ fn a_solve_past_the_rational_budget_decides_from_interval_iteration_only() {
     assert!(lower[0].rational() <= threshold && threshold <= upper[0].rational());
 }
 
-/// Trace: FR-198-AC-4.
-#[trace("TC-633", "FR-198-AC-4")]
+/// The exhausted rational budget retains its final outward interval.
+#[trace("TC-633", "FR-198-AC-8")]
 #[test]
 fn rational_budget_returns_the_final_sound_interval() {
     let product = graph(

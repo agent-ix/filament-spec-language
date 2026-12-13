@@ -457,7 +457,7 @@ fn qsl4498_a_reachability_precision_budget_reports_the_claim_ends() {
 
 /// FR-201: a state-event document over one initial state does not prove the
 /// claim over two: the checker values every initial state, acyclic or cyclic.
-#[trace("FR-201-AC-1", "FR-203-AC-23")]
+#[trace("FR-201-AC-17", "FR-201-AC-62", "FR-203-AC-23")]
 #[test]
 fn qsl4498_a_state_event_document_of_one_initial_state_does_not_cover_two() {
     let claims = [(

@@ -4270,7 +4270,7 @@ fn solve_unbounded(
 
 /// The solve that outgrew the rational budget, decided against the claim's
 /// threshold by interval iteration (FR-1042) where the subject allows one.
-#[implements("FR-198-AC-10", "FR-203-AC-23", "FR-203-AC-24")]
+#[implements("FR-198-AC-8", "FR-198-AC-10", "FR-203-AC-23", "FR-203-AC-24")]
 fn solve_cyclic_interval(
     cx: &ProductCx<'_>,
     shape: &Shape<'_>,
