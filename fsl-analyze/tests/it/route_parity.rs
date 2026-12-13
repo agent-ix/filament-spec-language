@@ -138,7 +138,13 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
         let source_provisions = alias_provisions(&subject.simulation, &world.extra.clause);
         let package_provisions = alias_provisions(&request, &clause);
         assert_eq!(source_provisions, package_provisions);
-        for (index, identity) in ["test/vault", "test/vault-other"].into_iter().enumerate() {
+        assert_eq!(world.extra.clause.identity().aliases().len(), 2);
+        for (index, alias) in world.extra.clause.identity().aliases().iter().enumerate() {
+            let identity = match alias.as_str() {
+                "V" => "test/vault",
+                "N" => "test/vault-other",
+                other => panic!("unexpected model alias {other}"),
+            };
             let mut source_request = subject.simulation.clone();
             source_request.snapshots = source_provisions[index]
                 .as_ref()
