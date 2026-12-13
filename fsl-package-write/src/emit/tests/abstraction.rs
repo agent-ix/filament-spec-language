@@ -404,12 +404,12 @@ fn a_binding_after_an_emission_emits_the_relation() {
     let (_, mut package) = linked();
     let first = emit_checked(&package).expect("the package emits");
     assert_eq!(relation_occurrences(&first), Vec::<Value>::new());
-    assert_eq!(package.emitted_package_name(), Some("pkg"));
+    assert_eq!(crate::emitted_package_name(&package), Some("pkg"));
 
     package
         .bind_abstraction(&three_bindings("version"))
         .expect("the relation checks");
-    assert_eq!(package.emitted_package_name(), None);
+    assert_eq!(crate::emitted_package_name(&package), None);
     // An unsited relation names no region of the unit, so `emit_checked`,
     // which places each occurrence from its own location, refuses the
     // generated occurrence of the population node the relation targets.
@@ -455,12 +455,12 @@ fn a_binding_at_a_site_after_an_emission_emits_the_relation() {
     let (_, mut package) = linked();
     let first = emit_checked(&package).expect("the package emits");
     assert_eq!(relation_occurrences(&first), Vec::<Value>::new());
-    assert_eq!(package.emitted_package_name(), Some("pkg"));
+    assert_eq!(crate::emitted_package_name(&package), Some("pkg"));
 
     package
         .bind_abstraction_at(&three_bindings("version"), vec![clause_site()])
         .expect("the relation checks");
-    assert_eq!(package.emitted_package_name(), None);
+    assert_eq!(crate::emitted_package_name(&package), None);
     let second = emit_checked(&package).expect("the bound package emits");
     assert_eq!(
         relation_occurrences(&second),
@@ -486,7 +486,7 @@ fn a_binding_at_a_site_after_an_emission_emits_the_relation() {
         "{refusals:?}"
     );
     assert!(refused.abstraction().is_none());
-    assert_eq!(refused.emitted_package_name(), Some("pkg"));
-    let kept = refused.remembered_emission().expect("the emission is kept");
+    assert_eq!(crate::emitted_package_name(&refused), Some("pkg"));
+    let kept = crate::remembered_emission(&refused).expect("the emission is kept");
     assert_eq!(relation_occurrences(&kept), Vec::<Value>::new());
 }

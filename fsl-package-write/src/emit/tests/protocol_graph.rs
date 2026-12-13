@@ -1057,7 +1057,7 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
             "{entrypoint} must require the per-protocol result API: {result:?}"
         );
     }
-    assert!(combined_package.remembered_emission().is_none());
+    assert!(crate::remembered_emission(&combined_package).is_none());
 
     let reversed_package = CheckedPackage::link(check(&format!("{broken}\n{good}")));
     let reversed = protocol_results(&reversed_package)

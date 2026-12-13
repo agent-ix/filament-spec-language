@@ -229,7 +229,7 @@ pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> Cl
         observation_limits: ObservationLimits::default(),
         accounting: request.accounting,
         package: request.package,
-        package_name: request.package.emitted_package_name().unwrap_or_default(),
+        package_name: fsl_package::emitted_package_name(request.package).unwrap_or_default(),
         sources: request.sources,
         progress_capacity: 0,
         emit: fsl_replay_spine::spine::PackageEmissionLimits::default().emit(),

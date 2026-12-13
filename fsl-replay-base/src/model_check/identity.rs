@@ -137,6 +137,7 @@ impl ClauseIdentity {
     /// [`ClauseRootRefusal`] when `package` does not declare `clause`, does
     /// not emit or read back, or the lookup does not find the clause's root;
     /// or `cancel` stopped the emission.
+    #[implements("FR-337-AC-5")]
     pub fn resolve(
         provide: ProvidePackage,
         package: &CheckedPackage,
@@ -146,7 +147,7 @@ impl ClauseIdentity {
         cancel: &Cancel,
         emit: fsl_package_base::EmitLimits,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || {
+        Self::resolve_reading(package, clause, temporal_clock_selections, || {
             read_back(
                 provide,
                 package,
@@ -171,7 +172,7 @@ impl ClauseIdentity {
         read: &AdmittedPackageRead<'_>,
         clause: &CheckedTemporalClause,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || Ok(IdentityRead::Held(read.admitted())))
+        Self::resolve_reading(package, clause, &[], || Ok(IdentityRead::Held(read.admitted())))
     }
 
     /// The identity for a run over `simulation`: [`Self::resolve_in`] over the
@@ -181,6 +182,7 @@ impl ClauseIdentity {
     /// # Errors
     ///
     /// As [`Self::resolve`].
+    #[implements("FR-621-AC-31")]
     pub fn resolve_for_run(
         provide: ProvidePackage,
         simulation: &ModelSimulationRequest<'_>,
@@ -189,7 +191,7 @@ impl ClauseIdentity {
         temporal_clock_selections: &[TemporalClockSelection],
         cancel: &Cancel,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || {
+        Self::resolve_reading(package, clause, temporal_clock_selections, || {
             read_for_run(provide, simulation, package, temporal_clock_selections, cancel)
         })
     }
@@ -198,6 +200,7 @@ impl ClauseIdentity {
     fn resolve_reading<'a>(
         package: &CheckedPackage,
         clause: &CheckedTemporalClause,
+        selections: &[TemporalClockSelection],
         read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let node = package
@@ -236,8 +239,10 @@ impl ClauseIdentity {
         let root = match read.lookup(EmissionIdentityKind::Temporal, &triple)? {
             RootLookup::Retained(identity) => {
                 return Ok(Self {
+                    over: Some(fsl_package_read::source_read::retained_temporal_over(
+                        package, node, &triple, identity, selections,
+                    )?),
                     occurrence: triple,
-                    over: identity.over().cloned(),
                     captures: facts
                         .capture_parameters()
                         .iter()

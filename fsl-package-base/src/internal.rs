@@ -18,12 +18,13 @@ use crate::{EmissionGraph, EmissionIdentity, EmitRefusal};
 #[doc(hidden)]
 pub mod checked_package {
     use alloc::{collections::BTreeMap, collections::BTreeSet, sync::Arc};
+    use ix_trace_rs::implements;
     use std::sync::Mutex;
 
     use fsl_semantics::{check::SourceCheckedGraph, library::LibraryName};
 
     use crate::{
-        CheckedPackage, DependencyPath, Emission, ResolvedDependency, UseEmissionBudgetState,
+        CheckedPackage, DependencyPath, ResolvedDependency, UseEmissionBudgetState,
     };
 
     /// The resolved dependency closure retained by a checked package.
@@ -47,28 +48,18 @@ pub mod checked_package {
     }
 
     /// Construct a dependency selection reached through its first import.
+    #[implements("FSpec-FR-307-AC-7", "FSpec-FR-307-AC-2")]
     pub fn via_selection(
-        first: LibraryName,
-        package: Arc<CheckedPackage>,
+        import: &crate::Import,
+        selected: &ResolvedDependency,
     ) -> ResolvedDependency {
         ResolvedDependency {
-            package: Arc::clone(&package),
-            path: DependencyPath::Via { first, package },
+            package: Arc::clone(&selected.package),
+            path: DependencyPath::Via {
+                first: import.identity.clone(),
+                package: Arc::clone(&import.package),
+            },
         }
-    }
-
-    /// Record a linked dependency closure on a freshly linked package.
-    pub fn set_link_closure(
-        package: &mut CheckedPackage,
-        dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
-        selections: BTreeMap<LibraryName, ResolvedDependency>,
-        dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
-        direct_imports: BTreeSet<LibraryName>,
-    ) {
-        package.dependencies = dependencies;
-        package.selections = selections;
-        package.dependency_emissions = dependency_emissions;
-        package.direct_imports = direct_imports;
     }
 
     /// Retain the original source-use owner on a package.
@@ -92,39 +83,65 @@ pub mod checked_package {
         crate::checked_package::dependency_chain(length)
     }
 
-    /// Store the writer's latest complete emission for this package.
-    pub fn remember_emission(package: &CheckedPackage, emission: &Emission) {
-        *package
-            .emission
+    /// Obtain the default state for a writer-private type on this exact graph.
+    /// Callers can neither supply a value nor name the writer's cache type.
+    /// Changes to the checked graph invalidate all such state.
+    ///
+    /// ```compile_fail,E0425
+    /// use fsl_package_base::{CheckedPackage, Emission};
+    /// use ix_trace_rs::trace;
+    /// #[trace("FR-640-AC-16", "FR-640-AC-17")]
+    /// fn inject(package: &CheckedPackage, other: &Emission) {
+    ///     fsl_package_base::internal::checked_package::remember_emission(package, other);
+    /// }
+    /// ```
+    #[implements("FR-640-AC-16", "FR-640-AC-17")]
+    pub fn writer_state<T: Default + Send + Sync + 'static>(package: &CheckedPackage) -> Arc<T> {
+        use std::any::TypeId;
+        let key = TypeId::of::<T>();
+        let current = package
+            .writer_state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        if let Some(value) = current.and_then(|state| state.downcast::<T>().ok()) {
+            return value;
+        }
+        // Run Default outside the lock and recheck after upgrading.
+        let value = Arc::new(T::default());
+        let mut slots = package
+            .writer_state
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(emission.clone()));
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(existing) = slots.get(&key).cloned().and_then(|state| state.downcast::<T>().ok()) {
+            return existing;
+        }
+        slots.insert(key, value.clone());
+        value
     }
 
-    /// The linked checked graph and its admitted emission for one dependency.
-    pub fn linked_dependency<'a>(
-        package: &'a CheckedPackage,
-        identity: &fsl_semantics::library::LibraryName,
-    ) -> Option<(&'a SourceCheckedGraph, &'a Emission)> {
-        let selected = package.selections.get(identity)?;
-        Some((&selected.package.graph, package.dependency_emissions.get(identity)?.as_ref()))
+    /// Only the owner of the original private snapshot type can read it.
+    #[implements("FR-640-AC-17")]
+    pub fn link_snapshot<T: 'static>(package: &CheckedPackage) -> Option<&T> {
+        package.link_snapshot.as_deref()?.downcast_ref()
     }
 
-    /// Build a checked package and attach its linked closure.
-    pub fn linked(
+    /// Store link data once, on a fresh package. A raw emission map is
+    /// never interpreted by base and cannot stand in for the writer's type.
+    #[implements("FR-640-AC-17")]
+    pub fn linked<T: Send + Sync + 'static>(
         graph: SourceCheckedGraph,
         dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>>,
         selections: BTreeMap<LibraryName, ResolvedDependency>,
-        dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
+        snapshot: T,
         direct_imports: BTreeSet<LibraryName>,
     ) -> CheckedPackage {
         let mut package = CheckedPackage::link(graph);
-        set_link_closure(
-            &mut package,
-            dependencies,
-            selections,
-            dependency_emissions,
-            direct_imports,
-        );
+        package.dependencies = dependencies;
+        package.selections = selections;
+        package.link_snapshot = Some(Arc::new(snapshot));
+        package.direct_imports = direct_imports;
         package
     }
 }

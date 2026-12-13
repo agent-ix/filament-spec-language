@@ -315,8 +315,7 @@ impl<'a> AnalyzeInputs<'a> {
                     .dependencies()
                     .keys()
                     .map(|identity| {
-                        let emission = package
-                            .dependency_emission(identity)
+                        let emission = fsl_package::dependency_emission(package, identity)
                             .ok_or(AnalyzeMeaningError::Unavailable)?;
                         Ok((identity.as_str(), emission))
                     })

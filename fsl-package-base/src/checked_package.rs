@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 #[cfg(feature = "std")]
-use std::sync::{PoisonError, RwLock};
+use std::sync::RwLock;
 
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use fsl_semantics::check::SourceCheckedGraph;
@@ -17,9 +17,6 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
-
-#[cfg(feature = "std")]
-use crate::Emission;
 
 pub(crate) use crate::{EmitLimits, EmittedPackage};
 
@@ -103,24 +100,19 @@ pub struct CheckedPackage {
     /// names. [`LibraryName`]'s order is UTF-8 byte order, the order FR-322
     /// writes (ADR-015 D-3).
     pub(crate) selections: BTreeMap<LibraryName, ResolvedDependency>,
-    /// Each library of the closure as this package linked it: the emission
-    /// that library held at the link. This package's bytes and every closure
-    /// handed out with them come from these, so a library emitted again
-    /// later changes neither. Keyed as `selections`.
+    /// The linking owner's immutable snapshot. Only the owner can name
+    /// its type. Changing this package's abstraction never re-links imports.
     #[cfg(feature = "std")]
-    pub(crate) dependency_emissions: BTreeMap<LibraryName, Arc<Emission>>,
+    pub(crate) link_snapshot: Option<Arc<dyn std::any::Any + Send + Sync>>,
     /// Identities named by this unit's imports. Kept separately because a
     /// direct identity may first be reached through another import's lock.
     /// Only `link_with` and the emitter read it, so it exists with `std`.
     #[cfg(feature = "std")]
     pub(crate) direct_imports: BTreeSet<LibraryName>,
-    /// This package's latest checked emission, set only by the emitter
-    /// ([`Self::remember_emission`]; the bytes stay the emitter's own
-    /// output, ADR-013 O-02) so a package reached again, as a dependency or
-    /// by another emit, is not emitted again. A successful binding, the one
-    /// change a linked package takes, drops it.
+    /// Per-graph storage. Only the writer can name its private cache type.
+    /// Binding a new graph drops every slot, including the writer's.
     #[cfg(feature = "std")]
-    pub(crate) emission: RwLock<Option<Arc<Emission>>>,
+    pub(crate) writer_state: RwLock<BTreeMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>>,
 }
 
 /// One library identity's selection in a package's resolved closure, and the
@@ -219,11 +211,11 @@ impl DebugWith for CheckedPackage {
             selections,
             // Each is an emission of a dependency written above.
             #[cfg(feature = "std")]
-                dependency_emissions: _,
+                link_snapshot: _,
             #[cfg(feature = "std")]
             direct_imports,
             #[cfg(feature = "std")]
-            emission,
+                writer_state: _,
             #[cfg(feature = "std")]
                 source_use_owner: _,
         } = self;
@@ -237,33 +229,6 @@ impl DebugWith for CheckedPackage {
             .field("selections", selections);
         #[cfg(feature = "std")]
         out.field("direct_imports", direct_imports);
-        #[cfg(feature = "std")]
-        out.field(
-            "emission",
-            &RetainedEmission(
-                emission
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .as_deref(),
-                table,
-            ),
-        );
-        out.finish()
-    }
-}
-
-/// The retained emission, written into `table`.
-#[cfg(feature = "std")]
-struct RetainedEmission<'a>(Option<&'a Emission>, &'a DebugTable);
-
-#[cfg(feature = "std")]
-impl core::fmt::Debug for RetainedEmission<'_> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let mut out = f.debug_tuple("Remembered");
-        match self.0 {
-            Some(emission) => out.field(&With(emission, self.1)),
-            None => out.field(&format_args!("<none>")),
-        };
         out.finish()
     }
 }
@@ -393,11 +358,11 @@ impl CheckedPackage {
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
             #[cfg(feature = "std")]
-            dependency_emissions: BTreeMap::new(),
+            link_snapshot: None,
             #[cfg(feature = "std")]
             direct_imports: BTreeSet::new(),
             #[cfg(feature = "std")]
-            emission: RwLock::new(None),
+            writer_state: RwLock::default(),
         }
     }
 
@@ -439,7 +404,7 @@ impl CheckedPackage {
         SourceCheckedGraph::bind_abstraction(&mut self.graph, bindings, sites)?;
         #[cfg(feature = "std")]
         {
-            self.emission = RwLock::new(None);
+            self.writer_state = RwLock::default();
         }
         Ok(())
     }
@@ -458,57 +423,6 @@ impl CheckedPackage {
     ) -> bool {
         self.abstraction()
             .is_some_and(|relation| relation.get(&AbstractionKey::Frame(operation)).is_some())
-    }
-
-    /// Records `emission`, the emitter's output for this package. Only the
-    /// emitter calls this (ADR-013 O-02).
-    #[cfg(feature = "std")]
-    #[implements("FR-640-AC-16")]
-    pub(crate) fn remember_emission(&self, emission: &Emission) {
-        *self
-            .emission
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(emission.clone()));
-    }
-
-    /// This package's emission, if it has been emitted.
-    #[cfg(feature = "std")]
-    pub fn remembered_emission(&self) -> Option<Arc<Emission>> {
-        self.emission
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// The name the emitter used for this package, if it was
-    /// emitted through `emit` without clock selections, which
-    /// record the emission: the identity Contract IR's admission of those
-    /// bytes declares. A package emitted only with caller-placed regions has
-    /// none.
-    #[cfg(feature = "std")]
-    pub fn emitted_package_name(&self) -> Option<&str> {
-        // Every emission of a package declares its graph's package name.
-        self.remembered_emission()
-            .map(|_| self.graph.checked().package_name())
-    }
-
-    /// The emission of the library `identity` of this package's closure that
-    /// this package linked. A later emission of that library does not change
-    /// it.
-    #[cfg(feature = "std")]
-    #[implements("FR-640-AC-17")]
-    pub fn dependency_emission(&self, identity: &LibraryName) -> Option<&Emission> {
-        self.dependency_emissions.get(identity).map(AsRef::as_ref)
-    }
-
-    /// [`Self::dependency_emission`], with that library's checked graph.
-    #[cfg(feature = "std")]
-    pub(crate) fn linked_dependency(
-        &self,
-        identity: &LibraryName,
-    ) -> Option<(&SourceCheckedGraph, &Emission)> {
-        let selected = self.selections.get(identity)?;
-        Some((&selected.package.graph, self.dependency_emission(identity)?))
     }
 
     /// The checker-side record of this package (S3's stage output) -- the
@@ -662,9 +576,9 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
             source_use_owner: None,
             dependencies: BTreeMap::new(),
             selections: BTreeMap::new(),
-            dependency_emissions: BTreeMap::new(),
+            link_snapshot: None,
             direct_imports: BTreeSet::new(),
-            emission: RwLock::new(None),
+            writer_state: RwLock::default(),
         },
         |dependency, link| CheckedPackage {
             graph: Arc::clone(&graph),
@@ -675,9 +589,9 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
                 Arc::new(dependency),
             )]),
             selections: BTreeMap::new(),
-            dependency_emissions: BTreeMap::new(),
+            link_snapshot: None,
             direct_imports: BTreeSet::new(),
-            emission: RwLock::new(None),
+            writer_state: RwLock::default(),
         },
     )
 }

@@ -22,6 +22,7 @@ use crate::certificate::package_binding::bind_package_provision;
 /// the held-read, pending-reference and emission/read admission paths.
 #[implements("FR-621-AC-31", "FR-338-AC-4", "FR-338-AC-5")]
 #[implements("FR-338-AC-27")]
+#[implements("FR-337-AC-5")]
 pub(crate) fn over_for_run(
     simulation: &ModelSimulationRequest<'_>,
     package: &SubjectPackage<'_>,
@@ -84,7 +85,9 @@ pub(crate) fn over_for_run(
                     root: claim.clone(),
                 })?;
             return Ok((
-                identity.over().cloned(),
+                Some(fsl_package_read::source_read::retained_temporal_over(
+                    package, node, claim, identity, selections,
+                )?),
                 facts
                     .capture_parameters()
                     .iter()
