@@ -21,6 +21,10 @@ thiserror = "2.0.20"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+fsl-cst = { path = "../fsl-cst" }
+fsl-forms = { path = "../fsl-forms" }
+fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 
 [features]
 test-support = []

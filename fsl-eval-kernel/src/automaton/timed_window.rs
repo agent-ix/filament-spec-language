@@ -960,6 +960,170 @@ mod tests {
     }
 
     /// Deterministic choices for the derived-debug comparison corpus.
+    // The recursive bodies the walks replaced, kept as their oracle.
+
+    /// A state predicate's value under the position's atom `values`.
+    fn read_recursive(expr: &Expr, values: &BTreeMap<FormulaNodeId, Tri>) -> Tri {
+        match expr {
+            Expr::Constant(value) => Tri::of(*value),
+            Expr::Atom(atom) => values.get(atom).copied().unwrap_or(Tri::Unknown),
+            Expr::Not(inner) => read_recursive(inner, values).negate(),
+            Expr::And(left, right) => {
+                read_recursive(left, values).min(read_recursive(right, values))
+            }
+            Expr::Or(left, right) => {
+                read_recursive(left, values).max(read_recursive(right, values))
+            }
+            Expr::Obligation(_) => Tri::Unknown,
+        }
+    }
+
+    /// The root's value under one instance's `statuses`; an open obligation
+    /// reads unknown.
+    fn read_root_recursive(expr: &Expr, statuses: &[Status]) -> Tri {
+        match expr {
+            Expr::Constant(value) => Tri::of(*value),
+            Expr::Atom(_) => Tri::Unknown,
+            Expr::Not(inner) => read_root_recursive(inner, statuses).negate(),
+            Expr::And(left, right) => {
+                read_root_recursive(left, statuses).min(read_root_recursive(right, statuses))
+            }
+            Expr::Or(left, right) => {
+                read_root_recursive(left, statuses).max(read_root_recursive(right, statuses))
+            }
+            Expr::Obligation(index) => match statuses.get(*index) {
+                Some(Status::Done(value)) => *value,
+                _ => Tri::Unknown,
+            },
+        }
+    }
+
+    /// The root of a `BoundedWindow` formula on origin, with its interval
+    /// operators gathered as obligations.
+    fn top_recursive(
+        formula: &CheckedFormula,
+        node: FormulaNodeId,
+        obligations: &mut Vec<Obligation>,
+    ) -> Result<Expr, WindowRefusal> {
+        let Some(form) = formula.nodes().get(node.index()) else {
+            return Err(WindowRefusal::FormulaNode);
+        };
+        let mut recurse = |child: FormulaNodeId| top_recursive(formula, child, obligations);
+        Ok(match form {
+            FormulaNode::Constant(value) => Expr::Constant(*value),
+            FormulaNode::Holds => origin(obligations, Expr::Atom(node)),
+            FormulaNode::Aggregate => return Err(WindowRefusal::UnsupportedForm),
+            FormulaNode::Not(inner) => Expr::Not(Box::new(recurse(*inner)?)),
+            FormulaNode::And(left, right) => {
+                Expr::And(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
+            }
+            FormulaNode::Or(left, right) => {
+                Expr::Or(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
+            }
+            FormulaNode::Implies(left, right) => Expr::Or(
+                Box::new(Expr::Not(Box::new(recurse(*left)?))),
+                Box::new(recurse(*right)?),
+            ),
+            FormulaNode::Unary {
+                operator,
+                interval,
+                operand,
+            } => {
+                let interval = timed(interval.as_ref())?;
+                let operand = state_recursive(formula, *operand)?;
+                let truth = Expr::Constant(true);
+                match operator {
+                    UnaryTemporal::Eventually => obligation(obligations, truth, operand, interval),
+                    UnaryTemporal::Always => Expr::Not(Box::new(obligation(
+                        obligations,
+                        truth,
+                        Expr::Not(Box::new(operand)),
+                        interval,
+                    ))),
+                    // On origin a past operator reads position 0, at offset 0.
+                    UnaryTemporal::Once => {
+                        if interval.contains(&zero()) {
+                            origin(obligations, operand)
+                        } else {
+                            Expr::Constant(false)
+                        }
+                    }
+                    UnaryTemporal::Historically => {
+                        if interval.contains(&zero()) {
+                            origin(obligations, operand)
+                        } else {
+                            Expr::Constant(true)
+                        }
+                    }
+                }
+            }
+            FormulaNode::Binary {
+                operator,
+                interval,
+                left,
+                right,
+            } => {
+                let interval = timed(interval.as_ref())?;
+                let left = state_recursive(formula, *left)?;
+                let right = state_recursive(formula, *right)?;
+                match operator {
+                    BinaryTemporal::Until => obligation(obligations, left, right, interval),
+                    BinaryTemporal::Release => Expr::Not(Box::new(obligation(
+                        obligations,
+                        Expr::Not(Box::new(left)),
+                        Expr::Not(Box::new(right)),
+                        interval,
+                    ))),
+                    BinaryTemporal::Since => {
+                        if interval.contains(&zero()) {
+                            origin(obligations, right)
+                        } else {
+                            Expr::Constant(false)
+                        }
+                    }
+                    BinaryTemporal::Triggered => {
+                        if interval.contains(&zero()) {
+                            origin(obligations, right)
+                        } else {
+                            Expr::Constant(true)
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    /// A state predicate: a boolean combination of atoms with no temporal
+    /// operator.
+    fn state_recursive(
+        formula: &CheckedFormula,
+        node: FormulaNodeId,
+    ) -> Result<Expr, WindowRefusal> {
+        let Some(form) = formula.nodes().get(node.index()) else {
+            return Err(WindowRefusal::FormulaNode);
+        };
+        let recurse = |child: FormulaNodeId| state_recursive(formula, child);
+        Ok(match form {
+            FormulaNode::Constant(value) => Expr::Constant(*value),
+            FormulaNode::Holds => Expr::Atom(node),
+            FormulaNode::Aggregate => return Err(WindowRefusal::UnsupportedForm),
+            FormulaNode::Not(inner) => Expr::Not(Box::new(recurse(*inner)?)),
+            FormulaNode::And(left, right) => {
+                Expr::And(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
+            }
+            FormulaNode::Or(left, right) => {
+                Expr::Or(Box::new(recurse(*left)?), Box::new(recurse(*right)?))
+            }
+            FormulaNode::Implies(left, right) => Expr::Or(
+                Box::new(Expr::Not(Box::new(recurse(*left)?))),
+                Box::new(recurse(*right)?),
+            ),
+            FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                return Err(WindowRefusal::NestedWindow)
+            }
+        })
+    }
+
     struct Rng(u64);
 
     impl Rng {
@@ -973,6 +1137,166 @@ mod tests {
         fn flip(&mut self) -> bool {
             self.below(2) == 0
         }
+
+        fn tri(&mut self) -> Tri {
+            [Tri::False, Tri::Unknown, Tri::True][self.below(3)]
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum ExpectedTop {
+        Success,
+        NestedWindow,
+        UnsupportedForm,
+    }
+
+    fn random_state_source(rng: &mut Rng, depth: usize) -> String {
+        if depth == 0 || rng.below(4) == 0 {
+            return match rng.below(3) {
+                0 => "true".to_owned(),
+                1 => "false".to_owned(),
+                _ => "holds(c.amount = 1)".to_owned(),
+            };
+        }
+        match rng.below(4) {
+            0 => format!("not ({})", random_state_source(rng, depth - 1)),
+            1 => format!(
+                "({}) and ({})",
+                random_state_source(rng, depth - 1),
+                random_state_source(rng, depth - 1)
+            ),
+            2 => format!(
+                "({}) or ({})",
+                random_state_source(rng, depth - 1),
+                random_state_source(rng, depth - 1)
+            ),
+            _ => format!(
+                "({}) implies ({})",
+                random_state_source(rng, depth - 1),
+                random_state_source(rng, depth - 1)
+            ),
+        }
+    }
+
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn checker_built_window_walks_match_recursive_bodies_and_order() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut sources = Vec::with_capacity(4_000);
+        let mut expected = Vec::with_capacity(4_000);
+        for index in 0..4_000 {
+            let state = random_state_source(&mut rng, 4);
+            match index % 5 {
+                0 | 1 => {
+                    sources.push(state);
+                    expected.push(ExpectedTop::Success);
+                }
+                2 => {
+                    sources.push(format!("eventually[0 ms, 2 ms] ({state})"));
+                    expected.push(ExpectedTop::Success);
+                }
+                3 => {
+                    sources.push(format!(
+                        "eventually[0 ms, 2 ms] (always[1 ms, 3 ms) ({state}))"
+                    ));
+                    expected.push(ExpectedTop::NestedWindow);
+                }
+                _ => {
+                    sources.push(format!("eventually[1 ms, *] ({state})"));
+                    expected.push(ExpectedTop::UnsupportedForm);
+                }
+            }
+        }
+
+        let clauses = crate::automaton::checker_fixtures::checked_bodies(&sources);
+        assert_eq!(clauses.len(), 4_000);
+        let (mut built, mut refused) = (0, 0);
+        for (index, (clause, expected)) in clauses.into_iter().zip(expected).enumerate() {
+            let clause = clause.unwrap_or_else(|failure| {
+                panic!("checker rejected generated case {index}: {failure:?}")
+            });
+            let formula = clause.formula();
+
+            let got_state = state(formula, formula.root());
+            let expected_state = state_recursive(formula, formula.root());
+            assert_eq!(
+                format!("{got_state:?}"),
+                format!("{expected_state:?}"),
+                "case {index}"
+            );
+
+            let mut walked = Vec::new();
+            let mut oracle = Vec::new();
+            let got = top(formula, formula.root(), &mut walked);
+            let expected_top = top_recursive(formula, formula.root(), &mut oracle);
+            assert_eq!(
+                format!("{got:?}"),
+                format!("{expected_top:?}"),
+                "case {index}"
+            );
+            assert_eq!(
+                format!("{walked:?}"),
+                format!("{oracle:?}"),
+                "obligation order in case {index}"
+            );
+
+            let root = match (expected, expected_top) {
+                (ExpectedTop::Success, Ok(root)) => root,
+                (ExpectedTop::NestedWindow, Err(WindowRefusal::NestedWindow))
+                | (ExpectedTop::UnsupportedForm, Err(WindowRefusal::UnsupportedForm)) => {
+                    refused += 1;
+                    continue;
+                }
+                (expected, _) => panic!("case {index} expected {expected:?}, got another result"),
+            };
+            built += 1;
+
+            let mut values = BTreeMap::new();
+            for atom in (0..formula.nodes().len()).filter_map(|node| formula.node_id(node)) {
+                if rng.below(4) != 0 {
+                    values.insert(atom, rng.tri());
+                }
+            }
+            let statuses: Vec<Status> = (0..oracle.len() + 1)
+                .map(|_| {
+                    if rng.flip() {
+                        Status::Done(rng.tri())
+                    } else {
+                        Status::Open {
+                            acc: rng.tri(),
+                            held: rng.tri(),
+                        }
+                    }
+                })
+                .collect();
+            assert_eq!(
+                read(&root, &values),
+                read_recursive(&root, &values),
+                "read case {index}"
+            );
+            assert_eq!(
+                read_root(&root, &statuses),
+                read_root_recursive(&root, &statuses),
+                "read_root case {index}"
+            );
+            for obligation in &oracle {
+                let exprs = match obligation {
+                    Obligation::Until { left, right, .. } => vec![left, right],
+                    Obligation::Origin(expr) => vec![expr],
+                };
+                for expr in exprs {
+                    assert_eq!(read(expr, &values), read_recursive(expr, &values));
+                    assert_eq!(
+                        read_root(expr, &statuses),
+                        read_root_recursive(expr, &statuses)
+                    );
+                }
+            }
+        }
+        assert!(
+            built > 500 && refused > 500,
+            "{built} built, {refused} refused"
+        );
     }
 
     #[trace("FR-356-AC-8", "TC-902")]

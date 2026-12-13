@@ -19,6 +19,8 @@ pub(crate) mod state;
 pub(crate) mod timed_claim;
 pub mod timed_window;
 pub mod translate;
+#[cfg(test)]
+mod checker_fixtures;
 
 pub use bounded::{
     bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation, OnEachStep,
