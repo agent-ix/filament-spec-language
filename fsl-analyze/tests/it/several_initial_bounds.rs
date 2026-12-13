@@ -684,7 +684,13 @@ fn qsl4498_an_omitted_initial_lower_row_is_compared_at_that_root() {
             let (_, mut document) = proved(&record);
             assert_eq!(document["kind"], "lower");
             for member in ["values", "ranking"] {
-                let rows = document[member].as_array_mut().expect("bound rows");
+                let Some(rows) = document
+                    .get_mut(member)
+                    .and_then(serde_json::Value::as_array_mut)
+                else {
+                    assert_eq!(member, "ranking", "only the optional ranking may be absent");
+                    continue;
+                };
                 let before = rows.len();
                 rows.retain(|row| row["state"].as_str() != Some(encoded.as_str()));
                 assert_eq!(
