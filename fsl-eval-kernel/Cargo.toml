@@ -25,7 +25,7 @@ filament-checked = { workspace = true, features = ["construct"] }
 tempfile = "3.27.0"
 
 [features]
-test-support = []
+test-support = ["filament-checked/construct"]
 
 [lints.rust]
 unsafe_code = "forbid"

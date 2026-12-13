@@ -89,7 +89,6 @@ filament-semantic-value = { workspace = true }
 filament-canonical = { workspace = true }
 # ADR-011 §7.3 X-2: layer F, extracted out of this crate.
 fsl-foundation = { path = "fsl-foundation" }
-fsl-eval-kernel = { path = "fsl-eval-kernel" }
 # ADR-011 §7.3 X-3: layer 1, extracted out of this crate.
 fsl-cst = { path = "fsl-cst" }
 # ADR-011 §7.3 X-5: layer 2, extracted out of this crate.
