@@ -6,6 +6,7 @@
 
 use super::cyclic::{analyze, charge, enumerate_graph_capturing, visit, CapturedStates};
 use super::*;
+use ix_trace_rs::implements;
 use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
 
 /// Which closed profile the checked document selects.

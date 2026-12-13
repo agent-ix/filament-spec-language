@@ -2,6 +2,7 @@
 //! Direct infinite-trace labels on a checker-owned acyclic model graph.
 
 use super::*;
+use ix_trace_rs::implements;
 use fsl_eval::simulation::model::PredicateReading;
 
 #[allow(clippy::too_many_arguments)]

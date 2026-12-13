@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Read-only coverage of a checked exact-probability certificate.
 use super::*;
+use ix_trace_rs::implements;
 
 /// Settlement reads the bindings the checker admitted, in initial-state order.
 #[doc(hidden)]
