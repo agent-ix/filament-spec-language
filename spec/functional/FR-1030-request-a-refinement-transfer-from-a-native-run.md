@@ -146,6 +146,12 @@ The `refinement_transfer` member:
   operator, and each fragment clause settles as any other transfer.
 - Settling one transfer SHALL leave every other transfer of the request
   unchanged.
+- Transfer settlement SHALL derive its step, fragment, fairness and liveness
+  facts from the checked package. An in-process premise SHALL retain the
+  checked obligation and subject its settlement decided, including the
+  abstract premise's actual stutter-closure selection. Caller-written facts,
+  slot verdicts and certification labels SHALL confer no settlement authority.
+  Supplied premise bytes retain AC-3's trust contract.
 - An abstract premise whose proof FR-127 cannot settle `proved` is a typed
   unproved slot 1, never `proved`. A past or interval (TP-3) clause over an
   ordinary model subject, `on origin` or `on each (q: T)` with or without a
@@ -206,6 +212,7 @@ The `refinement_transfer` member:
 | FR-1030-AC-10 | The broken mapping: `PrevSafeEach` through `ThirdRefinesSpec` with `abstract.initial` naming a snapshot whose `value` is 1 settles the refinement premise `refuted` with `InitialNotAbstract` (FR-144-AC-5), not `transfer-not-preserving`, which is the outcome of a refinement that is not step-for-step (AC-2), so the transfer settles `inconclusive`, `premise-unproved` naming slot 0 with `result` `refuted`, `step_for_step.holds` `true`; exit `22`. | Test (TC-2920) |
 | FR-1030-AC-11 | The checked package S4 emits for the unit carries `PrevSafeEach`'s `temporal_clause` node with its `on each` activation (FR-337). Its abstract claim item, settled from that package and not from source, has the value, `Certified` certification and accepted `ClosureCertificate` that AC-8 reads from source, and `settle_transfer` (FR-820) over `TransferSettlement::from_settled_facts`, given that package-read claim, the source-checked refinement facts bound to the same emission and an in-process `Certified` refinement premise (FR-529), writes the same `proved` transfer, its provenance mixed (a refinement premise settled from package bytes is QSL-2767); a clause root the recompiled package does not hold settles `failed` (FR-126). FR-1031's exclusivity of `package` and `refinement_transfer` is unchanged. | Test (TC-2920) |
 | FR-1030-AC-12 | AC-1's request (two transfers, `step_for_step` `{"holds": true}`, exit `0`) and AC-2's request (`step_for_step` `{"holds": false, "row": {"operation": "Impl::Counter::beginA", "arm": "stutter"}}`, exit `22`), each written as a result and strictly read by `read_refinement_transfer_result`, return the record form with label `native-refinement-transfer-result/1`, a value equal to the one written and the same canonical bytes when written again. The reader returns the command-error form for a request that refuses at stage `select`, refuses a `native-run-result/2` clause-run document, and `read_native_run_result` refuses the label as an unsupported format naming `native-refinement-transfer-result/1`. It refuses a record member given as a JSON array (`refinement` as `[name, node, step_for_step]`), an unknown member and a transfer whose `result` has a `format` other than `filament.planner-result/v1` (`filament.planner-result/v2`), naming `refinement_transfer.transfers[0].result`. | Test (TC-2920) |
+| FR-1030-AC-13 | Transfer fact fields and the constructor accepting settled facts are crate-private. The checked-record entry derives transfer facts from the checked package, refinement and clause, and reads the two terminal records. A clause with unimplied fairness settles `inconclusive`, `transfer-not-preserving{reason: fairness}` despite proved premises. An in-process certified record for another obligation or subject, or one whose value or certification was changed after settlement, is refused; the genuine refinement and abstract-clause records still transfer, including the actual stutter-closure selection. | Test |
 
 ## Rationale
 
