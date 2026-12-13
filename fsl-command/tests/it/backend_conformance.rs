@@ -78,17 +78,18 @@ fn relationship_admission_carries_no_executed_backend() {
 #[trace("FR-100-AC-27")]
 #[test]
 fn evaluator_origin_refusal_retains_the_executed_backend() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("unit.native"),
-        "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; function narrow using v(x: Int[0,9]): Int[0,9] pure { x + x }").unwrap();
-    let path = directory.path().join("run.json");
-    std::fs::write(&path, serde_json::to_vec(&json!({"format":"native-run/1", "request": {
-        "models":[], "program":{"source":{"file":"unit.native", "authority":"backend-contract", "identity":"refusal", "document":"Contract", "formal_revision":1}},
-        "call":{"function":"narrow", "arguments":[{"parameter":"x", "value":{"type":"integer", "value":"9"}}]},
-    }})).unwrap()).unwrap();
-    let result = command::run(&RunRequest::new(&path, &crate::negotiation::Fr290))
-        .expect("an evaluated refusal has a result");
+    let result =
+        crate::workflow_relationship_navigation::run_selected_typed("refunds", "o1", vec![], None)
+            .expect("the evaluator refuses the missing complete relationship extent");
     assert_eq!(result.backend(), Some(ExecutionBackendChoice::Interpreter));
     assert_eq!(result.value.as_value()["backend"], "interpreter");
     assert_eq!(result.value.as_value()["outcome"]["kind"], "refused");
+    assert_eq!(
+        result.value.as_value()["outcome"]["code"],
+        "incomplete_population"
+    );
+    assert_eq!(
+        result.value.as_value()["outcome"]["cause"],
+        "incomplete-scope"
+    );
 }
