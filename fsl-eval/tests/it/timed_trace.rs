@@ -38,6 +38,9 @@ use crate::property_automata::accepts;
 const VALUE: &str = "filament.value.complete/v1";
 const TIMED: &str = "filament.temporal.timed/v1";
 
+#[path = "timed_automaton_checked_formulas.rs"]
+mod timed_automaton_checked_formulas;
+
 pub(crate) struct Fixture {
     text: String,
     pub(crate) clause: filament_checked::model::temporal::CheckedTemporalClause,
@@ -190,8 +193,7 @@ fn ms(value: u64) -> Rational {
 
 /// The value of `body` at `position` of the trace with `stamps` (in `ms`)
 /// and `c.level` `levels`.
-pub(super) fn at(body: &str, stamps: &[u64], levels: &[i64], position: u64) -> TemporalOutcome {
-    let fixture = timed(body);
+fn at_fixture(fixture: &Fixture, stamps: &[u64], levels: &[i64], position: u64) -> TemporalOutcome {
     let trace = TimedTrace::new(stamps.iter().copied().map(ms).collect()).expect("a timed trace");
     let mut letters = Levels {
         fixture: &fixture,
@@ -207,6 +209,10 @@ pub(super) fn at(body: &str, stamps: &[u64], levels: &[i64], position: u64) -> T
         &mut meter,
     )
     .expect("the trace is readable")
+}
+
+fn at(body: &str, stamps: &[u64], levels: &[i64], position: u64) -> TemporalOutcome {
+    at_fixture(&timed(body), stamps, levels, position)
 }
 
 fn assert_holds(outcome: TemporalOutcome) {

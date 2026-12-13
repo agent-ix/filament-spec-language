@@ -5,7 +5,7 @@ use filament_exact::{Integer, Rational};
 use fsl_eval::automaton::{
     bounded_formula_verdict, AutomatonError, Letter, TimedClaim, WindowRefusal,
 };
-use fsl_eval::temporal::{AtomReading, TemporalOutcome};
+use fsl_eval::temporal::{AtomReading, TemporalLetters, TemporalOutcome};
 use ix_trace_rs::trace;
 
 fn stamps(values: &[u64]) -> Vec<Rational> {
@@ -73,6 +73,50 @@ fn checker_built_window_corpus_matches_timed_reference() {
         }
     }
 
+    // Preserve the former 4,000-input randomized oracle at the checked-source
+    // boundary. The private recursive walker is kernel-only; here each seeded
+    // source formula is checked normally and the public bounded evaluator is
+    // compared with the public timed reference evaluator.
+    let mut stream = super::Stream(0x9e37_79b9_7f4a_7c15);
+    let mut compared = 0;
+    let mut refused = 0;
+    for index in 0..4_000 {
+        let body = super::random_formula(&mut stream, 3);
+        let fixture = super::timed(&body);
+        let (trace_stamps, levels) = traces[index % traces.len()];
+        let rational_stamps = stamps(&trace_stamps);
+        let mut letters = super::Levels {
+            fixture: &fixture,
+            levels: levels.to_vec(),
+            undefined_at: None,
+        };
+        let mut meter = filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let mut read = |atom, position: usize| {
+            letters
+                .atom(
+                    atom,
+                    super::TemporalPosition::new(u64::try_from(position).expect("small position")),
+                    &mut meter,
+                )
+                .expect("the checked source atom is readable")
+        };
+        match bounded_formula_verdict(fixture.source_clause.formula(), &rational_stamps, &mut read)
+        {
+            Ok(actual) => {
+                let expected = super::at_fixture(&fixture, &trace_stamps, &levels, 0);
+                same_outcome(actual, expected, &body);
+                compared += 1;
+            }
+            Err(WindowRefusal::UnsupportedForm | WindowRefusal::NestedWindow) => refused += 1,
+            Err(other) => panic!("{body}: unexpected bounded-window refusal {other:?}"),
+        }
+    }
+    assert_eq!(compared + refused, 4_000);
+    assert!(
+        compared > 0 && refused > 0,
+        "{compared} compared, {refused} refused"
+    );
+
     // The bounded window engine deliberately refuses unbounded intervals;
     // the timed reference evaluator still reads them at their declared lower
     // bound.
@@ -122,6 +166,34 @@ fn checker_built_claim_corpus_checks_operator_and_refusal_boundaries() {
             assert!(true_edges.is_empty());
         }
     }
+
+    // Retain the seeded randomized 4,000-formula claim/evaluator oracle using
+    // checker-built source and the public timed semantics. Unsupported timed
+    // profiles and repeated punctual intervals remain explicit refusals.
+    let mut stream = super::Stream(0x9e37_79b9_7f4a_7c15);
+    let (mut compared, mut refused) = (0, 0);
+    for _ in 0..4_000 {
+        let body = super::random_formula(&mut stream, 3);
+        let fixture = super::timed(&body);
+        match TimedClaim::new(&fixture.source_clause, 1 << 20) {
+            Ok(_) => {
+                let (held, violated) = super::agreement(&fixture, &body, &mut stream, 1, 6);
+                assert_eq!(held + violated, 1, "{body}");
+                compared += 1;
+            }
+            Err(
+                AutomatonError::ProfileNotTranslated { .. }
+                | AutomatonError::RepeatedPunctualInterval
+                | AutomatonError::PastOverFuture,
+            ) => refused += 1,
+            Err(other) => panic!("{body}: unexpected timed-claim refusal {other:?}"),
+        }
+    }
+    assert_eq!(compared + refused, 4_000);
+    assert!(
+        compared > 0 && refused > 0,
+        "{compared} compared, {refused} refused"
+    );
 
     let past_over_future =
         crate::timed_trace::timed("once[0 ms, 1 ms] eventually[0 ms, 1 ms] holds(c.level = 1)");
