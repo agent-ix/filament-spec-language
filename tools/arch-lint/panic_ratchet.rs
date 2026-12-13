@@ -153,19 +153,11 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
                 (path, module)
             })
             .collect();
-        let test_modules = test_only_module_declarations(&modules)?;
-        let (test_only_includes, production_includes) = test_only_include_files(&modules)?;
+        let test_only = test_only_files(&modules)?;
         let mut counts = Counts::default();
-        for (path, module) in modules {
-            if is_test_file(&path) {
-                continue;
-            }
-            let canonical_path = path.canonicalize().unwrap_or_else(|_| path.clone());
-            let test_only_module = test_modules.iter().any(|test_module| {
-                module == *test_module || module.starts_with(&format!("{test_module}::"))
-            });
-            if (test_only_module && !production_includes.contains(&canonical_path))
-                || test_only_includes.contains(&canonical_path)
+        for (path, _) in modules {
+            if is_test_file(&path)
+                || test_only.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
             {
                 continue;
             }
@@ -201,7 +193,8 @@ fn test_only_module_declarations(
             } else {
                 format!("{prefix}::{}", module.ident)
             };
-            if has_test_only_cfg(&module.attrs)
+            if module.content.is_none()
+                && has_test_only_cfg(&module.attrs)
                 && !module
                     .attrs
                     .iter()
@@ -232,17 +225,12 @@ fn test_only_module_declarations(
     Ok(out)
 }
 
-fn test_only_include_files(
+fn test_only_files(
     modules: &[(std::path::PathBuf, String)],
-) -> Result<
-    (
-        std::collections::BTreeSet<std::path::PathBuf>,
-        std::collections::BTreeSet<std::path::PathBuf>,
-    ),
-    String,
-> {
+) -> Result<std::collections::BTreeSet<std::path::PathBuf>, String> {
+    let test_modules = test_only_module_declarations(modules)?;
     let mut test_only = std::collections::BTreeSet::new();
-    let mut production = std::collections::BTreeSet::new();
+    let mut children = BTreeMap::new();
     let module_files: BTreeMap<_, _> = modules
         .iter()
         .map(|(path, module)| {
@@ -253,6 +241,12 @@ fn test_only_include_files(
         })
         .collect();
     for (path, module) in modules {
+        let file = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if test_modules.iter().any(|test_module| {
+            module == test_module || module.starts_with(&format!("{test_module}::"))
+        }) {
+            test_only.insert(file.clone());
+        }
         let parsed = match arch_lint::workspace::shared_syntax_path(path) {
             Some(parsed) => parsed.map_err(|error| error.to_string())?,
             None => {
@@ -269,14 +263,27 @@ fn test_only_include_files(
             module_files: &module_files,
             in_test_module: false,
             test_only: &mut test_only,
-            production: &mut production,
+            production: children.entry(file).or_default(),
         };
         visitor.visit_file(&parsed);
     }
-    Ok((
-        test_only.difference(&production).cloned().collect(),
-        production,
-    ))
+    // A non-test declaration or include overrides a test name or alias, but
+    // only if its declaring file can itself ship. Follow shared files too.
+    let mut pending: Vec<_> = children
+        .keys()
+        .filter(|path| !test_only.contains(*path))
+        .cloned()
+        .collect();
+    while let Some(parent) = pending.pop() {
+        if let Some(paths) = children.remove(&parent) {
+            for path in paths {
+                if test_only.remove(&path) {
+                    pending.push(path);
+                }
+            }
+        }
+    }
+    Ok(test_only)
 }
 
 struct IncludePathCollector<'a> {
@@ -825,9 +832,15 @@ mod tests {
         let source = root.path().join(CRATES[0]).join("src");
         fs::write(
             source.join("test_helpers.rs"),
-            "fn fixture() { panic!(\"test\"); }",
+            "mod nested; fn fixture() { panic!(\"test\"); }",
         )
         .expect("test helper source");
+        fs::create_dir(source.join("test_helpers")).expect("test helper directory");
+        fs::write(
+            source.join("test_helpers/nested.rs"),
+            "fn nested_fixture() { panic!(\"nested\"); }",
+        )
+        .expect("nested test helper source");
         let baseline = zero_baseline();
         assert!(check_with_baseline(root.path(), &baseline).is_ok());
     }
