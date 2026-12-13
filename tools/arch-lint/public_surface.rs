@@ -1659,8 +1659,7 @@ fn resolve_reexports(
                 item.key.package == package.name
                     && item.key.kind != "reexport"
                     && item.path.starts_with(&target)
-                    && (!reexport.glob || item.path.len() > target.len())
-                    && (reexport.glob || item.path.len() >= target.len())
+                    && item.path.len() == target.len() + usize::from(reexport.glob)
             })
             .cloned()
             .collect();
@@ -1673,8 +1672,7 @@ fn resolve_reexports(
                     item.key.package == package.name
                         && item.key.kind != "reexport"
                         && item.path.starts_with(&relative_target)
-                        && (!reexport.glob || item.path.len() > relative_target.len())
-                        && (reexport.glob || item.path.len() >= relative_target.len())
+                        && item.path.len() == relative_target.len() + usize::from(reexport.glob)
                 })
                 .cloned()
                 .collect();
@@ -1730,8 +1728,7 @@ fn resolve_reexports(
             .filter(|item| {
                 item.key.package == *target_package
                     && item.path.starts_with(target)
-                    && (!reexport.glob || item.path.len() > target.len())
-                    && (reexport.glob || item.path.len() >= target.len())
+                    && item.path.len() == target.len() + usize::from(reexport.glob)
             })
             .cloned()
             .collect();
