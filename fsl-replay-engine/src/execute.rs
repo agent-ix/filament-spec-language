@@ -191,7 +191,8 @@ fn producer_native_join_refusal(
 /// # use fsl_replay_base::bounds::ReplayLimits;
 /// # use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
 /// # use fsl_replay_base::target::RequestTargetWire;
-/// # use fsl_replay_base::witness::{CanonicalAssignment, ReplaySource, WitnessValue};
+/// # use fsl_replay_base::result::ReplaySource;
+/// # use fsl_replay_base::witness::{CanonicalAssignment, WitnessValue};
 /// # use fsl_replay_certificate_check::request::decoder::{decode, ReplayRequestWire};
 /// # use fsl_replay_engine::execute::{replay, ReplayJob};
 /// # use fsl_replay_engine::spine::call_site;
@@ -293,7 +294,8 @@ fn producer_native_join_refusal(
 /// # use fsl_replay_base::bounds::ReplayLimits;
 /// # use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
 /// # use fsl_replay_base::target::RequestTargetWire;
-/// # use fsl_replay_base::witness::{CanonicalAssignment, ReplaySource, WitnessValue};
+/// # use fsl_replay_base::result::ReplaySource;
+/// # use fsl_replay_base::witness::{CanonicalAssignment, WitnessValue};
 /// # use fsl_replay_certificate_check::request::decoder::{decode, ReplayRequestWire};
 /// # use fsl_replay_engine::execute::{replay, ReplayJob};
 /// # use fsl_replay_engine::spine::call_site;
