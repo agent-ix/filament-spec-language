@@ -308,7 +308,9 @@ fn a_reached_work_budget_keeps_the_refused_state_clause() {
         assert!(
             matches!(
                 refusals.last().map(|refusal| refusal.cause.unwrapped()),
-                Some(CheckCause::ResourceExhausted(_))
+                Some(CheckCause::ResourceExhausted(cause))
+                    if cause.kind == crate::check::CheckingLimitKind::WorkBudget
+                        && cause.limit == budget
             ),
             "{refusals:?}"
         );
