@@ -647,7 +647,7 @@ impl ModuleVisitor for ApiScan<'_> {
         }
         ControlFlow::Continue(if inline {
             Entry::Inline(ApiModule {
-                location: parent.location.inline(&name),
+                location: parent.location.inline(item),
                 module: child,
             })
         } else {

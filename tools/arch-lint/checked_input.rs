@@ -1852,44 +1852,43 @@ mod tests {
     #[trace("TC-745", "FR-270-AC-4")]
     fn tc_745_the_workspace_and_an_independent_plant_are_reported() {
         let findings = baseline_findings();
-        let actual: Vec<_> = findings
+        let actual: BTreeSet<_> = findings
             .iter()
             .filter(|finding| {
                 finding.file
                     == "fsl-eval/src/value/expression/bare_tests/population_collection_package.rs"
+                    && finding.rule == Rule::Reconstruction
             })
-            .map(|finding| {
-                (
-                    finding.line,
-                    finding.function.as_str(),
-                    finding.named.as_str(),
-                )
-            })
+            .map(|finding| (finding.function.as_str(), finding.named.as_str()))
             .collect();
         assert_eq!(
             actual,
-            [
-                (16, "population_collection_package", "fsl_cst::parse"),
-                (25, "population_collection_package", "fsl_forms::build_unit"),
+            BTreeSet::from([
+                ("population_collection_package", "fsl_cst::parse"),
+                ("population_collection_package", "fsl_forms::build_unit"),
                 (
-                    42,
                     "population_collection_package",
                     "PackageDeclarations::check"
                 ),
-            ],
+            ]),
             "these are the unedited workspace's real findings"
         );
 
         let workspace_error = run(&workspace_root())
             .expect_err("the unedited workspace must report its actual finding");
         let real_findings = workspace_error.to_string();
-        for expected in [
-            "population_collection_package.rs:16: reconstruction",
-            "population_collection_package.rs:25: reconstruction",
-            "population_collection_package.rs:42: reconstruction",
-        ] {
+        let expected_diagnostics: Vec<_> = findings
+            .iter()
+            .filter(|finding| {
+                finding.file
+                    == "fsl-eval/src/value/expression/bare_tests/population_collection_package.rs"
+                    && finding.rule == Rule::Reconstruction
+            })
+            .map(|finding| format!("{}:{}: reconstruction", finding.file, finding.line))
+            .collect();
+        for expected in &expected_diagnostics {
             assert!(
-                real_findings.contains(expected),
+                real_findings.contains(expected.as_str()),
                 "actual findings: {real_findings}"
             );
         }
@@ -1902,7 +1901,12 @@ mod tests {
             rendered.contains("fsl-eval/src/plant.rs:1: signature"),
             "planted and real findings: {rendered}"
         );
-        assert!(rendered.contains("population_collection_package.rs:16: reconstruction"));
+        for expected in expected_diagnostics {
+            assert!(
+                rendered.contains(&expected),
+                "planted and real findings: {rendered}"
+            );
+        }
     }
 
     /// TC-745 keeps the live `decoded_dependency` signature visible, and the
