@@ -142,6 +142,9 @@ pub(super) fn retain(
     ) {
         return Ok(check);
     }
+    if system.try_initial()?.len() < 2 {
+        return Ok(check);
+    }
     let roots = model_roots(system, claims, item, limits, cancel, work)?;
     let infinite = if accepted.bound.is_none()
         && matches!(claim.form(), ProbForm::ExpectedReward { .. })

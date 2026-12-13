@@ -143,7 +143,7 @@ const FRACTIONS: &[(&str, &str)] = &[
     ),
     (
         "Ceiling",
-        "long_run_fraction holds(x.phase = 1) <= rational(1,1)",
+        "long_run_fraction holds(x.phase = 1) <= rational(7,8)",
     ),
     (
         "High",

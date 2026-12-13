@@ -2,6 +2,7 @@
 //! Settlement consumes checker-established roles and initial identities.
 use super::prob_world::World;
 use super::several_initial_bounds::{costs_under, for_claim, proved, run};
+use base64::Engine as _;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{claim_binding, claim_identity};
 use fsl_eval::simulation::model::ModelSystem;
@@ -86,6 +87,20 @@ fn pair(
     method: BoundsMethod,
 ) -> Option<ProofBasis> {
     ProofBasis::from_probability_bounds(claim, counterpart, method, None, None)
+}
+
+fn omit_root(document: &serde_json::Value, root: &ProbabilityProductKey) -> serde_json::Value {
+    let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(root.as_bytes());
+    let mut document = document.clone();
+    for member in ["values", "ranking", "policy"] {
+        if let Some(rows) = document
+            .get_mut(member)
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            rows.retain(|row| row["state"].as_str() != Some(key.as_str()));
+        }
+    }
+    document
 }
 
 /// Counterpart acceptance never establishes a claim, and a bound is not exact.
@@ -194,12 +209,12 @@ fn qsl4498_settlement_refuses_wrong_roles_in_full_partial_and_exact_proofs() {
 fn qsl4498_settlement_refuses_different_claims_and_same_index_foreign_roots() {
     for scheduler in ["Even", "every scheduler"] {
         let world = costs_under(scheduler, &[0, 2]);
-        let (lower, upper, method) = documents(&world, "Floor", 5);
-        let lower = checked(&world, "Floor", &lower, CertificateRole::Claim);
+        let (lower_document, upper_document, method) = documents(&world, "Floor", 5);
+        let lower = checked(&world, "Floor", &lower_document, CertificateRole::Claim);
         let foreign_claim = checked(
             &world,
             "True",
-            &for_claim(&world, "True", &upper),
+            &for_claim(&world, "True", &upper_document),
             CertificateRole::Counterpart,
         );
         assert!(pair(&lower, &foreign_claim, method).is_none());
@@ -214,8 +229,9 @@ fn qsl4498_settlement_refuses_different_claims_and_same_index_foreign_roots() {
             known_roots(&low_world, "Floor"),
             known_roots(&high_world, "Floor")
         );
-        let (lower, _, method) = documents(&low_world, "Floor", 1);
-        let (_, upper, _) = documents(&high_world, "Floor", 1);
+        let roots = known_roots(&world, "Floor");
+        let lower = omit_root(&lower_document, &roots[0]);
+        let upper = omit_root(&upper_document, &roots[1]);
         let lower = checked(&low_world, "Floor", &lower, CertificateRole::Claim);
         let upper = checked(&high_world, "Floor", &upper, CertificateRole::Counterpart);
         let (
@@ -241,10 +257,16 @@ fn qsl4498_settlement_refuses_a_reordered_root_pair_with_ordered_values() {
         let world = costs_under(scheduler, &[0, 2]);
         let reversed = costs_under(scheduler, &[2, 0]);
         let (mut lower, mut upper, method) = documents(&world, "Floor", 5);
+        let roots: Vec<_> = known_roots(&world, "Floor")
+            .iter()
+            .map(|root| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(root.as_bytes()))
+            .collect();
         for (document, value) in [(&mut lower, 5), (&mut upper, 100)] {
-            let targets = document["targets"].as_array().expect("targets").clone();
             for row in document["values"].as_array_mut().expect("values") {
-                if !targets.contains(&row["state"]) {
+                if roots
+                    .iter()
+                    .any(|root| row["state"].as_str() == Some(root.as_str()))
+                {
                     row["value"] =
                         serde_json::json!({"numerator": value.to_string(), "denominator": "1"});
                 }
