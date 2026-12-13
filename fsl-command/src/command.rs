@@ -1509,6 +1509,7 @@ impl RunCause {
 
     /// Stable catalogued code for this cause, independent of its display message.
     #[implements("FR-286-AC-21", "FR-286-AC-43")]
+    #[implements("FR-862-AC-3")]
     pub fn code(&self) -> Code {
         match self {
             Self::NativeConstruction { .. } => Code::ResourceExhausted,
@@ -1654,6 +1655,7 @@ impl RunCause {
     /// every other cause takes its code's category.
     #[implements("FSpec-FR-805-AC-13")]
     #[implements("FR-286-AC-21")]
+    #[implements("FR-862-AC-3")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
             Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
