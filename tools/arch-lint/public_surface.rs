@@ -1707,11 +1707,7 @@ fn resolve_reexports(
                     );
                     exported.extend(candidate.path[target.len()..].iter().cloned());
                 }
-                if candidate.path.len() == target.len() + usize::from(reexport.glob) {
-                    insert_reexport(items, &reexport, exported, Some(candidate.key));
-                } else {
-                    insert_caller_alias(caller_aliases, &reexport.package, exported, candidate.key);
-                }
+                insert_reexport(items, &reexport, exported, Some(candidate.key));
             }
             continue;
         }
@@ -1766,11 +1762,7 @@ fn resolve_reexports(
                 );
                 exported.extend(candidate.path[target.len()..].iter().cloned());
             }
-            if candidate.path.len() == target.len() + usize::from(reexport.glob) {
-                insert_reexport(items, &reexport, exported, Some(candidate.key));
-            } else {
-                insert_caller_alias(caller_aliases, &reexport.package, exported, candidate.key);
-            }
+            insert_caller_alias(caller_aliases, &reexport.package, exported, candidate.key);
         }
     }
 }
