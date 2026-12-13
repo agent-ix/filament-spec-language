@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use arch_lint::walk::ModuleLocation;
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 use syn::visit::Visit;
 
@@ -710,6 +710,7 @@ struct NestedOwnership {
 }
 
 impl NestedOwnership {
+    #[implements("NFR-002-M-1")]
     fn with_attributes(&mut self, attributes: &[syn::Attribute], visit: impl FnOnce(&mut Self)) {
         if is_never_compiled(attributes) {
             return;
@@ -737,6 +738,7 @@ impl NestedOwnership {
 }
 
 impl<'ast> Visit<'ast> for NestedOwnership {
+    #[implements("NFR-002-M-1")]
     fn visit_item(&mut self, item: &'ast syn::Item) {
         let attributes = item_attributes(item).unwrap_or_default();
         self.with_attributes(attributes, |visitor| syn::visit::visit_item(visitor, item));
@@ -750,6 +752,7 @@ impl<'ast> Visit<'ast> for NestedOwnership {
         self.include(&node.mac, Some(SourceKind::File));
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_expr(&mut self, expression: &'ast syn::Expr) {
         let attributes = expression_attributes(expression);
         self.with_attributes(attributes, |visitor| {
@@ -761,82 +764,96 @@ impl<'ast> Visit<'ast> for NestedOwnership {
         self.include(&node.mac, Some(SourceKind::Expression));
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_stmt_macro(&mut self, node: &'ast syn::StmtMacro) {
         self.with_attributes(&node.attrs, |visitor| {
             visitor.include(&node.mac, Some(SourceKind::Statement))
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_local(&mut self, node: &'ast syn::Local) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_local(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_impl_item_fn(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_trait_item_fn(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_impl_item_const(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_trait_item_const(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_arm(&mut self, node: &'ast syn::Arm) {
         self.with_attributes(&node.attrs, |visitor| syn::visit::visit_arm(visitor, node));
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_variant(&mut self, node: &'ast syn::Variant) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_variant(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_field(&mut self, node: &'ast syn::Field) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_field(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_field_value(&mut self, node: &'ast syn::FieldValue) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_field_value(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_type_param(&mut self, node: &'ast syn::TypeParam) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_type_param(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_const_param(&mut self, node: &'ast syn::ConstParam) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_const_param(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_pat_type(&mut self, node: &'ast syn::PatType) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_pat_type(visitor, node)
         });
     }
 
+    #[implements("NFR-002-M-1")]
     fn visit_bare_fn_arg(&mut self, node: &'ast syn::BareFnArg) {
         self.with_attributes(&node.attrs, |visitor| {
             syn::visit::visit_bare_fn_arg(visitor, node)
