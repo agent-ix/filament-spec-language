@@ -165,9 +165,7 @@ pub(super) fn run_bytes(
             let row =
                 replay_result_function_json(&result, Some(&mut output_owner)).map_err(|error| {
                     RunCause::ReplayOutput {
-                        outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
-                            0, &error,
-                        )),
+                        row_position: 0,
                         error: Box::pin(error),
                     }
                 })?;
