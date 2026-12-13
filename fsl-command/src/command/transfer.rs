@@ -8,11 +8,12 @@ use fsl_foundation::Code;
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, CertificationPolicy};
 use fsl_semantics::model::intake::ModelPackageInput;
+use ix_trace_rs::implements;
 use serde_json::Map;
 
 use super::{
-    check_sources, intake_with_bytes, package_name, wire, FileCounts, FormalSource, NativeResult,
-    Result, RunCause, RunResult, Settle,
+    check_sources, intake_with_bytes, wire, FileCounts, FormalSource, NativeResult, Result,
+    RunCause, RunResult, Settle,
 };
 
 /// The request and its program source, admitted without compiling or
@@ -134,6 +135,7 @@ struct Transfer<'a> {
 }
 
 impl Transfer<'_> {
+    #[implements("FR-1030-AC-1", "FR-1030-AC-13")]
     #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
         let result = fsl_analyze::transfer_adapter::execute_transfer_route(
@@ -147,7 +149,6 @@ impl Transfer<'_> {
                 &self.member.abstract_subject.model,
                 &self.member.concrete.model,
                 &self.member.concrete.initial,
-                &package_name(self.checked.source().identity()),
                 &self.member.refinement,
                 &self.member.clauses,
                 self.member

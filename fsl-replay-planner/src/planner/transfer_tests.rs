@@ -3,7 +3,8 @@
 use filament_exact::{NodeKey, PathSegment};
 use serde_json::json;
 
-use super::{settle_transfer, Budget, TransferPremiseValue, TransferSettlement};
+use super::transfer::settle_transfer_facts as settle_transfer;
+use super::{Budget, TransferPremiseValue, TransferSettlement};
 use super::{StepArm, StepForStep, StepRow};
 use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{Certification, CertificationPolicy};

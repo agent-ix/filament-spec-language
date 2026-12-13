@@ -84,6 +84,7 @@ pub mod scalar_agreement;
 pub mod settling;
 pub mod solver_basis;
 pub mod state_graph_record;
+pub mod transfer_context;
 pub mod verdict_label;
 pub mod warning_retention;
 pub use warning_retention::RecordWarning;
@@ -1845,9 +1846,11 @@ impl TerminalValue {
 }
 
 /// Provider records have no settlement write authority.
-pub type TerminalRecord<D = RecordedDiagnosticStream> = TerminalStorage<std::convert::Infallible, D>;
+pub type TerminalRecord<D = RecordedDiagnosticStream> =
+    TerminalStorage<std::convert::Infallible, D>;
 /// Provider record parts retain the same authority across projection.
-pub type TerminalRecordParts<D = RecordedDiagnosticStream> = TerminalStorageParts<std::convert::Infallible, D>;
+pub type TerminalRecordParts<D = RecordedDiagnosticStream> =
+    TerminalStorageParts<std::convert::Infallible, D>;
 
 /// One requested item's FR-331 terminal record: its `request_index` and its
 /// result value. A backend reports exactly one per `request_index`
@@ -1876,6 +1879,7 @@ pub struct TerminalStorage<A, D = RecordedDiagnosticStream> {
     replay: Option<ReplayResult>,
     protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<RuntimeValuePath>,
+    transfer_context: Option<std::sync::Arc<transfer_context::TransferContext<A>>>,
     /// The one diagnostic a `failed` record carries, when its settlement
     /// names one (FR-192: an internal failure's
     /// `runtime_invariant`/`established-invariant-broken`, or an expansion
@@ -1917,6 +1921,7 @@ pub struct TerminalStorageParts<A, D = RecordedDiagnosticStream> {
     replay: Option<ReplayResult>,
     protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<RuntimeValuePath>,
+    transfer_context: Option<std::sync::Arc<transfer_context::TransferContext<A>>>,
     diagnostic: Option<CatalogCode>,
     recording_diagnostic: Option<crate::outcome::RecordingDiagnostic>,
     recording_document_diagnostics: Option<crate::outcome::RecordingDocumentDiagnostics>,
@@ -1935,6 +1940,7 @@ impl<A, D> TerminalStorageParts<A, D> {
     /// Restore the original value under shared storage without exposing a verdict setter.
     #[implements("FR-226-AC-16")]
     #[must_use]
+    #[implements("FR-1030-AC-13")]
     fn with_value(self, value: TerminalValue) -> TerminalStorage<A, D> {
         TerminalStorage {
             authority: std::marker::PhantomData,
@@ -1947,6 +1953,7 @@ impl<A, D> TerminalStorageParts<A, D> {
             verdict_cancellation: self.verdict_cancellation,
             replay: self.replay,
             protocol_analysis_key: self.protocol_analysis_key,
+            transfer_context: self.transfer_context,
             protocol_analysis_root: self.protocol_analysis_root,
             diagnostic: self.diagnostic,
             recording_diagnostic: self.recording_diagnostic,
@@ -1968,6 +1975,7 @@ impl<A, D> TerminalStorage<A, D> {
     /// that preserve its request identity, warnings, diagnostics and evidence.
     #[implements("FR-226-AC-16")]
     #[must_use]
+    #[implements("FR-1030-AC-13")]
     pub fn into_parts(self) -> (TerminalStorageParts<A, D>, TerminalValue) {
         let Self {
             authority: _,
@@ -1981,6 +1989,7 @@ impl<A, D> TerminalStorage<A, D> {
             replay,
             protocol_analysis_key,
             protocol_analysis_root,
+            transfer_context,
             diagnostic,
             recording_diagnostic,
             recording_document_diagnostics,
@@ -2006,6 +2015,7 @@ impl<A, D> TerminalStorage<A, D> {
                 replay,
                 protocol_analysis_key,
                 protocol_analysis_root,
+                transfer_context,
                 diagnostic,
                 recording_diagnostic,
                 recording_document_diagnostics,
@@ -2036,6 +2046,7 @@ impl<A, D> TerminalStorage<A, D> {
         clippy::result_large_err,
         reason = "Return the original native holder by move without allocating after a diagnostic denial"
     )]
+    #[implements("FR-1030-AC-13")]
     pub fn try_map_load_buffering_diagnostics<E, F>(
         self,
         convert: impl FnOnce(Option<D>) -> Result<Option<E>, (Option<D>, F)>,
@@ -2052,6 +2063,7 @@ impl<A, D> TerminalStorage<A, D> {
             replay,
             protocol_analysis_key,
             protocol_analysis_root,
+            transfer_context,
             diagnostic,
             recording_diagnostic,
             recording_document_diagnostics,
@@ -2078,6 +2090,7 @@ impl<A, D> TerminalStorage<A, D> {
                 replay,
                 protocol_analysis_key,
                 protocol_analysis_root,
+                transfer_context,
                 diagnostic,
                 recording_diagnostic,
                 recording_document_diagnostics,
@@ -2103,6 +2116,7 @@ impl<A, D> TerminalStorage<A, D> {
                     verdict_cancellation,
                     replay,
                     protocol_analysis_key,
+                    transfer_context,
                     protocol_analysis_root,
                     diagnostic,
                     recording_diagnostic,
@@ -2290,6 +2304,7 @@ impl<A> TerminalStorage<A> {
             value: TerminalValue::Refuted,
             replay: Some(replay),
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: None,
             exact_certificate: None,
@@ -2503,6 +2518,7 @@ impl<A> TerminalStorage<A> {
             value,
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: Some(diagnostic),
             exact_certificate: None,
@@ -2538,6 +2554,7 @@ impl<A> TerminalStorage<A> {
             value: TerminalValue::Declined { cause, code },
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: Some(diagnostic),
             exact_certificate: None,
@@ -2596,6 +2613,7 @@ impl<A> TerminalStorage<A> {
             value: TerminalValue::Unsupported(UnavailabilityCause::Disposition),
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: Some(diagnostic),
             exact_certificate: None,
@@ -2648,6 +2666,7 @@ impl<A> TerminalStorage<A> {
             },
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: Some(diagnostic),
             exact_certificate: None,
@@ -2701,6 +2720,7 @@ impl<A> TerminalStorage<A> {
             value: TerminalValue::Failed,
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: Some(diagnostic),
             exact_certificate: None,
@@ -2978,6 +2998,7 @@ impl<A> TerminalStorage<A> {
             value: TerminalValue::Unsupported(UnavailabilityCause::HybridProviderAbsent),
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: Some(NegotiationOutcome::UnsupportedRequestedCapability.code()),
             exact_certificate: None,
@@ -3017,6 +3038,7 @@ impl<A> TerminalStorage<A> {
             value: TerminalValue::Unsupported(UnavailabilityCause::Disposition),
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: Some(CatalogCode::new("unsupported_construct", "expression-form")),
             exact_certificate: None,
@@ -3051,6 +3073,7 @@ impl<A> TerminalStorage<A> {
             value: TerminalValue::Unsupported(UnavailabilityCause::Disposition),
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: Some(CatalogCode::new(
                 "unsupported_projection",
@@ -3108,6 +3131,7 @@ impl<A> TerminalStorage<A> {
             value,
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: if invalid_not_markov {
                 Some(CatalogCode::new(
@@ -3156,6 +3180,7 @@ impl<A> TerminalStorage<A> {
             },
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: invalid_not_markov
                 .then(|| CatalogCode::new("runtime_invariant", "established-invariant-broken")),
@@ -3216,6 +3241,11 @@ impl<A> TerminalStorage<A> {
     #[implements("FR-069-AC-1", "FSpec-FR-331-AC-87")]
     pub fn value(&self) -> &TerminalValue {
         self.value.native_value()
+    }
+
+    /// Original checked obligation retained by a transfer premise settlement.
+    pub fn transfer_context(&self) -> Option<&transfer_context::TransferContext<A>> {
+        self.transfer_context.as_deref()
     }
 
     test_support_public!(pub(crate),
@@ -3448,6 +3478,7 @@ impl<A> TerminalStorage<A> {
             value,
             replay: None,
             protocol_analysis_key: None,
+            transfer_context: None,
             protocol_analysis_root: None,
             diagnostic: self.diagnostic,
             exact_certificate: None,

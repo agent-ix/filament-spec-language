@@ -8,7 +8,9 @@ use ix_trace_rs::implements;
 
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
 use fsl_replay_base::model_check::outcome::RunStats;
-use fsl_replay_base::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel, Truth};
+use fsl_replay_base::proof_result::verdict_label::{
+    CertificateChecker, Execution, ResultLabel, Truth,
+};
 use fsl_replay_base::proof_result::{
     RecordWarnings, SettlementBasis, StatedInstanceBound, StatedMemoryBound, TerminalValue,
 };
@@ -22,6 +24,14 @@ use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = RecordedDiagnosticStream> {
+    /// Checked request and original decision, written only by settlement.
+    pub(crate) transfer_context: Option<
+        std::sync::Arc<
+            fsl_replay_base::proof_result::transfer_context::TransferContext<
+                crate::settling::Authority,
+            >,
+        >,
+    >,
     /// Structured canonical refusal from the independent certificate checker.
     pub canonical_refusal: Option<fsl_foundation::diagnostic::EncodingRefusal>,
     /// The terminal value.
@@ -121,8 +131,16 @@ pub(crate) fn model_record_from_parts<T: SubjectTransition, D>(
     instance_bound: Option<StatedInstanceBound>,
     exploration: Option<RunStats>,
     checker: Option<CertificateChecker>,
+    transfer_context: Option<
+        std::sync::Arc<
+            fsl_replay_base::proof_result::transfer_context::TransferContext<
+                crate::settling::Authority,
+            >,
+        >,
+    >,
 ) -> ModelCheckRecord<T, D> {
     ModelCheckRecord {
+        transfer_context,
         canonical_refusal,
         value,
         label,

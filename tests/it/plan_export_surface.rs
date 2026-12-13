@@ -3354,6 +3354,168 @@ fn supplied_refinement_transfer_premises_are_consumed_once() {
     assert_eq!(result["cause"]["result"], "refuted", "{value}");
 }
 
+#[test]
+#[trace("FR-1030-AC-3", "FR-1052-AC-11")]
+fn supplied_false_transfer_proof_is_uncertified_and_policy_withholds_it() {
+    let mut member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevJumpEach"]);
+    let (exit, seed) = transfer_run_over(&[("refinement_transfer", member.clone())], true, true);
+    assert_eq!(exit, 22, "the genuine false claim is not proved: {seed}");
+    let genuine = transfer(&seed, "PrevJumpEach");
+    assert_eq!(genuine["slots"][1]["value"], "refuted", "{seed}");
+    let claim = transfer_premise(&genuine["transfer"]["premises"][1]["identity"], "proved");
+    member["premises"] = json!({"claims": {"PrevJumpEach": claim}});
+    let (exit, admitted) =
+        transfer_run_over(&[("refinement_transfer", member.clone())], true, true);
+    assert_eq!(
+        exit, 0,
+        "the supplied-premise contract admits proved: {admitted}"
+    );
+    let supplied = transfer(&admitted, "PrevJumpEach");
+    assert_eq!(supplied["value"], "proved", "{admitted}");
+    assert_eq!(
+        supplied["certification"], "uncertified",
+        "caller bytes confer no certification: {admitted}"
+    );
+    let (exit, withheld) = transfer_run_over(
+        &[
+            ("refinement_transfer", member),
+            ("require_certified", json!(true)),
+        ],
+        true,
+        true,
+    );
+    assert_eq!(exit, 22, "{withheld}");
+    let result = transfer(&withheld, "PrevJumpEach");
+    assert_eq!(result["value"], "inconclusive", "{withheld}");
+    assert_eq!(
+        result["cause"],
+        json!({"type": "proof-not-certified", "certification": "uncertified"}),
+        "{withheld}"
+    );
+}
+
+#[test]
+#[trace("FR-529-AC-13")]
+fn supplied_trusted_transfer_premise_is_refused_by_the_first_party_reader() {
+    let mut member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevJumpEach"]);
+    let (_, seed) = transfer_run_over(&[("refinement_transfer", member.clone())], true, true);
+    let identity = &transfer(&seed, "PrevJumpEach")["transfer"]["premises"][1]["identity"];
+    let mut claim = transfer_premise(identity, "proved");
+    claim["result"]["certification"] = json!("trusted");
+    member["premises"] = json!({"claims": {"PrevJumpEach": claim}});
+    let (exit, value) = transfer_run_over(&[("refinement_transfer", member)], true, true);
+    assert_eq!(
+        exit, 20,
+        "a first-party premise cannot claim plugin trust: {value}"
+    );
+    names(
+        &value,
+        "/refinement_transfer/premises/claims/PrevJumpEach/result/certification",
+    );
+    assert!(
+        value.get("refinement_transfer").is_none(),
+        "a refused premise settles no transfer: {value}"
+    );
+}
+
+#[test]
+#[trace("FR-1030-AC-13")]
+fn checked_transfer_fairness_cannot_be_overridden_by_proved_premises() {
+    let mut member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["EventuallyTwo"]);
+    let (_, seed) = transfer_run_over(&[("refinement_transfer", member.clone())], true, true);
+    let premises = &transfer(&seed, "EventuallyTwo")["transfer"]["premises"];
+    member["premises"] = json!({
+        "refinement": transfer_premise(&premises[0]["identity"], "proved"),
+        "claims": {"EventuallyTwo": transfer_premise(&premises[1]["identity"], "proved")},
+    });
+    let (exit, value) = transfer_run_over(&[("refinement_transfer", member)], true, true);
+    assert_eq!(exit, 22, "{value}");
+    let result = transfer(&value, "EventuallyTwo");
+    assert_eq!(result["slots"][0]["value"], "proved", "{value}");
+    assert_eq!(result["slots"][1]["value"], "proved", "{value}");
+    assert_eq!(result["value"], "inconclusive", "{value}");
+    assert_eq!(
+        result["cause"]["type"], "transfer-not-preserving",
+        "{value}"
+    );
+    assert_eq!(result["cause"]["reason"], "fairness", "{value}");
+    assert_eq!(result["transfer"]["fairness"]["implied"], false, "{value}");
+}
+
+#[test]
+#[trace("FR-1030-AC-13")]
+fn checked_transfer_refuses_certified_records_without_original_obligation_custody() {
+    use crate::support::refinement_cas::{self, Variant};
+    use fsl_replay::planner::{
+        read_premise_item, read_result_entry, settle_transfer, Budget, EntryOrigin,
+    };
+    let member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
+    let (_, seed) = transfer_run_over(&[("refinement_transfer", member)], true, true);
+    let identities = &transfer(&seed, "PrevSafe")["transfer"]["premises"];
+    let supplied = [
+        transfer_premise(&identities[0]["identity"], "proved"),
+        transfer_premise(&identities[1]["identity"], "proved"),
+    ];
+    let keys = supplied
+        .each_ref()
+        .map(|entry| read_premise_item(&entry["request"]).expect("a complete slot key"));
+    let records = supplied.each_ref().map(|entry| {
+        read_result_entry(&entry["result"], 0, EntryOrigin::FirstParty)
+            .expect("the uncapped reader admits the certified spelling")
+    });
+    let packages = refinement_cas::packages(Variant::CAS);
+    let unit = refinement_cas::unit_text(&packages, &transfer_declarations(true), Variant::CAS);
+    let checked = crate::support::front_end::checked(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:w21:unit.native"),
+        "unit.native",
+        unit.as_bytes(),
+        &packages,
+        &fsl_replay::spine::DependencyInput::default(),
+    )
+    .unwrap_or_else(|refusal| panic!("the unit checks: {refusal}"));
+    let graph = checked.package().checker_record();
+    let refinement = graph
+        .checked()
+        .refinements()
+        .iter()
+        .find(|r| r.name() == "ThirdRefinesSpec")
+        .expect("the refinement")
+        .identity()
+        .expect("the refinement node");
+    assert_eq!(
+        graph
+            .refinement_emitting(refinement)
+            .and_then(|(_, facts)| facts.requirement_occurrence()),
+        Some(&keys[0].key.claim),
+        "the forged record names the genuine checked refinement"
+    );
+    assert!(
+        graph
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .any(|clause| clause.identity() == keys[1].key.claim.node()
+                && clause.claim() == keys[1].key.claim.origin()),
+        "the forged record names the genuine checked clause"
+    );
+    let refused = settle_transfer(
+        checked.package(),
+        refinement,
+        &keys[1].key.claim,
+        json!({"model": "Third", "initial": ["third-0"]}),
+        [
+            (&keys[0].key, &records[0].record),
+            (&keys[1].key, &records[1].record),
+        ],
+        Budget::default(),
+        fsl_replay::CertificationPolicy::RequireCertified,
+    );
+    assert!(
+        refused.is_err(),
+        "a parsed certification label without native custody must confer no proof"
+    );
+}
+
 /// FR-1052 (TC-3240): under `require_certified` a supplied `uncertified`
 /// transfer premise settles no `proved` transfer.
 #[test]

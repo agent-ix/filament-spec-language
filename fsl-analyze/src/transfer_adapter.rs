@@ -1,30 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The semantic adapter for native refinement transfer (ADR-043).
 
-use filament_checked::model::refinement::{
-    CheckedRefinement, CheckedStepClass as StepClass, CheckedStepTarget as StepTarget,
-};
-use filament_checked::model::temporal::{
-    CheckedTemporalClauseNode, TemporalProfile, TimeSourceKind,
-};
+use filament_checked::model::refinement::CheckedRefinement;
+use filament_checked::model::temporal::{CheckedTemporalClauseNode, TemporalProfile};
 use filament_exact::Cancel;
 use filament_exact::ValueType;
-use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_foundation::Code;
-use fsl_replay::planner::{
-    read_premise_item, read_result_entry, EntryOrigin, ItemKey, TransferFacts,
-    TransferPremiseValue, TransferSettlement,
-};
-use fsl_replay::planner::{strength_implies, PlannerValue, StepArm, StepForStep, StepRow};
+use fsl_replay::planner::{read_premise_item, read_result_entry, EntryOrigin, ItemKey};
+use fsl_replay::planner::{PlannerValue, StepForStep};
 use fsl_replay::spine::CheckedUnit;
-use fsl_replay::{Certification, CertificationPolicy, ItemLabel};
+use fsl_replay::{CertificationPolicy, TerminalRecord};
 use fsl_semantics::check::AbstractSide;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
 use crate::analyze::document::{
-    analyze_document, resolve_items, AnalyzeDocumentError, AnalyzeRun, DocumentSelection,
-    ItemSelection, Negotiate, ResolvedItem, SubjectSelection, UniverseRefusal,
+    resolve_items, settle_run, AnalyzeDocumentError, AnalyzeRun, DocumentSelection, ItemSelection,
+    Negotiate, ResolvedItem, SubjectSelection, UniverseRefusal,
 };
 use crate::analyze::{AnalyzeLimits, Engines, SourceProvision, SubjectBinding};
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -483,8 +475,6 @@ pub struct TransferRouteInput<'a> {
     concrete_model: &'a str,
     /// Concrete initial keys retained in the result wire.
     concrete_initial_wire: &'a [String],
-    /// Package identity named by the result wire.
-    package_name: &'a str,
     /// Selected refinement declaration name.
     refinement: &'a str,
     /// Selected temporal claim names in request order.
@@ -520,7 +510,6 @@ impl<'a> TransferRouteInput<'a> {
         abstract_model: &'a str,
         concrete_model: &'a str,
         concrete_initial_wire: &'a [String],
-        package_name: &'a str,
         refinement: &'a str,
         clauses: &'a [String],
         supplied_refinement: Option<&'a Value>,
@@ -542,7 +531,6 @@ impl<'a> TransferRouteInput<'a> {
             abstract_model,
             concrete_model,
             concrete_initial_wire,
-            package_name,
             refinement,
             clauses,
             supplied_refinement,
@@ -580,7 +568,6 @@ pub fn execute_transfer_route(
         abstract_model,
         concrete_model,
         concrete_initial_wire,
-        package_name,
         refinement,
         clauses,
         supplied_refinement,
@@ -608,7 +595,6 @@ pub fn execute_transfer_route(
         abstract_model,
         concrete_model,
         concrete_initial_wire,
-        package_name,
         refinement,
         clauses,
         supplied_refinement,
@@ -642,8 +628,6 @@ pub struct TransferExecutionInput<'a> {
     concrete_model: &'a str,
     /// Concrete initial keys from the request, retained in the result wire.
     concrete_initial: &'a [String],
-    /// Package identity named by the result wire.
-    package_name: &'a str,
     /// Selected refinement declaration name.
     refinement: &'a str,
     /// Selected temporal claim names in request order.
@@ -678,7 +662,6 @@ impl<'a> TransferExecutionInput<'a> {
         abstract_model: &'a str,
         concrete_model: &'a str,
         concrete_initial: &'a [String],
-        package_name: &'a str,
         refinement: &'a str,
         clauses: &'a [String],
         supplied_refinement: Option<&'a Value>,
@@ -699,7 +682,6 @@ impl<'a> TransferExecutionInput<'a> {
             abstract_model,
             concrete_model,
             concrete_initial,
-            package_name,
             refinement,
             clauses,
             supplied_refinement,
@@ -787,7 +769,6 @@ pub enum TransferExecutionFailure {
 struct TransferPremise {
     resolved: ResolvedItem,
     key: ItemKey,
-    identity: Value,
     wire: Value,
 }
 
@@ -805,7 +786,6 @@ pub fn execute_transfer(
         abstract_model,
         concrete_model,
         concrete_initial,
-        package_name,
         refinement: refinement_name,
         clauses,
         supplied_refinement,
@@ -956,7 +936,7 @@ pub fn execute_transfer(
         .map_err(TransferExecutionFailure::SuppliedPremise)?;
 
     let settled_refinement = match supplied_refinement {
-        Some(supplied) => supplied.value,
+        Some(supplied) => supplied.record,
         None => {
             let analyzed = analyze_transfer_items(
                 (checked, package),
@@ -967,10 +947,11 @@ pub fn execute_transfer(
                 certification,
                 (negotiate, cancel),
             )
-            .map_err(TransferExecutionFailure::AnalyzeDocument)?
-            .ok_or(TransferExecutionFailure::Fault)?;
-            analyze_record_value(analyzed.first().ok_or(TransferExecutionFailure::Fault)?)
-                .map_err(|_| TransferExecutionFailure::Fault)?
+            .map_err(TransferExecutionFailure::AnalyzeDocument)?;
+            analyzed
+                .into_iter()
+                .next()
+                .ok_or(TransferExecutionFailure::Fault)?
         }
     };
     let in_process = supplied_claim_results
@@ -1000,15 +981,9 @@ pub fn execute_transfer(
             (negotiate, cancel),
         )
         .map_err(TransferExecutionFailure::AnalyzeDocument)?
-        .ok_or(TransferExecutionFailure::Fault)?
     };
-    let mut analyzed = analyzed.iter();
+    let mut analyzed = analyzed.into_iter();
 
-    let dense = graph
-        .time_sources()
-        .iter()
-        .any(|time| time.model == concrete_model && matches!(time.source, TimeSourceKind::Dense));
-    let step_for_step = step_for_step_fact(selected.source, dense);
     let concrete_subject_wire = json!({
         "model": concrete_model,
         "initial": concrete_initial,
@@ -1024,57 +999,34 @@ pub fn execute_transfer(
     };
     let mut transfers = Vec::new();
     let mut values = Vec::new();
+    let mut step_for_step = None;
     for ((node, premise), supplied) in selected
         .clauses
         .iter()
         .zip(claim_premises)
         .zip(supplied_claim_results)
     {
-        let (claim, stutter_closure) = match supplied {
-            Some(supplied) => (supplied.value, supplied.stutter_closure),
-            None => {
-                let record = analyzed.next().ok_or(TransferExecutionFailure::Fault)?;
-                (
-                    analyze_record_value(record).map_err(|_| TransferExecutionFailure::Fault)?,
-                    true,
-                )
-            }
-        };
-        let temporal_facts = graph
-            .temporal_clause_facts_of(node)
-            .ok_or(TransferExecutionFailure::Fault)?;
-        let fragment_operator = fsl_semantics::check::position_counting_operator(temporal_facts);
-        let unimplied = node
-            .clause()
-            .fairness()
-            .iter()
-            .find(|needed| !fairness_implies(selected.source, needed))
-            .cloned();
-        let facts = TransferFacts {
-            package: package_name.to_owned(),
-            refinement: refinement_node.clone(),
-            clause: node.identity().clone(),
-            subject: concrete_subject_wire.clone(),
-            refinement_identity: refinement_premise.identity.clone(),
-            abstract_claim_identity: premise.identity,
-            step_for_step: step_for_step.clone(),
-            fragment_operator,
-            fairness_implied: unimplied.is_none(),
-            unimplied_constraint: unimplied,
-            liveness: matches!(
-                node.clause().property_form(),
-                Some(filament_semantic_value::fairness::PropertyForm::Liveness)
+        let (claim, claim_key) = match supplied {
+            Some(supplied) => (supplied.record, supplied.key),
+            None => (
+                analyzed.next().ok_or(TransferExecutionFailure::Fault)?,
+                premise.key,
             ),
         };
-        let result = settle_clause(
-            facts,
-            stutter_closure,
-            settled_refinement,
-            claim,
+        let result = fsl_replay::planner::settle_transfer(
+            package,
+            &refinement_node,
+            &claim_key.claim,
+            concrete_subject_wire.clone(),
+            [
+                (&refinement_premise.key, &settled_refinement),
+                (&claim_key, &claim),
+            ],
             budget,
             certification,
         )
         .map_err(|_| TransferExecutionFailure::Fault)?;
+        step_for_step = Some(result.step_for_step.clone());
         values.push(result.value);
         transfers.push(TransferClauseResult {
             clause: node.clause().name().to_owned(),
@@ -1086,7 +1038,7 @@ pub fn execute_transfer(
         exit_code,
         refinement_name: refinement.name().to_owned(),
         refinement_node,
-        step_for_step,
+        step_for_step: step_for_step.ok_or(TransferExecutionFailure::Fault)?,
         transfers,
     })
 }
@@ -1103,14 +1055,9 @@ fn transfer_premise(
         .request_item_wire(subject)
         .map_err(|_| TransferExecutionFailure::Fault)?;
     let item = read_premise_item(&wire).map_err(|_| TransferExecutionFailure::Fault)?;
-    let identity = item
-        .key
-        .to_wire()
-        .map_err(|_| TransferExecutionFailure::Fault)?;
     Ok(TransferPremise {
         resolved,
         key: item.key,
-        identity,
         wire,
     })
 }
@@ -1212,12 +1159,12 @@ pub(crate) fn analyze_transfer_items(
         &dyn crate::analyze::document::Negotiate,
         &filament_exact::Cancel,
     ),
-) -> Result<Option<Vec<Value>>, AnalyzeDocumentError> {
+) -> Result<Vec<TerminalRecord>, AnalyzeDocumentError> {
     let mut provision = SourceProvision::default();
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
         provision.insert(source.reference(), source.text().as_bytes().to_vec());
     }
-    let analyzed = analyze_document(
+    let analyzed = settle_run(
         AnalyzeRun {
             source_observation: None,
             selections: &[],
@@ -1233,37 +1180,16 @@ pub(crate) fn analyze_transfer_items(
         negotiate,
         cancel,
     )?;
-    Ok(analyzed.0.get("items").and_then(Value::as_array).cloned())
-}
-
-/// Settle one transfer from its checked facts and the two admitted premises.
-#[implements("FR-1030-AC-1")]
-pub(crate) fn settle_clause(
-    facts: TransferFacts,
-    stutter_closure: bool,
-    refinement_value: TransferPremiseValue,
-    claim_value: TransferPremiseValue,
-    budget: fsl_replay::planner::Budget,
-    certification: CertificationPolicy,
-) -> Result<fsl_replay::planner::SettledTransfer, fsl_replay::planner::KeyWireError> {
-    let settlement = TransferSettlement::from_settled_facts(
-        &facts,
-        stutter_closure,
-        [
-            (facts.refinement_identity.clone(), refinement_value),
-            (facts.abstract_claim_identity.clone(), claim_value),
-        ],
-    );
-    fsl_replay::planner::settle_transfer(&settlement, budget, certification)
+    Ok(analyzed.records)
 }
 
 /// A supplied transfer premise and its selected slot value.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct SuppliedPremise {
     /// The settled result value used by the transfer planner.
-    pub value: fsl_replay::planner::TransferPremiseValue,
-    /// Whether the supplied item was checked over stutter closure.
-    pub stutter_closure: bool,
+    pub record: TerminalRecord,
+    /// The strictly read slot identity, including its actual premise form.
+    pub key: ItemKey,
 }
 
 /// A refusal while admitting a caller supplied transfer premise.
@@ -1299,29 +1225,6 @@ impl SuppliedPremiseRefusal {
     }
 }
 
-/// Read the result value from a settled analyze record.
-#[implements("FSpec-FR-1030-AC-3")]
-pub(crate) fn analyze_record_value(
-    value: &Value,
-) -> Result<fsl_replay::planner::TransferPremiseValue, ()> {
-    let label: ItemLabel = value
-        .pointer("/record/result")
-        .cloned()
-        .and_then(|result| serde_json::from_value(result).ok())
-        .ok_or(())?;
-    if label != ItemLabel::Proved {
-        return Ok(fsl_replay::planner::TransferPremiseValue::Other(label));
-    }
-    let certification = value
-        .pointer("/record/certification")
-        .cloned()
-        .and_then(|certification| serde_json::from_value(certification).ok())
-        .unwrap_or(Certification::Uncertified);
-    Ok(fsl_replay::planner::TransferPremiseValue::Proved(
-        certification,
-    ))
-}
-
 /// Admit a supplied transfer premise against its selected result slot.
 #[implements("FSpec-FR-1030-AC-3")]
 pub(crate) fn admit_supplied_premise(
@@ -1348,18 +1251,13 @@ pub(crate) fn admit_supplied_premise(
         cause: fault.cause.as_str(),
         message: fault.to_string(),
     })?;
-    let stutter_closure = item
-        .key
-        .temporal
-        .as_ref()
-        .is_some_and(|temporal| temporal.stutter_closure);
     let slot_key = |mut key: ItemKey| {
         if let Some(temporal) = key.temporal.as_mut() {
             temporal.stutter_closure = false;
         }
         key
     };
-    if slot_key(item.key) != slot_key(expected_key.clone()) {
+    if slot_key(item.key.clone()) != slot_key(expected_key.clone()) {
         return Err(refused(
             pointer.to_owned(),
             "premise item identity does not match its slot",
@@ -1386,83 +1284,9 @@ pub(crate) fn admit_supplied_premise(
         })?
         .read_from_bytes();
     Ok(SuppliedPremise {
-        value: fsl_replay::planner::TransferPremiseValue::of(entry.record.value()),
-        stutter_closure,
+        record: entry.record,
+        key: item.key,
     })
-}
-
-/// FSpec FR-1030-AC-2: explain the first checked-refinement row that prevents
-/// step-for-step correspondence, after accounting for dense time.
-#[implements("FR-1030-AC-2")]
-pub(crate) fn step_for_step_fact(
-    source: fsl_semantics::check::SourceRefinement<'_>,
-    dense: bool,
-) -> StepForStep {
-    let refinement = source.refinement();
-    let facts = source.facts();
-    let holds = !dense
-        && refinement.steps().iter().all(|row| {
-            matches!(row.class(), StepClass::Operation(_))
-                && matches!(row.target(), StepTarget::Abstract { .. })
-        });
-    step_for_step_value(holds, dense, || {
-        let (index, row) = refinement.steps().iter().enumerate().find(|(_, row)| {
-            !matches!(row.class(), StepClass::Operation(_))
-                || !matches!(row.target(), StepTarget::Abstract { .. })
-        })?;
-        let operation = facts
-            .step(index)
-            .and_then(|step| step.concrete_operation())
-            .map(|(ty, name)| {
-                let node = ty.original().node();
-                format!(
-                    "{}::{}::{name}",
-                    refinement.concrete_model(),
-                    node.rsplit('/').next().unwrap_or(node)
-                )
-            });
-        let arm = match row.target() {
-            StepTarget::Stutter => StepArm::Stutter,
-            StepTarget::Any => StepArm::Any,
-            StepTarget::Node { .. } => StepArm::Node,
-            StepTarget::Abstract { .. } => StepArm::Abstract,
-        };
-        Some(StepRow { operation, arm })
-    })
-}
-
-fn step_for_step_value(
-    holds: bool,
-    dense: bool,
-    row: impl FnOnce() -> Option<StepRow>,
-) -> StepForStep {
-    if holds {
-        return StepForStep::Holds;
-    }
-    if dense {
-        return StepForStep::Dense;
-    }
-    match row() {
-        Some(row) => StepForStep::Row(row),
-        None => StepForStep::Unexplained,
-    }
-}
-
-/// Whether the refinement's abstract operation fairness implies `needed`.
-pub(crate) fn fairness_implies(
-    source: fsl_semantics::check::SourceRefinement<'_>,
-    needed: &FairnessConstraint,
-) -> bool {
-    source
-        .facts()
-        .abstract_operation_fairness()
-        .any(|supplied| {
-            supplied.operation() == needed.operation()
-                && strength_implies(
-                    (supplied.kind(), supplied.granularity()),
-                    (needed.kind(), needed.granularity()),
-                )
-        })
 }
 
 /// FR-1030-AC-1: a transfer succeeds only when every clause is proved.
@@ -1477,40 +1301,10 @@ pub(crate) fn exit_code(mut values: impl Iterator<Item = PlannerValue>) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use fsl_replay::planner::{PlannerValue, StepArm, StepForStep, StepRow};
+    use fsl_replay::planner::PlannerValue;
     use ix_trace_rs::trace;
 
-    use super::{exit_code, step_for_step_value, transfer_subject};
-
-    #[trace("TC-2920", "FR-1030-AC-2")]
-    #[test]
-    fn dense_time_takes_precedence_without_reading_step_rows() {
-        assert_eq!(
-            step_for_step_value(false, true, || panic!("no row is read")),
-            StepForStep::Dense
-        );
-    }
-
-    #[trace("TC-2920", "FR-1030-AC-2")]
-    #[test]
-    fn a_failed_fact_names_only_the_first_supplied_row() {
-        let row = StepRow {
-            operation: Some("Third::Counter::inc".to_owned()),
-            arm: StepArm::Any,
-        };
-        assert_eq!(
-            step_for_step_value(false, false, || Some(row.clone())),
-            StepForStep::Row(row)
-        );
-        assert_eq!(
-            step_for_step_value(false, false, || None),
-            StepForStep::Unexplained
-        );
-        assert_eq!(
-            step_for_step_value(true, false, || panic!("no row is read")),
-            StepForStep::Holds
-        );
-    }
+    use super::{exit_code, transfer_subject};
 
     #[trace("TC-2920", "FR-1030-AC-1")]
     #[test]

@@ -30,26 +30,21 @@
 //! the request writer's (`fsl_route::deadlock::ModelRefinementItem`).
 
 use crate::model_check::settle::record::ModelCheckRecordExt as _;
-use fsl_replay_base::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_replay_base::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 use ix_trace_rs::implements;
 
-use fsl_replay_certificate_check::certificate::simulation::{
-    check_simulation_certificate, SimulationCertificateRequest, SimulationRefusal,
-};
-use fsl_replay_engine::execute::ReplayRefusal;
-use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
-use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, UndecidedCause};
-use fsl_replay_certificate_check::model_check::refinement_replay::ProtocolAssumptionReplaySettlement;
 use crate::model_check::settle::record::{model_record_from_parts, ModelCheckRecord};
 use crate::model_check::settle::{
     row_failed, row_inconclusive, row_of_check, row_proof, row_proved, row_refused, row_refuted,
     row_stale_refinement, row_stopped_run, row_stopped_shared_run, row_unsupported, Row,
     EXPLICIT_STATE,
 };
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
+use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, UndecidedCause};
 use fsl_replay_base::proof_result::refinement_values::{
     RefinementTraceSettlement, RetainedRefinementReplayParity,
 };
@@ -57,10 +52,15 @@ use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_certificate_check::certificate::simulation::{
+    check_simulation_certificate, SimulationCertificateRequest, SimulationRefusal,
+};
+use fsl_replay_certificate_check::model_check::refinement_replay::ProtocolAssumptionReplaySettlement;
 use fsl_replay_certificate_check::refinement::Undetermined;
 use fsl_replay_certificate_check::refinement::{
     LivenessHalf, ProtocolAssumptionWitness, RefinementOutcome, SafetyOutcome, SafetyUndecided,
 };
+use fsl_replay_engine::execute::ReplayRefusal;
 
 #[derive(Debug)]
 enum RetainedRefinementTraceStorage {
@@ -219,6 +219,7 @@ pub fn settle_refinement_refusal(
 /// configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
 #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
+#[implements("FR-1030-AC-13")]
 pub fn settle_refinement(
     outcome: RefinementOutcome,
     limits: &ModelCheckLimits,
@@ -226,7 +227,10 @@ pub fn settle_refinement(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     mut replay: impl FnMut(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<RefinementRecord, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+) -> Result<
+    RefinementRecord,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     let (safety, safety_replay) = settle_refinement_safety_retaining(
         outcome.safety,
         limits,
@@ -246,11 +250,9 @@ pub fn settle_refinement(
             (Some(record), source)
         }
     };
-    Ok(refinement_record(
-        safety,
-        liveness,
-        liveness_replay.or(safety_replay),
-    ))
+    let mut settled = refinement_record(safety, liveness, liveness_replay.or(safety_replay));
+    retain_transfer_context(&mut settled, certified);
+    Ok(settled)
 }
 
 /// FR-144/FR-145: settle a refinement while replaying typed protocol
@@ -264,6 +266,7 @@ pub fn settle_refinement(
 /// configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
 #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
+#[implements("FR-1030-AC-13")]
 pub fn settle_refinement_with_assumption_replay(
     outcome: RefinementOutcome,
     limits: &ModelCheckLimits,
@@ -274,7 +277,10 @@ pub fn settle_refinement_with_assumption_replay(
     replay_assumption: impl FnOnce(
         &ProtocolAssumptionWitness,
     ) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal>,
-) -> Result<RefinementRecord, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+) -> Result<
+    RefinementRecord,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     let (safety, safety_replay) = settle_refinement_safety_with_assumption_replay_retaining(
         outcome.safety,
         limits,
@@ -295,11 +301,47 @@ pub fn settle_refinement_with_assumption_replay(
             (Some(record), source)
         }
     };
-    Ok(refinement_record(
-        safety,
-        liveness,
-        liveness_replay.or(safety_replay),
-    ))
+    let mut settled = refinement_record(safety, liveness, liveness_replay.or(safety_replay));
+    retain_transfer_context(&mut settled, certified);
+    Ok(settled)
+}
+
+#[implements("FR-1030-AC-13")]
+fn retain_transfer_context(
+    record: &mut RefinementRecord,
+    request: &SimulationCertificateRequest<'_>,
+) {
+    use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
+    let SubjectPackage::Source { package, .. } = request.concrete.package else {
+        return;
+    };
+    if !request.concrete.binding.universes.is_empty() || !request.concrete.proof_bounds.is_empty() {
+        return;
+    }
+    let graph = package.checker_record();
+    let Some((_, facts)) = graph
+        .refinements_with_facts()
+        .find(|(refinement, _)| refinement.name() == request.refinement)
+    else {
+        return;
+    };
+    let Some(claim) = facts.requirement_occurrence() else {
+        return;
+    };
+    let abstract_initial = match &request.abstract_initial {
+        fsl_replay_base::refinement::vocabulary::AbstractInitial::Snapshots(initial) => {
+            Some(initial.as_slice())
+        }
+        fsl_replay_base::refinement::vocabulary::AbstractInitial::Mapped => None,
+    };
+    record.record.transfer_context = Some(crate::settling::transfer_context(
+        package,
+        claim,
+        &request.concrete.binding.initial,
+        abstract_initial,
+        false,
+        &record.record.value,
+    ));
 }
 
 #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
@@ -484,6 +526,7 @@ fn record_of(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -507,7 +550,10 @@ pub fn settle_refinement_safety(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<ModelCheckRecord, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+) -> Result<
+    ModelCheckRecord,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     let (record, _) = settle_refinement_safety_retaining(
         outcome,
         limits,
@@ -663,7 +709,10 @@ pub fn settle_refinement_safety_with_assumption_replay(
     replay_assumption: impl FnOnce(
         &ProtocolAssumptionWitness,
     ) -> Result<ProtocolAssumptionReplaySettlement, ReplayRefusal>,
-) -> Result<ModelCheckRecord, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+) -> Result<
+    ModelCheckRecord,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     let (record, _) = settle_refinement_safety_with_assumption_replay_retaining(
         outcome,
         limits,
@@ -731,12 +780,14 @@ mod retained_source_tests {
     fn disagreement(
         replayed: filament_semantic_value::catalog::Category,
     ) -> RefinementTraceSettlement {
-        RefinementTraceSettlement::Inconclusive(fsl_replay_base::result::DisagreementCause::Verdicts {
-            proved: fsl_replay_base::result::ReplayResultVerdict::from_category(
-                filament_semantic_value::catalog::Category::Violation,
-            ),
-            replayed: fsl_replay_base::result::ReplayResultVerdict::from_category(replayed),
-        })
+        RefinementTraceSettlement::Inconclusive(
+            fsl_replay_base::result::DisagreementCause::Verdicts {
+                proved: fsl_replay_base::result::ReplayResultVerdict::from_category(
+                    filament_semantic_value::catalog::Category::Violation,
+                ),
+                replayed: fsl_replay_base::result::ReplayResultVerdict::from_category(replayed),
+            },
+        )
     }
 
     fn retained_cause(value: &TerminalValue) -> &fsl_replay_base::result::DisagreementCause {
@@ -821,11 +872,11 @@ mod retained_source_tests {
 #[cfg(test)]
 mod retained_replay_tests {
     use super::RetainedRefinementTraceSettlement;
-    use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-    use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
-    use fsl_replay_base::result::{ReplayResultVerdict, DisagreementCause};
     use filament_semantic_value::catalog::Category;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+    use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+    use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
     use ix_trace_rs::trace;
 
     #[test]
@@ -847,7 +898,8 @@ mod retained_replay_tests {
         let RefinementTraceSettlement::Inconclusive(cause) = retained.borrowed_settlement() else {
             panic!("the source remains its original inconclusive settlement")
         };
-        let fsl_replay_base::result::DisagreementCause::Verdicts { proved, replayed } = cause else {
+        let fsl_replay_base::result::DisagreementCause::Verdicts { proved, replayed } = cause
+        else {
             panic!("retention preserves the original typed verdict disagreement")
         };
         assert_eq!(
@@ -865,16 +917,18 @@ mod retained_replay_tests {
 
         let denied_original =
             RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts {
-            proved: ReplayResultVerdict::from_category(Category::Violation),
-            replayed: ReplayResultVerdict::from_category(Category::Success),
-        });
+                proved: ReplayResultVerdict::from_category(Category::Violation),
+                replayed: ReplayResultVerdict::from_category(Category::Success),
+            });
         let (returned, failure) =
             RetainedRefinementTraceSettlement::try_retain(denied_original, &mut owner)
                 .expect_err("the same owner rejects an unbudgeted second source");
         let RefinementTraceSettlement::Inconclusive(returned_cause) = returned else {
             panic!("denial preserves the original settlement variant")
         };
-        let fsl_replay_base::result::DisagreementCause::Verdicts { proved, replayed } = returned_cause else {
+        let fsl_replay_base::result::DisagreementCause::Verdicts { proved, replayed } =
+            returned_cause
+        else {
             panic!("denial preserves the original typed verdict disagreement")
         };
         assert_eq!(

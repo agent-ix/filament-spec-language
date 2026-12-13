@@ -181,6 +181,8 @@ pub(crate) struct Policy {
     pub(crate) producer_types: &'static [&'static str],
     /// Each check entry with the routes it serves.
     pub(crate) check_entries: &'static [(&'static str, &'static [&'static str])],
+    /// Settlement boundaries with checked inputs, separate from certificate routes.
+    pub(crate) settlement_entries: &'static [&'static str],
     /// Each codec function with its codec class.
     pub(crate) codec: &'static [(&'static str, &'static str)],
     pub(crate) codec_classes: &'static [&'static str],
@@ -308,7 +310,9 @@ impl Check<'_> {
             let target = &self.index.targets[self.index.modules[module].target];
             let file = self.index.file_of(module);
             if owners == [Class::Checker]
-                && classes.producer_launchers.contains(&(target.ident.as_str(), file))
+                && classes
+                    .producer_launchers
+                    .contains(&(target.ident.as_str(), file))
             {
                 owners = vec![Class::Producer];
             }
@@ -574,6 +578,17 @@ impl Check<'_> {
                 }
             }
         }
+        for path in policy.settlement_entries {
+            if !found(path).iter().any(|item| {
+                item.public
+                    && item.kind == Kind::Function
+                    && self.item_class(item) == Some(Class::Settling)
+            }) {
+                errors.push(format!(
+                    "settlement entry {path}: not a public function of settling code"
+                ));
+            }
+        }
         for route in policy.routes {
             let served = policy
                 .check_entries
@@ -771,7 +786,13 @@ impl Check<'_> {
     #[implements("FR-1051-AC-4")]
     fn objects(&self) -> Vec<(String, String, String)> {
         let mut found = Vec::new();
-        for (path, _) in self.policy.check_entries {
+        for path in self
+            .policy
+            .check_entries
+            .iter()
+            .map(|(path, _)| path)
+            .chain(self.policy.settlement_entries.iter())
+        {
             for value in self.index.values.iter().filter(|v| v.item.path == *path) {
                 let Some(signature) = &value.signature else {
                     continue;

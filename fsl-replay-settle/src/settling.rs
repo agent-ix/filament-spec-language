@@ -2,19 +2,54 @@
 //! Private writes of settlement decisions and their retained evidence.
 
 use crate::TerminalRecord;
-use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_replay_base::proof_result::{CrossCheckRun, RetainedWarningSource, TerminalValue};
 use fsl_replay_base::proof_result::settling::SettlementWrite;
+use fsl_replay_base::proof_result::{CrossCheckRun, RetainedWarningSource, TerminalValue};
+use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
 
 /// The only issuer of settlement writes. No instance leaves this module.
 #[derive(Debug)]
 pub struct Authority(());
+
+/// Original transfer premise identity, sealed by this settlement owner.
+pub(crate) type TransferContext =
+    fsl_replay_base::proof_result::transfer_context::TransferContext<Authority>;
+
+#[implements("FR-1030-AC-13")]
+pub(crate) fn transfer_context(
+    package: &fsl_package::CheckedPackage,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    initial: &[fsl_semantics::model::observation::DocumentRef],
+    abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
+    stutter_closure: bool,
+    value: &TerminalValue,
+) -> std::sync::Arc<TransferContext> {
+    std::sync::Arc::new(TransferContext::new(
+        Authority(()),
+        package.checked().package_name().to_owned(),
+        claim.clone(),
+        initial.to_vec(),
+        abstract_initial.map(<[_]>::to_vec),
+        stutter_closure,
+        value,
+    ))
+}
+
+#[implements("FR-1030-AC-13")]
+pub(crate) fn retain_transfer_context(
+    mut record: TerminalRecord,
+    context: Option<std::sync::Arc<TransferContext>>,
+) -> TerminalRecord {
+    if let Some(context) = context {
+        record.write_settlement(Authority(()), SettlementWrite::TransferContext(context));
+    }
+    record
+}
+use fsl_foundation::budget::VerdictCancellation;
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::probability_certificate_data::ExactProbabilityCertificate;
 use fsl_replay_base::result::ReplayResult;
 use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
-use fsl_foundation::budget::VerdictCancellation;
-use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
 /// Settle the independent coverage decision against the original request.
@@ -25,10 +60,18 @@ pub fn hybrid_plugin_proof_record(
     claim: &fsl_semantics::check::CheckedHybridClaim,
 ) -> Result<TerminalRecord, fsl_replay_base::proof_result::PluginResultRefusal> {
     let decision = fsl_replay_certificate_check::hybrid::hybrid_plugin_proof_record(
-        request_index, plugin, basis, claim,
+        request_index,
+        plugin,
+        basis,
+        claim,
     )?;
     let (index, backend, value) = decision.into_parts();
-    Ok(settled_record(index, backend, value, SettledEvidence::default()))
+    Ok(settled_record(
+        index,
+        backend,
+        value,
+        SettledEvidence::default(),
+    ))
 }
 
 /// The evidence a first-party proof carries beside its value: the accepted
@@ -73,7 +116,16 @@ pub(crate) fn settled_record(
         ));
     }
     let mut record = TerminalRecord::failed(request_index, backend);
-    record.write_settlement(Authority(()), SettlementWrite::Verdict(value, None, evidence.exact_certificate, evidence.exact_certificate_document, evidence.exact_counterpart_document));
+    record.write_settlement(
+        Authority(()),
+        SettlementWrite::Verdict(
+            value,
+            None,
+            evidence.exact_certificate,
+            evidence.exact_certificate_document,
+            evidence.exact_counterpart_document,
+        ),
+    );
     record
 }
 
@@ -89,7 +141,10 @@ pub(crate) fn refuted_record(
     replay: Option<ReplayResult>,
 ) -> TerminalRecord {
     let mut record = TerminalRecord::failed(request_index, backend);
-    record.write_settlement(Authority(()), SettlementWrite::Verdict(TerminalValue::Refuted, replay, None, None, None));
+    record.write_settlement(
+        Authority(()),
+        SettlementWrite::Verdict(TerminalValue::Refuted, replay, None, None, None),
+    );
     record
 }
 
@@ -105,7 +160,14 @@ pub(crate) fn record_provenance(
     mut record: TerminalRecord,
     provenance: RetainedProvenance,
 ) -> TerminalRecord {
-    record.write_settlement(Authority(()), SettlementWrite::Provenance(provenance.warnings, provenance.verdict_cancellation, provenance.load_buffering_diagnostics));
+    record.write_settlement(
+        Authority(()),
+        SettlementWrite::Provenance(
+            provenance.warnings,
+            provenance.verdict_cancellation,
+            provenance.load_buffering_diagnostics,
+        ),
+    );
     record
 }
 
@@ -125,7 +187,10 @@ pub(crate) fn cross_check_disagreement(
     record
 }
 
-pub(crate) fn attach_warnings(warnings: RecordWarnings, mut record: TerminalRecord) -> TerminalRecord {
+pub(crate) fn attach_warnings(
+    warnings: RecordWarnings,
+    mut record: TerminalRecord,
+) -> TerminalRecord {
     record.write_settlement(Authority(()), SettlementWrite::Warnings(warnings));
     record
 }

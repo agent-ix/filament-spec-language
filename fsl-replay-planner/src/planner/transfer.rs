@@ -4,10 +4,15 @@
 
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::FairnessConstraint;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::node_wire::node_key_to_json;
 use fsl_foundation::wire_format::WireFormat;
+use fsl_package::CheckedPackage;
+use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
+
+mod facts;
 
 use super::settle::under_policy;
 use super::step_for_step::StepForStep;
@@ -27,30 +32,65 @@ const TRANSFER_WORK: u64 = 2;
 
 /// Checked package facts against which a transfer settlement request is
 /// admitted.
+///
+/// A caller cannot substitute the fairness or step decision.
+///
+/// ```compile_fail
+/// use fsl_replay_planner::planner::{StepForStep, TransferFacts};
+/// use filament_exact::{NodeKey, PathSegment};
+/// use ix_trace_rs::trace;
+/// use serde_json::json;
+/// #[trace("FR-1030-AC-13")]
+/// fn forge() {
+///     let node = NodeKey::new("fixture".to_owned(), vec![PathSegment::Text("R".to_owned())], 0).unwrap();
+///     let _facts = TransferFacts {
+///         package: "forged".to_owned(), refinement: node.clone(), clause: node,
+///         subject: json!({}), refinement_identity: json!({}), abstract_claim_identity: json!({}),
+///         step_for_step: StepForStep::Holds, fragment_operator: None,
+///         fairness_implied: true, unimplied_constraint: None, liveness: true,
+///     };
+/// }
+/// ```
+///
+/// The unchecked settlement constructor is private as well.
+///
+/// ```compile_fail
+/// use fsl_replay_planner::planner::{TransferFacts, TransferPremiseValue, TransferSettlement};
+/// use fsl_replay_base::proof_result::Certification;
+/// use ix_trace_rs::trace;
+/// use serde_json::json;
+/// #[trace("FR-1030-AC-13")]
+/// fn forge(facts: &TransferFacts) {
+///     let _ = TransferSettlement::from_settled_facts(facts, true, [
+///         (json!({}), TransferPremiseValue::Proved(Certification::Certified)),
+///         (json!({}), TransferPremiseValue::Proved(Certification::Certified)),
+///     ]);
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct TransferFacts {
     /// The checked package identity.
-    pub package: String,
+    pub(crate) package: String,
     /// The refinement declaration node.
-    pub refinement: NodeKey,
+    pub(crate) refinement: NodeKey,
     /// The abstract clause node.
-    pub clause: NodeKey,
+    pub(crate) clause: NodeKey,
     /// The concrete subject in FR-331 wire form.
-    pub subject: Value,
+    pub(crate) subject: Value,
     /// Slot 0's expected FR-331 identity.
-    pub refinement_identity: Value,
+    pub(crate) refinement_identity: Value,
     /// Slot 1's expected FR-331 identity.
-    pub abstract_claim_identity: Value,
+    pub(crate) abstract_claim_identity: Value,
     /// The complete fact explaining the step-for-step decision.
-    pub step_for_step: StepForStep,
+    pub(crate) step_for_step: StepForStep,
     /// The first position-counting operator, when the clause has one.
-    pub fragment_operator: Option<String>,
+    pub(crate) fragment_operator: Option<String>,
     /// Whether the refinement's abstract fairness implies the clause fairness.
-    pub fairness_implied: bool,
+    pub(crate) fairness_implied: bool,
     /// The first unimplied clause fairness constraint.
-    pub unimplied_constraint: Option<FairnessConstraint>,
+    pub(crate) unimplied_constraint: Option<FairnessConstraint>,
     /// Whether this clause needs the liveness premises.
-    pub liveness: bool,
+    pub(crate) liveness: bool,
 }
 
 /// The result value and certification of one already admitted transfer slot.
@@ -104,7 +144,8 @@ impl TransferSettlement {
     /// Build an in-process transfer after the caller has resolved the
     /// checked declaration, admitted both subjects, and settled the two
     /// premise items. Slot values retain their in-process certification.
-    pub fn from_settled_facts(
+    #[implements("FR-1030-AC-11", "FR-1030-AC-13")]
+    pub(crate) fn from_settled_facts(
         facts: &TransferFacts,
         stutter_closure: bool,
         premises: [(Value, TransferPremiseValue); 2],
@@ -128,6 +169,8 @@ impl TransferSettlement {
 /// document.
 #[derive(Clone, Debug)]
 pub struct SettledTransfer {
+    /// The checked refinement's derived step-for-step decision.
+    pub step_for_step: StepForStep,
     /// The settled label, the one input of a transfer's exit code.
     pub value: PlannerValue,
     /// The FSpec FR-492 `filament.planner-result/v1` document.
@@ -136,89 +179,14 @@ pub struct SettledTransfer {
 
 /// Settle an admitted transfer item using the FR-820 decision order,
 /// admitting as `proved` what `policy` admits.
-pub fn settle_transfer(
+#[implements("FSpec-FR-820-AC-1")]
+pub(crate) fn settle_transfer_facts(
     request: &TransferSettlement,
     budget: Budget,
     policy: CertificationPolicy,
 ) -> Result<SettledTransfer, super::KeyWireError> {
     let transfer = transfer_record(request)?;
-    let fragment = if request.step_for_step.holds() {
-        None
-    } else {
-        request.fragment_operator.clone()
-    };
-    let (value, cause, certification) = if budget.max_work < TRANSFER_WORK {
-        (
-            PlannerValue::Incomplete,
-            Some(PlannerCause::WorkLimit {
-                value: budget.max_work,
-            }),
-            None,
-        )
-    } else if let Some(operator) = fragment {
-        (
-            PlannerValue::Inconclusive,
-            Some(PlannerCause::Inconclusive(
-                InconclusiveCause::TransferNotPreserving {
-                    reason: TransferReason::Fragment { operator },
-                },
-            )),
-            None,
-        )
-    } else if !request.fairness_implied {
-        let constraint = request
-            .unimplied_constraint
-            .clone()
-            .ok_or(super::KeyWireError)?;
-        (
-            PlannerValue::Inconclusive,
-            Some(PlannerCause::Inconclusive(
-                InconclusiveCause::TransferNotPreserving {
-                    reason: TransferReason::Fairness { constraint },
-                },
-            )),
-            None,
-        )
-    } else if request.liveness && !request.stutter_closure {
-        (
-            PlannerValue::Inconclusive,
-            Some(PlannerCause::Inconclusive(
-                InconclusiveCause::TransferNotPreserving {
-                    reason: TransferReason::StutterClosure,
-                },
-            )),
-            None,
-        )
-    } else if let Some((slot, result)) =
-        request
-            .premises
-            .iter()
-            .enumerate()
-            .find_map(|(slot, (_, value))| match value {
-                TransferPremiseValue::Proved(_) => None,
-                TransferPremiseValue::Other(result) => Some((slot, *result)),
-            })
-    {
-        (
-            PlannerValue::Inconclusive,
-            Some(PlannerCause::Inconclusive(
-                InconclusiveCause::PremiseUnproved {
-                    premise: u64::try_from(slot).unwrap_or(u64::MAX),
-                    result: PremiseOutcome::Label(result),
-                },
-            )),
-            None,
-        )
-    } else {
-        let certification = fold_certifications(request.premises.iter().filter_map(
-            |(_, premise)| match premise {
-                TransferPremiseValue::Proved(certification) => Some(*certification),
-                TransferPremiseValue::Other(_) => None,
-            },
-        ));
-        (PlannerValue::Proved, None, Some(certification))
-    };
-
+    let (value, cause, certification) = transfer_decision(request, budget)?;
     let (value, cause, certification) =
         under_policy(policy, value, cause.map(std::sync::Arc::new), certification);
     let mut result = json!({
@@ -246,9 +214,193 @@ pub fn settle_transfer(
         result["certification"] = json!(certification.as_str());
     }
     Ok(SettledTransfer {
+        step_for_step: request.step_for_step.clone(),
         value,
         wire: result,
     })
+}
+
+/// Settle a transfer from its owning checked declarations and original
+/// terminal records. Premise keys select and spell slots; they confer no
+/// in-process proof or stutter-closure authority.
+///
+/// # Errors
+/// Refuses a missing declaration, a mismatched slot, or a certified record
+/// without its unchanged original checked-obligation custody.
+#[implements("FR-1030-AC-13", "FR-1030-AC-11")]
+pub fn settle_transfer(
+    package: &CheckedPackage,
+    refinement: &NodeKey,
+    clause: &OccurrenceKey,
+    subject: Value,
+    premises: [(&super::ItemKey, &TerminalRecord); 2],
+    budget: Budget,
+    policy: CertificationPolicy,
+) -> Result<SettledTransfer, super::KeyWireError> {
+    let graph = package.checker_record();
+    let (_, refinement_facts) = graph
+        .refinement_emitting(refinement)
+        .ok_or(super::KeyWireError)?;
+    if refinement_facts.requirement_occurrence() != Some(&premises[0].0.claim)
+        || premises[0].0.kind != super::ClaimKind::Refinement
+        || &premises[1].0.claim != clause
+        || premises[1].0.kind != super::ClaimKind::TemporalSatisfaction
+    {
+        return Err(super::KeyWireError);
+    }
+    let identities = [premises[0].0.to_wire()?, premises[1].0.to_wire()?];
+    let facts = TransferFacts::from_package(package, refinement, clause, subject, identities)?;
+    let temporal = premises[1].0.temporal.as_ref().ok_or(super::KeyWireError)?;
+    let node = graph
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .find(|node| node.identity() == clause.node() && node.claim() == clause.origin())
+        .ok_or(super::KeyWireError)?;
+    let mut fairness = node
+        .clause()
+        .fairness()
+        .iter()
+        .map(super::FairnessKey::of)
+        .collect::<Result<Vec<_>, _>>()?;
+    fairness.sort();
+    if temporal.fairness != fairness {
+        return Err(super::KeyWireError);
+    }
+    let stutter_closure = admit_record(&facts.package, premises[1].0, premises[1].1)?;
+    admit_record(&facts.package, premises[0].0, premises[0].1)?;
+    if let (Some(refinement), Some(claim)) = (
+        premises[0].1.transfer_context(),
+        premises[1].1.transfer_context(),
+    ) {
+        if refinement.abstract_initial() != Some(claim.initial()) {
+            return Err(super::KeyWireError);
+        }
+    }
+    let settled = TransferSettlement::from_settled_facts(
+        &facts,
+        stutter_closure,
+        [
+            (
+                facts.refinement_identity.clone(),
+                TransferPremiseValue::of(premises[0].1.value()),
+            ),
+            (
+                facts.abstract_claim_identity.clone(),
+                TransferPremiseValue::of(premises[1].1.value()),
+            ),
+        ],
+    );
+    settle_transfer_facts(&settled, budget, policy)
+}
+
+#[implements("FR-1030-AC-13")]
+fn admit_record(
+    package: &str,
+    key: &super::ItemKey,
+    record: &TerminalRecord,
+) -> Result<bool, super::KeyWireError> {
+    let temporal = key.temporal.as_ref().ok_or(super::KeyWireError)?;
+    match record.transfer_context() {
+        Some(context) => {
+            if context.package() != package
+                || context.claim() != &key.claim
+                || !context.matches_value(record.value())
+                || context.stutter_closure() != temporal.stutter_closure
+            {
+                return Err(super::KeyWireError);
+            }
+            let subject: Value =
+                serde_json::from_str(&temporal.subject).map_err(|_| super::KeyWireError)?;
+            let initial = context
+                .initial()
+                .iter()
+                .map(|document| {
+                    json!({
+                        "authority": document.authority, "identity": document.identity,
+                    })
+                })
+                .collect::<Vec<_>>();
+            if subject != json!({"initial_states": initial, "universes": [], "proof_bounds": []}) {
+                return Err(super::KeyWireError);
+            }
+            Ok(context.stutter_closure())
+        }
+        None if record.value().certification() == Some(Certification::Certified) => {
+            Err(super::KeyWireError)
+        }
+        None => Ok(temporal.stutter_closure),
+    }
+}
+
+#[implements("FSpec-FR-820-AC-1")]
+fn transfer_decision(
+    request: &TransferSettlement,
+    budget: Budget,
+) -> Result<(PlannerValue, Option<PlannerCause>, Option<Certification>), super::KeyWireError> {
+    if budget.max_work < TRANSFER_WORK {
+        return Ok((
+            PlannerValue::Incomplete,
+            Some(PlannerCause::WorkLimit {
+                value: budget.max_work,
+            }),
+            None,
+        ));
+    }
+    if !request.step_for_step.holds() {
+        if let Some(operator) = &request.fragment_operator {
+            return Ok(not_preserving(TransferReason::Fragment {
+                operator: operator.clone(),
+            }));
+        }
+    }
+    if !request.fairness_implied {
+        let constraint = request
+            .unimplied_constraint
+            .clone()
+            .ok_or(super::KeyWireError)?;
+        return Ok(not_preserving(TransferReason::Fairness { constraint }));
+    }
+    if request.liveness && !request.stutter_closure {
+        return Ok(not_preserving(TransferReason::StutterClosure));
+    }
+    for (slot, (_, value)) in request.premises.iter().enumerate() {
+        if let TransferPremiseValue::Other(result) = value {
+            return Ok((
+                PlannerValue::Inconclusive,
+                Some(PlannerCause::Inconclusive(
+                    InconclusiveCause::PremiseUnproved {
+                        premise: u64::try_from(slot).map_err(|_| super::KeyWireError)?,
+                        result: PremiseOutcome::Label(*result),
+                    },
+                )),
+                None,
+            ));
+        }
+    }
+    let certification =
+        fold_certifications(
+            request
+                .premises
+                .iter()
+                .filter_map(|(_, premise)| match premise {
+                    TransferPremiseValue::Proved(certification) => Some(*certification),
+                    TransferPremiseValue::Other(_) => None,
+                }),
+        );
+    Ok((PlannerValue::Proved, None, Some(certification)))
+}
+
+fn not_preserving(
+    reason: TransferReason,
+) -> (PlannerValue, Option<PlannerCause>, Option<Certification>) {
+    (
+        PlannerValue::Inconclusive,
+        Some(PlannerCause::Inconclusive(
+            InconclusiveCause::TransferNotPreserving { reason },
+        )),
+        None,
+    )
 }
 
 fn transfer_record(request: &TransferSettlement) -> Result<Value, super::KeyWireError> {
