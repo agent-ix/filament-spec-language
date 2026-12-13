@@ -183,7 +183,12 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
 fn test_only_module_declarations(
     modules: &[(std::path::PathBuf, String)],
 ) -> Result<std::collections::BTreeSet<String>, String> {
-    fn collect(items: &[syn::Item], prefix: &str, out: &mut std::collections::BTreeSet<String>) {
+    fn collect(
+        items: &[syn::Item],
+        prefix: &str,
+        parent_test_only: bool,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
         for item in items {
             let syn::Item::Mod(module) = item else {
                 continue;
@@ -193,17 +198,16 @@ fn test_only_module_declarations(
             } else {
                 format!("{prefix}::{}", module.ident)
             };
-            if module.content.is_none()
-                && has_test_only_cfg(&module.attrs)
+            let test_only = parent_test_only || has_test_only_cfg(&module.attrs);
+            if let Some((_, items)) = &module.content {
+                collect(items, &path, test_only, out);
+            } else if test_only
                 && !module
                     .attrs
                     .iter()
                     .any(|attribute| attribute.path().is_ident("path"))
             {
-                out.insert(path.clone());
-            }
-            if let Some((_, items)) = &module.content {
-                collect(items, &path, out);
+                out.insert(path);
             }
         }
     }
@@ -220,7 +224,7 @@ fn test_only_module_declarations(
                     .into()
             }
         };
-        collect(&parsed.items, module, &mut out);
+        collect(&parsed.items, module, false, &mut out);
     }
     Ok(out)
 }
@@ -828,7 +832,8 @@ mod tests {
 
     #[test]
     fn out_of_line_cfg_test_modules_do_not_consume_production_budget() {
-        let root = fixture("#[cfg(test)] mod test_helpers;");
+        let root =
+            fixture("#[cfg(test)] mod test_helpers; #[cfg(test)] mod harness { mod helper; }");
         let source = root.path().join(CRATES[0]).join("src");
         fs::write(
             source.join("test_helpers.rs"),
@@ -841,6 +846,13 @@ mod tests {
             "fn nested_fixture() { panic!(\"nested\"); }",
         )
         .expect("nested test helper source");
+        fs::create_dir_all(source.join("harness/helper")).expect("inline harness directory");
+        fs::write(source.join("harness/helper.rs"), "mod nested;").expect("external helper");
+        fs::write(
+            source.join("harness/helper/nested.rs"),
+            "fn fixture() { panic!(\"fixture\"); }",
+        )
+        .expect("inline harness descendant");
         let baseline = zero_baseline();
         assert!(check_with_baseline(root.path(), &baseline).is_ok());
     }
