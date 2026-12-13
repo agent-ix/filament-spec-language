@@ -121,6 +121,7 @@ impl<A, D> super::TerminalStorage<A, D> {
     ///
     /// # Errors
     /// Return the untouched record when the output owner refuses the allocation.
+    #[implements("FR-289-AC-3", "FSpec-FR-331-AC-87")]
     pub fn try_share_value(
         self,
         owner: &mut OutputAdmission,
