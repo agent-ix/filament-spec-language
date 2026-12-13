@@ -2649,6 +2649,34 @@ fn the_requirement_and_the_data_agree() {
 
 #[trace("FR-1051-AC-9")]
 #[test]
+fn checked_settlement_entries_match_the_requirement_and_detect_omissions() {
+    let requirement = read(REQUIREMENT);
+    assert_eq!(
+        spec::settlement_entry_differences(&requirement, &data::FSL),
+        Vec::<String>::new()
+    );
+    let missing_spec_entry = requirement.replace(
+        "`fsl_replay_planner::planner::transfer::settle_transfer`",
+        "",
+    );
+    assert!(
+        spec::settlement_entry_differences(&missing_spec_entry, &data::FSL)
+            .iter()
+            .any(|difference| difference.contains("settle_transfer"))
+    );
+    let missing_data_entry = Policy {
+        settlement_entries: &[],
+        ..data::FSL
+    };
+    assert!(
+        spec::settlement_entry_differences(&requirement, &missing_data_entry)
+            .iter()
+            .any(|difference| difference.contains("settle_transfer"))
+    );
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
 fn plan_certificate_base_items_match_the_requirement() {
     let plan_evaluator = data::FSL
         .base
