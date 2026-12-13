@@ -14320,7 +14320,6 @@ baseline	fsl-replay-certificate-check	method	probability_certificate::ExactProba
 baseline	fsl-replay-certificate-check	method	probability_certificate::ExactProbabilityAcceptance::document
 baseline	fsl-replay-certificate-check	method	probability_certificate::ExactProbabilityAcceptance::policy
 baseline	fsl-replay-certificate-check	method	probability_certificate::ExactProbabilityAcceptance::side
-baseline	fsl-replay-certificate-check	method	probability_certificate::ExactProbabilityAcceptance::value
 baseline	fsl-replay-certificate-check	method	probability_certificate::ProbabilityValueFreeAcceptance::document
 baseline	fsl-replay-certificate-check	method	probability_certificate::ProbabilityValueFreeAcceptance::side
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::ProductKeyMembershipProbe::checks

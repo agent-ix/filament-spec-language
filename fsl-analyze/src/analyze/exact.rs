@@ -1569,11 +1569,6 @@ fn run_timed(
             (values, policy)
         }
         Ok(FhResult::PrecisionBudget { lower, upper }) => {
-            let starts = product
-                .initial
-                .iter()
-                .map(|(_, _, start)| *start)
-                .collect::<Vec<_>>();
             return finite_horizon_budget(&bound, &starts, &lower, &upper, subject);
         }
         // A product with an instance that never activates leaves dead ends the
