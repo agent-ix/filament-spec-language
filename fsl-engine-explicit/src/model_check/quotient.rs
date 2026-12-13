@@ -1077,7 +1077,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use filament_checked::key::DeclarationKey;
-    use fsl_eval::simulation::{model::ModelKeyError, };
+    use fsl_eval::simulation::model::ModelKeyError;
     use fsl_foundation::diagnostic::EncodingRefusal;
     use fsl_foundation::diagnostic::LimitExceeded;
     use fsl_foundation::setting::Setting;

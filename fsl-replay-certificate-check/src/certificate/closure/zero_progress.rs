@@ -15,7 +15,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::fairness::FairnessConstraint;
 
 use fsl_eval::fairness::{EdgeLabel, FairnessError, Identity, Vertex};
-use fsl_eval::simulation::{ConstraintError, };
+use fsl_eval::simulation::ConstraintError;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 use crate::certificate::protocol_fairness::ClauseConstraints;

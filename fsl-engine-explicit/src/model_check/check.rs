@@ -127,15 +127,14 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    any_affects, independent, ConstraintValue, Cut,  Expansion, ExpansionLimit,
+    any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionLimit,
     ExpansionStop, InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation,
     SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
-use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::Setting;
+use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_package_base::TemporalClockSelection;
 use fsl_replay_base::certificate::closure::vocabulary::CertificateRequest;
 use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;

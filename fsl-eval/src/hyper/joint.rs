@@ -21,7 +21,7 @@ use crate::hyper::seam::{
 };
 use crate::model_subject::AtomStop;
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
-use crate::simulation::{ ExpansionStop, TransitionSystem};
+use crate::simulation::{ExpansionStop, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::temporal::{AtomReading, UndefinedCause};
 

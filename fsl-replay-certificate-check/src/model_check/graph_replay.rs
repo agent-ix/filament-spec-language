@@ -53,9 +53,6 @@ use crate::witness::ReplaySource;
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
 use fsl_package_base::PackageProvision;
-use fsl_replay_base::proof_result::graph_replay_values::{
-    GraphReplayResult, GraphReplaySettlement,
-};
 use fsl_semantics::model::intake::ModelPackageInput;
 
 /// Checker-owned inputs for a source graph replay.

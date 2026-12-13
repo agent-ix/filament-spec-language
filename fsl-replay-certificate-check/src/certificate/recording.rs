@@ -18,7 +18,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
 
 use fsl_eval::fairness::{EdgeLabel, Identity, Vertex};
-use fsl_eval::simulation::{ SubjectSystem};
+use fsl_eval::simulation::SubjectSystem;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 use crate::certificate::closure::ProductStateRef;

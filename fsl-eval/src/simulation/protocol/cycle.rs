@@ -12,7 +12,7 @@ use super::memory::MemoryModel;
 use super::{Entry, ProtocolRefusal, ProtocolState, ProtocolSystem};
 use crate::simulation::model::encode::{value_enc, Enc, Typing};
 use crate::simulation::model::ModelKeyExpansionError;
-use crate::simulation::{ StateKey, TransitionSystem};
+use crate::simulation::{StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Which business-effect identities a checked item reads (FR-205 "Read

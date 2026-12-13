@@ -32,7 +32,7 @@ use filament_exact::{length_amount, Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::identity_limits::IdentityLimits;
 
 use crate::simulation::explore::{TransitionSystem, CANCELLED_STOP};
-use crate::simulation::key::{canonical_bytes,  StateKey, StateKeyMap};
+use crate::simulation::key::{canonical_bytes, StateKey, StateKeyMap};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};

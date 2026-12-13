@@ -97,7 +97,7 @@ use fsl_eval::simulation::protocol::{
     ResolvedMemory, Sc, StepReads, SubjectMemory,
 };
 use fsl_eval::simulation::{
-    ConstraintError, ConstraintValue, Cut,  Expansion, ExpansionStop, NotSimulated,
+    ConstraintError, ConstraintValue, Cut, Expansion, ExpansionStop, NotSimulated,
     SubjectSystem, SubjectTransition, TransitionSystem, BOUND_POSITIONS,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;

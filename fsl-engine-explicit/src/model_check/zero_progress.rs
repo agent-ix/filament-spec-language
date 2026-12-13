@@ -26,7 +26,7 @@ use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Vertex,
 };
 use fsl_eval::simulation::protocol::ProtocolFairnessError;
-use fsl_eval::simulation::{ConstraintError,  SubjectSystem};
+use fsl_eval::simulation::{ConstraintError, SubjectSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Why the search for a fair loop could not run to an answer.

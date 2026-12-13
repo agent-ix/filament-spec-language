@@ -133,14 +133,13 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::ConstraintValue;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    any_affects, Bounded, Cut,  Expansion, ExpansionLimit, ExpansionStop,
+    any_affects, Bounded, Cut, Expansion, ExpansionLimit, ExpansionStop,
     ExplorationLimits, Footprint, InitialStateRefusal, Limit, OfferedReductions, Outcome,
     Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
-use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::Setting;
+use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,
 };

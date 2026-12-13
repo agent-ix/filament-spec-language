@@ -303,7 +303,7 @@ mod tests {
             .expect("base cells");
         assert!(Arc::ptr_eq(&objects["a"], &objects["b"]));
         assert!(objects["a"].fields.is_empty());
-        use crate::simulation::{ SymmetryClass, SymmetryGroup};
+        use crate::simulation::{SymmetryClass, SymmetryGroup};
         use fsl_foundation::diagnostic::EncodingRefusal;
         use filament_semantic_value::identity_limits::IdentityLimits;
         let population = system.initial_base[0]

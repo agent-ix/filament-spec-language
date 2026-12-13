@@ -10,7 +10,7 @@ use fsl_eval::simulation::protocol::{
     live_instance_bound, ProtocolRefusal, ProtocolSystem, ProtocolTransition, Ra, Sc, StepKind,
     SubjectMemory, Tso,
 };
-use fsl_eval::simulation::{ ExpansionStop, SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{ExpansionStop, SubjectSystem, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay::{CounterexampleKind, TemporalCounterexample};
 use ix_trace_rs::implements;
