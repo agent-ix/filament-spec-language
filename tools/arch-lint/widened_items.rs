@@ -1125,9 +1125,13 @@ mod tests {
                     pub fn make() -> Widget { Widget }";
         let dir = fixture("", base, "fn allowed() { app_base::Widget.widened(); }", "app-base = {}\n");
         let row = ("app_base::Widget::widened", "app-engine");
-        assert!(problems(&dir, &[row]).is_empty());
+        // The unrelated outside-dependency rule reports tool -> app-base in
+        // both cases. Only the unlisted call should change the diagnostics.
+        let mut expected = check_outside_dependencies(dir.path(), "app").unwrap();
+        assert_eq!(problems(&dir, &[row]), expected);
         write(dir.path(), "tool/src/lib.rs", "fn call() { app_base::make().widened(); }");
-        assert_eq!(problems(&dir, &[row]), ["app_base::Widget::widened: unlisted caller tool"]);
+        expected.push("app_base::Widget::widened: unlisted caller tool".to_owned());
+        assert_eq!(problems(&dir, &[row]), expected);
     }
 
     fn facade_problems(
