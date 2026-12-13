@@ -22,18 +22,21 @@ ADR-040 (Accepted: engine homes), which keeps stepping and exploration in
 amended), and ADR-041 (Accepted: the `fsl-semantics` split).
 Changes no verdict, code, cause, canonical byte or work accounting.
 
-The accepted residual module crossings and cycles remain an open gap against
-the split target. This record does not enumerate their member paths or assert
-a current count or that the zero-crossing target has been met.
+The zero-crossing and zero-cycle split target remains the goal. At audit head
+eefc19b6, the measured reference counts are zero upward, zero sideways, and
+the largest strongly connected component has seven modules. The open cycle
+gap is distinct from those reference counts.
 
 ## Implementation status at audit head eefc19b6
 
 The kernel boundary and zero-ratchet remain targets. Current gaps are:
 `filament-checked/construct` is still enabled in kernel dev-dependencies and
 `test-support`; FR-1051 classifies `fsl-eval-kernel` as Producer, not trusted
-base; the active split limits remain 16 upward references and 9 cycle
-modules, while the measured split at eefc19b6 has 0 upward references, 0
-sideways references, and a largest 7-module SCC; `#![deny(unused_crate_dependencies)]` is absent; and `capture_vector`,
+base; the active split ratchets are 16 upward references, 0 sideways
+references, and 9 modules in cycles. The separate measurement at eefc19b6
+found 0 upward references, 0 sideways references, and a largest SCC of 7
+modules (266,942 of 269,014 lines); `#![deny(unused_crate_dependencies)]`
+is absent; and `capture_vector`,
 `policy` and `timed_window` remain in `fsl-eval` despite the automaton move
 target. These facts do not relax D-2, D-5, D-7, D-8 or the K-cut goals. In
 particular, the construct dev-dependency remains a gap, not an exception.
