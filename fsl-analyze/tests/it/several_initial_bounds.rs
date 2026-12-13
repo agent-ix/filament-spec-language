@@ -475,7 +475,8 @@ fn qsl4498_a_state_event_document_of_one_initial_state_does_not_cover_two() {
             let two = two_loops(fast, slow, &claims, &order);
             let checked = check(&two, "Until", &document);
             assert!(
-                !matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+                matches!(checked, Ok(ExactProbabilityCertificateCheck::Rejected(ref rejection))
+                    if rejection.rule == ProbabilityCertificateRule::Malformed),
                 "{fast} {order:?}: {checked:?}"
             );
         }
