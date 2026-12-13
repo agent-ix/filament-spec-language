@@ -47,18 +47,21 @@ pub const IDENTITIES_FORMAT: &str =
 /// from a decoded graph or from a term (FR-531-AC-2):
 ///
 /// ```compile_fail,E0599
-/// let _ = fsl_package::BarePackage::from_bytes(b"{}");
+/// use fsl_package_read::BarePackage;
+/// let _ = BarePackage::from_bytes(b"{}");
 /// ```
 ///
 /// ```compile_fail,E0599
 /// fn forge(graph: filament_contract_model::CheckedPackageV2) {
-///     let _ = fsl_package::BarePackage::from_graph(&graph);
+///     use fsl_package_read::BarePackage;
+///     let _ = BarePackage::from_graph(&graph);
 /// }
 /// ```
 ///
 /// ```compile_fail,E0599
 /// fn forge(term: &filament_contract_model::CheckedTerm) {
-///     let _ = fsl_package::BarePackage::from_term(term);
+///     use fsl_package_read::BarePackage;
+///     let _ = BarePackage::from_term(term);
 /// }
 /// ```
 ///
