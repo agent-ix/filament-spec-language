@@ -1183,9 +1183,12 @@ fn plan_paths(workspace_root: &Path, paths: &[String]) -> Result<Recipe> {
                 "changed path {path} is absent; using crate fallback"
             ));
             // Keep a specific deleted source's controls alongside the broad fallback.
-            if let Some(rule) = matching_rule(path)
-                .filter(|rule| rule.lib.is_some() && !rule.prefix.ends_with("/src/"))
-            {
+            if let Some(rule) = matching_rule(path).filter(|rule| {
+                rule.lib.is_some()
+                    && !rule.prefix.ends_with("/src/")
+                    && (!matches!(rule.lib, Some(LibRule::SourceModule))
+                        || source_module_filter(path).is_ok())
+            }) {
                 apply_rule(workspace_root, path, rule, &mut recipe)?;
             }
             apply_crate_fallback(path, workspace_root, &mut recipe)?;

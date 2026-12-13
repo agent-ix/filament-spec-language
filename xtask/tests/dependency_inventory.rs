@@ -642,7 +642,7 @@ impl arch_lint::walk::ModuleVisitor for OwnerWalk<'_> {
         let verifier_cfg = parent.verifier_cfg || has_verus_keep_ghost_cfg(&module.attrs);
         if inline {
             return ControlFlow::Continue(arch_lint::walk::Entry::Inline(OwnerModule {
-                location: parent.location.inline(&name),
+                location: parent.location.inline(module),
                 target: parent.target.clone(),
                 lexical,
                 verifier_cfg,

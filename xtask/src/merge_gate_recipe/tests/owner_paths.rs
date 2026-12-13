@@ -284,3 +284,72 @@ fn deleted_certificate_paths_keep_independent_checker_footprints() {
         );
     }
 }
+
+#[test]
+#[trace("NFR-142-AC-5")]
+fn live_base_checked_limits_keep_exact_writer_control_and_footprints() {
+    let path = "fsl-package-base/src/checked.rs";
+    assert!(
+        workspace_root().join(path).is_file(),
+        "exercise the live limit owner"
+    );
+    let recipe = plan(workspace_root(), &[path]);
+    assert_library_owner(&recipe, "fsl-package-base", "checked::");
+    assert_package_consumers(&recipe);
+    assert_footprints(path, &recipe, &["fsl-package-base", "fsl-package-write"]);
+}
+
+#[test]
+#[trace("NFR-142-AC-5")]
+fn deleted_probability_json_keeps_catalog_sweep_and_fallback_footprints() {
+    let workspace = tempfile::tempdir().expect("fixture workspace");
+    write_files(
+        workspace.path(),
+        &[
+            (
+                "fsl-engine-probabilistic/src/lib.rs",
+                "mod retained { #[test] fn ordinary_control() {} }",
+            ),
+            ("fsl-conformance/tests/it/main.rs", "mod catalog_coverage;"),
+            (
+                "fsl-conformance/tests/it/catalog_coverage.rs",
+                "#[test] fn retained_catalog_source() {}",
+            ),
+        ],
+    );
+    let path =
+        "fsl-engine-probabilistic/src/exact_probabilistic/product_key/canonical_vectors.json";
+    assert!(
+        !workspace.path().join(path).exists(),
+        "exercise deleted data"
+    );
+    let recipe = plan(workspace.path(), &[path]);
+    assert_library_owner(&recipe, "fsl-engine-probabilistic", "retained::");
+    assert!(
+        recipe.selectors.contains(&integration_selector(
+            "fsl-conformance",
+            "it",
+            "catalog_coverage",
+        )),
+        "the existing catalog sweep must survive deleted data"
+    );
+    assert!(
+        !recipe.selectors.iter().any(|selector| {
+            selector
+                .filter
+                .as_deref()
+                .is_some_and(|filter| filter.contains("canonical_vectors"))
+        }),
+        "data must not synthesize a Rust module selector"
+    );
+    let relevant = recipe_relevant_paths(workspace.path(), &[path.to_owned()], &recipe)
+        .expect("expand the retained fallback and sweep");
+    for retained in [
+        path,
+        "fsl-engine-probabilistic",
+        "fsl-conformance",
+        "fsl-conformance/tests/it/catalog_coverage.rs",
+    ] {
+        assert!(relevant.contains(retained), "retain {retained}");
+    }
+}

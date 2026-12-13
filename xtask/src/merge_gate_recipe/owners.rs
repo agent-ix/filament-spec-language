@@ -101,6 +101,16 @@ pub(super) const RULES: &[Rule] = &[
         threads: None,
     },
     Rule {
+        prefix: "fsl-package-base/src/checked.rs",
+        package: Some("fsl-package-base"),
+        lib: Some(LibRule::SourceModule),
+        it_filters: PACKAGE_CONSUMERS,
+        large_input: PROJECTION_LARGE_INPUTS,
+        note: None,
+        skips: &[],
+        threads: None,
+    },
+    Rule {
         prefix: "fsl-package-read/src/read/",
         package: Some("fsl-package-read"),
         lib: Some(LibRule::SourceModule),
