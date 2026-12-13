@@ -929,6 +929,7 @@ fn absolute_root(path: &Path) -> Result<PathBuf, String> {
         .map_err(|error| format!("public-surface: cannot resolve workspace root: {error}"))
 }
 
+#[implements("FR-060-AC-11")]
 fn packages(workspace_root: &Path) -> Result<Vec<Package>, String> {
     let member_roots = crate::size_ratchet::workspace_members(workspace_root)?;
     let root_manifest = read_manifest(&workspace_root.join("Cargo.toml"))?;
@@ -1706,6 +1707,7 @@ fn resolve_reexports(
     }
 }
 
+#[implements("FR-060-AC-11")]
 fn resolve_reexports_pass(
     packages: &[Package],
     reexports: &[Reexport],
@@ -1924,6 +1926,7 @@ fn insert_caller_alias(aliases: &mut ItemIndex, package: &str, path: Vec<String>
     }
 }
 
+#[implements("FR-060-AC-11")]
 fn insert_reexport(
     items: &mut BTreeMap<ApiKey, ApiItem>,
     reexport: &Reexport,
