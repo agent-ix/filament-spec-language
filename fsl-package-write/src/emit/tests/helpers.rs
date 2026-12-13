@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 pub(super) fn package_identity(document: &[u8]) -> String {
     serde_json::from_slice::<serde_json::Value>(document)
         .ok()

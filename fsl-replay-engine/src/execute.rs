@@ -1477,6 +1477,8 @@ fn replay_function(
 /// cancellation, supplied-value accounting, call evaluation and claim
 /// settlement have one definition across both admissions.
 #[allow(clippy::too_many_arguments)]
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7")]
 fn replay_selected_function<P, E, R>(
     request: &ReplayRequest,
     call: &Selected,

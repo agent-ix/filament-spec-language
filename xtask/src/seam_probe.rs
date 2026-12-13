@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL#214 (FR-063): `cargo xtask seam-probe` demonstrates ADR-012 §5.1's S1
 //! and S7 seams by building the FSL workspace crates that hold seams under
-//! `RUSTFLAGS=--cfg seam_probe` (or `seam_probe_forms` for `fsl-forms`) (three normal builds and seven probe builds,
+//! `RUSTFLAGS=--cfg seam_probe` (or `seam_probe_forms` for `fsl-forms`) (three normal builds and eight probe builds,
 //! `PROBE_BUILDS` and `NORMAL_BUILDS`) and comparing the `E0004`
 //! (non-exhaustive match) locations rustc reports against a checked-in
 //! list, exactly as FR-063 requires.
@@ -53,6 +53,8 @@
 //! This tool's checked-in list therefore covers exactly the one S1 and one
 //! S7 location FSL's own code adds, and reports that scope honestly rather
 //! than as "AC-6 satisfied."
+
+mod evaluator;
 
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
@@ -225,6 +227,26 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
             item: "Machine::apply_as".to_owned(),
         },
         SeamLocation {
+            file: "fsl-eval/src/value/expression/evaluate.rs".to_owned(),
+            item: "Machine::apply_projection_and_reach".to_owned(),
+        },
+        SeamLocation {
+            file: "fsl-eval/src/value/expression/evaluate.rs".to_owned(),
+            item: "Machine::apply_arithmetic".to_owned(),
+        },
+        SeamLocation {
+            file: "fsl-eval/src/value/expression/evaluate.rs".to_owned(),
+            item: "Machine::apply_comparison_and_read".to_owned(),
+        },
+        SeamLocation {
+            file: "fsl-eval/src/value/expression/evaluate.rs".to_owned(),
+            item: "Machine::apply_construction_and_call".to_owned(),
+        },
+        SeamLocation {
+            file: "fsl-eval/src/value/expression/evaluate.rs".to_owned(),
+            item: "Machine::apply_population_and_dispatch".to_owned(),
+        },
+        SeamLocation {
             file: "fsl-semantics-check/src/check/lowering.rs".to_owned(),
             item: "Lowering::lower_node".to_owned(),
         },
@@ -238,7 +260,7 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         },
         SeamLocation {
             file: "fsl-replay-engine/src/execute.rs".to_owned(),
-            item: "replay_with_cancel_temporal_selections_and_counter".to_owned(),
+            item: "replay_selected_function".to_owned(),
         },
         // FR-100: `fsl_replay::spine::run`'s own seam over
         // `FamilyOutcome`, mirroring `execute::replay`'s above.
@@ -379,7 +401,7 @@ fn enclosing_item_name(source: &str, line: u32) -> Option<String> {
 /// resolution failing before rustc ever runs).
 ///
 /// **Its own `--target-dir` (PR #262 review, finding F7).** This function
-/// runs `cargo build` ten times with different `RUSTFLAGS` (three plain
+/// runs `cargo build` eleven times with different `RUSTFLAGS` (three plain
 /// builds, then seven probe builds); without a target dir of its own, it inherited whatever
 /// `CARGO_TARGET_DIR` the caller had set -- the same directory `cargo
 /// test`/`cargo clippy` use elsewhere in the same `make ci` run. Each
@@ -397,6 +419,7 @@ fn build_and_collect_e0004(
     workspace_root: &Path,
     package: &str,
     rustflags: &str,
+    evaluator: Option<&evaluator::Overlay>,
 ) -> Result<(bool, BTreeSet<SeamLocation>, String)> {
     let target_dir = match std::env::var_os("CARGO_TARGET_DIR") {
         Some(dir) if !dir.is_empty() => Path::new(&dir).join("seam-probe"),
@@ -407,6 +430,10 @@ fn build_and_collect_e0004(
     command.args(["build", "--locked", "--offline", "-p", package]);
     command.args(["--lib", "--message-format=json", "--target-dir"]);
     command.arg(&target_dir);
+    if let Some(leaf) = evaluator {
+        let path = serde_json::Value::String(leaf.path().display().to_string());
+        command.arg("--config").arg(format!("paths=[{path}]"));
+    }
     if !rustflags.is_empty() {
         command.env("RUSTFLAGS", rustflags);
     }
@@ -597,7 +624,7 @@ pub fn run(workspace_root: &Path) -> Result<String> {
     // build would never notice.
     for package in NORMAL_BUILDS {
         let (normal_succeeded, normal_locations, normal_stderr) =
-            build_and_collect_e0004(workspace_root, package, "")?;
+            build_and_collect_e0004(workspace_root, package, "", None)?;
         if !normal_succeeded {
             if offline_registry_unavailable(&normal_stderr) {
                 return Err(Error::SeamProbeOfflineRegistryUnavailable {
@@ -615,9 +642,25 @@ pub fn run(workspace_root: &Path) -> Result<String> {
         }
     }
     let mut probe_results = Vec::new();
+    let mut evaluator = None;
     for (package, rustflags) in PROBE_BUILDS {
+        if package == "fsl-eval" {
+            let (succeeded, locations, stderr) =
+                build_and_collect_e0004(workspace_root, package, rustflags, None)?;
+            if locations.is_empty() && offline_registry_unavailable(&stderr) {
+                return Err(Error::SeamProbeOfflineRegistryUnavailable { stderr });
+            }
+            evaluator = Some(evaluator::Overlay::prepare(
+                workspace_root,
+                ProbeBuild {
+                    package: "filament-eval",
+                    succeeded,
+                    locations,
+                },
+            )?);
+        }
         let (probe_succeeded, locations, probe_stderr) =
-            build_and_collect_e0004(workspace_root, package, rustflags)?;
+            build_and_collect_e0004(workspace_root, package, rustflags, evaluator.as_ref())?;
         if !probe_succeeded && locations.is_empty() && offline_registry_unavailable(&probe_stderr) {
             return Err(Error::SeamProbeOfflineRegistryUnavailable {
                 stderr: probe_stderr,
@@ -641,7 +684,7 @@ pub fn run(workspace_root: &Path) -> Result<String> {
         .collect::<Vec<_>>()
         .join(", ");
     Ok(format!(
-        "seam-probe: {} checked-in locations confirmed under RUSTFLAGS=--cfg seam_probe (fsl-forms: seam_probe_forms) \
+        "seam-probe: 17 pinned evaluator locations and {} checked-in locations confirmed under RUSTFLAGS=--cfg seam_probe (fsl-forms: seam_probe_forms) \
          (fsl-forms, fsl-semantics-check, then fsl-route, fsl-eval, fsl-replay-spine, fsl-replay-engine and fsl-replay-clause); normal builds have none: \
          {locations}.\n{model_arms}",
         checked_in.len()
@@ -1311,7 +1354,7 @@ mod tests {
             .parent()
             .expect("xtask sits in the workspace root");
         let (normal_succeeded, normal_locations, normal_stderr) =
-            build_and_collect_e0004(workspace_root, "fsl-semantics-check", "")
+            build_and_collect_e0004(workspace_root, "fsl-semantics-check", "", None)
                 .expect("the normal build runs");
         assert!(
             normal_succeeded,
@@ -1319,9 +1362,13 @@ mod tests {
         );
         assert!(normal_locations.is_empty(), "{normal_locations:?}");
 
-        let (probe_succeeded, probe_locations, _) =
-            build_and_collect_e0004(workspace_root, "fsl-semantics-check", "--cfg seam_probe")
-                .expect("the probe build runs");
+        let (probe_succeeded, probe_locations, _) = build_and_collect_e0004(
+            workspace_root,
+            "fsl-semantics-check",
+            "--cfg seam_probe",
+            None,
+        )
+        .expect("the probe build runs");
         assert!(
             !probe_succeeded,
             "the probe variant has no applicability row"
@@ -2130,7 +2177,7 @@ mod tests {
     /// `Cause` (`CheckCause`) or `WrongSnapshotCause`
     /// (`ProtocolClauseSnapshot`'s own S4-shaped, not family-`Cause`, cause;
     /// defined in `filament-semantic-value`) carries `#[non_exhaustive]`.
-    #[ix_trace_rs::trace("TC-161", "FR-063-AC-7")]
+    #[trace("TC-161", "FR-063-AC-7")]
     #[test]
     fn closed_enums_carry_no_non_exhaustive_attribute() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2249,7 +2296,7 @@ mod tests {
     /// other, unrelated fixture. Walks every entry `checked_in_locations()`
     /// returns with `syn` and asserts each one's own function or method
     /// carries the deny.
-    #[ix_trace_rs::trace("TC-161", "FR-063-AC-7")]
+    #[trace("TC-161", "FR-063-AC-7")]
     #[test]
     fn checked_in_seam_functions_deny_the_wildcard_lint() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))

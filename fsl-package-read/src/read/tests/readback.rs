@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 
 /// FR-322-AC-120 and AC-124: positive hybrid and timed graph references all

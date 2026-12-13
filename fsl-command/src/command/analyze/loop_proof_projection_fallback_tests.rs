@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::loop_proof_projection_requires_fallback;
 use fsl_package::{BareSelectionFailure, SlotSelectionFailure};
 use ix_trace_rs::trace;

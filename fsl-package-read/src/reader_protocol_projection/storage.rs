@@ -92,13 +92,15 @@ impl super::ReaderProtocolProjection {
     }
 }
 
-#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-13", "FR-063-AC-1")]
 fn visit_kind<'input, S: ReaderStorageSink<'input>>(
     kind: &'input NodeKind<usize, CheckedLiteral>,
     sink: &mut S,
 ) -> Result<(), S::Error> {
     sink.work(1)?;
     match kind {
+        #[cfg(seam_probe)]
+        NodeKind::__SeamProbe => Ok(()),
         NodeKind::Literal(literal) => sink.value(&literal.0),
         NodeKind::Field { field, .. } => sink.record_field(field),
         NodeKind::TupleProject { declaration, .. }

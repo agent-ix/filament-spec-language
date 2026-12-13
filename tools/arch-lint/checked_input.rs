@@ -1846,71 +1846,24 @@ mod tests {
         );
     }
 
-    /// TC-745 step 4: the unedited workspace reports its real findings, and
-    /// a planted signature is reported alongside them.
+    /// TC-745 step 4: the shipped workspace is clean. A stage signature in
+    /// a copy of that same tree must still fail, even alongside test helpers.
     #[test]
     #[trace("TC-745", "FR-270-AC-4")]
     fn tc_745_the_workspace_and_an_independent_plant_are_reported() {
-        let findings = baseline_findings();
-        let actual: BTreeSet<_> = findings
-            .iter()
-            .filter(|finding| {
-                finding.file
-                    == "fsl-eval/src/value/expression/bare_tests/population_collection_package.rs"
-                    && finding.rule == Rule::Reconstruction
-            })
-            .map(|finding| (finding.function.as_str(), finding.named.as_str()))
-            .collect();
-        assert_eq!(
-            actual,
-            BTreeSet::from([
-                ("population_collection_package", "fsl_cst::parse"),
-                ("population_collection_package", "fsl_forms::build_unit"),
-                (
-                    "population_collection_package",
-                    "PackageDeclarations::check"
-                ),
-            ]),
-            "these are the unedited workspace's real findings"
-        );
-
-        let workspace_error = run(&workspace_root())
-            .expect_err("the unedited workspace must report its actual finding");
-        let real_findings = workspace_error.to_string();
-        let expected_diagnostics: Vec<_> = findings
-            .iter()
-            .filter(|finding| {
-                finding.file
-                    == "fsl-eval/src/value/expression/bare_tests/population_collection_package.rs"
-                    && finding.rule == Rule::Reconstruction
-            })
-            .map(|finding| format!("{}:{}: reconstruction", finding.file, finding.line))
-            .collect();
-        for expected in &expected_diagnostics {
-            assert!(
-                real_findings.contains(expected.as_str()),
-                "actual findings: {real_findings}"
-            );
-        }
-
+        run(&workspace_root()).expect("shipped code has no pre-check dependencies");
         let copy = planted_copy(&[(EVAL_PLANT, "pub fn plant(e: &fsl_forms::Expression) {}\n")]);
-        let planted_error = run(copy.path()).expect_err("the planted signature must fail the gate");
-        assert_eq!(planted_error.code, Code::CheckedInput);
-        let rendered = planted_error.to_string();
+        let error = run(copy.path()).expect_err("the planted signature must fail the gate");
+        assert_eq!(error.code, Code::CheckedInput);
         assert!(
-            rendered.contains("fsl-eval/src/plant.rs:1: signature"),
-            "planted and real findings: {rendered}"
+            error
+                .to_string()
+                .contains("fsl-eval/src/plant.rs:1: signature"),
+            "{error}"
         );
-        for expected in expected_diagnostics {
-            assert!(
-                rendered.contains(&expected),
-                "planted and real findings: {rendered}"
-            );
-        }
     }
 
-    /// TC-745 keeps the live `decoded_dependency` signature visible, and the
-    /// same path is detected when isolated as a planted control.
+    /// Reintroducing the old decoded_dependency signature must fail CK-3.
     #[test]
     #[trace("TC-745", "FR-270-AC-1")]
     fn tc_745_decoded_dependency_is_a_separate_signature_control() {

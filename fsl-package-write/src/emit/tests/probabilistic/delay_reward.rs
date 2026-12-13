@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 pub(in crate::emit::tests) fn delay_package(delay: &str) -> (Vec<u8>, CheckedPackage) {
     let document = super::timed_source::package_units_document();

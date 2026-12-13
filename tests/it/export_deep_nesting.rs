@@ -20,39 +20,39 @@ const LEAN: &str = "filament.output.lean4/v1";
 // The published defaults (16 MiB read storage, 1,000,000 work units) are
 // unchanged; ADR-030 D-4: the deep cases set their own limits.
 pub(crate) const AND_CHAIN: DeepLimits = DeepLimits {
-    read_storage_bytes: 46360569,
+    read_storage_bytes: 46411001,
     work_units: 18312776,
 };
 pub(crate) const NOT_NEST: DeepLimits = DeepLimits {
-    read_storage_bytes: 23973061,
+    read_storage_bytes: 24015493,
     work_units: 3488534,
 };
 pub(crate) const SUM: DeepLimits = DeepLimits {
-    read_storage_bytes: 26318922,
+    read_storage_bytes: 26369402,
     work_units: 3481639,
 };
 pub(crate) const OPERATION_CLAUSE: DeepLimits = DeepLimits {
-    read_storage_bytes: 46446345,
+    read_storage_bytes: 46497017,
     work_units: 18014989,
 };
 pub(crate) const TEMPORAL_FORMULAS: DeepLimits = DeepLimits {
-    read_storage_bytes: 62467930,
+    read_storage_bytes: 62518426,
     work_units: 24555629,
 };
 pub(crate) const PAST_OPERATORS: DeepLimits = DeepLimits {
-    read_storage_bytes: 25258172,
+    read_storage_bytes: 25300628,
     work_units: 5560203,
 };
 pub(crate) const UNTIL_CHAIN: DeepLimits = DeepLimits {
-    read_storage_bytes: 62843132,
+    read_storage_bytes: 62893588,
     work_units: 26179486,
 };
 pub(crate) const TABLEAU_CONJUNCTION: DeepLimits = DeepLimits {
-    read_storage_bytes: 107020788,
+    read_storage_bytes: 107071932,
     work_units: 66680429,
 };
 pub(crate) const DENSE_PREDICATE: DeepLimits = DeepLimits {
-    read_storage_bytes: 141410808,
+    read_storage_bytes: 141509952,
     work_units: 49305258,
 };
 
@@ -562,7 +562,7 @@ read_control!(
     "FR-255-AC-51: the deep past operators' read-storage bound is exact."
 );
 read_control!(the_deep_temporal_conjunction_read_storage_bound_is_exact, TEMPORAL_FORMULAS, temporal_conjunction_tail, "T", TLA, 0,
-    "FR-255-AC-51: the read-storage bound of `deep_temporal_formulas` is the need of its conjunction export (62,467,914 bytes); N admits, N-1 refuses.");
+    "FR-255-AC-51: the read-storage bound of `deep_temporal_formulas` is the need of its conjunction export (62,518,426 bytes); N admits, N-1 refuses.");
 
 /// The work-unit bound of each case is tight: one unit less refuses the
 /// export naming `i2.work_units`. No FR-255 acceptance criterion states a

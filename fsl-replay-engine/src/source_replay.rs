@@ -62,17 +62,17 @@ use ix_trace_rs::implements;
 use std::borrow::Borrow;
 use std::ops::ControlFlow;
 
-use crate::probability_certificate::{ProbabilityWork, Task};
+use crate::probability_certificate::{ProbabilityWork, ProbabilityTask};
 
 impl ProbabilityWork<'_, '_> {
     /// Execute the checker-selected operation once with the production writer.
     #[implements("FR-282-AC-20", "FR-875-AC-9", "FR-875-AC-10")]
     pub fn compile(self) {
         match self.0 {
-            Task::Certificate { request, reply } => {
+            ProbabilityTask::Certificate { request, reply } => {
                 *reply = Some(request.compile());
             }
-            Task::Kernel {
+            ProbabilityTask::Kernel {
                 subject,
                 options,
                 reply,

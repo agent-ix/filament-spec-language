@@ -4,8 +4,43 @@
 
 use fsl_package::{CheckedPackage, EmitLimits, V2ReadLimits};
 
-#[path = "../../../fsl-replay-spine/src/spine/timed_fixture.rs"]
-mod timed_fixture;
+// Producer tests exercise source-only time semantics, including collection
+// writes and quantified guards without a package representation. The
+// certificate checker imports inputs.rs with its own strict Prepared instead.
+mod timed_fixture {
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_package::{CheckedPackage, EmitLimits, EmitRefusal, UseEmissionBudget};
+    use fsl_semantics::check::{
+        PackageDeclarations, SourceCheckedGraph, SourcePreparedCheckRefusal,
+    };
+
+    pub(super) struct Prepared {
+        graph: SourceCheckedGraph,
+        owner: UseEmissionBudget,
+    }
+
+    impl Prepared {
+        pub(super) fn check(
+            declarations: PackageDeclarations,
+            mode: CheckMode,
+        ) -> Result<Self, SourcePreparedCheckRefusal<EmitRefusal>> {
+            let mut owner =
+                UseEmissionBudget::new(EmitLimits::fixture(), &filament_exact::Cancel::new());
+            let graph = owner.check_source(
+                declarations.with_unwritten_timed_members(),
+                mode,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+                false,
+            )?;
+            Ok(Self { graph, owner })
+        }
+
+        pub(super) fn link(self) -> Result<CheckedPackage, EmitRefusal> {
+            fsl_package::link_prepared(self.graph, self.owner)
+        }
+    }
+}
 #[path = "timed_world/inputs.rs"]
 mod inputs;
 pub(crate) use inputs::*;

@@ -15,7 +15,7 @@ use fsl_semantics::check::{
 use fsl_semantics::library::LibraryName;
 
 pub(super) mod private {
-    pub trait Bound {
+    pub trait WriterBinding {
         fn checked_occurrence(
             origin: &filament_exact::Origin,
         ) -> Option<filament_contract_model::CheckedOccurrence>;
@@ -94,7 +94,7 @@ pub(super) mod private {
 /// Producer operations needed during source compilation. One value owns the
 /// original source-use allowance from preparation through linking. The caller
 /// supplies the model inputs, evaluator, checking mode, bounds and cancellation.
-pub trait SourceWriter: Sized + private::Bound {
+pub trait SourceWriter: Sized + private::WriterBinding {
     /// Start one operation with the specified allowance.
     fn begin(limits: EmitLimits, cancel: &Cancel) -> Self;
 
@@ -152,7 +152,7 @@ pub trait SourceWriter: Sized + private::Bound {
 }
 
 #[cfg(any(test, feature = "fsl-package"))]
-impl private::Bound for fsl_package::UseEmissionBudget {
+impl private::WriterBinding for fsl_package::UseEmissionBudget {
     #[implements("FR-367-AC-5")]
     fn checked_occurrence(
         origin: &filament_exact::Origin,

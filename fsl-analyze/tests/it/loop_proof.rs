@@ -719,10 +719,15 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
         .protocol_node_keys("P")
         .and_then(|keys| keys.nodes().get(&repeat.node()))
         .expect("keyed repeat node");
-    let mut expected_claim = fsl_replay::claim_locus_wire(
-        &filament_semantic_value::provenance::OccurrenceKey::declaration(repeat_key.clone()),
-    )
-    .expect("repeat declaration claim wire");
+    let mut expected_claim =
+        fsl_replay::claim_locus_wire(&filament_semantic_value::provenance::OccurrenceKey::new(
+            repeat_key.clone(),
+            filament_exact::Origin::new(
+                filament_exact::Role::new("declaration"),
+                u64::try_from(repeat.node().index()).expect("repeat ordinal"),
+            ),
+        ))
+        .expect("repeat declaration claim wire");
     expected_claim["node"]["package"] = json!("analyze-unit");
     for (index, kind) in ["loop-invariant", "loop-termination"]
         .into_iter()

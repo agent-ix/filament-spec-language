@@ -360,7 +360,7 @@ fn reversed_exact_items_keep_their_records_and_indices() {
 
 /// An exact member selected on EN-4 must not silently become measured or
 /// invoke EN-5 under a different producing backend.
-#[trace("TC-762")]
+#[trace("TC-762", "FR-281-AC-11")]
 #[test]
 fn exact_member_on_a_sampling_backend_is_unsupported_and_affects_required_aggregation() {
     let world = World::new(&prob_world::link(CLAIMS));
@@ -374,7 +374,9 @@ fn exact_member_on_a_sampling_backend_is_unsupported_and_affects_required_aggreg
         required.records[0].value(),
         TerminalValue::Unsupported(_)
     ));
-    assert_eq!(required.records[0].backend(), None);
+    // A supported route that the engine refuses retains the deciding
+    // backend (FR-281). EN-5 must never appear on this EN-4 record.
+    assert_eq!(required.records[0].backend(), Some(&BackendId::new("en-4")));
     assert_eq!(
         required.records[0].diagnostic(),
         Some(CatalogCode::new(

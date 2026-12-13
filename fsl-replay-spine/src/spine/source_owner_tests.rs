@@ -72,7 +72,7 @@ struct Substitute<const AT_LINK: bool, const STRIP_OWNER: bool = false, const SW
     UseEmissionBudget,
 );
 
-impl<const A: bool, const B: bool, const C: bool> super::writer::private::Bound
+impl<const A: bool, const B: bool, const C: bool> super::writer::private::WriterBinding
     for Substitute<A, B, C>
 {
     fn checked_occurrence(

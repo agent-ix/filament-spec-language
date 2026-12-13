@@ -32,9 +32,9 @@ pub(crate) use source::{check_recompiled, prepare_package, ProbabilityInputs, Pr
 /// use fsl_replay_engine::probability_certificate::ProbabilityWork;
 /// fn extract_request(work: ProbabilityWork<'_, '_>) { let _ = work.0; }
 /// ```
-pub struct ProbabilityWork<'slot, 'request>(pub(crate) Task<'slot, 'request>);
+pub struct ProbabilityWork<'slot, 'request>(pub(crate) ProbabilityTask<'slot, 'request>);
 
-pub(crate) enum Task<'slot, 'request> {
+pub(crate) enum ProbabilityTask<'slot, 'request> {
     Certificate {
         request: ProbabilityPreparation<'request>,
         reply: &'slot mut Option<Result<CompiledProbability<'request>, ProbabilitySourceError>>,
@@ -54,7 +54,7 @@ impl<'slot, 'request> ProbabilityWork<'slot, 'request> {
         reply: &'slot mut Option<Result<CompiledProbability<'request>, ProbabilitySourceError>>,
     ) -> Self {
         *reply = None;
-        Self(Task::Certificate { request, reply })
+        Self(ProbabilityTask::Certificate { request, reply })
     }
 
     /// Keep the source and the checker’s exact kernel options together.
@@ -65,7 +65,7 @@ impl<'slot, 'request> ProbabilityWork<'slot, 'request> {
         reply: &'slot mut Option<Result<CheckedUnit, FrontEndFailure>>,
     ) -> Self {
         *reply = None;
-        Self(Task::Kernel {
+        Self(ProbabilityTask::Kernel {
             subject,
             options,
             reply,
