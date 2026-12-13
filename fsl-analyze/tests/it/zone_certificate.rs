@@ -712,7 +712,7 @@ fn a_missing_zone_successor_cannot_be_certified_by_the_caller() {
         |_, _| Err(fault()),
     ).expect("settlement");
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
     ), "{record:?}");
 }
@@ -745,7 +745,7 @@ fn a_zone_proof_settles_through_the_core_checker() {
     };
     let record = settle(&proof);
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::ZoneCertified,
             certification: fsl_replay::Certification::Certified,
@@ -761,7 +761,7 @@ fn a_zone_proof_settles_through_the_core_checker() {
     };
     let record = settle(&tampered);
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-        record.value.native_value()
+        record.value().native_value()
     else {
         panic!("the original successor rejection is retained");
     };
@@ -798,7 +798,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
         .expect("the fixture native construction succeeds")
     };
     assert!(matches!(
-        (settle(&proof).value).native_value(),
+        (settle(&proof).value()).native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::ZoneCertified,
             certification: fsl_replay::Certification::Certified,
@@ -813,7 +813,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
         stats: *stats,
     };
     assert!(matches!(
-        settle(&tampered).value.native_value(),
+        settle(&tampered).value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
     ));
 }
@@ -1264,20 +1264,19 @@ fn a_refused_certificate_check_settles_stale_or_failed() {
             |_, _owner| Err(fault()),
         )
         .expect("the fixture native construction succeeds")
-        .value
     };
     assert!(matches!(
         (settle(fsl_replay::ZoneCertificateRefusal::ObligationMismatch {
             certificate: Box::new(certificate.obligation.clone()),
             item: Box::new(certificate.obligation.clone()),
         }))
-        .native_value(),
+        .value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
             fsl_foundation::diagnostic::Code::StaleDependency
         ))
     ));
     assert!(matches!(
-        (settle(fsl_replay::ZoneCertificateRefusal::UnsupportedItem)).native_value(),
+        (settle(fsl_replay::ZoneCertificateRefusal::UnsupportedItem)).value().native_value(),
         TerminalValue::Failed
     ));
 }

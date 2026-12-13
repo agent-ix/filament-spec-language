@@ -189,7 +189,7 @@ fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexamp
     let compiled = source
         .compiled
         .map_err(|error| replay::trace_refusal(&source.subject.0, error))?;
-    replay::check_model_trace(source.subject.0, compiled.checked.package())
+    replay::check_model_trace(source.subject.0, &compiled)
 }
 
 /// The selected protocol occurrence travels with its model root.
@@ -362,5 +362,5 @@ fn replay_protocol_trace<
     source: SourceResult<ProtocolInput<'_, P, S>>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let compiled = source.compiled?;
-    replay::check_protocol_trace(source.subject.0, compiled.checked.package())
+    replay::check_protocol_trace(source.subject.0, &compiled)
 }

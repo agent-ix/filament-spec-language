@@ -44,7 +44,7 @@ fn capture(
         model_parameters(&mut accounting, protocol, output_owner)?;
     }
     if let Some(zone) = record.zone_check.as_deref() {
-        super::super::accounting::reached(&mut accounting, zone.limit_reached)?;
+        super::super::accounting::reached(&mut accounting, zone.limit_reached())?;
     }
     if let Some(terminal) = terminal {
         record_fingerprint_collision(&mut accounting, terminal)?;

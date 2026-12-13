@@ -92,6 +92,7 @@ pub fn request_limits(
 /// emits.
 #[doc(hidden)]
 pub struct Recompiled {
+    binding: Option<(std::sync::Arc<()>, fsl_semantics::check::SourceUseIdentity)>,
     /// The recompiled in-process package, with the sources it came from.
     #[doc(hidden)]
     pub checked: spine::CheckedUnit,
@@ -110,6 +111,23 @@ pub struct Recompiled {
 }
 
 impl Recompiled {
+    /// A preflight may consume only its own compilation, including the graph
+    /// actually checked before the request's package evidence was admitted.
+    pub(crate) fn package_for(
+        &self,
+        request: &ReplayRequest,
+    ) -> Result<&fsl_package_base::CheckedPackage, ReplayRefusal> {
+        let package = self.checked.package();
+        if self.binding.as_ref().is_some_and(|(admission, graph)| {
+            std::sync::Arc::ptr_eq(admission, request.admission())
+                && graph.matches(package.checker_record())
+        }) {
+            Ok(package)
+        } else {
+            Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))
+        }
+    }
+
     /// The unit's own package, the one a one-segment function name resolves in.
     #[doc(hidden)]
     pub fn own(&self) -> Declaring<'_> {
@@ -282,6 +300,7 @@ mod unit {
         .map_err(refusal)?
         .into_value();
         Ok(Recompiled {
+            binding: None,
             checked,
             emitted,
             package: package.clone(),
@@ -373,6 +392,11 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     parse_calls: &mut C,
 ) -> Result<Recompiled, ReplayRefusal> {
+    request.validate_execution(limits.replay, false).map_err(ReplayRefusal::Request)?;
+    let admitted = request_limits(request.stage_limits(), request.accounting_limits(), limits.replay)?;
+    if *limits != admitted {
+        return Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch));
+    }
     // Rule 1: strictly ascending identities, before anything is built.
     for (index, pair) in request.dependencies().windows(2).enumerate() {
         if let [before, entry] = pair {
@@ -484,7 +508,7 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
     } else {
         RecompileClocks::Explicit(temporal_selections)
     };
-    let (compiled, evidence) = run_spine_units::<W, _>(
+    let (mut compiled, evidence) = run_spine_units::<W, _>(
         SpineUnitRun {
             units: &units,
             package: &package_name,
@@ -530,6 +554,10 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
                 .ok()
             }),
         })?;
+    compiled.binding = Some((
+        std::sync::Arc::clone(request.admission()),
+        compiled.checked.package().checker_record().source_use_identity(),
+    ));
     Ok(compiled)
 }
 
@@ -978,6 +1006,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
     .map_err(ReplayRefusal::PackageEvidence)?;
     Ok((
         Recompiled {
+            binding: None,
             checked,
             emitted,
             package: package.clone(),

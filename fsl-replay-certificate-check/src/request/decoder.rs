@@ -299,6 +299,7 @@ pub(super) fn measured_encoded_bytes(wire: &ReplayRequestWire) -> usize {
 /// ```
 #[derive(Clone, Debug)]
 pub struct ReplayRequest {
+    admission: std::sync::Arc<()>,
     provision: Provision,
     encoded_input_bytes: usize,
     package: ReplayPackage,
@@ -329,6 +330,11 @@ pub struct ReplayRequest {
 }
 
 impl ReplayRequest {
+    /// Only clones of this particular admission share its compilation.
+    pub(crate) fn admission(&self) -> &std::sync::Arc<()> {
+        &self.admission
+    }
+
 
 
     /// The complete raw package retained for native admission before evaluation.
@@ -815,6 +821,7 @@ fn decode_with_target(
     };
 
     Ok(ReplayRequest {
+        admission: std::sync::Arc::new(()),
         provision,
         encoded_input_bytes,
         package: wire.package,

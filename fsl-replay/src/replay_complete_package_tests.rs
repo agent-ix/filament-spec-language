@@ -363,14 +363,26 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
         wire.accounting_limits, wire.declared_domains.clone(),
         fsl_foundation::BackendId::new(wire.backend.clone()), Vec::new(),
     )));
-    let admitted = preflight_graph(wire, &packages, &subject, &provision, limits, &cancel)
+    let admitted = preflight_graph(wire.clone(), &packages, &subject, &provision, limits, &cancel)
         .expect("graph envelope passes preflight");
     let second = decoder::decode(small(4), limits).expect("second genuine request");
     let caller = request_limits(second.stage_limits(), second.accounting_limits(), limits)
         .expect("second limits");
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(&second, &packages, &caller)
+    let mut compiled = recompile::<fsl_package::UseEmissionBudget>(&second, &packages, &caller)
         .expect("second source recompiles");
-    let result = check_graph(admitted, compiled.checked.package());
+    let result = check_graph(admitted, &compiled);
     assert!(matches!(result, Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))),
         "a different request reached the claim reader: {result:?}");
+
+    let original = preflight_graph(wire, &packages, &subject, &provision, limits, &cancel)
+        .expect("original graph");
+    let (request, limits) = original.as_ref();
+    let mut genuine = recompile::<fsl_package::UseEmissionBudget>(request, &packages, limits)
+        .expect("matching compilation");
+    assert!(genuine.checked.package().checker_record().source_use_identity()
+        .matches(genuine.checked.package().checker_record()));
+    std::mem::swap(&mut genuine.checked, &mut compiled.checked);
+    assert!(matches!(check_graph(original, &genuine),
+        Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))));
+
 }

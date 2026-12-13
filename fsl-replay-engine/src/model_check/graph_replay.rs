@@ -89,5 +89,5 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
 #[implements("FR-170-AC-4", "FR-170-AC-5", "FR-170-AC-7")]
 fn check_graph(source: SourceResult<GraphInput<'_>>) -> Result<ReplayResult, ReplayRefusal> {
     let compiled = source.compiled?;
-    graph_replay::check_graph(source.subject, compiled.checked.package())
+    graph_replay::check_graph(source.subject, &compiled)
 }
