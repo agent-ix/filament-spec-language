@@ -653,9 +653,9 @@ examples-check:
 
 .PHONY: examples-acceptance
 examples-acceptance:
-	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked -j 4 --package fsl-command --test it -- --ignored --exact --test-threads=4 cli_contract::run::canonical_run_acceptance_values_from_authoritative_examples
-	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked -j 4 --package fsl-command --test it -- --ignored --exact --test-threads=4 cli_contract::run::canonical_run_acceptance_plans_retain_dispositions_and_severity
-	cargo test --locked -j 4 --package fsl-command --test it_run -- --ignored --exact --test-threads=4 temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive
+	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked -j 4 --package fsl-command --test it --features test-support -- --ignored --exact --test-threads=4 cli_contract::run::canonical_run_acceptance_values_from_authoritative_examples
+	FSL_RUN_INPUTS_FIXTURES="$(FSL_EXAMPLES_DIR)/examples/run-inputs" cargo test --locked -j 4 --package fsl-command --test it --features test-support -- --ignored --exact --test-threads=4 cli_contract::run::canonical_run_acceptance_plans_retain_dispositions_and_severity
+	cargo test --locked -j 4 --package fsl-command --test it_run --features test-support -- --ignored --exact --test-threads=4 temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive
 
 # Timing probe: wall time of the termination check over 5k to 40k self-recursive
 # members; asserts only the refusal count, so it runs by exact name in release.
