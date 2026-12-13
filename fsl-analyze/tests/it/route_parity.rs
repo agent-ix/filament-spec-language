@@ -377,7 +377,6 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
                 }
                 let mut original = simulation.clone();
                 original.snapshots = &snapshots;
-                let mut output = output_admission();
                 let result = check_hyper(
                     HyperCheckRequest {
                         clause,
@@ -401,7 +400,6 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
                         reductions: Default::default(),
                         retained: None,
                     },
-                    &mut output,
                     &Cancel::new(),
                 );
                 if let Some(foreign) = foreign {
