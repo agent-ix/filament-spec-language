@@ -245,9 +245,7 @@ fn check_with_baseline_indexed(
 fn extracted_source_package(workspace_root: &Path, package: &str) -> Option<String> {
     let parents = source_split_assignments(workspace_root)
         .into_iter()
-        .filter(|assignment| {
-            assignment.package == package && assignment.source_package != package
-        })
+        .filter(|assignment| assignment.package == package && assignment.source_package != package)
         .map(|assignment| assignment.source_package)
         .collect::<BTreeSet<_>>();
     if parents.len() == 1 {
@@ -348,7 +346,22 @@ fn source_split_replacement_is_planned(
         .into_iter()
         .filter(|assignment| assignment.source_package == origin.package)
         .collect::<Vec<_>>();
+    let destination_module = key
+        .package
+        .strip_prefix(&origin.package)
+        .and_then(|suffix| suffix.strip_prefix('-'));
     planned_owner(&key.path, &assignments).is_some_and(|owner| owner.package == key.package)
+        // A split plan's path names the source module moved into a destination
+        // crate. Once that module becomes the destination crate root, its
+        // root declarations keep their item spelling (for example `Moved`)
+        // instead of acquiring the source module prefix (`base::Moved`).
+        || (key.kind == origin.kind
+            && key.path == origin.path
+            && !key.path.contains("::")
+            && destination_module.is_some_and(|module| assignments.iter().any(|assignment| {
+                assignment.package == key.package
+                    && assignment.paths.iter().any(|path| path == module)
+            })))
 }
 
 /// Accept an exact module move only when the engine homes plan assigns that
@@ -368,7 +381,9 @@ fn engine_homes_replacement_is_planned(
     let Some(module) = key.path.split("::").next() else {
         return false;
     };
-    let Ok(contents) = fs::read_to_string(workspace_root.join("spec/architecture/engine-homes.toml")) else {
+    let Ok(contents) =
+        fs::read_to_string(workspace_root.join("spec/architecture/engine-homes.toml"))
+    else {
         return false;
     };
     let Ok(plan) = contents.parse::<toml::Value>() else {
@@ -666,6 +681,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     let mut pending_reachability = Vec::new();
     let mut pending_return_types = Vec::new();
     let mut pending_reexports = Vec::new();
+    let mut pending_wire_variants = Vec::new();
     for package in &packages {
         if let Some(root) = &package.lib_root {
             collect_api_items(
@@ -676,10 +692,12 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &mut pending_reachability,
                 &mut pending_return_types,
                 &mut pending_reexports,
+                &mut pending_wire_variants,
             )?;
         }
     }
     resolve_reexports(&packages, pending_reexports, &mut items);
+    resolve_wire_variants(pending_wire_variants, &mut items);
     let item_index = index_items(&items);
     let mut reachability = resolve_reachability(&items, pending_reachability);
     let trait_items_by_owner = trait_items_by_owner(&item_index);
@@ -1055,6 +1073,7 @@ fn collect_api_items(
     pending_reachability: &mut Vec<PendingReachability>,
     pending_return_types: &mut Vec<PendingReturnType>,
     pending_reexports: &mut Vec<Reexport>,
+    pending_wire_variants: &mut Vec<ApiKey>,
 ) -> Result<(), String> {
     let src_root = lib_root.parent().unwrap_or(&package.root);
     let sources = source_files(workspace_root, src_root, false)?
@@ -1113,20 +1132,35 @@ fn collect_api_items(
         ));
     }
     pending_reexports.extend(reexports);
-    for variant in wire_variants {
+    pending_wire_variants.extend(wire_variants);
+
+    for item in items
+        .values_mut()
+        .filter(|item| item.key.package == package.name)
+    {
+        item.test_support |= support_modules
+            .iter()
+            .any(|module| item.path.starts_with(module));
+    }
+    Ok(())
+}
+
+#[implements("FR-060-AC-11")]
+fn resolve_wire_variants(variants: Vec<ApiKey>, items: &mut BTreeMap<ApiKey, ApiItem>) {
+    for variant in variants {
         let path: Vec<String> = variant.path.split("::").map(str::to_owned).collect();
         if path.len() < 2 {
             continue;
         }
         let enum_path = &path[..path.len() - 1];
         let enum_key = ApiKey {
-            package: package.name.clone(),
+            package: variant.package.clone(),
             kind: "enum".to_owned(),
             path: enum_path.join("::"),
         };
         let is_root_surface = enum_path.len() == 1
             || items.values().any(|item| {
-                item.key.package == package.name
+                item.key.package == variant.package
                     && item.key.kind == "reexport"
                     && item.path.len() == 1
                     && item.alias_of.as_ref() == Some(&enum_key)
@@ -1134,7 +1168,7 @@ fn collect_api_items(
         if is_root_surface {
             let test_support = items.get(&variant).is_some_and(|item| item.test_support);
             let key = ApiKey {
-                package: package.name.clone(),
+                package: variant.package.clone(),
                 kind: "wire".to_owned(),
                 path: variant.path.clone(),
             };
@@ -1146,16 +1180,6 @@ fn collect_api_items(
             });
         }
     }
-
-    for item in items
-        .values_mut()
-        .filter(|item| item.key.package == package.name)
-    {
-        item.test_support |= support_modules
-            .iter()
-            .any(|module| item.path.starts_with(module));
-    }
-    Ok(())
 }
 
 #[implements("FR-060-AC-11")]
