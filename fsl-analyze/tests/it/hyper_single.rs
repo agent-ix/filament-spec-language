@@ -115,7 +115,7 @@ fn settle_at_depth(
 /// A start whose first vault has output 1 already.
 const MIXED: [(i64, i64); 2] = [(0, 1), (1, 0)];
 
-#[trace("FR-1051-AC-38", "FR-181-AC-12", "FR-173-AC-6")]
+#[trace("FR-1051-AC-38", "FR-173-AC-6")]
 #[test]
 fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
     let world = World::new(
@@ -178,11 +178,7 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
         },
         meter: UNLIMITED,
     };
-    let mut malformed = vec![
-        vec![],
-        vec![paths[0].clone()],
-        vec![paths[1].clone(), paths[0].clone()],
-    ];
+    let mut malformed = vec![vec![], vec![paths[0].clone()]];
     let mut outside = paths.clone();
     outside[1].initial = u32::MAX;
     malformed.push(outside);
@@ -221,8 +217,87 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
     }
 }
 
+#[trace("FR-1051-AC-38")]
+#[test]
+fn closed_existential_reversed_honest_witnesses_are_refused() {
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &MIXED,
+        "hyper Possible using ep over behaviours (v: V::Vault) exists trace b of V \
+         { eventually [0, 2] holds(v.h @ b = v.h @ b) }",
+    );
+    let honest = world
+        .run_single(ModelCheckLimits::default(), None, &Cancel::new())
+        .expect("true claim runs")
+        .instances
+        .remove(0);
+    let binding = honest.instance.clone();
+    let ExistentialOutcome::ClosedWitnessed { paths } = &honest.outcome else {
+        panic!("true claim has closed witnesses");
+    };
+    let mut paths = paths.clone();
+    assert_eq!(paths.len(), 2);
+    assert_eq!(
+        settle_instance(&world, honest, ModelCheckLimits::default())
+            .record
+            .label,
+        ResultLabel::Proved
+    );
+    paths.reverse();
+    let subjects = [world.subject()];
+    let request = ProductClosureRequest {
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: world
+                .extra
+                .clause
+                .occurrence()
+                .expect("authored claim")
+                .clone(),
+            position_limit: u64::MAX,
+        },
+        meter: UNLIMITED,
+    };
+    let result = fsl_replay::settle_existential(
+        &request,
+        ExistentialInstanceOutcome {
+            certificate: None,
+            instance: binding,
+            outcome: ExistentialOutcome::ClosedWitnessed { paths },
+            sampled: vec![],
+            walks_stopped: 0,
+            stats: Default::default(),
+        },
+        &StateGraphMethod {
+            limits: ModelCheckLimits::default(),
+            max_depth: None,
+            seed: 0,
+            state_constraint: false,
+        },
+        &mut fixture_output_admission(),
+        &Cancel::new(),
+    );
+    match result {
+        Err(fsl_replay::ExistentialSettlementRefusal::Product(
+            fsl_replay::ProductClosureRefusal::Input("HP-5-witness-initials"),
+        )) => {}
+        Err(other) => panic!("unexpected reversed-witness refusal: {other}"),
+        Ok(record) => panic!(
+            "reversed honest witnesses settled {:?}",
+            record.record.value
+        ),
+    }
+}
+
 /// No path was judged when the subject has no initial state.
-#[trace("FR-1051-AC-38", "FR-181-AC-7")]
+#[trace("FR-1051-AC-38")]
 #[test]
 fn closed_existential_without_initials_has_no_certified_witness() {
     let world = World::new(

@@ -15,6 +15,21 @@ mod route_rules;
 
 #[trace("FR-1051-AC-39")]
 #[test]
+fn actual_settlement_inventory_keeps_all_required_decision_functions() {
+    for required in [
+        "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with",
+        "fsl_replay_settle::settle::contract_check::settle_contract_outcome",
+        "fsl_replay_settle::model_check::existential_settle::settle_closed",
+    ] {
+        assert!(
+            data::FSL.settlement_entries.contains(&required),
+            "required settlement decision is not inspected: {required}"
+        );
+    }
+}
+
+#[trace("FR-1051-AC-39")]
+#[test]
 fn settlement_inventory_lists_entries_and_refuses_missing_or_wrong_class() {
     const ENTRY: &str = "fsl_replay::settle::closed";
     let policy = Policy {
