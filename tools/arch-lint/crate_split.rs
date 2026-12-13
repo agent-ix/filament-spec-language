@@ -100,6 +100,10 @@ struct Ratchet {
     upward: usize,
     sideways: usize,
     scc_modules: usize,
+    /// Upper bound on the names allowed in any nontrivial module component.
+    /// A subset is allowed so a cycle can shrink without updating the table.
+    #[serde(default)]
+    scc_members: BTreeSet<String>,
     /// Distinct crossing items (not file pairs) reached so far; checked when set.
     #[serde(default)]
     items_upward: Option<usize>,
@@ -830,6 +834,7 @@ struct Counts {
     scc_modules: usize,
     scc_lines: usize,
     scc_names: Vec<String>,
+    nontrivial_components: Vec<Vec<String>>,
     total_lines: usize,
     cross: usize,
     upward: Vec<String>,
@@ -1220,6 +1225,20 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
             .filter(|&b| reach[a][b] && reach[b][a])
             .collect::<Vec<_>>()
     };
+    let mut seen_components = BTreeSet::new();
+    let mut nontrivial_components = Vec::new();
+    for node in 0..size {
+        let mut members = component_of(node)
+            .into_iter()
+            .map(|member| nodes[member].clone())
+            .collect::<Vec<_>>();
+        members.sort();
+        let is_self_cycle = members.len() == 1
+            && module_edges.contains(&(members[0].clone(), members[0].clone()));
+        if (members.len() > 1 || is_self_cycle) && seen_components.insert(members.clone()) {
+            nontrivial_components.push(members);
+        }
+    }
     let largest = (0..size)
         .map(component_of)
         .max_by_key(Vec::len)
@@ -1233,6 +1252,7 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
         items,
         scc_modules: largest.len(),
         scc_names: largest.iter().map(|&i| nodes[i].clone()).collect(),
+        nontrivial_components,
         scc_lines,
         total_lines,
         cross: pairs.len(),
@@ -1569,6 +1589,21 @@ pub(crate) fn run(root: &Path, plan_path: &Path) -> Result<(String, bool)> {
             ));
         }
     }
+    for component in &counts.nontrivial_components {
+        let outsiders = component
+            .iter()
+            .filter(|member| !ratchet.scc_members.contains(member.as_str()))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !outsiders.is_empty() {
+            passed = false;
+            report.push_str(&format!(
+                "  FAIL cycle membership: component [{}] contains unlisted module(s) [{}]\n",
+                component.join(", "),
+                outsiders.join(", ")
+            ));
+        }
+    }
     if let Some(rule) = &policy.settlement_vocabulary {
         let settlement_items: BTreeSet<&str> = rule
             .items
@@ -1841,6 +1876,7 @@ items = "spec/architecture/replay-split-items.toml"
 upward = 0
 sideways = 0
 scc_modules = 1
+scc_members = ["low", "high"]
 
 [[crates]]
 name = "low"
@@ -1885,6 +1921,17 @@ paths = ["top"]
         write(dir.path(), CONSUMERS, "# inventory\nCargo.toml\n");
         write(dir.path(), ITEMS, "item = []\n");
         dir
+    }
+
+    fn set_cycle_members(dir: &tempfile::TempDir, limit: usize, members: &[&str]) {
+        let mut policy = fs::read_to_string(dir.path().join(DATA)).unwrap();
+        policy = policy.replace("upward = 0", "upward = 1");
+        policy = policy.replace("scc_modules = 1", &format!("scc_modules = {limit}"));
+        policy = policy.replace(
+            "scc_members = [\"low\", \"high\"]",
+            &format!("scc_members = {members:?}"),
+        );
+        write(dir.path(), DATA, &policy);
     }
 
     fn register_replay_boundary(root: &Path) {
@@ -2535,6 +2582,91 @@ paths = ["top"]
             ("high.rs", "use crate::low::Item;\npub struct Top;\n"),
         ]);
         assert_eq!(counts(&dir).scc_modules, 2);
+    }
+
+    #[test]
+    #[trace("FR-059-AC-19")]
+    fn cycle_membership_rejects_a_same_size_replacement() {
+        let dir = fixture(&[
+            ("low.rs", "use crate::side::Side;\npub struct Item;\n"),
+            ("side.rs", "use crate::low::Item;\npub struct Side;\n"),
+        ]);
+        set_cycle_members(&dir, 2, &["low", "high"]);
+
+        let (report, passed) = run(dir.path()).unwrap();
+        assert!(!passed, "{report}");
+        assert!(report.contains("largest cycle: 2 modules"), "{report}");
+        assert!(
+            report.contains(
+                "FAIL cycle membership: component [low, side] contains unlisted module(s) [side]"
+            ),
+            "{report}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-059-AC-19")]
+    fn cycle_membership_rejects_a_smaller_new_component_with_an_outsider() {
+        let dir = fixture(&[
+            ("side.rs", "use crate::top::Peak;\npub struct Side(Peak);\n"),
+            ("top.rs", "use crate::side::Side;\npub struct Peak(Side);\n"),
+        ]);
+        set_cycle_members(&dir, 4, &["low", "high", "split", "top"]);
+
+        let (report, passed) = run(dir.path()).unwrap();
+        assert!(!passed, "{report}");
+        assert!(report.contains("largest cycle: 2 modules"), "{report}");
+        assert!(
+            report.contains(
+                "FAIL cycle membership: component [side, top] contains unlisted module(s) [side]"
+            ),
+            "{report}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-059-AC-19")]
+    fn cycle_membership_allows_a_shrunk_subset() {
+        let dir = fixture(&[
+            ("low.rs", "use crate::high::Top;\npub struct Item;\n"),
+            ("high.rs", "use crate::low::Item;\npub struct Top;\n"),
+        ]);
+        set_cycle_members(&dir, 3, &["low", "high", "side"]);
+        write(
+            dir.path(),
+            ITEMS,
+            "[[item]]\nitem = \"high::Top\"\nclass = \"move-down\"\n",
+        );
+
+        let (report, passed) = run(dir.path()).unwrap();
+        assert!(passed, "{report}");
+        assert!(report.contains("largest cycle: 2 modules"), "{report}");
+        assert!(
+            report.contains("cycle modules: 2 is below ratchet 3"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-059-AC-19")]
+    fn cycle_membership_fails_closed_without_a_member_table() {
+        let dir = fixture(&[
+            ("low.rs", "use crate::high::Top;\npub struct Item;\n"),
+            ("high.rs", "use crate::low::Item;\npub struct Top;\n"),
+        ]);
+        let policy = fs::read_to_string(dir.path().join(DATA)).unwrap();
+        write(
+            dir.path(),
+            DATA,
+            &policy.replace("scc_members = [\"low\", \"high\"]\n", ""),
+        );
+
+        let (report, passed) = run(dir.path()).unwrap();
+        assert!(!passed, "{report}");
+        assert!(
+            report.contains("FAIL cycle membership: component [high, low] contains unlisted module(s) [high, low]"),
+            "{report}"
+        );
     }
 
     #[test]

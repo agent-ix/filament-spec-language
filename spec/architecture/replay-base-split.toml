@@ -6,6 +6,11 @@ source = "fsl-replay-base/src"
 upward = 0
 sideways = 0
 scc_modules = 10
+scc_members = [
+    "certificate", "exact_probabilistic", "model_check", "outcome",
+    "probability_certificate", "proof_result", "protocol_analysis",
+    "refinement", "result", "statistical",
+]
 items_upward = 0
 items_sideways = 0
 

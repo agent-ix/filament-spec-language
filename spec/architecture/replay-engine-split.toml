@@ -6,6 +6,7 @@ source = "fsl-replay-engine/src"
 upward = 0
 sideways = 0
 scc_modules = 4
+scc_members = ["execute", "model_check", "protocol_analysis", "spine"]
 items_upward = 0
 items_sideways = 0
 
