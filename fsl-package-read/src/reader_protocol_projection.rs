@@ -7919,15 +7919,15 @@ pub fn route_types_of(
     emission: &fsl_package_base::Emission,
     identities: filament_contract_model::SelectedExactIdentities,
     id: &CheckedNodeId,
-) -> RouteTypes {
+) -> Result<RouteTypes, RouteTypesRefusal> {
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     let index = source_index(admitted, emission, identities, &mut budget)
-        .unwrap_or_else(|_| panic!("the projection index builds"));
-    RouteTypes {
+        .map_err(RouteTypesRefusal::from)?;
+    Ok(RouteTypes {
         node: node_value_type(&index.types(), id).ok(),
         declared: declared_value_type(&index.types(), id).ok(),
         literal: project_literal_type_using(id, &index.types()),
-    }
+    })
 }
 
 /// What [`route_types_of`] read.
@@ -7936,6 +7936,26 @@ pub struct RouteTypes {
     pub node: Option<ValueType>,
     pub declared: Option<ValueType>,
     pub literal: Option<ValueType>,
+}
+
+/// Typed refusal exposed by the test-support comparison helper.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug)]
+pub enum RouteTypesRefusal {
+    Unsupported(UnsupportedView),
+    Fault(InternalFault),
+    Exhausted(fsl_package_base::NativeJoinFailure),
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl From<PackageRefusal> for RouteTypesRefusal {
+    fn from(refusal: PackageRefusal) -> Self {
+        match refusal {
+            PackageRefusal::Unsupported(view) => Self::Unsupported(view),
+            PackageRefusal::Fault(fault) => Self::Fault(fault),
+            PackageRefusal::Exhausted(failure) => Self::Exhausted(failure),
+        }
+    }
 }
 
 #[doc(hidden)]
