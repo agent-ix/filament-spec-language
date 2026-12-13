@@ -213,6 +213,9 @@ pub(crate) fn settle_transfer_facts(
 /// The original refusal while binding checked transfer inputs.
 #[derive(Debug, thiserror::Error)]
 pub enum TransferSettlementRefusal {
+    /// The original retained obligation does not match its selected slot.
+    #[error("transfer premise does not retain its original {0}")]
+    Binding(&'static str),
     /// A declaration, slot, subject or retained obligation did not match.
     #[error(transparent)]
     Key(#[from] super::KeyWireError),
@@ -245,17 +248,21 @@ pub fn settle_transfer(
     let (declaration, refinement_facts) = graph
         .refinement_emitting(refinement)
         .ok_or(super::KeyWireError)?;
+    // FR-630 resolves the request spelling `refinement` to the temporal
+    // capability; its temporal item kind distinguishes the refinement.
     if refinement_facts.requirement_occurrence() != Some(&premises[0].0.claim)
-        || premises[0].0.kind != super::ClaimKind::Refinement
+        || premises[0].0.kind != super::ClaimKind::TemporalSatisfaction
         || &premises[1].0.claim != clause
         || premises[1].0.kind != super::ClaimKind::TemporalSatisfaction
     {
-        return Err(super::KeyWireError.into());
+        return Err(TransferSettlementRefusal::Binding(
+            "checked refinement/clause slot",
+        ));
     }
     let identities = [premises[0].0.to_wire()?, premises[1].0.to_wire()?];
     let concrete_temporal = premises[0].0.temporal.as_ref().ok_or(super::KeyWireError)?;
     if concrete_temporal.item_kind != super::TemporalItemKind::Refinement {
-        return Err(super::KeyWireError.into());
+        return Err(TransferSettlementRefusal::Binding("concrete item kind"));
     }
     let subject = serde_json::from_str(
         &premises[0]
@@ -269,7 +276,7 @@ pub fn settle_transfer(
     let facts = TransferFacts::from_package(package, refinement, clause, subject, identities)?;
     let temporal = premises[1].0.temporal.as_ref().ok_or(super::KeyWireError)?;
     if temporal.item_kind != super::TemporalItemKind::Formula {
-        return Err(super::KeyWireError.into());
+        return Err(TransferSettlementRefusal::Binding("abstract item kind"));
     }
     let node = graph
         .checked()
@@ -285,7 +292,9 @@ pub fn settle_transfer(
         .collect::<Result<Vec<_>, _>>()?;
     fairness.sort();
     if temporal.fairness != fairness {
-        return Err(super::KeyWireError.into());
+        return Err(TransferSettlementRefusal::Binding(
+            "abstract fairness identity",
+        ));
     }
     let stutter_closure = admit_record(package, read, premises[1].0, premises[1].1)?;
     admit_record(package, read, premises[0].0, premises[0].1)?;
@@ -294,13 +303,17 @@ pub fn settle_transfer(
         premises[1].1.transfer_context(),
     ) {
         if refinement.abstract_initial() != Some(claim.initial()) {
-            return Err(super::KeyWireError.into());
+            return Err(TransferSettlementRefusal::Binding(
+                "abstract initial document references",
+            ));
         }
         if claim.initial().iter().any(|document| {
             refinement.documents().get(document) != claim.documents().get(document)
                 || refinement.documents().get(document).is_none()
         }) {
-            return Err(super::KeyWireError.into());
+            return Err(TransferSettlementRefusal::Binding(
+                "abstract initial document contents",
+            ));
         }
         if declaration.populations().len() != claim.universes().len()
             || declaration.populations().iter().any(|row| {
@@ -311,7 +324,7 @@ pub fn settle_transfer(
                 !matches!((concrete, abstract_universe), (Some(concrete), Some(abstract_universe)) if concrete.keys == abstract_universe.keys)
             })
         {
-            return Err(super::KeyWireError.into());
+            return Err(TransferSettlementRefusal::Binding("refinement population mapping"));
         }
     }
     let settled = TransferSettlement::from_settled_facts(
@@ -351,17 +364,26 @@ fn admit_record(
                         && read.admitted().retains(binding)
                 }),
             };
-            if !bound
-                || context.claim() != &key.claim
-                || !context.matches_value(record.value())
-                || context.stutter_closure() != temporal.stutter_closure
-            {
-                return Err(super::KeyWireError.into());
+            if !bound {
+                return Err(TransferSettlementRefusal::Binding("checked package owner"));
+            }
+            if context.claim() != &key.claim {
+                return Err(TransferSettlementRefusal::Binding("checked obligation"));
+            }
+            if !context.matches_value(record.value()) {
+                return Err(TransferSettlementRefusal::Binding(
+                    "proof verdict and certification",
+                ));
+            }
+            if context.stutter_closure() != temporal.stutter_closure {
+                return Err(TransferSettlementRefusal::Binding(
+                    "stutter-closure selection",
+                ));
             }
             let subject: Value = serde_json::from_str(&temporal.subject)
                 .map_err(TransferSettlementRefusal::Subject)?;
             if subject.as_object().map(serde_json::Map::len) != Some(3) {
-                return Err(super::KeyWireError.into());
+                return Err(TransferSettlementRefusal::Binding("model subject shape"));
             }
             let initial = context
                 .initial()
@@ -375,7 +397,9 @@ fn admit_record(
             if subject.get("initial_states") != Some(&json!(initial))
                 || subject.get("proof_bounds") != Some(&json!([]))
             {
-                return Err(super::KeyWireError.into());
+                return Err(TransferSettlementRefusal::Binding(
+                    "initial states and proof bounds",
+                ));
             }
             let selectors = subject
                 .get("universes")
@@ -402,9 +426,11 @@ fn admit_record(
                 .collect::<Result<Vec<_>, super::KeyWireError>>()?;
             if selectors
                 .iter()
-                .any(|selector| !context.documents().contains_key(selector))
+                .any(|selector| context.documents().get(selector).is_none())
             {
-                return Err(super::KeyWireError.into());
+                return Err(TransferSettlementRefusal::Binding(
+                    "universe document provision",
+                ));
             }
             let universes = fsl_replay_base::certificate::subject::universes::bind_universes(
                 selectors,
@@ -413,13 +439,15 @@ fn admit_record(
             )
             .map_err(TransferSettlementRefusal::Universe)?;
             if universes != context.universes() {
-                return Err(super::KeyWireError.into());
+                return Err(TransferSettlementRefusal::Binding(
+                    "admitted population universes",
+                ));
             }
             Ok(context.stutter_closure())
         }
-        None if record.value().certification() == Some(Certification::Certified) => {
-            Err(super::KeyWireError.into())
-        }
+        None if record.value().certification() == Some(Certification::Certified) => Err(
+            TransferSettlementRefusal::Binding("checked premise custody"),
+        ),
         None => Ok(temporal.stutter_closure),
     }
 }

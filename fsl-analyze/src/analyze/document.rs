@@ -92,7 +92,6 @@ pub struct SubjectSelection {
     pub memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
 }
 
-#[implements("FR-480-AC-2")]
 #[cfg(test)]
 fn unique_source_population(
     population: &str,
@@ -543,7 +542,7 @@ impl SubjectSelection {
     ) -> Result<SubjectBinding<'a>, AmbiguousSourcePopulation> {
         let universes = fsl_replay::bind_universes(
             self.universes.iter().map(DocumentSelection::reference),
-            documents,
+            fsl_replay::SubjectDocuments::Provision(documents),
             source_packages,
         )
         .map_err(|refusal| AmbiguousSourcePopulation {

@@ -9,6 +9,28 @@ use ix_trace_rs::implements;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A closed, read-only view of admitted snapshot documents.
+#[derive(Clone, Copy)]
+pub enum SubjectDocuments<'a> {
+    /// The original request provision.
+    Provision(&'a DocumentProvision),
+    /// The funded flat copy retained beside a terminal decision.
+    Retained(&'a [(DocumentRef, Vec<u8>)]),
+}
+
+impl<'a> SubjectDocuments<'a> {
+    /// Read an original document without constructing a new provision.
+    #[implements("FR-1030-AC-13")]
+    pub fn get(&self, document: &DocumentRef) -> Option<&'a [u8]> {
+        match self {
+            Self::Provision(documents) => documents.get(document).map(Vec::as_slice),
+            Self::Retained(documents) => documents
+                .iter()
+                .find(|(key, _)| key == document)
+                .map(|(_, bytes)| bytes.as_slice()),
+        }
+    }
+}
 /// A scheme-less population matching more than one source declaration.
 #[derive(Debug, thiserror::Error)]
 #[error("source population {population} is ambiguous among {declarations:?}")]
@@ -40,7 +62,7 @@ pub fn unique_source_population(
 #[ix_trace_rs::string_edge]
 pub fn bind_universes(
     selections: impl IntoIterator<Item = DocumentRef>,
-    documents: &DocumentProvision,
+    documents: SubjectDocuments<'_>,
     source_packages: &[DomainPackage],
 ) -> Result<Vec<PopulationUniverse>, AmbiguousUniversePopulation> {
     let mut universes: BTreeMap<DeclarationKey, (Vec<String>, BTreeSet<String>)> = BTreeMap::new();

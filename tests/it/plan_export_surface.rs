@@ -2949,7 +2949,8 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     for descriptor in engines.registrations() {
         registry.register(descriptor.clone()).unwrap();
     }
-    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    limits.spine.imports = fsl_bench::package::read_limits();
     let units = [checked.source().reference().clone()];
     let resolved = resolve_items(
         package,
@@ -2998,8 +2999,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &filament_exact::Cancel::new(),
     )
     .unwrap();
-    let read_limits =
-        fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+    let read_limits = fsl_bench::package::read_limits();
     let emit = fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT);
     let read = fsl_package::read_evaluation_package(
         package,

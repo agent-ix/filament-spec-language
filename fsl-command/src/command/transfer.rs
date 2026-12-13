@@ -211,6 +211,11 @@ impl Transfer<'_> {
                     ) => super::analyze::analyze_document_cause(error),
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Settlement(refusal) => {
                         match refusal {
+                            fsl_replay::planner::TransferSettlementRefusal::Binding(reason) => RunCause::TransferSelection {
+                                stage: "admit", member: "/refinement_transfer".to_owned(),
+                                cause: "established-invariant-broken", code: Code::RuntimeInvariant,
+                                message: format!("checked transfer binding refused {reason}"), details: Map::new(),
+                            },
                             fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
                             fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {

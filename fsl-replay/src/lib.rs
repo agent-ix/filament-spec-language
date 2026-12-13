@@ -1066,7 +1066,7 @@ pub use certificate::subject::{
     TimedReplay,
 };
 pub use fsl_replay_base::certificate::subject::universes::{
-    bind_universes, unique_source_population, AmbiguousUniversePopulation,
+    bind_universes, unique_source_population, AmbiguousUniversePopulation, SubjectDocuments,
 };
 pub use certificate::task_product::wire::{
     task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,

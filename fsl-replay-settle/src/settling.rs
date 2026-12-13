@@ -45,7 +45,6 @@ pub(crate) fn admit_transfer_context(
         owner.admit_work(1)?;
         bytes = bytes
             .saturating_add(std::mem::size_of_val(document))
-            .saturating_add(3 * std::mem::size_of::<usize>())
             .saturating_add(document.authority.len())
             .saturating_add(document.identity.len())
             .saturating_add(std::mem::size_of_val(value))
@@ -81,7 +80,11 @@ pub(crate) fn transfer_context(
         claim: claim.clone(),
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        documents: binding.snapshots.clone(),
+        documents: binding
+            .snapshots
+            .iter()
+            .map(|(document, bytes)| (document.clone(), bytes.clone()))
+            .collect(),
         abstract_initial: abstract_initial.map(<[_]>::to_vec),
         stutter_closure,
         label: fsl_replay_base::outcome::label::ItemLabel::of(value),

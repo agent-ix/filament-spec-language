@@ -4,9 +4,10 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use crate::certificate::subject::universes::SubjectDocuments;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::PopulationUniverse;
-use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
+use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 use super::{Certification, InconclusiveCause, TerminalValue};
@@ -105,7 +106,7 @@ pub struct TransferContextInput {
     /// Original admitted population universes.
     pub universes: Vec<PopulationUniverse>,
     /// Original admitted snapshot provision.
-    pub documents: DocumentProvision,
+    pub documents: Vec<(DocumentRef, Vec<u8>)>,
     /// Original refinement abstract initial documents.
     pub abstract_initial: Option<Vec<DocumentRef>>,
     /// Original check mode.
@@ -141,8 +142,8 @@ impl TransferContextInput {
         &self.universes
     }
     /// The original immutable snapshot provision for resolving universe selectors.
-    pub fn documents(&self) -> &DocumentProvision {
-        &self.documents
+    pub fn documents(&self) -> SubjectDocuments<'_> {
+        SubjectDocuments::Retained(&self.documents)
     }
     /// Abstract initial documents actually checked by a refinement premise.
     pub fn abstract_initial(&self) -> Option<&[DocumentRef]> {
