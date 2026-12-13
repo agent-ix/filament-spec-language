@@ -65,6 +65,11 @@ Execution checks both after polling cancellation. The facade keeps its
 existing paths and wire-taking frame and state-clause entry points. Spine
 operations consume the individual members they need.
 
+The accepted residual cycles in the base and engine ranks remain an open
+design gap: this record does not enumerate their member modules or give the
+residual set its acceptance detail. This note adds no cycle allowance or
+measured count; QSL-4426 owns that decomposition.
+
 The checker sits below the engine because the engine calls it: the producer
 hands its run to the checker, which shares nothing with the producer's
 internals (CE-7, CF-3 and CF-6 of the independent-checker design). Behaviour

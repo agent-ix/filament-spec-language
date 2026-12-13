@@ -25,6 +25,10 @@ The crate placements below describe the target. The settlement modules listed
 in Context that remain under `fsl-analyze` are unresolved moves, not evidence
 that the target has been met.
 
+The accepted residual cycles in the engine-homes graph remain an open gap.
+This record does not enumerate their member modules or return paths, and does
+not claim a measured count or that the zero-cycle target has been met.
+
 ## Context
 
 An engine has four parts: the search kernel it steps and explores with, the

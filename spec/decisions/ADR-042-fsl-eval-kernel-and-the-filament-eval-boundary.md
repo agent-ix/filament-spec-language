@@ -22,6 +22,10 @@ ADR-040 (Accepted: engine homes), which keeps stepping and exploration in
 amended), and ADR-041 (Accepted: the `fsl-semantics` split).
 Changes no verdict, code, cause, canonical byte or work accounting.
 
+The accepted residual module crossings and cycles remain an open gap against
+the split target. This record does not enumerate their member paths or assert
+a current count or that the zero-crossing target has been met.
+
 ## Context
 
 `fsl-eval` holds the S6a std reference evaluator (`value`), the model and
