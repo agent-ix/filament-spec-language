@@ -1431,18 +1431,20 @@ token strings into `enum-value`, `tuple-value`, `union-value` and call
 alternatives"). S2 therefore builds no construction form. `U::m(e, ...)`
 reaches S3 as `Expression::Call` and a nullary `U::m` as `Expression::Name`.
 The check core now has `ResolvedTarget` and `resolve_target` in
-`fsl-semantics-check/src/check/call_target.rs`. The `Call` arm of
-`Typer::infer_form` calls this seam; it resolves union members and delegates
-other candidates to `Application::resolve` as its fallback. Bare qualified
-names still resolve enum members through `Typer::name`.
+`fsl-semantics-check/src/check/call_target.rs`. Both the `Call` and `Name`
+arms of `Typer::infer_form` call this seam. The `Call` arm supplies
+`Application::resolve` as the fallback for non-union targets; the `Name` arm
+uses the seam to resolve nullary union members and delegates other names to
+`Typer::name`, which continues to resolve enum members.
 #187 adds the following:
 
-1. **One `check`-core call-target seam function**, in the new module
-   `check::call_target` (`fsl-semantics-check/src/check/call_target.rs`). The `Call` arm and the `Name` arm each call it
-   exactly once, with no branch of their own. The function performs S3 name
-   binding (ADR-011 §1) and returns a closed `check`-core enum of resolved
-   targets. The enum has one union-member variant, and one variant that
-   carries `Value`'s existing resolution for everything else.
+1. **One `check`-core call-target seam function**, in the module
+   `check::call_target` (`fsl-semantics-check/src/check/call_target.rs`). The
+   `Call` and `Name` arms each call `resolve_target` once. For `Call`, the
+   fallback closure invokes `Application::resolve`; for `Name`, the fallback
+   marks a non-union target and the arm then invokes `Typer::name`. The seam
+   performs S3 name binding (ADR-011 §1) and returns a closed check-core enum
+   distinguishing a union member from the existing `Value` resolution path.
 2. **Resolution precedence.** The scope admits several types under one
    name and refuses only an ambiguous use (`check/check.rs:572-591`,
    `check/type_form.rs:124-133`). `q::m` follows that rule:
@@ -1462,12 +1464,12 @@ names still resolve enum members through `Typer::name`.
    - No candidate: `q::m` refuses exactly as an unresolved name does today.
 
    Every unqualified name resolves exactly as it does today.
-3. **Dispatch inside the seam function.** The seam function matches its
-   resolved target with one arm per variant and no `_` arm. Each arm makes
-   one call into the owning family: `check::sum_case::construct` for a union
-   member, and `Value`'s unchanged `Application` or name check otherwise.
-   The seam function and the resolved-target enum are seam-probe locations
-   (§16.6).
+3. **Dispatch after the seam function.** Each caller exhaustively matches the
+   resolved target with no `_` arm. A union member goes to
+   `check::sum_case::construct` in the `Call` arm or is finished as a nullary
+   value in the `Name` arm. A non-union `Call` uses `Application::resolve`; a
+   non-union `Name` uses `Typer::name`. The seam function and resolved-target
+   enum are seam-probe locations (§16.6).
 
 The arm makes one call and holds no logic, so §4.3's thin-arm rule holds.
 The resolution sits in the `check` core, not in a family, so no
@@ -1526,11 +1528,11 @@ they have an arm.
 | S3 declaration | the assembler's `DeclarationForm::Union` arm (`fsl-semantics-check/src/check/assemble.rs:476-477` region) registers the union in the type environment. `SumCaseFamily: FamilyContract` checks the declaration: duplicate member names, payload type resolution, and the FR-143-AC-13 recursion rule. Payload positions join the existing record and tuple recursion graph, `filament_semantic_value::declaration::TypeEnvironment::check_recursion`, as named edges. That call site is shared code, not a family's internals. | new `fsl-semantics-check/src/check/sum_case.rs`; `check::assemble`; `filament_semantic_value::declaration` | S1 (first real `FamilyKind::SumCase` implementer), S3 | none |
 | S3 construction | the `check`-core call-target seam function (§16.2), then `check::sum_case::construct`. The member is resolved against the union, and each payload argument is checked against its declared position type. FR-143's four construction refusals are the existing `CheckCause::IllTyped` with tag `type-mismatch` (§16.5). | `check::sum_case`; the `check`-core call-target seam function; the `Call` and `Name` arms of `Typer::infer_form` | S3 | none |
 | S3 `case` | the `Case` arm of `Typer::infer_form` makes one call to `check::sum_case::check_case`. That function is a §4 staged builder with states Scrutinee, then Arms (§16.5). Each arm is a clause with independent meaning (§4.1). | `check::sum_case`; `check` core dispatch arm | S3, S4 | none |
-| S3 checked nodes | `NodeKind` is defined by the checked representation in `filament-checked`; `fsl-semantics-check/src/check/ir.rs` imports and consumes it. The compiler forces one arm at each existing match over `NodeKind`. `Pre` forced the same sites: `check/check/typing.rs`, `check/lowering.rs` (`Lowering::lower_node`, `:2739`), `check/claims.rs`, `check/facts.rs`, `check/observation.rs`, `ir.rs` children (`:590`) and the evaluator's `Machine::apply` (`fsl-eval/src/value/expression/evaluate.rs:929`). Each forced arm walks children or makes one call into `sum_case`. | `check` core; each listed site | S3 | none |
+| S3 checked nodes | `NodeKind` is owned by the checked representation in `filament-checked::node`; `fsl-semantics-check/src/check/ir.rs` imports and consumes it. The compiler forces one arm at each existing match over `NodeKind`. `Pre` forced the same sites: `check/check/typing.rs`, `check/lowering.rs` (`Lowering::lower_node`, `:2739`), `check/claims.rs`, `check/facts.rs`, `check/observation.rs`, `ir.rs` children (`:590`) and the evaluator's `Machine::apply` (`fsl-eval/src/value/expression/evaluate.rs:929`). Each forced arm walks children or makes one call into `sum_case`. | `filament-checked` defines the type; the listed check/evaluation sites consume it | S3 | none |
 | S3 collection element types | a set, bag or ordered set whose element type contains a union is admitted at S3 and keyed by FSpec FR-144's union row (FR-323): sets and bags in key order, ordered sets in first-occurrence order. The kernel's key arm for a union value produces exactly that key and invents no other order. A union whose payload contains a `Float32` or `Float64` is admitted and keyed by the FR-144 union row over its payload keys (a float by its FR-148 `totalOrder` key), its members being the same member by bit identity of the floats (FSpec FR-144's membership relation). A `Sequence<U>` needs no key and is admitted. | `filament_semantic_value::declaration`; `filament-exact` `key.rs` | none | FSpec FR-144 (SC-G5) |
 | S3 requirements | none new. A state clause containing `case` records one `operation-contract` claim, the clause's own, through the state family. A scalar operation application in an arm body is a `Value` claim site found by the existing walk (`check/claims.rs`), which only gains the forced child-walk arm. `SumCaseFamily::requirements()` returns no claim (FR-057; recipe "A note on `requirements()`"). | none | none | none |
-| S3 lowering | FR-093 lowering of the union type node, a union construction and a `case` expression to v2 nodes. This consumes the wire vocabulary `NodeTag`, `SemanticTerm` and `Operator`; `NodeTag` is defined at `fsl-semantics-value/src/value/identity.rs:267`, while `BodyTerm` is defined at `fsl-semantics-check/src/check/node_key/mod.rs:185`. It also needs a member variant (`fsl-semantics-value/src/value/member.rs:96` region), each with FSpec FR-440's spelling and FSpec FR-441's member key. | `check::lowering`, `check::node_key`, `value::member` | S3, S5 wire totality | FSpec FR-440, FR-441 (SC-G1 to SC-G3, §16.10) |
-| S4 | the emitter's `BodyNames::of` arm for each new body term (`fsl-package-write/src/emit.rs:730-733`; the `BodyTerm::Frame` arm at `:754` is the precedent). `emit_checked` is not the emitter precedent; the `BodyNames` arm supplies the names required by emission. | `package` | S3 | SC-G1 |
+| S3 lowering | FR-093 lowering of the union type node, a union construction and a `case` expression to v2 nodes. The distinct owners are `NodeKind` in `filament-checked::node` (checked representation), `NodeTag` in `fsl-semantics-value/src/value/identity.rs:267` (wire vocabulary), and `BodyTerm` in `fsl-semantics-check/src/check/node_key/mod.rs:185` (check-side body-key representation). The lowerer consumes these types and the wire vocabulary `SemanticTerm` and `Operator`; the union member variant is in `fsl-semantics-value/src/value/member.rs:96` region. | `check::lowering`, `check::node_key`, `value::member` | S3, S5 wire totality | FSpec FR-440, FR-441 (SC-G1 to SC-G3, §16.10) |
+| S4 | `BodyTerm` remains owned by `fsl-semantics-check::check::node_key`; the package writer consumes it in `BodyNames::of` (`fsl-package-write/src/emit.rs:730-733`; the `BodyTerm::Frame` arm at `:754` is the precedent). `emit_checked` is not the emitter precedent; `BodyNames` supplies the names required by emission. | `package` consumes the check-side type | S3 | SC-G1 |
 | I2 | none. `library` exposes exported declarations as data and classifies no node kind (ADR-013 T-2, QC-19). | none | none | none |
 | S6a | `case` arm selection and construction. `Machine::apply` gets one arm per new `NodeKind` variant, each making one call into `value::expression::sum_case`. Selection evaluates the scrutinee, selects the arm whose member identity equals the value's active member, binds the payload positionally and evaluates the body (FR-146-AC-11). A scrutinee outcome other than `Completed` propagates unchanged. Argument admission refuses every ill-formed supplied union value before S6a, per SC-R3 (`InputRefusal`, T-4). A checked `case` is exhaustive, so a value that reaches S6a and matches no arm can only come from an FSL defect. That is `Err(InternalFault)`, an S6a invariant break (O-16), and never a refusal. There is no `S6aFamilyKind` variant (§16.6). | new `fsl-eval/src/value/expression/sum_case.rs`; `evaluate.rs`; argument admission in `fsl-eval/src/value/expression/mod.rs` | S3 | charge points: SC-G4 |
 | Route, E7 | none in FSL. No `SumCase` claim requests a kind. For a `value-validity` item whose function body contains `case`, IR decodes the new tag and form at v2 intake and returns an explicit `unsupported` lower arm until an IR form exists. CG `negotiate_*` settles it `unsupported` with a catalog code (§12.1 IR and CG rows, unchanged). | IR, CG | S6 | IR, CG tickets |
@@ -1639,7 +1641,7 @@ row exist today:
 | S2 `LeadingTokenKind`, `Expression`, `DeclarationForm` | `fsl-forms/src/dispatch.rs:159`, `:415`; `fsl-forms/src/syntax.rs:253-480`, `:1496` | `Union`, `Expression::Case`, `DeclarationForm::Union` |
 | S3 `NodeKind` | imported and matched in `fsl-semantics-check/src/check/ir.rs:294`; the enum definition is in the checked representation | the construction and `Case` variants |
 | S4 family causes | `CheckCause::code` (`fsl-semantics/src/check/refusal.rs:868`) | the boxed `SumCaseCause` arm and its own `code()` |
-| resolved-target kind and the call-target seam function (§16.2) | new in the `check` core; nothing exists today | the enum, its union-member variant, and the seam function's match with no `_` arm under the §5.1 lint rules |
+| resolved-target kind and the call-target seam function (§16.2) | `ResolvedTarget` and `resolve_target` are defined in `fsl-semantics-check/src/check/call_target.rs`; `Typer::infer_form` consumes them in its `Call` and `Name` branches. The call branch falls back to `Application::resolve`, and the name branch falls back to `Typer::name`. | the closed enum, its union-member variant, and exhaustive caller matches with no `_` arm under the §5.1 lint rules |
 
 The **representative variant mechanism** that validates these seams exists
 and is test-only. It is the FR-063 seam probe. Each S1 to S4 enum carries a
