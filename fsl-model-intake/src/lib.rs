@@ -664,12 +664,16 @@ fn located_span(
     "FR-512-AC-7",
     "FR-710-AC-4"
 )]
+#[ix_trace_rs::string_edge]
 fn fcd_refusal(
     document: &agent_ix_semantic_ir::json::Json,
     diagnostic: &agent_ix_semantic_ir::diag::Located,
 ) -> ModelRefusal {
     use fsl_semantics::model::refusal::MemberPath;
 
+    let semantic = (diagnostic.code == agent_ix_semantic_ir::rules::CONSTRAINT_NOT_APPLICABLE)
+        .then(|| agent_ix_semantic_ir::rules::Document::read(document))
+        .flatten();
     let document = if diagnostic.pointer.starts_with("/ir/") {
         document.get("ir").unwrap_or(document)
     } else {
@@ -704,7 +708,13 @@ fn fcd_refusal(
         "agent-ix.semantic-ir.UNRESOLVED_DIMENSION_REF"
             | "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF"
             | "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
-    ) && !existing_redefinition;
+            | agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF
+            | agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF
+            | agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
+    ) || (diagnostic.code
+        == agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
+        && package_type_is_absent(document, &package, reference.as_deref()));
+    let unresolved_reference = unresolved_reference && !existing_redefinition;
 
     let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {
         // FR-056/FR-512 locate a repeated member at the declaration's
@@ -749,6 +759,28 @@ fn fcd_refusal(
                 member,
             },
         )
+    } else if semantic.as_ref().is_some_and(|semantic| {
+        value_at_tokens(document, &tokens)
+            .and_then(|constraint| constraint.get("appliesTo"))
+            .and_then(agent_ix_semantic_ir::json::Json::as_str)
+            .and_then(|subject| semantic.resolve(subject))
+            .is_some_and(|resolved| {
+                matches!(resolved,
+                agent_ix_semantic_ir::rules::Resolved::Node(node)
+                    if node.get("kind").and_then(agent_ix_semantic_ir::json::Json::as_str)
+                        == Some("option"))
+            })
+    }) {
+        let (artifact, span) = located_span(diagnostic);
+        (
+            fsl_foundation::Code::InvalidModelBinding,
+            ModelRefusalCause::IntakeMalformedDeclaration {
+                node: node.unwrap_or_else(|| diagnostic.owner.clone()),
+                artifact,
+                span,
+                member: member.name("appliesTo"),
+            },
+        )
     } else {
         let located = fcd_validation_refusal(std::slice::from_ref(diagnostic));
         (located.code, located.cause)
@@ -762,6 +794,27 @@ fn fcd_refusal(
             diagnostic.code, diagnostic.pointer, diagnostic.message
         ),
     }
+}
+
+#[implements("FR-056-AC-5", "FR-056-AC-19")]
+#[ix_trace_rs::string_edge]
+fn package_type_is_absent(
+    document: &agent_ix_semantic_ir::json::Json,
+    package: &str,
+    reference: Option<&str>,
+) -> bool {
+    use agent_ix_semantic_ir::json::Json;
+    let Some(reference) = reference.filter(|reference| {
+        fsl_semantics::model::intake::type_identity_segment(package, reference).is_some()
+    }) else {
+        return false;
+    };
+    let Some(types) = document.get("types").and_then(Json::as_array) else {
+        return false;
+    };
+    !types
+        .iter()
+        .any(|node| node.get("identity").and_then(Json::as_str) == Some(reference))
 }
 
 #[implements("FR-710-AC-4")]

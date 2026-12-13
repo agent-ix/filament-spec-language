@@ -4506,7 +4506,7 @@ fn a_clock_reference_native_pseudo_name_is_refused_at_the_field() {
     assert_eq!(
         refusals.len(),
         1,
-        "the authoritative shared refusal is not duplicated"
+        "the neutral intake refusal is not duplicated"
     );
     let fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration {
         node,
@@ -4523,12 +4523,7 @@ fn a_clock_reference_native_pseudo_name_is_refused_at_the_field() {
             .parse()
             .expect("member path")
     );
-    assert!(
-        refusals[0]
-            .detail
-            .contains("agent-ix.semantic-ir.UNRESOLVED_TYPE_REF"),
-        "{refusal:?}"
-    );
+    assert!(refusals[0].detail.contains("ClockReference"), "{refusal:?}");
 }
 
 /// Native-target constraints preserve their keyword locus and catalog code.
@@ -4857,9 +4852,16 @@ fn an_option_clock_map_value_is_refused_at_intake() {
         Some("malformed-declaration"),
         "{refusal:?}"
     );
-    let detail = format!("{refusal:?}");
-    assert!(detail.contains("INVALID_OPTION_INNER"), "{detail}");
-    assert!(detail.contains("TypeDefinition.inner"), "{detail}");
+    let fsl_semantics::model::intake::UnitIntakeCause::Refused(refusals) = &refusal.cause else {
+        panic!("{refusal:?}");
+    };
+    assert_eq!(refusals.len(), 1, "{refusal:?}");
+    assert!(
+        matches!(&refusals[0].cause,
+        fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+            if node == &package("OptionalClock") && member.to_string() == "TypeDefinition.inner"),
+        "{refusal:?}"
+    );
 }
 
 /// A selector outside a `ref` is part of a clock place expression that is not
