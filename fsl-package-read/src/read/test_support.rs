@@ -5,7 +5,7 @@
 
 use filament_contract_model::{
     CheckedArtifactRef, CheckedExtensionDefinition, CheckedPackageEvidence,
-    CheckedPackageRefusalCode,
+    CheckedPackageEvidenceInsertionError, CheckedPackageRefusalCode,
 };
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_semantics::library::LibraryName;
@@ -16,66 +16,95 @@ pub type FixtureGraph = (
     Vec<filament_contract_model::CheckedSourceMapEntry>,
 );
 
-pub fn fspec_directory() -> tempfile::TempDir {
-    let directory = tempfile::tempdir().expect("a temporary FSpec view is available");
+/// Why a shared fixture could not be constructed or admitted.
+#[derive(Debug)]
+pub enum FixtureSupportError {
+    /// The published fixture file could not be read.
+    Io(std::io::Error),
+    /// A published fixture file was not valid JSON.
+    Json(serde_json::Error),
+    /// A required publication row was malformed.
+    MalformedPublication,
+    /// A fixture patch did not name an existing JSON location or valid operation.
+    InvalidPatch,
+    /// A fixture package was refused during admission.
+    Admission {
+        /// Reader refusal code.
+        code: CheckedPackageRefusalCode,
+        /// Reader refusal locus, when present.
+        locus: Option<String>,
+    },
+    /// A non-envelope read failure occurred.
+    Read(fsl_foundation::diagnostic::StageFailure<fsl_package_base::V2ReadRefusal>),
+    /// Caller evidence conflicted while being assembled.
+    Evidence(CheckedPackageEvidenceInsertionError),
+    /// The fixture package name was invalid.
+    LibraryName(fsl_semantics::library::InvalidLibraryName),
+    /// The fixture source identity was invalid.
+    SourceIdentity(fsl_foundation::source::provenance::InvalidProvenance),
+}
+
+pub fn fspec_directory() -> Result<tempfile::TempDir, FixtureSupportError> {
+    let directory = tempfile::tempdir().map_err(FixtureSupportError::Io)?;
     for (path, bytes) in filament_specification::published_files("proposals/") {
         let target = directory.path().join(path);
-        std::fs::create_dir_all(target.parent().expect("published file has a parent"))
-            .expect("temporary FSpec directories are writable");
-        std::fs::write(target, bytes).expect("temporary FSpec files are writable");
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(FixtureSupportError::Io)?;
+        } else {
+            return Err(FixtureSupportError::MalformedPublication);
+        }
+        std::fs::write(target, bytes).map_err(FixtureSupportError::Io)?;
     }
-    directory
+    Ok(directory)
 }
 
 pub fn admitted_fixture(
     fixture: &str,
     envelope: &Value,
-) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
-    let evidence = fixture_evidence(fixture, envelope);
-    let name = envelope["name"].as_str().unwrap_or("pkg");
-    read_wire(envelope, name, &evidence)
-        .unwrap_or_else(|failure| panic!("{fixture} is admitted: {failure:?}"))
-        .admitted
+) -> Result<std::sync::Arc<filament_contract_model::CheckedPackageV2>, FixtureSupportError> {
+    let evidence = fixture_evidence(fixture, envelope)?;
+    let name = envelope.get("name").and_then(Value::as_str).unwrap_or("pkg");
+    Ok(read_wire(envelope, name, &evidence)?.admitted)
 }
 
-pub fn admitted_fixture_graph(fixture: &str, patch: Option<&Value>) -> FixtureGraph {
+pub fn admitted_fixture_graph(
+    fixture: &str,
+    patch: Option<&Value>,
+) -> Result<FixtureGraph, FixtureSupportError> {
     read_fixture_graph(fixture, patch)
-        .unwrap_or_else(|refusal| panic!("{fixture} is admitted: {refusal:?}"))
 }
 
 pub fn read_fixture_graph(
     fixture: &str,
     patch: Option<&Value>,
-) -> Result<FixtureGraph, (CheckedPackageRefusalCode, Option<String>)> {
-    let directory = fspec_directory();
+) -> Result<FixtureGraph, FixtureSupportError> {
+    let directory = fspec_directory()?;
     let path = directory
         .path()
         .join("proposals/checked-package-v2")
         .join(fixture);
-    let mut envelope: Value = serde_json::from_slice(
-        &std::fs::read(&path).unwrap_or_else(|error| panic!("reading {}: {error}", path.display())),
-    )
-    .unwrap_or_else(|error| panic!("parsing {}: {error}", path.display()));
+    let bytes = std::fs::read(&path).map_err(FixtureSupportError::Io)?;
+    let mut envelope: Value = serde_json::from_slice(&bytes).map_err(FixtureSupportError::Json)?;
     if let Some(patch) = patch {
-        apply_json_patch(&mut envelope, patch);
+        apply_json_patch(&mut envelope, patch)?;
     }
-    let name = envelope["name"].as_str().unwrap_or("pkg");
-    let evidence = fixture_evidence(fixture, &envelope);
+    let name = envelope.get("name").and_then(Value::as_str).unwrap_or("pkg");
+    let evidence = fixture_evidence(fixture, &envelope)?;
     match read_wire(&envelope, name, &evidence) {
         Ok(read) => Ok((
             read.admitted.resolved_graph().nodes.clone(),
             read.admitted.source_map().to_vec(),
         )),
-        Err(fsl_foundation::diagnostic::StageFailure::Refused(
+        Err(FixtureSupportError::Read(fsl_foundation::diagnostic::StageFailure::Refused(
             fsl_package_base::V2ReadRefusal::Envelope { refusal, .. },
-        )) => Err((
-            refusal.code,
-            refusal
+        ))) => Err(FixtureSupportError::Admission {
+            code: refusal.code,
+            locus: refusal
                 .loci
                 .first()
                 .and_then(|locus| locus.path.as_ref().map(|path| path.as_str().to_owned())),
-        )),
-        Err(other) => panic!("{fixture}: unexpected read outcome {other:?}"),
+        }),
+        Err(other) => Err(other),
     }
 }
 
@@ -83,37 +112,46 @@ fn read_wire(
     envelope: &Value,
     name: &str,
     evidence: &CheckedPackageEvidence,
-) -> Result<
-    crate::V2Read,
-    fsl_foundation::diagnostic::StageFailure<fsl_package_base::V2ReadRefusal>,
-> {
+) -> Result<crate::V2Read, FixtureSupportError> {
     let mut wire = envelope.clone();
     fsl_package_base::wire_id::write_operand_rows(&mut wire);
-    let bytes = serde_json::to_vec(&wire).expect("fixture wire is JSON");
+    let bytes = serde_json::to_vec(&wire).map_err(FixtureSupportError::Json)?;
     crate::internal::read::read_checked_package_v2_at(
         &bytes,
-        LibraryName::new(name).expect("fixture name is non-empty"),
-        RawSourceRef::new("fsl-package-test", "fixture").expect("static identity is valid"),
+        LibraryName::new(name).map_err(FixtureSupportError::LibraryName)?,
+        RawSourceRef::new("fsl-package-test", "fixture")
+            .map_err(FixtureSupportError::SourceIdentity)?,
         fsl_package_base::V2ReadLimits::fixture(),
         evidence,
     )
     .map(fsl_foundation::diagnostic::Staged::into_value)
+    .map_err(FixtureSupportError::Read)
 }
 
-fn fixture_evidence(fixture: &str, envelope: &Value) -> CheckedPackageEvidence {
+fn fixture_evidence(
+    fixture: &str,
+    envelope: &Value,
+) -> Result<CheckedPackageEvidence, FixtureSupportError> {
     let mut evidence = CheckedPackageEvidence::new();
-    supply_extension_definitions(&mut evidence, envelope);
-    if let Some(features) = envelope["lock"]["required_features"].as_array() {
+    supply_extension_definitions(&mut evidence, envelope)?;
+    if let Some(features) = envelope
+        .get("lock")
+        .and_then(|lock| lock.get("required_features"))
+        .and_then(Value::as_array)
+    {
         for feature in features.iter().filter_map(Value::as_str) {
             evidence.support_feature(feature);
         }
     }
-    supply_dependency_packages(&mut evidence, envelope);
-    supply_selected_document(&mut evidence, fixture, envelope);
-    evidence
+    supply_dependency_packages(&mut evidence, envelope)?;
+    supply_selected_document(&mut evidence, fixture, envelope)?;
+    Ok(evidence)
 }
 
-fn supply_extension_definitions(evidence: &mut CheckedPackageEvidence, envelope: &Value) {
+fn supply_extension_definitions(
+    evidence: &mut CheckedPackageEvidence,
+    envelope: &Value,
+) -> Result<(), FixtureSupportError> {
     #[derive(serde::Deserialize)]
     struct Published {
         reference: CheckedArtifactRef,
@@ -124,92 +162,131 @@ fn supply_extension_definitions(evidence: &mut CheckedPackageEvidence, envelope:
         definitions: Vec<Published>,
     }
     let Some(bytes) = published("proposals/checked-package-v2/extension-definitions.json") else {
-        return;
+        return Ok(());
     };
-    let file: File = serde_json::from_slice(&bytes).expect("published extension definitions parse");
-    let selections = envelope["lock"]["definition_selections"].as_array();
+    let file: File = serde_json::from_slice(&bytes).map_err(FixtureSupportError::Json)?;
+    let selections = envelope
+        .get("lock")
+        .and_then(|lock| lock.get("definition_selections"))
+        .and_then(Value::as_array);
     for row in file.definitions {
         let selected = selections.is_some_and(|selections| {
             selections.iter().any(|selection| {
-                selection["authority"].as_str() == Some(&row.reference.authority)
-                    && selection["identity"].as_str() == Some(&row.reference.identity)
+            selection.get("authority").and_then(Value::as_str)
+                == Some(&row.reference.authority)
+                && selection.get("identity").and_then(Value::as_str)
+                    == Some(&row.reference.identity)
             })
         });
         if selected {
             evidence
                 .insert_extension_definition(row.reference, row.definition)
-                .expect("unique published extension definition");
+                .map_err(FixtureSupportError::Evidence)?;
         }
     }
+    Ok(())
 }
 
-fn supply_dependency_packages(evidence: &mut CheckedPackageEvidence, envelope: &Value) {
-    let Some(selections) = envelope["lock"]["dependency_selections"].as_array() else {
-        return;
+fn supply_dependency_packages(
+    evidence: &mut CheckedPackageEvidence,
+    envelope: &Value,
+) -> Result<(), FixtureSupportError> {
+    let Some(selections) = envelope
+        .get("lock")
+        .and_then(|lock| lock.get("dependency_selections"))
+        .and_then(Value::as_array)
+    else {
+        return Ok(());
     };
     for selection in selections {
-        let Some(name) = selection["identity"].as_str() else {
+        let Some(name) = selection.get("identity").and_then(Value::as_str) else {
             continue;
         };
-        let fixture = published_fixtures()
+        let fixture = published_fixtures()?
             .into_iter()
-            .find(|(_, candidate)| candidate["name"].as_str() == Some(name));
+            .find(|(_, candidate)| candidate.get("name").and_then(Value::as_str) == Some(name));
         let Some((path, fixture)) = fixture else {
             continue;
         };
-        let child = fixture_evidence(&path, &fixture);
-        let admitted = read_wire(&fixture, name, &child)
-            .unwrap_or_else(|failure| panic!("dependency {name} is admitted: {failure:?}"));
+        let child = fixture_evidence(&path, &fixture)?;
+        let admitted = read_wire(&fixture, name, &child)?;
         evidence
             .insert_dependency_package(name, admitted.admitted)
-            .expect("unique fixture dependency");
+            .map_err(FixtureSupportError::Evidence)?;
     }
+    Ok(())
 }
 
 fn supply_selected_document(
     evidence: &mut CheckedPackageEvidence,
     fixture: &str,
     envelope: &Value,
-) {
-    let Some((identity, document)) = selected_document(fixture) else {
-        return;
+) -> Result<(), FixtureSupportError> {
+    let Some((identity, document)) = selected_document(fixture)? else {
+        return Ok(());
     };
-    let selected = envelope["semantic_graph"]["nodes"]
-        .as_array()
+    let selected = envelope
+        .get("semantic_graph")
+        .and_then(|graph| graph.get("nodes"))
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .any(|node| {
-            node["semantic_form"] == "model_root"
-                && node["owner"]["identity"].as_str() == Some(identity.as_str())
+            node.get("semantic_form") == Some(&Value::String("model_root".into()))
+                && node
+                    .get("owner")
+                    .and_then(|owner| owner.get("identity"))
+                    .and_then(Value::as_str)
+                    == Some(identity.as_str())
         });
     if selected {
         evidence
             .insert_domain_package_document(identity, document)
-            .expect("unique selected domain package");
+            .map_err(FixtureSupportError::Evidence)?;
     }
+    Ok(())
 }
 
-fn selected_document(fixture: &str) -> Option<(String, Vec<u8>)> {
-    let bytes = published("proposals/checked-package-v2/selected-documents.json")?;
-    let selected: Value = serde_json::from_slice(&bytes).expect("published document map parses");
-    let path = selected["selected_documents"].get(fixture)?.as_str()?;
-    let bytes = published(&format!("proposals/checked-package-v2/{path}"))?;
-    let document: Value = serde_json::from_slice(&bytes).expect("published document parses");
-    Some((document["package"]["identity"].as_str()?.to_owned(), bytes))
+fn selected_document(
+    fixture: &str,
+) -> Result<Option<(String, Vec<u8>)>, FixtureSupportError> {
+    let Some(bytes) = published("proposals/checked-package-v2/selected-documents.json") else {
+        return Ok(None);
+    };
+    let selected: Value = serde_json::from_slice(&bytes).map_err(FixtureSupportError::Json)?;
+    let Some(path) = selected
+        .get("selected_documents")
+        .and_then(|documents| documents.get(fixture))
+        .and_then(Value::as_str)
+    else {
+        return Ok(None);
+    };
+    let Some(bytes) = published(&format!("proposals/checked-package-v2/{path}")) else {
+        return Ok(None);
+    };
+    let document: Value = serde_json::from_slice(&bytes).map_err(FixtureSupportError::Json)?;
+    let Some(identity) = document
+        .get("package")
+        .and_then(|package| package.get("identity"))
+        .and_then(Value::as_str)
+    else {
+        return Err(FixtureSupportError::MalformedPublication);
+    };
+    Ok(Some((identity.to_owned(), bytes)))
 }
 
-fn published_fixtures() -> Vec<(String, Value)> {
+fn published_fixtures() -> Result<Vec<(String, Value)>, FixtureSupportError> {
     filament_specification::published_files("proposals/checked-package-v2/fixtures/")
         .filter(|(path, _)| path.ends_with(".json"))
         .map(|(path, bytes)| {
             let relative = path
                 .strip_prefix("proposals/checked-package-v2/")
-                .expect("published fixture path has its prefix")
+                .ok_or(FixtureSupportError::MalformedPublication)?
                 .to_owned();
-            (
+            Ok((
                 relative,
-                serde_json::from_slice(&bytes).expect("published fixture parses"),
-            )
+                serde_json::from_slice(&bytes).map_err(FixtureSupportError::Json)?,
+            ))
         })
         .collect()
 }
@@ -219,36 +296,53 @@ fn published(path: &str) -> Option<Vec<u8>> {
         .find_map(|(published_path, bytes)| (published_path == path).then(|| bytes.to_vec()))
 }
 
-fn apply_json_patch(document: &mut Value, patch: &Value) {
-    for operation in patch.as_array().expect("a fixture patch") {
-        let path = operation["path"].as_str().expect("patch path");
-        let (parent, member) = path.rsplit_once('/').expect("non-root patch path");
+fn apply_json_patch(document: &mut Value, patch: &Value) -> Result<(), FixtureSupportError> {
+    let operations = patch.as_array().ok_or(FixtureSupportError::InvalidPatch)?;
+    for operation in operations {
+        let path = operation
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or(FixtureSupportError::InvalidPatch)?;
+        let (parent, member) = path.rsplit_once('/').ok_or(FixtureSupportError::InvalidPatch)?;
         let member = member.replace("~1", "/").replace("~0", "~");
-        let container = document.pointer_mut(parent).expect("patch parent exists");
+        let container = document.pointer_mut(parent).ok_or(FixtureSupportError::InvalidPatch)?;
+        let operation_name = operation
+            .get("op")
+            .and_then(Value::as_str)
+            .ok_or(FixtureSupportError::InvalidPatch)?;
+        let value = operation.get("value").cloned().unwrap_or(Value::Null);
         match (
-            operation["op"].as_str().expect("patch operation"),
+            operation_name,
             container,
         ) {
             ("add" | "replace", Value::Object(object)) => {
-                object.insert(member, operation["value"].clone());
+                object.insert(member, value);
             }
-            ("add", Value::Array(array)) if member == "-" => array.push(operation["value"].clone()),
+            ("add", Value::Array(array)) if member == "-" => array.push(value),
             ("add", Value::Array(array)) => {
-                array.insert(
-                    member.parse().expect("array index"),
-                    operation["value"].clone(),
-                );
+                let index = member.parse::<usize>().map_err(|_| FixtureSupportError::InvalidPatch)?;
+                if index > array.len() {
+                    return Err(FixtureSupportError::InvalidPatch);
+                }
+                array.insert(index, value);
             }
             ("replace", Value::Array(array)) => {
-                array[member.parse::<usize>().expect("array index")] = operation["value"].clone();
+                let index = member.parse::<usize>().map_err(|_| FixtureSupportError::InvalidPatch)?;
+                let target = array.get_mut(index).ok_or(FixtureSupportError::InvalidPatch)?;
+                *target = value;
             }
             ("remove", Value::Object(object)) => {
                 object.remove(&member);
             }
             ("remove", Value::Array(array)) => {
-                array.remove(member.parse().expect("array index"));
+                let index = member.parse::<usize>().map_err(|_| FixtureSupportError::InvalidPatch)?;
+                if index >= array.len() {
+                    return Err(FixtureSupportError::InvalidPatch);
+                }
+                array.remove(index);
             }
-            (operation, _) => panic!("unsupported fixture patch {operation} at {path}"),
+            _ => return Err(FixtureSupportError::InvalidPatch),
         }
     }
+    Ok(())
 }

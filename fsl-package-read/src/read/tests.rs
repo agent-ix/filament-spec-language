@@ -310,7 +310,7 @@ fn refuses_when_selected_name_disagrees_with_wire() {
             expected: identity("other"),
             actual: "pkg".into(),
             locus: Box::new(Locus::Artifact {
-                identity: fixture_artifact_identity(),
+                identity: fixture_artifact_identity().expect("static test identity"),
                 pointer: "/name".parse().expect("static pointer"),
             }),
         })

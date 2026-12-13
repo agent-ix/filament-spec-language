@@ -6,8 +6,8 @@ use std::sync::Arc;
 use ix_trace_rs::trace;
 
 use crate::verification_plan::{VerificationPlanNodeIdentity, VerificationPlanPathSegment};
-use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use crate::verification_plan_write::from_structural;
+use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 
 fn leaf() -> CheckedNodeId {
     CheckedNodeId {
@@ -35,7 +35,7 @@ fn direct_structural_projection_matches_the_prior_shallow_wire_conversion() {
         serde_json::to_value(&identity).expect("shallow producer wire writes"),
     )
     .expect("prior plan wire reads");
-    let actual = from_structural(&identity);
+    let actual = from_structural(&identity).expect("structural identities project");
     assert_eq!(actual, expected);
     assert!(actual.matches_structural(&identity));
     let mut different = actual.clone();
@@ -50,6 +50,15 @@ fn direct_structural_projection_matches_the_prior_shallow_wire_conversion() {
     different = actual.clone();
     different.path.pop();
     assert!(!different.matches_structural(&identity));
+    let nonstructural = CheckedNodeId {
+        package: Arc::from("root"),
+        path: vec![CheckedNodePathSegment::Index(0)],
+        ordinal: 17,
+    };
+    assert!(matches!(
+        from_structural(&nonstructural),
+        Err(fsl_package_base::EmitRefusal::ProtocolResultInvariant)
+    ));
     assert_eq!(Arc::strong_count(&child), owners);
     drop(identity);
     assert_eq!(child.package.as_ref(), "leaf");
@@ -67,7 +76,7 @@ fn direct_structural_projection_traverses_and_releases_deep_actual_carriers() {
                 CheckedNodePathSegment::Node(Arc::new(identity)),
             ], ordinal: 0 };
         }
-        let projected = from_structural(&identity);
+        let projected = from_structural(&identity).expect("structural identities project");
         assert!(projected.matches_structural(&identity));
         let mut node = &projected;
         let mut depth = 0;

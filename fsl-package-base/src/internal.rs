@@ -23,14 +23,31 @@ pub mod checked_package {
 
     use fsl_semantics::{check::SourceCheckedGraph, library::LibraryName};
 
-    use crate::{
-        CheckedPackage, DependencyPath, ResolvedDependency, UseEmissionBudgetState,
-    };
+    use crate::{CheckedPackage, DependencyPath, ResolvedDependency, UseEmissionBudgetState};
+
+    /// A fixture construction failure from the package reader's test support.
+    #[cfg(any(test, feature = "test-support"))]
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+    pub enum DependencyChainRefusal {
+        /// The empty checked source fixture could not be created.
+        #[error("the dependency-chain source fixture could not be created")]
+        Source,
+        /// The fixture's structural key could not be created.
+        #[error("the dependency-chain structural key could not be created")]
+        StructuralKey,
+        /// The fixture declaration could not be created.
+        #[error("the dependency-chain declaration could not be created")]
+        Declaration,
+        /// The fixture package could not be checked.
+        #[error("the dependency-chain package could not be checked")]
+        Check,
+        /// A fixture library identity could not be created.
+        #[error("the dependency-chain library identity could not be created")]
+        LibraryName,
+    }
 
     /// The resolved dependency closure retained by a checked package.
-    pub fn selections(
-        package: &CheckedPackage,
-    ) -> &BTreeMap<LibraryName, ResolvedDependency> {
+    pub fn selections(package: &CheckedPackage) -> &BTreeMap<LibraryName, ResolvedDependency> {
         &package.selections
     }
 
@@ -79,7 +96,9 @@ pub mod checked_package {
 
     /// Build the same long dependency closure used by the reader stack test.
     #[cfg(feature = "test-support")]
-    pub fn dependency_chain_for_test(length: usize) -> CheckedPackage {
+    pub fn dependency_chain_for_test(
+        length: usize,
+    ) -> Result<CheckedPackage, DependencyChainRefusal> {
         crate::checked_package::dependency_chain(length)
     }
 
@@ -114,7 +133,11 @@ pub mod checked_package {
             .writer_state
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(existing) = slots.get(&key).cloned().and_then(|state| state.downcast::<T>().ok()) {
+        if let Some(existing) = slots
+            .get(&key)
+            .cloned()
+            .and_then(|state| state.downcast::<T>().ok())
+        {
             return existing;
         }
         slots.insert(key, value.clone());

@@ -1058,7 +1058,7 @@ fn conformance_dependency_selection_vectors() {
 /// `Locus::Artifact` at a JSON pointer into the offered bytes.
 fn artifact_locus(pointer: &str) -> Locus {
     Locus::Artifact {
-        identity: fixture_artifact_identity(),
+        identity: fixture_artifact_identity().expect("static test identity"),
         pointer: pointer.parse().unwrap(),
     }
 }
