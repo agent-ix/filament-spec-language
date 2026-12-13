@@ -26,6 +26,22 @@ root-surface inventory remain implementation gaps.
 public-surface checker reads it and its tests require the file. It is not an
 obsolete planning artifact and remains unchanged by this record cleanup.
 
+## Implementation status at audit head eefc19b6
+
+The facade and ratchet statements below are targets, not completed facts.
+`fsl-package/src/lib.rs` is 290 lines and includes `test_support`; the named
+`package-root-surface.txt` inventory is absent. `package-split.toml` remains
+an active input to the public-surface checker and is not removed by this note.
+The package split's ratchet is nonzero (upward 10, SCC modules 21), despite
+the zero target. The layering data still lists `filament-mltl` as a normal
+`fsl-command` edge although its manifest edge is dev-only. The current tree
+also retains `tl.rs`, `transfer.rs`, `plan_synthesis.rs`,
+`hybrid_plan_synthesis.rs` and `export*` in `fsl-command` alongside adapters
+in `fsl-analyze`; the precise request/render ownership of those remaining
+files is unresolved. The apparent overlap between `replay_request.rs` and
+`fsl-replay-certificate-check/src/request/decoder.rs` is likewise unresolved;
+no duplicate ownership or deletion is inferred.
+
 ## Context
 
 Measured on `main` at `b60f2eba5c`. Line counts are production lines: a file

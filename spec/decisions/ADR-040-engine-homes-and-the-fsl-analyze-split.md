@@ -33,6 +33,21 @@ upward references and nine modules in cycles. These counts do not establish
 that the zero-crossing and zero-cycle goals have been met, and this record
 does not add a cycle allowance.
 
+## Implementation status at audit head eefc19b6
+
+The target placements remain unchanged; the following are open implementation
+gaps. Engine-family crates do not depend on `fsl-monitor`, and `fsl-monitor`
+has a normal dependency on the `fsl-replay` facade, contrary to D-2a's stated
+path. The protocol adapter inventory in D-2 omits `project.rs`, `realize.rs`
+and `recording.rs`; the current engine-homes rows classify only the listed
+files and do not make the omission disappear. The settlement move is also
+incomplete: `fsl-analyze` retains settlement files and the recorded 73-line
+allowance. D-9's named `fsl-engine-plan` checker placement is an allowed
+exception, not evidence that the move is complete. D-10's widened-item list
+is absent from `engine-homes.toml`; its facade, visibility and test-support
+goals remain constraints. The test-support fixture gaps below and residual
+cycles are not accepted changes to those goals.
+
 ## Context
 
 An engine has four parts: the search kernel it steps and explores with, the

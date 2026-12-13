@@ -18,6 +18,33 @@ relationships:
 ---
 # ADR-011: FSL stage DAG and crate/module dependency architecture (ARCH-10)
 
+## Implementation status at audit head eefc19b6
+
+The design goals in this record remain in force. This status note records
+where the retained layer description no longer matches the extracted crate
+graph; it does not authorize new edges or change stage ownership.
+
+- Sections 6.2, 7, 8, 9 and 10 were removed in 3dc0827953, while references
+to them remain. Those references are historical links to missing text; the
+associated DAG and bypass goals remain requirements, not verified facts.
+- The layer-6 table does not enumerate the replay engine, clause, settle,
+outcome or planner crates; the semantics member crates; package base/read/write;
+eval-kernel; the arms and probabilistic engines; or export, qualification,
+conformance and bench. ADR-039 through ADR-043 refine those placements. The
+ADR-011 table itself remains incomplete for the current crate graph.
+- The layer-6 prose still assigns clause execution and protocol settlement to
+the facade, although those have member-crate owners. Treat that prose as a
+stale implementation description; the facade boundary goal remains.
+- The prohibition on layer-A dependencies on `fsl-command` conflicts with the
+`fsl-analyze` dev-dependency used under `test-support`. This is an unresolved
+policy/manifest discrepancy; it does not approve a production dependency.
+- The root has no `fsl-hybrid-reference` or `fsl-jit` dependency, while
+`xtask` has a normal `fsl-jit` dependency. The current edges differ from the
+layer-H/X dependent lists and remain unresolved against this decision.
+- The command row omits normal manifest edges to `fsl-export`,
+`fsl-package-base`, `fsl-model-intake`, `fsl-analyze` and `fsl-replay`. The
+row is incomplete; no new dependency direction is inferred here.
+
 ## Context
 
 #209 asks for the legal compilation and execution stages of FSL V1, what each

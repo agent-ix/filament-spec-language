@@ -28,6 +28,32 @@ The timed forward-closure checker and its embedded tests live in
 checker from its certificate owner. FR-1051 continues to classify the checker
 file as checker code.
 
+## Implementation status at audit head eefc19b6
+
+The zero-cycle and one-class-per-crate constraints remain targets. They are
+not claims about the current tree: the measured base SCC has 10 modules and
+the engine SCC has 4; upward and sideways references are zero. The base also
+contains 39 checker, 47 settling, 13 out-of-scope and 107 producer-class
+files; the engine contains 8 checker-class files; certificate-check contains
+311 checker, 4 settling and 16 producer-class files. These are implementation
+gaps against the class and cycle targets.
+
+The facade target remains at most 20 `pub use` lines, but its source currently
+has 262. The facade source also contains inline definitions and macros, so
+“re-exports only” is a target description, not the current implementation.
+The rank-2 row's statement that execution, diagnostics and settlement remain
+above it does not describe current file classes: that crate includes producer
+`execute`, `request` and `hybrid` files and settling files. No class rule is
+changed by this note.
+
+The older text below describing an open protocol-engine edge and temporary
+`engine-homes.toml` edges is superseded by the current graph: the edge is
+closed, and those temporary edges are not recorded. The current path table
+for `RefinementWitness`, `RefinementWitnessError` and retired
+`step_view_over` agrees with the consumer audit. ADR-040 D-2 / FR-059's engine
+base consumers remain a cross-record exception to the generic external-crate
+stop rule below; no additional exception is created here.
+
 ## Context
 
 `fsl-replay` holds 59 top-level modules and about 442,000 lines. One cycle of
@@ -188,14 +214,12 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    and error at the root. The protocol engine uses the step view in
    `fsl-engine-kernel`. Removing the unused second implementation from
    replay leaves no checker-to-engine re-export in `refinement.rs`.
-2. The protocol engine's edge to the replay engine rank stays open. Cut 1
-   places `ReplayRefusal` and `CauseCodecError` at the certificate rank, below
-   the engine; `protocol_analysis` stays at the engine rank. A base item that
-   names `ReplayRefusal` or `CauseCodecError` carries a base-owned payload
-   (criterion 2). The two sources of the edge, `realize.rs` and
-   `refinement_kernel/step_view.rs`, name `protocol_analysis::arena`;
-   `engine-homes.toml` records them as the only temporary edges until the arena
-   items they name move to the base crate or are inverted (criterion 1).
+2. At the audit head, the protocol-engine edge to the replay-engine rank is
+   closed. `realize.rs` and `refinement_kernel/step_view.rs` name the base-owned
+   `protocol_analysis::arena`; no temporary edge for them is recorded in
+   `engine-homes.toml`. The older open-edge sentence is retained here only as
+   the accepted cut history, not as the current graph. The placement rule for
+   `ReplayRefusal`, `CauseCodecError` and base-owned payloads remains unchanged.
 3. The certified item carries the emitted package, so that
    `zone_certificate.rs` stops calling `emit_checked` (QSL-4442, QSL-4425).
 

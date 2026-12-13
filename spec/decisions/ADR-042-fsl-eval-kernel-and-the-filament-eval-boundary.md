@@ -26,6 +26,17 @@ The accepted residual module crossings and cycles remain an open gap against
 the split target. This record does not enumerate their member paths or assert
 a current count or that the zero-crossing target has been met.
 
+## Implementation status at audit head eefc19b6
+
+The kernel boundary and zero-ratchet remain targets. Current gaps are:
+`filament-checked/construct` is still enabled in kernel dev-dependencies and
+`test-support`; FR-1051 classifies `fsl-eval-kernel` as Producer, not trusted
+base; the measured eval split retains 16 upward references and 9 cycle
+modules; `#![deny(unused_crate_dependencies)]` is absent; and `capture_vector`,
+`policy` and `timed_window` remain in `fsl-eval` despite the automaton move
+target. These facts do not relax D-2, D-5, D-7, D-8 or the K-cut goals. In
+particular, the construct dev-dependency remains a gap, not an exception.
+
 ## Context
 
 `fsl-eval` holds the S6a std reference evaluator (`value`), the model and
