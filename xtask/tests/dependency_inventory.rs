@@ -710,6 +710,16 @@ struct NestedOwnership {
 }
 
 impl NestedOwnership {
+    fn with_attributes(&mut self, attributes: &[syn::Attribute], visit: impl FnOnce(&mut Self)) {
+        if is_never_compiled(attributes) {
+            return;
+        }
+        let previous = self.verifier_cfg;
+        self.verifier_cfg |= has_verus_keep_ghost_cfg(attributes);
+        visit(self);
+        self.verifier_cfg = previous;
+    }
+
     fn include(&mut self, syntax: &syn::Macro, kind: Option<SourceKind>) {
         if syntax
             .path
@@ -729,13 +739,7 @@ impl NestedOwnership {
 impl<'ast> Visit<'ast> for NestedOwnership {
     fn visit_item(&mut self, item: &'ast syn::Item) {
         let attributes = item_attributes(item).unwrap_or_default();
-        if is_never_compiled(attributes) {
-            return;
-        }
-        let previous = self.verifier_cfg;
-        self.verifier_cfg |= has_verus_keep_ghost_cfg(attributes);
-        syn::visit::visit_item(self, item);
-        self.verifier_cfg = previous;
+        self.with_attributes(attributes, |visitor| syn::visit::visit_item(visitor, item));
     }
 
     fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
@@ -748,13 +752,9 @@ impl<'ast> Visit<'ast> for NestedOwnership {
 
     fn visit_expr(&mut self, expression: &'ast syn::Expr) {
         let attributes = expression_attributes(expression);
-        if is_never_compiled(attributes) {
-            return;
-        }
-        let previous = self.verifier_cfg;
-        self.verifier_cfg |= has_verus_keep_ghost_cfg(attributes);
-        syn::visit::visit_expr(self, expression);
-        self.verifier_cfg = previous;
+        self.with_attributes(attributes, |visitor| {
+            syn::visit::visit_expr(visitor, expression)
+        });
     }
 
     fn visit_expr_macro(&mut self, node: &'ast syn::ExprMacro) {
@@ -762,13 +762,85 @@ impl<'ast> Visit<'ast> for NestedOwnership {
     }
 
     fn visit_stmt_macro(&mut self, node: &'ast syn::StmtMacro) {
-        if is_never_compiled(&node.attrs) {
-            return;
-        }
-        let previous = self.verifier_cfg;
-        self.verifier_cfg |= has_verus_keep_ghost_cfg(&node.attrs);
-        self.include(&node.mac, Some(SourceKind::Statement));
-        self.verifier_cfg = previous;
+        self.with_attributes(&node.attrs, |visitor| {
+            visitor.include(&node.mac, Some(SourceKind::Statement))
+        });
+    }
+
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_local(visitor, node)
+        });
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_impl_item_fn(visitor, node)
+        });
+    }
+
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_trait_item_fn(visitor, node)
+        });
+    }
+
+    fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_impl_item_const(visitor, node)
+        });
+    }
+
+    fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_trait_item_const(visitor, node)
+        });
+    }
+
+    fn visit_arm(&mut self, node: &'ast syn::Arm) {
+        self.with_attributes(&node.attrs, |visitor| syn::visit::visit_arm(visitor, node));
+    }
+
+    fn visit_variant(&mut self, node: &'ast syn::Variant) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_variant(visitor, node)
+        });
+    }
+
+    fn visit_field(&mut self, node: &'ast syn::Field) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_field(visitor, node)
+        });
+    }
+
+    fn visit_field_value(&mut self, node: &'ast syn::FieldValue) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_field_value(visitor, node)
+        });
+    }
+
+    fn visit_type_param(&mut self, node: &'ast syn::TypeParam) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_type_param(visitor, node)
+        });
+    }
+
+    fn visit_const_param(&mut self, node: &'ast syn::ConstParam) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_const_param(visitor, node)
+        });
+    }
+
+    fn visit_pat_type(&mut self, node: &'ast syn::PatType) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_pat_type(visitor, node)
+        });
+    }
+
+    fn visit_bare_fn_arg(&mut self, node: &'ast syn::BareFnArg) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_bare_fn_arg(visitor, node)
+        });
     }
 
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
@@ -1520,6 +1592,184 @@ fn logical_owners_preserve_include_level_and_parent_verifier_guards() {
     assert!(import_findings(fixture.root(), &metadata)
         .unwrap()
         .is_empty());
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_preserve_nested_parent_include_guards() {
+    let fixture = OwnerFixture::new("fsl-eval");
+    let manifest = fs::read_to_string(fixture.root().join("host/Cargo.toml")).unwrap();
+    fixture.write("host/Cargo.toml", &format!(
+        "{manifest}\n[package.metadata.ix-dependency-inventory.verifier-only]\nvstd='verus_keep_ghost'\n"
+    ));
+    fixture.write("stored/src/ghost.expr", "{ use vstd::prelude::*; 7 }");
+    let metadata = fixture.metadata();
+    let owner = OwnerFixture::id(&metadata, "fsl-eval");
+    let ghost = fixture
+        .root()
+        .join("stored/src/ghost.expr")
+        .canonicalize()
+        .unwrap();
+    let routes = [
+        ("local", "fn f() {", "let _ =", ";", "let _ =", "; }"),
+        (
+            "impl method",
+            "struct S; impl S {",
+            "fn f() { let _ =",
+            "; }",
+            "fn g() { let _ =",
+            "; } }",
+        ),
+        (
+            "trait default method",
+            "trait T {",
+            "fn f() { let _ =",
+            "; }",
+            "fn g() { let _ =",
+            "; } }",
+        ),
+        (
+            "impl const",
+            "struct S; impl S {",
+            "const G: u8 =",
+            ";",
+            "const U: u8 =",
+            "; }",
+        ),
+        (
+            "trait default const",
+            "trait T {",
+            "const G: u8 =",
+            ";",
+            "const U: u8 =",
+            "; }",
+        ),
+        (
+            "match arm",
+            "fn f(x: u8) -> u8 { match x {",
+            "0 =>",
+            ",",
+            "1 =>",
+            ", _ => 0 } }",
+        ),
+        ("variant", "enum E {", "G =", "+1,", "U =", "+2, Z = 0 }"),
+        ("field", "struct S {", "g: [u8;", "],", "u: [u8;", "] }"),
+        (
+            "field value",
+            "#[derive(Default)] struct S { g: u8, u: u8 } fn f() { let _ = S {",
+            "g:",
+            ",",
+            "u:",
+            ", ..S::default() }; }",
+        ),
+        (
+            "type parameter",
+            "trait T<",
+            "G = [u8;",
+            "],",
+            "U = [u8;",
+            "]> {}",
+        ),
+        (
+            "const parameter",
+            "trait T<",
+            "const G: usize = {",
+            "},",
+            "const U: usize = {",
+            "}> {}",
+        ),
+        (
+            "typed argument",
+            "fn f(",
+            "_: [u8;",
+            "],",
+            "_: [u8;",
+            "]) {}",
+        ),
+        (
+            "bare fn argument",
+            "type F = fn(",
+            "[u8;",
+            "],",
+            "[u8;",
+            "]);",
+        ),
+    ];
+    for (route, prefix, first, between, second, suffix) in routes {
+        let render =
+            |first_guard: &str, first_path: &str, second_guard: &str, second_path: &str| {
+                format!(
+                    "{prefix}{first_guard} {first} include!(\"{first_path}\"){between}\n\
+                 {second_guard} {second} include!(\"{second_path}\"){suffix}"
+                )
+            };
+        fixture.write(
+            "host/src/lib.rs",
+            &render(
+                "#[cfg(any())]",
+                "absent-first.expr",
+                "#[cfg(any())]",
+                "absent-second.expr",
+            ),
+        );
+        assert!(
+            import_findings(fixture.root(), &metadata)
+                .unwrap()
+                .is_empty(),
+            "{route}: excluded parents must not open included files"
+        );
+        fixture.write(
+            "host/src/lib.rs",
+            &render(
+                "#[cfg(verus_keep_ghost)]",
+                "../../stored/src/ghost.expr",
+                "#[cfg(any())]",
+                "absent-second.expr",
+            ),
+        );
+        let ownership = source_ownership(fixture.root(), &metadata).unwrap();
+        assert_eq!(
+            ownership.owners[&ghost],
+            BTreeSet::from([owner.clone()]),
+            "{route}"
+        );
+        let guards: BTreeSet<_> = ownership.sources[&owner]
+            .iter()
+            .filter(|source| source.path == ghost)
+            .map(|source| source.verifier_cfg)
+            .collect();
+        assert_eq!(guards, BTreeSet::from([true]), "{route}");
+        assert!(
+            import_findings(fixture.root(), &metadata)
+                .unwrap()
+                .is_empty(),
+            "{route}: the included import retains its parent guard"
+        );
+        fixture.write(
+            "host/src/lib.rs",
+            &render(
+                "#[cfg(verus_keep_ghost)]",
+                "../../stored/src/ghost.expr",
+                "",
+                "../../stored/src/ghost.expr",
+            ),
+        );
+        let ownership = source_ownership(fixture.root(), &metadata).unwrap();
+        let guards: BTreeSet<_> = ownership.sources[&owner]
+            .iter()
+            .filter(|source| source.path == ghost)
+            .map(|source| source.verifier_cfg)
+            .collect();
+        assert_eq!(guards, BTreeSet::from([false, true]), "{route}");
+        assert_eq!(
+            import_findings(fixture.root(), &metadata).unwrap(),
+            [format!(
+                "{}: `vstd` import is not under `cfg(verus_keep_ghost)`",
+                ghost.display()
+            )],
+            "{route}: the first parent's guard must not reach its sibling"
+        );
+    }
 }
 
 #[test]
