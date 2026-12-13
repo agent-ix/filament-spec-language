@@ -419,6 +419,12 @@ order and rules. No constructor, field or lower callable visibility widens.
 | `ProtocolAnalysisKey` with its bounds, premises, drafts and read refusals; `ProtocolAnalysisEvidence` with the projection counterexample; `ProtocolReplayResult` | data of a proof result, a witness envelope and a replay result | Base (`proof_result::{protocol_key, protocol_evidence}`). `protocol_premises_from_view`, `projection_counterexample_wire` and `realizability_counterexample_wire` are free functions written in the engine rank and exported by `protocol_analysis` |
 | `CertificateRule` and the hybrid `Rule` | an `inconclusive` cause | Base (`proof_result::certificate_rule`). The decision tables `CertificateRule::listed_at` (`proof_result::certificate_locus`) and `Rule::is_proof_rule`, which it calls, are base too: the cause readers call `listed_at`, no checker does, and an extension trait in a higher crate would be out of their reach |
 
+The current definition of `protocol_premises_from_view` is
+`fsl-replay-engine/src/spine/protocol_premises.rs`. Its two production callers
+are `fsl-analyze/src/protocol_analysis/{project,realize}.rs`; the facade
+re-export remains at `fsl-replay/src/lib.rs`. Retirement of that export is
+unresolved while those callers remain.
+
 `CompileRefusal` moves down as classified, so the `OutcomeDiagnostic`
 constructors that take it stay inherent in base.
 `ReplayResult::to_function_json` is the free function `replay_result_function_json` written in `result::wire::replay` (settle) and exported by `settle`.
