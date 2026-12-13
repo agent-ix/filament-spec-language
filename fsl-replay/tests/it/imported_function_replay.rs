@@ -54,7 +54,7 @@ fn source_documents() -> Vec<Vec<u8>> {
         authority: "test".to_owned(),
         identity: OBSERVATION_IDENTITY.to_owned(),
     };
-    fsl_replay::test_support::function_source_documents(&invocation, &observation)
+    fsl_replay_base::test_support::function_source_documents(&invocation, &observation)
 }
 
 fn id(name: &str) -> Identifier {
