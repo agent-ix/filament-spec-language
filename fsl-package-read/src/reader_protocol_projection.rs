@@ -8109,6 +8109,30 @@ mod order_tests {
     use filament_exact::PathSegment;
     use ix_trace_rs::trace;
 
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn route_types_refusal_preserves_source_index_causes() {
+        assert!(matches!(
+            RouteTypesRefusal::from(PackageRefusal::Unsupported(UnsupportedView::witness(
+                "pkg",
+                UnsupportedReason::MissingIdentityWitness,
+            ))),
+            RouteTypesRefusal::Unsupported(_)
+        ));
+        assert!(matches!(
+            RouteTypesRefusal::from(PackageRefusal::Fault(fault("test-invariant"))),
+            RouteTypesRefusal::Fault(_)
+        ));
+        assert!(matches!(
+            RouteTypesRefusal::from(PackageRefusal::Exhausted(
+                fsl_package_base::NativeJoinFailure::UnitDefinitions {
+                    setting: fsl_foundation::Setting::I2WorkUnits,
+                }
+            )),
+            RouteTypesRefusal::Exhausted(_)
+        ));
+    }
+
     fn key(name: &str) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
     }
