@@ -238,7 +238,7 @@ origin	function	fsl-replay-certificate-check/src/model_check/refinement_replay.r
 origin	function	fsl-replay-outcome/src/outcome.rs	terminal_item_with_basis#1	365
 origin	function	fsl-replay-base/src/outcome/counterexample.rs	read_document_with#1	470
 origin	function	fsl-replay-planner/src/planner/compose.rs	settle_fixed_point#1	318
-origin	function	fsl-replay-planner/src/planner/entry.rs	read_task_search#1	309
+origin	function	fsl-replay-settle/src/settle/entry.rs	read_task_search#1	309
 origin	function	fsl-replay-planner/src/planner/from_admitted.rs	from_view#1	517
 origin	function	fsl-replay-certificate-check/src/probability_certificate/document.rs	check_document_bytes#1	458
 origin	function	fsl-replay-certificate-check/src/probability_certificate/document.rs	read_document_profile_in_role#1	563
@@ -540,7 +540,7 @@ baseline	function	fsl-replay-certificate-check/src/model_check/refinement_replay
 baseline	function	fsl-replay-certificate-check/src/model_check/refinement_replay.rs	settle_positions#1	303
 baseline	function	fsl-replay-base/src/outcome/counterexample.rs	read_document_with#1	470
 baseline	function	fsl-replay-planner/src/planner/compose.rs	settle_fixed_point#1	318
-baseline	function	fsl-replay-planner/src/planner/entry.rs	read_task_search#1	309
+baseline	function	fsl-replay-settle/src/settle/entry.rs	read_task_search#1	309
 baseline	function	fsl-replay-planner/src/planner/from_admitted.rs	from_view#1	517
 baseline	function	fsl-replay-certificate-check/src/probability_certificate/document.rs	check_document_bytes#1	458
 baseline	function	fsl-replay-certificate-check/src/probability_certificate/document.rs	read_document_profile_in_role#1	563

@@ -142,7 +142,7 @@ fn inputs<'a>(unit: &'a Unit, admitted: &'a CheckedPackageV2, graph: &'a WireGra
         admitted,
         graph,
         models: &unit.models,
-        checked: unit.checked.package(),
+        checked: &unit.checked,
     }
 }
 
@@ -637,6 +637,19 @@ fn tc_1053_step_4_occurrence_identity_refusals() {
         })
     );
     assert_eq!(bound(&unit, &values(), &sub).values(), [7, 2]);
+
+    // The right node and ordinal cannot authenticate a different role.
+    let mut wrong_role = sub.clone();
+    wrong_role.occurrence = OccurrenceKey::new(
+        node.clone(),
+        Origin::new(Role::new("not-an-occurrence-role"), sub.occurrence.origin().ordinal()),
+    );
+    assert_eq!(
+        refused(&unit, &values(), &wrong_role),
+        BindRefusal::ScalarIdentity(BindIdentityCause::Occurrence {
+            occurrence: wrong_role.occurrence.clone()
+        })
+    );
 
     // The node of another function, which shares sub's parameter nodes.
     let mut foreign = the_application(&unit, "other", ScalarOperator::Multiply);
