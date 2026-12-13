@@ -203,8 +203,11 @@ evaluates it; it is not discarded and it is not shape-checked only.
   profile-independent defaults, with the unit's profile selections playing no
   part. In particular `complete_value` is off, so integer `div`, `rem`, `mod`
   and Integer `/` in a kept clause refuse `profile_prohibited_operator`.
-  Checking a kept clause yields a refusal or nothing; it adds no checked state
-  clause, claim or requirement record.
+  Checking a kept clause yields a refusal or a retained checked operation
+  clause. It adds no unit-declared state clause, requestable claim or
+  requirement record. S4 emits the imported clause through
+  [FR-105](FR-105-emit-state-nodes.md), preserving the original model-operation
+  association and authored position.
 - A `requires` clause is a precondition: it reads only the state before the
   invocation. If its text uses `pre(e)`, then the checker SHALL refuse
   `wrong_snapshot`/`forbidden-pre-read`, the cause FR-104 gives a unit `pre`
