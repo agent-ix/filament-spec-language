@@ -5090,20 +5090,26 @@ fn unsupported_native_result_domains_refuse_before_plan_search() {
 
 #[trace("FR-056-AC-2", "FR-260-AC-6")]
 #[test]
-fn a_rational_result_outside_the_producer_vocabulary_refuses_before_planning() {
+fn a_result_outside_the_producer_vocabulary_refuses_before_planning() {
     let directory = tempfile::tempdir().unwrap();
     crate::support::plan_model::write(directory.path());
-    let bytes = serde_json::to_vec(&numeric_result_model("Rational")).unwrap();
+    let admitted = serde_json::to_vec(&numeric_result_model("Rational")).unwrap();
+    fsl_model_intake::parse_document(&admitted, fsl_foundation::IntakeLimits::default())
+        .expect("the producer vocabulary admits the authored Rational declaration");
+    let bytes = serde_json::to_vec(&numeric_result_model("Complex")).unwrap();
     let refused = fsl_model_intake::parse_document(&bytes, fsl_foundation::IntakeLimits::default())
-        .expect_err("the pinned producer vocabulary excludes the authored Rational declaration");
-    assert_eq!(refused.code.as_str(), "invalid_model_binding");
+        .expect_err("Complex is outside the producer's closed scalar vocabulary");
+    assert_eq!(refused.code, fsl_foundation::Code::InvalidModelBinding);
     assert!(
         matches!(
             &refused.cause,
             fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration {
-                node, member, ..
-            } if node == "ix://example/config-version/Reply/constraints/minNumerator"
-                && member.to_string() == "TypeDefinition.constraints[0]"
+                node,
+                member,
+                artifact: None,
+                span: None,
+            } if node == "ix://example/config-version/Reply"
+                && member.to_string() == "TypeDefinition.scalar"
         ),
         "{refused:?}"
     );

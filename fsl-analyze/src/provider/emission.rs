@@ -10,6 +10,7 @@ use ix_trace_rs::implements;
 /// prepared source owner is an explicit independent operation: it supplies a
 /// new caller-owned E4 budget, borrows the retained source captures, and pays its
 /// own traversal. A completed remembered emission is still reused.
+#[implements("FR-640-AC-16")]
 pub(crate) fn emit_selected(
     package: &CheckedPackage,
     selections: &[fsl_package_base::TemporalClockSelection],
@@ -19,7 +20,7 @@ pub(crate) fn emit_selected(
     if !fsl_package::has_original_source_operation(package) {
         return fsl_package::emit(package, &request);
     }
-    if selections.is_empty() && package.remembered_emission().is_some() {
+    if selections.is_empty() && fsl_package::remembered_emission(package).is_some() {
         return fsl_package::emit(package, &EmitRequest::new(limits));
     }
     let cancel = Cancel::new();

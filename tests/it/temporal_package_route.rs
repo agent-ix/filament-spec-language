@@ -367,9 +367,7 @@ impl Built {
             .map(|identity| {
                 (
                     identity.as_str(),
-                    self.unit
-                        .package()
-                        .dependency_emission(identity)
+                    fsl_package::dependency_emission(self.unit.package(), identity)
                         .expect("retained emission"),
                     self.unit
                         .admitted_libraries()

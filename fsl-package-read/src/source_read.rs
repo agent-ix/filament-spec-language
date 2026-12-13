@@ -60,7 +60,9 @@ pub mod selected_rows;
 #[doc(hidden)]
 pub use clause_root::emitted_identity as emitted_clause_identity;
 pub(crate) use clause_root::resolve_clause_root_base;
-pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
+pub use clause_root::{
+    clause_roots, resolve_clause_root, retained_temporal_over, ClauseRoot, ClauseRootUnresolved,
+};
 mod hybrid;
 #[cfg(all(test, not(feature = "test-support")))]
 pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
@@ -302,13 +304,14 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
 ///
 /// Refuses [`ImportViewRefusal::Emission`] for an emission that omits a node.
 #[doc(hidden)]
+#[implements("FR-640-AC-17")]
 pub fn read_evaluation_emission<'package>(
     package: &'package CheckedPackage,
     emission: &Emission,
     identity: LibraryName,
     domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: V2ReadLimits,
-    emissions: &BTreeMap<LibraryName, Emission>,
+    mut emissions: BTreeMap<LibraryName, Emission>,
     witnesses: impl EvaluationWitnessSupplier + 'package,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -318,10 +321,11 @@ pub fn read_evaluation_emission<'package>(
         domain_packages,
         admitted: BTreeMap::new(),
         limits,
-        emissions,
+        emissions: &emissions,
     };
     let read = reader.read_emitted(package, emission, identity.clone())?;
     let mut closure = reader.admitted;
+    emissions.retain(|name, _| closure.contains_key(name));
     closure.insert(identity.clone(), Arc::clone(&read.admitted));
     let reader_nodes = reader_node_keys(&read.admitted).map_err(|_| ImportViewRefusal::Read {
         package: identity,
@@ -337,6 +341,7 @@ pub fn read_evaluation_emission<'package>(
         witnesses: Box::new(witnesses),
         read,
         dependencies: crate::internal::read::admitted_packages_from_map(closure),
+        dependency_emissions: emissions,
         reader_nodes,
         identity: admitted_identity,
     })
@@ -421,6 +426,9 @@ pub struct AdmittedPackageRead<'package> {
     witnesses: Box<dyn EvaluationWitnessSupplier + 'package>,
     read: V2Read,
     dependencies: AdmittedPackages,
+    /// Inputs actually read by this admission. Projection validates each
+    /// witness against that same admitted package on its native budget.
+    dependency_emissions: BTreeMap<LibraryName, Emission>,
     reader_nodes: std::collections::HashSet<NodeKey>,
     /// The admitted package's identity, read from its `name()` and never
     /// from the source package (FR-940 `identity`).
@@ -483,6 +491,7 @@ impl AdmittedPackageRead<'_> {
     /// protocol slot of the package is projected here, once (FR-390). A slot
     /// walk whose applications and `protocol_locations` rows do not pair, or
     /// whose expression has no projection, refuses the whole view.
+    #[implements("FR-640-AC-17")]
     pub fn evaluation_view(
         &self,
     ) -> Result<
@@ -564,13 +573,10 @@ impl AdmittedPackageRead<'_> {
                     Code::UnsupportedExactType => fault(),
                 }
             })?;
-        let mut held = BTreeMap::new();
-        hold_closure(self.source, &mut held);
-        let dependencies = held
+        let dependencies = self.dependency_emissions
             .iter()
-            .map(|(identity, (_, linked))| {
+            .map(|(identity, emission)| {
                 let admitted = self.dependencies.package(identity).ok_or_else(fault)?;
-                let emission = linked.ok_or_else(fault)?;
                 Ok((admitted, emission))
             })
             .collect::<Result<Vec<_>, ViewFailure>>()?;
@@ -689,19 +695,14 @@ pub fn supply_closure(
     .supply(package, evidence)
 }
 
-/// One library of a closure: its checked package, and the emission the
-/// closure's root linked it at.
-type HeldLibrary<'p> = (&'p CheckedPackage, Option<&'p Emission>);
-
 /// Every library of `root`'s dependency closure, by recomputed library name,
 /// as `root` linked it.
 #[implements("FR-640-AC-17")]
-fn hold_closure<'p>(root: &'p CheckedPackage, held: &mut BTreeMap<LibraryName, HeldLibrary<'p>>) {
+fn hold_closure<'p>(root: &'p CheckedPackage, held: &mut BTreeMap<LibraryName, &'p CheckedPackage>) {
     let mut pending = vec![root];
     while let Some(package) = pending.pop() {
         for (id, dependency) in package.dependencies() {
-            let library = (&**dependency, root.dependency_emission(id));
-            if held.insert(id.clone(), library).is_none() {
+            if held.insert(id.clone(), dependency.as_ref()).is_none() {
                 pending.push(dependency);
             }
         }
@@ -711,7 +712,7 @@ fn hold_closure<'p>(root: &'p CheckedPackage, held: &mut BTreeMap<LibraryName, H
 /// One [`read_import_view`] call's reads: each package of the closure is
 /// admitted at most once.
 struct ClosureReader<'p> {
-    held: BTreeMap<LibraryName, HeldLibrary<'p>>,
+    held: BTreeMap<LibraryName, &'p CheckedPackage>,
     domain_packages: &'p fsl_semantics::model::intake::ModelPackageInput,
     admitted: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
     limits: V2ReadLimits,
@@ -785,6 +786,7 @@ impl ClosureReader<'_> {
     /// after the packages it depends on, over an explicit stack so a
     /// dependency chain of any length reads on a constant native stack
     /// (ADR-030 D-1).
+    #[implements("FR-640-AC-17")]
     fn admit_closure(&mut self, package: &CheckedPackage) -> Result<(), ImportViewRefusal> {
         // (library identity, whether its dependencies are queued)
         let mut pending: Vec<(LibraryName, bool)> = package
@@ -792,11 +794,14 @@ impl ClosureReader<'_> {
             .rev()
             .map(|(identity, _)| (identity.clone(), false))
             .collect();
+        // A finite tree may select two versions of one name. The held
+        // identity map can then have a cycle even when the tree has none.
+        let mut active = BTreeSet::new();
         while let Some((identity, expanded)) = pending.pop() {
             if self.admitted.contains_key(&identity) {
                 continue;
             }
-            let (held, _) =
+            let held =
                 *self
                     .held
                     .get(&identity)
@@ -804,8 +809,18 @@ impl ClosureReader<'_> {
                         identity: identity.clone(),
                     })?;
             if !expanded {
+                if identity.as_str() == package.checked().package_name()
+                    || !active.insert(identity.clone())
+                {
+                    return Err(ImportViewRefusal::DependencyCycle { identity });
+                }
                 pending.push((identity, true));
                 for (dependency, _) in held.direct_dependency_selections().rev() {
+                    if active.contains(dependency) {
+                        return Err(ImportViewRefusal::DependencyCycle {
+                            identity: dependency.clone(),
+                        });
+                    }
                     if !self.admitted.contains_key(dependency) {
                         pending.push((dependency.clone(), false));
                     }
@@ -820,6 +835,7 @@ impl ClosureReader<'_> {
                         refusal: None,
                     })?;
             let read = self.read_emitted(held, emission, identity.clone())?;
+            active.remove(&identity);
             self.admitted.insert(identity, read.admitted);
         }
         Ok(())

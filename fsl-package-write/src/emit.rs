@@ -185,15 +185,8 @@ pub fn link_with(
                 .map(|(identity, resolved)| {
                     (
                         identity.clone(),
-                        checked_data::via_selection(
-                            import.identity.clone(),
-                            Arc::clone(checked_data::selected_package(resolved)),
-                        ),
-                        import
-                            .package
-                            .dependency_emission(identity)
-                            .cloned()
-                            .map(Arc::new),
+                        checked_data::via_selection(&import, resolved),
+                        dependency_emission(&import.package, identity).cloned().map(Arc::new),
                     )
                 });
         let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
@@ -214,7 +207,7 @@ pub fn link_with(
         graph,
         dependencies,
         selections,
-        dependency_emissions,
+        request::LinkSnapshot(dependency_emissions),
         direct_imports,
     ))
 }
@@ -242,14 +235,14 @@ pub fn link_with_prepared(
     Ok(package)
 }
 
-/// The imported package's emission, checked to hold complete bytes under the
-/// imported library name. A remembered emission is reused when available.
+/// Reuse or emit complete bytes for the selected graph under its imported name.
 #[cfg(feature = "std")]
+#[implements("FR-640-AC-17")]
 fn check_dependency_emission(
     import: &Import,
     emit: EmitLimits,
 ) -> Result<Arc<Emission>, LinkRefusal> {
-    let emission = match import.package.remembered_emission() {
+    let emission = match remembered_emission(&import.package) {
         Some(emission) => emission,
         None => Arc::new(
             if checked_data::source_use_owner(&import.package).is_some() {
@@ -302,9 +295,11 @@ fn unify(
             })
         };
     }
-    if let Some(linked) = linked {
-        emissions.insert(identity.clone(), linked);
-    }
+    let linked = linked.ok_or_else(|| LinkRefusal::DependencyEmission {
+        identity: identity.clone(),
+        refusal: None,
+    })?;
+    emissions.insert(identity.clone(), linked);
     selections.insert(identity, resolved);
     Ok(())
 }
@@ -5294,7 +5289,7 @@ fn dependency_clock_selections(
     let mut selections = BTreeMap::new();
     let mut pending: Vec<_> = package.dependencies().iter().collect();
     while let Some((identity, dependency)) = pending.pop() {
-        if let Some(emission) = package.dependency_emission(identity) {
+        if let Some(emission) = dependency_emission(package, identity) {
             for binding in emission.temporal_rows().bindings() {
                 if !is_model_binding_name(&binding.clock_name) {
                     selections
@@ -13329,13 +13324,12 @@ mod timed_model;
 mod use_budget;
 pub use use_budget::UseEmissionBudget;
 
-/// Produce every missing dependency emission before the byte-only reader is
-/// called. Linked emissions are retained verbatim; unlinked packages are
-/// emitted in dependency order with the same limits as the original path.
+/// Supply only the immutable dependency snapshots selected at link time.
+/// A missing snapshot cannot be reconstructed from current source.
 #[implements("FR-640-AC-17")]
 fn provide_closure_emissions(
     root: &CheckedPackage,
-    limits: EmitLimits,
+    _limits: EmitLimits,
     already_admitted: Option<&AdmittedPackages>,
 ) -> Result<BTreeMap<LibraryName, Emission>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -13345,7 +13339,7 @@ fn provide_closure_emissions(
             if held
                 .insert(
                     identity.clone(),
-                    (&**dependency, root.dependency_emission(identity)),
+                    (&**dependency, dependency_emission(root, identity)),
                 )
                 .is_none()
             {
@@ -13372,6 +13366,10 @@ fn provide_closure_emissions(
                 .ok_or_else(|| ImportViewRefusal::UnheldDependency {
                     identity: identity.clone(),
                 })?;
+        let snapshot = linked.ok_or_else(|| ImportViewRefusal::Emission {
+            package: identity.clone(),
+            refusal: None,
+        })?;
         if !expanded {
             pending.push((identity, true));
             for (dependency, _) in package.direct_dependency_selections().rev() {
@@ -13384,22 +13382,12 @@ fn provide_closure_emissions(
             }
             continue;
         }
-        let emission = match linked {
-            Some(emission) => emission.clone(),
-            None => emit(package, &EmitRequest::new(limits)).map_err(|refusal| {
-                ImportViewRefusal::Emission {
-                    package: identity.clone(),
-                    refusal: Some(Box::new(refusal)),
-                }
-            })?,
-        };
-        emissions.insert(identity, emission);
+        emissions.insert(identity, snapshot.clone());
     }
     Ok(emissions)
 }
 
-/// Read an emitted package and its closure, producing any missing dependency
-/// emissions before entering the reader.
+/// Read an emitted package with the closure selected at link time.
 #[implements("FR-640-AC-17")]
 pub fn read_import_view(
     package: &CheckedPackage,
@@ -13453,7 +13441,7 @@ pub fn provide_closure(
 }
 
 /// Supply the reader evidence with the admitted package of every direct
-/// selection, producing any missing dependency emissions first.
+/// selection, using the original dependency snapshots.
 #[implements("FR-640-AC-17")]
 pub fn supply_closure(
     package: &CheckedPackage,
@@ -13466,8 +13454,7 @@ pub fn supply_closure(
     crate::read::source_read::supply_closure(package, domain_packages, limits, &emissions, evidence)
 }
 
-/// Read an emission and its dependency closure, producing any missing
-/// dependency emissions before entering the byte reader.
+/// Read an emission with the dependency closure selected at link time.
 #[implements("FR-640-AC-17")]
 pub fn read_evaluation_emission<'package>(
     package: &'package CheckedPackage,
@@ -13485,7 +13472,7 @@ pub fn read_evaluation_emission<'package>(
         identity,
         domain_packages,
         limits,
-        &emissions,
+        emissions,
         witnesses,
     )
 }
@@ -13536,8 +13523,8 @@ pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;
 pub use request::{
-    emit, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, Package, ProtocolResults,
-    RegionResolver,
+    dependency_emission, emit, emitted_package_name, remembered_emission, Analysis, Dependency, EmitPurpose,
+    EmitRequest, Linked, Package, ProtocolResults, RegionResolver,
 };
 use request::{emit_placed, purpose};
 mod reference_sets;
