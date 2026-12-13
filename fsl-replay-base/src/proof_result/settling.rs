@@ -18,7 +18,7 @@ use fsl_foundation::budget::VerdictCancellation;
 
 /// Fields which can only be installed by the owner of this storage.
 #[doc(hidden)]
-pub enum SettlementWrite<A> {
+pub enum SettlementWrite {
     /// Original verdict, replay and proof documents.
     Verdict(
         TerminalValue,
@@ -40,14 +40,14 @@ pub enum SettlementWrite<A> {
     /// A solver report.
     CrossCheck(CrossCheckRun),
     /// Original checked transfer premise and its unchanged settlement value.
-    TransferContext(std::sync::Arc<super::transfer_context::TransferContext<A>>),
+    TransferContext(std::sync::Arc<super::transfer_context::TransferContextInput>),
 }
 
 impl<A> TerminalStorage<A> {
     /// Write settlement fields using the exact authority for this storage.
     #[doc(hidden)]
     #[implements("FR-289-AC-3")]
-    pub fn write_settlement(&mut self, _authority: A, write: SettlementWrite<A>) {
+    pub fn write_settlement(&mut self, _authority: A, write: SettlementWrite) {
         match write {
             SettlementWrite::Verdict(value, replay, certificate, document, counterpart) => {
                 *self = Self::with_optional_backend(self.request_index, self.backend.take(), value);
@@ -80,7 +80,11 @@ impl<A> TerminalStorage<A> {
                 *self = disagreement;
             }
             SettlementWrite::CrossCheck(run) => self.cross_check = Some(run),
-            SettlementWrite::TransferContext(context) => self.transfer_context = Some(context),
+            SettlementWrite::TransferContext(context) => {
+                let context = super::transfer_context::TransferContext::new(context);
+                self.transfer_context =
+                    Some(super::transfer_context::TransferCustody::native(context));
+            }
         }
     }
 }

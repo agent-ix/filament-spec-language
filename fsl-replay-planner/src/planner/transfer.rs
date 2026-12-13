@@ -36,19 +36,11 @@ const TRANSFER_WORK: u64 = 2;
 /// A caller cannot substitute the fairness or step decision.
 ///
 /// ```compile_fail
-/// use fsl_replay_planner::planner::{StepForStep, TransferFacts};
-/// use filament_exact::{NodeKey, PathSegment};
+/// use fsl_replay_planner::planner::TransferFacts;
 /// use ix_trace_rs::trace;
-/// use serde_json::json;
 /// #[trace("FR-1030-AC-13")]
-/// fn forge() {
-///     let node = NodeKey::new("fixture".to_owned(), vec![PathSegment::Text("R".to_owned())], 0).unwrap();
-///     let _facts = TransferFacts {
-///         package: "forged".to_owned(), refinement: node.clone(), clause: node,
-///         subject: json!({}), refinement_identity: json!({}), abstract_claim_identity: json!({}),
-///         step_for_step: StepForStep::Holds, fragment_operator: None,
-///         fairness_implied: true, unimplied_constraint: None, liveness: true,
-///     };
+/// fn forge(facts: &mut TransferFacts) {
+///     facts.fairness_implied = true;
 /// }
 /// ```
 ///
@@ -69,8 +61,6 @@ const TRANSFER_WORK: u64 = 2;
 /// ```
 #[derive(Clone, Debug)]
 pub struct TransferFacts {
-    /// The checked package identity.
-    pub(crate) package: String,
     /// The refinement declaration node.
     pub(crate) refinement: NodeKey,
     /// The abstract clause node.
@@ -232,13 +222,13 @@ pub fn settle_transfer(
     package: &CheckedPackage,
     refinement: &NodeKey,
     clause: &OccurrenceKey,
-    subject: Value,
     premises: [(&super::ItemKey, &TerminalRecord); 2],
     budget: Budget,
     policy: CertificationPolicy,
+    read: Option<&fsl_package::AdmittedPackageRead<'_>>,
 ) -> Result<SettledTransfer, super::KeyWireError> {
     let graph = package.checker_record();
-    let (_, refinement_facts) = graph
+    let (declaration, refinement_facts) = graph
         .refinement_emitting(refinement)
         .ok_or(super::KeyWireError)?;
     if refinement_facts.requirement_occurrence() != Some(&premises[0].0.claim)
@@ -249,8 +239,24 @@ pub fn settle_transfer(
         return Err(super::KeyWireError);
     }
     let identities = [premises[0].0.to_wire()?, premises[1].0.to_wire()?];
+    let concrete_temporal = premises[0].0.temporal.as_ref().ok_or(super::KeyWireError)?;
+    if concrete_temporal.item_kind != super::TemporalItemKind::Refinement {
+        return Err(super::KeyWireError);
+    }
+    let subject = serde_json::from_str(
+        &premises[0]
+            .0
+            .temporal
+            .as_ref()
+            .ok_or(super::KeyWireError)?
+            .subject,
+    )
+    .map_err(|_| super::KeyWireError)?;
     let facts = TransferFacts::from_package(package, refinement, clause, subject, identities)?;
     let temporal = premises[1].0.temporal.as_ref().ok_or(super::KeyWireError)?;
+    if temporal.item_kind != super::TemporalItemKind::Formula {
+        return Err(super::KeyWireError);
+    }
     let node = graph
         .checked()
         .temporal_clauses()
@@ -267,13 +273,30 @@ pub fn settle_transfer(
     if temporal.fairness != fairness {
         return Err(super::KeyWireError);
     }
-    let stutter_closure = admit_record(&facts.package, premises[1].0, premises[1].1)?;
-    admit_record(&facts.package, premises[0].0, premises[0].1)?;
+    let stutter_closure = admit_record(package, read, premises[1].0, premises[1].1)?;
+    admit_record(package, read, premises[0].0, premises[0].1)?;
     if let (Some(refinement), Some(claim)) = (
         premises[0].1.transfer_context(),
         premises[1].1.transfer_context(),
     ) {
         if refinement.abstract_initial() != Some(claim.initial()) {
+            return Err(super::KeyWireError);
+        }
+        if claim.initial().iter().any(|document| {
+            refinement.documents().get(document) != claim.documents().get(document)
+                || refinement.documents().get(document).is_none()
+        }) {
+            return Err(super::KeyWireError);
+        }
+        if declaration.populations().len() != claim.universes().len()
+            || declaration.populations().iter().any(|row| {
+                let concrete = refinement.universes().iter()
+                    .find(|universe| &universe.population == row.concrete_population());
+                let abstract_universe = claim.universes().iter()
+                    .find(|universe| &universe.population == row.abstract_population());
+                !matches!((concrete, abstract_universe), (Some(concrete), Some(abstract_universe)) if concrete.keys == abstract_universe.keys)
+            })
+        {
             return Err(super::KeyWireError);
         }
     }
@@ -296,14 +319,25 @@ pub fn settle_transfer(
 
 #[implements("FR-1030-AC-13")]
 fn admit_record(
-    package: &str,
+    package: &CheckedPackage,
+    read: Option<&fsl_package::AdmittedPackageRead<'_>>,
     key: &super::ItemKey,
     record: &TerminalRecord,
 ) -> Result<bool, super::KeyWireError> {
     let temporal = key.temporal.as_ref().ok_or(super::KeyWireError)?;
     match record.transfer_context() {
         Some(context) => {
-            if context.package() != package
+            use fsl_replay_base::proof_result::transfer_context::TransferOwner;
+            let bound = match context.owner() {
+                TransferOwner::Source(graph) => {
+                    std::sync::Arc::ptr_eq(graph, &package.shared_graph())
+                }
+                TransferOwner::Admitted { binding, .. } => read.is_some_and(|read| {
+                    std::sync::Arc::ptr_eq(&read.source().shared_graph(), &package.shared_graph())
+                        && read.admitted().retains(binding)
+                }),
+            };
+            if !bound
                 || context.claim() != &key.claim
                 || !context.matches_value(record.value())
                 || context.stutter_closure() != temporal.stutter_closure
@@ -312,6 +346,9 @@ fn admit_record(
             }
             let subject: Value =
                 serde_json::from_str(&temporal.subject).map_err(|_| super::KeyWireError)?;
+            if subject.as_object().map(serde_json::Map::len) != Some(3) {
+                return Err(super::KeyWireError);
+            }
             let initial = context
                 .initial()
                 .iter()
@@ -321,7 +358,47 @@ fn admit_record(
                     })
                 })
                 .collect::<Vec<_>>();
-            if subject != json!({"initial_states": initial, "universes": [], "proof_bounds": []}) {
+            if subject.get("initial_states") != Some(&json!(initial))
+                || subject.get("proof_bounds") != Some(&json!([]))
+            {
+                return Err(super::KeyWireError);
+            }
+            let selectors = subject
+                .get("universes")
+                .and_then(Value::as_array)
+                .ok_or(super::KeyWireError)?
+                .iter()
+                .map(|value| {
+                    if value.as_object().map(serde_json::Map::len) != Some(2) {
+                        return Err(super::KeyWireError);
+                    }
+                    Ok(fsl_semantics::model::observation::DocumentRef {
+                        authority: value
+                            .get("authority")
+                            .and_then(Value::as_str)
+                            .ok_or(super::KeyWireError)?
+                            .to_owned(),
+                        identity: value
+                            .get("identity")
+                            .and_then(Value::as_str)
+                            .ok_or(super::KeyWireError)?
+                            .to_owned(),
+                    })
+                })
+                .collect::<Result<Vec<_>, super::KeyWireError>>()?;
+            if selectors
+                .iter()
+                .any(|selector| !context.documents().contains_key(selector))
+            {
+                return Err(super::KeyWireError);
+            }
+            let universes = fsl_replay_base::certificate::subject::universes::bind_universes(
+                selectors,
+                context.documents(),
+                package.checker_record().source_packages(),
+            )
+            .map_err(|_| super::KeyWireError)?;
+            if universes != context.universes() {
                 return Err(super::KeyWireError);
             }
             Ok(context.stutter_closure())

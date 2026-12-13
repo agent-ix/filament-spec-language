@@ -473,8 +473,6 @@ pub struct TransferRouteInput<'a> {
     abstract_model: &'a str,
     /// Concrete model selected by the request.
     concrete_model: &'a str,
-    /// Concrete initial keys retained in the result wire.
-    concrete_initial_wire: &'a [String],
     /// Selected refinement declaration name.
     refinement: &'a str,
     /// Selected temporal claim names in request order.
@@ -509,7 +507,6 @@ impl<'a> TransferRouteInput<'a> {
         concrete_initial: &'a [String],
         abstract_model: &'a str,
         concrete_model: &'a str,
-        concrete_initial_wire: &'a [String],
         refinement: &'a str,
         clauses: &'a [String],
         supplied_refinement: Option<&'a Value>,
@@ -530,7 +527,6 @@ impl<'a> TransferRouteInput<'a> {
             concrete_initial,
             abstract_model,
             concrete_model,
-            concrete_initial_wire,
             refinement,
             clauses,
             supplied_refinement,
@@ -567,7 +563,6 @@ pub fn execute_transfer_route(
         concrete_initial,
         abstract_model,
         concrete_model,
-        concrete_initial_wire,
         refinement,
         clauses,
         supplied_refinement,
@@ -594,7 +589,6 @@ pub fn execute_transfer_route(
         subjects.concrete_subject(),
         abstract_model,
         concrete_model,
-        concrete_initial_wire,
         refinement,
         clauses,
         supplied_refinement,
@@ -626,8 +620,6 @@ pub struct TransferExecutionInput<'a> {
     abstract_model: &'a str,
     /// Concrete model name from the request.
     concrete_model: &'a str,
-    /// Concrete initial keys from the request, retained in the result wire.
-    concrete_initial: &'a [String],
     /// Selected refinement declaration name.
     refinement: &'a str,
     /// Selected temporal claim names in request order.
@@ -661,7 +653,6 @@ impl<'a> TransferExecutionInput<'a> {
         concrete_subject: &'a SubjectSelection,
         abstract_model: &'a str,
         concrete_model: &'a str,
-        concrete_initial: &'a [String],
         refinement: &'a str,
         clauses: &'a [String],
         supplied_refinement: Option<&'a Value>,
@@ -681,7 +672,6 @@ impl<'a> TransferExecutionInput<'a> {
             concrete_subject,
             abstract_model,
             concrete_model,
-            concrete_initial,
             refinement,
             clauses,
             supplied_refinement,
@@ -785,7 +775,6 @@ pub fn execute_transfer(
         concrete_subject,
         abstract_model,
         concrete_model,
-        concrete_initial,
         refinement: refinement_name,
         clauses,
         supplied_refinement,
@@ -984,10 +973,6 @@ pub fn execute_transfer(
     };
     let mut analyzed = analyzed.into_iter();
 
-    let concrete_subject_wire = json!({
-        "model": concrete_model,
-        "initial": concrete_initial,
-    });
     let refinement_node = selected
         .source
         .refinement()
@@ -1017,13 +1002,13 @@ pub fn execute_transfer(
             package,
             &refinement_node,
             &claim_key.claim,
-            concrete_subject_wire.clone(),
             [
                 (&refinement_premise.key, &settled_refinement),
                 (&claim_key, &claim),
             ],
             budget,
             certification,
+            None,
         )
         .map_err(|_| TransferExecutionFailure::Fault)?;
         step_for_step = Some(result.step_for_step.clone());

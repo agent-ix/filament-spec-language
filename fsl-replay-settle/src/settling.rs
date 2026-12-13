@@ -13,49 +13,80 @@ pub struct Authority(());
 
 /// Original transfer premise identity, sealed by this settlement owner.
 pub(crate) type TransferContext =
-    fsl_replay_base::proof_result::transfer_context::TransferContext<Authority>;
+    fsl_replay_base::proof_result::transfer_context::TransferContextInput;
 
 /// Fund the new context owner and its copied source labels before settlement
 /// consumes the original outcome. Node identities clone admitted shared handles.
 #[implements("FR-1030-AC-13", "FSpec-FR-331-AC-87")]
 pub(crate) fn admit_transfer_context(
-    package: &fsl_package::CheckedPackage,
+    package: &str,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    initial: &[fsl_semantics::model::observation::DocumentRef],
+    binding: &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<(), fsl_foundation::budget::OutputAdmissionFailure> {
+    owner.admit_work(1)?;
     let mut bytes = std::mem::size_of::<TransferContext>()
         .saturating_add(2 * std::mem::size_of::<usize>())
-        .saturating_add(package.checked().package_name().len())
+        .saturating_add(package.len())
         .saturating_add(claim.origin().role().as_str().len());
-    for document in initial.iter().chain(abstract_initial.into_iter().flatten()) {
+    for document in binding
+        .initial
+        .iter()
+        .chain(abstract_initial.into_iter().flatten())
+    {
+        owner.admit_work(1)?;
         bytes = bytes
             .saturating_add(std::mem::size_of_val(document))
             .saturating_add(document.authority.len())
             .saturating_add(document.identity.len());
+    }
+    for (document, value) in binding.snapshots {
+        owner.admit_work(1)?;
+        bytes = bytes
+            .saturating_add(std::mem::size_of_val(document))
+            .saturating_add(3 * std::mem::size_of::<usize>())
+            .saturating_add(document.authority.len())
+            .saturating_add(document.identity.len())
+            .saturating_add(std::mem::size_of_val(value))
+            .saturating_add(value.len());
+    }
+    for universe in &binding.universes {
+        owner.admit_work(1)?;
+        bytes = bytes
+            .saturating_add(std::mem::size_of_val(universe))
+            .saturating_add(universe.population.package.len())
+            .saturating_add(universe.population.node.len());
+        for key in &universe.keys {
+            owner.admit_work(1)?;
+            bytes = bytes
+                .saturating_add(std::mem::size_of_val(key))
+                .saturating_add(key.len());
+        }
     }
     owner.admit_output_materialization(bytes)
 }
 
 #[implements("FR-1030-AC-13")]
 pub(crate) fn transfer_context(
-    package: &fsl_package::CheckedPackage,
+    owner: fsl_replay_base::proof_result::transfer_context::TransferOwner,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    initial: &[fsl_semantics::model::observation::DocumentRef],
+    binding: &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
     stutter_closure: bool,
     value: &TerminalValue,
 ) -> std::sync::Arc<TransferContext> {
-    std::sync::Arc::new(TransferContext::new(
-        Authority(()),
-        package.checked().package_name().to_owned(),
-        claim.clone(),
-        initial.to_vec(),
-        abstract_initial.map(<[_]>::to_vec),
+    std::sync::Arc::new(TransferContext {
+        owner,
+        claim: claim.clone(),
+        initial: binding.initial.clone(),
+        universes: binding.universes.clone(),
+        documents: binding.snapshots.clone(),
+        abstract_initial: abstract_initial.map(<[_]>::to_vec),
         stutter_closure,
-        value,
-    ))
+        label: fsl_replay_base::outcome::label::ItemLabel::of(value),
+        certification: value.certification(),
+    })
 }
 
 #[implements("FR-1030-AC-13")]

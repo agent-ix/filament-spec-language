@@ -739,14 +739,16 @@ fn admit_temporal_transfer_context(
 ) -> Result<(), ModelCheckSettlementError> {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     use fsl_replay_base::model_check::item::CheckItem;
-    if request.subject.binding.universes.is_empty() && request.subject.proof_bounds.is_empty() {
-        if let (SubjectPackage::Source { package, .. }, CheckItem::Clause { claim }) =
-            (request.subject.package, request.item)
-        {
+    if request.subject.proof_bounds.is_empty() {
+        if let CheckItem::Clause { claim } = request.item {
+            let package = match request.subject.package {
+                SubjectPackage::Source { package, .. } => package.checked().package_name(),
+                SubjectPackage::Package(input) => input.package().package().name(),
+            };
             crate::settling::admit_transfer_context(
                 package,
                 claim,
-                &request.subject.binding.initial,
+                &request.subject.binding,
                 None,
                 owner,
             )
@@ -764,16 +766,22 @@ fn retain_temporal_transfer_context(
 ) {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     use fsl_replay_base::model_check::item::CheckItem;
-    if !request.subject.binding.universes.is_empty() || !request.subject.proof_bounds.is_empty() {
+    if !request.subject.proof_bounds.is_empty() {
         return;
     }
-    if let (SubjectPackage::Source { package, .. }, CheckItem::Clause { claim }) =
-        (request.subject.package, request.item)
-    {
+    if let CheckItem::Clause { claim } = request.item {
+        use fsl_replay_base::proof_result::transfer_context::TransferOwner;
+        let package = match request.subject.package {
+            SubjectPackage::Source { package, .. } => TransferOwner::Source(package.shared_graph()),
+            SubjectPackage::Package(input) => TransferOwner::Admitted {
+                binding: input.package().package().admission_binding(),
+                package: input.package().package().name().to_owned(),
+            },
+        };
         record.transfer_context = Some(crate::settling::transfer_context(
             package,
             claim,
-            &request.subject.binding.initial,
+            &request.subject.binding,
             None,
             stutter_closure,
             &record.value,

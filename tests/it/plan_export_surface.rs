@@ -2857,6 +2857,388 @@ fn the_transfer_unit_emits_and_strict_reads_its_package() {
 }
 
 /// The transfer result of `clause` in a `refinement_transfer` outcome.
+#[test]
+#[trace("FR-1030-AC-11", "FR-1030-AC-13")]
+fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admission() {
+    use crate::support::refinement_cas::{self, Variant};
+    use fsl_analyze::analyze::document::*;
+    use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, SourceProvision};
+    use fsl_analyze::transfer_adapter::{admit_transfer_subjects, TransferSubjectsInput};
+    use fsl_replay::planner::{read_premise_item, settle_transfer, Budget};
+    let packages = refinement_cas::packages(Variant::CAS);
+    let unit = refinement_cas::unit_text(&packages, &transfer_declarations(true), Variant::CAS);
+    let checked = crate::support::front_end::checked(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:w21:unit.native"),
+        "unit.native",
+        unit.as_bytes(),
+        &packages,
+        &fsl_replay::spine::DependencyInput::default(),
+    )
+    .unwrap_or_else(|error| panic!("the mixed fixture checks: {error}"));
+    let observations = std::collections::BTreeMap::from([
+        ("spec".to_owned(), "spec.json".to_owned()),
+        ("third".to_owned(), "third.json".to_owned()),
+    ]);
+    let bytes = std::collections::BTreeMap::from([
+        (
+            "spec.json".to_owned(),
+            serde_json::to_vec(&counter_snapshot(
+                refinement_cas::SPEC,
+                json!({"value": {"integer": "0"}}),
+            ))
+            .unwrap(),
+        ),
+        (
+            "third.json".to_owned(),
+            serde_json::to_vec(&counter_snapshot(
+                refinement_cas::THIRD,
+                json!({"value": {"integer": "0"}}),
+            ))
+            .unwrap(),
+        ),
+    ]);
+    let subjects = admit_transfer_subjects(TransferSubjectsInput::new(
+        &observations,
+        &bytes,
+        &["spec".to_owned()],
+        &["third".to_owned()],
+    ))
+    .unwrap_or_else(|_| panic!("the actual transfer subjects admit"));
+    let package = checked.package();
+    let graph = package.checker_record();
+    let (refinement, facts) = graph
+        .refinements_with_facts()
+        .find(|(refinement, _)| refinement.name() == "ThirdRefinesSpec")
+        .unwrap();
+    let concrete = subjects.concrete_subject();
+    let abstract_subject = subjects.abstract_subject();
+    assert!(!concrete.universes.is_empty() && !abstract_subject.universes.is_empty());
+    let concrete_binding = concrete
+        .binding_with_source_packages(&packages, subjects.documents(), graph.source_packages())
+        .unwrap();
+    let abstract_binding = abstract_subject
+        .binding_with_source_packages(&packages, subjects.documents(), graph.source_packages())
+        .unwrap();
+    assert!(!concrete_binding.universes.is_empty() && !abstract_binding.universes.is_empty());
+    let selections = [ItemSelection {
+        claim: Some("ThirdRefinesSpec".to_owned()),
+        kind: Some("refinement".to_owned()),
+        temporal: Some(TemporalSelection {
+            item_kind: Some(ItemKindSelection::Refinement),
+            subject: Some(concrete.clone()),
+            abstract_subject: Some(AbstractSubjectSelection {
+                identity: facts.abstract_model_selection().identity.clone(),
+                initial_states: abstract_subject.initial_states.clone(),
+                protocol: None,
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }];
+    let claim_selection = [ItemSelection {
+        claim: Some("PrevSafeEach".to_owned()),
+        kind: Some("temporal-satisfaction".to_owned()),
+        temporal: Some(TemporalSelection {
+            subject: Some(abstract_subject.clone()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }];
+    let engines = Engines::fsl().expect("linked manifests");
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry.register(descriptor.clone()).unwrap();
+    }
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let units = [checked.source().reference().clone()];
+    let resolved = resolve_items(
+        package,
+        concrete,
+        Some(&selections),
+        &registry,
+        &units,
+        &concrete_binding,
+        &limits,
+    );
+    let resolved_claim = resolve_items(
+        package,
+        abstract_subject,
+        Some(&claim_selection),
+        &registry,
+        &units,
+        &abstract_binding,
+        &limits,
+    );
+    let key = |item: &ResolvedItem, subject: &SubjectSelection| {
+        let ResolvedItem::Claim(claim) = item else {
+            panic!("the fixture resolves a claim")
+        };
+        read_premise_item(&claim.item.request_item_wire(subject).unwrap())
+            .unwrap()
+            .key
+    };
+    let refinement_key = key(&resolved[0], concrete);
+    let claim_key = key(&resolved_claim[0], abstract_subject);
+    let mut provision = SourceProvision::default();
+    provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
+    let native = settle_run(
+        AnalyzeRun {
+            package,
+            binding: concrete_binding.clone(),
+            provision,
+            items: resolved,
+            engines: &engines,
+            limits,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &[],
+        },
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+    let read_limits =
+        fsl_package::V2ReadLimits::bounded(fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT);
+    let emit = fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT);
+    let read = fsl_package::read_evaluation_package(
+        package,
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).unwrap(),
+        &packages,
+        read_limits,
+        emit,
+    )
+    .unwrap();
+    let mut budget = read_limits.native_join_budget();
+    let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
+    let bare = supply.bare(&read, &mut budget).unwrap();
+    let equality = supply.equality_bytes(&read).unwrap();
+    let admitted = settle_package_run(
+        PackageRun {
+            package: &bare,
+            package_bytes: read.canonical_bytes(),
+            supply: fsl_replay::HandoffSupply {
+                dependencies: supply.dependencies(),
+                identities: supply.identity_bytes(),
+                equality: Some(&equality),
+                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            },
+            subject: abstract_subject.clone(),
+            binding: abstract_binding,
+            items: Some(&claim_selection),
+            engines: &engines,
+            limits,
+            budget,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+        },
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        native.records[0].value().certification(),
+        Some(fsl_replay::Certification::Certified),
+        "{:?}",
+        native.items
+    );
+    assert_eq!(
+        admitted.records[0].value().certification(),
+        Some(fsl_replay::Certification::Certified),
+        "{:?}",
+        admitted.items
+    );
+    let premises = [
+        (&refinement_key, &native.records[0]),
+        (&claim_key, &admitted.records[0]),
+    ];
+    let settle = |package, premises, read| {
+        settle_transfer(
+            package,
+            refinement.identity().unwrap(),
+            &claim_key.claim,
+            premises,
+            Budget::default(),
+            Default::default(),
+            read,
+        )
+    };
+    let genuine = settle(package, premises, Some(&read)).unwrap();
+    assert_eq!(genuine.wire["certification"], "certified");
+    let unrelated_selection = [ItemSelection {
+        claim: Some("OverThird".to_owned()),
+        kind: Some("temporal-satisfaction".to_owned()),
+        temporal: Some(TemporalSelection {
+            subject: Some(concrete.clone()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }];
+    let unrelated_items = resolve_items(
+        package,
+        concrete,
+        Some(&unrelated_selection),
+        &registry,
+        &units,
+        &concrete_binding,
+        &limits,
+    );
+    let unrelated_key = key(&unrelated_items[0], concrete);
+    let mut unrelated_provision = SourceProvision::default();
+    unrelated_provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
+    let unrelated = settle_run(
+        AnalyzeRun {
+            package,
+            binding: concrete_binding,
+            provision: unrelated_provision,
+            items: unrelated_items,
+            engines: &engines,
+            limits,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &[],
+        },
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        unrelated.records[0].value().certification(),
+        Some(fsl_replay::Certification::Certified),
+        "{:?}",
+        unrelated.items
+    );
+    assert!(
+        settle_transfer(
+            package,
+            refinement.identity().unwrap(),
+            &unrelated_key.claim,
+            [premises[0], (&unrelated_key, &unrelated.records[0])],
+            Budget::default(),
+            Default::default(),
+            None
+        )
+        .is_err(),
+        "a genuine proof over the concrete model is not a premise over the declared abstract model"
+    );
+    let mut changed_documents = subjects.documents().clone();
+    changed_documents.insert(
+        abstract_subject.initial_states[0].reference(),
+        serde_json::to_vec(&counter_snapshot(
+            refinement_cas::SPEC,
+            json!({"value": {"integer": "2"}}),
+        ))
+        .unwrap(),
+    );
+    let changed_binding = abstract_subject
+        .binding_with_source_packages(&packages, &changed_documents, graph.source_packages())
+        .unwrap();
+    let changed_items = resolve_items(
+        package,
+        abstract_subject,
+        Some(&claim_selection),
+        &registry,
+        &units,
+        &changed_binding,
+        &limits,
+    );
+    assert_eq!(
+        key(&changed_items[0], abstract_subject),
+        claim_key,
+        "snapshot content substitution preserves caller document refs"
+    );
+    let mut changed_provision = SourceProvision::default();
+    changed_provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
+    let substituted = settle_run(
+        AnalyzeRun {
+            package,
+            binding: changed_binding,
+            provision: changed_provision,
+            items: changed_items,
+            engines: &engines,
+            limits,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &[],
+        },
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        substituted.records[0].value().certification(),
+        Some(fsl_replay::Certification::Certified),
+        "{:?}",
+        substituted.items
+    );
+    assert!(settle(package, [premises[0], (&claim_key, &substituted.records[0])], None).is_err(),
+        "equal document refs cannot bind an abstract claim checked from different initial snapshot contents");
+    assert_eq!(
+        genuine.wire["transfer"]["subject"],
+        serde_json::from_str::<Value>(&refinement_key.temporal.as_ref().unwrap().subject).unwrap()
+    );
+    assert!(
+        settle(package, premises, None).is_err(),
+        "a name cannot replace the admission link"
+    );
+    let other_read = fsl_package::read_evaluation_package(
+        package,
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).unwrap(),
+        &packages,
+        read_limits,
+        emit,
+    )
+    .unwrap();
+    assert!(
+        settle(package, premises, Some(&other_read)).is_err(),
+        "equal bytes independently admitted cannot relabel an original record"
+    );
+    let mut changed = refinement_key.clone();
+    let mut wrong_universes: Value =
+        serde_json::from_str(&changed.temporal.as_ref().unwrap().subject).unwrap();
+    let abstract_wire: Value =
+        serde_json::from_str(&claim_key.temporal.as_ref().unwrap().subject).unwrap();
+    wrong_universes["universes"] = abstract_wire["universes"].clone();
+    changed.temporal.as_mut().unwrap().subject = wrong_universes.to_string();
+    assert!(
+        settle(
+            package,
+            [(&changed, &native.records[0]), premises[1]],
+            Some(&read)
+        )
+        .is_err(),
+        "caller-selected universe documents cannot relabel the admitted population set"
+    );
+    let mut changed = refinement_key.clone();
+    changed.temporal.as_mut().unwrap().subject =
+        claim_key.temporal.as_ref().unwrap().subject.clone();
+    assert!(
+        settle(
+            package,
+            [(&changed, &native.records[0]), premises[1]],
+            Some(&read)
+        )
+        .is_err(),
+        "a genuine concrete proof cannot be issued for the abstract subject"
+    );
+    let edited = crate::support::front_end::checked(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:w21:unit.native"),
+        "unit.native",
+        unit.as_bytes(),
+        &packages,
+        &fsl_replay::spine::DependencyInput::default(),
+    )
+    .unwrap_or_else(|error| panic!("the independently checked same-name fixture checks: {error}"));
+    assert!(
+        settle(edited.package(), premises, Some(&read)).is_err(),
+        "same name and equal structural node identities cannot replace original graph custody"
+    );
+}
+
+/// The transfer result of `clause` in a `refinement_transfer` outcome.
 fn transfer<'a>(value: &'a Value, clause: &str) -> &'a Value {
     value["refinement_transfer"]["transfers"]
         .as_array()
@@ -3502,13 +3884,13 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
         checked.package(),
         refinement,
         &keys[1].key.claim,
-        json!({"model": "Third", "initial": ["third-0"]}),
         [
             (&keys[0].key, &records[0].record),
             (&keys[1].key, &records[1].record),
         ],
         Budget::default(),
         fsl_replay::CertificationPolicy::RequireCertified,
+        None,
     );
     assert!(
         refused.is_err(),

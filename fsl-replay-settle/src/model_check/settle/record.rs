@@ -25,13 +25,7 @@ use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 #[non_exhaustive]
 pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = RecordedDiagnosticStream> {
     /// Checked request and original decision, written only by settlement.
-    pub(crate) transfer_context: Option<
-        std::sync::Arc<
-            fsl_replay_base::proof_result::transfer_context::TransferContext<
-                crate::settling::Authority,
-            >,
-        >,
-    >,
+    pub(crate) transfer_context: Option<std::sync::Arc<crate::settling::TransferContext>>,
     /// Structured canonical refusal from the independent certificate checker.
     pub canonical_refusal: Option<fsl_foundation::diagnostic::EncodingRefusal>,
     /// The terminal value.
@@ -131,13 +125,7 @@ pub(crate) fn model_record_from_parts<T: SubjectTransition, D>(
     instance_bound: Option<StatedInstanceBound>,
     exploration: Option<RunStats>,
     checker: Option<CertificateChecker>,
-    transfer_context: Option<
-        std::sync::Arc<
-            fsl_replay_base::proof_result::transfer_context::TransferContext<
-                crate::settling::Authority,
-            >,
-        >,
-    >,
+    transfer_context: Option<std::sync::Arc<crate::settling::TransferContext>>,
 ) -> ModelCheckRecord<T, D> {
     ModelCheckRecord {
         transfer_context,

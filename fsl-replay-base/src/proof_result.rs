@@ -1879,7 +1879,7 @@ pub struct TerminalStorage<A, D = RecordedDiagnosticStream> {
     replay: Option<ReplayResult>,
     protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<RuntimeValuePath>,
-    transfer_context: Option<std::sync::Arc<transfer_context::TransferContext<A>>>,
+    transfer_context: Option<transfer_context::TransferCustody<A>>,
     /// The one diagnostic a `failed` record carries, when its settlement
     /// names one (FR-192: an internal failure's
     /// `runtime_invariant`/`established-invariant-broken`, or an expansion
@@ -1921,7 +1921,7 @@ pub struct TerminalStorageParts<A, D = RecordedDiagnosticStream> {
     replay: Option<ReplayResult>,
     protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<RuntimeValuePath>,
-    transfer_context: Option<std::sync::Arc<transfer_context::TransferContext<A>>>,
+    transfer_context: Option<transfer_context::TransferCustody<A>>,
     diagnostic: Option<CatalogCode>,
     recording_diagnostic: Option<crate::outcome::RecordingDiagnostic>,
     recording_document_diagnostics: Option<crate::outcome::RecordingDocumentDiagnostics>,
@@ -1971,6 +1971,12 @@ impl<A, D> TerminalStorageParts<A, D> {
     }
 }
 impl<A, D> TerminalStorage<A, D> {
+    /// Original checked obligation retained by a transfer premise settlement.
+    #[implements("FR-1030-AC-13")]
+    pub fn transfer_context(&self) -> Option<&transfer_context::TransferCustody<A>> {
+        self.transfer_context.as_ref()
+    }
+
     /// Consume this record into its terminal value and the untouched fields
     /// that preserve its request identity, warnings, diagnostics and evidence.
     #[implements("FR-226-AC-16")]
@@ -3241,11 +3247,6 @@ impl<A> TerminalStorage<A> {
     #[implements("FR-069-AC-1", "FSpec-FR-331-AC-87")]
     pub fn value(&self) -> &TerminalValue {
         self.value.native_value()
-    }
-
-    /// Original checked obligation retained by a transfer premise settlement.
-    pub fn transfer_context(&self) -> Option<&transfer_context::TransferContext<A>> {
-        self.transfer_context.as_deref()
     }
 
     test_support_public!(pub(crate),

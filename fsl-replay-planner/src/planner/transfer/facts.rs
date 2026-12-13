@@ -7,7 +7,7 @@ use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::SourceRefinement;
+use fsl_semantics::check::{AbstractSide, SourceRefinement};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -41,6 +41,15 @@ impl TransferFacts {
             .find(|node| node.identity() == clause.node() && node.claim() == clause.origin())
             .ok_or(KeyWireError)?;
         let temporal = graph.temporal_clause_facts_of(node).ok_or(KeyWireError)?;
+        if !matches!(source_facts.abstract_side(), AbstractSide::Model)
+            || node.clause().profile()
+                != filament_checked::model::temporal::TemporalProfile::InfiniteTrace
+            || !matches!(&node.clause().over().1,
+                filament_exact::ValueType::Reference(object)
+                    if object.original().package() == source_facts.abstract_model_selection().identity)
+        {
+            return Err(KeyWireError);
+        }
         let dense = graph.time_sources().iter().any(|time| {
             time.model == declaration.concrete_model()
                 && matches!(time.source, TimeSourceKind::Dense)
@@ -53,7 +62,6 @@ impl TransferFacts {
             .cloned();
         let [refinement_identity, abstract_claim_identity] = identities;
         Ok(Self {
-            package: graph.checked().package_name().to_owned(),
             refinement: refinement.clone(),
             clause: node.identity().clone(),
             subject,

@@ -148,7 +148,6 @@ impl Transfer<'_> {
                 &self.member.concrete.initial,
                 &self.member.abstract_subject.model,
                 &self.member.concrete.model,
-                &self.member.concrete.initial,
                 &self.member.refinement,
                 &self.member.clauses,
                 self.member

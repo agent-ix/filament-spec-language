@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Shared admission of universe selectors against original snapshot provisions.
+
+use filament_checked::key::DeclarationKey;
+use fsl_eval::simulation::model::PopulationUniverse;
+use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
+use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
+use ix_trace_rs::implements;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A scheme-less population matching more than one source declaration.
+#[derive(Debug)]
+pub struct AmbiguousUniversePopulation {
+    /// The selected snapshot population name.
+    pub population: String,
+    /// Distinct declarations matching that name.
+    pub declarations: Vec<DeclarationKey>,
+}
+
+/// Resolve a scheme-less population only when its source declaration is unique.
+#[implements("FR-480-AC-2")]
+pub fn unique_source_population(
+    population: &str,
+    declarations: impl IntoIterator<Item = DeclarationKey>,
+) -> Result<Option<DeclarationKey>, AmbiguousUniversePopulation> {
+    let declarations: BTreeSet<_> = declarations.into_iter().collect();
+    if declarations.len() > 1 {
+        return Err(AmbiguousUniversePopulation {
+            population: population.to_owned(),
+            declarations: declarations.into_iter().collect(),
+        });
+    }
+    Ok(declarations.into_iter().next())
+}
+
+/// Resolve universe document selectors using the original subject admission rule.
+#[implements("FR-569-AC-9", "FR-480-AC-2", "FR-1030-AC-13")]
+pub fn bind_universes(
+    selections: impl IntoIterator<Item = DocumentRef>,
+    documents: &DocumentProvision,
+    source_packages: &[DomainPackage],
+) -> Result<Vec<PopulationUniverse>, AmbiguousUniversePopulation> {
+    let mut universes: BTreeMap<DeclarationKey, (Vec<String>, BTreeSet<String>)> = BTreeMap::new();
+    for read in selections.into_iter().filter_map(|selection| {
+        documents
+            .get(&selection)
+            .and_then(|bytes| serde_json::from_slice::<Snapshot>(bytes).ok())
+    }) {
+        for population in read
+            .populations
+            .iter()
+            .filter(|population| population.complete)
+        {
+            let name = &population.population;
+            let source_declaration = if name.starts_with("ix://") {
+                None
+            } else {
+                unique_source_population(
+                    name,
+                    source_packages
+                        .iter()
+                        .flat_map(|source| &source.records)
+                        .filter_map(|record| match record {
+                            DomainPackageRecord::Population(source)
+                                if source.key.node.rsplit('/').next() == Some(name.as_str()) =>
+                            {
+                                Some(source.key.clone())
+                            }
+                            _ => None,
+                        }),
+                )?
+            };
+            let declaration = name
+                .strip_prefix("ix://")
+                .and_then(|identity| identity.rsplit_once('/'))
+                .map(|(package, _)| DeclarationKey {
+                    package: package.to_owned(),
+                    node: name.clone(),
+                })
+                .or(source_declaration)
+                .unwrap_or_else(|| DeclarationKey {
+                    package: read.model.identity.clone(),
+                    node: name.clone(),
+                });
+            let (keys, seen) = universes.entry(declaration).or_default();
+            for object in &population.objects {
+                if seen.insert(object.key.clone()) {
+                    keys.push(object.key.clone());
+                }
+            }
+        }
+    }
+    Ok(universes
+        .into_iter()
+        .map(|(population, (keys, _))| PopulationUniverse { population, keys })
+        .collect())
+}
+
+#[derive(Deserialize)]
+struct Snapshot {
+    model: Model,
+    #[serde(rename = "anchor")]
+    _anchor: Anchor,
+    #[serde(default)]
+    populations: Vec<Population>,
+}
+#[derive(Deserialize)]
+struct Anchor {
+    #[serde(rename = "kind")]
+    _kind: String,
+}
+#[derive(Deserialize)]
+struct Model {
+    identity: String,
+}
+#[derive(Deserialize)]
+struct Population {
+    population: String,
+    complete: bool,
+    #[serde(default)]
+    objects: Vec<Object>,
+}
+#[derive(Deserialize)]
+struct Object {
+    key: String,
+}

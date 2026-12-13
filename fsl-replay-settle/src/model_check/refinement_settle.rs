@@ -317,7 +317,7 @@ fn admit_transfer_context(
     let SubjectPackage::Source { package, .. } = request.concrete.package else {
         return Ok(());
     };
-    if !request.concrete.binding.universes.is_empty() || !request.concrete.proof_bounds.is_empty() {
+    if !request.concrete.proof_bounds.is_empty() {
         return Ok(());
     }
     let graph = package.checker_record();
@@ -332,7 +332,7 @@ fn admit_transfer_context(
                 }
                 fsl_replay_base::refinement::vocabulary::AbstractInitial::Mapped => None,
             };
-            crate::settling::admit_transfer_context(package, claim, &request.concrete.binding.initial, abstract_initial, owner)
+            crate::settling::admit_transfer_context(package.checked().package_name(), claim, &request.concrete.binding, abstract_initial, owner)
                 .map_err(|failure| fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError::RunEndAdmission { failure })?;
         }
     }
@@ -348,7 +348,7 @@ fn retain_transfer_context(
     let SubjectPackage::Source { package, .. } = request.concrete.package else {
         return;
     };
-    if !request.concrete.binding.universes.is_empty() || !request.concrete.proof_bounds.is_empty() {
+    if !request.concrete.proof_bounds.is_empty() {
         return;
     }
     let graph = package.checker_record();
@@ -368,9 +368,11 @@ fn retain_transfer_context(
         fsl_replay_base::refinement::vocabulary::AbstractInitial::Mapped => None,
     };
     record.record.transfer_context = Some(crate::settling::transfer_context(
-        package,
+        fsl_replay_base::proof_result::transfer_context::TransferOwner::Source(
+            package.shared_graph(),
+        ),
         claim,
-        &request.concrete.binding.initial,
+        &request.concrete.binding,
         abstract_initial,
         false,
         &record.record.value,

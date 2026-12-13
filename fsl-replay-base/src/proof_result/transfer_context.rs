@@ -2,13 +2,69 @@
 //! Original obligation custody retained by transfer premise settlement.
 
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::model::observation::DocumentRef;
+use fsl_eval::simulation::model::PopulationUniverse;
+use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 
 use super::{Certification, InconclusiveCause, TerminalValue};
 use crate::outcome::label::ItemLabel;
+
+/// The immutable owner actually read by a premise's checker.
+pub enum TransferOwner {
+    /// The original checked source graph, shared without rebuilding it.
+    Source(Arc<fsl_semantics::check::SourceCheckedGraph>),
+    /// The original opaque V2 admission capability and its diagnostic name.
+    Admitted {
+        /// Capability minted by the actual strict package reader.
+        binding: filament_contract_model::AdmissionBinding,
+        /// Package name read from that same admission.
+        package: String,
+    },
+}
+
+impl std::fmt::Debug for TransferOwner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TransferOwner").finish_non_exhaustive()
+    }
+}
+
+/// One terminal's custody view and its irreversible byte-read ceiling.
+#[derive(Debug)]
+pub struct TransferCustody<A> {
+    original: TransferContext<A>,
+    byte_capped: bool,
+}
+
+impl<A> TransferCustody<A> {
+    #[implements("FR-1030-AC-13")]
+    pub(crate) fn native(original: TransferContext<A>) -> Self {
+        Self {
+            original,
+            byte_capped: false,
+        }
+    }
+    #[implements("FR-1030-AC-13", "FR-529-AC-12")]
+    pub(crate) fn cap_from_bytes(&mut self) {
+        self.byte_capped = true;
+    }
+    /// The unchanged original request and decision, subject to this record's
+    /// irreversible byte-read certification ceiling.
+    #[implements("FR-1030-AC-13", "FR-529-AC-12")]
+    pub fn matches_value(&self, value: &TerminalValue) -> bool {
+        !(self.byte_capped && value.certification() == Some(Certification::Certified))
+            && self.original.matches_value(value)
+    }
+}
+
+impl<A> std::ops::Deref for TransferCustody<A> {
+    type Target = TransferContext<A>;
+    fn deref(&self) -> &Self::Target {
+        &self.original
+    }
+}
 
 /// The original checked request and decision of one transfer premise.
 /// Construction requires the same unforgeable authority as its terminal
@@ -16,43 +72,61 @@ use crate::outcome::label::ItemLabel;
 #[derive(Debug)]
 pub struct TransferContext<A> {
     authority: PhantomData<fn(A) -> A>,
-    package: String,
-    claim: OccurrenceKey,
-    initial: Vec<DocumentRef>,
-    abstract_initial: Option<Vec<DocumentRef>>,
-    stutter_closure: bool,
-    label: ItemLabel,
-    certification: Option<Certification>,
+    input: Arc<TransferContextInput>,
 }
 
 impl<A> TransferContext<A> {
-    /// Retain the checked request beside the exact decision it produced.
-    /// The settlement owner alone can supply this storage's authority.
     #[implements("FR-1030-AC-13")]
-    pub fn new(
-        _authority: A,
-        package: String,
-        claim: OccurrenceKey,
-        initial: Vec<DocumentRef>,
-        abstract_initial: Option<Vec<DocumentRef>>,
-        stutter_closure: bool,
-        value: &TerminalValue,
-    ) -> Self {
+    pub(crate) fn new(input: Arc<TransferContextInput>) -> Self {
         Self {
             authority: PhantomData,
-            package,
-            claim,
-            initial,
-            abstract_initial,
-            stutter_closure,
-            label: ItemLabel::of(value),
-            certification: value.certification(),
+            input,
         }
     }
+}
 
+impl<A> std::ops::Deref for TransferContext<A> {
+    type Target = TransferContextInput;
+    fn deref(&self) -> &Self::Target {
+        &self.input
+    }
+}
+
+/// Captured request metadata. This carrier confers no authority: only the
+/// original storage's Authority-gated settlement writer can install it.
+#[derive(Debug)]
+pub struct TransferContextInput {
+    /// Original checker package owner.
+    pub owner: TransferOwner,
+    /// Original checked obligation.
+    pub claim: OccurrenceKey,
+    /// Original selected initial documents.
+    pub initial: Vec<DocumentRef>,
+    /// Original admitted population universes.
+    pub universes: Vec<PopulationUniverse>,
+    /// Original admitted snapshot provision.
+    pub documents: DocumentProvision,
+    /// Original refinement abstract initial documents.
+    pub abstract_initial: Option<Vec<DocumentRef>>,
+    /// Original check mode.
+    pub stutter_closure: bool,
+    /// Original settlement label, captured before intermediate exposure.
+    pub label: ItemLabel,
+    /// Original settlement certification.
+    pub certification: Option<Certification>,
+}
+
+impl TransferContextInput {
     /// Checked package which owns the original obligation.
     pub fn package(&self) -> &str {
-        &self.package
+        match &self.owner {
+            TransferOwner::Source(graph) => graph.checked().package_name(),
+            TransferOwner::Admitted { package, .. } => package,
+        }
+    }
+    /// The exact source graph or opaque admitted-package owner.
+    pub fn owner(&self) -> &TransferOwner {
+        &self.owner
     }
     /// Original clause or refinement requirement occurrence.
     pub fn claim(&self) -> &OccurrenceKey {
@@ -61,6 +135,14 @@ impl<A> TransferContext<A> {
     /// Original selected initial-state document identities.
     pub fn initial(&self) -> &[DocumentRef] {
         &self.initial
+    }
+    /// The exact finite populations admitted by the original checker request.
+    pub fn universes(&self) -> &[PopulationUniverse] {
+        &self.universes
+    }
+    /// The original immutable snapshot provision for resolving universe selectors.
+    pub fn documents(&self) -> &DocumentProvision {
+        &self.documents
     }
     /// Abstract initial documents actually checked by a refinement premise.
     pub fn abstract_initial(&self) -> Option<&[DocumentRef]> {
@@ -79,8 +161,10 @@ impl<A> TransferContext<A> {
             return self.label == ItemLabel::Proved
                 && self.certification == Some(proof.certification());
         }
-        if let TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified { certification }) =
-            value.native_value()
+        if let TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
+            certification,
+            ..
+        }) = value.native_value()
         {
             return self.label == ItemLabel::Proved && self.certification == Some(*certification);
         }
@@ -93,7 +177,7 @@ impl<A> TransferContext<A> {
 
 #[cfg(test)]
 mod tests {
-    use super::TransferContext;
+    use super::{TransferContextInput, TransferOwner};
     use crate::proof_result::settling::SettlementWrite;
     use crate::proof_result::{Certification, ProofBasis, TerminalStorage, TerminalValue};
     use filament_exact::{NodeKey, Origin, PathSegment, Role};
@@ -103,20 +187,45 @@ mod tests {
 
     struct Authority;
 
-    fn context(value: &TerminalValue) -> Arc<TransferContext<Authority>> {
+    fn context(value: &TerminalValue) -> Arc<TransferContextInput> {
         let node = NodeKey::new("fixture", vec![PathSegment::Text("P".to_owned())], 0).unwrap();
-        Arc::new(TransferContext::new(
-            Authority,
-            "fixture".to_owned(),
-            filament_semantic_value::provenance::OccurrenceKey::new(
+        let mut declarations = fsl_semantics::check::PackageDeclarations::new(
+            fsl_semantics::check::fixture_source(),
+            "fixture",
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+        declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
+            [
+                filament_semantic_value::declaration::CompositeDeclaration::new(
+                    node.clone(),
+                    "Fixture",
+                    filament_semantic_value::declaration::CompositeShape::Record(Vec::new()),
+                ),
+            ],
+            [],
+        )
+        .expect("the fixture type is valid");
+        let graph = declarations
+            .check(
+                filament_semantic_value::checking::CheckMode::Linked,
+                filament_semantic_value::checking::CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
+            .expect("the empty fixture graph checks");
+        Arc::new(TransferContextInput {
+            owner: TransferOwner::Source(Arc::new(graph)),
+            claim: filament_semantic_value::provenance::OccurrenceKey::new(
                 node,
                 Origin::new(Role::new("claim"), 0),
             ),
-            Vec::new(),
-            None,
-            true,
-            value,
-        ))
+            initial: Vec::new(),
+            universes: Vec::new(),
+            documents: Default::default(),
+            abstract_initial: None,
+            stutter_closure: true,
+            label: super::ItemLabel::of(value),
+            certification: value.certification(),
+        })
     }
 
     #[test]
@@ -156,17 +265,17 @@ mod tests {
             Authority,
             SettlementWrite::TransferContext(context(record.value())),
         );
-        let original = record.transfer_context().unwrap() as *const _;
+        let original = &***record.transfer_context().unwrap() as *const _;
         let (parts, value) = record.into_parts();
         let record = parts.with_value(value);
         let record = record
             .try_map_load_buffering_diagnostics(|_| Ok::<_, (Option<_>, ())>(None::<()>))
             .unwrap_or_else(|_| panic!("diagnostic conversion succeeds"));
-        assert_eq!(record.transfer_context().unwrap() as *const _, original);
+        assert_eq!(&***record.transfer_context().unwrap() as *const _, original);
         assert!(record
             .transfer_context()
             .unwrap()
-            .matches_value(record.value()));
+            .matches_value(&record.value));
         assert!(record.transfer_context().unwrap().stutter_closure());
     }
 
@@ -195,5 +304,17 @@ mod tests {
             .unwrap()
             .matches_value(record.value()));
         assert!(record.transfer_context().unwrap().stutter_closure());
+        let (parts, _) = record.into_parts();
+        let forged = parts.with_value(TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Certified,
+        });
+        assert!(
+            !forged
+                .transfer_context()
+                .unwrap()
+                .matches_value(forged.value()),
+            "parts cannot restore certified authority after a byte read"
+        );
     }
 }
