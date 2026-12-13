@@ -2,7 +2,7 @@
 
 FR-014 defines a local Rust correspondence API over existing Source and Contract
 IR source types.
-The public module is `formal_source`:
+The public module is `fsl_command::formal_source`:
 
 ```rust
 FormalSource::new(source: Source, identity: filament_contract_model::SourceIdentity) -> FormalSource
@@ -56,8 +56,5 @@ SourceMap still owns extraction layout and discontiguous original regions.
 Composing these APIs requires callers to retain each exact original segment;
 this API neither combines those regions nor replaces the extraction contract.
 
-Qualification uses actual IR types and Rust assertions, including an
-independent coordinate oracle and deliberately misleading constructor-valid IR
-locations. There are no new dependencies or non-Rust qualification helpers.
 Type/definedness checking, native model semantic roles, lowering and evaluation
 are outside this stage.

@@ -10,7 +10,7 @@ Graphviz DOT (FR-298, TC-783). This note records the forms and how the render ac
   snake_case label. Nothing is a `Debug` string. A simulation graph names a
   state by its canonical key and a transition by its canonical encoding, both
   in hex. A package or node requirement is its occurrence, owner and extent
-  roots. The node body is not part of the JSON. Known gap: the view JSON omits the requirement record's `requirements`, `result_bound`, `conversion_context`, `path_condition` and `references`, and no spec yet defines a view JSON schema.
+  roots. The node body is not part of the JSON.
 - **Text** and **DOT** are display forms built from the typed value only. They
   never read rendered text back. DOT exists for trace and state-graph views;
   every other view refuses `RenderCause::UnsupportedForm { view, form }`.

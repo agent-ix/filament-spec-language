@@ -16,6 +16,8 @@ relationships:
 
 ## Status
 
+Accepted; the split is carried out. The current crate map is the README `## Crates` section; the open gaps are listed under "Implementation status" below.
+
 Accepted, 2026-12-08. Refines the layer-5 row of ADR-011 section 6.1. Fits
 ADR-040 (Accepted: engine homes), which keeps stepping and exploration in
 `fsl_eval::simulation` and key encoding in `fsl-eval-kernel` (D-1 as
