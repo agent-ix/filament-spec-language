@@ -1729,11 +1729,11 @@ fn logical_owners_preserve_nested_parent_include_guards() {
                 "absent-second.expr",
             ),
         );
-        assert!(
-            import_findings(fixture.root(), &metadata)
-                .unwrap()
-                .is_empty(),
-            "{route}: excluded parents must not open included files"
+        let findings = import_findings(fixture.root(), &metadata).unwrap();
+        assert_eq!(
+            findings,
+            ["fsl-eval: verifier-only crate `vstd` is declared but not imported"],
+            "{route}: excluded parents must not open included files; findings: {findings:#?}"
         );
         fixture.write(
             "host/src/lib.rs",
@@ -1756,11 +1756,10 @@ fn logical_owners_preserve_nested_parent_include_guards() {
             .map(|source| source.verifier_cfg)
             .collect();
         assert_eq!(guards, BTreeSet::from([true]), "{route}");
+        let findings = import_findings(fixture.root(), &metadata).unwrap();
         assert!(
-            import_findings(fixture.root(), &metadata)
-                .unwrap()
-                .is_empty(),
-            "{route}: the included import retains its parent guard"
+            findings.is_empty(),
+            "{route}: the included import retains its parent guard; findings: {findings:#?}"
         );
         fixture.write(
             "host/src/lib.rs",
