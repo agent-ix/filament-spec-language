@@ -17288,7 +17288,6 @@ baseline	fsl-semantics	reexport	check::EqualityConversionEdgeIdentity
 baseline	fsl-semantics	reexport	check::EqualityDimensionIdentity
 baseline	fsl-semantics	reexport	check::EqualityDimensionTermIdentity
 baseline	fsl-semantics	reexport	check::EqualityOperandTypeFact
-baseline	fsl-semantics	reexport	check::EqualityOperandTypeIdentity
 baseline	fsl-semantics	reexport	check::EqualityUnitTypeFact
 baseline	fsl-semantics	reexport	check::EquivalenceFault
 baseline	fsl-semantics	reexport	check::EquivalenceRetained

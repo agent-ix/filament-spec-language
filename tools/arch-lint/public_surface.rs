@@ -665,6 +665,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     let mut items = BTreeMap::<ApiKey, ApiItem>::new();
     let mut pending_reachability = Vec::new();
     let mut pending_return_types = Vec::new();
+    let mut pending_reexports = Vec::new();
     for package in &packages {
         if let Some(root) = &package.lib_root {
             collect_api_items(
@@ -674,9 +675,11 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &mut items,
                 &mut pending_reachability,
                 &mut pending_return_types,
+                &mut pending_reexports,
             )?;
         }
     }
+    resolve_reexports(&packages, pending_reexports, &mut items);
     let item_index = index_items(&items);
     let mut reachability = resolve_reachability(&items, pending_reachability);
     let trait_items_by_owner = trait_items_by_owner(&item_index);
@@ -708,11 +711,21 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     for consumer in &packages {
         let mut aliases = consumer.dependencies.clone();
         aliases.extend(consumer.dev_dependencies.clone());
-        for source in source_files(&workspace_root, &consumer.root.join("src"), false)? {
+        let source_root = consumer.root.join("src");
+        let sources = source_files(&workspace_root, &source_root, false)?;
+        for source in &sources {
+            let inherited_aliases = inherited_module_aliases(
+                &workspace_root,
+                &source_root,
+                source,
+                &sources,
+                &aliases,
+            )?;
             let source_uses = file_uses(
                 &workspace_root,
-                &source,
+                source,
                 &aliases,
+                &inherited_aliases,
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
@@ -730,6 +743,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &workspace_root,
                 &source,
                 &aliases,
+                &BTreeMap::new(),
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
@@ -1032,6 +1046,7 @@ fn syntax_file(workspace_root: &Path, path: &Path) -> Result<syn::File, String> 
     })
 }
 
+#[implements("FR-060-AC-11")]
 fn collect_api_items(
     workspace_root: &Path,
     package: &Package,
@@ -1039,6 +1054,7 @@ fn collect_api_items(
     items: &mut BTreeMap<ApiKey, ApiItem>,
     pending_reachability: &mut Vec<PendingReachability>,
     pending_return_types: &mut Vec<PendingReturnType>,
+    pending_reexports: &mut Vec<Reexport>,
 ) -> Result<(), String> {
     let src_root = lib_root.parent().unwrap_or(&package.root);
     let sources = source_files(workspace_root, src_root, false)?
@@ -1068,6 +1084,7 @@ fn collect_api_items(
         }
         let mut imports = ImportCollector {
             dependencies: &package.dependencies,
+            inherited_aliases: &BTreeMap::new(),
             local_aliases: BTreeMap::new(),
             references: BTreeSet::new(),
         };
@@ -1095,7 +1112,7 @@ fn collect_api_items(
             unsupported_macro_forms.join(", ")
         ));
     }
-    resolve_reexports(package, reexports, items);
+    pending_reexports.extend(reexports);
     for variant in wire_variants {
         let path: Vec<String> = variant.path.split("::").map(str::to_owned).collect();
         if path.len() < 2 {
@@ -1588,14 +1605,31 @@ fn module_path(source_root: &Path, path: &Path) -> Vec<String> {
     segments
 }
 
+#[implements("FR-060-AC-11")]
 fn resolve_reexports(
-    package: &Package,
+    packages: &[Package],
     reexports: Vec<Reexport>,
     items: &mut BTreeMap<ApiKey, ApiItem>,
 ) {
+    let packages_by_name: BTreeMap<_, _> = packages
+        .iter()
+        .map(|package| (package.name.as_str(), package))
+        .collect();
+    let mut cross_crate = Vec::new();
     for reexport in reexports {
-        let target = normalize_use_path(&reexport.module, &reexport.source);
-        let candidates: Vec<ApiItem> = items
+        let Some(package) = packages_by_name.get(reexport.package.as_str()) else {
+            continue;
+        };
+        if reexport
+            .source
+            .first()
+            .is_some_and(|dependency| package.dependencies.contains_key(dependency))
+        {
+            cross_crate.push(reexport);
+            continue;
+        }
+        let mut target = normalize_use_path(&reexport.module, &reexport.source);
+        let mut candidates: Vec<ApiItem> = items
             .values()
             .filter(|item| {
                 item.key.package == package.name
@@ -1606,6 +1640,24 @@ fn resolve_reexports(
             })
             .cloned()
             .collect();
+        if candidates.is_empty() && !reexport.module.is_empty() {
+            let mut relative_target = reexport.module.clone();
+            relative_target.extend(reexport.source.iter().cloned());
+            candidates = items
+                .values()
+                .filter(|item| {
+                    item.key.package == package.name
+                        && item.key.kind != "reexport"
+                        && item.path.starts_with(&relative_target)
+                        && (!reexport.glob || item.path.len() > relative_target.len())
+                        && (reexport.glob || item.path.len() >= relative_target.len())
+                })
+                .cloned()
+                .collect();
+            if !candidates.is_empty() {
+                target = relative_target;
+            }
+        }
         if !candidates.is_empty() {
             for candidate in candidates {
                 let mut exported = reexport.module.clone();
@@ -1636,6 +1688,48 @@ fn resolve_reexports(
         }
         let alias_of = candidates.first().map(|candidate| candidate.key.clone());
         insert_reexport(items, &reexport, exported, alias_of);
+    }
+
+    for reexport in cross_crate {
+        let Some(package) = packages_by_name.get(reexport.package.as_str()) else {
+            continue;
+        };
+        let Some(dependency) = reexport.source.first() else {
+            continue;
+        };
+        let Some(target_package) = package.dependencies.get(dependency) else {
+            continue;
+        };
+        let target = &reexport.source[1..];
+        let candidates: Vec<ApiItem> = items
+            .values()
+            .filter(|item| {
+                item.key.package == *target_package
+                    && item.path.starts_with(target)
+                    && (!reexport.glob || item.path.len() > target.len())
+                    && (reexport.glob || item.path.len() >= target.len())
+            })
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        for candidate in candidates {
+            let mut exported = reexport.module.clone();
+            if reexport.glob {
+                exported.extend(candidate.path[target.len()..].iter().cloned());
+            } else {
+                exported.push(
+                    reexport
+                        .alias
+                        .clone()
+                        .or_else(|| target.last().cloned())
+                        .unwrap_or_default(),
+                );
+                exported.extend(candidate.path[target.len()..].iter().cloned());
+            }
+            insert_reexport(items, &reexport, exported, Some(candidate.key));
+        }
     }
 }
 
@@ -2115,7 +2209,9 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                     self.visit_item(&input.item);
                     self.test_support = previous;
                 }
-                Err(_) => self.unsupported_macro_forms.push(self.module_path.join("::")),
+                Err(_) => self
+                    .unsupported_macro_forms
+                    .push(self.module_path.join("::")),
             }
         }
         if has_macro_export(&item.attrs) {
@@ -2230,9 +2326,9 @@ fn has_test_support(attributes: &[Attribute]) -> bool {
                 )
                 .is_ok_and(|predicates| {
                     predicates.len() == 1
-                        && predicates
-                            .first()
-                            .is_some_and(|predicate| !can_be_enabled_without_test_support(predicate))
+                        && predicates.first().is_some_and(|predicate| {
+                            !can_be_enabled_without_test_support(predicate)
+                        })
                 })
     })
 }
@@ -2290,10 +2386,12 @@ fn type_path(ty: &syn::Type) -> Option<Vec<String>> {
     )
 }
 
+#[implements("FR-060-AC-11")]
 fn file_uses(
     workspace_root: &Path,
     path: &Path,
     aliases: &BTreeMap<String, String>,
+    inherited_aliases: &BTreeMap<String, Reference>,
     type_paths: &BTreeSet<Reference>,
     item_index: &ItemIndex,
     trait_items_by_owner: &BTreeMap<Reference, Vec<Reference>>,
@@ -2302,6 +2400,7 @@ fn file_uses(
     let syntax = syntax_file(workspace_root, path)?;
     let mut imports = ImportCollector {
         dependencies: aliases,
+        inherited_aliases,
         local_aliases: BTreeMap::new(),
         references: BTreeSet::new(),
     };
@@ -2324,8 +2423,48 @@ fn file_uses(
     Ok(visitor.references)
 }
 
+#[implements("FR-060-AC-11")]
+fn inherited_module_aliases(
+    workspace_root: &Path,
+    source_root: &Path,
+    source: &Path,
+    sources: &[PathBuf],
+    dependencies: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Reference>, String> {
+    let module = module_path(source_root, source);
+    let Some(parent_module) = module.get(..module.len().saturating_sub(1)) else {
+        return Ok(BTreeMap::new());
+    };
+    if module.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let Some(parent_source) = sources
+        .iter()
+        .find(|candidate| module_path(source_root, candidate) == parent_module)
+    else {
+        return Ok(BTreeMap::new());
+    };
+    let inherited = inherited_module_aliases(
+        workspace_root,
+        source_root,
+        parent_source,
+        sources,
+        dependencies,
+    )?;
+    let syntax = syntax_file(workspace_root, parent_source)?;
+    let mut imports = ImportCollector {
+        dependencies,
+        inherited_aliases: &inherited,
+        local_aliases: BTreeMap::new(),
+        references: BTreeSet::new(),
+    };
+    imports.visit_file(&syntax);
+    Ok(imports.local_aliases)
+}
+
 struct ImportCollector<'a> {
     dependencies: &'a BTreeMap<String, String>,
+    inherited_aliases: &'a BTreeMap<String, Reference>,
     local_aliases: BTreeMap<String, Reference>,
     references: BTreeSet<Reference>,
 }
@@ -2365,7 +2504,32 @@ impl ImportCollector<'_> {
         let Some(first) = segments.first() else {
             return;
         };
-        if let Some(package) = self.dependencies.get(first) {
+        if first == "super" {
+            let Some(parent_name) = segments.get(1) else {
+                if glob {
+                    self.local_aliases.extend(
+                        self.inherited_aliases
+                            .iter()
+                            .map(|(name, reference)| (name.clone(), reference.clone())),
+                    );
+                    self.references
+                        .extend(self.inherited_aliases.values().cloned());
+                }
+                return;
+            };
+            let Some(mut reference) = self.inherited_aliases.get(parent_name).cloned() else {
+                return;
+            };
+            reference.path.extend(segments[2..].iter().cloned());
+            reference.glob = glob;
+            self.references.insert(reference.clone());
+            if !glob {
+                let name = local_name.or_else(|| segments.last().cloned());
+                if let Some(name) = name {
+                    self.local_aliases.insert(name, reference);
+                }
+            }
+        } else if let Some(package) = self.dependencies.get(first) {
             let reference = Reference {
                 package: package.clone(),
                 path: segments[1..].to_vec(),
@@ -3484,9 +3648,21 @@ mod tests {
             .write_all(b"#[cfg(feature = \"test-support\")] pub struct SupportAdapter;\n#[cfg(feature = \"test-support\")] impl serde::Serialize for SupportAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match PlainCause::Only { PlainCause::Only => {} } serializer.serialize_unit() } }\n")
             .unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\ntest_support_public!(pub(crate), mod inline_unused { pub struct Child; });\ntest_support_public!(pub(crate), mod file_unused;);\ntest_support_public!(pub(crate), mod file_called;);\ntest_support_public!(pub, mod exposed;);\n").unwrap();
-        fs::write(root.path().join("provider/src/file_unused.rs"), "pub struct Child;\n").unwrap();
-        fs::write(root.path().join("provider/src/file_called.rs"), "pub struct CalledChild;\n").unwrap();
-        fs::write(root.path().join("provider/src/exposed.rs"), "pub struct ExposedCalled;\n").unwrap();
+        fs::write(
+            root.path().join("provider/src/file_unused.rs"),
+            "pub struct Child;\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("provider/src/file_called.rs"),
+            "pub struct CalledChild;\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("provider/src/exposed.rs"),
+            "pub struct ExposedCalled;\n",
+        )
+        .unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }
 pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\npub mod collision { pub enum SharedName { Variant } }\npub use collision::SharedName;\npub mod wired { pub enum SharedName { Encoded } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match SharedName::Encoded { SharedName::Encoded => {} } serializer.serialize_unit() } } }\npub struct RootAdapter;\nimpl serde::Serialize for RootAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match wired::SharedName::Encoded { wired::SharedName::Encoded => {} } serializer.serialize_unit() } }\npub mod separated;\npub mod codec;\npub use separated::Separate;\npub mod peer { pub enum Shared { RootVariant } }\npub use peer::Shared as RootShared;\npub mod inner { pub mod peer { pub enum Shared { NestedVariant } } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match peer::Shared::NestedVariant { peer::Shared::NestedVariant => {} } serializer.serialize_unit() } } }\npub mod aliased { pub enum Shared { Variant } }\npub use aliased::Shared as Alias;\npub struct AliasAdapter;\nimpl serde::Serialize for AliasAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match Alias::Variant { Alias::Variant => {} } serializer.serialize_unit() } }\n").unwrap();
         fs::write(
@@ -3557,6 +3733,116 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
         assert!(!paths.contains(&"test_or_support"));
         assert!(!paths.contains(&"AllSupport"));
         assert!(!paths.contains(&"MacroUsed"));
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn nested_imports_and_cross_crate_reexports_mark_their_definitions_used() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-route\", \"fsl-semantics-model\", \"fsl-semantics\", \"consumer\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "fsl-route/Cargo.toml",
+            "[package]\nname = \"fsl-route\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            "fsl-route/src/lib.rs",
+            "pub struct Registry;\nimpl Registry { pub fn candidates(&self) {} pub fn candidates_for_evidence(&self) {} pub fn restrict_to_state_graph_form(&self) {} pub fn restrict_to_options_and_timing(&self) {} }\n",
+        );
+        write(
+            "fsl-semantics-model/Cargo.toml",
+            "[package]\nname = \"fsl-semantics-model\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            "fsl-semantics-model/src/lib.rs",
+            "pub mod model { pub mod observation; }\n",
+        );
+        write(
+            "fsl-semantics-model/src/model/observation.rs",
+            "mod collection;\npub use collection::{collection_kind_of_tag, collection_tag};\n",
+        );
+        write(
+            "fsl-semantics-model/src/model/observation/collection.rs",
+            "pub fn collection_kind_of_tag() {}\npub fn collection_tag() {}\n",
+        );
+        write(
+            "fsl-semantics/Cargo.toml",
+            "[package]\nname = \"fsl-semantics\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nfsl-semantics-model = { path = \"../fsl-semantics-model\" }\n",
+        );
+        write("fsl-semantics/src/lib.rs", "pub mod model;\n");
+        write(
+            "fsl-semantics/src/model.rs",
+            "pub mod observation { pub use fsl_semantics_model::model::observation::{collection_kind_of_tag, collection_tag}; }\n",
+        );
+        write(
+            "consumer/Cargo.toml",
+            "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nfsl-route = { path = \"../fsl-route\" }\nfsl-semantics = { path = \"../fsl-semantics\" }\n",
+        );
+        write("consumer/src/lib.rs", "mod document;\npub fn consume() { fsl_semantics::model::observation::collection_kind_of_tag(); fsl_semantics::model::observation::collection_tag(); }\n");
+        write(
+            "consumer/src/document.rs",
+            "use fsl_route::Registry;\nmod resolve_item;\n",
+        );
+        write(
+            "consumer/src/document/resolve_item.rs",
+            "use super::*;\npub fn invoke(registry: &Registry) { registry.candidates(); registry.candidates_for_evidence(); registry.restrict_to_state_graph_form(); registry.restrict_to_options_and_timing(); }\n",
+        );
+
+        let scan = scan_public_surface(root.path()).expect("workspace scan");
+        let caller_backed = [
+            ("fsl-route", "method", "Registry::candidates"),
+            ("fsl-route", "method", "Registry::candidates_for_evidence"),
+            (
+                "fsl-route",
+                "method",
+                "Registry::restrict_to_state_graph_form",
+            ),
+            (
+                "fsl-route",
+                "method",
+                "Registry::restrict_to_options_and_timing",
+            ),
+            (
+                "fsl-semantics-model",
+                "function",
+                "model::observation::collection::collection_kind_of_tag",
+            ),
+            (
+                "fsl-semantics-model",
+                "function",
+                "model::observation::collection::collection_tag",
+            ),
+        ];
+        for (package, kind, path) in caller_backed {
+            let key = ApiKey {
+                package: package.to_owned(),
+                kind: kind.to_owned(),
+                path: path.to_owned(),
+            };
+            assert!(scan.items.contains(&key), "item was scanned: {key}");
+            assert!(
+                !scan.unused.contains_key(&key),
+                "caller-backed item should not be reported unused: {key}"
+            );
+        }
+        for name in ["collection_kind_of_tag", "collection_tag"] {
+            let key = ApiKey {
+                package: "fsl-semantics".to_owned(),
+                kind: "reexport".to_owned(),
+                path: format!("model::observation::{name}"),
+            };
+            assert!(
+                !scan.unused.contains_key(&key),
+                "used facade reexport should not be reported unused: {key}"
+            );
+        }
     }
 
     #[trace("FR-060-AC-11")]
@@ -3820,7 +4106,11 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
             kind: "enum".to_owned(),
             path: "tl_lowering_result::ClassificationLossKind".to_owned(),
         };
-        assert!(engine_homes_replacement_is_planned(root.path(), &moved, &origin));
+        assert!(engine_homes_replacement_is_planned(
+            root.path(),
+            &moved,
+            &origin
+        ));
 
         let unlisted = ApiKey {
             path: "unlisted::ClassificationLossKind".to_owned(),
