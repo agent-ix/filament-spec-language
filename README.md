@@ -407,7 +407,7 @@ The cross-repository check runs separately with
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/layers-dark.svg">
-  <img alt="The FSL workspace in layers, bottom to top: the shared no_std libraries filament-exact, filament-semantic-value, filament-walk and filament-canonical; fsl-foundation; fsl-cst; fsl-forms; fsl-semantics; fsl-package; then fsl-eval and fsl-route; and at the top fsl-replay, fsl-analyze and the filament-driver command line." src="docs/images/layers-light.svg">
+  <img alt="FSL workspace architecture: shared libraries and foundation crates under semantic, package, evaluation, replay, engine and command crates; facades expose selected member-crate APIs." src="docs/images/layers-light.svg">
 </picture>
 
 Workspace package roles:
@@ -418,18 +418,23 @@ Workspace package roles:
 | `fsl-cst` | Lexer, grammar, the lossless syntax tree and the formatter. |
 | `fsl-forms` | Parsed, unchecked forms for each declaration family. |
 | `fsl-semantics` | Consumer-facing facade over semantic value, model, library and check crates. |
-| `fsl-semantics-*` | Semantic member crates behind `fsl-semantics`. |
+| `fsl-semantics-value`, `fsl-semantics-model`, `fsl-semantics-library`, `fsl-semantics-check` | Semantic member crates behind the `fsl-semantics` facade. |
 | `fsl-package` | Consumer-facing facade over the checked-package base, reader and writer crates. |
-| `fsl-package-*` | Checked-package records, reading and writing behind `fsl-package`. |
+| `fsl-package-base`, `fsl-package-read`, `fsl-package-write` | Checked-package records, reading and writing behind the `fsl-package` facade. |
 | `fsl-eval` | Evaluator and model-bound simulation facade. |
 | `fsl-eval-kernel` | Source-free property evaluation kernels and canonical encoding data. |
 | `fsl-route` | Matches a package's requirements to the backends that can check it. |
 | `fsl-analyze` | Analysis adapters and engine entry points. |
-| `fsl-engine-*`, `fsl-monitor` | Engine-family implementations and runtime monitor behind `fsl-analyze`. |
+| `fsl-engine-kernel`, `fsl-engine-protocol`, `fsl-engine-arms`, `fsl-engine-explicit`, `fsl-engine-plan`, `fsl-engine-probabilistic`, `fsl-engine-statistical`, `fsl-engine-zone`, `fsl-monitor` | Engine-family implementations and runtime monitor behind `fsl-analyze`. |
 | `fsl-conformance` | Shared library lifecycle cases and expected outcomes for driver conformance tests; see [outcome parity](docs/outcome-parity.md). |
 | `fsl-inspect` | Typed package and result views, rendered as bounded JSON, text or DOT. |
+| `fsl-command` | Command-line and monitoring integration. |
+| `fsl-export` | Export operations. |
+| `fsl-jit` | Just-in-time execution support. |
+| `fsl-model-intake` | Model intake. |
+| `fsl-qualification` | Qualification support. |
 | `fsl-replay` | Consumer-facing facade over the replay crates; codegen calls it. |
-| `fsl-replay-*` | Replay member crates behind `fsl-replay`. |
+| `fsl-replay-base`, `fsl-replay-spine`, `fsl-replay-certificate-check`, `fsl-replay-engine`, `fsl-replay-clause`, `fsl-replay-settle`, `fsl-replay-outcome`, `fsl-replay-planner` | Replay member crates behind the `fsl-replay` facade. |
 | `fsl-source` | Reads rules from Quire Markdown; its `filament-extraction` feature is enabled by `fsl-replay/filament-extraction`. |
 | `fsl-string-edge` | The FR-064 string-edge scanner (library and `fsl-string-edge` command) that FSL's `xtask string-edge` and consumer repositories run; see [`fsl-string-edge/README.md`](fsl-string-edge/README.md). |
 | `fsl-bench` | Benchmarks. |

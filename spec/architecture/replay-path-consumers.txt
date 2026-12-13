@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # QSL-4182: every file outside `fsl-replay/src` that names `fsl-replay` by path,
 # crate name or `fsl_replay::` symbol path in a manifest, scanner, guard test or
-# policy, so a move of a module cannot leave one behind. `arch-lint replay-split`
-# fails when a line here is missing or no longer names the crate. PR B updates
+# policy, so a move of a module cannot leave one behind. `arch-lint crate-split`
+# uses the replay plan; this list records consumers to update when a module moves. PR B updates
 # each entry in the commit that moves its target.
 Cargo.toml
 fsl-analyze/Cargo.toml
