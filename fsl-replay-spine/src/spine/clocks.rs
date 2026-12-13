@@ -725,6 +725,7 @@ fn model_configuration(
 
 /// Resolve a missing S3 clock against the by-name request: a supplied member
 /// of another kind is a kind mismatch, including in a later refusal.
+#[implements("FR-503-AC-8", "FR-640-AC-3")]
 pub(crate) fn normalize_check_clock_refusals(
     clocks: &RequestClocks,
     refusals: &mut [fsl_semantics::check::SemanticCheckRefusal],
@@ -753,6 +754,7 @@ pub(crate) fn normalize_check_clock_refusals(
 /// fitting `timed` configuration, when the request's `clocks` member is the
 /// configuration's source; `None` for any other refusal. A member S3 did not
 /// read (of another kind) is normalized before this projection.
+#[implements("FR-503-AC-8", "FR-640-AC-3")]
 pub(crate) fn check_clock_refusal(
     refusal: &fsl_semantics::check::SemanticCheckRefusal,
     regions: &fsl_semantics::check::DeclarationRegions,

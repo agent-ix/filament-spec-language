@@ -3933,7 +3933,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
     }
 
     /// One unit through S3 and S4 once its imports are resolved.
-    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666", "FR-503-AC-8")]
     fn finish_unit(
         &mut self,
         frame: &mut Frame,
