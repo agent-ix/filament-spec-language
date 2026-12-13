@@ -30,8 +30,8 @@ of every engine certificate are in `fsl-replay-certificate-check`.
 
 ## Testing
 
-The integration tests for this crate and the engine crates are in this crate's
-`tests/it`. The model-check, state-graph, timed, zone, protocol, probabilistic,
+Most integration tests for this crate and the engine crates are in this crate's
+`tests/it`; fsl-engine-zone keeps its DBM agreement test in its own `tests/it`. The model-check, state-graph, timed, zone, protocol, probabilistic,
 statistical, hyper and refinement binaries need a 16 MiB stack:
 
 ```sh

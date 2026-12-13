@@ -3,7 +3,7 @@
 //! cross-package key and qualified-name criteria that are claims about where
 //! an item is defined, what its fields are, and who calls what.
 //!
-//! [`scan`] parses every shipped `.rs` file under the named directories and
+//! `scan` parses every shipped `.rs` file under the named directories and
 //! records, per item, only what those criteria ask about: each struct's
 //! fields (name, whether private, and every type name its type mentions),
 //! each enum's variants, each function's return type and every path it
@@ -107,7 +107,7 @@ pub struct Use {
     pub names: BTreeSet<String>,
 }
 
-/// Everything [`scan`] records.
+/// Everything `scan` records.
 #[derive(Clone, Debug, Default)]
 pub struct Items {
     /// Every shipped struct.
