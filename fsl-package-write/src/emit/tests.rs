@@ -30,6 +30,7 @@ use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::library::LibraryName;
 
 mod checked_package;
+mod package_source_scan;
 use fsl_semantics::value::{always_roles, native_diagnostics_catalog, DefinitionRole};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -2396,22 +2397,9 @@ fn the_package_crate_builds_no_term_and_mints_no_key() {
         "NodeKey::from_digest(",
         "NodeKey::from(",
     ];
-    let mut scanned = 0;
-    for file in ["lib.rs", "checked.rs", "emit.rs"] {
-        let text = std::fs::read_to_string(root.join(file)).unwrap();
-        let shipped = text.split("#[cfg(test)]").next().unwrap();
-        for token in forbidden {
-            let called = shipped.match_indices(token).any(|(at, _)| {
-                !shipped[..at]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|before| before.is_alphanumeric() || before == '_')
-            });
-            assert!(!called, "{file} calls {token}");
-        }
-        scanned += 1;
-    }
-    assert_eq!(scanned, 3);
+    let calls = package_source_scan::find_forbidden_calls(&root, &forbidden)
+        .expect("the shipped source module tree can be scanned");
+    assert!(calls.is_empty(), "{}", calls.join("\n"));
 }
 
 /// `t` read from [`TEXT`]: its form carries the span of its declaration and
