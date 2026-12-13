@@ -47,7 +47,7 @@ mod wire;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::str::FromStr;
 
@@ -808,7 +808,11 @@ impl WireOwners {
         Self {
             labels: declared_wire_labels(),
             label: WireOwner::new("fsl_foundation", &["wire_format"], "WireFormat"),
-            transition: WireOwner::new("fsl_replay_base", &["shared_wire", "transition"], "TransitionIdentity"),
+            transition: WireOwner::new(
+                "fsl_replay_base",
+                &["shared_wire", "transition"],
+                "TransitionIdentity",
+            ),
             state: WireOwner::new("fsl_replay_base", &["shared_wire", "state"], "StateLocus"),
         }
     }
@@ -884,6 +888,168 @@ fn source_module_path(root: &str, file: &str) -> Vec<String> {
     module
 }
 
+fn module_path_attribute(attrs: &[syn::Attribute]) -> Option<String> {
+    attrs.iter().find_map(|attribute| {
+        let syn::Meta::NameValue(value) = &attribute.meta else {
+            return None;
+        };
+        if !value.path.is_ident("path") {
+            return None;
+        }
+        let syn::Expr::Lit(expression) = &value.value else {
+            return None;
+        };
+        let syn::Lit::Str(path) = &expression.lit else {
+            return None;
+        };
+        Some(path.value())
+    })
+}
+
+fn normalized_module_file(path: &Path) -> String {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop();
+            }
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::RootDir | Component::Prefix(_) => parts.clear(),
+        }
+    }
+    parts.join("/")
+}
+
+/// Resolve out-of-line module files from their declarations. Physical file
+/// names alone cannot recover the logical module selected by `#[path]`.
+#[implements("FR-272-AC-1")]
+fn source_module_paths(
+    root: &str,
+    files: &[(String, syn::File)],
+) -> BTreeMap<String, BTreeSet<Vec<String>>> {
+    fn visit_items(
+        file: &str,
+        module_dir: &Path,
+        module: &[String],
+        items: &[syn::Item],
+        sources: &BTreeMap<&str, &syn::File>,
+        visited: &mut BTreeSet<(String, Vec<String>)>,
+        paths: &mut BTreeMap<String, BTreeSet<Vec<String>>>,
+    ) {
+        if !visited.insert((file.to_owned(), module.to_vec())) {
+            return;
+        }
+        for item in items {
+            let syn::Item::Mod(declaration) = item else {
+                continue;
+            };
+            if crate::walk::has_cfg_test(&declaration.attrs) {
+                continue;
+            }
+            let mut child_module = module.to_vec();
+            child_module.push(declaration.ident.to_string());
+            if let Some((_, content)) = &declaration.content {
+                visit_items(
+                    file,
+                    &module_dir.join(declaration.ident.to_string()),
+                    &child_module,
+                    content,
+                    sources,
+                    visited,
+                    paths,
+                );
+                continue;
+            }
+
+            let candidates = if let Some(path) = module_path_attribute(&declaration.attrs) {
+                vec![module_dir.join(path)]
+            } else {
+                vec![
+                    module_dir.join(format!("{}.rs", declaration.ident)),
+                    module_dir
+                        .join(declaration.ident.to_string())
+                        .join("mod.rs"),
+                ]
+            };
+            let Some(child_file) = candidates
+                .iter()
+                .map(|path| normalized_module_file(path))
+                .find(|path| sources.contains_key(path.as_str()))
+            else {
+                continue;
+            };
+            let Some(child_ast) = sources.get(child_file.as_str()) else {
+                continue;
+            };
+            paths
+                .entry(child_file.clone())
+                .or_default()
+                .insert(child_module.clone());
+            let child_path = Path::new(&child_file);
+            let child_dir = if child_path.file_stem().and_then(|stem| stem.to_str()) == Some("mod")
+            {
+                child_path.parent().unwrap_or(module_dir).to_path_buf()
+            } else {
+                child_path
+                    .parent()
+                    .unwrap_or(module_dir)
+                    .join(declaration.ident.to_string())
+            };
+            visit_items(
+                &child_file,
+                &child_dir,
+                &child_module,
+                &child_ast.items,
+                sources,
+                visited,
+                paths,
+            );
+        }
+    }
+
+    let sources: BTreeMap<&str, &syn::File> = files
+        .iter()
+        .map(|(file, ast)| (file.as_str(), ast))
+        .collect();
+    let root_path = Path::new(root);
+    let mut roots: Vec<&(String, syn::File)> = files
+        .iter()
+        .filter(|(file, _)| {
+            let path = Path::new(file);
+            path.parent() == Some(root_path)
+                && matches!(
+                    path.file_name().and_then(|name| name.to_str()),
+                    Some("lib.rs" | "main.rs")
+                )
+        })
+        .collect();
+    if roots.is_empty() {
+        roots.extend(
+            files
+                .iter()
+                .filter(|(file, _)| Path::new(file).parent() == Some(root_path)),
+        );
+    }
+    let mut paths = BTreeMap::new();
+    let mut visited = BTreeSet::new();
+    for (file, ast) in roots {
+        paths
+            .entry(file.clone())
+            .or_insert_with(|| BTreeSet::from([Vec::new()]));
+        visit_items(
+            file,
+            root_path,
+            &[],
+            &ast.items,
+            &sources,
+            &mut visited,
+            &mut paths,
+        );
+    }
+    paths
+}
+
 /// [`scan`] with the wire rules' owners given; `None` runs the older rules
 /// alone, for a tree that holds no wire owners.
 #[ix_trace_rs::string_edge]
@@ -900,20 +1066,28 @@ pub fn scan_with(
         for root in &package.roots {
             let relative = root.strip_prefix(workspace_root).unwrap_or(root);
             let dir = relative.to_string_lossy().into_owned();
-            for (file, ast) in shipped_files(workspace_root, &[dir.as_str()])? {
-                let mut scan = FileScan {
-                    file: &file,
-                    package: index,
-                    module: source_module_path(&dir, &file),
-                    definitions: Vec::new(),
-                    reexports: Vec::new(),
-                    misplaced: Vec::new(),
-                };
-                scan.visit_file(&ast);
-                definitions.extend(scan.definitions);
-                reexports.extend(scan.reexports);
-                misplaced.extend(scan.misplaced);
-                files.push((index, dir.clone(), file, ast));
+            let source_files = shipped_files(workspace_root, &[dir.as_str()])?;
+            let module_paths = source_module_paths(&dir, &source_files);
+            for (file, ast) in source_files {
+                let modules = module_paths
+                    .get(&file)
+                    .cloned()
+                    .unwrap_or_else(|| BTreeSet::from([source_module_path(&dir, &file)]));
+                for module in modules {
+                    let mut scan = FileScan {
+                        file: &file,
+                        package: index,
+                        module,
+                        definitions: Vec::new(),
+                        reexports: Vec::new(),
+                        misplaced: Vec::new(),
+                    };
+                    scan.visit_file(&ast);
+                    definitions.extend(scan.definitions);
+                    reexports.extend(scan.reexports);
+                    misplaced.extend(scan.misplaced);
+                    files.push((index, dir.clone(), file.clone(), ast.clone()));
+                }
             }
         }
     }
@@ -1886,14 +2060,15 @@ mod tests {
             )
             .member(
                 "fsl-package-write",
-                "pub mod normal;\npub mod test_support;\n",
+                "#[path = \"support/normal.rs\"] pub mod normal;\n\
+                 #[path = \"support/test_support.rs\"] pub mod test_support;\n",
             )
             .file(
-                "fsl-package-write/src/normal.rs",
+                "fsl-package-write/src/support/normal.rs",
                 "pub use fsl_package_base::CheckedPackage;\n",
             )
             .file(
-                "fsl-package-write/src/test_support.rs",
+                "fsl-package-write/src/support/test_support.rs",
                 "pub fn helper() {}\n",
             )
             .member(

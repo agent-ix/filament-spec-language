@@ -501,30 +501,30 @@ fn path_attribute(attrs: &[syn::Attribute]) -> Option<String> {
     })
 }
 
+fn included_files(file: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
+    for item in items {
+        match item {
+            syn::Item::Macro(item) if item.mac.path.is_ident("include") => {
+                if let Ok(path) = syn::parse2::<syn::LitStr>(item.mac.tokens.clone()) {
+                    let parent = file.parent().unwrap_or_else(|| Path::new(""));
+                    out.insert(normalize(&parent.join(path.value())));
+                }
+            }
+            syn::Item::Mod(item) if item.content.is_some() => {
+                if let Some((_, items)) = &item.content {
+                    included_files(file, items, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Every file (and directory prefix) a `#[cfg(test)] mod x;` in `items`
 /// declares, resolved from `file`'s location; `dir` is the directory the
 /// current module's children live in.
 #[implements("FR-356-AC-10")]
 fn test_modules(file: &Path, dir: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
-    fn included_files(file: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
-        for item in items {
-            match item {
-                syn::Item::Macro(item) if item.mac.path.is_ident("include") => {
-                    if let Ok(path) = syn::parse2::<syn::LitStr>(item.mac.tokens.clone()) {
-                        let parent = file.parent().unwrap_or_else(|| Path::new(""));
-                        out.insert(normalize(&parent.join(path.value())));
-                    }
-                }
-                syn::Item::Mod(item) if item.content.is_some() => {
-                    if let Some((_, items)) = &item.content {
-                        included_files(file, items, out);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
     /// The children directories of the open inline modules, innermost last.
     struct TestModules<'p, 'o> {
         file: &'p Path,
@@ -611,10 +611,31 @@ pub fn shipped_files(workspace_root: &Path, dirs: &[&str]) -> Result<Vec<(String
         }
     }
     let mut test_only = BTreeSet::new();
-    let mut included_in_shipped = BTreeSet::new();
     for (file, ast) in &parsed {
         let path = Path::new(file);
         test_modules(path, &child_dir(path), &ast.items, &mut test_only);
+    }
+    fn is_test_only(path: &Path, test_only: &BTreeSet<PathBuf>) -> bool {
+        test_only.iter().any(|excluded| path.starts_with(excluded))
+    }
+    loop {
+        let previous_len = test_only.len();
+        for (file, ast) in &parsed {
+            let path = Path::new(file);
+            if is_test_only(path, &test_only) {
+                included_files(path, &ast.items, &mut test_only);
+            }
+        }
+        if test_only.len() == previous_len {
+            break;
+        }
+    }
+    let mut included_in_shipped = BTreeSet::new();
+    for (file, ast) in &parsed {
+        let path = Path::new(file);
+        if is_test_only(path, &test_only) {
+            continue;
+        }
         fn shipped_includes(file: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
             for item in items {
                 match item {
@@ -642,7 +663,7 @@ pub fn shipped_files(workspace_root: &Path, dirs: &[&str]) -> Result<Vec<(String
         .into_iter()
         .filter(|(file, _)| {
             let path = Path::new(file);
-            !test_only.iter().any(|excluded| path.starts_with(excluded))
+            !is_test_only(path, &test_only)
         })
         .collect())
 }
@@ -1145,6 +1166,7 @@ mod tests {
                  mod forge_tests;\n\
                  mod parent;\n\
                  #[cfg(test)] mod tests;\n\
+                 #[cfg(test)] mod external_tests;\n\
                  #[cfg(test)] #[path = \"support/fixture.rs\"] mod fixture;\n",
             ),
             (
@@ -1152,6 +1174,8 @@ mod tests {
                 "pub fn included_shipped() {}",
             ),
             ("src/support/test_fixture.rs", "pub fn included_test() {}"),
+            ("src/external_tests.rs", "include!(\"nested_test.rs\");\n"),
+            ("src/nested_test.rs", "pub fn nested_included_test() {}"),
             ("src/forge_tests.rs", "pub fn shipped() {  }"),
             ("src/tests.rs", "pub fn test_only() {  }"),
             ("src/tests/deeper.rs", "pub fn below_test() {  }"),
