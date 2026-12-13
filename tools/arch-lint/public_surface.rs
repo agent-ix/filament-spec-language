@@ -3600,6 +3600,8 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
             "inline_unused::Child",
             "file_unused",
             "file_unused::Child",
+            "exposed",
+            "exposed::ExposedCalled",
             "gated_item",
             "inline_support",
             "inline_support::HiddenInlineChild",
