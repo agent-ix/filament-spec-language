@@ -17,7 +17,7 @@ std = [
     "fsl-foundation/std",
     "thiserror/std",
 ]
-test-support = []
+test-support = ["fsl-semantics/test-support"]
 test-heavy = []
 
 [dependencies]

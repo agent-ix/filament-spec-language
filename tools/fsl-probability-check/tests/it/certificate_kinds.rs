@@ -17,7 +17,7 @@ const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const FAIR_DOMAIN: &str = include_str!("../fixtures/reward.semantic-ir.json");
 
 /// [`model`]'s domain, with `lost` retyped to count attempts.
-fn domain() -> String {
+pub(super) fn domain() -> String {
     include_str!("../fixtures/reward.semantic-ir.json").replace(
         "\"typeRef\":\"ix://filament/native/Boolean\"}],\"post\"",
         "\"typeRef\":\"ix://test/link/Attempts\"}],\"post\"",
@@ -447,7 +447,7 @@ fn a_long_run_certificate_is_accepted() {
 
 /// The probabilistic unit's source with a reward, whose exact certificate
 /// is checked over the package.
-fn package_source() -> String {
+pub(super) fn package_source() -> String {
     likely(
         "inf",
         "Even",
@@ -461,7 +461,7 @@ fn package_source() -> String {
 
 /// The request that names the package S4 emits for `source` in place of the
 /// source; its certificate is the document's bytes as the run wrote them.
-fn package_request(source: &str) -> Value {
+pub(super) fn package_request(source: &str) -> Value {
     package_request_over(source, &domain())
 }
 

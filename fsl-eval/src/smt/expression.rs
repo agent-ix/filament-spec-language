@@ -833,7 +833,7 @@ mod tests {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::EqualityOperator;
     use fsl_forms::{BinaryOperator, Expression};
-    use fsl_package::CheckedPackage;
+    use fsl_package_base::CheckedPackage;
     use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
     use std::ops::Not;

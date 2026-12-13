@@ -611,7 +611,7 @@ impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>
 {
     fn check(
         &mut self,
-        _system: &ModelSystem<'_>,
+        _ledger: fsl_eval::simulation::model::plan_ledger::PlanLedger,
         _transport: fsl_replay::plan_certificate_transport::PlanCertificateTransport,
         _budget: fsl_foundation::budget::Budget,
         _cancel: &Cancel,
@@ -716,12 +716,15 @@ fn search_source_for_populations<R: PlanRules>(
     rules: &mut R,
     populations: &[(&str, &[&str])],
     policies: Vec<&filament_checked::model::temporal::CheckedTemporalClauseNode>,
-    _scalar_limits: ScalarLimits,
+    scalar_limits: ScalarLimits,
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, PlanSearchError<RuleStop>>
 {
     let mut checker = CheckedPackagePlanCertificateChecker::new(
-        &world.package,
+        fsl_replay::checked_subject(
+            &world.subject_populations(populations, scalar_limits).simulation,
+            Vec::new(),
+        ).expect("the checked plan subject"),
         &world.package.checker_record().syntheses()[0],
         policies,
         checker_stop_cause,

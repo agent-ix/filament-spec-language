@@ -8,7 +8,8 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
-    use super::{call_site, CallSite, CallSiteContext, CallSiteRefusal, FunctionSite};
+    use crate::call_site;
+    use super::{CallSite, CallSiteContext, CallSiteRefusal, FunctionSite};
     use crate::request::decoder::ReplayRequestWire;
     use crate::request::StateEnvironment;
     use crate::spine::DependencyInput;
@@ -56,7 +57,7 @@ mod tests {
         let explicit = function_site(bytes, "f").expect("explicit default parser succeeds");
         let context = CallSiteContext::new();
         let defaulted = context
-            .call_site(
+            .call_site::<fsl_package::UseEmissionBudget, _>(
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", bytes),
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
@@ -66,7 +67,7 @@ mod tests {
             )
             .expect("call-site context succeeds");
         let repeated = context
-            .call_site(
+            .call_site::<fsl_package::UseEmissionBudget, _>(
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", bytes),
                 &fsl_semantics::model::intake::ModelPackageInput::new(),

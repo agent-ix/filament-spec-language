@@ -339,7 +339,7 @@ impl ClauseRunRecord {
     /// named by this result. A consumer must supply that trusted package.
     pub fn witness(
         &self,
-        package: &fsl_package::CheckedPackage,
+        package: &fsl_package_base::CheckedPackage,
     ) -> Result<Option<crate::result::SeparatingWitnessRecord>, crate::result::CauseCodecError>
     {
         match (&self.0.witness, &self.1) {

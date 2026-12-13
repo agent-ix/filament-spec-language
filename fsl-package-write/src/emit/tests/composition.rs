@@ -1437,7 +1437,7 @@ fn both_foreign_lookup_routes_reuse_linked_bytes_and_enforce_the_later_ceiling()
     let world = World::new();
     let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
     let identity = &world.producer.identity;
-    let linked = package.dependency_emission(identity).expect("linked bytes");
+    let linked = crate::dependency_emission(&package, identity).expect("linked bytes");
     let key = world
         .producer
         .package
@@ -1668,4 +1668,200 @@ fn dependency_positions_read_from_the_bytes_match_the_emitters_own_nodes() {
             assert_eq!(read, emitted, "position {position}");
         }
     }
+}
+
+const POSITIVE: &str = "function positive using v(x: Integer): Boolean pure { x > 0 }\n";
+
+fn importing(name: &str, dependency: &Dependency) -> Dependency {
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         import \"{}\" as B;\n\
+         model M = \"test/orders\";\n\
+         function positive using v(x: Integer): Boolean pure {{ B::positive(x) }}\n",
+        dependency.identity.as_str(),
+    );
+    dependency_source(name, &source, &[dependency])
+}
+
+#[trace("FR-640-AC-17")]
+#[test]
+fn a_same_named_package_cannot_replace_the_selected_emission() {
+    let original = dependency("test/base", POSITIVE);
+    let different = dependency("test/base", &POSITIVE.replace("> 0", "> 1"));
+    let expected = emit_checked(&original.package).expect("original emission");
+    let replacement = emit_checked(&different.package).expect("distinct emission");
+    assert_ne!(expected.package().bytes(), replacement.package().bytes());
+    // Even the same payload shape in another caller's slot grants no access
+    // to the real writer's retained emission. The old setter is compile-fail.
+    let foreign = fsl_package_base::internal::checked_package::writer_state::<
+        std::sync::RwLock<Option<Arc<Emission>>>,
+    >(&original.package);
+    *foreign.write().expect("foreign slot") = Some(Arc::new(replacement));
+    let selected = check_dependency_emission(
+        &Import {
+            identity: original.identity,
+            package: original.package,
+        },
+        crate::EmitLimits::fixture(),
+    )
+    .expect("the original graph still emits");
+    assert_eq!(
+        selected.package().bytes(),
+        expected.package().bytes(),
+        "a shared checked graph must retain its own emission"
+    );
+}
+
+#[trace("FR-640-AC-17")]
+#[test]
+fn mixed_closure_refuses_an_active_dependency_before_reading_bytes() {
+    // Each artifact is valid in isolation, but A and B select different
+    // versions of one another. Neither one is a completed dependency.
+    let leaf_a = dependency("test/a", POSITIVE);
+    let leaf_b = dependency("test/b", POSITIVE);
+    let a = importing("test/a", &leaf_b);
+    let b = importing("test/b", &leaf_a);
+    let root = importing("test/root", &a);
+    let package = emit_checked(&root.package).expect("the root emits");
+    let closure = fsl_package_base::ClosureProvision::new(
+        BTreeMap::from([
+            (a.identity, emit_checked(&a.package).expect("A emits")),
+            (b.identity, emit_checked(&b.package).expect("B emits")),
+        ]),
+        package.evidence().clone(),
+    );
+    let before = crate::read::strict_read_count();
+    let result = fsl_package_read::read_import_view(
+        package.package(),
+        package.artifact_identity().clone(),
+        root.identity,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &mut fsl_package_read::AdmittedPackages::default(),
+        crate::V2ReadLimits::fixture(),
+        &closure,
+    );
+    assert!(matches!(
+        result,
+        Err(fsl_package_read::ImportViewRefusal::DependencyCycle { identity })
+            if identity.as_str() == "test/a"
+    ));
+    assert_eq!(crate::read::strict_read_count(), before);
+}
+
+#[trace("FR-640-AC-17")]
+#[test]
+fn a_diamond_reads_each_completed_dependency_once() {
+    let shared = dependency("test/shared", POSITIVE);
+    let left = importing("test/left", &shared);
+    let right = importing("test/right", &shared);
+    let root = dependency_source(
+        "test/root",
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         import \"test/left\" as L; import \"test/right\" as R;\n\
+         model M = \"test/orders\";\n\
+         function both using v(x: Integer): Boolean pure { L::positive(x) and R::positive(x) }\n",
+        &[&left, &right],
+    );
+    let emission = emit_checked(&root.package).expect("the diamond emits");
+    let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let mut admitted = crate::read::AdmittedPackages::default();
+    let before = crate::read::strict_read_count();
+    crate::read_import_view(
+        &root.package,
+        &emission,
+        root.identity.clone(),
+        &models,
+        &mut admitted,
+        crate::V2ReadLimits::fixture(),
+        crate::EmitLimits::fixture(),
+    )
+    .expect("the full diamond admits");
+    assert!(admitted.package(&shared.identity).is_some());
+    assert_eq!(crate::read::strict_read_count() - before, 4);
+
+    let before = crate::read::strict_read_count();
+    let read = crate::read_evaluation_emission(
+        &root.package,
+        &emission,
+        root.identity,
+        &models,
+        crate::V2ReadLimits::fixture(),
+        crate::EmitLimits::fixture(),
+        fsl_package_read::source_read::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the projection reader admits the same diamond");
+    assert!(read.admitted_packages().package(&shared.identity).is_some());
+    assert_eq!(crate::read::strict_read_count() - before, 4);
+}
+
+#[trace("FR-640-AC-17")]
+#[test]
+fn a_raw_link_cannot_pair_a_dependency_with_another_graphs_bytes() {
+    use fsl_package_base::internal::checked_package::{direct_selection, linked};
+    use std::collections::BTreeMap;
+
+    let original = dependency("test/base", POSITIVE);
+    let different = dependency("test/base", &POSITIVE.replace("> 0", "> 1"));
+    let expected = emit_checked(&original.package).expect("original");
+    let replacement = emit_checked(&different.package).expect("other graph");
+    assert_ne!(expected.package().bytes(), replacement.package().bytes());
+    let id = original.identity;
+    let forged = linked(
+        root_graph(),
+        BTreeMap::from([(id.clone(), Arc::clone(&original.package))]),
+        BTreeMap::from([(id.clone(), direct_selection(original.package))]),
+        BTreeMap::from([(id.clone(), Arc::new(replacement))]),
+        BTreeSet::from([id.clone()]),
+    );
+    let request = crate::EmitRequest::new(ceiling()).linked(&id);
+    assert!(crate::emit(&forged, &request).is_none(), "unbound link was readable");
+    assert!(matches!(
+        provide_closure_emissions(&forged, ceiling(), None),
+        Err(ImportViewRefusal::Emission { package, refusal: None }) if package == id
+    ));
+}
+
+#[trace("FR-640-AC-17")]
+#[test]
+fn projection_reader_refuses_an_active_identity_in_a_finite_tree() {
+    use fsl_package_base::internal::checked_package::{direct_selection, linked};
+    use fsl_package_read::source_read::{read_evaluation_emission, SourceWitnessSupplier};
+
+    // A0 and B0 are leaves. B1 selects A1, which selects B0. The
+    // identity-indexed closure can see A1 and B1 despite an acyclic tree.
+    let a0 = dependency("test/a", POSITIVE);
+    let b0 = dependency("test/b", POSITIVE);
+    let a1 = importing("test/a", &b0);
+    // Construct B1 without admitting it separately through read_import_view,
+    // which already refuses this back edge.
+    let b1 = linked(
+        graph_of_named("test/b", vec![t_read_from_text()]),
+        BTreeMap::from([(a1.identity.clone(), Arc::clone(&a1.package))]),
+        BTreeMap::from([(a1.identity.clone(), direct_selection(a1.package))]),
+        (),
+        BTreeSet::from([a1.identity]),
+    );
+    let root = dependency("test/root", POSITIVE);
+    let emission = emit_checked(&root.package).expect("complete root emission");
+    let imports = BTreeMap::from([(a0.identity, a0.package), (b0.identity, Arc::new(b1))]);
+    let selected = imports.iter().map(|(name, package)| {
+        (name.clone(), direct_selection(Arc::clone(package)))
+    }).collect();
+    let direct = imports.keys().cloned().collect();
+    let package = linked(root_graph(), imports, selected, (), direct);
+    let before = crate::read::strict_read_count();
+    let result = read_evaluation_emission(
+        &package,
+        &emission,
+        root.identity,
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        crate::V2ReadLimits::fixture(),
+        BTreeMap::new(),
+        SourceWitnessSupplier::new(&emission),
+    );
+    assert!(matches!(result, Err(fsl_package_read::ImportViewRefusal::DependencyCycle { .. })));
+    assert_eq!(crate::read::strict_read_count(), before);
 }

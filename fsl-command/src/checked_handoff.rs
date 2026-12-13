@@ -837,7 +837,7 @@ fn acquire_evidence(
     for selected in root.dependency_selections().keys() {
         let identity = selected.as_str().to_owned();
         let emission =
-            root.dependency_emission(selected)
+            fsl_package::dependency_emission(root, selected)
                 .cloned()
                 .ok_or_else(|| Error::Dependency {
                     identity: identity.clone(),

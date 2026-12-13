@@ -1570,6 +1570,54 @@ fn a_crate_or_file_in_no_class_or_two_fails() {
     );
 }
 
+#[trace("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-6")]
+#[test]
+fn probability_launcher_is_producer_only_at_its_binary_root() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"tools/fsl-probability-check\"]\nresolver = \"2\"\n",
+    );
+    fixture.write(
+        "tools/fsl-probability-check/Cargo.toml",
+        r#"[package]
+name = "fsl-probability-check"
+version = "0.1.0"
+edition = "2021"
+[[bin]]
+name = "fsl-probability-check"
+path = "src/launcher.rs"
+"#,
+    );
+    fixture.write("tools/fsl-probability-check/src/lib.rs", "pub fn decide() {}");
+    fixture.write("tools/fsl-probability-check/src/launcher.rs",
+        "fn main() { fsl_probability_check::decide(); }");
+    let outcome = fixture.run(&BARE);
+    assert_eq!(outcome.findings.len(), 1, "{}", outcome.report());
+    assert!(outcome.report().contains("producer code names checker item fsl_probability_check::decide"));
+
+    // The same file included by the library must remain under checker coverage.
+    fixture.write("tools/fsl-probability-check/src/lib.rs", "mod launcher; pub fn decide() {}");
+    fixture.write("tools/fsl-probability-check/src/launcher.rs", "fn main() {}");
+    let index = Index::load(fixture.0.path(), |_| true).unwrap();
+    let checker = Check {
+        policy: &BARE,
+        index,
+        items: std::collections::HashMap::new(),
+        entries: std::collections::BTreeSet::new(),
+        codec: std::collections::BTreeSet::new(),
+    };
+    let mut seen = Vec::new();
+    for (module, record) in checker.index.modules.iter().enumerate() {
+        if checker.index.file_of(module).ends_with("/launcher.rs") {
+            seen.push((record.path.clone(), checker.file_classes(module)));
+        }
+    }
+    assert_eq!(seen.len(), 2);
+    assert!(seen.contains(&("fsl_probability_check::launcher".to_owned(), vec![super::Class::Checker])));
+    assert!(seen.contains(&("fsl_probability_check#fsl_probability_check".to_owned(), vec![super::Class::Producer])));
+}
+
 const SHARED_ROWS: &[ExceptionRow] = &[ExceptionRow {
     id: "S-3",
     rule: Rule::SharedSemantics,
@@ -2906,4 +2954,33 @@ fn a_path_cycle_between_module_files_is_refused() {
             && error.contains("fsl-replay/src/lib.rs, which is already open on its module path"),
         "{error}"
     );
+}
+
+#[trace("FR-1051-AC-4")]
+#[test]
+fn r64_checks_the_real_cross_crate_request_for_producer_fields() {
+    let fixture = Fixture::new();
+    fixture.checker(
+        "use fsl_replay_base::vocabulary::PlanCertificateCheckRequest;
+         pub fn check_plan_certificate(request: PlanCertificateCheckRequest<'_>) {}",
+    );
+    let policy = Policy {
+        routes: &["R-64"],
+        check_entries: &[("fsl_replay::certificate::check_plan_certificate", &["R-64"])],
+        ..BARE
+    };
+    let real = include_str!("../../../fsl-replay-base/src/certificate/plan/checker/vocabulary.rs");
+    let forbidden = "check entry fsl_replay::certificate::check_plan_certificate takes producer-built ModelSystem through request.system";
+    fixture.replay_base("vocabulary", real);
+    fixture.package("fsl-replay-base", "fsl-eval = { path = \"../fsl-eval\" }\n");
+    let result = fixture.run(&policy);
+    assert!(!result.findings.iter().any(|line| line.contains("takes producer-built")), "{:?}", result.findings);
+    let forged = real.replace(
+        "pub struct PlanCertificateCheckRequest<'a> {",
+        "pub struct PlanCertificateCheckRequest<'a> { pub system: &'a fsl_eval::simulation::model::ModelSystem<'a>,",
+    );
+    fixture.replay_base("vocabulary", &forged);
+    fixture.package("fsl-replay-base", "fsl-eval = { path = \"../fsl-eval\" }\n");
+    let result = fixture.run(&policy);
+    assert!(result.findings.iter().any(|line| line == forbidden), "{:?}", result.findings);
 }

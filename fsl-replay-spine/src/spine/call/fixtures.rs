@@ -104,7 +104,7 @@ pub(crate) fn lookup_driver_context(
     )
     .expect("the lookup driver model selects")
     .into_value();
-    let checked = fsl_replay_spine::spine::check(
+    let checked = fsl_replay_spine::spine::check::<fsl_package::UseEmissionBudget>(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
             "fixture".to_owned(),

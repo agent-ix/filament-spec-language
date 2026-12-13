@@ -6,7 +6,7 @@
 //! [`super::s6a::ReferenceEvaluation`] half. The checked-package producer
 //! FR-065-AC-2 verifies against is `fsl_package::emit` plus its I2
 //! reader (`fsl-package/src/emit/tests.rs`); S4 linking is
-//! `fsl_package::CheckedPackage::link`, not a step this module repeats.
+//! `fsl_package_base::CheckedPackage::link`, not a step this module repeats.
 //! ADR-011 §7.3 M-5 (FR-068) moved this module's checking-only
 //! half -- identity minting, [`fsl_semantics::check::PackageDeclarations::check`]'s
 //! own [`fsl_semantics::family::FamilyContract`] hook, and the `OccurrenceMap`
@@ -33,7 +33,7 @@ pub(super) mod sealed {
     /// The private supertrait of [`super::super::CheckedPackageEvaluation`].
     pub trait Sealed {}
     impl Sealed for super::super::CheckedPackage {}
-    impl Sealed for fsl_package::BarePackage<'_> {}
+    impl Sealed for fsl_package_read::BarePackage<'_> {}
 }
 
 /// `ValueFunctionFamily`'s real evaluation environment (ADR-012 §2's
@@ -436,7 +436,7 @@ mod family_contract_tests {
             .expect("f is declared in this package");
         // ADR-013 T-1 (FR-087): the S4 link step, over an
         // empty dependency closure -- this fixture declares no import.
-        let package = fsl_package::CheckedPackage::link(graph);
+        let package = fsl_package_base::CheckedPackage::link(graph);
         let objects = ObjectEnvironment::default();
         let mut env = EvaluationEnv::new(&package, &objects, Vec::new());
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
@@ -500,7 +500,7 @@ mod family_contract_tests {
             .expect("f is declared in this package");
         // ADR-013 T-1 (FR-087): the S4 link step, over an
         // empty dependency closure -- this fixture declares no import.
-        let package = fsl_package::CheckedPackage::link(graph);
+        let package = fsl_package_base::CheckedPackage::link(graph);
         let objects = ObjectEnvironment::default();
         let mut env = EvaluationEnv::new(&package, &objects, Vec::new());
         let exhausted_limits = filament_exact::ScalarLimits {
@@ -591,7 +591,7 @@ mod family_contract_tests {
         let exact = graph
             .function_identity("exact")
             .expect("exact is declared in this package");
-        let package = fsl_package::CheckedPackage::link(graph);
+        let package = fsl_package_base::CheckedPackage::link(graph);
         let objects = ObjectEnvironment::default();
         let decimal = |coefficient: i64| {
             Value::Decimal(filament_exact::Decimal::new(
@@ -685,7 +685,7 @@ mod family_contract_tests {
             .expect("caller is declared in this package");
         // ADR-013 T-1 (FR-087): the S4 link step, over an
         // empty dependency closure -- this fixture declares no import.
-        let package = fsl_package::CheckedPackage::link(graph);
+        let package = fsl_package_base::CheckedPackage::link(graph);
         let objects = ObjectEnvironment::default();
         let mut env = EvaluationEnv::new(&package, &objects, Vec::new());
         let mut meter = Meter::new(filament_exact::ScalarLimits {

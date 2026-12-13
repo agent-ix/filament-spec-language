@@ -2287,6 +2287,7 @@ fn walked_before_violation(
     let system = sc_system(&subject).with_cycle_keys(std::collections::BTreeSet::new());
     let clause = case.clause();
     let identity = ClauseIdentity::resolve(
+        fsl_package::provide_package,
         &case.checked,
         &case.documents.packages,
         clause,

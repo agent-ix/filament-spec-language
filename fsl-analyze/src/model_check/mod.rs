@@ -87,7 +87,7 @@ pub fn check_and_settle_state_graph(
     clippy::result_large_err,
     reason = "accounting uses the same evidence-preserving native refusal as the main path"
 )]
-pub fn check_and_settle_state_graph_with_accounting(
+pub(crate) fn check_and_settle_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &filament_exact::Cancel,

@@ -5,6 +5,8 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
+use std::ops::ControlFlow;
+use std::process::{ExitCode, Termination};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, ProbForm};
@@ -13,15 +15,19 @@ use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
-use fsl_package::ObligationIdentity;
+use fsl_package_base::ObligationIdentity;
+use fsl_replay::probability_compilation::{
+    check_probability_certificate_package, check_probability_certificate_source,
+    CompiledProbability, ProbabilityPreparation, ProbabilityWork, SourcePhase,
+};
 use fsl_replay::shared_wire::{ProbabilisticBound, RationalObject};
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SourceComponent};
 use fsl_replay::{
-    check_probability_certificate_package, check_probability_certificate_source, ByteProvision,
-    CallerLimits, DefinitionSourceRef, ExactProbLimits, ExactProbabilityCertificateCheck,
-    OnEachOutcome, ProbabilityCheckSubject, ProbabilityDocumentError, ProbabilityDocumentLimits,
-    ProbabilityPackageRequest, ProbabilitySourceError, ProbabilitySourceLimits,
-    ProbabilitySourceRequest, ProbabilitySubjectInput,
+    ByteProvision, CallerLimits, DefinitionSourceRef, ExactProbLimits,
+    ExactProbabilityCertificateCheck, OnEachOutcome, ProbabilityCheckSubject,
+    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityPackageRequest,
+    ProbabilitySourceError, ProbabilitySourceLimits, ProbabilitySourceRequest,
+    ProbabilitySubjectInput,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
@@ -139,10 +145,44 @@ fn checker_package_input<'a>(
     Ok(input)
 }
 
+/// The executable provides only the binding for source compilation.
+/// The checker owns both the request and the one-use reply slot.
+pub trait Compiler {
+    /// Service exactly the requested compilation. No verdict is returned.
+    fn compile(work: ProbabilityWork<'_, '_>);
+}
+
+/// CLI execution and exit status belong to the checker.
+pub struct Command<C>(pub C);
+
+#[implements("FR-282-AC-1", "FR-282-AC-11")]
+fn certificate<'a, C: Compiler, I>(
+    input: I,
+    check: fn(
+        SourcePhase<I, CompiledProbability<'a>>,
+    ) -> Result<
+        ControlFlow<ExactProbabilityCertificateCheck, ProbabilityPreparation<'a>>,
+        ProbabilitySourceError,
+    >,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilitySourceError> {
+    let mut phase = SourcePhase::Input(input);
+    loop {
+        match check(phase)? {
+            ControlFlow::Break(verdict) => return Ok(verdict),
+            ControlFlow::Continue(request) => {
+                let mut reply = None;
+                C::compile(ProbabilityWork::certificate(request, &mut reply));
+                phase =
+                    SourcePhase::Compiled(reply.ok_or(ProbabilitySourceError::PackageMismatch)??);
+            }
+        }
+    }
+}
+
 #[implements("FR-201-AC-90")]
-fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
+fn check<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Value, String> {
     if request.undefined_witness {
-        return check_undefined(request, cancel);
+        return check_undefined::<C>(request, cancel);
     }
     let parser_context = ParserContext::new();
     let named = request.source.as_ref().map(|source| {
@@ -162,7 +202,7 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
         .map_err(|error| error.to_string())?;
     let item = ObligationIdentity::new(
         node,
-        request.item.model.map(fsl_package::ModelIdentity::new),
+        request.item.model.map(fsl_package_base::obligation_identity::ModelIdentity::new),
         request.item.ordinal,
     );
     let operands = request
@@ -223,12 +263,33 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
                 identity: source.identity,
                 content: source.content,
             };
-            check_probability_certificate_source(
+            certificate::<C, _>(
+                (
+                    &parser_context,
+                    ProbabilitySourceRequest {
+                        source: reference,
+                        expected_source: &expected,
+                        package_name: &package_name,
+                        provision: &provision,
+                        packages: &model_packages,
+                        item: &item,
+                        initial,
+                        universes,
+                        certificate: request.certificate.as_bytes(),
+                        role,
+                    },
+                    limits,
+                    cancel,
+                ),
+                check_probability_certificate_source,
+            )
+        }
+        (None, Some(package), None) => certificate::<C, _>(
+            (
                 &parser_context,
-                ProbabilitySourceRequest {
-                    source: reference,
-                    expected_source: &expected,
-                    package_name: &package_name,
+                ProbabilityPackageRequest {
+                    package: &package,
+                    package_name: request.package_name.as_deref(),
                     provision: &provision,
                     packages: &model_packages,
                     item: &item,
@@ -239,23 +300,8 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
                 },
                 limits,
                 cancel,
-            )
-        }
-        (None, Some(package), None) => check_probability_certificate_package(
-            &parser_context,
-            ProbabilityPackageRequest {
-                package: &package,
-                package_name: request.package_name.as_deref(),
-                provision: &provision,
-                packages: &model_packages,
-                item: &item,
-                initial,
-                universes,
-                certificate: request.certificate.as_bytes(),
-                role,
-            },
-            limits,
-            cancel,
+            ),
+            check_probability_certificate_package,
         ),
         _ => return Err("a request names exactly one of source and package".to_owned()),
     };
@@ -323,7 +369,7 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
 /// identities as inputs; the producer's model graph and verdict are never
 /// trusted.
 #[implements("FR-875-AC-9", "FR-875-AC-10")]
-fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
+fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Value, String> {
     let Some(source) = request.source else {
         return Err("an undefined-witness request names source".to_owned());
     };
@@ -371,7 +417,8 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
     let models = spine::select(&parsed, &packages, spine_limits.model, cancel)
         .map_err(|error| format!("model selection refused: {error:?}"))?
         .into_value();
-    let checked = spine::check(
+    let mut reply = None;
+    C::compile(ProbabilityWork::kernel(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,
             execution_points: Some(&spine::StateClauseExecutionPoints::default()),
@@ -390,15 +437,17 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
             refinement_internals: None,
             check_mode: Some(filament_semantic_value::checking::CheckMode::Kernel),
         },
-    )
-    .map_err(|error| format!("kernel checking refused: {error:?}"))?
-    .into_value();
+        &mut reply,
+    ));
+    let checked = reply
+        .ok_or_else(|| "kernel checking returned no result".to_owned())?
+        .map_err(|error| format!("kernel checking refused: {error:?}"))?;
 
     let node = fsl_foundation::node_wire::node_key_from_text(request.item.node_id.get())
         .map_err(|error| error.to_string())?;
     let item = ObligationIdentity::new(
         node,
-        request.item.model.map(fsl_package::ModelIdentity::new),
+        request.item.model.map(fsl_package_base::obligation_identity::ModelIdentity::new),
         request.item.ordinal,
     );
     let initial: Vec<DocumentRef> = request
@@ -786,11 +835,15 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
 }
 
 #[ix_trace_rs::string_edge]
-fn run() -> Result<Value, String> {
+#[implements("FR-282-AC-12")]
+fn run<C: Compiler>(
+    arguments: impl Iterator<Item = String>,
+    stdin: impl Read,
+) -> Result<Value, String> {
     let mut input = None;
     let mut bound = 16_777_216_u64;
     let cancel = Cancel::new();
-    let mut arguments = std::env::args().skip(1);
+    let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--max-input-bytes" => {
@@ -808,7 +861,7 @@ fn run() -> Result<Value, String> {
     }
     let reader: Box<dyn Read> = match input {
         Some(path) => Box::new(std::fs::File::open(path).map_err(|error| error.to_string())?),
-        None => Box::new(std::io::stdin()),
+        None => Box::new(stdin),
     };
     let mut bytes = Vec::new();
     reader
@@ -819,26 +872,40 @@ fn run() -> Result<Value, String> {
         return Err("checker input byte limit reached".to_owned());
     }
     let request = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    check(request, &cancel)
+    check::<C>(request, &cancel)
 }
 
-fn main() {
-    let (value, code) = match run() {
-        Ok(value) => {
-            let code = match value.get("status").and_then(Value::as_str) {
-                Some("accepted" | "reproduced") => 0,
-                Some("rejected") => 1,
-                _ => 2,
-            };
-            (value, code)
+impl<C: Compiler> Command<C> {
+    /// Run the same checker over the supplied process arguments and streams.
+    #[implements("FR-282-AC-20")]
+    pub fn execute(
+        self,
+        arguments: impl Iterator<Item = String>,
+        stdin: impl Read,
+        mut output: impl Write,
+    ) -> ExitCode {
+        let (value, code) = match run::<C>(arguments, stdin) {
+            Ok(value) => {
+                let code = match value.get("status").and_then(Value::as_str) {
+                    Some("accepted" | "reproduced") => 0,
+                    Some("rejected") => 1,
+                    _ => 2,
+                };
+                (value, code)
+            }
+            Err(error) => (json!({"status":"stopped", "reason":error}), 2),
+        };
+        if serde_json::to_writer(&mut output, &value).is_err() || output.write_all(b"\n").is_err() {
+            return ExitCode::from(3);
         }
-        Err(error) => (json!({"status":"stopped", "reason":error}), 2),
-    };
-    let mut output = std::io::stdout().lock();
-    if serde_json::to_writer(&mut output, &value).is_err() || output.write_all(b"\n").is_err() {
-        std::process::exit(3);
+        ExitCode::from(code)
     }
-    std::process::exit(code);
+}
+
+impl<C: Compiler> Termination for Command<C> {
+    fn report(self) -> ExitCode {
+        self.execute(std::env::args().skip(1), std::io::stdin(), std::io::stdout().lock())
+    }
 }
 
 #[cfg(test)]

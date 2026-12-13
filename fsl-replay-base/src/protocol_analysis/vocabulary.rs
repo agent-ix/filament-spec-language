@@ -3,7 +3,7 @@
 //! (ADR-039 rank 0). The premise builders stay in the parent module.
 
 use filament_contract_model::CheckedNodeId;
-use fsl_package::protocol_view::ViewRefusal;
+use fsl_package_read::protocol_view::ViewRefusal;
 
 use crate::proof_result::protocol_causes::{InconclusiveCause, UnsupportedCause};
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;

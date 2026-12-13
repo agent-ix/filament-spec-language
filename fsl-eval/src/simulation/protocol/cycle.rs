@@ -120,11 +120,11 @@ pub enum StepReads {
     /// conservative fallback and every node counts as read.
     Package {
         /// The `send` and `receive` nodes whose message identity is read.
-        message: BTreeSet<fsl_package::CheckedNodeId>,
+        message: BTreeSet<filament_contract_model::CheckedNodeId>,
         /// The `receive` nodes whose delivery identity is read.
-        delivery: BTreeSet<fsl_package::CheckedNodeId>,
+        delivery: BTreeSet<filament_contract_model::CheckedNodeId>,
         /// The `effect` nodes whose occurrence identity is read.
-        effect: BTreeSet<fsl_package::CheckedNodeId>,
+        effect: BTreeSet<filament_contract_model::CheckedNodeId>,
         /// Whether every read was resolved to its node.
         exact: bool,
     },
@@ -962,7 +962,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     #[must_use]
     pub fn effect_reads_of_targets<'t>(
         &self,
-        targets: impl IntoIterator<Item = &'t fsl_package::CheckedNodeId>,
+        targets: impl IntoIterator<Item = &'t filament_contract_model::CheckedNodeId>,
         exact: bool,
     ) -> EffectReads {
         let Some(package) = &self.package_program else {

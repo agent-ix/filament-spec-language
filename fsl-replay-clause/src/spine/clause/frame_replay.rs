@@ -31,7 +31,7 @@ use fsl_replay_certificate_check::execute::recompile::recompile;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::execute::refusal::causes::MalformedOperationReason;
 use fsl_replay_base::identity::DefinitionSourceRef;
-use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::result::{
     EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, WitnessArmResult,
     WitnessCheck,
@@ -165,7 +165,7 @@ pub(crate) fn replay_frame(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile(&request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().checker_record();

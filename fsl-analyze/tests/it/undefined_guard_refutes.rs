@@ -201,7 +201,7 @@ fn zone_refutation_settles_refuted_after_replay() {
         ZoneItem::Outcome(&outcome),
         &mut output_admission,
         &Cancel::new(),
-        |_| Ok(ZoneCertificateVerdict::Accepted),
+        || Err(fsl_replay::ZoneCertificateRefusal::UnsupportedItem),
         |payload, _output_owner| {
             crate::zone_replay::replay(&world, payload).map(|settlement| ModelTraceReplayResult {
                 settlement,

@@ -462,7 +462,7 @@ step Impl::Counter::retryB -> stutter;
                 .expect("library identity"),
             world.package_provision(),
             fsl_package_base::V2ReadLimits::fixture(),
-            &std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
             fsl_package_read::source_read::SourceWitnessSupplier::new(&emitted),
         )
         .expect("the protocol package reads");
@@ -510,7 +510,7 @@ step Impl::Counter::retryB -> stutter;
                 .expect("same library identity"),
             world.package_provision(),
             fsl_package_base::V2ReadLimits::fixture(),
-            &std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
             fsl_package_read::source_read::SourceWitnessSupplier::new(&emitted),
         )
         .expect("a separate bounded read of the same compiler emission");

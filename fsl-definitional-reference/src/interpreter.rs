@@ -501,11 +501,13 @@ impl ReferenceLasso {
 }
 
 /// One exact clock valuation in a checked timed model's clock order.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReferenceClockState {
     clocks: Vec<Rational>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl ReferenceClockState {
     /// Creates a nonnegative rational valuation with one value per clock.
     pub fn new(model: &CheckedTimedModel, clocks: Vec<Rational>) -> Result<Self, ReferenceRefusal> {
@@ -638,6 +640,7 @@ impl ReferenceClockState {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl ReferenceClockState {
     /// Waits `delay`, then fires `operation`: every checked guard of the
     /// operation holds, its zero resets apply, and every checked time

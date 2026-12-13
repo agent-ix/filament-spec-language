@@ -135,7 +135,7 @@ fn symmetry_permutes_each_timer_with_its_clock() {
         ZoneItem::Outcome(&reduced),
         &mut output_admission,
         &Cancel::new(),
-        |_| panic!("a reduced proof has no certificate"),
+        || panic!("a reduced proof has no certificate"),
         |_, _owner| panic!("a proof has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
@@ -381,7 +381,7 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
         ZoneItem::Outcome(&outcome),
         &mut output_admission,
         &Cancel::new(),
-        |_| panic!("no certificate"),
+        || panic!("no certificate"),
         |_, _owner| panic!("no counterexample"),
     )
     .expect("the fixture native construction succeeds");
@@ -524,7 +524,7 @@ fn symmetry_admission_is_judged_before_the_search() {
         ZoneItem::Outcome(&outcome),
         &mut output_admission,
         &Cancel::new(),
-        |_| panic!("no certificate"),
+        || panic!("no certificate"),
         |_, _owner| panic!("no counterexample"),
     )
     .expect("the fixture native construction succeeds");

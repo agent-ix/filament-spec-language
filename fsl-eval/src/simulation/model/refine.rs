@@ -740,8 +740,8 @@ impl ModelSystem<'_> {
     /// Returns the same evaluator invariant fault as [`Self::read_row`].
     pub fn read_package_refinement_row(
         &self,
-        world: &fsl_package::BareWorld,
-        expression: &fsl_package::ReaderProtocolProjection,
+        world: &fsl_package_read::BareWorld,
+        expression: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
         observed: &StateObservation,
         bindings: Vec<Value>,
     ) -> Result<RowReading, ExpansionStop> {

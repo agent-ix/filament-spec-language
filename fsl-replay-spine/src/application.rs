@@ -22,7 +22,7 @@ use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::PackageClosure;
-use fsl_package::{CheckedPackage, EmittedPackage};
+use fsl_package_base::{CheckedPackage, EmittedPackage};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 

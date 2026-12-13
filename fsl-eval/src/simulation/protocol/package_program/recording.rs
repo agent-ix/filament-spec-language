@@ -5,7 +5,7 @@ use super::PackageProtocolProgram;
 use crate::value::ProtocolSlot;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_exact::NodeKey;
-use fsl_package::CheckedNodeId;
+use filament_contract_model::CheckedNodeId;
 use ix_trace_rs::implements;
 
 impl PackageProtocolProgram<'_> {

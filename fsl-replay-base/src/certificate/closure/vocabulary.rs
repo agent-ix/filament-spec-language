@@ -64,7 +64,7 @@ pub struct CertificateRequest<'a> {
     /// Typed errors are interpreted only when this request resolves to a
     /// Clause path that needs the provision; other items preserve their
     /// existing result without consulting this field.
-    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
+    pub package_provision: Result<Option<PackageProvision>, fsl_package_read::ImportViewRefusal>,
     /// Explicit clock configurations selected for this subject's checked
     /// temporal declarations. The subject's package was checked with these
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).
@@ -87,7 +87,7 @@ pub struct ProtocolCertificateRequest<'a> {
     /// Typed errors are interpreted only when this request resolves to a
     /// Clause path that needs the provision; other items preserve their
     /// existing result without consulting this field.
-    pub package_provision: Result<Option<PackageProvision>, fsl_package::ImportViewRefusal>,
+    pub package_provision: Result<Option<PackageProvision>, fsl_package_read::ImportViewRefusal>,
     /// Explicit clock configurations selected for this subject's checked
     /// temporal declarations. The subject's package was checked with these
     /// same selections ([`crate::model_check::identity::ClauseIdentity::resolve`]).

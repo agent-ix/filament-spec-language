@@ -227,6 +227,7 @@ impl Bounded {
     fn translation(&self) -> BoundedTranslation {
         let fixture = &self.fixture;
         let identity = ClauseIdentity::resolve(
+            fsl_package::provide_package,
             &fixture.package,
             &fixture.documents.packages,
             &fixture.clauses[0],

@@ -11,7 +11,9 @@ use filament_exact::{
 use filament_semantic_value::model_transition::{InvalidModelTransition, ModelTransition};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
-use fsl_package::{CheckedPackage, CheckedPackageV2, ReferenceCatalog, ReferenceDeclaration};
+use filament_contract_model::CheckedPackageV2;
+use fsl_package_base::CheckedPackage;
+use fsl_package_read::reference_catalog::{ReferenceCatalog, ReferenceDeclaration};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::model::{intake::SelectedModels, key::PopulationKey};

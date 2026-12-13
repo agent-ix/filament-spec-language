@@ -21,7 +21,7 @@ test-support = ["fsl-package/test-support", "fsl-replay-base/test-support", "fsl
 # `run_clause` accepts an I3 extracted source (`fsl_source::ExtractedSource`)
 # as its unit only with this feature. It gates the adapter alone: the result
 # reader and writer handle `extraction` in every build.
-filament-extraction = ["fsl-replay-spine/filament-extraction", "fsl-replay-clause/filament-extraction", "fsl-replay-outcome/filament-extraction", "dep:fsl-source", "fsl-source/filament-extraction"]
+filament-extraction = ["fsl-replay-engine/filament-extraction", "fsl-replay-spine/filament-extraction", "fsl-replay-clause/filament-extraction", "fsl-replay-outcome/filament-extraction", "dep:fsl-source", "fsl-source/filament-extraction"]
 # FR-237's test seams and the explicit FSL emitter probe. Only dev-dependencies
 # enable this feature in test targets.
 # The benchmark-only, caller-owned source parser invocation counter.
@@ -89,8 +89,8 @@ jsonschema = { version = "0.17.1", default-features = false, features = ["draft2
 fsl-replay-certificate-check = { workspace = true, features = ["test-support"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
+fsl-replay-clause = { workspace = true, features = ["test-support"] }
 # Expose this crate's shared fixture builder to integration-test targets.
-fsl-replay = { path = ".", features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
 allocation-counter = "0.8.1"

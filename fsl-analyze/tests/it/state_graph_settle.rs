@@ -774,6 +774,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
         Err(fsl_package::EmitRefusal::MissingTemporalClockSelection { .. })
     ));
     let without_selection = StateGraphIdentity::resolve(
+        fsl_package::provide_package,
         &world.package,
         world.packages(),
         claim,
@@ -784,6 +785,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     .expect("the retained graph supplies identity without clock admission");
 
     let selected_readback = StateGraphIdentity::resolve(
+        fsl_package::provide_package,
         &world.package,
         world.packages(),
         claim,
@@ -795,6 +797,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     assert_eq!(without_selection, selected_readback);
 
     let without_selection = ClauseHyperIdentity::resolve(
+        fsl_package::provide_package,
         &world.package,
         world.packages(),
         hyper,
@@ -808,6 +811,7 @@ fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
         "unexpected refusal: {without_selection:?}"
     );
     ClauseHyperIdentity::resolve(
+        fsl_package::provide_package,
         &world.package,
         world.packages(),
         hyper,
@@ -888,6 +892,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let cancel = Cancel::new();
 
     let clause_read_back = ClauseIdentity::resolve(
+        fsl_package::provide_package,
         package,
         world.packages(),
         temporal,
@@ -902,11 +907,11 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     );
     assert_eq!(
         StateGraphIdentity::resolve_in(&read, claim),
-        StateGraphIdentity::resolve(package, world.packages(), claim, &selections, &cancel, emit,)
+        StateGraphIdentity::resolve(fsl_package::provide_package, package, world.packages(), claim, &selections, &cancel, emit,)
     );
     assert_eq!(
         ClauseHyperIdentity::resolve_in(package, &read, hyper),
-        ClauseHyperIdentity::resolve(package, world.packages(), hyper, &selections, &cancel, emit,)
+        ClauseHyperIdentity::resolve(fsl_package::provide_package, package, world.packages(), hyper, &selections, &cancel, emit,)
     );
 
     let packages = world.packages();
@@ -927,7 +932,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let mut subject = world.subject(&["a"], UNLIMITED);
     subject.simulation.input.source_read = Some(held);
     let resolve = |simulation: &_, cancel: &Cancel| {
-        ClauseIdentity::resolve_for_run(simulation, package, temporal, &selections, cancel)
+        ClauseIdentity::resolve_for_run(fsl_package::provide_package, simulation, package, temporal, &selections, cancel)
     };
     subject.simulation.emit = emit;
     let reads = fsl_package::test_support::strict_read_count();

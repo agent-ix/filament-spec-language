@@ -53,7 +53,7 @@ struct RetainedEntry<'points> {
 }
 
 enum Clauses<'prepared> {
-    Source(&'prepared fsl_package::CheckedPackage),
+    Source(&'prepared fsl_package_base::CheckedPackage),
     Package(super::super::walk::DiagnosticPackageClauses<'prepared>),
 }
 

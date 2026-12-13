@@ -23,6 +23,14 @@ const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
 /// Retain the genuine fixture package and its original compilation resources.
 /// The existing spine fixture owns cancellation and admission throughout S1-S4.
 fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::ComposedUnit {
+    fixture_with_selections(profile, activation, body).0
+}
+
+fn fixture_with_selections(
+    profile: &str,
+    activation: &str,
+    body: &str,
+) -> (crate::spine::ComposedUnit, Vec<fsl_package_base::TemporalClockSelection>) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -49,8 +57,8 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
     let models = crate::spine::select(&parsed, &packages, limits.model, &cancel)
         .expect("the source's model inputs are admitted")
         .into_value();
-    let checked = crate::spine::check(
-        &parsed,
+    let checked = fsl_replay_spine::spine::source_fixture::fixture_check(
+        (&parsed).into(),
         crate::spine::UnitCheckOptions::new(
             "fixture".to_owned(),
             &models,
@@ -74,14 +82,14 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
             )]),
         )
         .expect("the event clock configuration admits");
-        let selections = crate::spine::request_package_selections(&clocks, &checked, &[&parsed])
+        let selections = fsl_replay_spine::spine::source_fixture::fixture_selections(&clocks, &checked, &[&parsed])
             .expect("the clock belongs to the authored declaration");
         assert_eq!(selections.len(), 1);
         selections
     } else {
         Vec::new()
     };
-    let emitted_unit = crate::spine::package_with_temporal_selections(
+    let emitted_unit = fsl_replay_spine::spine::source_fixture::fixture_package(
         &checked,
         &selections,
         limits.package,
@@ -89,14 +97,15 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
     )
     .expect("the source emits with its genuine event-clock binding")
     .into_value();
-    crate::spine::ComposedUnit {
+    let unit = crate::spine::ComposedUnit {
         package: std::sync::Arc::clone(checked.shared_package()),
         emitted: emitted_unit.package().clone(),
         emitted_unit,
         source: checked.source().clone(),
         checked,
         models,
-    }
+    };
+    (unit, selections)
 }
 
 fn declaration(unit: &crate::spine::ComposedUnit) -> &CheckedTemporalClauseNode {
@@ -621,4 +630,121 @@ fn caller_identity_limits_survive_own_context_construction_and_admission() {
     };
     assert_eq!(limit.configured_bound(), bytes - 1);
     assert_eq!(limit.actual(), u128::from(bytes));
+}
+
+fn resolve_graph_only(
+    unit: &crate::spine::ComposedUnit,
+    selections: &[fsl_package_base::TemporalClockSelection],
+    over: Option<filament_exact::NodeKey>,
+) -> Result<
+    (
+        Option<filament_exact::NodeKey>,
+        Vec<Option<filament_exact::NodeKey>>,
+    ),
+    fsl_replay_base::model_check::identity::ClauseRootRefusal,
+> {
+    use crate::certificate::subject::{OwnClause, SubjectPackage};
+    use fsl_eval::simulation::model::{ExpansionLimits, ModelCheckInput, ModelSimulationRequest};
+    use fsl_package_base::{
+        internal::{emission_graph_from_parts, emission_identity},
+        wire_id::WireGraph,
+        AnalysisEmission, ClosureProvision, EmissionIdentityKind, EmitRefusal, PackageProvision,
+    };
+
+    let node = declaration(unit);
+    let claim = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
+    let limits = crate::spine::SpineLimits::default();
+    let simulation = ModelSimulationRequest {
+        input: ModelCheckInput::source(&unit.package),
+        packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+        normalization: limits.model,
+        snapshots: &Default::default(),
+        initial: vec![],
+        universes: vec![],
+        observation: Default::default(),
+        expansion: ExpansionLimits { max_candidates: 1 },
+        meter: fsl_replay_base::limits::AccountingLimits::default().0,
+        emit: limits.package.emit(),
+    };
+    let graph = emission_graph_from_parts(
+        WireGraph::read_package_bytes(unit.emitted.bytes()).expect("the genuine graph"),
+        Default::default(),
+        vec![(
+            claim.clone(),
+            emission_identity(EmissionIdentityKind::Temporal, over),
+            0,
+        )],
+    );
+    let provision = PackageProvision::new(
+        AnalysisEmission::GraphOnly {
+            graph,
+            refusal: EmitRefusal::ProtocolResultsRequired,
+        },
+        ClosureProvision::default(),
+    );
+    super::reading::over_for_run(
+        &simulation,
+        &SubjectPackage::Source {
+            package: &unit.package,
+            read: None,
+        },
+        &OwnClause::Source(node),
+        &claim,
+        selections,
+        &filament_exact::Cancel::new(),
+        Some(&provision),
+    )
+}
+
+#[trace("FR-621-AC-31", "FR-337-AC-5")]
+#[test]
+fn graph_only_identity_cannot_omit_or_substitute_the_checked_over_parameter() {
+    let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
+    let node = declaration(&unit);
+    let claim = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
+    let checked = node.over().clone();
+    assert_ne!(&checked, claim.node());
+    assert_eq!(
+        resolve_graph_only(&unit, &[], Some(checked.clone()))
+            .expect("correct parameter")
+            .0,
+        Some(checked)
+    );
+    let omitted = resolve_graph_only(&unit, &[], None);
+    let substituted = resolve_graph_only(&unit, &[], Some(claim.node().clone()));
+    assert!(
+        omitted.is_err() && substituted.is_err(),
+        "unbound graph identities accepted: omitted {omitted:?}, substituted {substituted:?}"
+    );
+}
+
+#[trace("FR-621-AC-31")]
+#[test]
+fn graph_only_identity_cannot_claim_an_unselected_event_clock_is_available() {
+    let unit = fixture(EVENT, "on origin", "eventually[0,2] holds(c.level = 1)");
+    let over = declaration(&unit).over().clone();
+    assert!(matches!(
+        resolve_graph_only(&unit, &[], Some(over)),
+        Err(fsl_replay_base::model_check::identity::ClauseRootRefusal::Unresolved(_))
+    ));
+}
+
+#[trace("FR-621-AC-31", "FR-337-AC-5")]
+#[test]
+fn graph_only_identity_cannot_claim_a_malformed_clock_is_available() {
+    let (unit, mut selections) =
+        fixture_with_selections(EVENT, "on origin", "eventually[0,2] holds(c.level = 1)");
+    let over = declaration(&unit).over().clone();
+    let resolved = resolve_graph_only(&unit, &selections, Some(over.clone()))
+        .expect("the admitted event clock is available");
+    assert_eq!(resolved.0.as_ref(), Some(&over));
+    for selection in &mut selections {
+        selection.clock = filament_contract_model::ClockConfiguration::EventPosition {
+            sequence_authority: "".into(),
+        };
+    }
+    assert!(matches!(
+        resolve_graph_only(&unit, &selections, Some(over)),
+        Err(fsl_replay_base::model_check::identity::ClauseRootRefusal::Unresolved(_))
+    ));
 }

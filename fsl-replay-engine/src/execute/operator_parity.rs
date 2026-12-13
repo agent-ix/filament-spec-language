@@ -18,7 +18,7 @@ use super::scalar_site::{applies, check_node_operands, in_body};
 use super::{function_target, lookup, recompile, request_limits, ReplayRefusal};
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
@@ -313,7 +313,7 @@ fn settle(
         &filament_exact::Cancel::new(),
         output_owner,
     )?;
-    let compiled = recompile(request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(request, packages, &limits)?;
     let package = compiled.package.clone();
     let checked_graph = compiled.checked.package().checker_record();
     let graph = checked_graph.semantic_graph();

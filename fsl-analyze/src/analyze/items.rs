@@ -19,7 +19,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    check_zone_certificate, settle_hyper_form, CertificateCheckLimits, CertificateRequest,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest,
     DeclineCode, ModelTraceRefusal, ModelTraceReplayResult, ProofRefusalCause,
     RefinementTraceSettlement, ReplayRefusal, SubjectRefusal, TemporalCounterexample,
     TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
@@ -1087,22 +1087,11 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                     ZoneItem::Outcome(&outcome),
                     owner,
                     cancel,
-                    |proof| {
+                    || {
                         checked.set(true);
-                        let certificate = match zone_certificate_with_provision(certificate, cancel)
-                        {
-                            Ok(certificate) => certificate,
-                            Err(refusal) => {
-                                return Err(ZoneCertificateRefusal::Provision(Box::new(refusal)))
-                            }
-                        };
-                        check_zone_certificate(
-                            certificate,
-                            &obligation,
-                            proof,
-                            certificate_limits,
-                            cancel,
-                        )
+                        zone_certificate_with_provision(certificate, cancel)
+                            .map(|request| (request, obligation, certificate_limits))
+                            .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))
                     },
                     |payload, output_owner| {
                         allocation.capture(replay(payload, cancel, output_owner))
@@ -1784,22 +1773,11 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                     &run.outcome,
                     owner,
                     cancel,
-                    |proof| {
+                    || {
                         checked.set(true);
-                        let certificate = match zone_certificate_with_provision(certificate, cancel)
-                        {
-                            Ok(certificate) => certificate,
-                            Err(refusal) => {
-                                return Err(ZoneCertificateRefusal::Provision(Box::new(refusal)))
-                            }
-                        };
-                        check_zone_certificate(
-                            certificate,
-                            &obligation,
-                            proof,
-                            certificate_limits,
-                            cancel,
-                        )
+                        zone_certificate_with_provision(certificate, cancel)
+                            .map(|request| (request, obligation, certificate_limits))
+                            .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))
                     },
                     |payload, output_owner| replay(payload, cancel, output_owner),
                 );

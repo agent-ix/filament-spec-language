@@ -37,7 +37,7 @@ use fsl_eval::execution::{
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::diagnostic::{Code, Locus, RefusalRecord};
 use fsl_foundation::source::Source;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -257,7 +257,7 @@ impl CallOutcome {
 pub enum RunRefusal {
     /// The original reference catalog admission or resource refusal.
     #[error(transparent)]
-    ReferenceCatalog(Box<fsl_package::ReferenceCatalogError>),
+    ReferenceCatalog(Box<fsl_package_read::reference_catalog::ReferenceCatalogError>),
     /// The original admitted enum scope, identity or native resource refusal.
     #[error(transparent)]
     SourceEnum(Box<fsl_package_base::SourceEnumCatalogError>),
@@ -380,7 +380,7 @@ pub enum RunRefusal {
     /// A bytes-only package projection needs an identity or equality witness
     /// that the selected package did not supply.
     #[error("the package cannot project this call: {}", .0.reason().name())]
-    PackageProjection(fsl_package::UnsupportedView),
+    PackageProjection(fsl_package_read::reader_protocol_projection::UnsupportedView),
     /// The caller's [`Cancel`] stopped the run at one of its stages or at
     /// S6a (ADR-029 LC-3): category incomplete, exit 22, no call outcome.
     #[error("the run was cancelled: {0:?}")]
@@ -513,9 +513,9 @@ impl RunRefusal {
             Self::ReferenceCatalog(error) => super::run_value::catalog_error_code(error),
             Self::SourceEnum(error) => match error.as_ref() {
                 fsl_package_base::SourceEnumCatalogError::Native(error) => match error.code() {
-                    fsl_package::NativeRowErrorCode::WorkLimit
-                    | fsl_package::NativeRowErrorCode::StorageLimit => Code::StageLimitExceeded,
-                    fsl_package::NativeRowErrorCode::IncompleteEnum => Code::InvalidPackage,
+                    fsl_package_base::NativeRowErrorCode::WorkLimit
+                    | fsl_package_base::NativeRowErrorCode::StorageLimit => Code::StageLimitExceeded,
+                    fsl_package_base::NativeRowErrorCode::IncompleteEnum => Code::InvalidPackage,
                 },
                 fsl_package_base::SourceEnumCatalogError::Allocation => Code::StageLimitExceeded,
                 fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(_)
@@ -722,7 +722,7 @@ pub trait RunRefusalExt: Sized {
         error: &fsl_package_base::SourceEnumCatalogError,
     ) -> Option<&'static str>;
     fn catalog_cause(
-        error: &fsl_package::ReferenceCatalogError,
+        error: &fsl_package_read::reference_catalog::ReferenceCatalogError,
     ) -> Option<&'static str>;
     fn reference_cause(
         error: &crate::reference_codec::ReferenceCodecError,
@@ -745,7 +745,7 @@ impl RunRefusalExt for RunRefusal {
         })
     }
     fn catalog_cause(
-        error: &fsl_package::ReferenceCatalogError,
+        error: &fsl_package_read::reference_catalog::ReferenceCatalogError,
     ) -> Option<&'static str> {
         super::run_value::catalog_error_cause(error)
     }
@@ -824,8 +824,8 @@ impl<'a> RunRequest<'a> {
 /// A supplied backend runs the call `call.backend` names; a backend that is
 /// not supplied refuses before any stage as [`RunRefusal::Unsupported`].
 #[implements("FR-640-AC-2", "FR-296-AC-4")]
-pub fn run(request: RunRequest<'_>) -> Result<CallOutcome, Box<RunRefusal>> {
-    run_reading_with_policy(request, CallEmissionPolicy::Complete, |_, _, _, _| Ok(()))
+pub fn run<W: super::SourceWriter>(request: RunRequest<'_>) -> Result<CallOutcome, Box<RunRefusal>> {
+    run_reading_with_policy::<W, _>(request, CallEmissionPolicy::Complete, |_, _, _, _| Ok(()))
         .map(|(outcome, ())| outcome)
 }
 
@@ -836,11 +836,11 @@ pub fn run(request: RunRequest<'_>) -> Result<CallOutcome, Box<RunRefusal>> {
 /// before `read` runs.
 #[implements("FR-640-AC-2")]
 #[doc(hidden)]
-pub fn run_reading<T>(
+pub fn run_reading<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
     read: impl FnOnce(&CheckedUnit, &EmittedUnit, &AdmittedModels) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallOutcome, T), Box<RunRefusal>> {
-    run_reading_with_policy(
+    run_reading_with_policy::<W, _>(
         request,
         CallEmissionPolicy::Complete,
         |checked, emitted, models, _| {
@@ -863,7 +863,7 @@ pub(crate) enum CallEmissionPolicy {
 }
 
 #[implements("NFR-141-AC-10", "FR-621-AC-31")]
-pub(crate) fn run_reading_with_policy<T>(
+pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
     emission_policy: CallEmissionPolicy,
     read: impl FnOnce(
@@ -932,8 +932,8 @@ pub(crate) fn run_reading_with_policy<T>(
     let models = front_end::select(&parsed, packages, limits.model, cancel)
         .map_err(refusal)?
         .into_value();
-    let check_selections = super::request_check_selections(&call.clocks, &parsed);
-    let checked = front_end::check(
+    let check_selections = super::request_check_selections::<W>(&call.clocks, &parsed);
+    let checked = front_end::check::<W>(
         &parsed,
         super::UnitCheckOptions {
             integer_division,
@@ -946,14 +946,14 @@ pub(crate) fn run_reading_with_policy<T>(
     .into_value();
     let selections = match emission_policy {
         CallEmissionPolicy::Complete => {
-            super::request_package_selections(&call.clocks, &checked, &[&parsed])
+            super::request_package_selections::<W>(&call.clocks, &checked, &[&parsed])
         }
         CallEmissionPolicy::Requirements => {
-            super::request_available_package_selections(&call.clocks, &checked, &[&parsed])
+            super::request_available_package_selections::<W>(&call.clocks, &checked, &[&parsed])
         }
     }
     .map_err(|compile| Box::new(RunRefusal::Compile(compile)))?;
-    let (emitted, unavailable) = match front_end::package_with_temporal_selections(
+    let (emitted, unavailable) = match front_end::package_with_temporal_selections::<W>(
         &checked,
         &selections,
         limits.package,
@@ -1278,7 +1278,7 @@ pub fn with_admitted_call<T>(
         fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceCatalog,
     );
     let catalog_result = if call.canonical_values && call.snapshot.is_some() {
-        Some(fsl_package::ReferenceCatalog::from_checked_call(
+        Some(fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_call(
             package,
             models.selected_models(),
             &mut reference_joins,

@@ -7,8 +7,8 @@ use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
 #[doc(hidden)]
-pub fn catalog_error_code(cause: &fsl_package::ReferenceCatalogError) -> Code {
-    use fsl_package::ReferenceCatalogError;
+pub fn catalog_error_code(cause: &fsl_package_read::reference_catalog::ReferenceCatalogError) -> Code {
+    use fsl_package_read::reference_catalog::ReferenceCatalogError;
     match cause {
         ReferenceCatalogError::Normalization(_) | ReferenceCatalogError::Allocation => {
             Code::ResourceExhausted
@@ -38,23 +38,23 @@ pub fn catalog_error_code(cause: &fsl_package::ReferenceCatalogError) -> Code {
 
 #[doc(hidden)]
 pub fn catalog_error_cause(
-    cause: &fsl_package::ReferenceCatalogError,
+    cause: &fsl_package_read::reference_catalog::ReferenceCatalogError,
 ) -> Option<&'static str> {
     match cause {
-        fsl_package::ReferenceCatalogError::Normalization(cause) => Some(
+        fsl_package_read::reference_catalog::ReferenceCatalogError::Normalization(cause) => Some(
             fsl_semantics::model::observation::normalization_limit_record(cause)
                 .catalog
                 .cause(),
         ),
-        fsl_package::ReferenceCatalogError::Denied(denied) => Some(match denied.kind {
+        fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(denied) => Some(match denied.kind {
             filament_contract_model::NativeJoinChargeKind::Work => "exhausted_work",
             filament_contract_model::NativeJoinChargeKind::Storage => "exhausted_storage",
         }),
-        fsl_package::ReferenceCatalogError::Projection(error) => Some(error.code.as_str()),
-        fsl_package::ReferenceCatalogError::Allocation => None,
-        fsl_package::ReferenceCatalogError::UnknownDeclaration
-        | fsl_package::ReferenceCatalogError::ConflictingMapping
-        | fsl_package::ReferenceCatalogError::ForeignModel => Some("foreign-model-selection"),
+        fsl_package_read::reference_catalog::ReferenceCatalogError::Projection(error) => Some(error.code.as_str()),
+        fsl_package_read::reference_catalog::ReferenceCatalogError::Allocation => None,
+        fsl_package_read::reference_catalog::ReferenceCatalogError::UnknownDeclaration
+        | fsl_package_read::reference_catalog::ReferenceCatalogError::ConflictingMapping
+        | fsl_package_read::reference_catalog::ReferenceCatalogError::ForeignModel => Some("foreign-model-selection"),
     }
 }
 

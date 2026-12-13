@@ -44,6 +44,7 @@ mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod initial_domain;
+pub mod plan_ledger;
 mod input;
 mod relation_input;
 pub use input::{
@@ -197,7 +198,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
@@ -596,7 +597,7 @@ pub struct ModelSimulationRequest<'a> {
     pub meter: ScalarLimits,
     /// The ceiling on the canonical bytes of each package emission the
     /// subject's analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
-    pub emit: fsl_package::EmitLimits,
+    pub emit: fsl_package_base::EmitLimits,
 }
 
 impl<'a> ModelSimulationRequest<'a> {
@@ -608,7 +609,7 @@ impl<'a> ModelSimulationRequest<'a> {
 
     /// The admitted package the request is over on the package route
     /// (FR-940); `None` on the source route.
-    pub fn admitted_package(&self) -> Option<&'a fsl_package::CheckedPackageV2> {
+    pub fn admitted_package(&self) -> Option<&'a filament_contract_model::CheckedPackageV2> {
         self.input.admitted_package()
     }
 }
@@ -1521,7 +1522,7 @@ struct TransitionKeys {
 /// retains the Bare factory's observation authority with its admitted model.
 enum AdmittedModel {
     Source(StateModel),
-    Package(fsl_package::PreparedProtocolModel),
+    Package(fsl_package_read::PreparedProtocolModel),
 }
 
 impl std::ops::Deref for AdmittedModel {
@@ -1970,8 +1971,7 @@ impl ModelSystem<'_> {
         walk::visit_plan_candidates(self, state, operations, Some(timed_guards), cancel, visitor)
     }
 
-    /// Start the source adapter's single request evaluation session.
-    /// A diagnostic system retains its explicit grant and shared work prefix.
+    /// Start the source adapter's session, retaining any diagnostic grant and work prefix.
     #[implements("FR-226-AC-13")]
     pub fn share_evaluation_meter(&self, limits: ScalarLimits) {
         let meter = match &self.diagnostic_budget {
@@ -2295,7 +2295,7 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
     ) -> Result<
         filament_semantic_value::admission::ObservationAdmission<
-            fsl_package::AdmittedProtocolObservation<'static>,
+            fsl_package_read::evaluation_view::AdmittedProtocolObservation<'static>,
         >,
         filament_semantic_value::catalog::InternalFault,
     > {
@@ -2332,8 +2332,8 @@ impl<'a> ModelSystem<'a> {
             &fsl_semantics::model::observation::Observation,
         ),
         selected: (
-            &fsl_package::BareSlot,
-            &fsl_package::ReaderProtocolProjection,
+            &fsl_package_read::BareSlot,
+            &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
         ),
         frame: fsl_foundation::diagnostic::ProtocolFrame<
             fsl_semantics::model::object_environment::ReferenceOrigins,
@@ -2371,8 +2371,8 @@ impl<'a> ModelSystem<'a> {
             &fsl_semantics::model::observation::Observation,
         ),
         selected: (
-            &fsl_package::BareSlot,
-            &fsl_package::ReaderProtocolProjection,
+            &fsl_package_read::BareSlot,
+            &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
         ),
         frame: fsl_foundation::diagnostic::ProtocolFrame<
             fsl_semantics::model::object_environment::ReferenceOrigins,
@@ -2419,7 +2419,7 @@ impl<'a> ModelSystem<'a> {
         ),
     ) -> Result<
         (
-            &fsl_package::BareWorld,
+            &fsl_package_read::BareWorld,
             &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
         ),
         filament_semantic_value::catalog::InternalFault,
@@ -2458,7 +2458,7 @@ impl<'a> ModelSystem<'a> {
             &ModelSimState,
             &fsl_semantics::model::observation::Observation,
         ),
-    ) -> Result<&'a fsl_package::BarePackage<'a>, filament_semantic_value::catalog::InternalFault>
+    ) -> Result<&'a fsl_package_read::BarePackage<'a>, filament_semantic_value::catalog::InternalFault>
     {
         self.precheck_package_context(current)?;
         self.original_package_owner
@@ -3183,14 +3183,14 @@ impl<'a> ModelSystem<'a> {
             None => match input.source_package() {
                 Some(source) if std::ptr::eq(types, source.checked().scope().types()) => {
                     AdmittedModel::Source(
-                        fsl_package::state_model_with_population_domains_and_type_owner(
+                        fsl_package_read::bare::state_model_with_population_domains_and_type_owner(
                             selections,
                             source.shared_graph(),
                             normalized_models,
                         )?,
                     )
                 }
-                _ => AdmittedModel::Source(fsl_package::state_model_with_population_domains(
+                _ => AdmittedModel::Source(fsl_package_read::bare::state_model_with_population_domains(
                     selections,
                     types,
                     normalized_models,

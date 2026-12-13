@@ -8105,7 +8105,7 @@ mod tests {
         )
         .expect("selects")
         .into_value();
-        let checked = check(
+        let checked = check::<UseEmissionBudget>(
             &parsed,
             fsl_replay_spine::spine::UnitCheckOptions::new(
                 "fixture".to_owned(),
@@ -8118,7 +8118,7 @@ mod tests {
         let emitted = checked
             .as_ref()
             .ok()
-            .map(|staged| package(staged.value(), PackageEmissionLimits::default(), &cancel));
+            .map(|staged| package::<UseEmissionBudget>(staged.value(), PackageEmissionLimits::default(), &cancel));
         (checked, emitted)
     }
 
@@ -8244,7 +8244,7 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(fsl_replay_spine::spine::call::RunRequest::new(
+        let mut outcome = run::<UseEmissionBudget>(fsl_replay_spine::spine::call::RunRequest::new(
             fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
@@ -9963,7 +9963,7 @@ mod tests {
         let packages = fsl_semantics::model::intake::ModelPackageInput::new();
         let compiled = spine(&source, &packages);
         let function = name(&["f"]);
-        let site = fsl_replay_spine::spine::call_site::call_site(
+        let site = fsl_replay_spine::spine::call_site::call_site::<UseEmissionBudget, _>(
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new(AUTHORITY, IDENTITY),
             fsl_replay_spine::spine::call_site::CallSiteUnit::new(
@@ -10314,7 +10314,7 @@ mod tests {
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
             };
-            let mut outcome = run(fsl_replay_spine::spine::call::RunRequest::new(
+            let mut outcome = run::<UseEmissionBudget>(fsl_replay_spine::spine::call::RunRequest::new(
                 fixture_unit(FIXTURE),
                 &fsl_semantics::model::intake::ModelPackageInput::new(),
                 &DependencyInput::default(),
@@ -10359,7 +10359,7 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay_spine::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let mut outcome = run(fsl_replay_spine::spine::call::RunRequest::new(
+        let mut outcome = run::<UseEmissionBudget>(fsl_replay_spine::spine::call::RunRequest::new(
             fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
@@ -10384,7 +10384,7 @@ mod tests {
             supplied: Default::default(),
             ..call
         };
-        let mut outcome = run(fsl_replay_spine::spine::call::RunRequest::new(
+        let mut outcome = run::<UseEmissionBudget>(fsl_replay_spine::spine::call::RunRequest::new(
             fixture_unit(FIXTURE),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),
@@ -10427,7 +10427,7 @@ mod tests {
         .into_value();
         let cancelled = Cancel::new();
         cancelled.cancel(CancelCause::Requested);
-        let result = check(
+        let result = check::<UseEmissionBudget>(
             &parsed,
             fsl_replay_spine::spine::UnitCheckOptions::new(
                 "fixture".to_owned(),
@@ -10876,7 +10876,7 @@ mod tests {
         function: &str,
         cancel: &Cancel,
     ) -> Result<CallOutcome, Box<RunRefusal>> {
-        run(fsl_replay_spine::spine::call::RunRequest::new(
+        run::<UseEmissionBudget>(fsl_replay_spine::spine::call::RunRequest::new(
             fixture_unit(text),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &DependencyInput::default(),

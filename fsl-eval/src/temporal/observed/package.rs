@@ -29,7 +29,7 @@ pub fn evaluate_package_timed_for_use(
     timing: (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
     meter: &mut Meter,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    native_budget: &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+    native_budget: &std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
 ) -> ObservedRun {
     evaluate_package_timed_with_context(
         evaluator,
@@ -98,7 +98,7 @@ fn evaluate_package_timed_with_context(
 #[derive(Clone, Copy)]
 struct PackageUseContext<'a> {
     claim: &'a filament_semantic_value::provenance::OccurrenceKey,
-    budget: &'a std::sync::Mutex<fsl_package::NativeJoinBudget>,
+    budget: &'a std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
 }
 
 fn package_reading(
@@ -106,7 +106,7 @@ fn package_reading(
     position: TemporalPosition,
     evaluation: Result<Evaluation, CallFailure>,
     codes: [&'static str; 2],
-    slot: Option<fsl_package::CheckedUseLocationSlot>,
+    slot: Option<filament_contract_model::CheckedUseLocationSlot>,
 ) -> Result<AtomReading, LetterStop> {
     let result = ObservedLetters::reading(stopped, position, evaluation, codes);
     if result.is_err() {
@@ -168,7 +168,7 @@ impl PackageLetters<'_> {
     #[implements("FR-531-AC-76")]
     fn aggregate_component(
         &mut self,
-        slot: fsl_package::CheckedUseLocationSlot,
+        slot: filament_contract_model::CheckedUseLocationSlot,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<Option<observed_aggregate::Reading>, LetterStop> {
@@ -281,7 +281,7 @@ impl PackageLetters<'_> {
         let formula_ordinal =
             u64::try_from(atom.index()).map_err(|_| fault("raw-formula-position-fits"))?;
         let threshold = match self.aggregate_component(
-            fsl_package::CheckedUseLocationSlot::AggregateThreshold { formula_ordinal },
+            filament_contract_model::CheckedUseLocationSlot::AggregateThreshold { formula_ordinal },
             position,
             meter,
         )? {
@@ -363,7 +363,7 @@ impl PackageAggregateSource<'_, '_> {
     #[implements("FR-194-AC-17", "FR-531-AC-76", "FR-531-AC-77")]
     fn boolean(
         &mut self,
-        slot: fsl_package::CheckedUseLocationSlot,
+        slot: filament_contract_model::CheckedUseLocationSlot,
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<Option<WindowRead<bool>>, LetterStop> {
@@ -399,7 +399,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
     ) -> Result<WindowRead<bool>, LetterStop> {
         Ok(self
             .boolean(
-                fsl_package::CheckedUseLocationSlot::AggregateFilter {
+                filament_contract_model::CheckedUseLocationSlot::AggregateFilter {
                     formula_ordinal: self.formula_ordinal,
                 },
                 position,
@@ -421,7 +421,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
             return Ok(WindowRead::Missing);
         }
         match self.letters.aggregate_component(
-            fsl_package::CheckedUseLocationSlot::AggregateValue {
+            filament_contract_model::CheckedUseLocationSlot::AggregateValue {
                 formula_ordinal: self.formula_ordinal,
             },
             position,
@@ -444,7 +444,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
         meter: &mut Meter,
     ) -> Result<WindowRead<bool>, LetterStop> {
         self.boolean(
-            fsl_package::CheckedUseLocationSlot::AggregatePredicate {
+            filament_contract_model::CheckedUseLocationSlot::AggregatePredicate {
                 formula_ordinal: self.formula_ordinal,
             },
             position,
@@ -474,7 +474,7 @@ impl TemporalLetters for PackageLetters<'_> {
             return self.aggregate(atom, position, meter);
         }
         let (objects, over) = self.subject(position)?;
-        let consuming_slot = fsl_package::CheckedUseLocationSlot::Holds {
+        let consuming_slot = filament_contract_model::CheckedUseLocationSlot::Holds {
             formula_ordinal: u64::try_from(atom.index()).map_err(|_| {
                 LetterStop::Fault(InternalFault::new(
                     "temporal.observed",
@@ -544,7 +544,7 @@ impl TemporalLetters for PackageLetters<'_> {
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
         let (objects, over) = self.subject(position)?;
-        let consuming_slot = fsl_package::CheckedUseLocationSlot::ActivationGuard;
+        let consuming_slot = filament_contract_model::CheckedUseLocationSlot::ActivationGuard;
         let evaluation = if let Some(context) = self.context {
             let mut budget = context.budget.lock().map_err(|_| {
                 LetterStop::Fault(InternalFault::new(
@@ -607,7 +607,7 @@ impl TemporalLetters for PackageLetters<'_> {
         let (objects, over) = self.subject(position)?;
         let mut values = Vec::with_capacity(self.clause.captures().len());
         for (index, (name, _)) in self.clause.captures().iter().enumerate() {
-            let consuming_slot = fsl_package::CheckedUseLocationSlot::Capture {
+            let consuming_slot = filament_contract_model::CheckedUseLocationSlot::Capture {
                 index: u64::try_from(index).map_err(|_| {
                     LetterStop::Fault(InternalFault::new(
                         "temporal.observed",

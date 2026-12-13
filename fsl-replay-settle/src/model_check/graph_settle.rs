@@ -138,6 +138,7 @@ fn settle_shared_state_graph(
                 return Ok(record_of(row_failed(), walks_stopped, method, None, None));
             }
             if let Err(refusal) = StateGraphIdentity::resolve_for_run(
+                fsl_package::provide_package,
                 &subject.simulation,
                 package,
                 claim,

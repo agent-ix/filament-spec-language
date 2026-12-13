@@ -3,3 +3,170 @@
 
 pub mod protocol_premises;
 pub mod protocol_structure;
+
+use filament_contract_model::CheckedPackageEvidence;
+use filament_exact::Cancel;
+#[cfg(feature = "filament-extraction")]
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::{diagnostic::Staged, SourceIdentity};
+use fsl_package::UseEmissionBudget;
+use fsl_package_base::{self as pkg, TemporalClockSelection};
+use fsl_replay_spine::spine::{
+    self,
+    call_requirements::{CallRequirements, RunWithRequirements},
+    call_site::{CallSite, CallSiteRefusal, CallSiteSelection, CallSiteUnit},
+    AdmittedModels, AdmittedUnitList, CallOutcome, CheckSubject, CheckedUnit, CompileRefusal,
+    DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParsedUnitSource,
+    ProfileCatalogInput, ProfileCheckFailure, RequestClocks, RunRefusal, RunRequest,
+    UnitCheckOptions,
+};
+#[cfg(feature = "filament-extraction")]
+use fsl_replay_spine::spine::{
+    CheckLimits, FenceCheckCause, FenceCheckRequest, FenceReport, FilamentFenceCheckCause,
+    NativeFenceReport, NativeFenceRequest,
+};
+use fsl_semantics::model::intake::ModelPackageInput;
+
+/// Run [`spine::check`] with the package writer.
+pub fn check<'a>(
+    subject: impl Into<CheckSubject<'a>>,
+    options: UnitCheckOptions<'_>,
+) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+    spine::check::<UseEmissionBudget>(subject, options)
+}
+
+/// Run [`spine::check_with_profile_catalog`] with the package writer.
+pub fn check_with_profile_catalog<'a>(
+    subject: impl Into<CheckSubject<'a>>,
+    profile_catalog: ProfileCatalogInput<'_>,
+    options: UnitCheckOptions<'_>,
+) -> Result<Staged<CheckedUnit>, ProfileCheckFailure> {
+    spine::check_with_profile_catalog::<UseEmissionBudget>(subject, profile_catalog, options)
+}
+
+/// Run [`spine::check_units`] with the package writer.
+pub fn check_units(
+    admitted: &AdmittedUnitList,
+    options: UnitCheckOptions<'_>,
+) -> Result<Staged<Vec<CheckedUnit>>, FrontEndFailure> {
+    spine::check_units::<UseEmissionBudget>(admitted, options)
+}
+
+/// Run [`spine::package`] with the package writer.
+pub fn package(
+    checked: &CheckedUnit,
+    limits: PackageEmissionLimits,
+    cancel: &Cancel,
+) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
+    spine::package::<UseEmissionBudget>(checked, limits, cancel)
+}
+
+/// Run [`spine::package_with_temporal_selections`] with the package writer.
+pub fn package_with_temporal_selections(
+    checked: &CheckedUnit,
+    selections: &[fsl_package_base::TemporalClockSelection],
+    limits: PackageEmissionLimits,
+    cancel: &Cancel,
+) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
+    spine::package_with_temporal_selections::<UseEmissionBudget>(
+        checked, selections, limits, cancel,
+    )
+}
+
+/// Run [`spine::request_check_selections`] with the package writer.
+pub fn request_check_selections(
+    clocks: &RequestClocks,
+    parsed: &ParsedUnitSource,
+) -> Vec<TemporalClockSelection> {
+    spine::request_check_selections::<UseEmissionBudget>(clocks, parsed)
+}
+
+/// Run [`spine::request_package_selections`] with the package writer.
+pub fn request_package_selections(
+    clocks: &RequestClocks,
+    checked: &CheckedUnit,
+    parsed: &[&ParsedUnitSource],
+) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+    spine::request_package_selections::<UseEmissionBudget>(clocks, checked, parsed)
+}
+
+/// Run [`spine::request_available_package_selections`] with the package writer.
+pub fn request_available_package_selections(
+    clocks: &RequestClocks,
+    checked: &CheckedUnit,
+    parsed: &[&ParsedUnitSource],
+) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+    spine::request_available_package_selections::<UseEmissionBudget>(clocks, checked, parsed)
+}
+
+/// Run [`spine::request_model_selections`] with the package writer.
+pub fn request_model_selections(
+    package: &pkg::CheckedPackage,
+) -> Result<Vec<TemporalClockSelection>, Box<CompileRefusal>> {
+    spine::request_model_selections::<UseEmissionBudget>(package)
+}
+
+/// Run [`spine::admission_evidence`] with the package writer.
+pub fn admission_evidence(
+    models: &AdmittedModels,
+    checked: &CheckedUnit,
+    emitted: &EmittedUnit,
+    imports: fsl_package_base::V2ReadLimits,
+    emit: fsl_package_base::EmitLimits,
+) -> Result<CheckedPackageEvidence, Box<RunRefusal>> {
+    spine::admission_evidence::<UseEmissionBudget>(models, checked, emitted, imports, emit)
+}
+
+/// Run [`spine::run`] with the package writer.
+pub fn run(request: RunRequest<'_>) -> Result<CallOutcome, Box<RunRefusal>> {
+    spine::run::<UseEmissionBudget>(request)
+}
+
+/// Run [`spine::call_requirements::run_with_requirements`] with the package writer.
+pub fn run_with_requirements<T>(
+    request: RunRequest<'_>,
+    read: impl FnOnce(&CheckedUnit, &CallRequirements) -> T,
+) -> Result<(RunWithRequirements, T), Box<RunRefusal>> {
+    spine::call_requirements::run_with_requirements::<UseEmissionBudget, _>(request, read)
+}
+
+/// Run [`spine::call_site::call_site`] with the package writer.
+pub fn call_site<S: CallSiteSelection>(
+    parser: &fsl_cst::ParserContext,
+    source: SourceIdentity,
+    unit: CallSiteUnit<'_>,
+    packages: &ModelPackageInput,
+    dependencies: &DependencyInput,
+    clocks: &spine::RequestClocks,
+    selection: &S,
+) -> Result<CallSite<S::Site>, Box<CallSiteRefusal>> {
+    spine::call_site::call_site::<UseEmissionBudget, _>(
+        parser,
+        source,
+        unit,
+        packages,
+        dependencies,
+        clocks,
+        selection,
+    )
+}
+
+/// Run [`spine::check_fences`] with the package writer.
+#[cfg(feature = "filament-extraction")]
+pub fn check_fences(
+    request: &FenceCheckRequest<'_>,
+    limits: CheckLimits,
+    cancel: &Cancel,
+) -> Result<Staged<FenceReport>, StageFailure<FilamentFenceCheckCause>> {
+    spine::check_fences::<UseEmissionBudget>(request, limits, cancel)
+}
+
+/// Run [`spine::check_native_fences`] with the package writer.
+#[cfg(feature = "filament-extraction")]
+pub fn check_native_fences(
+    request: &NativeFenceRequest<'_>,
+    limits: CheckLimits,
+    cancel: &Cancel,
+) -> Result<Staged<NativeFenceReport>, StageFailure<FenceCheckCause>> {
+    spine::check_native_fences::<UseEmissionBudget>(request, limits, cancel)
+}

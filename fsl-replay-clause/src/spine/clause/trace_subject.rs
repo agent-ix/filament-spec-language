@@ -111,7 +111,7 @@ pub fn run_trace_subject_clause(
         let temporal_selections = temporal_clock_selections(&parsed);
         let models = front_end::select(&parsed, &request.packages, request.limits.model, &cancel)?
             .into_value();
-        let checked = front_end::check(
+        let checked = fsl_replay_engine::spine::check(
             fsl_replay_spine::spine::CheckSubject {
                 parsed: &parsed,
                 execution_points: Some(&fsl_replay_spine::spine::StateClauseExecutionPoints::new()),
@@ -128,7 +128,7 @@ pub fn run_trace_subject_clause(
             },
         )?
         .into_value();
-        let emitted = front_end::package_with_temporal_selections(
+        let emitted = fsl_replay_engine::spine::package_with_temporal_selections(
             &checked,
             &temporal_selections,
             request.limits.package,
@@ -229,7 +229,7 @@ pub fn run_package_trace_subject(request: &PackageTraceSubjectRequest<'_>) -> Cl
         observation_limits: ObservationLimits::default(),
         accounting: request.accounting,
         package: request.package,
-        package_name: request.package.emitted_package_name().unwrap_or_default(),
+        package_name: fsl_package::emitted_package_name(request.package).unwrap_or_default(),
         sources: request.sources,
         progress_capacity: 0,
         emit: fsl_replay_spine::spine::PackageEmissionLimits::default().emit(),
@@ -1631,7 +1631,7 @@ mod tests {
         let models = front_end::select(&parsed, &packages, limits.model, &cancel)
             .expect("no models selected")
             .into_value();
-        let checked = front_end::check(
+        let checked = fsl_replay_engine::spine::check(
             fsl_replay_spine::spine::CheckSubject {
                 parsed: &parsed,
                 execution_points: Some(&fsl_replay_spine::spine::StateClauseExecutionPoints::new()),
@@ -1695,7 +1695,7 @@ mod tests {
         let models = front_end::select(&parsed, &packages, limits.model, &cancel)
             .expect("model selected")
             .into_value();
-        let checked = front_end::check(
+        let checked = fsl_replay_engine::spine::check(
             fsl_replay_spine::spine::CheckSubject {
                 parsed: &parsed,
                 execution_points: Some(&fsl_replay_spine::spine::StateClauseExecutionPoints::new()),

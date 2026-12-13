@@ -43,6 +43,33 @@ pub(crate) use zone_search_fixtures::{
     Checkable, Outcome, INFINITE, SUBJECT, TIMED,
 };
 
+/// Rebuild the first authored claim from the original world, independently of the proof.
+pub(crate) fn proof_inputs(
+    world: &World,
+    limits: CertificateCheckLimits,
+) -> Result<
+    (fsl_replay::ZoneCertificateRequest<'_>, ItemObligation<&'static str>, CertificateCheckLimits),
+    ZoneCertificateRefusal<ItemObligation<&'static str>>,
+> {
+    let simulation = world.request();
+    let request = fsl_replay::ZoneCertificateRequest {
+        subject: fsl_replay::checked_subject(&simulation, Vec::new()).expect("zone package"),
+        package_provision: Ok(Some(crate::timed_world::package_provision(
+            &world.package,
+            simulation.emit,
+        ))),
+        model: "M",
+        max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        item: fsl_replay::CertifiedItem::Clause { claim: claim_occurrence(world) },
+    };
+    let obligation = ItemObligation {
+        subject: SUBJECT,
+        kind: ObligationKind::Authored(claim_occurrence(world)),
+        reductions: Default::default(),
+    };
+    Ok((request, obligation, limits))
+}
+
 /// `Rpc` over `document`, which declares at least its operations, with
 /// `claim` holding any further model text and the temporal clause.
 pub(crate) fn rpc_world(document: &[u8], t: u32, profiles: &str, claim: &str) -> World {

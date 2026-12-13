@@ -14,9 +14,9 @@ use fsl_eval::simulation::protocol::{
     CapacityRefusal, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
     ProtocolTransition, Ra, Sc, StepKind, Tso, UnboundCapacity, Unsupported,
 };
-use fsl_eval::simulation::{ ExpansionStop};
+use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::diagnostic::EncodingRefusal;
-use fsl_package::protocol_view::ViewRefusal;
+use fsl_package_read::protocol_view::ViewRefusal;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 
 /// Stored data for one abstract fairness class: a whole operation class or

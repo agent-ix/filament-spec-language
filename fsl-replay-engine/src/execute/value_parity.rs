@@ -31,7 +31,7 @@ use super::{
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use crate::scalar::{
     evaluated, scalar_agreement, Evaluated, ScalarClaim, ScalarOutcome, ValueClaim, ValueIdentity,
 };
@@ -248,7 +248,7 @@ fn settle(
         &Cancel::new(),
         output_owner,
     )?;
-    let compiled = recompile(&request, packages, &limits)?;
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
     let package = compiled.checked.package();
     let call = select(compiled.own(), function, Claim::ValueParity)?;
     check_identity(&request, package, &call, function)?;

@@ -13,7 +13,7 @@ use std::borrow::Borrow;
 
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
-use fsl_package::ImportViewRefusal;
+use fsl_package_read::ImportViewRefusal;
 use fsl_semantics::model::intake::UnitIntakeCause;
 
 use super::{
@@ -129,6 +129,7 @@ fn group(refusal: &CompileRefusal) -> Group {
                 | ImportViewRefusal::RootEmission { .. }
                 | ImportViewRefusal::Emission { .. }
                 | ImportViewRefusal::ArtifactIdentity { .. }
+                | ImportViewRefusal::DependencyCycle { .. }
                 | ImportViewRefusal::UnheldDependency { .. }
                 | ImportViewRefusal::Evidence { .. } => Group::Setup,
             },

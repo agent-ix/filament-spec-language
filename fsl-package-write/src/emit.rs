@@ -185,15 +185,8 @@ pub fn link_with(
                 .map(|(identity, resolved)| {
                     (
                         identity.clone(),
-                        checked_data::via_selection(
-                            import.identity.clone(),
-                            Arc::clone(checked_data::selected_package(resolved)),
-                        ),
-                        import
-                            .package
-                            .dependency_emission(identity)
-                            .cloned()
-                            .map(Arc::new),
+                        checked_data::via_selection(&import, resolved),
+                        dependency_emission(&import.package, identity).cloned().map(Arc::new),
                     )
                 });
         let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
@@ -214,7 +207,7 @@ pub fn link_with(
         graph,
         dependencies,
         selections,
-        dependency_emissions,
+        request::LinkSnapshot(dependency_emissions),
         direct_imports,
     ))
 }
@@ -242,14 +235,14 @@ pub fn link_with_prepared(
     Ok(package)
 }
 
-/// The imported package's emission, checked to hold complete bytes under the
-/// imported library name. A remembered emission is reused when available.
+/// Reuse or emit complete bytes for the selected graph under its imported name.
 #[cfg(feature = "std")]
+#[implements("FR-640-AC-17")]
 fn check_dependency_emission(
     import: &Import,
     emit: EmitLimits,
 ) -> Result<Arc<Emission>, LinkRefusal> {
-    let emission = match import.package.remembered_emission() {
+    let emission = match remembered_emission(&import.package) {
         Some(emission) => emission,
         None => Arc::new(
             if checked_data::source_use_owner(&import.package).is_some() {
@@ -302,9 +295,11 @@ fn unify(
             })
         };
     }
-    if let Some(linked) = linked {
-        emissions.insert(identity.clone(), linked);
-    }
+    let linked = linked.ok_or_else(|| LinkRefusal::DependencyEmission {
+        identity: identity.clone(),
+        refusal: None,
+    })?;
+    emissions.insert(identity.clone(), linked);
     selections.insert(identity, resolved);
     Ok(())
 }
@@ -598,58 +593,7 @@ fn locate_output_limit(refusal: EmitRefusal, graph: &SourceCheckedGraph) -> Emit
 /// clause's [`NodeKey`], claim occurrence and optional quantified trace, so a
 /// reader finds a declaration's row without wire node identities (FR-522
 
-/// A protocol's result from checked-package emission (FR-383).
-#[derive(Debug)]
-pub enum ProtocolEmissionResult<'a> {
-    /// The declaration emitted its checked clause and owned nodes. The node
-    /// records retain structural operand ids, so a sibling protocol cannot
-    /// change their bytes by shifting package-level index segments.
-    Emitted {
-        /// The authored protocol declaration name.
-        declaration: String,
-        /// The structural identity of the emitted clause.
-        clause_key: NodeKey,
-        /// The protocol-owned semantic nodes in canonical package order,
-        /// with structural operand ids and no package-level index segments.
-        nodes: Vec<serde_json::Value>,
-    },
-    /// The declaration was refused during checking. Independent results are
-    /// retained alongside this refusal.
-    Refused {
-        /// The authored protocol declaration name.
-        declaration: String,
-        /// The declaration's index in the original source unit.
-        source_index: usize,
-        /// The span of the declaration's name.
-        declaration_span: fsl_foundation::Span,
-        /// The first typed refusal attributed to this declaration.
-        refusal: &'a fsl_semantics::check::SemanticCheckRefusal,
-    },
-    /// The protocol could not finish within its shared checking budget.
-    Incomplete {
-        /// The authored protocol declaration name.
-        declaration: String,
-        /// The typed S3 work-limit refusal.
-        limit: fsl_semantics::check::StageLimitCause,
-    },
-}
-
-/// The unit-level result of emitting independent protocol results.
-#[derive(Debug)]
-pub enum ProtocolEmissionAggregate<'a> {
-    /// Every protocol declaration emitted successfully.
-    Emitted,
-    /// At least one protocol was refused; no package is admitted.
-    Refused {
-        /// The first refused protocol's primary record.
-        primary: &'a fsl_semantics::check::SemanticCheckRefusal,
-    },
-    /// No protocol was refused, but at least one is incomplete.
-    Incomplete {
-        /// The first incomplete protocol's typed limit.
-        primary: fsl_semantics::check::StageLimitCause,
-    },
-}
+pub use fsl_package_base::internal::source::{ProtocolEmissionAggregate, ProtocolEmissionResult};
 
 /// Per-protocol results and the aggregate emission decision.
 pub struct ProtocolEmission<'a> {
@@ -5345,7 +5289,7 @@ fn dependency_clock_selections(
     let mut selections = BTreeMap::new();
     let mut pending: Vec<_> = package.dependencies().iter().collect();
     while let Some((identity, dependency)) = pending.pop() {
-        if let Some(emission) = package.dependency_emission(identity) {
+        if let Some(emission) = dependency_emission(package, identity) {
             for binding in emission.temporal_rows().bindings() {
                 if !is_model_binding_name(&binding.clock_name) {
                     selections
@@ -10923,44 +10867,6 @@ pub fn hyper_wrapper(graph: &SourceCheckedGraph, hyper: &NodeKey) -> Result<Node
         .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)
 }
 
-fn canonical_clock_integer(value: &str) -> Option<i64> {
-    let parsed = value.parse::<i64>().ok()?;
-    (parsed.to_string() == value).then_some(parsed)
-}
-
-fn canonical_clock_number(
-    number: &filament_contract_model::ClockExactNumber,
-    positive: bool,
-) -> bool {
-    use filament_contract_model::ClockExactNumber;
-
-    match number {
-        ClockExactNumber::Integer { decimal } => {
-            canonical_clock_integer(decimal).is_some_and(|value| !positive || value > 0)
-        }
-        ClockExactNumber::Rational {
-            numerator,
-            denominator,
-        } => {
-            let Some(numerator) = canonical_clock_integer(numerator) else {
-                return false;
-            };
-            let Some(denominator) = canonical_clock_integer(denominator) else {
-                return false;
-            };
-            if denominator <= 0 || (positive && numerator <= 0) {
-                return false;
-            }
-            let mut left = numerator.unsigned_abs();
-            let mut right = denominator as u64;
-            while right != 0 {
-                (left, right) = (right, left % right);
-            }
-            left == 1
-        }
-    }
-}
-
 fn temporal_clock_invalid_field(
     clock_name: &str,
     clock: &filament_contract_model::ClockConfiguration,
@@ -10969,42 +10875,6 @@ fn temporal_clock_invalid_field(
         return Some("clock_name");
     }
     clock_configuration_invalid_field(clock)
-}
-
-/// The first member of `clock` that is empty, oversized, noncanonical or
-/// outside its declared range (a non-positive `period`, a non-reduced
-/// rational); `None` for a well-formed configuration.
-pub fn clock_configuration_invalid_field(
-    clock: &filament_contract_model::ClockConfiguration,
-) -> Option<&'static str> {
-    use filament_contract_model::ClockConfiguration;
-
-    let valid_name =
-        |value: &str| filament_semantic_value::selection::valid_selection_identity(value);
-    match clock {
-        ClockConfiguration::EventPosition { sequence_authority } => {
-            (!valid_name(sequence_authority)).then_some("sequence_authority")
-        }
-        ClockConfiguration::FixedSample {
-            epoch,
-            period,
-            unit,
-        } => {
-            if !canonical_clock_number(epoch, false) {
-                Some("epoch")
-            } else if !canonical_clock_number(period, true) {
-                Some("period")
-            } else if !valid_name(unit) {
-                Some("unit")
-            } else {
-                None
-            }
-        }
-        ClockConfiguration::TimestampedEvent { timestamp_unit } => {
-            (!valid_name(timestamp_unit)).then_some("timestamp_unit")
-        }
-        ClockConfiguration::Timed { unit } => (!valid_name(unit)).then_some("unit"),
-    }
 }
 
 /// Write the nominal dimension or unit node `nominal` a timed construct
@@ -13428,13 +13298,14 @@ mod value_validity_requirements;
 #[cfg(test)]
 pub(crate) mod tests;
 
-mod clock_selection;
 pub(crate) mod equality_reader;
 /// ADR-014 §4 (TC-440): FSL's extent classification agrees with
 /// IR's `requires-bound` at the pinned IR revision.
 #[cfg(test)]
 mod extent_agreement;
-pub use clock_selection::{clock_kind, is_model_binding_name, profile_clock_kind};
+pub use fsl_package_base::{
+    clock_configuration_invalid_field, clock_kind, is_model_binding_name, profile_clock_kind,
+};
 pub(crate) use fsl_package_base::internal::{IdentityRowSelection, RetainedNodes};
 pub(crate) use fsl_package_base::{
     Emission, EqualityFactWitness, EqualityFactWitnessRow, EqualityOperandTypeRole,
@@ -13453,13 +13324,12 @@ mod timed_model;
 mod use_budget;
 pub use use_budget::UseEmissionBudget;
 
-/// Produce every missing dependency emission before the byte-only reader is
-/// called. Linked emissions are retained verbatim; unlinked packages are
-/// emitted in dependency order with the same limits as the original path.
+/// Supply only the immutable dependency snapshots selected at link time.
+/// A missing snapshot cannot be reconstructed from current source.
 #[implements("FR-640-AC-17")]
 fn provide_closure_emissions(
     root: &CheckedPackage,
-    limits: EmitLimits,
+    _limits: EmitLimits,
     already_admitted: Option<&AdmittedPackages>,
 ) -> Result<BTreeMap<LibraryName, Emission>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
@@ -13469,7 +13339,7 @@ fn provide_closure_emissions(
             if held
                 .insert(
                     identity.clone(),
-                    (&**dependency, root.dependency_emission(identity)),
+                    (&**dependency, dependency_emission(root, identity)),
                 )
                 .is_none()
             {
@@ -13496,6 +13366,10 @@ fn provide_closure_emissions(
                 .ok_or_else(|| ImportViewRefusal::UnheldDependency {
                     identity: identity.clone(),
                 })?;
+        let snapshot = linked.ok_or_else(|| ImportViewRefusal::Emission {
+            package: identity.clone(),
+            refusal: None,
+        })?;
         if !expanded {
             pending.push((identity, true));
             for (dependency, _) in package.direct_dependency_selections().rev() {
@@ -13508,22 +13382,12 @@ fn provide_closure_emissions(
             }
             continue;
         }
-        let emission = match linked {
-            Some(emission) => emission.clone(),
-            None => emit(package, &EmitRequest::new(limits)).map_err(|refusal| {
-                ImportViewRefusal::Emission {
-                    package: identity.clone(),
-                    refusal: Some(Box::new(refusal)),
-                }
-            })?,
-        };
-        emissions.insert(identity, emission);
+        emissions.insert(identity, snapshot.clone());
     }
     Ok(emissions)
 }
 
-/// Read an emitted package and its closure, producing any missing dependency
-/// emissions before entering the reader.
+/// Read an emitted package with the closure selected at link time.
 #[implements("FR-640-AC-17")]
 pub fn read_import_view(
     package: &CheckedPackage,
@@ -13577,7 +13441,7 @@ pub fn provide_closure(
 }
 
 /// Supply the reader evidence with the admitted package of every direct
-/// selection, producing any missing dependency emissions first.
+/// selection, using the original dependency snapshots.
 #[implements("FR-640-AC-17")]
 pub fn supply_closure(
     package: &CheckedPackage,
@@ -13590,8 +13454,7 @@ pub fn supply_closure(
     crate::read::source_read::supply_closure(package, domain_packages, limits, &emissions, evidence)
 }
 
-/// Read an emission and its dependency closure, producing any missing
-/// dependency emissions before entering the byte reader.
+/// Read an emission with the dependency closure selected at link time.
 #[implements("FR-640-AC-17")]
 pub fn read_evaluation_emission<'package>(
     package: &'package CheckedPackage,
@@ -13609,7 +13472,7 @@ pub fn read_evaluation_emission<'package>(
         identity,
         domain_packages,
         limits,
-        &emissions,
+        emissions,
         witnesses,
     )
 }
@@ -13653,14 +13516,15 @@ pub(crate) use use_locations::{
 mod monitor_plan;
 #[cfg(feature = "std")]
 mod provision;
+mod source_writer;
 #[cfg(feature = "std")]
 pub use provision::provide_package;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;
 pub use request::{
-    emit, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, Package, ProtocolResults,
-    RegionResolver,
+    dependency_emission, emit, emitted_package_name, remembered_emission, Analysis, Dependency, EmitPurpose,
+    EmitRequest, Linked, Package, ProtocolResults, RegionResolver,
 };
 use request::{emit_placed, purpose};
 mod reference_sets;

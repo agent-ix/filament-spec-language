@@ -75,7 +75,7 @@ pub fn source_supply(
         let mut dependencies = Vec::new();
         for selected in root.dependency_selections().keys() {
             let (Some(emission), Some(package)) = (
-                root.dependency_emission(selected),
+                crate::dependency_emission(root, selected),
                 read.admitted_packages().shared_package(selected),
             ) else {
                 return Err(SourceSupplyRefusal::Incomplete(

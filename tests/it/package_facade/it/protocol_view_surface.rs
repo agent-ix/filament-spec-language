@@ -49,7 +49,7 @@ fn protocol_view_blocks() -> Vec<(String, String)> {
 
 /// The number of `compile_fail,E0432` doctests that `use` exactly `item`.
 fn unresolved_uses(blocks: &[(String, String)], item: &str) -> usize {
-    let wanted = format!("use fsl_package::protocol_view::{item};");
+    let wanted = format!("use fsl_package_read::protocol_view::{item};");
     blocks
         .iter()
         .filter(|(info, body)| info == "compile_fail,E0432" && body.trim() == wanted)
@@ -76,7 +76,7 @@ fn the_ended_records_are_pinned_as_unresolved_imports() {
         .iter()
         .filter(|(info, body)| {
             info.is_empty()
-                && body.contains("use fsl_package::protocol_view::{ControlOperation, Delivery")
+                && body.contains("use fsl_package_read::protocol_view::{ControlOperation, Delivery")
         })
         .count();
     assert_eq!(control, 1, "the compiling control");

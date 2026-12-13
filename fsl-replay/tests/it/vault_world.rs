@@ -782,6 +782,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         .as_ref()
         .expect("the temporal clause checks");
     let temporal_identity = ClauseIdentity::resolve(
+        fsl_package::provide_package,
         world.package(),
         subject.simulation.packages,
         temporal_clause,
@@ -792,6 +793,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     .expect("the temporal source identity bypasses unsupported I2 function literals");
 
     let hyper_identity = ClauseHyperIdentity::resolve(
+        fsl_package::provide_package,
         world.package(),
         &world.packages,
         world.clause(),
@@ -886,6 +888,7 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
     subject.simulation.input.source_read = Some(held);
     subject.simulation.emit = under;
     let refusal = ClauseIdentity::resolve_for_run(
+        fsl_package::provide_package,
         &subject.simulation,
         world.package(),
         clause,
@@ -2556,6 +2559,7 @@ mod tp4 {
         fn context(&self) -> StateContext {
             let subject = self.world.subject();
             let identity = ClauseIdentity::resolve(
+                fsl_package::provide_package,
                 subject
                     .simulation
                     .source_package()

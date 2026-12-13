@@ -623,6 +623,7 @@ impl<E> PlanRenderFailure<E> {
 ///
 /// Request decoding and outcome rendering remain at the `fsl-command` edge.
 #[implements("FR-1012-AC-12", "FR-1011-AC-1")]
+#[implements("FR-1051-AC-4")]
 pub fn execute_plan_with<T, E>(
     input: PlanExecutionInput<'_>,
     render: impl FnOnce(
@@ -648,6 +649,9 @@ pub fn execute_plan_with<T, E>(
         cancel,
         fault,
     } = input;
+    let subject = fsl_replay::checked_subject(&model, Vec::new()).ok_or_else(|| {
+        PlanRenderFailure::analysis(PlanModelError::InvalidCheckedPlan("missing plan subject"))
+    })?;
     let system =
         admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;
     let policies = select_plan_policies(package, synthesis, lengths, policy_names).map_err(
@@ -665,7 +669,7 @@ pub fn execute_plan_with<T, E>(
         .map_err(PlanExecutionError::PolicyPopulation)
         .map_err(PlanRenderFailure::analysis)?;
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
-        package,
+        subject,
         synthesis,
         policies.clone(),
         crate::plan_source::checker_stop_cause,

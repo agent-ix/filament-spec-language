@@ -1014,11 +1014,11 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
 
     use fsl_replay::settle::zone_check::settle_timed_refinement;
     use fsl_replay::{
-        CertificateLocus, CertificateRejection, CertificateRule, InconclusiveCause, TerminalValue,
-        ZoneCertificateVerdict,
+        CertificateLocus, CertificateMember, CertificateRule, InconclusiveCause, TerminalValue,
     };
 
-    let outcome = check(&polling(false, false));
+    let world = polling(false, false);
+    let mut outcome = check(&world);
     assert!(matches!(
         outcome.liveness,
         Some(TimedLivenessHalf::Checked(
@@ -1031,15 +1031,15 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
         panic!("no lasso is replayed")
     };
 
-    let rejection = CertificateRejection {
-        rule: CertificateRule::BadState,
-        at: CertificateLocus::ZoneNode { node: 0 },
+    let TimedSafetyOutcome::Holds { certificate, .. } = &mut outcome.safety else {
+        panic!("the original safety proof holds");
     };
+    certificate.initials.clear();
     let record = settle_timed_refinement(
         &outcome,
         &mut output_admission,
         &Cancel::new(),
-        |_| Ok(ZoneCertificateVerdict::Rejected(rejection)),
+        || Ok((certificate_request(&world), obligation(&world), Default::default())),
         no_replay,
     )
     .expect("the fixture native construction succeeds");
@@ -1048,10 +1048,10 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
     else {
         panic!("the safety rejection must retain its original typed locus: {record:?}");
     };
-    assert_eq!(*rule, CertificateRule::BadState);
+    assert_eq!(*rule, CertificateRule::Malformed);
     assert!(matches!(
         at.as_locus(),
-        CertificateLocus::ZoneNode { node: 0 }
+        CertificateLocus::CertificateMember(CertificateMember::Initials)
     ));
 }
 

@@ -39,7 +39,7 @@ pub enum WalkDisagreement {
     /// The role need not merge the decision.
     NotMustMerge,
     /// A step is not an admitted successor.
-    StepNotSuccessor(fsl_package::protocol_view::PortRef),
+    StepNotSuccessor(fsl_package_read::protocol_view::PortRef),
     /// A path does not end at its stated action.
     ActionMismatch,
     /// A path leaves its stated branch.

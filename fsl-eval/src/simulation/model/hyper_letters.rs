@@ -20,7 +20,7 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::CallFailure;
 use filament_exact::{Meter, ObjectReference, Value};
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
 

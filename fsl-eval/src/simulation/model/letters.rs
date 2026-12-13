@@ -61,7 +61,7 @@ pub enum LettersRefusal {
     PackageCaptureReads(#[from] FootprintRefusal),
     /// A package hyper reference literal projection could not be admitted.
     #[error("package hyper reference literal projection was refused: {0:?}")]
-    PackageHyperReferenceProjection(fsl_package::BareClauseRefusal),
+    PackageHyperReferenceProjection(fsl_package_read::BareClauseRefusal),
     /// The checked hyper clause has no package occurrence to authenticate.
     #[error("the checked hyper clause has no package occurrence")]
     HyperClauseOccurrenceMissing,
@@ -174,7 +174,7 @@ pub struct ClauseLetters<'s, 'a> {
     observations: Cell<u64>,
     /// Original package call stop, retained beyond the letter engine boundary.
     call_failure: RefCell<Option<filament_eval::CallFailure>>,
-    use_failure: RefCell<Option<fsl_package::occurrence_source::UseSourceRefusal>>,
+    use_failure: RefCell<Option<fsl_package_read::occurrence_source::UseSourceRefusal>>,
 }
 
 /// The clause a [`ClauseLetters`] reads: the source route's checked node, or
@@ -414,7 +414,7 @@ impl<'a> ModelSystem<'a> {
         let Some(package) = self.input().admitted_package() else {
             return StepReads::Unknown;
         };
-        let bare = fsl_package::BarePackage::new(package);
+        let bare = fsl_package_read::BarePackage::new(package);
         let Some(clause) = package
             .resolved_graph()
             .nodes
@@ -542,7 +542,7 @@ impl ClauseLetters<'_, '_> {
     }
 
     /// Take the original consuming-use refusal before the engine stop is interpreted.
-    pub fn take_use_failure(&self) -> Option<fsl_package::occurrence_source::UseSourceRefusal> {
+    pub fn take_use_failure(&self) -> Option<fsl_package_read::occurrence_source::UseSourceRefusal> {
         self.use_failure.borrow_mut().take()
     }
 

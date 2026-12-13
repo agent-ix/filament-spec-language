@@ -12,7 +12,8 @@ use super::frame_replay::unit_for;
 use super::state_clause_replay;
 use super::*;
 use fsl_replay_spine::spine::{CallOutcome, CallRefusal, OperationName};
-use fsl_replay_spine::spine::call_site::{call_site, CallSite, CallSiteRefusal, OperationSite};
+use fsl_replay_engine::spine::call_site;
+use fsl_replay_spine::spine::call_site::{CallSite, CallSiteRefusal, OperationSite};
 use fsl_foundation::QualifiedName;
 use filament_exact::{Integer, ValueType};
 

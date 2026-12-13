@@ -13,7 +13,7 @@
 use filament_checked::model::expression::ExpressionRecord;
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{Meter, ObjectReference, Outcome, Rational, Value};
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::observed::HoldsStop;

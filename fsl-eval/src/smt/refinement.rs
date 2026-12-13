@@ -44,7 +44,7 @@ use std::rc::Rc;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::NodeKey;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};

@@ -288,7 +288,7 @@ pub(super) enum SetupStop {
     Native(Box<super::native::Stop>),
     Point(fsl_foundation::budget::DiagnosticProjectionError),
 
-    Preparation(fsl_package::BareProtocolPreparationError),
+    Preparation(fsl_package_read::BareProtocolPreparationError),
 
     Universe(crate::simulation::model::UniverseError),
 }
@@ -499,7 +499,7 @@ pub(super) fn prepare_package_points<'a>(
 #[implements("FR-226-AC-13")]
 fn add_package_projection_points<'a>(
     points: &mut crate::value::PreparedDiagnosticPoints<'a>,
-    projection: &'a fsl_package::ReaderProtocolProjection,
+    projection: &'a fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     producers: &mut Producers<'_>,
     session: filament_eval::SessionLimits,
 ) -> Result<(), super::native::Stop> {

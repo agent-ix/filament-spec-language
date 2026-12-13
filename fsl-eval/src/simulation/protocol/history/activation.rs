@@ -88,7 +88,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn with_program<T>(
-        run: impl FnOnce(&ModelSystem<'_>, &Program<'_>, &fsl_package::CheckedPackage) -> T,
+        run: impl FnOnce(&ModelSystem<'_>, &Program<'_>, &fsl_package_base::CheckedPackage) -> T,
     ) -> T {
         let world = World::with_profiles(
             &Model {
@@ -130,7 +130,7 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
     fn actual_start(
         model: &ModelSystem<'_>,
         program: &Program<'_>,
-        package: &fsl_package::CheckedPackage,
+        package: &fsl_package_base::CheckedPackage,
         producers: &mut Producers<'_>,
         trigger: bool,
     ) -> Result<start::Started, ProjectionStop> {

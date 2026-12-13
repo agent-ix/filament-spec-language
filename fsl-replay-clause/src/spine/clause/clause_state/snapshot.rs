@@ -89,7 +89,7 @@ impl<'a> ClauseState<'a> {
             observation_limits: self.open.limits.observation,
             accounting: self.open.limits.accounting,
             package: self.package,
-            package_name: self.package.emitted_package_name().unwrap_or_default(),
+            package_name: fsl_package::emitted_package_name(self.package).unwrap_or_default(),
             sources: self.open.sources,
             progress_capacity: self.open.limits.covered_positions,
             emit: fsl_replay_spine::spine::PackageEmissionLimits::default().emit(),

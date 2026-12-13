@@ -141,7 +141,7 @@ pub mod monitor_root;
 pub mod plan;
 pub mod plan_adapter;
 pub mod plan_search;
-pub mod plan_source;
+pub(crate) mod plan_source;
 pub mod protocol_analysis;
 pub mod provider;
 pub mod schedulability;

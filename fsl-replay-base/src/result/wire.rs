@@ -27,7 +27,7 @@ use fsl_foundation::expression_location_wire::ExpressionLocationWire;
 #[cfg(test)]
 use fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire;
 use fsl_foundation::witness::SeparationStep;
-use fsl_package::CheckedPackage;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::CheckedHybridModel;
 use ix_trace_rs::{implements, string_edge};
 use serde::{Deserialize, Deserializer, Serialize};

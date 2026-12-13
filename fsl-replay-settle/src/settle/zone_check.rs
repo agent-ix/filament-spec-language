@@ -5,11 +5,14 @@
 //! A `Holds` outcome settles `proved` only after the core's checker of its
 //! zone certificate (FR-245) accepts it, and a `Violated` outcome settles
 //! `refuted` only through its replay (FR-237) against the package the run
-//! checked. The caller supplies both: `check` runs the certificate checker
-//! and `replay` the replay.
+//! checked. The caller provides the original subject and replay operation.
+//! Settlement alone submits the stored proof to the certificate checker.
 
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
-use fsl_replay_certificate_check::certificate::zone_certificate::{read_stored_certificate, StoredZoneCertificate};
+use fsl_replay_base::limits::CertificateCheckLimits;
+use fsl_replay_certificate_check::certificate::zone_certificate::{
+    check_zone_certificate, read_stored_certificate, StoredZoneCertificate, ZoneCertificateRequest,
+};
 use crate::model_check::refinement_settle::undetermined_cause;
 use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue, UnavailabilityCause};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
@@ -166,10 +169,33 @@ impl ZoneCheckRecord {
     }
 }
 
+/// Original subject, obligation and checker limits, supplied lazily for a proof.
+/// Only settlement selects the certificate and invokes the checker.
+type CheckInputs<'a, S> = Result<
+    (ZoneCertificateRequest<'a>, ItemObligation<S>, CertificateCheckLimits),
+    ZoneCertificateRefusal<ItemObligation<S>>,
+>;
+
+/// Read the stored shape before requesting the provision, preserving refusal order.
+#[implements("FR-235-AC-2", "FR-430-AC-8")]
+fn settle_certificate<'a, S: Clone + Eq>(
+    stored: &StoredZoneCertificate<ItemObligation<S>>,
+    inputs: impl FnOnce() -> CheckInputs<'a, S>,
+    non_zeno: Option<NonZeno>,
+    cancel: &Cancel,
+    owner: &mut OutputAdmission,
+) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
+    let proof = checked_form(stored)?;
+    let verdict = inputs().and_then(|(request, item, limits)| {
+        check_zone_certificate(request, &item, &proof, limits, cancel)
+    });
+    certified(verdict, non_zeno, owner)
+}
+
 /// FR-235: settle `item` as one terminal record. The map is exhaustive with
 /// no `_` arm:
 ///
-/// - V-1: `Holds` whose certificate `check` accepts is
+/// - V-1: `Holds` whose certificate the core accepts is
 ///   `Proved{ZoneCertified, Certified}`, `closed-scope`;
 /// - V-6: a rejected certificate is `Inconclusive(CertificateRejected)`,
 ///   and one the checker refuses as naming another item or identity is
@@ -192,14 +218,27 @@ impl ZoneCheckRecord {
 ///   and a reduction EN-6 does not apply is `UnsupportedReduction`;
 /// - FR-160: a symmetry-reduced `Holds` is `Proved{Reduced, Uncertified}`,
 ///   and `SymmetryBroken` is `Inconclusive`.
+///
+/// A caller supplies the original inputs and cannot substitute a verdict.
+///
+/// ```compile_fail,E0593
+/// use filament_exact::Cancel;
+/// use fsl_foundation::budget::OutputAdmission;
+/// use fsl_replay_certificate_check::certificate::zone_certificate::ZoneCertificateVerdict;
+/// use fsl_replay_settle::settle::zone_check::{settle_zone_check, ZoneItem};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-235-AC-2")]
+/// fn substitute(item: ZoneItem<'_, &'static str>, owner: &mut OutputAdmission) {
+///     let _ = settle_zone_check(item, owner, &Cancel::new(),
+///         |_| Ok(ZoneCertificateVerdict::Accepted), |_, _| unreachable!());
+/// }
+/// ```
 #[implements("FR-235-AC-1", "FR-235-AC-2", "FR-235-AC-3")]
-pub fn settle_zone_check<S: Clone>(
+pub fn settle_zone_check<'a, S: Clone + Eq>(
     item: ZoneItem<'_, S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    check: impl FnOnce(
-        &ZoneCertificate<ItemObligation<S>>,
-    ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
+    inputs: impl FnOnce() -> CheckInputs<'a, S>,
     replay: impl FnOnce(
         &TemporalCounterexample,
         &mut OutputAdmission,
@@ -218,11 +257,9 @@ pub fn settle_zone_check<S: Clone>(
         ZoneItem::Outcome(outcome) => outcome,
     };
     Ok(match outcome {
-        ZoneCheckOutcome::Holds { certificate, .. } => certified(
-            check(&checked_form(certificate)?),
-            certificate.non_zeno,
-            output_owner,
-        )?,
+        ZoneCheckOutcome::Holds { certificate, .. } => {
+            settle_certificate(certificate, inputs, certificate.non_zeno, cancel, output_owner)?
+        }
         // FR-160 (FSpec FR-430): a symmetry-reduced proof, which no core
         // checker reads. FR-235's map has no reduced row (spec gap
         // STD-493); FR-160's is used.
@@ -476,13 +513,11 @@ fn certified<O>(
 /// lasso; an `Unsupported` one is V-8 with its cause (ADR-020 AX-5); and
 /// otherwise it takes the safety half's rows.
 #[implements("FR-430-AC-8", "FR-144-AC-4")]
-pub fn settle_timed_refinement<S: Clone>(
+pub fn settle_timed_refinement<'a, S: Clone + Eq>(
     outcome: &TimedRefinementOutcome<S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    check: impl FnOnce(
-        &ZoneCertificate<ItemObligation<S>>,
-    ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
+    inputs: impl FnOnce() -> CheckInputs<'a, S>,
     replay: impl FnOnce(
         &TemporalCounterexample,
         &mut OutputAdmission,
@@ -490,13 +525,13 @@ pub fn settle_timed_refinement<S: Clone>(
 ) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let liveness = match (&outcome.safety, &outcome.liveness) {
         (TimedSafetyOutcome::Holds { certificate, .. }, Some(liveness)) => {
-            let safety = certified(check(&checked_form(certificate)?), None, output_owner)?;
+            let safety = settle_certificate(certificate, inputs, None, cancel, output_owner)?;
             if !matches!(safety.value.native_value(), TerminalValue::Proved { .. }) {
                 return Ok(safety);
             }
             liveness
         }
-        (safety, _) => return timed_safety(safety, output_owner, cancel, check, replay),
+        (safety, _) => return timed_safety(safety, output_owner, cancel, inputs, replay),
     };
     Ok(match liveness {
         // No core checker covers the liveness half (ADR-020 CT-4).
@@ -531,13 +566,11 @@ pub fn settle_timed_refinement<S: Clone>(
 
 /// The safety half's record, by FR-144's rows over EN-6's causes.
 #[implements("FR-430-AC-8")]
-fn timed_safety<S: Clone>(
+fn timed_safety<'a, S: Clone + Eq>(
     outcome: &TimedSafetyOutcome<S>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    check: impl FnOnce(
-        &ZoneCertificate<ItemObligation<S>>,
-    ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
+    inputs: impl FnOnce() -> CheckInputs<'a, S>,
     replay: impl FnOnce(
         &TemporalCounterexample,
         &mut OutputAdmission,
@@ -545,7 +578,7 @@ fn timed_safety<S: Clone>(
 ) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     Ok(match outcome {
         TimedSafetyOutcome::Holds { certificate, .. } => {
-            return certified(check(&checked_form(certificate)?), None, output_owner)
+            return settle_certificate(certificate, inputs, None, cancel, output_owner)
         }
         TimedSafetyOutcome::Violated { counterexample, .. } => {
             return violated(counterexample, replay, output_owner)
@@ -657,6 +690,46 @@ mod tests {
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
     use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-235-AC-2", "FR-430-AC-8")]
+    fn rejected_and_stopped_checks_keep_their_exact_locus_and_bound() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1024,
+            output_bytes: 1024,
+        });
+        for at in [CertificateLocus::Entry { index: 0 }, CertificateLocus::ZoneNode { node: 0 }] {
+            let entry = matches!(&at, CertificateLocus::Entry { .. });
+            let verdict = ZoneCertificateVerdict::Rejected(CertificateRejection {
+                rule: CertificateRule::BadState,
+                at,
+            });
+            let record = certified::<()>(Ok(verdict), None, &mut owner).expect("retained rejection");
+            let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+                record.value.native_value()
+            else {
+                panic!("the rejection retains its locus");
+            };
+            assert_eq!(*rule, CertificateRule::BadState);
+            if entry {
+                assert!(matches!(at.as_locus(), CertificateLocus::Entry { index: 0 }));
+            } else {
+                assert!(matches!(at.as_locus(), CertificateLocus::ZoneNode { node: 0 }));
+            }
+        }
+        let stop = ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ZoneMaxSymbolicStates,
+            value: 9,
+            required: None,
+        });
+        let record = certified::<()>(Ok(stop), None, &mut owner).expect("retained stop");
+        assert!(matches!(record.value.incomplete_cause(), Some(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ZoneMaxSymbolicStates,
+            value: 9,
+            required: None,
+        })));
+    }
 
     #[test]
     fn replay_materialization_denial_keeps_its_native_owner_failure() {

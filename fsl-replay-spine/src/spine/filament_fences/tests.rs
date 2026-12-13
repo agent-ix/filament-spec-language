@@ -121,7 +121,7 @@ fn run(
         artifacts: &metadata,
         alias: "Accounts",
     };
-    check_fences(&request, limits, cancel).map(|staged| staged.into_value())
+    check_fences::<fsl_package::UseEmissionBudget>(&request, limits, cancel).map(|staged| staged.into_value())
 }
 
 fn clauses() -> Vec<(&'static str, &'static str)> {

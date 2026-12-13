@@ -13,8 +13,8 @@ impl<'a> From<&'a dyn fsl_eval::simulation::model::ModelEvaluator> for PackageEv
     }
 }
 
-impl<'a, 'p> From<&'a fsl_package::BarePackage<'p>> for PackageEvaluator<'a> {
-    fn from(inner: &'a fsl_package::BarePackage<'p>) -> Self {
+impl<'a, 'p> From<&'a fsl_package_read::BarePackage<'p>> for PackageEvaluator<'a> {
+    fn from(inner: &'a fsl_package_read::BarePackage<'p>) -> Self {
         Self { inner }
     }
 }
