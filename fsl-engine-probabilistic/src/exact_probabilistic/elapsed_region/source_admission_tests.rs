@@ -76,7 +76,7 @@ fn source_constructor_preserves_consumed_storage_before_graph_allocation<
     );
     assert!(
         matches!(result, Err(ProductRefusal::Stopped(ProductStop::Limit {
-        limit: fsl_replay_base::model_check::limits::ModelCheckLimit::CertificateMaxWorkingBytes, value,
+        limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes, value,
     })) if value == limits.document.storage_bytes)
     );
     assert_eq!(storage, limits.document.storage_bytes);
@@ -194,7 +194,7 @@ fn source_constructor_keeps_both_stricter_storage_ceilings<'model, S: Scenario<'
         assert!(matches!(
             result,
             Err(ProductRefusal::Stopped(ProductStop::Limit {
-                limit: fsl_replay_base::model_check::limits::ModelCheckLimit::CertificateMaxWorkingBytes,
+                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes,
                 value: 1,
             }))
         ));

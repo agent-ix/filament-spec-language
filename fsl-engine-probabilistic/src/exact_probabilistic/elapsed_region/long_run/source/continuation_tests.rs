@@ -351,7 +351,7 @@ fn general_ready_source_qualification_keeps_original_spent_storage_and_late_canc
                 } else {
                     assert!(matches!(result, Err(Error::Product(ProductRefusal::Stopped(
                         crate::exact_probabilistic::ProductStop::Limit {
-                            limit: fsl_replay_base::model_check::limits::ModelCheckLimit::CertificateMaxWorkingBytes, value,
+                            limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::CertificateMaxWorkingBytes, value,
                         }))) if value == paid));
                 }
                 assert_eq!(*storage, paid);
