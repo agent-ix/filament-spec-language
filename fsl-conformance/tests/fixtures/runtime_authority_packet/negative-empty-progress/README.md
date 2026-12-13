@@ -8,7 +8,7 @@ The source and model are copies of the independently authored raw inputs describ
 
 ## Full expected-field derivation
 
-Immutable observation owner: `filament-observation` commit `1e4c2d27729ca86d614c00e9961ffb6734f23855`, as selected by the runtime worktree Cargo.toml. `src/authority/admission.rs` blob `5a56426b73937a02f41dc8aa1265f684c846f404`; `src/authority/common.rs` blob `944e193e9ca0f5a40d32f64230601cc18b0df7c3`.
+Immutable observation owner: `filament-observation` commit `1e4c2d27729ca86d614c00e9961ffb6734f23855`, as selected by the runtime worktree Cargo.toml. `src/authority/admission.rs` blob `5a56426b73937a02f41dc8aa1265f684c846f404`; `fsl-jit/tests/it/common.rs` blob `944e193e9ca0f5a40d32f64230601cc18b0df7c3`.
 
 1. `admission::admit_progress`, lines261–281, calls generic preflight before `decode::<RequestWire>(request_bytes, AdmissionStage::Request)`. The two ASCII bytes `{}` are valid UTF-8 and valid JSON. `common::preflight_with_profile` lines1550–1588 and `Scanner::value/object/charge_depth` lines1617–1658/1766–1777 show depth1, no members, and two bytes accepted within chosen limits. No event-input branch executes because events is absent.
 2. `RequestWire` (admission.rs lines620–642) requires `contract`, package, producer, binding and the other nonoptional members. `{}` therefore fails deserialization as missing required fields, a serde Data error. `decode` lines1018–1035 maps Data to `ErrorCode::InvalidSelection`, stage remains Request, detail is the literal `input does not match the closed admission shape`. ErrorCode::as_str in common.rs maps it to `QOBS-AUTH-INVALID-SELECTION`.
@@ -21,7 +21,7 @@ Exact runtime source SHA256s used only as observation field/API/control-flow evi
 
 ## Input and codec provenance
 
-Original source/model/target/read caps/order cap/source identity/package/clause/locus are grounded in the immutable original RUN006 helpers listed in `../proposal.md`. Rational0/1 and1/500 are hand-reduced exact values; no decimal rounding occurs. `ExactRational`'s existing rational tagged JSON codec is used. Structural NodeId follows `filament-exact` commit `36ac251c28d5f67e2efce4e594fd331b974a6fc1`, `src/node_wire.rs` documented exact package/path/ordinal object, consumed by the public `fsl-foundation::node_wire::NodeId` re-export. The independent selection is only constructor-valid input; no producer-derived structural selection was copied.
+Original source/model/target/read caps/order cap/source identity/package/clause/locus are grounded in the immutable original RUN006 helpers listed in `../proposal.md`. Rational0/1 and1/500 are hand-reduced exact values; no decimal rounding occurs. `ExactRational`'s existing rational tagged JSON codec is used. Structural NodeId follows `filament-exact` commit `36ac251c28d5f67e2efce4e594fd331b974a6fc1`, `fsl-foundation/src/node_wire.rs` documented exact package/path/ordinal object, consumed by the public `fsl-foundation::node_wire::NodeId` re-export. The independent selection is only constructor-valid input; no producer-derived structural selection was copied.
 
 ## Remaining qualification boundary
 
