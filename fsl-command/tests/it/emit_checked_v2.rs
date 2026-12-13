@@ -17,6 +17,7 @@ use filament_contract_model::{
 use fsl_command::package_inputs::{emit, run, Error, Request};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use crate::package_inputs_helpers::{producer_bytes, read_back};
 
 fn args(items: &[&Path]) -> Vec<OsString> {
     items
@@ -48,39 +49,10 @@ fn spine_model_source(directory: &Path) -> PathBuf {
     path
 }
 
-/// IR's strict read of `bytes`, supplied `documents` as domain evidence.
-pub(crate) fn read_back(bytes: &[u8], documents: &[&[u8]]) -> CheckedPackageV2 {
-    let wire: Value = serde_json::from_slice(bytes).expect("the output is JSON");
-    assert_eq!(wire["contract_version"], "filament.checked-package/v2");
-    let mut evidence = CheckedPackageEvidence::new();
-    for feature in wire["lock"]["required_features"].as_array().unwrap() {
-        evidence.support_feature(feature.as_str().unwrap());
-    }
-    for (identity, document) in fsl_model_intake::package_input(documents.iter().copied())
-        .unwrap()
-        .iter()
-    {
-        evidence
-            .insert_domain_package_document(
-                identity.as_str(),
-                document.to_json_bytes().into_boxed_slice(),
-            )
-            .expect("a fresh evidence key");
-    }
-    match CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence) {
-        CheckedPackageV2ReadResult::Admitted(package) => *package,
-        other => panic!("strict IR admission failed: {other:?}"),
-    }
-}
-
 /// The package name the oracle derives from the source label.
 fn producer_name(path: &Path) -> String {
     format!("source:{}", path.display())
 }
-
-#[path = "../../../tests/support/package_inputs_helpers.rs"]
-mod helpers;
-pub(crate) use helpers::{producer_bytes, read_back};
 
 /// The checked-package v2 bytes of the spine fixtures, from the runnable
 /// output, are the producer's bytes and read back admitted; `--out` writes the
@@ -91,7 +63,7 @@ fn the_output_is_the_producers_bytes_and_reads_back() {
     let document = crate::support::spine_model::DOCUMENT;
     let directory = tempfile::tempdir().unwrap();
     let out = directory.path().join("package.json");
-    let model = Path::new("tests/fixtures/spine-model.semantic-ir.json");
+    let model = Path::new(SPINE_MODEL);
     let program = spine_model_source(directory.path());
     let program = program.as_path();
     let oracle_name = producer_name(program);
@@ -114,12 +86,30 @@ fn the_output_is_the_producers_bytes_and_reads_back() {
     assert_eq!(std::fs::read(&out).unwrap(), stdout);
 }
 
-const SWITCH_MODEL: &str = "examples/switch-transition/switch.semantic-ir.json";
-const SWITCH_SOURCE: &str = "examples/switch-transition/switch.native";
+const SPINE_MODEL: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/fixtures/spine-model.semantic-ir.json"
+);
+const SPINE_COMPILE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/fixtures/spine-compile.native"
+);
+const SWITCH_MODEL: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../examples/switch-transition/switch.semantic-ir.json"
+);
+const SWITCH_SOURCE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../examples/switch-transition/switch.native"
+);
+const SWITCH_ADJUST: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../examples/switch-transition/adjust.native"
+);
 
 /// The switch source.
 fn switch_source() -> String {
-    std::fs::read_to_string("examples/switch-transition/switch.native").unwrap()
+    std::fs::read_to_string(SWITCH_SOURCE).unwrap()
 }
 
 /// The FSL-owned Boolean Switch pair (`examples/switch-transition/`): the
@@ -129,8 +119,8 @@ fn switch_source() -> String {
 /// by shape and not by a frozen id.
 #[test]
 fn the_switch_example_pair_emits_a_transition_and_is_admitted() {
-    let model = Path::new("examples/switch-transition/switch.semantic-ir.json");
-    let program = Path::new("examples/switch-transition/switch.native");
+    let model = Path::new(SWITCH_MODEL);
+    let program = Path::new(SWITCH_SOURCE);
     let document = std::fs::read(model).unwrap();
     let source = switch_source();
     let mut command = strings(&["--package-name", &producer_name(program), "--model"]);
@@ -597,7 +587,7 @@ fn the_switch_transition_reads_back_typed_subject_input_post_claim_and_source() 
     // asserted: that its bytes are a fixed point of read then write.
     let written = encode(&package);
     let again = read_back(&written, &[&document]);
-    assert_eq!(again.checker_record(), package.checker_record());
+    assert_eq!(again.graph(), package.graph());
     assert_eq!(again.source_map(), package.source_map());
     assert_eq!(again.checked_term_data(), package.checked_term_data());
     assert_eq!(again.requirement_items(), package.requirement_items());
@@ -655,7 +645,7 @@ fn encode(read: &CheckedPackageV2) -> Vec<u8> {
     filament_contract_model::encode_checked_package_v2_with_requirement_items(
         read.name(),
         read.lock(),
-        &read.checker_record().to_owned_wire(),
+        &read.graph().to_owned_wire(),
         filament_contract_model::CheckedPackageSourceCorrespondenceRef {
             source_map: read.source_map(),
             refinement_step_rows: read.refinement_step_rows(),
@@ -850,7 +840,7 @@ fn a_refused_source_writes_nothing_and_exits_nonzero() {
 fn the_size_ceiling_is_exact_and_over_cap_inputs_refuse_explicitly() {
     use fsl_foundation::source::MAX_SOURCE_BYTES;
     let directory = tempfile::tempdir().unwrap();
-    let mut text = std::fs::read_to_string("tests/fixtures/spine-compile.native").unwrap();
+    let mut text = std::fs::read_to_string(SPINE_COMPILE).unwrap();
     assert!(text.len() < MAX_SOURCE_BYTES);
     text.push('\n');
     text.push_str(&" ".repeat(MAX_SOURCE_BYTES - text.len()));
@@ -896,8 +886,8 @@ fn the_size_ceiling_is_exact_and_over_cap_inputs_refuse_explicitly() {
 /// each write no bytes and exit nonzero.
 #[test]
 fn accepted_execution_points_are_emitted_and_bad_points_refuse() {
-    let model = Path::new("examples/switch-transition/switch.semantic-ir.json");
-    let program = Path::new("examples/switch-transition/switch.native");
+    let model = Path::new(SWITCH_MODEL);
+    let program = Path::new(SWITCH_SOURCE);
     let document = std::fs::read(model).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let points = |text: &str| {
@@ -989,7 +979,7 @@ fn accepted_execution_points_are_emitted_and_bad_points_refuse() {
 /// example source plus a second clause, both over operation `set`.
 #[test]
 fn several_accepted_execution_points_each_reach_their_clause() {
-    let model = Path::new("examples/switch-transition/switch.semantic-ir.json");
+    let model = Path::new(SWITCH_MODEL);
     let document = std::fs::read(model).unwrap();
     let source = switch_source() + "pre Q0 using v on M::Switch::set { true }\n";
     let directory = tempfile::tempdir().unwrap();
@@ -1035,12 +1025,12 @@ fn an_over_cap_points_file_is_refused_explicitly() {
     std::fs::write(&points, vec![b' '; MAX_SOURCE_BYTES + 1]).unwrap();
     let mut command = strings(&["--package-name", PACKAGE_NAME, "--model"]);
     command.extend(args(&[Path::new(
-        "examples/switch-transition/switch.semantic-ir.json",
+        SWITCH_MODEL,
     )]));
     command.extend(strings(&["--execution-points"]));
     command.extend(args(&[&points]));
     command.extend(args(&[Path::new(
-        "examples/switch-transition/switch.native",
+        SWITCH_SOURCE,
     )]));
     let mut stdout = Vec::new();
     let refusal = run(&command, &mut stdout).expect_err("an over-cap points file");
@@ -1057,7 +1047,7 @@ fn an_over_cap_points_file_is_refused_explicitly() {
 #[test]
 fn the_adjust_operation_emits_distinct_pre_and_post_clauses_with_their_points() {
     let model = Path::new(SWITCH_MODEL);
-    let program = Path::new("examples/switch-transition/adjust.native");
+    let program = Path::new(SWITCH_ADJUST);
     let document = std::fs::read(model).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("points.json");
@@ -1097,7 +1087,7 @@ fn the_adjust_operation_emits_distinct_pre_and_post_clauses_with_their_points() 
 /// execution point (`null` when unbound) of every state clause node, sorted.
 fn adjust_points_with_only(points: &str) -> Vec<String> {
     let model = Path::new(SWITCH_MODEL);
-    let program = Path::new("examples/switch-transition/adjust.native");
+    let program = Path::new(SWITCH_ADJUST);
     let document = std::fs::read(model).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("points.json");
