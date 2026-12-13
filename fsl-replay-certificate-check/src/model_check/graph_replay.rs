@@ -49,7 +49,7 @@ use crate::request::decoder::ReplayRequestWire;
 use crate::request::ReplayRequest;
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::result::{DisagreementCause, ReplayResultVerdict};
-use crate::witness::ReplaySource;
+use fsl_replay_base::result::ReplaySource;
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
 use fsl_package_base::PackageProvision;

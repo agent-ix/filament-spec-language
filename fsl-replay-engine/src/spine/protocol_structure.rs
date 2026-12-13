@@ -614,14 +614,14 @@ pub enum ProtocolReplayRefusal {
 pub fn replay_protocol_analysis(
     package: &CheckedPackageV2,
     protocol: &CheckedNodeId,
-    source: &fsl_replay_base::witness::ReplaySource,
+    source: &fsl_replay_base::result::ReplaySource,
     budget: RunBudget,
 ) -> Result<fsl_replay_base::result::ReplayResult, ProtocolReplayRefusal> {
     use crate::protocol_analysis::{
         replay_projection_counterexample, ProtocolAnalysisKey, ProtocolReplayResult,
         ProtocolReplaySettlement,
     };
-    let fsl_replay_base::witness::ReplaySource::ProtocolAnalysis(evidence) = source else {
+    let fsl_replay_base::result::ReplaySource::ProtocolAnalysis(evidence) = source else {
         return Err(ProtocolReplayRefusal::WrongSource);
     };
     let ProtocolAnalysisKey::Projection(key) = &evidence.counterexample.key else {

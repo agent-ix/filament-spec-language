@@ -1694,10 +1694,11 @@ pub use scalar::{
 pub use spine::clause::{DerivationRefusal, FrameReplayResult, StateClauseReplayResult};
 
 pub use fsl_replay_clause::{derive_state_clause_witness, replay_frame, replay_state_clause};
+pub use fsl_replay_base::result::{ObservedTemporalEnvelope, ReplaySource};
 pub use witness::{
     CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault, EnvelopeSource, FamilyPayload,
-    FrameCounterexample, FrameOperation, MalformedTranscript, NoPayload, ObservedTemporalEnvelope,
-    QuantityMagnitude, ReplaySource, ValueTextError, Witness, WitnessBinding, WitnessEnvelope,
+    FrameCounterexample, FrameOperation, MalformedTranscript, NoPayload,
+    QuantityMagnitude, ValueTextError, Witness, WitnessBinding, WitnessEnvelope,
     WitnessField, WitnessPacket, WitnessRefusal, WitnessSlot, WitnessValue, WitnessValueType,
 };
 pub use witness_entry_name::witness_entry_name;
@@ -1723,7 +1724,7 @@ pub use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelectionInput, ObservationForm, ObservationLimits, SelectedAnchor,
     SnapshotValue,
 };
-pub use witness::StateClauseCounterexample;
+pub use fsl_replay_base::result::StateClauseCounterexample;
 
 #[cfg(test)]
 pub(crate) use test_support::{

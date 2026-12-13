@@ -868,7 +868,7 @@ mod tests {
             assert_eq!(format!("{a:?}"), format!("{b:?}"));
         }
         match (&ours.source, &theirs.source) {
-            (fsl_replay_base::witness::ReplaySource::Input(ours), fsl_replay_base::witness::ReplaySource::Input(theirs)) => {
+            (fsl_replay_base::result::ReplaySource::Input(ours), fsl_replay_base::result::ReplaySource::Input(theirs)) => {
                 assert_eq!(ours.len(), theirs.len());
                 for (ours, theirs) in ours.iter().zip(theirs) {
                     assert_eq!(ours.parameter, theirs.parameter);

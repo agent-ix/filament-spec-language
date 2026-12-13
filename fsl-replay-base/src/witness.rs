@@ -23,7 +23,6 @@ use filament_exact::ScalarLimits;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::{DeclaredDomain, ProfileSelection, TracePosition};
-use crate::model_check::state_graph::GraphEvidenceEnvelope;
 use crate::target::{
     ModelSubjectTarget, ReplayTarget, ReplayTargetMembers, TargetMember, TargetSelectionRefusal,
 };
@@ -434,7 +433,7 @@ fn parse_block(block: &str) -> Option<BlockFields<'_>> {
 }
 
 // ---------------------------------------------------------------------------
-// `ReplaySource`, `WitnessEnvelope<P>`: the common O-25 carrier.
+// `EnvelopeSource`, `WitnessEnvelope<P>`: the common O-25 carrier.
 // ---------------------------------------------------------------------------
 
 /// A counterexample's canonical assignment when it did not come from a
@@ -446,72 +445,6 @@ pub struct CanonicalAssignment {
     pub parameter: NodeKey,
     /// The parameter's concrete value.
     pub value: WitnessValue,
-}
-
-/// FR-071: the request's `source` arm. `Witness` derives replay input from its
-/// transcript; `Input` is replayed from its own stored canonical
-/// assignments (a corpus counterexample), and settles
-/// `reproduced-without-witness`, never backend evidence (FR-072). `Hybrid`
-/// carries the FR-331 counterexample for a `state_clause` target.
-/// `ClaimFree` explicitly marks a plain call whose completed value supplies
-/// the verdict used for settlement; an empty `Input` remains a counterexample.
-// Protocol analysis evidence retains native witness identity. The source
-// keeps a shared handle so requests can retain it without cloning the evidence.
-#[derive(Clone)]
-pub enum ReplaySource {
-    /// Replay derives its input from a backend transcript.
-    Witness(Witness),
-    /// Replay derives its input from stored canonical assignments (a corpus
-    /// counterexample); nonempty assignments settle against a proved
-    /// violation, never backend evidence. Empty assignments do not change
-    /// that counterexample claim.
-    Input(Vec<CanonicalAssignment>),
-    /// Replay a plain call without a counterexample claim. This marker is
-    /// distinct from `Input`, including an empty assignment list.
-    ClaimFree,
-    /// An observed temporal counterexample, whose envelope carries its
-    /// counterexample payload and checked-item identity (FR-331).
-    ObservedTemporal(Box<ObservedTemporalEnvelope>),
-    /// A hybrid counterexample replayed through its `state_clause` target
-    /// (FSpec FR-323, FR-193).
-    Hybrid(Box<crate::hybrid_replay::counterexample::HybridCounterexample>),
-    /// State-graph evidence replayed by FR-170. Its claim identity is carried
-    /// by the graph envelope, so it has no generic replay target.
-    ModelGraph(Box<GraphEvidenceEnvelope>),
-    /// Internal FR-128 temporal replay selected by a typed `ModelSubject`
-    /// target. The counterexample itself remains in its typed witness envelope.
-    ModelTrace,
-    /// A protocol analysis counterexample, re-walked against the checked
-    /// graph (ADR-036 PA-20). It has no generic replay target.
-    ProtocolAnalysis(
-        std::sync::Arc<crate::proof_result::protocol_evidence::ProtocolAnalysisEvidence>,
-    ),
-}
-
-/// Internal operations on [`ReplaySource`] used by higher replay layers.
-#[doc(hidden)]
-pub trait ReplaySourceExt: Sized {
-    /// This source's measured encoded size: a witness transcript's length,
-    /// or per assignment a 32-byte node id plus its value, which is 8 bytes
-    /// for a Boolean, 16 for an i128 integer and the byte length of the escaped witness value
-    /// text for any other (FR-070), or the nested temporal/hybrid envelope's
-    /// size.
-    fn measured_bytes(&self) -> usize;
-}
-
-impl ReplaySourceExt for ReplaySource {
-    fn measured_bytes(&self) -> usize {
-        match self {
-            Self::Witness(witness) => witness.transcript().len(),
-            Self::Input(assignments) => measured_assignments(assignments),
-            Self::ClaimFree => 0,
-            Self::ObservedTemporal(envelope) => envelope.measured_bytes(),
-            Self::Hybrid(counterexample) => counterexample.measured_bytes(),
-            Self::ModelGraph(envelope) => envelope.measured_bytes(),
-            Self::ProtocolAnalysis(evidence) => evidence.measured_bytes(),
-            Self::ModelTrace => 0,
-        }
-    }
 }
 
 /// The non-recursive source nested inside a counterexample envelope. An
@@ -538,7 +471,7 @@ impl EnvelopeSource {
     }
 }
 
-fn measured_assignments(assignments: &[CanonicalAssignment]) -> usize {
+pub(crate) fn measured_assignments(assignments: &[CanonicalAssignment]) -> usize {
     assignments
         .iter()
         .map(|assignment| {
@@ -551,7 +484,7 @@ fn measured_assignments(assignments: &[CanonicalAssignment]) -> usize {
         .fold(0, usize::saturating_add)
 }
 
-fn fmt_input_source(
+pub(crate) fn fmt_input_source(
     assignments: &[CanonicalAssignment],
     f: &mut fmt::Formatter<'_>,
 ) -> fmt::Result {
@@ -560,58 +493,11 @@ fn fmt_input_source(
         .finish()
 }
 
-impl From<EnvelopeSource> for ReplaySource {
-    fn from(source: EnvelopeSource) -> Self {
-        match source {
-            EnvelopeSource::Witness(witness) => Self::Witness(witness),
-            EnvelopeSource::Input(assignments) => Self::Input(assignments),
-            EnvelopeSource::ModelTrace => Self::ModelTrace,
-        }
-    }
-}
-
 impl fmt::Debug for EnvelopeSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Witness(witness) => f.debug_tuple("Witness").field(witness).finish(),
             Self::Input(assignments) => fmt_input_source(assignments, f),
-            Self::ModelTrace => f.write_str("ModelTrace"),
-        }
-    }
-}
-
-/// The family-specific envelope for an observed temporal counterexample.
-pub type ObservedTemporalEnvelope =
-    WitnessEnvelope<crate::model_check::counterexample::ObservedTemporalCounterexample>;
-
-/// FR-073-AC-2/AC-3: no arm's rendering reproduces its full content.
-/// The `Witness` arm delegates to [`Witness`]'s own redacted `Debug`; the
-/// `Input` arm renders only its entry count, never any
-/// [`CanonicalAssignment::value`] (the concrete-argument payload FR-073's
-/// Behavior names).
-impl fmt::Debug for ReplaySource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Witness(witness) => f.debug_tuple("Witness").field(witness).finish(),
-            Self::Input(assignments) => fmt_input_source(assignments, f),
-            Self::ClaimFree => f.write_str("ClaimFree"),
-            Self::ObservedTemporal(envelope) => f
-                .debug_struct("ObservedTemporal")
-                .field("envelope", envelope)
-                .finish(),
-            Self::Hybrid(counterexample) => f
-                .debug_struct("Hybrid")
-                .field("states", &(counterexample.trace.jumps.len() + 1))
-                .field("has_loop", &counterexample.trace.loop_to.is_some())
-                .finish(),
-            Self::ModelGraph(envelope) => f
-                .debug_struct("ModelGraph")
-                .field("envelope", envelope)
-                .finish(),
-            Self::ProtocolAnalysis(evidence) => f
-                .debug_struct("ProtocolAnalysis")
-                .field("evidence", evidence)
-                .finish(),
             Self::ModelTrace => f.write_str("ModelTrace"),
         }
     }
@@ -629,11 +515,6 @@ impl FamilyPayload for NoPayload {}
 mod frame;
 pub use crate::target::FrameOperation;
 pub use frame::{ClaimedChange, FrameCounterexample};
-
-// FR-122: the state-clause family's own payload, a state-clause
-// counterexample.
-mod state_clause;
-pub use state_clause::StateClauseCounterexample;
 
 /// FR-070/ADR-013 O-25: the typed counterexample/witness envelope, generic
 /// over its family-owned payload `P` (the extension point FR-070-AC-5

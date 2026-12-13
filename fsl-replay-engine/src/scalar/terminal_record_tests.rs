@@ -25,7 +25,7 @@ fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
         function: Some(
             fsl_foundation::QualifiedName::new(vec![filament_exact::Identifier::new("f").unwrap()]).unwrap(),
         ),
-        source: fsl_replay_base::witness::ReplaySource::Input(assignments),
+        source: fsl_replay_base::result::ReplaySource::Input(assignments),
         limits: filament_exact::ScalarLimits {
             integer_bits: 1,
             decimal_digits: 1,

@@ -1311,7 +1311,7 @@ item = "fsl_replay_base::timed::model_constants"
 widened = "fsl-replay-certificate-check"
 
 [[item]]
-item = "fsl_replay_base::witness::ReplaySourceExt"
+item = "fsl_replay_base::result::ReplaySourceExt"
 widened = "fsl-replay-certificate-check"
 also_called_by = ["fsl-replay-engine"]
 

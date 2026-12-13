@@ -365,7 +365,7 @@ const CLASSES: Classes = Classes {
         "witness/frame.rs",
         "test_support.rs",
         "witness.rs",
-        "witness/state_clause.rs",
+        "result/state_clause.rs",
         "witness/value.rs",
         "witness/value_text.rs",
         "wire_replay.rs",

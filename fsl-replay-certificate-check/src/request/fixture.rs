@@ -5,7 +5,7 @@ use fsl_replay_base::identity::{ProfileSelection, SourceRefWire};
 use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_base::target::RequestTargetWire;
-use fsl_replay_base::witness::ReplaySource;
+use fsl_replay_base::result::ReplaySource;
 use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::QualifiedName;

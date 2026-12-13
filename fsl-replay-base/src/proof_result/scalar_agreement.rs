@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Scalar claim data and the checked comparison retained by an inconclusive record.
-use crate::witness::ReplaySourceExt as _;
 use filament_exact::NodeKey;
 use filament_exact::{
     Integer, IntegerInterval, Origin, ScalarLimits, Value,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
-use crate::result::{same_element, value_bytes};
-use crate::witness::ReplaySource;
+use crate::result::{same_element, value_bytes, ReplaySource, ReplaySourceExt as _};
 use fsl_foundation::QualifiedName;
 use fsl_package_base::ObligationIdentity;
 use ix_trace_rs::implements;

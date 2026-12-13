@@ -11,7 +11,7 @@
 //! `clause_node` and `occurrence_key` (ADR-017 PF-4, G-2). The replay reads it in
 //! `crate::execute` (`replay_state_clause`).
 
-use super::FamilyPayload;
+use crate::witness_payload::FamilyPayload;
 use crate::result::SeparatingWitnessRecord;
 use fsl_semantics::model::observation::ClauseSelectionInput;
 

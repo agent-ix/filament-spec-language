@@ -1087,7 +1087,7 @@ pub struct ClauseRunReport {
     pub witness: Option<SeparatingWitnessRecord>,
     /// FR-122's typed state-clause counterexample, retaining the selected
     /// observation with its witness for a refuted invariant or operation rule.
-    pub state_clause_counterexample: Option<fsl_replay_base::witness::StateClauseCounterexample>,
+    pub state_clause_counterexample: Option<fsl_replay_base::result::StateClauseCounterexample>,
     /// The admitted before/after field slots for an unauthorized frame write,
     /// retained for the FR-286 outcome item's frame witness.
     pub frame_field_values: Option<(String, String)>,
@@ -3492,7 +3492,7 @@ fn settle_state_clause_report(
         }
     }
     if report.disposition.truth() == Some(false) {
-        report.state_clause_counterexample = Some(fsl_replay_base::witness::StateClauseCounterexample {
+        report.state_clause_counterexample = Some(fsl_replay_base::result::StateClauseCounterexample {
             observation: selection.input.clone(),
             witness: report.witness.clone(),
         });

@@ -41,7 +41,7 @@ use fsl_replay_base::limits::spine_limits::StageLimitsExt as _;
 use fsl_replay_base::request::ByteProvisionExt as _;
 use fsl_replay_base::request::package::ReplayPackageExt as _;
 use fsl_replay_base::target::ReplayTargetMembersExt as _;
-use fsl_replay_base::witness::ReplaySourceExt as _;
+use fsl_replay_base::result::ReplaySourceExt as _;
 use super::*;
 use fsl_replay_base::request::package;
 use filament_contract_model::CheckedRefinementInternal;
@@ -55,7 +55,7 @@ use crate::target::{
     ModelSubjectTarget, ReplayOverBinding, ReplayTarget, ReplayTargetConversionRefusal,
     RequestTargetWire, TargetMember, TargetSelectionRefusal,
 };
-use crate::witness::ReplaySource;
+use fsl_replay_base::result::ReplaySource;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use filament_semantic_value::value_path::InvocationDocumentRef;
 use filament_semantic_value::value_path::ObservationIdentity;
