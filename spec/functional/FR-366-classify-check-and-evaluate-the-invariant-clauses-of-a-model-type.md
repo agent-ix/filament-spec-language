@@ -104,7 +104,7 @@ invariant "evaluates nothing" is replaced by this requirement.
 
 - `SelectedModel` SHALL gain `with_parsed_type_invariants`, taking the
   caller's FR-146 parser as `with_parsed_operation_clauses` does (FR-103), and
-  parsing the text of each clause classified `Invariant`. A text the parser
+  parsing the text of each clause classified `Invariant` or `Guard`. A text the parser
   refuses stops the walk and is refused with the parser's refusal, located at
   `TypeDefinition.clauses[k]` of the owning type, `k` being the clause's
   position among that type's clauses in the package.
@@ -114,6 +114,10 @@ invariant "evaluates nothing" is replaced by this requirement.
   are readable by `self.f`; for an object type, a state machine or a process,
   as FR-104 binds `self` for a unit invariant on that context. An invariant
   has no operation parameter and no `result` (FR-104-AC-2).
+- The checker SHALL type a parsed guard as a Boolean expression with
+  `self` bound to the state-machine declaration. It SHALL retain the guard's
+  existing transition reference and discard its checked expression when
+  assembling runtime invariant records.
 - The checker SHALL resolve a model-qualified name in an admitted domain
   invariant through the artifact ID of the namespace that lists its owner
   (FSpec FR-470). The qualifier refers to the admitted domain package.
@@ -258,6 +262,7 @@ Evaluation rules:
 | FR-366-AC-11 | Over K2 plus the `filament`-language clauses `CanPlace` (`not self.placed`) and `NowPlaced` (`self.placed and not pre(self.placed)`) on `OrderLifecycle`, named by `place` in `pre` and `post`: each is `Contract`, neither is in an effective-invariant list, `NotYetPlaced` stays `Guard`, and the package compiles although `NowPlaced` reads `pre`. | Test (TC-1050) |
 | FR-366-AC-12 | Public normalization of a caller-constructed package refuses each of `quire`, `fsl`, `Filament`, `QUIRE`, empty, `unknown`, `acme:`, `:tla` and `acme:tla:extra` as a clause language, both alone and mixed with a valid `filament` clause, with `invalid_model_binding`/`malformed-declaration` at that clause's `language`, preserving its identity and available origin. Existing owner/container refusals precede this refusal and duplicate-key refusals follow it; all declaration-record charges precede refusal. `filament` remains an invariant when no guard or contract names it, while `ocl`, `sysml`, `fretish`, `acme:tla` and `ix:native` remain unevaluated with their text unchanged. | Test |
 | FR-366-AC-13 | A domain invariant using the owner namespace's artifact ID to name an enumeration case binds the same case under importing aliases `Shop` and `External`. A clause using an importer alias, a namespace display title or a namespace that does not list the owner refuses with `missing_declaration`/`missing-name`, naming the written qualifier and retaining the original clause key. FR-355 verifies its location in the authored fence. | Test |
+| FR-366-AC-14 | A state-machine guard using its owner namespace to name an enumeration case checks under importing aliases `Shop` and `External`. The guard stays on its transition and the checked runtime invariant list contains the machine's invariants. Substituting an import alias for the owner namespace refuses with `missing_declaration`/`missing-name` identifying the authored guard. | Test |
 
 ## Dependencies
 

@@ -63,10 +63,15 @@ inventory's model alias unless specified.
     transition guard, and an operation postcondition. Include the owners
     in `Accounts`. Check under `Shop` and `External`. In separate fences
     substitute either import alias, the namespace display title, or the id
-    of a namespace that lists another owner.
+    of a namespace that lists another owner. Include a qualified type
+    annotation, reference literal, and quantity literal in the cases that
+    refuse at the first qualifier. Check a carried invariant with a fold
+    whose type argument names an owner-package alias under each selecting
+    model alias, including the alias that coincides with the owner namespace.
 12. Run the argv adapter and the command library call over the same
     explicit files and aliases. Call the library once with no artifacts and
-    once with no module roots.
+    once with no module roots. Check aliases with trivia, a qualified name,
+    more than one token, and a reserved model keyword.
 
 Tag the tests `#[trace("TC-901", "FR-355-AC-n")]`.
 
@@ -100,6 +105,7 @@ Tag the tests `#[trace("TC-901", "FR-355-AC-n")]`.
 - Step 11: both import aliases produce equal results and original
   diagnostic loci. The qualified names through `Accounts` and each owner
   and role check. The unauthorized qualifiers refuse at their authored
-  tokens.
+  tokens. The fold retains the same canonical type alias under every
+  selecting model alias.
 - Step 12: the two entries return equal outcomes. Each empty selection
-  returns a command refusal.
+  returns a command refusal, and an invalid model alias prevents a fence report.
