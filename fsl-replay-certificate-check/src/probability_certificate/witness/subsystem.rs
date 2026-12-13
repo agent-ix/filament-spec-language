@@ -11,6 +11,7 @@ use ix_trace_rs::implements;
 /// role. A token is minted only after the strict refutation comparison and a
 /// final cancellation poll.
 #[implements("FR-203-AC-32")]
+#[implements("FR-202-AC-49")]
 pub(super) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

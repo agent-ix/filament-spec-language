@@ -978,6 +978,7 @@ pub(in crate::probability_certificate) fn admit_subsystem(
 /// meter and storage. `None` when a row is not an enabled identity choice at
 /// a state the walk reaches, a reached choice state has no row, or a row
 /// names a state the walk never reaches.
+#[implements("FR-202-AC-49")]
 pub(super) fn scheduled_choices(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,
@@ -1100,6 +1101,7 @@ pub(super) fn scheduled_choices(
 /// Resolve all positive alternatives of a randomized scheduler and walk their
 /// union of successors. The returned action indices are independently tied to
 /// the admitted transition relation, not to the producer's action order.
+#[implements("FR-202-AC-49")]
 pub(super) fn randomized_scheduled_choices(
     system: &ModelSystem<'_>,
     evidence: ScheduleEvidence<'_>,

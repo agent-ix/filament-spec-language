@@ -760,6 +760,7 @@ pub fn decide_until_threshold(
     )
 }
 
+#[implements("FR-198-AC-4", "FR-203-AC-23")]
 fn decide_reachability_threshold_with_blocked(
     product: &ProbProduct,
     target: &[bool],
@@ -809,6 +810,7 @@ fn decide_reachability_threshold_with_blocked(
 }
 
 #[implements("FR-198-AC-5")]
+#[implements("FR-198-AC-4", "FR-203-AC-23")]
 fn reachability_threshold(
     product: &ProbProduct,
     target: &[bool],

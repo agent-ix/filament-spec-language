@@ -229,6 +229,7 @@ pub fn backward_induction(
     clippy::too_many_arguments,
     reason = "backward induction carries independent rational, precision, and policy iteration bounds"
 )]
+#[implements("FR-197-AC-4", "FR-203-AC-23")]
 fn backward_induction_with_policy_limit(
     product: &ProbProduct,
     terminal: &[Option<Rational>],
@@ -1594,6 +1595,7 @@ pub fn decide_measure_exact(
     }
 }
 
+#[implements("FR-197-AC-4", "FR-203-AC-23")]
 fn induction(
     product: &ProbProduct,
     terminal: &[Option<Rational>],
