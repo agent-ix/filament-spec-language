@@ -270,6 +270,23 @@ fn an_accessor_no_module_exposes_fails_the_check() {
 }
 
 #[test]
+#[trace("TC-2145", "FR-761-AC-2")]
+fn a_support_only_method_cannot_be_a_consumer_accessor() {
+    let mut bindings = committed_bindings();
+    let observation = bindings["consumers"]
+        .as_array_mut()
+        .expect("consumers")
+        .iter_mut()
+        .find(|consumer| consumer["consumer"] == "observation")
+        .expect("observation consumer");
+    observation["facts"][0]["accessors"] = json!(["TemporalSubjectView::with_profile"]);
+    let output = check_with(&bindings);
+    let text = report(&output);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(text.contains("CF-OB-01: unresolved public accessor fsl_package::checked_views::TemporalSubjectView::with_profile"), "{text}");
+}
+
+#[test]
 #[trace("TC-2146", "FR-761-AC-3", "FSpec-TC-1646", "FSpec-FR-661-AC-3")]
 fn an_unbound_inventory_fact_fails_the_check() {
     let mut bindings = committed_bindings();

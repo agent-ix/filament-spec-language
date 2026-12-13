@@ -697,7 +697,7 @@ fn scan_item(
             let name = item.ident.to_string();
             add_path(api, module, &name);
             for field in item.fields {
-                if is_public(&field.vis) {
+                if is_public(&field.vis) && !walk::test_only(&field.attrs) {
                     if let Some(ident) = field.ident {
                         api.members
                             .insert((module.to_owned(), name.clone(), ident.to_string()));
@@ -754,7 +754,9 @@ fn scan_item(
             };
             for member in item.items {
                 match member {
-                    syn::ImplItem::Fn(method) if is_public(&method.vis) => {
+                    syn::ImplItem::Fn(method)
+                        if is_public(&method.vis) && !walk::test_only(&method.attrs) =>
+                    {
                         api.members.insert((
                             type_module.to_owned(),
                             type_name.to_owned(),
@@ -1167,6 +1169,62 @@ mod tests {
             "Thing::supported_member"
         ));
         assert!(accessor_resolves(&api, "sample", "Thing::shipped_member"));
+    }
+
+    #[test]
+    #[trace("TC-2145", "FR-761-AC-1", "FR-761-AC-2")]
+    fn exported_methods_exclude_test_and_support_only_attributes() {
+        let api = external_fixture(
+            "pub use external_dep::Thing as Renamed; pub mod facade { pub use external_dep::*; }",
+            r#"pub struct Thing;
+               impl Thing {
+                   pub fn shipped_member() {}
+                   #[cfg(test)] pub fn test_member() {}
+                   #[cfg(feature = "test-support")] pub fn supported_member() {}
+                   #[cfg(any(test, feature = "test-support"))] pub fn either_member() {}
+               }"#,
+        );
+        for (module, name) in [("sample", "Renamed"), ("sample::facade", "Thing")] {
+            assert!(accessor_resolves(
+                &api,
+                module,
+                &format!("{name}::shipped_member")
+            ));
+            for member in ["test_member", "supported_member", "either_member"] {
+                assert!(
+                    !accessor_resolves(&api, module, &format!("{name}::{member}")),
+                    "{module}::{name}::{member}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[trace("TC-2145", "FR-761-AC-1", "FR-761-AC-2")]
+    fn exported_named_fields_keep_only_shipped_public_members() {
+        let api = external_fixture(
+            "pub use external_dep::Named as Renamed; pub mod facade { pub use external_dep::*; }",
+            r#"pub struct Named {
+                   pub shipped: u8,
+                   #[cfg(test)] pub test_field: u8,
+                   #[cfg(feature = "test-support")] pub supported_field: u8,
+                   private: u8,
+               }
+"#,
+        );
+        for (module, named) in [("sample", "Renamed"), ("sample::facade", "Named")] {
+            assert!(accessor_resolves(
+                &api,
+                module,
+                &format!("{named}::shipped")
+            ));
+            for member in ["test_field", "supported_field", "private"] {
+                assert!(
+                    !accessor_resolves(&api, module, &format!("{named}::{member}")),
+                    "{module}::{named}::{member}"
+                );
+            }
+        }
     }
 
     #[test]

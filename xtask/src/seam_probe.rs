@@ -416,6 +416,20 @@ fn build_and_collect_e0004(
     let succeeded = output.status.success();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let locations = collect_e0004(workspace_root, package, &stdout, !rustflags.is_empty())?;
+    Ok((succeeded, locations, stderr))
+}
+
+/// Read Cargo's native compiler messages. Unrelated errors invalidate a
+/// probe even when every expected exhaustiveness location is also present.
+#[implements("FR-063-AC-1")]
+fn collect_e0004(
+    workspace_root: &Path,
+    package: &str,
+    stdout: &str,
+    probe: bool,
+) -> Result<BTreeSet<SeamLocation>> {
+    let mut unrelated_errors = Vec::new();
     let mut raw_lines: BTreeSet<(String, u32)> = BTreeSet::new();
     for line in stdout.lines() {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
@@ -433,6 +447,9 @@ fn build_and_collect_e0004(
             .and_then(serde_json::Value::as_str)
             == Some("E0004");
         if !is_e0004 {
+            if probe && message.get("level").and_then(serde_json::Value::as_str) == Some("error") {
+                unrelated_errors.push(line.to_owned());
+            }
             continue;
         }
         let Some(spans) = message.get("spans").and_then(serde_json::Value::as_array) else {
@@ -449,6 +466,12 @@ fn build_and_collect_e0004(
             }
         }
     }
+    if !unrelated_errors.is_empty() {
+        return Err(Error::SeamProbeUnexpectedErrors {
+            package: package.to_owned(),
+            diagnostics: unrelated_errors.join("\n"),
+        });
+    }
     let mut locations = BTreeSet::new();
     for (file, line) in raw_lines {
         let path = workspace_root.join(&file);
@@ -458,7 +481,7 @@ fn build_and_collect_e0004(
             .unwrap_or_else(|| format!("<unresolved item at line {line}>"));
         locations.insert(SeamLocation { file, item });
     }
-    Ok((succeeded, locations, stderr))
+    Ok(locations)
 }
 
 /// F15: `--offline` on a registry cargo has not yet fetched into makes
@@ -1372,6 +1395,139 @@ mod tests {
         assert!(!offline_registry_unavailable(
             "error[E0308]: mismatched types\n --> src/lib.rs:1:1\n"
         ));
+    }
+
+    /// Cargo's real JSON diagnostic stream for a closed-enum probe, with
+    /// an optional unrelated compile error. No dependencies or dev features
+    /// are involved; the caller's existing target cache and job grant apply.
+    fn native_probe_diagnostics(extra: &str) -> (tempfile::TempDir, String) {
+        let directory = tempfile::tempdir().expect("native diagnostic fixture");
+        fs::create_dir(directory.path().join("src")).unwrap();
+        fs::write(
+            directory.path().join("Cargo.toml"),
+            "[package]\nname = \"seam-diagnostic-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join("Cargo.lock"),
+            "version = 4\n[[package]]\nname = \"seam-diagnostic-fixture\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join("src/lib.rs"),
+            format!(
+                "#[deprecated] fn old() {{}}\npub enum Probe {{ A, B }}\n\
+                 pub fn seam(value: Probe) {{ old(); match value {{ Probe::A => () }} }}\n{extra}\n"
+            ),
+        )
+        .unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join("target"));
+        let target = if target.is_absolute() {
+            target
+        } else {
+            root.join(target)
+        };
+        let output = Command::new(env!("CARGO"))
+            .current_dir(directory.path())
+            .args([
+                "check",
+                "--locked",
+                "--offline",
+                "--message-format=json",
+                "--target-dir",
+            ])
+            .arg(target)
+            .output()
+            .expect("Cargo produces native JSON diagnostics");
+        assert!(
+            !output.status.success(),
+            "the fixture must fail compilation"
+        );
+        (directory, String::from_utf8(output.stdout).unwrap())
+    }
+
+    fn native_messages(stdout: &str) -> Vec<serde_json::Value> {
+        stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|message| message["reason"] == "compiler-message")
+            .map(|message| message["message"].clone())
+            .collect()
+    }
+
+    #[trace("TC-161", "FR-063-AC-1")]
+    #[test]
+    fn native_e0004_and_warnings_preserve_the_exact_seam_location() {
+        let (directory, stdout) = native_probe_diagnostics("");
+        let messages = native_messages(&stdout);
+        assert!(messages.iter().any(|message| message["level"] == "warning"));
+        let locations = collect_e0004(directory.path(), "seam-diagnostic-fixture", &stdout, true)
+            .expect("the genuine E0004 is the only error");
+        assert_eq!(
+            locations,
+            BTreeSet::from([SeamLocation {
+                file: "src/lib.rs".to_owned(),
+                item: "seam".to_owned(),
+            }])
+        );
+    }
+
+    #[trace("TC-161", "FR-063-AC-1")]
+    #[test]
+    fn native_e0004_mixed_with_e0308_cannot_qualify_the_probe() {
+        let (directory, stdout) = native_probe_diagnostics("pub fn wrong() -> u8 { true }");
+        let messages = native_messages(&stdout);
+        for code in ["E0004", "E0308"] {
+            assert!(
+                messages
+                    .iter()
+                    .any(|message| message["code"]["code"] == code),
+                "{stdout}"
+            );
+        }
+        let error = collect_e0004(directory.path(), "seam-diagnostic-fixture", &stdout, true)
+            .expect_err("a mixed compiler failure is not seam evidence");
+        assert_eq!(error.code(), crate::error::Code::SeamProbe);
+        assert_eq!(error.exit_code(), 1);
+        let Error::SeamProbeUnexpectedErrors {
+            package,
+            diagnostics,
+        } = error
+        else {
+            panic!("the error must identify unrelated probe diagnostics");
+        };
+        assert_eq!(package, "seam-diagnostic-fixture");
+        let errors = native_messages(&diagnostics);
+        assert!(errors
+            .iter()
+            .any(|message| message["code"]["code"] == "E0308"));
+        assert!(errors
+            .iter()
+            .all(|message| message["level"] == "error" && message["code"]["code"] != "E0004"));
+    }
+
+    #[trace("TC-161", "FR-063-AC-1")]
+    #[test]
+    fn native_errors_without_a_code_cannot_qualify_the_probe() {
+        let (directory, stdout) =
+            native_probe_diagnostics("compile_error!(\"unrelated probe fixture error\");");
+        assert!(
+            native_messages(&stdout)
+                .iter()
+                .any(|message| message["level"] == "error" && message["code"].is_null()),
+            "{stdout}"
+        );
+        let error = collect_e0004(directory.path(), "seam-diagnostic-fixture", &stdout, true)
+            .expect_err("an uncoded compiler error is not seam evidence");
+        let Error::SeamProbeUnexpectedErrors { diagnostics, .. } = error else {
+            panic!("the error must identify unrelated probe diagnostics");
+        };
+        assert!(native_messages(&diagnostics)
+            .iter()
+            .any(|message| message["level"] == "error" && message["code"].is_null()));
     }
 
     fn route_seam() -> SeamLocation {

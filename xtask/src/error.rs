@@ -216,6 +216,16 @@ pub enum Error {
         /// The failed build's captured stderr.
         stderr: String,
     },
+    /// A probe build emitted an error other than its expected E0004.
+    #[error(
+        "seam-probe: the probe build of {package} emitted errors other than E0004:\n{diagnostics}"
+    )]
+    SeamProbeUnexpectedErrors {
+        /// The selected probe package.
+        package: String,
+        /// The original non-E0004 compiler-message JSON records.
+        diagnostics: String,
+    },
     /// The normal (non-probe) build failed under `--offline` because its
     /// registry cache was cold -- not a genuine compile error. A warm
     /// (non-`--offline`) build must run first.
@@ -440,6 +450,7 @@ impl Error {
             Self::SeamProbeSpawn { .. }
             | Self::SeamProbeReadSource { .. }
             | Self::SeamProbeNormalBuildFailed { .. }
+            | Self::SeamProbeUnexpectedErrors { .. }
             | Self::SeamProbeOfflineRegistryUnavailable { .. }
             | Self::SeamProbeNormalBuildHasE0004 { .. }
             | Self::SeamProbeBuildUnexpectedlySucceeded { .. }

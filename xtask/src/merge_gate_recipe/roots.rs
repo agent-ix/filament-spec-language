@@ -142,6 +142,7 @@ pub(super) fn integration_targets_for_filter(
     Ok(targets.into_iter().collect())
 }
 
+#[implements("FR-356-AC-10")]
 pub(super) fn integration_targets_for_exact_filter(
     workspace_root: &Path,
     package: &str,
