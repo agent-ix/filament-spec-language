@@ -2239,6 +2239,7 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-30")]
+#[implements("FR-1042-AC-36")]
 fn check_document_with_control(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2936,6 +2937,7 @@ fn action_sum(
 #[allow(clippy::too_many_arguments)]
 #[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
 #[implements("FR-201-AC-36", "FR-201-AC-37", "FR-201-AC-38", "FR-201-AC-91")]
+#[implements("FR-203-AC-24")]
 fn check_dtmc_expected_reward_exact(
     graph: &CheckerGraph,
     objective: ProbabilityObjective,

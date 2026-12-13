@@ -1339,6 +1339,7 @@ fn settled(issue: ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRepo
 #[implements("FSpec-FR-421-AC-8")]
 #[implements("FR-940-AC-39")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-197-AC-4", "FR-203-AC-23")]
 fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -4544,6 +4545,7 @@ fn claim_ends(
 /// The root the verdict is read at and whether the claim's bound holds there.
 /// Past the rational budget (FR-1041) the exact fair values decide the verdict
 /// and the rounded bounds only certify it.
+#[implements("FR-203-AC-23", "FR-203-AC-24")]
 #[implements("FR-203-AC-23", "FR-203-AC-24")]
 fn verdict(
     cx: &ProductCx<'_>,

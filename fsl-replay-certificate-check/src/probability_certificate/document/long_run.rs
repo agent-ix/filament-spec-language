@@ -1232,6 +1232,7 @@ pub(super) fn check(
 /// be empty.
 #[implements("FR-203-AC-32")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-202-AC-49")]
 pub(in crate::probability_certificate) fn check_refutation(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1573,6 +1574,7 @@ fn has_unfair_bottom(
     Ok(false)
 }
 
+#[implements("FR-202-AC-49")]
 fn check_scheduled(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1753,6 +1755,7 @@ fn scheduler_weights(
     Ok(weights)
 }
 
+#[implements("FR-202-AC-49")]
 fn check_graph(
     graph: &CheckerGraph,
     document: &LongRunProbabilityDocument,
