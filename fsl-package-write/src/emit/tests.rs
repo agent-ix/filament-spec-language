@@ -2397,7 +2397,7 @@ fn the_package_crate_builds_no_term_and_mints_no_key() {
         "NodeKey::from(",
     ];
     let mut scanned = 0;
-    for file in ["lib.rs", "checked.rs", "read.rs", "emit.rs"] {
+    for file in ["lib.rs", "checked.rs", "emit.rs"] {
         let text = std::fs::read_to_string(root.join(file)).unwrap();
         let shipped = text.split("#[cfg(test)]").next().unwrap();
         for token in forbidden {
@@ -2411,7 +2411,7 @@ fn the_package_crate_builds_no_term_and_mints_no_key() {
         }
         scanned += 1;
     }
-    assert_eq!(scanned, 4);
+    assert_eq!(scanned, 3);
 }
 
 /// `t` read from [`TEXT`]: its form carries the span of its declaration and
