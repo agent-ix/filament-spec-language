@@ -402,7 +402,8 @@ pub fn check_fences<W: super::SourceWriter>(
                                         .and_then(|text| text.strip_prefix(name))
                                         .is_some_and(|rest| rest.trim_start().starts_with("::"))
                                     {
-                                        span.end = span.start + name.len();
+                                        span.end =
+                                            span.start.checked_add(name.len()).unwrap_or(span.end);
                                     }
                                 }
                                 Some(span)

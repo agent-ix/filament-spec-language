@@ -3738,11 +3738,10 @@ fn require_fence_inventory(module_roots: &[&str], artifact_paths: &[&str]) -> Re
     Ok(())
 }
 
-/// Check the Filament fences in the explicitly named artifacts.
+/// Check the named artifacts' Filament fences and retain the typed outcome.
 ///
-/// Resolve relative roots against `directory` and each artifact path against
-/// `root`. The result retains the typed Check outcome and the same wire
-/// report and exit code as the Check command's `--fences` route.
+/// Resolve relative roots against `directory` and artifact paths against `root`.
+/// The wire report and exit code match the `check --fences` route.
 #[cfg(feature = "filament-extraction")]
 #[implements(
     "FR-355-AC-1",
