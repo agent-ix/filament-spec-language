@@ -130,6 +130,86 @@ pub(crate) fn timed_on(activation: &str, body: &str) -> Fixture {
     }
 }
 
+/// Checker-builds a deterministic corpus in one source/checker pass for the
+/// kernel's private recursive-oracle tests.
+pub(crate) fn timed_bodies(bodies: &[String]) -> Vec<CheckedTemporalClause> {
+    let parser = fsl_cst::ParserContext::new();
+    let document = counters_document(vec![increment()], false);
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let mut text = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile t0 = \"{TIMED}\";\n\
+         model M = \"{PACKAGE}\";\n\
+         dimension Time;\n\
+         unit s : Time = rational(1, 1);\n\
+         unit ms : Time = rational(1, 1000) * s;\n"
+    );
+    for (index, body) in bodies.iter().enumerate() {
+        text.push_str(&format!(
+            "temporal C{index} using t0 over (c: M::Counter) clock \"model-time\" on origin {{ {body} }}\n"
+        ));
+    }
+    let parsed = fsl_cst::parse(
+        &parser,
+        SourceIdentity::new("timed-oracle", "corpus"),
+        "timed-oracle.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default()
+            .with_tokens(1_000_000)
+            .with_nodes(500_000),
+    )
+    .expect("the corpus source parses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let built = fsl_forms::build_unit(&parsed).expect("the corpus source builds");
+    let models = admit_unit(
+        &built.selections().models,
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the selected counter model admits");
+    let mut package = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "timed-oracle".to_owned(),
+        built,
+        models,
+        Vec::new(),
+    )
+    .expect("the corpus package assembles");
+    package.time_sources = vec![ModelTimeSource {
+        model: "M".to_owned(),
+        span: fsl_foundation::Span { start: 0, end: 1 },
+        declared_in: None,
+        model_node: fsl_semantics::model::key::object_type_node_key(
+            &filament_checked::key::DeclarationKey {
+                package: PACKAGE.to_owned(),
+                node: format!("ix://{PACKAGE}/Counter"),
+            },
+        )
+        .expect("the counter model node has a key"),
+        tick_operation_key: None,
+        source: TimeSourceKind::Dense,
+        unit: "ms".to_owned(),
+        unit_node: crate::support::ids::node_key([0]),
+        time_dimension: crate::support::ids::node_key([0]),
+        nominal_nodes: Vec::new(),
+        tick_operation_span: None,
+        tick_operation_anchor: None,
+    }];
+    let checked = check_clauses(&package);
+    assert_eq!(checked.len(), bodies.len(), "one result per source clause");
+    checked
+        .into_iter()
+        .enumerate()
+        .map(|(index, result)| {
+            result
+                .map(|(clause, _facts)| clause)
+                .unwrap_or_else(|failure| {
+                    panic!("checker rejected corpus case {index}: {failure:?}")
+                })
+        })
+        .collect()
+}
+
 /// Reads `holds(c.level = k)` over the trace's `c.level` at each position.
 struct Levels<'a> {
     fixture: &'a Fixture,

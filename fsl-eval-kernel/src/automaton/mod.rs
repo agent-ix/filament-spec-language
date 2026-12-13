@@ -19,9 +19,6 @@ pub(crate) mod state;
 pub(crate) mod timed_claim;
 pub mod timed_window;
 pub mod translate;
-#[cfg(test)]
-mod checker_fixtures;
-
 pub use bounded::{
     bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation, OnEachStep,
 };
@@ -61,3 +58,10 @@ pub use translate::{
     translate_per_activation, translate_position_clause, translate_position_negation, AtomSymmetry,
     AutomatonKind, PropertyAutomaton,
 };
+
+/// Private-walk comparisons exposed only to the evaluator's integration tests.
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    pub use super::timed_claim::{compare_claim_oracle, ClaimOracleOutcome};
+    pub use super::timed_window::{compare_window_oracle, WindowOracleOutcome};
+}

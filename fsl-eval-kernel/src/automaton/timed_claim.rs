@@ -2315,7 +2315,8 @@ impl PositionAutomaton {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[allow(dead_code, reason = "test-support builds use only the oracle hooks")]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
@@ -2657,59 +2658,15 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Copy, Debug)]
-    enum ExpectedLowering {
-        Success,
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    /// Result category for a test-support comparison with the recursive claim oracle.
+    pub enum ClaimOracleOutcome {
+        /// The checked clause lowers and constructs a timed claim.
+        Accepted,
+        /// The checker-built formula is rejected for putting past under future.
         PastOverFuture,
+        /// The checker-built formula repeats a punctual interval.
         RepeatedPunctualInterval,
-    }
-
-    fn source_interval(rng: &mut Rng) -> &'static str {
-        ["[0 ms, 2 ms]", "[1 ms, 3 ms)", "[1 ms, *]"][rng.below(3)]
-    }
-
-    fn random_past_source(rng: &mut Rng, depth: usize) -> String {
-        if depth == 0 || rng.below(4) == 0 {
-            return match rng.below(3) {
-                0 => "true".to_owned(),
-                1 => "holds(c.amount = 1)".to_owned(),
-                _ => "not holds(c.amount = 1)".to_owned(),
-            };
-        }
-        match rng.below(7) {
-            0 => format!("not ({})", random_past_source(rng, depth - 1)),
-            1 => format!(
-                "({}) and ({})",
-                random_past_source(rng, depth - 1),
-                random_past_source(rng, depth - 1)
-            ),
-            2 => format!(
-                "({}) or ({})",
-                random_past_source(rng, depth - 1),
-                random_past_source(rng, depth - 1)
-            ),
-            3 => format!(
-                "({}) implies ({})",
-                random_past_source(rng, depth - 1),
-                random_past_source(rng, depth - 1)
-            ),
-            4 => format!(
-                "once{} ({})",
-                source_interval(rng),
-                random_past_source(rng, depth - 1)
-            ),
-            5 => format!(
-                "historically{} ({})",
-                source_interval(rng),
-                random_past_source(rng, depth - 1)
-            ),
-            _ => format!(
-                "({}) since{} ({})",
-                random_past_source(rng, depth - 1),
-                source_interval(rng),
-                random_past_source(rng, depth - 1)
-            ),
-        }
     }
 
     fn lowering(formula: &CheckedFormula) -> Lowering<'_> {
@@ -2736,106 +2693,69 @@ mod tests {
         )
     }
 
-    #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
-    fn checker_built_lowering_walks_match_recursive_bodies() {
-        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        let mut sources = Vec::with_capacity(4_000);
-        let mut expected = Vec::with_capacity(4_000);
-        for index in 0..4_000 {
-            let inner = random_past_source(&mut rng, 3);
-            match index % 4 {
-                0 | 1 => {
-                    sources.push(inner);
-                    expected.push(ExpectedLowering::Success);
-                }
-                2 => {
-                    sources.push(format!(
-                        "once[0 ms, 1 ms] (eventually[0 ms, 1 ms] ({inner}))"
-                    ));
-                    expected.push(ExpectedLowering::PastOverFuture);
-                }
-                _ => {
-                    sources.push(format!(
-                        "eventually[1 ms, 1 ms] (once[1 ms, 1 ms] ({inner}))"
-                    ));
-                    expected.push(ExpectedLowering::RepeatedPunctualInterval);
-                }
+    /// Compare iterative claim lowering with its recursive oracle for a checked clause.
+    pub fn compare_claim_oracle(
+        clause: &CheckedTemporalClause,
+        seed: u64,
+        deep: bool,
+    ) -> ClaimOracleOutcome {
+        let formula = clause.formula();
+        let depth = if deep {
+            NestingDepth::Deep
+        } else {
+            NestingDepth::Shallow
+        };
+        let mut walked = lowering(formula);
+        let mut oracle = lowering(formula);
+        let got = walked.lower(
+            formula.root(),
+            Polarity::Negative,
+            OccurrenceCount::One,
+            depth,
+        );
+        let expected = oracle.lower_recursive(
+            formula.root(),
+            false,
+            false,
+            matches!(depth, NestingDepth::Deep),
+        );
+        assert_eq!(got, expected, "lowering result for checker-built formula");
+        assert_eq!(built(&walked), built(&oracle), "lowering state");
+
+        let outcome = match TimedClaim::new(clause, 1 << 20) {
+            Ok(_) => ClaimOracleOutcome::Accepted,
+            Err(AutomatonError::PastOverFuture) => ClaimOracleOutcome::PastOverFuture,
+            Err(AutomatonError::RepeatedPunctualInterval) => {
+                ClaimOracleOutcome::RepeatedPunctualInterval
             }
-        }
-        let clauses = crate::automaton::checker_fixtures::checked_bodies(&sources);
-        assert_eq!(clauses.len(), 4_000);
-        let mut succeeded = 0;
-        let mut refused = 0;
-        for (index, (clause, expected)) in clauses.into_iter().zip(expected).enumerate() {
-            let clause = clause.unwrap_or_else(|failure| {
-                panic!("checker rejected generated case {index}: {failure:?}")
-            });
-            let formula = clause.formula();
-            // These are the shipped input dimensions: polarity and occurrence
-            // count each have one reachable value today; nesting has two.
-            let depth = if rng.flip() {
-                NestingDepth::Deep
-            } else {
-                NestingDepth::Shallow
-            };
+            Err(error) => panic!("unexpected checker-built timed-claim result: {error:?}"),
+        };
+        let mut rng = Rng(seed);
+        if outcome == ClaimOracleOutcome::Accepted {
             let mut walked = lowering(formula);
             let mut oracle = lowering(formula);
-            let got = walked.lower(
-                formula.root(),
-                Polarity::Negative,
-                OccurrenceCount::One,
-                depth,
+            let got = walked.past(formula.root(), false);
+            let expected = oracle.past_recursive(formula.root(), false);
+            assert_eq!(
+                format!("{got:?}"),
+                format!("{expected:?}"),
+                "past expression"
             );
-            let expected_lowering = oracle.lower_recursive(
-                formula.root(),
-                false,
-                false,
-                matches!(depth, NestingDepth::Deep),
+            assert_eq!(built(&walked), built(&oracle), "past lowering state");
+            let got = got.expect("accepted past-only formula lowers");
+            let expected = expected.expect("accepted past-only oracle lowers");
+            let letter =
+                Letter::from_bits(u64::try_from(rng.below(1 << 12)).expect("small letter bits"));
+            let tracker_values = (0..walked.trackers.len())
+                .map(|_| rng.flip())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                past_value(&got, letter, &tracker_values),
+                past_value_recursive(&expected, letter, &tracker_values),
+                "past expression value"
             );
-            assert_eq!(got, expected_lowering, "source case {index}");
-            assert_eq!(built(&walked), built(&oracle), "source case {index}");
-
-            let actual_claim = TimedClaim::new(&clause, 1 << 20);
-            match (expected, actual_claim) {
-                (ExpectedLowering::Success, Ok(_)) => {
-                    succeeded += 1;
-                    let mut walked = lowering(formula);
-                    let mut oracle = lowering(formula);
-                    let got = walked.past(formula.root(), false);
-                    let expected_past = oracle.past_recursive(formula.root(), false);
-                    assert_eq!(
-                        format!("{got:?}"),
-                        format!("{expected_past:?}"),
-                        "case {index}"
-                    );
-                    assert_eq!(built(&walked), built(&oracle), "past state in case {index}");
-                    let got = got.expect("past-only source lowers");
-                    let expected_past = expected_past.expect("past-only oracle lowers");
-                    let letter = Letter::from_bits(u64::try_from(rng.below(1 << 12)).unwrap());
-                    let tracker_values = (0..walked.trackers.len())
-                        .map(|_| rng.flip())
-                        .collect::<Vec<_>>();
-                    assert_eq!(
-                        past_value(&got, letter, &tracker_values),
-                        past_value_recursive(&expected_past, letter, &tracker_values),
-                        "past value in case {index}"
-                    );
-                }
-                (ExpectedLowering::PastOverFuture, Err(AutomatonError::PastOverFuture))
-                | (
-                    ExpectedLowering::RepeatedPunctualInterval,
-                    Err(AutomatonError::RepeatedPunctualInterval),
-                ) => refused += 1,
-                (expected, actual) => {
-                    panic!("case {index} expected {expected:?}, got {actual:?}")
-                }
-            }
         }
-        assert!(
-            succeeded > 500 && refused > 500,
-            "{succeeded} succeeded, {refused} refused"
-        );
+        outcome
     }
 
     fn random_past(rng: &mut Rng, depth: usize) -> (PastExpr, Mirror) {
@@ -2955,3 +2875,6 @@ mod tests {
         });
     }
 }
+
+#[cfg(feature = "test-support")]
+pub use tests::{compare_claim_oracle, ClaimOracleOutcome};

@@ -942,7 +942,8 @@ fn zero() -> Rational {
     Rational::from_integer(Integer::zero())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[allow(dead_code, reason = "test-support builds use only the oracle hooks")]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
@@ -1143,163 +1144,84 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Copy, Debug)]
-    enum ExpectedTop {
-        Success,
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    /// Result category for a test-support comparison with the recursive window oracle.
+    pub enum WindowOracleOutcome {
+        /// The checked clause builds and reads as a bounded window.
+        Built,
+        /// The checked clause nests temporal windows.
         NestedWindow,
+        /// The checked clause contains a form the bounded-window automaton refuses.
         UnsupportedForm,
     }
 
-    fn random_state_source(rng: &mut Rng, depth: usize) -> String {
-        if depth == 0 || rng.below(4) == 0 {
-            return match rng.below(3) {
-                0 => "true".to_owned(),
-                1 => "false".to_owned(),
-                _ => "holds(c.amount = 1)".to_owned(),
-            };
-        }
-        match rng.below(4) {
-            0 => format!("not ({})", random_state_source(rng, depth - 1)),
-            1 => format!(
-                "({}) and ({})",
-                random_state_source(rng, depth - 1),
-                random_state_source(rng, depth - 1)
-            ),
-            2 => format!(
-                "({}) or ({})",
-                random_state_source(rng, depth - 1),
-                random_state_source(rng, depth - 1)
-            ),
-            _ => format!(
-                "({}) implies ({})",
-                random_state_source(rng, depth - 1),
-                random_state_source(rng, depth - 1)
-            ),
-        }
-    }
+    /// Compare iterative window walks and readers with their recursive oracles.
+    pub fn compare_window_oracle(
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
+        seed: u64,
+    ) -> WindowOracleOutcome {
+        let formula = clause.formula();
+        let got_state = state(formula, formula.root());
+        let expected_state = state_recursive(formula, formula.root());
+        assert_eq!(format!("{got_state:?}"), format!("{expected_state:?}"));
 
-    #[trace("FR-356-AC-11", "TC-902")]
-    #[test]
-    fn checker_built_window_walks_match_recursive_bodies_and_order() {
-        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        let mut sources = Vec::with_capacity(4_000);
-        let mut expected = Vec::with_capacity(4_000);
-        for index in 0..4_000 {
-            let state = random_state_source(&mut rng, 4);
-            match index % 5 {
-                0 | 1 => {
-                    sources.push(state);
-                    expected.push(ExpectedTop::Success);
-                }
-                2 => {
-                    sources.push(format!("eventually[0 ms, 2 ms] ({state})"));
-                    expected.push(ExpectedTop::Success);
-                }
-                3 => {
-                    sources.push(format!(
-                        "eventually[0 ms, 2 ms] (always[1 ms, 3 ms) ({state}))"
-                    ));
-                    expected.push(ExpectedTop::NestedWindow);
-                }
-                _ => {
-                    sources.push(format!("eventually[1 ms, *] ({state})"));
-                    expected.push(ExpectedTop::UnsupportedForm);
-                }
-            }
-        }
-
-        let clauses = crate::automaton::checker_fixtures::checked_bodies(&sources);
-        assert_eq!(clauses.len(), 4_000);
-        let (mut built, mut refused) = (0, 0);
-        for (index, (clause, expected)) in clauses.into_iter().zip(expected).enumerate() {
-            let clause = clause.unwrap_or_else(|failure| {
-                panic!("checker rejected generated case {index}: {failure:?}")
-            });
-            let formula = clause.formula();
-
-            let got_state = state(formula, formula.root());
-            let expected_state = state_recursive(formula, formula.root());
-            assert_eq!(
-                format!("{got_state:?}"),
-                format!("{expected_state:?}"),
-                "case {index}"
-            );
-
-            let mut walked = Vec::new();
-            let mut oracle = Vec::new();
-            let got = top(formula, formula.root(), &mut walked);
-            let expected_top = top_recursive(formula, formula.root(), &mut oracle);
-            assert_eq!(
-                format!("{got:?}"),
-                format!("{expected_top:?}"),
-                "case {index}"
-            );
-            assert_eq!(
-                format!("{walked:?}"),
-                format!("{oracle:?}"),
-                "obligation order in case {index}"
-            );
-
-            let root = match (expected, expected_top) {
-                (ExpectedTop::Success, Ok(root)) => root,
-                (ExpectedTop::NestedWindow, Err(WindowRefusal::NestedWindow))
-                | (ExpectedTop::UnsupportedForm, Err(WindowRefusal::UnsupportedForm)) => {
-                    refused += 1;
-                    continue;
-                }
-                (expected, _) => panic!("case {index} expected {expected:?}, got another result"),
-            };
-            built += 1;
-
-            let mut values = BTreeMap::new();
-            for atom in (0..formula.nodes().len()).filter_map(|node| formula.node_id(node)) {
-                if rng.below(4) != 0 {
-                    values.insert(atom, rng.tri());
-                }
-            }
-            let statuses: Vec<Status> = (0..oracle.len() + 1)
-                .map(|_| {
-                    if rng.flip() {
-                        Status::Done(rng.tri())
-                    } else {
-                        Status::Open {
-                            acc: rng.tri(),
-                            held: rng.tri(),
-                        }
-                    }
-                })
-                .collect();
-            assert_eq!(
-                read(&root, &values),
-                read_recursive(&root, &values),
-                "read case {index}"
-            );
-            assert_eq!(
-                read_root(&root, &statuses),
-                read_root_recursive(&root, &statuses),
-                "read_root case {index}"
-            );
-            for obligation in &oracle {
-                let exprs = match obligation {
-                    Obligation::Until { left, right, .. } => vec![left, right],
-                    Obligation::Origin(expr) => vec![expr],
-                };
-                for expr in exprs {
-                    assert_eq!(read(expr, &values), read_recursive(expr, &values));
-                    assert_eq!(
-                        read_root(expr, &statuses),
-                        read_root_recursive(expr, &statuses)
-                    );
-                }
-            }
-        }
-        assert!(
-            built > 500 && refused > 500,
-            "{built} built, {refused} refused"
+        let mut walked = Vec::new();
+        let mut oracle = Vec::new();
+        let got = top(formula, formula.root(), &mut walked);
+        let expected = top_recursive(formula, formula.root(), &mut oracle);
+        assert_eq!(format!("{got:?}"), format!("{expected:?}"));
+        assert_eq!(
+            format!("{walked:?}"),
+            format!("{oracle:?}"),
+            "obligation order"
         );
+
+        let root = match got {
+            Ok(root) => root,
+            Err(WindowRefusal::NestedWindow) => return WindowOracleOutcome::NestedWindow,
+            Err(WindowRefusal::UnsupportedForm) => return WindowOracleOutcome::UnsupportedForm,
+            Err(error) => panic!("unexpected checker-built window refusal: {error:?}"),
+        };
+        let mut rng = Rng(seed);
+        let mut values = BTreeMap::new();
+        for atom in (0..formula.nodes().len()).filter_map(|node| formula.node_id(node)) {
+            if rng.below(4) != 0 {
+                values.insert(atom, rng.tri());
+            }
+        }
+        let statuses: Vec<Status> = (0..oracle.len() + 1)
+            .map(|_| {
+                if rng.flip() {
+                    Status::Done(rng.tri())
+                } else {
+                    Status::Open {
+                        acc: rng.tri(),
+                        held: rng.tri(),
+                    }
+                }
+            })
+            .collect();
+        assert_eq!(read(&root, &values), read_recursive(&root, &values));
+        assert_eq!(
+            read_root(&root, &statuses),
+            read_root_recursive(&root, &statuses)
+        );
+        for obligation in &oracle {
+            let exprs = match obligation {
+                Obligation::Until { left, right, .. } => vec![left, right],
+                Obligation::Origin(expr) => vec![expr],
+            };
+            for expr in exprs {
+                assert_eq!(read(expr, &values), read_recursive(expr, &values));
+                assert_eq!(
+                    read_root(expr, &statuses),
+                    read_root_recursive(expr, &statuses)
+                );
+            }
+        }
+        WindowOracleOutcome::Built
     }
 
-    #[trace("FR-356-AC-8", "TC-902")]
     #[test]
     fn a_deep_expression_drops_on_a_small_stack() {
         on_small_stack(|| {
@@ -1416,3 +1338,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(feature = "test-support")]
+pub use tests::{compare_window_oracle, WindowOracleOutcome};

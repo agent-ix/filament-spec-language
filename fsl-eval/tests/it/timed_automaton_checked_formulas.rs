@@ -6,6 +6,9 @@ use fsl_eval::automaton::{
     bounded_formula_verdict, AutomatonError, Letter, TimedClaim, WindowRefusal,
 };
 use fsl_eval::temporal::{AtomReading, TemporalLetters, TemporalOutcome};
+use fsl_eval_kernel::automaton::test_support::{
+    compare_claim_oracle, compare_window_oracle, ClaimOracleOutcome, WindowOracleOutcome,
+};
 use ix_trace_rs::trace;
 
 fn stamps(values: &[u64]) -> Vec<Rational> {
@@ -25,6 +28,148 @@ fn same_outcome(actual: TemporalOutcome, expected: TemporalOutcome, case: &str) 
         }
         (actual, expected) => panic!("{case}: automaton {actual:?}, evaluator {expected:?}"),
     }
+}
+
+fn random_state_source(stream: &mut super::Stream, depth: u32) -> String {
+    if depth == 0 || stream.below(4) == 0 {
+        return match stream.below(3) {
+            0 => "true".to_owned(),
+            1 => "false".to_owned(),
+            _ => "holds(c.level = 1)".to_owned(),
+        };
+    }
+    match stream.below(4) {
+        0 => format!("not ({})", random_state_source(stream, depth - 1)),
+        1 => format!(
+            "({}) and ({})",
+            random_state_source(stream, depth - 1),
+            random_state_source(stream, depth - 1)
+        ),
+        2 => format!(
+            "({}) or ({})",
+            random_state_source(stream, depth - 1),
+            random_state_source(stream, depth - 1)
+        ),
+        _ => format!(
+            "({}) implies ({})",
+            random_state_source(stream, depth - 1),
+            random_state_source(stream, depth - 1)
+        ),
+    }
+}
+
+#[trace("FR-356-AC-11", "TC-902")]
+#[test]
+fn checker_built_cases_match_private_recursive_kernel_oracles() {
+    let mut stream = super::Stream(0x9e37_79b9_7f4a_7c15);
+    let mut claim_bodies = Vec::with_capacity(4_000);
+    let mut claim_expected = Vec::with_capacity(4_000);
+    let mut claim_deep = Vec::with_capacity(4_000);
+    for index in 0..4_000 {
+        let inner = super::random_past(&mut stream, 3);
+        match index % 4 {
+            0 | 1 => {
+                claim_bodies.push(inner);
+                claim_expected.push(ClaimOracleOutcome::Accepted);
+            }
+            2 => {
+                claim_bodies.push(format!(
+                    "once[0 ms, 1 ms] (eventually[0 ms, 1 ms] ({inner}))"
+                ));
+                claim_expected.push(ClaimOracleOutcome::PastOverFuture);
+            }
+            _ => {
+                claim_bodies.push(format!(
+                    "eventually[1 ms, 1 ms] (once[1 ms, 1 ms] ({inner}))"
+                ));
+                claim_expected.push(ClaimOracleOutcome::RepeatedPunctualInterval);
+            }
+        }
+        claim_deep.push(stream.below(2) == 0);
+    }
+    let claim_clauses = super::timed_bodies(&claim_bodies);
+    assert_eq!(claim_clauses.len(), 4_000);
+    let mut accepted = 0;
+    let mut refused = 0;
+    for (index, ((clause, expected), deep)) in claim_clauses
+        .iter()
+        .zip(claim_expected)
+        .zip(claim_deep)
+        .enumerate()
+    {
+        let actual = compare_claim_oracle(
+            clause,
+            0x9e37_79b9_7f4a_7c15 ^ u64::try_from(index).expect("small index"),
+            deep,
+        );
+        assert_eq!(
+            actual, expected,
+            "claim case {index}: {}",
+            claim_bodies[index]
+        );
+        match actual {
+            ClaimOracleOutcome::Accepted => accepted += 1,
+            ClaimOracleOutcome::PastOverFuture | ClaimOracleOutcome::RepeatedPunctualInterval => {
+                refused += 1
+            }
+        }
+    }
+    assert!(
+        accepted > 500 && refused > 500,
+        "{accepted} accepted, {refused} refused"
+    );
+
+    let mut window_stream = super::Stream(0x9e37_79b9_7f4a_7c15);
+    let mut window_bodies = Vec::with_capacity(4_000);
+    let mut window_expected = Vec::with_capacity(4_000);
+    for index in 0..4_000 {
+        let state = random_state_source(&mut window_stream, 4);
+        match index % 5 {
+            0 | 1 => {
+                window_bodies.push(state);
+                window_expected.push(WindowOracleOutcome::Built);
+            }
+            2 => {
+                window_bodies.push(format!("eventually[0 ms, 2 ms] ({state})"));
+                window_expected.push(WindowOracleOutcome::Built);
+            }
+            3 => {
+                window_bodies.push(format!(
+                    "eventually[0 ms, 2 ms] (always[1 ms, 3 ms) ({state}))"
+                ));
+                window_expected.push(WindowOracleOutcome::NestedWindow);
+            }
+            _ => {
+                window_bodies.push(format!("eventually[1 ms, *] ({state})"));
+                window_expected.push(WindowOracleOutcome::UnsupportedForm);
+            }
+        }
+    }
+    let window_clauses = super::timed_bodies(&window_bodies);
+    assert_eq!(window_clauses.len(), 4_000);
+    let mut built = 0;
+    let mut window_refused = 0;
+    for (index, (clause, expected)) in window_clauses.iter().zip(window_expected).enumerate() {
+        let actual = compare_window_oracle(
+            clause,
+            0x7f4a_7c15_9e37_79b9 ^ u64::try_from(index).expect("small index"),
+        );
+        assert_eq!(
+            actual, expected,
+            "window case {index}: {}",
+            window_bodies[index]
+        );
+        match actual {
+            WindowOracleOutcome::Built => built += 1,
+            WindowOracleOutcome::NestedWindow | WindowOracleOutcome::UnsupportedForm => {
+                window_refused += 1
+            }
+        }
+    }
+    assert!(
+        built > 500 && window_refused > 500,
+        "{built} built, {window_refused} refused"
+    );
 }
 
 #[trace("FR-356-AC-11", "TC-902")]
