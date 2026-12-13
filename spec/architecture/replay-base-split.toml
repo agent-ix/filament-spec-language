@@ -9,6 +9,12 @@ scc_modules = 14
 items_upward = 0
 items_sideways = 0
 
+[origin_reexports]
+"protocol_analysis::InconclusiveCause::as_str" = "proof_result::protocol_causes::InconclusiveCause::as_str"
+"protocol_analysis::ProtocolAnalysisKey::from_json" = "proof_result::protocol_key::ProtocolAnalysisKey::from_json"
+"protocol_analysis::ProtocolAnalysisKey::to_json" = "proof_result::protocol_key::ProtocolAnalysisKey::to_json"
+"value_check::ClaimForm::as_str" = "proof_result::claim_forms::ClaimForm::as_str"
+
 [[crates]]
 name = "envelopes"
 package = "fsl-replay-base"
