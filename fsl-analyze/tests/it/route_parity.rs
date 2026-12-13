@@ -129,7 +129,16 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
             ModelNormalizationLimits::default(),
         )
         .expect("both selected model tables read");
-        let occurrence = package.claim_name("Equal").expect("the original claim");
+        let selected = package.claim_name("Equal").expect("the original claim");
+        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+            package
+                .node_key(&selected.declaration)
+                .expect("the original claim identity"),
+            filament_exact::Origin::new(
+                filament_exact::Role::new(selected.occurrence.role.as_wire()),
+                selected.occurrence.ordinal,
+            ),
+        );
         let clause = owned
             .hyper_clause(&occurrence, 100_000)
             .expect("existing hyper view");
