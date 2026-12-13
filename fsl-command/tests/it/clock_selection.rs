@@ -149,7 +149,7 @@ fn refusal(output: &Output) -> Value {
     serde_json::from_slice(&output.stderr).expect("a refusal envelope")
 }
 
-#[trace("FR-503-AC-8", "FR-640-AC-3", "FR-933-AC-3")]
+#[trace("FR-503-AC-8", "FR-640-AC-3")]
 #[test]
 fn a_later_named_clock_refusal_preserves_the_kept_state_clause() {
     use fsl_command::command::{self, CheckInputs, RunCause};
