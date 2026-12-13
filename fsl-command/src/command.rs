@@ -273,8 +273,7 @@ pub struct RunResult {
     pub exit_code: u8,
     /// Structured `native-run-result/2` or current spine call observations.
     pub value: NativeResult,
-    /// The FR-286 lifecycle outcome of a function run (category and last
-    /// stage); `None` for the other run families.
+    /// The typed FR-286 lifecycle outcome when the command retains it.
     pub outcome: Option<fsl_replay::OutcomeDocument>,
     /// FR-963: the settled requirement items of a call that carried
     /// `requirements`; `None` exactly when it carried none.
@@ -3656,13 +3655,11 @@ fn check_argv(
                 "requires --root and --alias and cannot be combined with --markdown or --extensions",
             ));
         };
-        if positionals.is_empty() || module_roots.is_empty() {
-            return Err(check_option_refusal(
-                "--fences",
-                "requires at least one artifact path and one --module-root",
-            ));
-        }
-        return check_fences_argv(directory, root, alias, &module_roots, &positionals).map(Some);
+        return check_fences(directory, root, alias, &module_roots, &positionals).map(|mut result| {
+            // Keep the argument document on the native-run wire result path.
+            result.outcome = None;
+            Some(result)
+        });
     }
     if inventory_root.is_some() || fence_alias.is_some() || !module_roots.is_empty() {
         return Err(check_option_refusal(
@@ -3731,6 +3728,21 @@ fn check_argv(
     }))
 }
 
+fn require_fence_inventory(module_roots: &[&str], artifact_paths: &[&str]) -> Result<()> {
+    if artifact_paths.is_empty() || module_roots.is_empty() {
+        return Err(check_option_refusal(
+            "--fences",
+            "requires at least one artifact path and one --module-root",
+        ));
+    }
+    Ok(())
+}
+
+/// Check the Filament fences in the explicitly named artifacts.
+///
+/// Resolve relative roots against `directory` and each artifact path against
+/// `root`. The result retains the typed Check outcome and the same wire
+/// report and exit code as the Check command's `--fences` route.
 #[cfg(feature = "filament-extraction")]
 #[implements(
     "FR-355-AC-1",
@@ -3743,17 +3755,18 @@ fn check_argv(
     "FR-355-AC-8",
     "FR-355-AC-9"
 )]
-fn check_fences_argv(
+pub fn check_fences(
     directory: &Path,
     root: &str,
     alias: &str,
     module_roots: &[&str],
     artifact_paths: &[&str],
-) -> Result<RunResult> {
+) -> std::result::Result<RunResult, RunCause> {
     struct LoadedArtifact {
         path: String,
         bytes: Vec<u8>,
     }
+    require_fence_inventory(module_roots, artifact_paths)?;
     let root = Path::new(root);
     let root = if root.is_absolute() {
         root.to_path_buf()
@@ -3840,7 +3853,7 @@ fn check_fences_argv(
             return Ok(RunResult {
                 exit_code,
                 value: NativeResult::check_document(document),
-                outcome: None,
+                outcome: Some(outcome),
                 requirements: None,
                 sources: crate::Sources::default(),
             });
@@ -3893,20 +3906,21 @@ fn check_fences_argv(
     Ok(RunResult {
         exit_code,
         value: NativeResult::check_document(document),
-        outcome: None,
+        outcome: Some(outcome),
         requirements: None,
         sources: crate::Sources::default(),
     })
 }
 
 #[cfg(not(feature = "filament-extraction"))]
-fn check_fences_argv(
+fn check_fences(
     _directory: &Path,
     _root: &str,
     _alias: &str,
-    _module_roots: &[&str],
-    _artifact_paths: &[&str],
+    module_roots: &[&str],
+    artifact_paths: &[&str],
 ) -> Result<RunResult> {
+    require_fence_inventory(module_roots, artifact_paths)?;
     Err(RunCause::ClauseRequest {
         member: "--fences".to_owned(),
         reason: "this build has no Quire extraction (feature filament-extraction)".to_owned(),
@@ -7806,7 +7820,7 @@ mod filament_fence_route_tests {
     );
 
     #[test]
-    #[trace("TC-901", "FR-355-AC-1", "FR-355-AC-5")]
+    #[trace("TC-901", "FR-355-AC-1", "FR-355-AC-5", "FR-355-AC-12")]
     fn check_fences_reads_only_named_artifacts_and_is_distinct_from_markdown_check() {
         let directory = tempfile::tempdir().expect("temporary CLI bundle");
         let root = directory.path();
@@ -7859,6 +7873,7 @@ mod filament_fence_route_tests {
         )
         .expect("fence command parses")
         .expect("the named artifact's Filament clause checks");
+        assert!(result.outcome.is_none(), "argv uses its existing wire-result carrier");
         let document = serde_json::to_value(result.value).expect("outcome JSON");
         let items = document["items"].as_array().expect("fence report items");
         let [item] = items.as_slice() else {
@@ -7866,6 +7881,29 @@ mod filament_fence_route_tests {
         };
         assert_eq!(item["clause"], "display");
         assert_eq!(item["category"], "success");
+        let artifacts = ["spec/spec.md", "spec/functional/account.md"];
+        let direct = check_fences(root, &root_arg, "Accounts", &[MODULE], &artifacts)
+            .expect("same inventory through the direct entry");
+        let outcome = direct.outcome.as_ref().expect("typed Check outcome");
+        assert_eq!(crate::outcome_format::outcome_document_value(outcome).unwrap(), document);
+        assert_eq!(serde_json::to_value(direct.value).unwrap(), document);
+        for (modules, paths) in [(&[MODULE][..], &[][..]), (&[][..], &artifacts[..])] {
+            let failure = check_fences(root, &root_arg, "Accounts", modules, paths)
+                .expect_err("an empty inventory argument is refused");
+            assert!(matches!(failure, RunCause::ClauseRequest { member, .. } if member == "--fences"));
+        }
+        let invalid = fs::read_to_string(&account)
+            .expect("authored artifact")
+            .replace("```filament", "```quire");
+        fs::write(&account, invalid).expect("invalid authored clause tag");
+        let refused = check_fences(root, &root_arg, "Accounts", &[MODULE], &artifacts)
+            .expect("inventory refusal is a check outcome");
+        let outcome = refused.outcome.as_ref().expect("typed inventory refusal");
+        assert_eq!(outcome.category(), filament_semantic_value::catalog::Category::Refusal);
+        assert_eq!(
+            crate::outcome_format::outcome_document_value(outcome).unwrap(),
+            serde_json::to_value(refused.value).unwrap()
+        );
 
         let mixed = serde_json::json!({
             "argv": [
