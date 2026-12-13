@@ -3297,7 +3297,7 @@ fn check_threshold(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let root = super::initial_roots::least_favourable(graph, |key| values.get(key), bound, cancel)?;
+    let root = super::initial_roots::least_favourable(graph, values, bound, cancel)?;
     check_threshold_at(root, values, bound, check_bound, limits, cancel)
 }
 

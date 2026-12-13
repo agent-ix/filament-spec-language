@@ -2,7 +2,7 @@
 //! A checked claim read over every initial root of the checker's own graph
 //! (FR-201, FR-203): its value, and the value kept for each root.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, ProbForm};
 use filament_exact::{Cancel, ObjectReference, Rational};
@@ -20,11 +20,11 @@ use super::{
 
 /// The initial root the claim is read at: the one of least value under `>=`
 /// and of greatest value under `<=`, the first such root in root order.
-/// `value` reads the checked values; a root without one is malformed.
+/// Read the checked value map; a root without a value is malformed.
 #[implements("FR-1042-AC-36", "FR-203-AC-23", "FR-203-AC-24")]
-pub(super) fn least_favourable<'g, 'v>(
+pub(super) fn least_favourable<'g>(
     graph: &'g CheckerGraph,
-    value: impl Fn(&ProbabilityProductKey) -> Option<&'v Rational>,
+    values: &BTreeMap<ProbabilityProductKey, Rational>,
     bound: &Bound,
     cancel: &Cancel,
 ) -> Result<&'g ProbabilityProductKey, ProbabilityDocumentError> {
@@ -33,7 +33,9 @@ pub(super) fn least_favourable<'g, 'v>(
         if let Some(cause) = cancel.tripped() {
             return Err(ProbabilityDocumentError::Cancelled(cause));
         }
-        let offered = value(root).ok_or(ProbabilityDocumentError::Malformed)?;
+        let offered = values
+            .get(root)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
         let replaces = selected.is_none_or(|(_, held)| match bound {
             Bound::AtLeast(_) => offered < held,
             Bound::AtMost(_) => offered > held,
