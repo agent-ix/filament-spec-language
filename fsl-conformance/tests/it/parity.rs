@@ -188,6 +188,29 @@ impl ExecutionBackend for WrongValueBackend {
 }
 
 impl PreparedEntries for WrongValuePrepared<'_> {
+    fn evaluate_expression(
+        &self,
+        _expression: &filament_checked::model::expression::ExpressionRecord,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &fsl_eval::execution::CallLimits,
+        _meter: &mut filament_exact::Meter,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: filament_eval::UnsupportedCause::Untranslatable {
+                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
+                    "standalone-expression-entry".into(),
+                ),
+                location: filament_semantic_value::location::ExpressionLocation::at(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                    &[],
+                ),
+            },
+        }))
+    }
+
     fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         self.0.unsupported()
     }
@@ -242,6 +265,29 @@ impl ExecutionBackend for AlternatingBackend {
 }
 
 impl PreparedEntries for AlternatingPrepared<'_> {
+    fn evaluate_expression(
+        &self,
+        _expression: &filament_checked::model::expression::ExpressionRecord,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &fsl_eval::execution::CallLimits,
+        _meter: &mut filament_exact::Meter,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: filament_eval::UnsupportedCause::Untranslatable {
+                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
+                    "standalone-expression-entry".into(),
+                ),
+                location: filament_semantic_value::location::ExpressionLocation::at(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                    &[],
+                ),
+            },
+        }))
+    }
+
     fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         self.inner.unsupported()
     }
@@ -373,6 +419,29 @@ impl ExecutionBackend for LetUnsupportedBackend {
 }
 
 impl PreparedEntries for LetUnsupportedPrepared<'_> {
+    fn evaluate_expression(
+        &self,
+        _expression: &filament_checked::model::expression::ExpressionRecord,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &fsl_eval::execution::CallLimits,
+        _meter: &mut filament_exact::Meter,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: filament_eval::UnsupportedCause::Untranslatable {
+                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
+                    "standalone-expression-entry".into(),
+                ),
+                location: filament_semantic_value::location::ExpressionLocation::at(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                    &[],
+                ),
+            },
+        }))
+    }
+
     fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         &self.unsupported
     }
@@ -429,6 +498,29 @@ impl ExecutionBackend for MutationBackend {
 }
 
 impl PreparedEntries for MutationPrepared<'_> {
+    fn evaluate_expression(
+        &self,
+        _expression: &filament_checked::model::expression::ExpressionRecord,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &fsl_eval::execution::CallLimits,
+        _meter: &mut filament_exact::Meter,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: filament_eval::UnsupportedCause::Untranslatable {
+                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
+                    "standalone-expression-entry".into(),
+                ),
+                location: filament_semantic_value::location::ExpressionLocation::at(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                    &[],
+                ),
+            },
+        }))
+    }
+
     fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         self.inner.unsupported()
     }
@@ -557,6 +649,29 @@ impl ExecutionBackend for UnsupportedBackend {
 }
 
 impl PreparedEntries for UnsupportedPrepared<'_> {
+    fn evaluate_expression(
+        &self,
+        _expression: &filament_checked::model::expression::ExpressionRecord,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &fsl_eval::execution::CallLimits,
+        _meter: &mut filament_exact::Meter,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: filament_eval::UnsupportedCause::Untranslatable {
+                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
+                    "standalone-expression-entry".into(),
+                ),
+                location: filament_semantic_value::location::ExpressionLocation::at(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                    &[],
+                ),
+            },
+        }))
+    }
+
     fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         &self.unsupported
     }
@@ -645,6 +760,29 @@ impl ExecutionBackend for UnmeteredCallBackend {
 }
 
 impl PreparedEntries for UnmeteredCallPrepared<'_> {
+    fn evaluate_expression(
+        &self,
+        _expression: &filament_checked::model::expression::ExpressionRecord,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &fsl_eval::execution::CallLimits,
+        _meter: &mut filament_exact::Meter,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: filament_eval::UnsupportedCause::Untranslatable {
+                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
+                    "standalone-expression-entry".into(),
+                ),
+                location: filament_semantic_value::location::ExpressionLocation::at(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                    &[],
+                ),
+            },
+        }))
+    }
+
     fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         self.0.unsupported()
     }
@@ -1924,6 +2062,29 @@ impl ExecutionBackend for CompletingBackend {
 }
 
 impl PreparedEntries for CompletingPrepared<'_> {
+    fn evaluate_expression(
+        &self,
+        _expression: &filament_checked::model::expression::ExpressionRecord,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &fsl_eval::execution::CallLimits,
+        _meter: &mut filament_exact::Meter,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: filament_eval::UnsupportedCause::Untranslatable {
+                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
+                    "standalone-expression-entry".into(),
+                ),
+                location: filament_semantic_value::location::ExpressionLocation::at(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                    &[],
+                ),
+            },
+        }))
+    }
+
     fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
         self.0.unsupported()
     }

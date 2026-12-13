@@ -34,6 +34,9 @@ use fsl_semantics::model::observation::AdmittedObservations;
 
 mod native_request;
 
+#[cfg(feature = "test-support")]
+pub mod backend_conformance;
+
 use crate::call_input::CallSchemas;
 use ix_trace_rs::implements;
 

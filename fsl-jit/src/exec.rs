@@ -92,12 +92,19 @@ impl<'a> EntryFrame<'a> {
         graph: &'a SourceCheckedGraph,
         environment: Option<&'a ObjectEnvironment>,
         initial_live_occurrences: u64,
+        live_occurrence_limit: u64,
     ) -> Self {
         Self {
             failed: 0,
             arguments: std::ptr::null(),
             result: 0,
-            state: KernelState::new(meter, graph, environment, initial_live_occurrences),
+            state: KernelState::new(
+                meter,
+                graph,
+                environment,
+                initial_live_occurrences,
+                live_occurrence_limit,
+            ),
             ops,
             halt: None,
             exit_frame_depth: 0,

@@ -2006,6 +2006,8 @@ pub enum ProgramBatchItemResult {
 /// One call result and, when requested, its requirement items from the same
 /// checked package.
 pub struct ProgramBatchCallOutcome {
+    /// The backend actually entered; absent for pre-evaluation admission.
+    pub backend: Option<filament_eval::ExecutionBackendChoice>,
     /// The per-item call outcome.
     pub outcome: CallOutcome,
     /// FR-395 requirement items available for command-layer settlement.
@@ -2318,7 +2320,8 @@ fn run_program_batch_with_compile(
                         None
                     };
                     Ok(ProgramBatchCallOutcome {
-                        outcome,
+                        backend: outcome.backend,
+                        outcome: outcome.outcome,
                         requirements,
                     })
                 });

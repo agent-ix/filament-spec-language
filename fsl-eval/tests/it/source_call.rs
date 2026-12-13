@@ -359,6 +359,7 @@ fn no_std_call(
         run,
         cancel,
     )
+    .map(|executed| executed.evaluation)
 }
 
 /// TC-2830: a source function run preserves the same typed

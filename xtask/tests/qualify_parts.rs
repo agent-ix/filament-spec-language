@@ -140,6 +140,26 @@ impl fsl_eval::execution::ExecutionBackend for RoundingBackend {
 
 #[cfg(feature = "test-support")]
 impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
+    fn evaluate_expression(
+        &self,
+        expression: &filament_checked::model::expression::ExpressionRecord,
+        arguments: &[filament_exact::Value],
+        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        limits: &fsl_eval::execution::CallLimits,
+        meter: &mut filament_exact::Meter,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
+        fsl_eval::execution::PreparedEntries::evaluate_expression(
+            &self.0,
+            expression,
+            arguments,
+            environment,
+            limits,
+            meter,
+            cancel,
+        )
+    }
+
     fn unsupported(
         &self,
     ) -> &[(

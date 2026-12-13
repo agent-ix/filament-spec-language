@@ -196,7 +196,8 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
             &input.call,
             &Default::default(),
             &Cancel::new(),
-        ));
+        ))
+        .map(|execution| execution.outcome);
         let outcome = OutcomeDocument::from_run(&mut result, None)
             .expect("non-semantic run outcome serializes");
         assert_eq!(outcome.category().exit_code(), native.exit_code);
@@ -837,7 +838,8 @@ fn run_document(function: &str, arguments: Value) -> OutcomeDocument {
         &input.call,
         &Default::default(),
         &Cancel::new(),
-    ));
+    ))
+    .map(|execution| execution.outcome);
     OutcomeDocument::from_run(&mut result, None).expect("non-semantic run outcome serializes")
 }
 

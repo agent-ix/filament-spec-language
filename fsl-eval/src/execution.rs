@@ -410,8 +410,8 @@ pub trait PreparedEntries {
 
     /// Call the function `entry` with the contract of
     /// [`CheckedPackageEvaluation::call_supplied`] under the caller's existing
-    /// supplied-value `run`, metered by
-    /// `limits.accounting` and bounded by `limits.session`. An entry listed
+    /// supplied-value `run`, metered by the request's original `meter`
+    /// and bounded by `limits.session`. An entry listed
     /// by [`Self::unsupported`] returns [`CallFailure::Unsupported`] with its
     /// [`UnsupportedEntry`].
     ///
@@ -419,7 +419,7 @@ pub trait PreparedEntries {
 
     /// Evaluate the state clause `clause` over `input` with the contract of
     /// [`CheckedPackageEvaluation::evaluate_clause`], metered by
-    /// `accounting`, and return that evaluation's `evaluation` member. The
+    /// the caller's existing `meter`, and return that evaluation's `evaluation` member. The
     /// input is already admitted, so no supplied-value phase applies. A
     /// clause listed by [`Self::unsupported`] returns
     /// [`CallFailure::Unsupported`] with its [`UnsupportedEntry`].
@@ -432,23 +432,20 @@ pub trait PreparedEntries {
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate a checked expression over its parameter values and object
-    /// environment, metered by `limits.accounting` and bounded by
+    /// environment, metered by the caller's existing `meter` and bounded by
     /// `limits.session`. Backends that prepare the selected expression during
     /// `prepare` can retain it by its [`EntrySelection::Expression`] root.
+    /// Every backend implements this route explicitly; one that cannot run
+    /// expressions returns [`CallFailure::Unsupported`] with its own identity.
     fn evaluate_expression(
         &self,
-        _expression: &ExpressionRecord,
-        _arguments: &[Value],
-        _environment: &ObjectEnvironment,
-        _limits: &CallLimits,
-        _meter: &mut filament_exact::Meter,
-        _cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        Err(CallFailure::Fault(InternalFault::new(
-            "FR-279",
-            "prepared-backend-implements-expression-entry",
-        )))
-    }
+        expression: &ExpressionRecord,
+        arguments: &[Value],
+        environment: &ObjectEnvironment,
+        limits: &CallLimits,
+        meter: &mut filament_exact::Meter,
+        cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure>;
 }
 
 /// An execution backend (ADR-029 EB-1).
@@ -764,6 +761,16 @@ pub struct ExecuteLimits {
     pub session: SessionLimits,
 }
 
+/// One execution's actual backend and evaluation, independent of the outcome
+/// document's backend-neutral encoding (FR-279-AC-7).
+#[derive(Debug)]
+pub struct Executed {
+    /// The successfully selected backend that ran this evaluation.
+    pub backend: ExecutionBackendChoice,
+    /// The backend's evaluation, unchanged by selection.
+    pub evaluation: Evaluation,
+}
+
 /// FR-279: run a checked function or clause through the chosen backend:
 /// prepare exactly the selected entry under `limits.prepare`, then call or
 /// evaluate it.
@@ -782,7 +789,7 @@ pub fn execute(
     meter: &mut filament_exact::Meter,
     run: &mut SuppliedRun,
     cancel: &Cancel,
-) -> Result<Evaluation, CallFailure> {
+) -> Result<Executed, CallFailure> {
     let entry = match &request.selection {
         ExecuteSelection::Function { name, .. } => EntrySelection::function(name.clone()),
         ExecuteSelection::Clause { clause, .. } => EntrySelection::clause(clause.clone()),
@@ -813,7 +820,7 @@ pub fn execute(
     {
         return Err(CallFailure::Unsupported(unsupported.clone()));
     }
-    match &request.selection {
+    let evaluation = match &request.selection {
         ExecuteSelection::Function {
             name,
             arguments,
@@ -846,7 +853,11 @@ pub fn execute(
             meter,
             cancel,
         ),
-    }
+    }?;
+    Ok(Executed {
+        backend: request.backend,
+        evaluation,
+    })
 }
 
 /// FR-279: a `prepare` failure as the call failure `execute` returns. A

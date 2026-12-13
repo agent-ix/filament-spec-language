@@ -1049,7 +1049,8 @@ fn run(
         &call,
         &objects,
         &cancel,
-    ));
+    ))
+    .map(|execution| execution.outcome);
     let document = match OutcomeDocument::from_run(&mut result, Some(&mut output_owner)) {
         Ok(document) => document,
         Err(error) => OutcomeDocument::new(

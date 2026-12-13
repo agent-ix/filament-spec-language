@@ -284,6 +284,11 @@ pub struct RunResult {
 }
 
 impl RunResult {
+    /// The engine that ran this call, absent when evaluation was not entered.
+    pub fn backend(&self) -> Option<filament_eval::ExecutionBackendChoice> {
+        self.value.backend()
+    }
+
     /// Sources admitted while producing this run outcome (FR-865).
     pub fn sources(&self) -> &crate::Sources {
         &self.sources
@@ -6698,6 +6703,18 @@ fn execute_prepared(
     execution_backend: Option<fsl_replay::ExecutionBackendChoice>,
     execution_backends: Option<&fsl_eval::execution::SuppliedBackends<'_>>,
 ) -> Result<RunResult> {
+    if matches!(prepared, PreparedRun::Package(_) | PreparedRun::Clause(_)) {
+        if let Some(backend) = execution_backend
+            .filter(|backend| *backend != filament_eval::ExecutionBackendChoice::Interpreter)
+        {
+            return Err(RunCause::SpineRun(Box::new(
+                fsl_replay::spine::RunRefusal::Unsupported(filament_eval::UnsupportedEntry {
+                    backend,
+                    cause: filament_eval::UnsupportedCause::NotSupplied,
+                }),
+            )));
+        }
+    }
     let prepared = match prepared {
         PreparedRun::Function(prepared) => prepared,
         PreparedRun::TlLowering(prepared) => return execute_lowering(*prepared),
@@ -6770,6 +6787,10 @@ fn execute_prepared(
     let prepare_limits = fsl_eval::execution::PrepareLimits::default();
     let request = || fsl_replay::spine::RunRequest {
         integer_division: prepared.integer_division,
+        execution: execution_backends.map(|backends| fsl_replay::backends::ExecutionSupply {
+            backends,
+            prepare: &prepare_limits,
+        }),
         profile_catalog: Some(fsl_replay::spine::ProfileCatalogInput {
             catalog: &prepared.extension_catalog,
             limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
@@ -6792,18 +6813,12 @@ fn execute_prepared(
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
-        let outcome = fsl_replay::spine::run(fsl_replay::spine::RunRequest {
-            execution: execution_backends.map(|backends| fsl_replay::backends::ExecutionSupply {
-                backends,
-                prepare: &prepare_limits,
-            }),
-            ..request()
-        })
-        .map_err(compile_failure)?;
+        let outcome = fsl_replay::spine::run(request()).map_err(compile_failure)?;
         let mut result = output::spine_run_result(
             source,
             &prepared.call.function,
-            outcome,
+            outcome.outcome,
+            outcome.backend,
             None,
             Some(fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
@@ -6845,11 +6860,13 @@ fn execute_prepared(
         )
     })
     .map_err(compile_failure)?;
+    let backend = ran.backend();
     let (outcome, _) = ran.into_parts();
     let mut result = output::spine_run_result(
         source,
         &prepared.call.function,
         outcome,
+        backend,
         Some(settled?),
         Some(fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {

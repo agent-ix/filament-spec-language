@@ -692,6 +692,7 @@ pub(super) fn run_bytes(
                             &call_output.source,
                             &call_output.function,
                             batch_call.outcome,
+                            batch_call.backend,
                             settled,
                             Some(call_output.output_admission),
                         )

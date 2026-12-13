@@ -2795,6 +2795,7 @@ fn interpret(
         &mut run,
         cancel,
     )
+    .map(|executed| executed.evaluation)
 }
 
 fn call_seven(
@@ -3492,7 +3493,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
             },
             &ObjectEnvironment::default(),
             cancel,
-        ))
+        )).map(|execution| execution.outcome)
     };
     let front_end = charges_of(|cancel| {
         let limits = SpineLimits::default();

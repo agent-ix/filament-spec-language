@@ -15,7 +15,11 @@ use serde_json::Value;
 /// Construction stays inside the output adapter; callers can inspect or serialize it.
 #[derive(Debug, serde::Serialize)]
 #[serde(transparent)]
-pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<()>>);
+pub struct NativeResult(
+    NativeResultDocument,
+    #[serde(skip)] Option<std::rc::Rc<()>>,
+    #[serde(skip)] Option<filament_eval::ExecutionBackendChoice>,
+);
 
 /// Storage allocated under the original read owner before computation begins.
 /// Its unique preparation handle cannot be cloned or publicly constructed.
@@ -100,8 +104,12 @@ impl Drop for NativeResultDocument {
 }
 
 impl NativeResult {
+    pub(super) fn backend(&self) -> Option<filament_eval::ExecutionBackendChoice> {
+        self.2
+    }
+
     fn ordinary(document: Value) -> Self {
-        Self(NativeResultDocument::Ordinary(document), None)
+        Self(NativeResultDocument::Ordinary(document), None, None)
     }
     /// The native result document's canonical RFC 8785 bytes.
     #[implements("FR-286-AC-26", "FR-286-AC-32")]
@@ -252,7 +260,11 @@ impl NativeResult {
         document: std::rc::Rc<OriginalAnalyzeDocument>,
         session: std::rc::Rc<()>,
     ) -> Self {
-        Self(NativeResultDocument::Original(document), Some(session))
+        Self(
+            NativeResultDocument::Original(document),
+            Some(session),
+            None,
+        )
     }
 
     #[implements("FR-621-AC-42")]
@@ -1448,6 +1460,7 @@ pub(super) fn spine_run_result(
     source: &FormalSource,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
+    backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
@@ -1455,6 +1468,7 @@ pub(super) fn spine_run_result(
         source.source(),
         function,
         outcome,
+        backend,
         settled,
         output_admission,
     )
@@ -1464,6 +1478,7 @@ pub(super) fn spine_run_result_for_source(
     source: &fsl_foundation::Source,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
+    backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
@@ -1474,6 +1489,7 @@ pub(super) fn spine_run_result_for_source(
         }),
         function,
         outcome,
+        backend,
         settled,
         output_admission.as_mut(),
     )?;
@@ -1495,6 +1511,7 @@ pub(super) fn spine_run_result_for_package(
         function,
         outcome,
         None,
+        None,
         output_admission.as_mut(),
     )
 }
@@ -1510,6 +1527,7 @@ pub(super) fn spine_run_result_for_package_with_items(
         RunEcho::Package(package),
         function,
         outcome,
+        Some(filament_eval::ExecutionBackendChoice::Interpreter),
         settled,
         output_admission.as_mut(),
     )
@@ -1525,6 +1543,7 @@ fn spine_run_document(
     echo: RunEcho<'_>,
     function: &str,
     mut outcome: fsl_replay::spine::CallOutcome,
+    backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
@@ -1655,13 +1674,20 @@ fn spine_run_document(
         source,
         package,
         function,
+        backend: backend.map(filament_eval::ExecutionBackendChoice::name),
         outcome,
         requirements,
         registry,
     };
     Ok(RunResult {
         exit_code,
-        value: NativeResult::ordinary(serde_json::to_value(document).map_err(RunCause::Output)?),
+        value: NativeResult(
+            NativeResultDocument::Ordinary(
+                serde_json::to_value(document).map_err(RunCause::Output)?,
+            ),
+            None,
+            backend,
+        ),
         outcome: Some(lifecycle),
         requirements: results,
         sources: crate::Sources::default(),
@@ -1963,6 +1989,7 @@ mod tests {
                 reason,
                 location: None,
             },
+            Some(filament_eval::ExecutionBackendChoice::Interpreter),
             None,
             None,
         )
@@ -1978,6 +2005,7 @@ mod tests {
                     "path": "program.native",
                 },
                 "function": "seven",
+                "backend": "interpreter",
                 "outcome": {"kind": "undefined", "reason": reason},
             }),
             "{reason}"
@@ -2025,7 +2053,15 @@ mod tests {
     }
 
     fn render(outcome: CallOutcome) -> RunResult {
-        spine_run_result(&formal_source(), "seven", outcome, None, None).unwrap()
+        spine_run_result(
+            &formal_source(),
+            "seven",
+            outcome,
+            Some(filament_eval::ExecutionBackendChoice::Interpreter),
+            None,
+            None,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -2266,8 +2302,15 @@ mod tests {
                 source: Some(Box::new(DynamicFields)),
             },
         );
-        let result = spine_run_result(&formal_source(), "seven", outcome, None, Some(owner))
-            .expect("the declared observation owner admits the original source projection");
+        let result = spine_run_result(
+            &formal_source(),
+            "seven",
+            outcome,
+            Some(filament_eval::ExecutionBackendChoice::Interpreter),
+            None,
+            Some(owner),
+        )
+        .expect("the declared observation owner admits the original source projection");
         assert_eq!(
             result.value.as_value()["outcome"],
             serde_json::json!({
@@ -2569,6 +2612,7 @@ mod tests {
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &filament_exact::Cancel::new(),
             ))
+            .map(|execution| execution.outcome)
             .expect_err("the unknown edition refuses during recompile") else {
                 panic!("unknown edition returns a compile refusal");
             };

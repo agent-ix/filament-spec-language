@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-279, FR-294, FR-296 (TC-760, TC-778, TC-781): the execution-backend
 //! seam over the spine-run fixture, function path.
-use fsl_replay_base::limits::CallerLimitsExt as _;
 use super::*;
 use crate::limits::spine_limits::{default_accounting, DEFAULT_WORK_UNITS};
 use crate::spine::call_location_fixture::location;
@@ -26,6 +25,7 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{Setting, SourceIdentity};
+use fsl_replay_base::limits::CallerLimitsExt as _;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::trace;
 use std::cell::Cell;
@@ -73,6 +73,29 @@ impl ExecutionBackend for RunFieldBackend {
 }
 
 impl PreparedEntries for RunFieldPrepared {
+    fn evaluate_expression(
+        &self,
+        _expression: &filament_checked::model::expression::ExpressionRecord,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &fsl_eval::execution::CallLimits,
+        _meter: &mut filament_exact::Meter,
+        _cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: filament_eval::UnsupportedCause::Untranslatable {
+                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
+                    "standalone-expression-entry".into(),
+                ),
+                location: filament_semantic_value::location::ExpressionLocation::at(
+                    filament_semantic_value::location::ExpressionOwner::Expression,
+                    &[],
+                ),
+            },
+        }))
+    }
+
     fn unsupported(&self) -> &[(EntrySelection, UnsupportedEntry)] {
         &[]
     }
@@ -378,7 +401,8 @@ fn the_interpreter_returns_what_the_package_call_returns() {
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
                 .expect("default supplied limits initialize"),
             &cancel,
-        );
+        )
+        .map(|executed| executed.evaluation);
         let expected = direct(&unit, function, arguments);
         assert_eq!(
             format!("{through:?}"),
@@ -399,7 +423,8 @@ fn the_interpreter_returns_what_the_package_call_returns() {
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
-    );
+    )
+    .map(|executed| executed.evaluation);
     assert!(matches!(
         lt,
         Ok(Evaluation {
@@ -416,7 +441,8 @@ fn the_interpreter_returns_what_the_package_call_returns() {
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
-    );
+    )
+    .map(|executed| executed.evaluation);
     assert!(matches!(refused, Err(CallFailure::Input(_))), "{refused:?}");
 }
 
@@ -518,6 +544,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
             &ObjectEnvironment::default(),
             &Cancel::new(),
         ))
+        .map(|execution| execution.outcome)
         .expect("the request completes or stops incomplete");
         let execute_limits = limits();
         let mut accounting_meter = Meter::new(default_accounting(work_units));
@@ -531,6 +558,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
                 .expect("existing supplied limits initialize"),
             &cancel,
         )
+        .map(|executed| executed.evaluation)
         .expect("the interpreter completes or reports incomplete");
         let rendered = convert_outcome(evaluation, unit.package().checker_record(), &sources)
             .expect("the evaluation renders");
@@ -711,6 +739,7 @@ fn supplied_limits_reach_the_function_call() {
                 &mut run,
                 &cancel,
             )
+            .map(|executed| executed.evaluation)
         });
     let mut meter = Meter::new(default_accounting(DEFAULT_WORK_UNITS));
     let expected = match SuppliedRun::new(tight, Cancel::new()) {
@@ -738,7 +767,8 @@ fn supplied_limits_reach_the_function_call() {
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
-    );
+    )
+    .map(|executed| executed.evaluation);
     assert_eq!(
         format!("{default:?}"),
         format!("{:?}", direct(&unit, "id", vec![integer(4)]))
@@ -1354,6 +1384,7 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
                 &Cancel::new(),
             )
         })
+        .map(|execution| execution.outcome)
     };
     let refusal = spine(PrepareLimits {
         compile_work_units: nodes - 1,
@@ -1444,6 +1475,7 @@ fn run_with_backends_projects_fields_and_propagates_same_meter_exhaustion() {
                 &Cancel::new(),
             )
         })
+        .map(|execution| execution.outcome)
     };
 
     let funded = run(u64::MAX).expect("the Call meter funds prefix and snapshot");
@@ -1553,7 +1585,8 @@ fn the_interpreter_runs_seven_by_default() {
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
-    );
+    )
+    .map(|executed| executed.evaluation);
     seven_is_7(&result);
     let call = Call::new(
         "seven".to_owned(),
@@ -1576,6 +1609,7 @@ fn the_interpreter_runs_seven_by_default() {
         &ObjectEnvironment::default(),
         &Cancel::new(),
     ))
+    .map(|execution| execution.outcome)
     .expect("completes");
     assert!(
         matches!(outcome, CallOutcome::Completed(CallValue::Integer(ref v)) if v.to_string() == "7"),
@@ -1719,7 +1753,8 @@ fn only_the_chosen_supplied_backend_prepares() {
         &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
             .expect("default supplied limits initialize"),
         &cancel,
-    );
+    )
+    .map(|executed| executed.evaluation);
     seven_is_7(&result);
     assert_eq!((jit.prepared.get(), aot.prepared.get()), (1, 0));
 
@@ -1753,6 +1788,7 @@ fn only_the_chosen_supplied_backend_prepares() {
             &Cancel::new(),
         )
     })
+    .map(|execution| execution.outcome)
     .expect("completes on the stand-in");
     assert!(
         matches!(outcome, CallOutcome::Completed(CallValue::Integer(ref v)) if v.to_string() == "7")
