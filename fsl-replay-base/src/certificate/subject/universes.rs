@@ -36,6 +36,7 @@ pub fn unique_source_population(
 
 /// Resolve universe document selectors using the original subject admission rule.
 #[implements("FR-569-AC-9", "FR-480-AC-2", "FR-1030-AC-13")]
+#[ix_trace_rs::string_edge]
 pub fn bind_universes(
     selections: impl IntoIterator<Item = DocumentRef>,
     documents: &DocumentProvision,
