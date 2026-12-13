@@ -8,7 +8,7 @@ The source and model are copies of the independently authored raw inputs describ
 
 ## Full expected-field derivation
 
-Immutable observation owner: `filament-observation` commit `1e4c2d27729ca86d614c00e9961ffb6734f23855`, as selected by the runtime worktree Cargo.toml. `src/authority/admission.rs` blob `5a56426b73937a02f41dc8aa1265f684c846f404`; `fsl-jit/tests/it/common.rs` blob `944e193e9ca0f5a40d32f64230601cc18b0df7c3`.
+Immutable observation owner: `filament-observation` commit `1e4c2d27729ca86d614c00e9961ffb6734f23855`, as selected by the runtime worktree Cargo.toml. `src/authority/admission.rs` blob `5a56426b73937a02f41dc8aa1265f684c846f404`; `src/authority/common.rs` blob `944e193e9ca0f5a40d32f64230601cc18b0df7c3`.
 
 1. `admission::admit_progress`, lines261–281, calls generic preflight before `decode::<RequestWire>(request_bytes, AdmissionStage::Request)`. The two ASCII bytes `{}` are valid UTF-8 and valid JSON. `common::preflight_with_profile` lines1550–1588 and `Scanner::value/object/charge_depth` lines1617–1658/1766–1777 show depth1, no members, and two bytes accepted within chosen limits. No event-input branch executes because events is absent.
 2. `RequestWire` (admission.rs lines620–642) requires `contract`, package, producer, binding and the other nonoptional members. `{}` therefore fails deserialization as missing required fields, a serde Data error. `decode` lines1018–1035 maps Data to `ErrorCode::InvalidSelection`, stage remains Request, detail is the literal `input does not match the closed admission shape`. ErrorCode::as_str in common.rs maps it to `QOBS-AUTH-INVALID-SELECTION`.
