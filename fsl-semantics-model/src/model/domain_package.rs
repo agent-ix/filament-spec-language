@@ -634,6 +634,8 @@ pub struct OperationContractClause {
 /// parsed by the compile driver (FR-103).
 #[derive(Clone, Debug)]
 pub struct ParsedOperationClause {
+    /// Original selected-model clause declaration, the clause-text source unit.
+    pub clause: DeclarationKey,
     /// The operation whose contract the clause belongs to.
     pub operation: DeclarationKey,
     /// Whether the clause is a `requires` or an `ensures`.
@@ -646,6 +648,10 @@ pub struct ParsedOperationClause {
     pub span: Option<fsl_foundation::source::LocatedSpan>,
     /// The parsed clause text.
     pub expression: Expression,
+    /// Genuine native parser expression spans, still in its clause wrapper.
+    pub spans: Option<fsl_forms::ExpressionSpans>,
+    /// Exact decoded selected-model clause text; wrapper bytes are excluded.
+    pub text: String,
 }
 
 /// One type-level clause classified `Invariant` or `Guard` (FR-366),

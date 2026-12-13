@@ -1806,13 +1806,16 @@ fn operation_term(
             })
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
-    let (member, execution_point) = match operation.member() {
+    let (mut member, execution_point) = match operation.member() {
         Some(value) => {
             let (member, point) = member_value(ids, value)?;
             (Some(member), point)
         }
         None => (None, None),
     };
+    if let Some(ir::CheckedOperationMember::StateClause { imported_operation, .. }) = &mut member {
+        *imported_operation = operation.imported_operation();
+    }
     ir::CheckedApplicationOperation::from_form(&ir::CheckedApplicationOperationForm {
         identity: operation.identity().into(),
         laws: laws(operation.laws())?,
@@ -1928,7 +1931,7 @@ fn member_value(
                 .and_then(ir::StateClauseKind::from_wire)
                 .ok_or_else(|| encoding("a state clause member has no checked wire kind"))?;
             point = execution_point.as_ref().map(|point| point.point().clone());
-            ir::CheckedOperationMember::StateClause { clause }
+            ir::CheckedOperationMember::StateClause { clause, imported_operation: None }
         }
         Member::TemporalInterval { interval } => ir::CheckedOperationMember::TemporalInterval {
             interval: interval.map(|interval| ir::CheckedOperationInterval::Integer {

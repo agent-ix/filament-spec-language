@@ -106,6 +106,17 @@ pub(crate) struct OperationClauseFacts {
     pub(crate) artifact: Option<String>,
     /// The kept clause's source span, when supplied.
     pub(crate) span: Option<fsl_foundation::source::LocatedSpan>,
+    /// Original clause-text authority and unit, never original-artifact bytes.
+    pub(crate) source: Option<fsl_foundation::source::provenance::RawSourceRef>,
+    /// Original parser spans in the shared clause wrapper.
+    pub(crate) spans: Option<fsl_forms::ExpressionSpans>,
+    /// Exact decoded clause text used by the parser.
+    pub(crate) text: std::sync::Arc<str>,
+    /// Checked operation and source slot names needed by the shared lowerer.
+    pub(crate) operation: filament_checked::model::operation::ClauseOperation,
+    pub(crate) slot_names: Vec<String>,
+    pub(crate) population_types: Vec<filament_exact::EffectiveId>,
+    pub(crate) formed_units: filament_semantic_value::quantity::UnitTable,
 }
 
 /// What the accumulator holds for one published body. The entry keeps a

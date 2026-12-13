@@ -3432,7 +3432,7 @@ fn parse_operation_clauses(
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
     let parser_context = fsl_cst::ParserContext::new();
     models
-        .with_parsed_operation_clauses(|text| parse_clause_text(&parser_context, text, limits))
+        .with_parsed_operation_clauses(|text| fsl_forms::parse_clause_form(&parser_context, text, limits, &filament_exact::Cancel::new()))
         .map_err(|failure| {
             Box::new(CompileRefusal::OperationClause {
                 operation: failure.operation,

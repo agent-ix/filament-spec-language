@@ -1726,6 +1726,8 @@ pub struct Operation {
     pub(crate) mode: Option<OperationMode>,
     /// The operation's member, or `None` (JSON `null`).
     pub(crate) member: Option<Member>,
+    /// Imported model-clause membership carried by the shared wire owner.
+    pub(crate) imported_operation: Option<filament_contract_model::CheckedImportedOperationClause>,
     /// The operation's leaves.
     pub(crate) leaves: Vec<OperationLeaf>,
 }
@@ -1751,6 +1753,11 @@ impl Operation {
         self.member.as_ref()
     }
 
+    /// Imported clause membership, distinct from a unit-authored state clause.
+    pub fn imported_operation(&self) -> Option<filament_contract_model::CheckedImportedOperationClause> {
+        self.imported_operation
+    }
+
     /// The operation's leaves, in order.
     pub fn leaves(&self) -> &[OperationLeaf] {
         &self.leaves
@@ -1763,6 +1770,7 @@ impl Operation {
             laws: Vec::new(),
             mode: None,
             member: None,
+            imported_operation: None,
             leaves: Vec::new(),
         }
     }

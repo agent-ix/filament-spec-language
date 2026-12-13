@@ -783,8 +783,18 @@ impl SourceCheckedGraph {
     fn region_ref_with(
         &self,
         location: &Location,
-        span_at: impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
+        mut span_at: impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
     ) -> Option<SourceRegionRef<'_>> {
+        if let Origin::ModelOperationClause { operation, kind, position } = &location.origin {
+            let facts = self.operation_clause_facts.iter().find_map(|((key, requires, ordinal), facts)| {
+                (key.node == *operation && *requires == (*kind == filament_semantic_value::location::OperationClauseKind::Requires) && *ordinal == *position).then_some(facts)
+            })?;
+            let span = span_at(facts.spans.as_ref()?, location)?;
+            let start = span.start.checked_sub(fsl_forms::CLAUSE_TEXT_OFFSET)?;
+            let end = span.end.checked_sub(fsl_forms::CLAUSE_TEXT_OFFSET)?;
+            if start > end || end > facts.text.len() { return None; }
+            return SourceRegionRef::new(facts.source.as_ref()?, u64::try_from(start).ok()?, u64::try_from(end).ok()?);
+        }
         resolve(
             span_at,
             Document {

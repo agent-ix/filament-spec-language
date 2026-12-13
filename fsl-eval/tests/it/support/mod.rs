@@ -64,11 +64,10 @@ impl World {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(
+            fsl_forms::parse_clause_form(
                 &fsl_cst::ParserContext::new(),
                 text,
-                fsl_cst::SyntaxLimits::default(),
-            )
+                fsl_cst::SyntaxLimits::default(), &filament_exact::Cancel::new())
         })
         .expect("the operation clauses parse");
         let assembled = fsl_semantics::check::PackageDeclarations::assemble(

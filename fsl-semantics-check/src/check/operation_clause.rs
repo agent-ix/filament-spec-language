@@ -17,6 +17,7 @@
 //! [`SelectedModel::operation_clauses`]: crate::model::intake::SelectedModel::operation_clauses
 
 use std::collections::BTreeMap;
+use ix_trace_rs::implements;
 
 use filament_checked::model::operation::ClauseOperation;
 use filament_exact::EffectiveId;
@@ -100,6 +101,7 @@ pub(crate) fn operation_clause_key(
 /// Build the provider clause of a kept operation contract (FR-702) and record
 /// its FSL facts in `facts`. A kept clause is not a declaration in the emitted checked
 /// package.
+#[implements("FR-105-AC-20", "FR-105-AC-21")]
 pub(crate) fn checked_operation_clause(
     declaration: &OperationClauseDeclaration,
     typed: TypedStateClause,
@@ -114,6 +116,9 @@ pub(crate) fn checked_operation_clause(
         observations,
         slots,
         has_result,
+        slot_names,
+        population_types,
+        formed_units,
         ..
     } = typed;
     let clause = filament_checked::construct::checked_operation_clause(
@@ -133,6 +138,15 @@ pub(crate) fn checked_operation_clause(
         super::source_facts::OperationClauseFacts {
             artifact: declaration.clause.artifact.clone(),
             span: declaration.clause.span,
+            source: fsl_foundation::source::provenance::RawSourceRef::new(
+                declaration.clause.clause.package.clone(), declaration.clause.clause.node.clone(),
+            ).ok(),
+            spans: declaration.clause.spans.clone(),
+            text: declaration.clause.text.as_str().into(),
+            operation: declaration.operation.clone(),
+            slot_names,
+            population_types,
+            formed_units,
         },
     );
     clause
