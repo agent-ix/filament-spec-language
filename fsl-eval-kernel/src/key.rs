@@ -485,6 +485,7 @@ pub fn plain_digest(value: &impl Encode) -> [u8; 32] {
 #[cfg(test)]
 mod tests {
     use filament_canonical::{Encode, Sink, Writer};
+    use fsl_foundation::Setting;
     use ix_trace_rs::trace;
     use std::io::Write;
 
