@@ -43,7 +43,7 @@ settings as FR-312 states.
 
 | Command | `--limit` settings | Intake options |
 | --- | --- | --- |
-| `parse` | every `s1.*` row of FR-255's setting table (`fsl_cst::Limits`) | none: the source is the one file, bounded by `s1.input_bytes` |
+| `parse` | every `s1.*` row of FR-255's setting table (`fsl_cst::SyntaxLimits`) | none: the source is the one file, bounded by `s1.input_bytes` |
 | `check` | every setting `SpineLimits` carries except `emit.output_bytes`: `s1.*`, `intake.*`, `model.*`, `s3.*`, `environment.*`, `identity.input_bytes`, `dependency.*`, `i2.*` and `progress.covered_positions` | `--dependent-bytes` for its model and library files (FR-866) |
 | `compile` | every setting `SpineLimits` carries, `emit.output_bytes` included | `--request-bytes` and `--dependent-bytes`, with FR-026's defaults, as on `run` |
 
@@ -79,7 +79,7 @@ SHALL take FR-026's `RunLimits` for its intake ceilings
 (`CompileRequest::limits` and `CompileRequest::overrides`).
 A compile that is given no limits runs at FR-255's defaults (FR-255-AC-6).
 `check_outcome` takes the same two values (FR-866). `parse` takes the S1
-limits as its `fsl_cst::Limits` argument (FR-275).
+limits as its `fsl_cst::SyntaxLimits` argument (FR-275).
 
 ## Inputs
 

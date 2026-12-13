@@ -366,6 +366,11 @@ This producer test entry grants no test surface or visibility widening to
 trusted-base construction authority remain unchanged. Unsplittable producer
 algorithms retain their engine home.
 
+The current workspace also defines `fsl-replay-spine`'s `test-support`
+feature, which forwards test-support features to the base and package crates
+(`fsl-replay-spine/Cargo.toml`). This is outside D-10's no-spine-test-surface
+target and remains an implementation gap for its owning design work.
+
 ## Consequences
 
 - Each engine family builds and tests alone; a change to EN-5 no longer
