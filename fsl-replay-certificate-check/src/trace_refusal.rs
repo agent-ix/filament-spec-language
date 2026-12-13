@@ -65,7 +65,7 @@ impl std::fmt::Display for ClosureRule {
     }
 }
 
-/// Why [`crate::model_check::replay::replay_model_trace`] settled no result (FR-128).
+/// Why `replay_model_trace` settled no result (FR-128).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ModelTraceRefusal {
     /// FSL FR-243: an `always possible` or `unique path` claim replayed under

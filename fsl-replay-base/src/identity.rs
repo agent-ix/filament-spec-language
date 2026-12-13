@@ -8,7 +8,7 @@
 //! - O-07's occurrence key and O-12's source region have their canonical
 //!   home in `fsl_foundation::source::provenance` (#213 S-4);
 //!   this crate carries them from there.
-//! - [`ObligationIdentity`] (O-09) is canonical in `fsl-package-base`; this
+//! - [`ObligationIdentity`](fsl_package_base::obligation_identity::ObligationIdentity) (O-09) is canonical in `fsl-package-base`; this
 //!   module owns only replay-specific source, name and evidence types.
 //!
 //! The shared name type carries a typed (never bare-`&str`) vocabulary.
