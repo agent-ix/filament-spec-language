@@ -3753,7 +3753,9 @@ fn require_fence_inventory(module_roots: &[&str], artifact_paths: &[&str]) -> Re
     "FR-355-AC-6",
     "FR-355-AC-7",
     "FR-355-AC-8",
-    "FR-355-AC-9"
+    "FR-355-AC-9",
+    "FR-355-AC-11",
+    "FR-355-AC-12"
 )]
 pub fn check_fences(
     directory: &Path,

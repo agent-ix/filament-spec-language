@@ -502,6 +502,7 @@ impl SelectedModel {
     /// Marked `#[string_edge]`: a clause's `language` is the wire identifier
     /// of its authored language.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-366-AC-14", "FSpec-FR-470-AC-10")]
     pub fn with_parsed_type_invariants<E>(
         mut self,
         mut parse: impl FnMut(&str) -> Result<Expression, E>,

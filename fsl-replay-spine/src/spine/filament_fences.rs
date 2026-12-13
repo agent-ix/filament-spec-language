@@ -136,7 +136,8 @@ impl FilamentFenceCheckCause {
     "FR-355-AC-8",
     "FR-355-AC-9",
     "FR-355-AC-10",
-    "FR-355-AC-11"
+    "FR-355-AC-11",
+    "FR-355-AC-12"
 )]
 pub fn check_fences<W: super::SourceWriter>(
     request: &FenceCheckRequest<'_>,

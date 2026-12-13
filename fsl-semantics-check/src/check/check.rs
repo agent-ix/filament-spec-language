@@ -3489,6 +3489,7 @@ impl<'a> Typer<'a> {
     }
 
     /// The first token of an unauthorized qualifier with its authored span.
+    #[implements("FR-355-AC-11", "FR-366-AC-13")]
     fn missing_domain_qualifier(&self, name: &fsl_forms::NameForm) -> Option<fsl_forms::NameForm> {
         let qualifier = self.invalid_domain_qualifier(&name.name)?;
         let start = name.span.start;
