@@ -93,38 +93,10 @@ pub(super) fn run_bytes(
     overrides: &RequestOverrides<'_>,
     settle: &Settle<'_>,
 ) -> Result<Option<RunResult>> {
-    let Some((request::Route::Source, plan_request)) = member(bytes)? else {
+    let Some((mut request, plan_request, requirements)) = validated_plan_request(bytes, overrides)?
+    else {
         return Ok(None);
     };
-    super::overrides::admit(super::overrides::RunRoute::VerificationPlan, overrides)?;
-    let mut request: wire::Request = super::request_with_overrides(bytes, overrides)?;
-    // A `synthesis` beside this member is refused by the synthesis run's own
-    // mutual-exclusion check (FR-1037), which names every excluded member.
-    if request.synthesis.is_some() {
-        return Ok(None);
-    }
-    if request.call.is_some()
-        || request.clause.is_some()
-        || request.items.is_some()
-        || request.tl_lowering.is_some()
-    {
-        return Err(RunCause::ClauseRequest {
-            member: "verification_plan".to_owned(),
-            reason: "a verification plan run is the request's one run selection".to_owned(),
-        });
-    }
-    let requirements = request
-        .requirements
-        .as_ref()
-        .map(|value| super::requirements::read(value, "/requirements"))
-        .transpose()?
-        .unwrap_or_default();
-    if !requirements.items.is_empty() {
-        return Err(RunCause::ClauseRequest {
-            member: "/requirements/items".to_owned(),
-            reason: "per-claim call selectors do not select verification-plan steps".to_owned(),
-        });
-    }
     let integer_division = request_integer_division(request.integer_division.take())?;
     let certification =
         super::analyze::read_certification_override(request.require_certified.take())?;
@@ -142,41 +114,7 @@ pub(super) fn run_bytes(
     )?;
     let source = intake.source(&program.source, "program.source")?;
     require_native_header(source.source())?;
-    let libraries = std::mem::take(&mut request.libraries)
-        .into_iter()
-        .enumerate()
-        .map(|(index, library)| {
-            if library.integer_division.is_some() {
-                return Err(RunCause::ClauseRequest {
-                    member: format!("libraries[{index}].integer_division"),
-                    reason: "a verification plan run compiles each library under its own law"
-                        .to_owned(),
-                });
-            }
-            Ok(wire::Library {
-                identity: library.identity,
-                refinement_internals: library.refinement_internals,
-                integer_division: None,
-                source: library.source,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let compile = wire::CompileRequest {
-        models: Some(std::mem::take(&mut request.models)),
-        program: wire::CompileProgram {
-            sources: Vec::new(),
-            extraction: false,
-        },
-        refinement_internals: None,
-        libraries: Some(libraries),
-        extensions: std::mem::take(&mut request.extensions),
-        clocks: Some(request.clocks.clone()),
-        output: None,
-        handoff: None,
-        integer_division: None,
-        call_site: None,
-        check_mode: filament_semantic_value::checking::CheckMode::Linked,
-    };
+    let compile = compile_verification_plan_request(&mut request)?;
     let sources = std::slice::from_ref(&source);
     let result = check_sources(
         &compile,
@@ -432,6 +370,95 @@ pub(super) fn run_bytes(
     )?;
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
     Ok(Some(RunResult { sources, ..result }))
+}
+
+/// Decode and validate the request-level selection before admitting sources.
+#[implements("FR-480-AC-2", "FR-1038-AC-2", "FR-1052-AC-17", "FSpec-FR-824-AC-2")]
+#[implements("FR-621-AC-31")]
+fn validated_plan_request(
+    bytes: &[u8],
+    overrides: &RequestOverrides<'_>,
+) -> Result<
+    Option<(
+        wire::Request,
+        request::PlanRequest,
+        super::requirements::Requirements,
+    )>,
+> {
+    let Some((request::Route::Source, plan_request)) = member(bytes)? else {
+        return Ok(None);
+    };
+    super::overrides::admit(super::overrides::RunRoute::VerificationPlan, overrides)?;
+    let request: wire::Request = super::request_with_overrides(bytes, overrides)?;
+    // A `synthesis` beside this member is refused by the synthesis run's own
+    // mutual-exclusion check (FR-1037), which names every excluded member.
+    if request.synthesis.is_some() {
+        return Ok(None);
+    }
+    if request.call.is_some()
+        || request.clause.is_some()
+        || request.items.is_some()
+        || request.tl_lowering.is_some()
+    {
+        return Err(RunCause::ClauseRequest {
+            member: "verification_plan".to_owned(),
+            reason: "a verification plan run is the request's one run selection".to_owned(),
+        });
+    }
+    let requirements = request
+        .requirements
+        .as_ref()
+        .map(|value| super::requirements::read(value, "/requirements"))
+        .transpose()?
+        .unwrap_or_default();
+    if !requirements.items.is_empty() {
+        return Err(RunCause::ClauseRequest {
+            member: "/requirements/items".to_owned(),
+            reason: "per-claim call selectors do not select verification-plan steps".to_owned(),
+        });
+    }
+    Ok(Some((request, plan_request, requirements)))
+}
+
+/// Build the linked compile request used by the source verification-plan route.
+#[implements("FR-480-AC-2", "FR-1038-AC-2", "FR-1052-AC-17", "FSpec-FR-824-AC-2")]
+#[implements("FR-621-AC-31")]
+fn compile_verification_plan_request(request: &mut wire::Request) -> Result<wire::CompileRequest> {
+    let libraries = std::mem::take(&mut request.libraries)
+        .into_iter()
+        .enumerate()
+        .map(|(index, library)| {
+            if library.integer_division.is_some() {
+                return Err(RunCause::ClauseRequest {
+                    member: format!("libraries[{index}].integer_division"),
+                    reason: "a verification plan run compiles each library under its own law"
+                        .to_owned(),
+                });
+            }
+            Ok(wire::Library {
+                identity: library.identity,
+                refinement_internals: library.refinement_internals,
+                integer_division: None,
+                source: library.source,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(wire::CompileRequest {
+        models: Some(std::mem::take(&mut request.models)),
+        program: wire::CompileProgram {
+            sources: Vec::new(),
+            extraction: false,
+        },
+        refinement_internals: None,
+        libraries: Some(libraries),
+        extensions: std::mem::take(&mut request.extensions),
+        clocks: Some(request.clocks.clone()),
+        output: None,
+        handoff: None,
+        integer_division: None,
+        call_site: None,
+        check_mode: filament_semantic_value::checking::CheckMode::Linked,
+    })
 }
 
 /// The first step in source order of `steps`.

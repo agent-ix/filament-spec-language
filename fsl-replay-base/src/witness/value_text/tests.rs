@@ -3,14 +3,14 @@
 //! exactly, every malformed form refuses, and a value of any depth walks on
 //! a small native stack.
 
-use crate::witness::ReplaySourceExt as _;
+use crate::result::{ReplaySource, ReplaySourceExt as _};
 use filament_exact::Integer;
 use filament_exact::NodeKey;
 use ix_trace_rs::trace;
 
 use super::super::envelope_tests::full_packet;
 use super::super::{
-    measured_encoded_bytes, DecodeRefusal, QuantityMagnitude, ReplaySource, Witness,
+    measured_encoded_bytes, DecodeRefusal, QuantityMagnitude, Witness,
     WitnessBinding, WitnessEnvelope, WitnessField, WitnessRefusal, WitnessSlot, WitnessValue,
     WitnessValueType,
 };

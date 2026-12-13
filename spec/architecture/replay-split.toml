@@ -81,7 +81,6 @@ paths = [
     "model_check::finite_hyper_replay::data::vocabulary",
     "model_check::finite_hyper_replay::vocabulary",
     "model_check::settle::vocabulary",
-    "model_check::settle::record",
     "statistical::claim", "statistical::verdict",
     "statistical::settle::vocabulary",
     "outcome::call_record", "outcome::call_site_refusal", "outcome::counterexample",
@@ -208,7 +207,7 @@ name = "spine"
 package = "fsl-replay-spine"
 rank = 1
 paths = [
-    "admitted", "application", "backends", "build_inventory",
+    "admitted", "backends", "build_inventory",
     "execute::scalar_site::walk",
     "object_environment", "object_reference_witness", "replay_model_input", "scalar::operator",
     "source_inventory", "spine", "spine_eval_api", "request::call_requirements", "request::call_site",
@@ -220,7 +219,7 @@ package = "fsl-replay-engine"
 rank = 3
 paths = [
     "refinement_query", "refinement", "protocol_witness",
-    "compile_entry", "composite", "execute", "instance_records",
+    "application", "compile_entry", "composite", "execute", "instance_records",
     "model_check", "monitor_plan", "protocol_analysis",
     "scalar", "scalar_smt", "statistical", "value_check",
     "spine::protocol_premises", "spine::protocol_structure",
@@ -263,7 +262,7 @@ paths = [
     "model_check::step_safety", "model_check::step_settle", "statistical::settle",
     "proof_result::cross_check", "proof_result::plugin",
     "proof_result::plugin_replay", "proof_result::settlement", "call_replay_context",
-    "outcome::recording_accounting", "result::wire::replay", "settle", "settle::contract_check",
+    "outcome::recording_accounting", "result::wire::replay", "settle", "settling", "settle::contract_check",
     "settle::value_check",
 ]
 

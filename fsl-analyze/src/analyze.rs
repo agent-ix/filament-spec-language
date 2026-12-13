@@ -1980,7 +1980,7 @@ impl ItemDetail {
             replayed_steps: record.replayed_steps,
             non_zeno: record
                 .non_zeno
-                .or_else(|| record.zone_check.as_deref().and_then(|zone| zone.non_zeno)),
+                .or_else(|| record.zone_check.as_deref().and_then(|zone| zone.non_zeno())),
             memory_bound: protocol.and_then(|protocol| protocol.memory_bound),
             finite_replay: record.finite_replay.take().map(|detail| *detail),
             unusable_counterexample: record.unusable_counterexample,
@@ -4690,7 +4690,7 @@ impl AnalyzeRecord {
             .or_else(|| {
                 self.zone_check
                     .as_ref()
-                    .and_then(|record| record.counterexample.as_ref())
+                    .and_then(|record| record.counterexample())
             })
         {
             return Some(
@@ -4825,10 +4825,8 @@ impl AnalyzeRecord {
                 over: self.over_reference.take(),
             });
         }
-        if let Some(found) = self
-            .zone_check
-            .as_mut()
-            .and_then(|record| record.counterexample.take())
+        if let Some(found) = self.zone_check.take_if(|record| record.counterexample().is_some())
+            .and_then(|record| record.into_counterexample())
         {
             return Some(Counterexample::Temporal {
                 counterexample: Box::new(found),
@@ -4905,7 +4903,7 @@ impl AnalyzeRecord {
             .or_else(|| {
                 self.zone_check
                     .as_ref()
-                    .and_then(|record| record.counterexample.as_ref())
+                    .and_then(|record| record.counterexample())
             })
     }
 
@@ -6473,20 +6471,12 @@ fn settle(
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
             })
         })?,
-        EngineReport::Zone(mut zone, zone_over, output) => fallible_arm(|| {
-            let terminal_value = match zone.value.try_split_for_retention(output_admission) {
-                Ok((native, terminal)) => {
-                    zone.value = native;
-                    terminal
-                }
-                Err((original, failure)) => {
-                    zone.value = original;
-                    return Err(AnalyzeRefusal::ZoneValueRetention {
-                        original: zone,
-                        failure,
-                    });
-                }
-            };
+        EngineReport::Zone(zone, zone_over, output) => fallible_arm(|| {
+            let (zone, terminal_value) = zone.try_split_for_retention(output_admission)
+                .map_err(|(original, failure)| AnalyzeRefusal::ZoneValueRetention {
+                    original,
+                    failure,
+                })?;
             // A refuted value without its reproduced counterexample is an
             // engine fault, never a verdict.
             let settlement = terminal(
@@ -6494,7 +6484,7 @@ fn settle(
                     index,
                     backend.clone(),
                     terminal_value,
-                    zone.counterexample.as_ref(),
+                    zone.counterexample(),
                 )
                 .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
             );

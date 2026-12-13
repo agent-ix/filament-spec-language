@@ -67,58 +67,25 @@ struct Unit {
 }
 
 fn unit() -> Unit {
-    use fsl_replay_spine::spine::{check, package, parse, select, DependencyInput, ParseRequest};
-    use filament_exact::Cancel;
+    use fsl_replay_certificate_check::execute::compilation::recompile_request;
+    use fsl_replay_spine::spine::{compile::{CompileRequest, CompileUnit}, DependencyInput};
 
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{UNIT}");
     let identity = SourceIdentity::new(AUTHORITY, IDENTITY);
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
-    let parsed = parse(
-        &ParseRequest {
-            source: &identity,
+    let compiled = recompile_request::<fsl_package::UseEmissionBudget>(CompileRequest::new(
+        CompileUnit {
+            source: identity.clone(),
+            package_name: "fixture".to_owned(),
             path: IDENTITY,
             bytes: source.as_bytes(),
         },
-        limits.source,
-        &cancel,
-    )
-    .expect("the unit parses")
-    .into_value();
-    let models = select(
-        &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
-        limits.model,
-        &cancel,
-    )
-    .expect("the unit selects")
-    .into_value();
-    let checked = check::<fsl_package::UseEmissionBudget>(
-        &parsed,
-        fsl_replay_spine::spine::UnitCheckOptions::new(
-            "fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
-            &cancel,
-        ),
-    )
-    .expect("the selected Text law checks")
-    .into_value();
-    let emitted = package::<fsl_package::UseEmissionBudget>(
-        &checked,
-        fsl_replay_spine::spine::PackageEmissionLimits::default(),
-        &cancel,
-    )
-    .expect("the unit emits")
-    .into_value();
-    let compiled = Recompiled {
-        checked,
-        emitted,
-        package: fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
-        packages: fsl_semantics::model::intake::ModelPackageInput::default(),
-        model_limits: SpineLimits::default().model,
-    };
+        &DependencyInput::default(),
+        Default::default(),
+        Default::default(),
+    ))
+    .expect("the selected Text law checks and emits");
     let composed = crate::composition_fixture::compose(
         identity,
         IDENTITY,

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
-
 //! Reader-owned protocol expression nodes projected from admitted I2 terms
 //! (FR-390 "Composed roots from the reader").
 //!
@@ -677,7 +676,10 @@ impl ReaderProtocolProjection {
     #[implements("FR-531-AC-38", "FR-531-AC-39", "FR-940-AC-30")]
     #[implements("FR-226-AC-13")]
     #[doc(hidden)]
-    pub fn locate_function_bodies(&mut self, admitted: &CheckedPackageV2) -> Result<(), InternalFault> {
+    pub fn locate_function_bodies(
+        &mut self,
+        admitted: &CheckedPackageV2,
+    ) -> Result<(), InternalFault> {
         match preparation::body::locate(self, admitted, None) {
             Ok(()) => Ok(()),
             Err(BuildError::Fault(original)) => Err(original),
@@ -2998,6 +3000,22 @@ struct Frame {
     waiting: usize,
 }
 
+fn projection_reference<'a>(
+    operand_term: &'a CheckedTerm,
+    operand: &'a CheckedSemanticNodeV2,
+) -> Result<&'a CheckedTerm, BuildError> {
+    match &operand.body {
+        CheckedTerm::Application {
+            operation,
+            arguments,
+            ..
+        } if operation.identity() == Some("filament.op.model.deref") => arguments
+            .first()
+            .ok_or_else(|| fault("reader-attribute-deref-has-operand").into()),
+        _ => Ok(operand_term),
+    }
+}
+
 impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn work(&self, units: usize) -> Result<(), BuildError> {
@@ -3872,59 +3890,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let node = self.node(id)?;
         let (kind, children, term) = match &node.body {
             CheckedTerm::Literal { .. } => {
-                let decoded = self
-                    .literal_read(&node.body)?
-                    .ok_or_else(|| fault("reader-literal-is-typed"))?;
-                let kind = match decoded.value {
-                    filament_contract_model::CheckedLiteralValue::Reference(identity) => {
-                        let value_type = self.value_type(id)?;
-                        let ValueType::Reference(object_type) = &value_type else {
-                            return Err(fault("reader-reference-literal-has-object-type").into());
-                        };
-                        self.work(identity.len())?;
-                        let bytes = identity.as_bytes();
-                        if bytes.is_empty()
-                            || bytes.len() % 2 != 0
-                            || !bytes
-                                .iter()
-                                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
-                        {
-                            return Err(BuildError::Unsupported {
-                                reason: UnsupportedReason::MissingLiteralProjection,
-                                node: self.copy_id(id)?,
-                            });
-                        }
-                        let mut identity = Vec::new();
-                        for pair in bytes.as_chunks::<2>().0 {
-                            self.room(&mut identity)?;
-                            // Canonical lowercase hexadecimal was checked
-                            // above; arithmetic reads the same admitted bytes.
-                            let digit = |byte: u8| {
-                                if byte <= b'9' {
-                                    byte - b'0'
-                                } else {
-                                    byte - b'a' + 10
-                                }
-                            };
-                            identity.push(16 * digit(pair[0]) + digit(pair[1]));
-                        }
-                        self.admit_type_copy(&value_type)?;
-                        NodeKind::ReferenceLiteral {
-                            object_type: object_type.clone(),
-                            identity,
-                        }
-                    }
-                    value => {
-                        let Some(literal) = self.read_literal_value(value, decoded.type_id)? else {
-                            return Err(BuildError::Unsupported {
-                                reason: UnsupportedReason::MissingLiteralProjection,
-                                node: self.copy_id(id)?,
-                            });
-                        };
-                        NodeKind::Literal(CheckedLiteral(literal))
-                    }
-                };
-                (kind, Vec::new(), None)
+                (self.project_literal(id, &node.body)?, Vec::new(), None)
             }
             CheckedTerm::Aggregate { members, .. }
                 if has_kind(
@@ -4147,6 +4113,66 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             key: Some(key),
             owner: self.owner,
         })
+    }
+
+    #[implements("FR-940-AC-30", "FR-940-AC-29", "FR-226-AC-13")]
+    fn project_literal(
+        &mut self,
+        id: &CheckedNodeId,
+        body: &CheckedTerm,
+    ) -> Result<NodeKind<usize, CheckedLiteral>, BuildError> {
+        let decoded = self
+            .literal_read(body)?
+            .ok_or_else(|| fault("reader-literal-is-typed"))?;
+        match decoded.value {
+            filament_contract_model::CheckedLiteralValue::Reference(identity) => {
+                let value_type = self.value_type(id)?;
+                let ValueType::Reference(object_type) = &value_type else {
+                    return Err(fault("reader-reference-literal-has-object-type").into());
+                };
+                self.work(identity.len())?;
+                let bytes = identity.as_bytes();
+                if bytes.is_empty()
+                    || bytes.len() % 2 != 0
+                    || !bytes
+                        .iter()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+                {
+                    return Err(BuildError::Unsupported {
+                        reason: UnsupportedReason::MissingLiteralProjection,
+                        node: self.copy_id(id)?,
+                    });
+                }
+                let mut identity = Vec::new();
+                for pair in bytes.as_chunks::<2>().0 {
+                    self.room(&mut identity)?;
+                    // Canonical lowercase hexadecimal was checked above;
+                    // arithmetic reads the same admitted bytes.
+                    let digit = |byte: u8| {
+                        if byte <= b'9' {
+                            byte - b'0'
+                        } else {
+                            byte - b'a' + 10
+                        }
+                    };
+                    identity.push(16 * digit(pair[0]) + digit(pair[1]));
+                }
+                self.admit_type_copy(&value_type)?;
+                Ok(NodeKind::ReferenceLiteral {
+                    object_type: object_type.clone(),
+                    identity,
+                })
+            }
+            value => {
+                let Some(literal) = self.read_literal_value(value, decoded.type_id)? else {
+                    return Err(BuildError::Unsupported {
+                        reason: UnsupportedReason::MissingLiteralProjection,
+                        node: self.copy_id(id)?,
+                    });
+                };
+                Ok(NodeKind::Literal(CheckedLiteral(literal)))
+            }
+        }
     }
 
     #[implements("FR-226-AC-13")]
@@ -5559,17 +5585,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 CheckedTerm::Application { operation, .. }
                     if operation.identity() == Some("filament.op.model.deref")
             );
-            let reference =
-                match &operand.body {
-                    CheckedTerm::Application {
-                        operation,
-                        arguments,
-                        ..
-                    } if operation.identity() == Some("filament.op.model.deref") => arguments
-                        .first()
-                        .ok_or_else(|| fault("reader-attribute-deref-has-operand"))?,
-                    _ => operand_term,
-                };
+            let reference = projection_reference(operand_term, operand)?;
             let child = self.project_argument(id, reference, context, locals)?;
             if explicit_deref && context == Context::Root {
                 let absorbed = self.copy_id(operand_id)?;
@@ -5625,17 +5641,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 CheckedTerm::Application { operation, .. }
                     if operation.identity() == Some("filament.op.model.deref")
             );
-            let reference =
-                match &operand.body {
-                    CheckedTerm::Application {
-                        operation,
-                        arguments,
-                        ..
-                    } if operation.identity() == Some("filament.op.model.deref") => arguments
-                        .first()
-                        .ok_or_else(|| fault("reader-attribute-deref-has-operand"))?,
-                    _ => operand_term,
-                };
+            let reference = projection_reference(operand_term, operand)?;
             let (owner, optional) = match self.preparation {
                 Some(caller) => {
                     let fields = caller
@@ -6946,7 +6952,11 @@ pub(crate) fn declared_value_type(
             text_bounds_type(index, leaf)?
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::DecimalRange)) => {
-            crate::source_read::decimal_range_type_using(index.admitted, &leaf.node_id, index.preparation)?
+            crate::source_read::decimal_range_type_using(
+                index.admitted,
+                &leaf.node_id,
+                index.preparation,
+            )?
         }
         // Bounds no layer took are a map's.
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::CollectionBounds)) => {
@@ -7430,7 +7440,10 @@ pub fn reconstructed_body_locations(
 /// subtree costs, retaining multiplicity at shared references. No full paths
 /// are rebuilt to establish the allowance. Overflow or a cycle is a fault.
 #[doc(hidden)]
-pub fn body_location_allowance(admitted: &CheckedPackageV2, function: &CheckedNodeId) -> Option<u64> {
+pub fn body_location_allowance(
+    admitted: &CheckedPackageV2,
+    function: &CheckedNodeId,
+) -> Option<u64> {
     let nodes: BTreeMap<_, _> = admitted
         .resolved_graph()
         .nodes
@@ -7661,7 +7674,8 @@ fn literal_value_using(
             let scale = u32::try_from(scale).ok()?;
             let decimal = filament_exact::Decimal::new(coefficient, scale);
             let ValueType::Decimal(ref domain) =
-                crate::source_read::decimal_range_type_using(index.admitted, type_id, preparation).ok()?
+                crate::source_read::decimal_range_type_using(index.admitted, type_id, preparation)
+                    .ok()?
             else {
                 return None;
             };
@@ -7919,15 +7933,15 @@ pub fn route_types_of(
     emission: &fsl_package_base::Emission,
     identities: filament_contract_model::SelectedExactIdentities,
     id: &CheckedNodeId,
-) -> RouteTypes {
+) -> Result<RouteTypes, RouteTypesRefusal> {
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     let index = source_index(admitted, emission, identities, &mut budget)
-        .unwrap_or_else(|_| panic!("the projection index builds"));
-    RouteTypes {
+        .map_err(RouteTypesRefusal::from)?;
+    Ok(RouteTypes {
         node: node_value_type(&index.types(), id).ok(),
         declared: declared_value_type(&index.types(), id).ok(),
         literal: project_literal_type_using(id, &index.types()),
-    }
+    })
 }
 
 /// What [`route_types_of`] read.
@@ -7936,6 +7950,26 @@ pub struct RouteTypes {
     pub node: Option<ValueType>,
     pub declared: Option<ValueType>,
     pub literal: Option<ValueType>,
+}
+
+/// Typed refusal exposed by the test-support comparison helper.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug)]
+pub enum RouteTypesRefusal {
+    Unsupported(UnsupportedView),
+    Fault(InternalFault),
+    Exhausted(fsl_package_base::NativeJoinFailure),
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl From<PackageRefusal> for RouteTypesRefusal {
+    fn from(refusal: PackageRefusal) -> Self {
+        match refusal {
+            PackageRefusal::Unsupported(view) => Self::Unsupported(view),
+            PackageRefusal::Fault(fault) => Self::Fault(fault),
+            PackageRefusal::Exhausted(failure) => Self::Exhausted(failure),
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -8083,11 +8117,35 @@ fn reader_body_walk_node(kind: Option<CheckedNodeKind>) -> bool {
 #[cfg(test)]
 mod order_tests {
 
-
     use super::*;
     use crate::bare::IdentityWitnessRefusal;
     use filament_exact::PathSegment;
     use ix_trace_rs::trace;
+
+    #[trace("FR-533-AC-15")]
+    #[test]
+    fn route_types_refusal_keeps_the_package_admission_cause() {
+        let unsupported = UnsupportedView::witness(
+            "pkg",
+            UnsupportedReason::MissingIdentityWitness,
+        );
+        assert!(matches!(
+            RouteTypesRefusal::from(PackageRefusal::Unsupported(unsupported.clone())),
+            RouteTypesRefusal::Unsupported(actual) if actual == unsupported
+        ));
+        let internal_fault = fault("test-invariant");
+        assert!(matches!(
+            RouteTypesRefusal::from(PackageRefusal::Fault(internal_fault.clone())),
+            RouteTypesRefusal::Fault(actual) if actual == internal_fault
+        ));
+        let exhausted = fsl_package_base::NativeJoinFailure::UnitDefinitions {
+            setting: fsl_foundation::Setting::I2WorkUnits,
+        };
+        assert!(matches!(
+            RouteTypesRefusal::from(PackageRefusal::Exhausted(exhausted.clone())),
+            RouteTypesRefusal::Exhausted(actual) if actual == exhausted
+        ));
+    }
 
     fn key(name: &str) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
@@ -8100,12 +8158,6 @@ mod order_tests {
         assert!(reader_body_walk_node(Some(kind)));
         assert!(!reader_body_walk_node(None));
     }
-
-
-
-
-
-
 
     /// Representation admission preserves opaque references and still checks
     /// every later nested composite in the same projected arena.
@@ -8151,20 +8203,6 @@ mod order_tests {
             "accepting the earlier reference must not hide a later unrepresented composite under wrappers"
         );
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     fn node(package: &str, node: &str, reason: UnsupportedReason) -> UnsupportedView {
         UnsupportedView {

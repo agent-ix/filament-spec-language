@@ -711,29 +711,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             (types::Stage::Request, types::Details::Empty {})
         }
         RunCause::ReplayOutput { .. } => (types::Stage::Output, types::Details::Empty {}),
-        RunCause::Replay(failure) => (
-            if replay_unknown_edition_details(&failure.refusal).is_some() {
-                types::Stage::Native(fsl_foundation::Phase::Profile)
-            } else {
-                match &failure.refusal {
-                    fsl_replay::ReplayRefusal::Recompile { refusal, .. }
-                    | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } => {
-                        types::Stage::Spine(refusal.stage())
-                    }
-                    _ => types::Stage::Request,
-                }
-            },
-            replay_unknown_edition_details(&failure.refusal).map_or(
-                types::Details::Empty {},
-                |(phase, code, path)| {
-                    types::Details::Object(serde_json::Map::from_iter([
-                        ("phase".to_owned(), Value::String(phase)),
-                        ("code".to_owned(), Value::String(code)),
-                        ("path".to_owned(), Value::String(path)),
-                    ]))
-                },
-            ),
-        ),
+        RunCause::Replay(failure) => replay_failure_details(failure),
         RunCause::ItemsFault => (types::Stage::Output, types::Details::Empty {}),
         RunCause::Spine(failure) => (
             types::Stage::Spine(failure.refusal.stage()),
@@ -971,6 +949,41 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     } else {
         serde_json::to_value(failure)
     }
+}
+
+#[implements(
+    "FR-026-AC-3",
+    "FR-026-AC-4",
+    "FR-267-AC-35",
+    "FR-267-AC-36",
+    "FR-267-AC-37"
+)]
+#[ix_trace_rs::string_edge]
+fn replay_failure_details(
+    failure: &super::replay::ReplayFailure,
+) -> (types::Stage, types::Details<'_>) {
+    let stage = if replay_unknown_edition_details(&failure.refusal).is_some() {
+        types::Stage::Native(fsl_foundation::Phase::Profile)
+    } else {
+        match &failure.refusal {
+            fsl_replay::ReplayRefusal::Recompile { refusal, .. }
+            | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } => {
+                types::Stage::Spine(refusal.stage())
+            }
+            _ => types::Stage::Request,
+        }
+    };
+    let details = replay_unknown_edition_details(&failure.refusal).map_or(
+        types::Details::Empty {},
+        |(phase, code, path)| {
+            types::Details::Object(serde_json::Map::from_iter([
+                ("phase".to_owned(), Value::String(phase)),
+                ("code".to_owned(), Value::String(code)),
+                ("path".to_owned(), Value::String(path)),
+            ]))
+        },
+    );
+    (stage, details)
 }
 
 /// The FR-286 `monitor` document of clause runs, which reach S6a. A run no

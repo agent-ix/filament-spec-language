@@ -757,7 +757,7 @@ fn no_initial_state_is_inconclusive_for_in_process_and_plugin_results() {
         }))
         .expect("the process result reads against the admitted hybrid claim");
     assert!(matches!(
-        admitted.read_no_initial_state_result(&json!({
+        admitted.read_no_initial_state_result::<std::convert::Infallible>(&json!({
             "request_index": 1,
             "backend": "hybrid-fixture",
             "kind": "temporal-satisfaction",

@@ -769,6 +769,48 @@ fn routing_oracle_rejects_safe_path_and_command_mutations() {
 }
 
 #[test]
+#[trace("TC-915", "NFR-013-AC-1", "NFR-013-AC-2", "NFR-013-AC-3")]
+fn examples_acceptance_recipe_selects_one_named_case_per_command() {
+    let makefile = include_str!("../../Makefile");
+    let recipe = makefile
+        .split_once("examples-acceptance:\n")
+        .expect("examples acceptance target exists")
+        .1;
+    let commands: Vec<_> = recipe
+        .lines()
+        .take_while(|line| line.starts_with('\t'))
+        .collect();
+    let fixture_prefix = "FSL_RUN_INPUTS_FIXTURES=\"$(FSL_EXAMPLES_DIR)/examples/run-inputs\" ";
+    let expected = [
+        (
+            fixture_prefix,
+            "it",
+            "cli_contract::run::canonical_run_acceptance_values_from_authoritative_examples",
+        ),
+        (
+            fixture_prefix,
+            "it",
+            "cli_contract::run::canonical_run_acceptance_plans_retain_dispositions_and_severity",
+        ),
+        (
+            "",
+            "it_run",
+            "temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive",
+        ),
+    ];
+    assert_eq!(commands.len(), expected.len());
+    for (command, (prefix, target, filter)) in commands.into_iter().zip(expected) {
+        assert_eq!(
+            command,
+            format!(
+                "\t{prefix}cargo test --locked -j 4 --package fsl-command --test {target} --features test-support -- --ignored --exact --test-threads=4 {filter}"
+            ),
+            "one cargo test invocation with one terminal exact filter"
+        );
+    }
+}
+
+#[test]
 #[trace("TC-915", "NFR-013-AC-1", "NFR-013-AC-3")]
 fn repeated_switches_in_both_directions_keep_each_lane_directory() {
     let recipe = Recipe::new();

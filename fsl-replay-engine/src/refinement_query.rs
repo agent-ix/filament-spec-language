@@ -14,7 +14,6 @@
 //! the `row` of a `Step { row }` query is the row's position among the
 //! refinement's rows as written.
 
-use fsl_replay_spine::application::CheckedClosureHandleExt as _;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{NodeKey, ScalarLimits};
 use fsl_eval::model_subject::ModelSubject;
@@ -31,7 +30,7 @@ use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, Observat
 use fsl_package::CheckedPackage;
 use ix_trace_rs::implements;
 
-use fsl_replay_spine::application::CheckedClosureHandle;
+use crate::application::CheckedClosureHandle;
 use fsl_replay_certificate_check::certificate::subject::{
     CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
 };
@@ -366,4 +365,4 @@ fn query_subject<'a>(
     }
 }
 
-pub use fsl_replay_spine::application::RefinementKeyRefusal;
+pub use crate::application::RefinementKeyRefusal;

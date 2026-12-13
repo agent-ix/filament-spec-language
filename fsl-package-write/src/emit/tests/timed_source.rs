@@ -859,10 +859,12 @@ fn a_declared_unit_reads_alike_on_the_reader_and_literal_routes() {
     let selected = rows.selected(&package, &mut budget).unwrap();
     let expected = ValueType::Quantity(declared);
 
-    let read = route_types_of(&package, &emission, selected, &declaration);
+    let read = route_types_of(&package, &emission, selected, &declaration)
+        .expect("the admitted package has a projection index");
     assert_eq!(read.declared, Some(expected.clone()));
     assert_eq!(read.literal, Some(expected.clone()));
-    let read = route_types_of(&package, &emission, Default::default(), &declaration);
+    let read = route_types_of(&package, &emission, Default::default(), &declaration)
+        .expect("the admitted package has a projection index");
     assert_eq!(read.declared, Some(expected.clone()));
     assert_eq!(read.literal, Some(expected));
 }

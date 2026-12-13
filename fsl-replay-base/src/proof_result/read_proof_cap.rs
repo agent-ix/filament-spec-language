@@ -101,7 +101,7 @@ impl TerminalValue {
     }
 }
 
-impl<D> TerminalRecord<D> {
+impl<A, D> super::TerminalStorage<A, D> {
     /// Cap only byte-read proof certification while preserving all original
     /// record metadata, diagnostics, warnings, and the proof source itself.
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]

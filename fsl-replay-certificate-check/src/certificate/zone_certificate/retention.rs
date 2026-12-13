@@ -5,7 +5,7 @@ use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use super::{ZoneCertificate, ZoneCertificateWire};
+use super::ZoneCertificate;
 use crate::reference_codec::{ReferenceOutput, ReferenceOutputError, ReferenceScope};
 
 /// The reference scope's writer of a zone certificate, written beside the
@@ -32,7 +32,7 @@ impl ZoneCertificateScope for ReferenceScope<'_, '_, '_, '_> {
         identity: Value,
         source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
     ) -> Result<ReferenceOutput, ReferenceOutputError> {
-        let value = certificate.to_wire_with_references(identity, source, self)?;
-        self.retain_charged_value(value).map_err(Into::into)
+        self.retain_carrier(|scope| super::wire::write_references(certificate, identity, source, scope))
+            .map_err(Into::into)
     }
 }

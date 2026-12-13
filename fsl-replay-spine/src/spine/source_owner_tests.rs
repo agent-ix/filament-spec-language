@@ -4,12 +4,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::SourceWriter;
 use filament_contract_model::ClockConfiguration;
 use filament_exact::Cancel;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{SourceIdentity, Span};
 use fsl_package::UseEmissionBudget;
-use fsl_package_base::internal::source::{ProtocolProvision, SourceWriter};
+use fsl_package_base::internal::source::ProtocolProvision;
 use fsl_package_base::{
     CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
 };
@@ -26,11 +27,15 @@ use super::{
 };
 
 fn compile<W: super::SourceWriter>() -> Result<CheckedUnit, FrontEndFailure> {
+    compile_named::<W>("original")
+}
+
+fn compile_named<W: super::SourceWriter>(name: &str) -> Result<CheckedUnit, FrontEndFailure> {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let parsed = parse(
         &ParseRequest {
-            source: &SourceIdentity::new("test", "original"),
+            source: &SourceIdentity::new("test", name),
             path: "source.native",
             bytes: br#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -45,7 +50,7 @@ function f using v(): Boolean pure { true }
     check::<W>(
         &parsed,
         UnitCheckOptions::new(
-            "original".into(),
+            name.into(),
             &models,
             &DependencyInput::default(),
             limits,
@@ -63,14 +68,23 @@ fn other_package() -> CheckedPackage {
     Arc::try_unwrap(package).expect("the fixture releases its single checked unit")
 }
 
-struct Substitute<const AT_LINK: bool, const STRIP_OWNER: bool = false>(UseEmissionBudget);
+struct Substitute<const AT_LINK: bool, const STRIP_OWNER: bool = false, const SWAP: bool = false>(
+    UseEmissionBudget,
+);
 
-impl<const AT_LINK: bool, const STRIP_OWNER: bool> SourceWriter
-    for Substitute<AT_LINK, STRIP_OWNER>
+impl<const A: bool, const B: bool, const C: bool> super::writer::private::Bound
+    for Substitute<A, B, C>
 {
-    type Admitted = AdmittedPackages;
-    type ClosureError = ImportViewRefusal;
+    fn checked_occurrence(
+        origin: &filament_exact::Origin,
+    ) -> Option<filament_contract_model::CheckedOccurrence> {
+        fsl_package::checked_occurrence(origin)
+    }
+}
 
+impl<const AT_LINK: bool, const STRIP_OWNER: bool, const SWAP: bool> SourceWriter
+    for Substitute<AT_LINK, STRIP_OWNER, SWAP>
+{
     fn begin(limits: EmitLimits, cancel: &Cancel) -> Self {
         Self(UseEmissionBudget::new(limits, cancel))
     }
@@ -132,9 +146,31 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool> SourceWriter
             fsl_package_base::EmittedPackage,
         )>,
     ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
-        let mut first = self
-            .0
-            .protocols(package, selections, limits, cancel, output)?;
+        let own = std::sync::OnceLock::new();
+        let mut first = self.0.protocols(
+            package,
+            selections,
+            limits,
+            cancel,
+            if SWAP { &own } else { output },
+        )?;
+        if SWAP {
+            let other = compile_named::<UseEmissionBudget>("second").expect("second real package");
+            let replacement =
+                super::package::<UseEmissionBudget>(&other, SpineLimits::default().package, cancel)
+                    .expect("second real emission")
+                    .into_value();
+            let alternate = replacement.emission().clone();
+            assert_ne!(alternate.package().name(), package.checked().package_name());
+            assert!(output
+                .set((
+                    package.checker_record().source_use_identity(),
+                    alternate.package().clone(),
+                ))
+                .is_ok());
+            first.emission = Some(alternate);
+            return Ok(first);
+        }
         let second = std::sync::OnceLock::new();
         let mut other = UseEmissionBudget::new(limits, cancel);
         let emission = other
@@ -160,8 +196,8 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool> SourceWriter
     fn dependencies(
         package: &CheckedPackage,
         limits: EmitLimits,
-        admitted: Option<&Self::Admitted>,
-    ) -> Result<BTreeMap<LibraryName, Emission>, Self::ClosureError> {
+        admitted: Option<&AdmittedPackages>,
+    ) -> Result<BTreeMap<LibraryName, Emission>, ImportViewRefusal> {
         UseEmissionBudget::dependencies(package, limits, admitted)
     }
 }
@@ -210,6 +246,24 @@ fn identical_bytes_from_a_second_operation_on_the_same_checked_graph_are_refused
         .expect("second operation replaced the original emission");
     assert!(matches!(
         *refusal_or_fault(error).expect("typed refusal"),
+        CompileRefusal::Emit(EmitRefusal::SourceUseContextChanged, _)
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-322-AC-666", "FR-282-AC-20")]
+fn a_second_emission_with_a_consistent_writer_receipt_is_refused() {
+    let checked = compile::<UseEmissionBudget>().expect("original owner");
+    let result = super::package::<Substitute<true, false, true>>(
+        &checked,
+        SpineLimits::default().package,
+        &Cancel::new(),
+    );
+    let failure = result
+        .err()
+        .expect("swapped emission cannot stand for the original source");
+    assert!(matches!(
+        *refusal_or_fault(failure).expect("typed refusal"),
         CompileRefusal::Emit(EmitRefusal::SourceUseContextChanged, _)
     ));
 }

@@ -16,8 +16,9 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
+use fsl_replay::TerminalValue::{Incomplete, IncompleteShared};
 use fsl_replay::{
-    closed_form_analysis, task_set_refusal_cause, task_set_refusal_code, ClosedFormAnalysis,
+    task_set_refusal_cause, task_set_refusal_code, ClosedFormAnalysis,
     ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, DeclineCode, MissEvidence,
     ProofRefusalCause, QualifiedName, ScheduleSubject, TaskSetRefusal, TerminalValue,
 };
@@ -201,7 +202,7 @@ pub(super) fn settle_analyzed(
                 Category::Success,
                 TerminalValue::Proved {
                     basis: ProofBasis::ClosedForm {
-                        analysis: closed_form_analysis(subject),
+                        analysis: admission::analysis(subject),
                     },
                     certification: Certification::Certified,
                 },
@@ -238,10 +239,8 @@ fn stopped_outcome(
     value: TerminalValue,
 ) -> Result<fsl_replay::ClosedFormOutcome, Box<TerminalValue>> {
     match value {
-        TerminalValue::Incomplete(cause) => Ok(fsl_replay::ClosedFormOutcome::Stopped(cause)),
-        TerminalValue::IncompleteShared(cause) => {
-            Ok(fsl_replay::ClosedFormOutcome::StoppedShared(cause))
-        }
+        Incomplete(cause) => Ok(fsl_replay::ClosedFormOutcome::Stopped(cause)),
+        IncompleteShared(cause) => Ok(ClosedFormOutcome::StoppedShared(cause)),
         terminal => Err(Box::new(terminal)),
     }
 }

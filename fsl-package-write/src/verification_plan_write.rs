@@ -3,7 +3,6 @@
 
 use alloc::{string::String, vec, vec::Vec};
 use core::marker::PhantomData;
-use core::convert::Infallible;
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::claim_reads_clock;
@@ -60,17 +59,17 @@ pub fn emit_verification_plans(
     {
         return Err(clock_claim_unnamed());
     }
-    Ok(package
+    package
         .checker_record()
         .verification_plans()
         .iter()
         .enumerate()
-        .map(|(plan_index, plan)| {
+        .map(|(plan_index, plan)| -> Result<VerificationPlan, EmitRefusal> {
             let source = package
                 .checker_record()
                 .verification_plan_source(&plan.name.name)
                 .unwrap_or_else(|| package.checker_record().source());
-            VerificationPlan {
+            Ok(VerificationPlan {
                 format: VERIFICATION_PLAN_FORMAT.into(),
                 package: package.checked().package_name().into(),
                 plan: VerificationPlanIdentity {
@@ -90,7 +89,7 @@ pub fn emit_verification_plans(
                     .steps
                     .iter()
                     .enumerate()
-                    .map(|(step_index, step)| {
+                    .map(|(step_index, step)| -> Result<VerificationPlanNode, EmitRefusal> {
                         let (node, origin) = claim_site(
                             package,
                             &step.claim.name,
@@ -98,20 +97,20 @@ pub fn emit_verification_plans(
                             &step.method.name,
                             source,
                         )
-                        .expect("S3 accepted this plan claim");
+                        .ok_or(EmitRefusal::ProtocolResultInvariant)?;
                         let key = package
                             .checker_record()
                             .verification_plan_domain_key(plan_index, step_index)
-                            .expect("S3 accepted and resolved this model domain");
-                        VerificationPlanNode {
+                            .ok_or(EmitRefusal::ProtocolResultInvariant)?;
+                        Ok(VerificationPlanNode {
                             name: step.name.name.clone(),
                             claim: VerificationPlanClaim {
-                                node: from_structural(&crate::wire_id::structural_id(&node)),
+                                node: from_structural(&crate::wire_id::structural_id(&node))?,
                                 occurrence: CheckedOccurrence {
                                     role: serde_json::from_value(serde_json::Value::String(
                                         origin.role().as_str().into(),
                                     ))
-                                    .expect("an occurrence role is a checked occurrence role"),
+                                    .map_err(|_| EmitRefusal::ProtocolResultInvariant)?,
                                     ordinal: origin.ordinal(),
                                 },
                             },
@@ -121,9 +120,9 @@ pub fn emit_verification_plans(
                                 node: key.node.clone(),
                             },
                             bound: step.bound.clone(),
-                        }
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>, _>>()?,
                 edges: plan
                     .steps
                     .iter()
@@ -135,9 +134,9 @@ pub fn emit_verification_plans(
                         })
                     })
                     .collect(),
-            }
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// The refusal of an output that would name a clock-reading probability
@@ -271,10 +270,11 @@ fn method_semantics(name: &str, bounded: bool) -> VerificationPlanMethod {
 }
 
 #[implements("FR-753-AC-3", "FR-356-AC-14")]
-pub(crate) fn from_structural(identity: &CheckedNodeId) -> VerificationPlanNodeIdentity {
-    fold(&mut StructuralIdentity(PhantomData), identity)
-        .unwrap_or_else(|never| match never {})
-        .expect("a structural identity has a root result")
+pub(crate) fn from_structural(
+    identity: &CheckedNodeId,
+) -> Result<VerificationPlanNodeIdentity, EmitRefusal> {
+    fold(&mut StructuralIdentity(PhantomData), identity)?
+        .ok_or(EmitRefusal::ProtocolResultInvariant)
 }
 
 struct StructuralIdentity<'a>(PhantomData<&'a CheckedNodeId>);
@@ -283,23 +283,25 @@ impl<'a> Fold for StructuralIdentity<'a> {
     type Node = &'a CheckedNodeId;
     type Frame = &'a CheckedNodeId;
     type Out = Option<VerificationPlanNodeIdentity>;
-    type Err = Infallible;
+    type Err = EmitRefusal;
 
     #[implements("FR-753-AC-3", "FR-356-AC-14")]
     fn enter(
         &mut self,
         identity: Self::Node,
         children: &mut Kids<'_, '_, Self::Node>,
-    ) -> Result<Entered<Self::Frame, Self::Out>, Infallible> {
-        children.extend(identity.path.iter().filter_map(|segment| match segment {
-            CheckedNodePathSegment::Name(_) => None,
-            CheckedNodePathSegment::Node(node) => Some(node.as_ref()),
-            CheckedNodePathSegment::Index(_)
-            | CheckedNodePathSegment::Operand(_)
-            | CheckedNodePathSegment::Dependency { .. } => {
-                unreachable!("structural_id emits only name and structural-node segments")
+    ) -> Result<Entered<Self::Frame, Self::Out>, EmitRefusal> {
+        for segment in &identity.path {
+            match segment {
+                CheckedNodePathSegment::Name(_) => {}
+                CheckedNodePathSegment::Node(node) => children.push(node.as_ref()),
+                CheckedNodePathSegment::Index(_)
+                | CheckedNodePathSegment::Operand(_)
+                | CheckedNodePathSegment::Dependency { .. } => {
+                    return Err(EmitRefusal::ProtocolResultInvariant);
+                }
             }
-        }));
+        }
         Ok(Entered::Open(identity))
     }
 
@@ -308,28 +310,28 @@ impl<'a> Fold for StructuralIdentity<'a> {
         &mut self,
         identity: Self::Frame,
         children: &mut [Self::Out],
-    ) -> Result<Self::Out, Infallible> {
+    ) -> Result<Self::Out, EmitRefusal> {
         let mut children = children.iter_mut();
-        let path = identity
-            .path
-            .iter()
-            .map(|segment| match segment {
+        let mut path = Vec::with_capacity(identity.path.len());
+        for segment in &identity.path {
+            match segment {
                 CheckedNodePathSegment::Name(name) => {
-                    VerificationPlanPathSegment::Name(name.to_string())
+                    path.push(VerificationPlanPathSegment::Name(name.to_string()));
                 }
-                CheckedNodePathSegment::Node(_) => VerificationPlanPathSegment::Node(Box::new(
-                    children
+                CheckedNodePathSegment::Node(_) => {
+                    let child = children
                         .next()
                         .and_then(Option::take)
-                        .expect("each structural child has its fold result"),
-                )),
+                        .ok_or(EmitRefusal::ProtocolResultInvariant)?;
+                    path.push(VerificationPlanPathSegment::Node(Box::new(child)));
+                }
                 CheckedNodePathSegment::Index(_)
                 | CheckedNodePathSegment::Operand(_)
                 | CheckedNodePathSegment::Dependency { .. } => {
-                    unreachable!("structural_id emits only name and structural-node segments")
+                    return Err(EmitRefusal::ProtocolResultInvariant);
                 }
-            })
-            .collect();
+            }
+        }
         Ok(Some(VerificationPlanNodeIdentity {
             package: identity.package.to_string(),
             path,

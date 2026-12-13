@@ -4,10 +4,11 @@
 use fsl_replay_base::proof_result::ValueCheckUnsupported;
 use fsl_replay_base::outcome::engine::ValueOutcome;
 use fsl_replay_base::outcome::label::Stop;
-use fsl_replay_base::proof_result::settling::refuted_record;
+use crate::settling::refuted_record;
 use fsl_replay_engine::value_check::{ClaimForm, ReproducedViolation};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_replay_base::proof_result::{InconclusiveCause, TerminalRecord};
+use crate::TerminalRecord;
+use fsl_replay_base::proof_result::{InconclusiveCause, };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
 use filament_semantic_value::catalog::Category;

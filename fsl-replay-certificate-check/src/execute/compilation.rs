@@ -4,15 +4,9 @@ use crate::execute::recompile::{compile_unit, request_limits, Recompiled, SpineU
 use crate::execute::ReplayRefusal;
 use crate::spine::compile::{CompileRequest, CompileUnit};
 use crate::spine::{self, EmittedUnit};
-use crate::{
-    admitted::AdmittedRefusal, application::retain_compiled_closure,
-    application::CheckedClosureCompilation, bounds::ReplayLimits, spine::DependencyInput,
-    StageLimits,
-};
 use fsl_replay_spine::spine::DependencyInputExt as _;
 use fsl_replay_spine::spine::SourceWriter;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::ModelPackageInput;
 
 /// Compile the supplied unit through the spine's parse, select, check and
 /// emit stages that the replay facade recompiles through,
@@ -92,30 +86,12 @@ fn with_inputs(
     })
 }
 
-/// Acquire and retain the checked closure from the one shared compilation path.
-pub fn acquire_checked_closure<W: SourceWriter>(
-    unit: CompileUnit<'_>,
-    packages: &ModelPackageInput,
-    dependencies: &DependencyInput,
-    limits: StageLimits,
-    replay_limits: ReplayLimits,
-) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    let compiled = recompile_request::<W>(CompileRequest::new(
-        unit,
-        packages,
-        dependencies,
-        limits,
-        replay_limits,
-    ))?;
-    retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package)
-}
-
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
     use fsl_replay_spine::spine::source_fixture::{fixture_continuation, fixture_package};
 
-    fn compile(request: CompileRequest<'_>) -> Result<Recompiled, ReplayRefusal> {
+    pub(crate) fn compile(request: CompileRequest<'_>) -> Result<Recompiled, ReplayRefusal> {
         with_inputs(request, |inputs| {
             compile_unit(inputs, fixture_continuation, fixture_package)
         })
@@ -127,20 +103,4 @@ pub(crate) mod fixtures {
         Ok(compile(request)?.emitted)
     }
 
-    pub(crate) fn acquire_checked_closure(
-        unit: CompileUnit<'_>,
-        packages: &ModelPackageInput,
-        dependencies: &DependencyInput,
-        limits: StageLimits,
-        replay_limits: ReplayLimits,
-    ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-        let compiled = compile(CompileRequest::new(
-            unit,
-            packages,
-            dependencies,
-            limits,
-            replay_limits,
-        ))?;
-        retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package)
-    }
 }

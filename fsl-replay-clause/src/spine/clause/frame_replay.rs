@@ -27,7 +27,7 @@ use ix_trace_rs::implements;
 use super::{check_frame, CompiledRun, FrameCheck};
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_engine::execute::{charges, check_envelope_target, wrong_target};
-use fsl_replay_certificate_check::execute::recompile::recompile;
+use fsl_replay_engine::compile_entry::recompile;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::execute::refusal::causes::MalformedOperationReason;
 use fsl_replay_base::identity::DefinitionSourceRef;
@@ -165,7 +165,7 @@ pub(crate) fn replay_frame(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits)?;
+    let compiled = recompile(&request, packages, &limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().checker_record();

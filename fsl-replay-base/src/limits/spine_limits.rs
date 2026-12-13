@@ -45,18 +45,6 @@ pub struct SpineLimits {
     pub evidence: EvidenceLimits,
 }
 
-/// The `replay.input_bytes` allowance left for packages emitted by the
-/// request's dependency closure.
-#[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct ExternalPackageBytes {
-    /// The bytes the request already holds against the bound.
-    #[doc(hidden)]
-    pub spent: u128,
-    /// The configured `replay.input_bytes`.
-    #[doc(hidden)]
-    pub bound: u64,
-}
 
 /// `i2.native_join_storage` default, in logical ownership units (FR-255,
 /// FR-358). The outer compile entry supplies this finite ceiling; lower layers

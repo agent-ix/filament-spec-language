@@ -30,6 +30,7 @@ use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::library::LibraryName;
 
 mod checked_package;
+mod package_source_scan;
 use fsl_semantics::value::{always_roles, native_diagnostics_catalog, DefinitionRole};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -227,12 +228,8 @@ pub(super) fn whole_unit(_: &Location) -> Option<SourceRegion> {
 }
 
 /// The identity the domain package `document` declares.
-fn package_identity(document: &[u8]) -> String {
-    serde_json::from_slice::<serde_json::Value>(document)
-        .ok()
-        .and_then(|value| value["package"]["identity"].as_str().map(str::to_owned))
-        .expect("the document declares its package identity")
-}
+mod helpers;
+use helpers::package_identity;
 
 fn boolean() -> TypeForm {
     TypeForm::builtin(BuiltinType::Boolean, SPAN)
@@ -2376,14 +2373,19 @@ fn a_cancelled_handle_stops_the_emitter_before_it_writes_a_node() {
         Ok(_) => panic!("a cancelled emitter wrote bytes"),
     }
 }
-
 /// TC-416 step 3 (FR-093-CON-2): the `package` crate's non-test code calls
 /// no node body term constructor, no node key function and no `NodeKey`
 /// constructor. A source scan: the property is the absence of a call.
 #[trace("FR-093-CON-2", "TC-416")]
 #[test]
 fn the_package_crate_builds_no_term_and_mints_no_key() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let package_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let writer_root = package_root.join("src");
+    let reader_source_root = package_root
+        .parent()
+        .expect("the package manifest is inside the workspace")
+        .join("fsl-package-read/src");
+    let reader_root = reader_source_root.join("read/mod.rs");
     let forbidden = [
         "LeafTerm::reference(",
         "LeafTerm::literal(",
@@ -2396,22 +2398,21 @@ fn the_package_crate_builds_no_term_and_mints_no_key() {
         "NodeKey::from_digest(",
         "NodeKey::from(",
     ];
-    let mut scanned = 0;
-    for file in ["lib.rs", "checked.rs", "read.rs", "emit.rs"] {
-        let text = std::fs::read_to_string(root.join(file)).unwrap();
-        let shipped = text.split("#[cfg(test)]").next().unwrap();
-        for token in forbidden {
-            let called = shipped.match_indices(token).any(|(at, _)| {
-                !shipped[..at]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|before| before.is_alphanumeric() || before == '_')
-            });
-            assert!(!called, "{file} calls {token}");
-        }
-        scanned += 1;
-    }
-    assert_eq!(scanned, 4);
+    let writer_calls = package_source_scan::find_forbidden_calls(&writer_root, &forbidden)
+        .expect("the shipped writer source module tree can be scanned");
+    let reader_calls = package_source_scan::find_forbidden_calls_from_file(
+        &reader_source_root,
+        &reader_root,
+        &reader_source_root.join("read"),
+        &forbidden,
+    )
+    .expect("the shipped reader module tree can be scanned");
+    assert!(
+        writer_calls.is_empty() && reader_calls.is_empty(),
+        "writer findings:\n{}\nreader findings:\n{}",
+        writer_calls.join("\n"),
+        reader_calls.join("\n"),
+    );
 }
 
 /// `t` read from [`TEXT`]: its form carries the span of its declaration and
@@ -2479,12 +2480,10 @@ fn emit_checked_places_occurrences_at_the_form_spans() {
         Err(EmitRefusal::UnlocatedOccurrence { .. })
     ));
 }
-
 /// A unit whose function `f` calls another, `g` -- FR-065-AC-3's own
 /// scenario: a call's own source occurrence, not a declaration's.
 const CALL_TEXT: &[u8] =
     b"function g using v(): Boolean pure { true }\nfunction f using v(): Boolean pure { g() }\n";
-
 /// The unique "g()" span in [`CALL_TEXT`].
 fn call_span() -> fsl_foundation::Span {
     let text = std::str::from_utf8(CALL_TEXT).unwrap();
@@ -2494,7 +2493,6 @@ fn call_span() -> fsl_foundation::Span {
         end: start + "g()".len(),
     }
 }
-
 /// `f`'s own declaration span in [`CALL_TEXT`]: from `function f` to the
 /// unit's end.
 fn f_declaration_span() -> fsl_foundation::Span {
@@ -2507,7 +2505,6 @@ fn f_declaration_span() -> fsl_foundation::Span {
         end: text.len(),
     }
 }
-
 /// `g`, with real spans: every occurrence `emit_checked` walks must resolve
 /// a region (`emit_checked_places_occurrences_at_the_form_spans`'s own
 /// "a package whose form carries no spans has no region to place" case,

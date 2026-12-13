@@ -8,7 +8,7 @@ use ix_trace_rs::implements;
 use std::sync::Arc;
 
 use fsl_replay_base::exact_probabilistic::ExactProbBuildIssue;
-use fsl_replay_base::proof_result::TerminalRecord;
+use crate::TerminalRecord;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_eval::simulation::model::RegionCause;
 use fsl_replay_base::model_check::limits::meter_bound;

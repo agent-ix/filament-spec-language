@@ -15,10 +15,12 @@ use fsl_replay_certificate_check::probability_certificate::InitialCoverage as _;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
-use fsl_replay_base::proof_result::settling::{invalid_not_markov, refuted_record, settled_record, SettledEvidence};
+use fsl_replay_base::proof_result::settling::invalid_not_markov;
+use crate::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{
     BoundsExploration, BoundsMethod, Certification, ExactBound, ExactEntry, ExactOrBounds,
-    Extremum, ProofBasis, TerminalRecord, TerminalRecordRefusal, TerminalValue,
+    Extremum, ProofBasis, TerminalRecordRefusal, TerminalValue,
 };
 use fsl_replay_base::result::terminal_data::ExactRational;
 

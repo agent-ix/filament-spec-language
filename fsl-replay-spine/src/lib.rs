@@ -1,6 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![forbid(unsafe_code)]
 //! ADR-039 rank 1: source compilation, request admission and unit lifecycle.
+//!
+//! Call preparation and move-only placeholders are private.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn call_admission() {
+//!     use fsl_replay_spine::spine::call::with_admitted_call;
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn source_fields() {
+//!     use fsl_replay_spine::spine::call::CallSources;
+//!     fn forge(s: CallSources) { let _ = CallSources { package_name: "other", ..s }; }
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn hollow_failure() {
+//!     use fsl_replay_spine::spine::native_failure::*;
+//!     let _ = NativeConstructionFailure::hollow();
+//! }
+//! ```
+//!
+//! The package retained by a closure has no extraction operation.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! use fsl_replay_spine::application::{CheckedClosureHandle, CheckedClosureHandleExt};
+//! #[trace("FR-485-AC-3")]
+//! fn inspect(handle: &CheckedClosureHandle) { let _ = handle.checked_package(); }
+//! ```
 
 #[cfg(test)]
 extern crate self as fsl_replay_spine;
@@ -36,7 +73,6 @@ macro_rules! test_support_public {
 }
 
 pub mod admitted;
-pub mod application;
 pub mod backends;
 pub mod build_inventory;
 pub mod object_environment;

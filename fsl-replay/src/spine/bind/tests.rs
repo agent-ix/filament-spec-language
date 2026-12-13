@@ -22,7 +22,7 @@ use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
 
 use crate::spine::call_fixtures::{lookup_driver_context, lookup_driver_fixture};
 use crate::spine::{
-    check, default_accounting, package as emit, parse, run, select as select_models, CallArgument,
+    bind_scalar_operands, check, default_accounting, package as emit, parse, run, select as select_models, CallArgument,
     CallOutcome, DependencyInput, ParseRequest, SpineLimits,
 };
 
@@ -637,6 +637,19 @@ fn tc_1053_step_4_occurrence_identity_refusals() {
         })
     );
     assert_eq!(bound(&unit, &values(), &sub).values(), [7, 2]);
+
+    // The right node and ordinal cannot authenticate a different role.
+    let mut wrong_role = sub.clone();
+    wrong_role.occurrence = OccurrenceKey::new(
+        node.clone(),
+        Origin::new(Role::new("not-an-occurrence-role"), sub.occurrence.origin().ordinal()),
+    );
+    assert_eq!(
+        refused(&unit, &values(), &wrong_role),
+        BindRefusal::ScalarIdentity(BindIdentityCause::Occurrence {
+            occurrence: wrong_role.occurrence.clone()
+        })
+    );
 
     // The node of another function, which shares sub's parameter nodes.
     let mut foreign = the_application(&unit, "other", ScalarOperator::Multiply);

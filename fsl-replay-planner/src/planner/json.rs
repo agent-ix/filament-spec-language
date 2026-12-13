@@ -344,8 +344,7 @@ pub(crate) fn check_members(
     Ok(())
 }
 
-/// The largest FR-331 count, 2^53 - 1.
-pub(crate) const MAX_COUNT: u64 = (1 << 53) - 1;
+pub(crate) use super::entry::MAX_COUNT;
 
 /// An FR-331 count: a JSON integer from 0 to 2^53 - 1.
 pub(crate) fn count(value: &Value, pointer: &str) -> Result<u64, Fault> {

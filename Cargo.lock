@@ -1951,6 +1951,7 @@ dependencies = [
  "jsonschema 0.17.1",
  "serde",
  "serde_json",
+ "syn 2.0.119",
  "tempfile",
  "thiserror",
 ]
@@ -2261,6 +2262,7 @@ dependencies = [
  "fsl-replay-base",
  "fsl-replay-certificate-check",
  "fsl-replay-outcome",
+ "fsl-replay-settle",
  "fsl-semantics",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "num-bigint",

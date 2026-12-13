@@ -220,15 +220,27 @@ pub(crate) fn source_use_owner_for_test(
     fsl_package_base::internal::checked_package::source_use_owner(package)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SourceUseTestSupportError {
+    Poisoned,
+}
+
 pub(crate) fn source_use_cancel_for_test(
     owner: &std::sync::Arc<std::sync::Mutex<fsl_package_base::UseEmissionBudgetState>>,
-) -> filament_exact::Cancel {
-    owner.lock().unwrap().cancel.clone()
+) -> Result<filament_exact::Cancel, SourceUseTestSupportError> {
+    owner
+        .lock()
+        .map(|state| state.cancel.clone())
+        .map_err(|_| SourceUseTestSupportError::Poisoned)
 }
 
 pub(crate) fn source_use_consumed_for_test(
     owner: &std::sync::Arc<std::sync::Mutex<fsl_package_base::UseEmissionBudgetState>>,
-) -> (u64, u64) {
-    let consumed = owner.lock().unwrap().ledger.consumed();
-    (consumed.work, consumed.storage)
+) -> Result<(u64, u64), SourceUseTestSupportError> {
+    let consumed = owner
+        .lock()
+        .map_err(|_| SourceUseTestSupportError::Poisoned)?
+        .ledger
+        .consumed();
+    Ok((consumed.work, consumed.storage))
 }

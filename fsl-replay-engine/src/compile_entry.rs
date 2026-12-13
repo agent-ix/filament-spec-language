@@ -2,12 +2,13 @@
 //! The compile entries: [`compile_package`], [`compile_admitted`] and the
 //! checked-closure acquisition, each over the one spine recompile replay runs.
 
+use ix_trace_rs::implements;
 use fsl_replay_certificate_check::execute::compilation::recompile_request;
 use fsl_replay_spine::spine::lifecycle::EmittedUnitExt as _;
 use fsl_semantics::model::intake::ModelPackageInput;
 
 use fsl_replay_spine::admitted::{context_of, AdmittedContext, AdmittedRefusal};
-use fsl_replay_spine::application::{retain_compiled_closure, CheckedClosureCompilation};
+use crate::application::{retain_compiled_closure, CheckedClosureCompilation};
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_spine::spine::compile::{CompileRequest, CompileUnit};
 use fsl_replay_base::limits::spine_limits::StageLimits;
@@ -15,6 +16,18 @@ use fsl_replay_spine::spine::{DependencyInput, EmittedUnit};
 
 use fsl_package::UseEmissionBudget;
 use fsl_replay_certificate_check::execute::{compilation, ReplayRefusal};
+
+/// Recompile a clause's admitted source with the producer's writer.
+#[implements("FR-098-AC-1")]
+pub fn recompile(
+    request: &fsl_replay_certificate_check::request::ReplayRequest,
+    packages: &ModelPackageInput,
+    limits: &fsl_replay_base::limits::CallerLimits,
+) -> Result<fsl_replay_certificate_check::execute::recompile::Recompiled, ReplayRefusal> {
+    fsl_replay_certificate_check::execute::recompile::recompile::<UseEmissionBudget>(
+        request, packages, limits,
+    )
+}
 
 /// Compile and emit a package under the supplied stage and replay limits.
 pub fn compile_package(
@@ -31,9 +44,10 @@ pub fn acquire_checked_closure(
     limits: StageLimits,
     replay_limits: ReplayLimits,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    compilation::acquire_checked_closure::<UseEmissionBudget>(
+    let compiled = recompile_request::<UseEmissionBudget>(CompileRequest::new(
         unit, packages, dependencies, limits, replay_limits,
-    )
+    ))?;
+    retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package)
 }
 
 /// Compile the request as [`compile_package`] does and return the

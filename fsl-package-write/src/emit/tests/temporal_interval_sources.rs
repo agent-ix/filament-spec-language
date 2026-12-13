@@ -287,8 +287,10 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
         "interval-owner",
     );
     let owner = crate::test_support::source_use_owner_for_test(&fixture.package).unwrap();
-    let original = crate::test_support::source_use_cancel_for_test(&owner);
-    let prefix = crate::test_support::source_use_consumed_for_test(&owner);
+    let original = crate::test_support::source_use_cancel_for_test(&owner)
+        .expect("source-use owner is not poisoned");
+    let prefix = crate::test_support::source_use_consumed_for_test(&owner)
+        .expect("source-use owner is not poisoned");
     assert!(
         prefix.0 > 0 && prefix.1 > 0,
         "the owner's retention grant is already charged before E4"
@@ -312,7 +314,8 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
         Err(crate::EmitRefusal::SourceUseContextChanged)
     ));
     assert_eq!(
-        crate::test_support::source_use_consumed_for_test(&owner),
+        crate::test_support::source_use_consumed_for_test(&owner)
+            .expect("source-use owner is not poisoned"),
         prefix,
         "context refusals neither reset nor spend"
     );
@@ -322,7 +325,8 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
             ..crate::EmitRequest::new(crate::EmitLimits::fixture())
         })
         .unwrap();
-    let after_first = crate::test_support::source_use_consumed_for_test(&owner);
+    let after_first = crate::test_support::source_use_consumed_for_test(&owner)
+        .expect("source-use owner is not poisoned");
     assert!(after_first.0 > prefix.0 && after_first.1 > prefix.1);
     let second = operation(&fixture)
         .emit(&crate::EmitRequest {
@@ -330,7 +334,8 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
             ..crate::EmitRequest::new(crate::EmitLimits::fixture())
         })
         .unwrap();
-    let after_second = crate::test_support::source_use_consumed_for_test(&owner);
+    let after_second = crate::test_support::source_use_consumed_for_test(&owner)
+        .expect("source-use owner is not poisoned");
     assert_eq!(first.package().bytes(), second.package().bytes());
     assert!(
         after_second.0 > after_first.0 && after_second.1 > after_first.1,
@@ -346,7 +351,11 @@ fn prepared_source_emission_preserves_original_owner_context_and_paid_prefix() {
             cause: filament_exact::CancelCause::Requested
         })
     ));
-    assert_eq!(crate::test_support::source_use_consumed_for_test(&owner), after_second);
+    assert_eq!(
+        crate::test_support::source_use_consumed_for_test(&owner)
+            .expect("source-use owner is not poisoned"),
+        after_second
+    );
 }
 
 #[test]
@@ -437,11 +446,17 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
         false,
         "interval-independent",
     );
-    let original_prefix = crate::test_support::source_use_consumed_for_test(crate::test_support::source_use_owner_for_test(&fixture.package).unwrap());
+    let original_prefix = crate::test_support::source_use_consumed_for_test(
+        crate::test_support::source_use_owner_for_test(&fixture.package).unwrap(),
+    )
+    .expect("source-use owner is not poisoned");
     let expected = operation(&fixture)
         .emit(&crate::EmitRequest::new(crate::EmitLimits::fixture()))
         .unwrap();
-    let after_original = crate::test_support::source_use_consumed_for_test(crate::test_support::source_use_owner_for_test(&fixture.package).unwrap());
+    let after_original = crate::test_support::source_use_consumed_for_test(
+        crate::test_support::source_use_owner_for_test(&fixture.package).unwrap(),
+    )
+    .expect("source-use owner is not poisoned");
     let grant = crate::test_support::source_use_owner_for_test(&fixture.package).unwrap();
     let grants_before = Arc::strong_count(grant);
 
@@ -467,7 +482,10 @@ fn independent_caller_owners_pay_their_own_ledger_and_emit_identical_bytes() {
     let (first_spent, second_spent) = (first.consumed(), second.consumed());
     assert!(first_spent.0 > 0 && first_spent.1 > 0 && second_spent.0 > 0);
     assert_eq!(
-        crate::test_support::source_use_consumed_for_test(crate::test_support::source_use_owner_for_test(&fixture.package).unwrap()),
+        crate::test_support::source_use_consumed_for_test(
+            crate::test_support::source_use_owner_for_test(&fixture.package).unwrap(),
+        )
+        .expect("source-use owner is not poisoned"),
         after_original,
         "an independent request never spends the original owner"
     );

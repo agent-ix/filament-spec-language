@@ -75,29 +75,88 @@ pub enum ZoneItem<'o, S> {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct ZoneCheckRecord {
-    /// The terminal value.
-    pub value: TerminalValue,
-    /// Its FSpec FR-360 label.
-    pub label: ResultLabel,
-    /// Its FSpec FR-243 basis.
-    pub basis: SettlementBasis,
-    /// The execution status.
-    pub execution: Execution,
-    /// The truth.
-    pub truth: Truth,
-    /// FR-235's non-Zeno premise for a liveness-product result; absent for
-    /// other items and results that did not establish the premise.
-    pub non_zeno: Option<NonZeno>,
-    /// The settlement method: [`ZONE_CERTIFIED`].
-    pub method: &'static str,
-    /// The limit a stopped run or check reached.
-    pub limit_reached: Option<ReachedLimit>,
-    /// The counterexample a `refuted` record carries, which replay
-    /// reproduced.
-    pub counterexample: Option<TemporalCounterexample>,
+    value: TerminalValue,
+    label: ResultLabel,
+    basis: SettlementBasis,
+    execution: Execution,
+    truth: Truth,
+    non_zeno: Option<NonZeno>,
+    method: &'static str,
+    limit_reached: Option<ReachedLimit>,
+    counterexample: Option<TemporalCounterexample>,
 }
 
 impl ZoneCheckRecord {
+    /// The terminal value.
+    pub fn value(&self) -> &TerminalValue {
+        &self.value
+    }
+
+    /// Its FSpec FR-360 label.
+    pub fn label(&self) -> ResultLabel {
+        self.label
+    }
+
+    /// Its FSpec FR-243 basis.
+    pub fn basis(&self) -> SettlementBasis {
+        self.basis
+    }
+
+    /// The execution status.
+    pub fn execution(&self) -> Execution {
+        self.execution
+    }
+
+    /// The truth.
+    pub fn truth(&self) -> Truth {
+        self.truth
+    }
+
+    /// FR-235's non-Zeno premise for a liveness-product result; absent for
+    /// other items and results that did not establish the premise.
+    pub fn non_zeno(&self) -> Option<NonZeno> {
+        self.non_zeno
+    }
+
+    /// The settlement method: [`ZONE_CERTIFIED`].
+    pub fn method(&self) -> &'static str {
+        self.method
+    }
+
+    /// The limit a stopped run or check reached.
+    pub fn limit_reached(&self) -> Option<ReachedLimit> {
+        self.limit_reached
+    }
+
+    /// The counterexample a `refuted` record carries, which replay
+    /// reproduced.
+    pub fn counterexample(&self) -> Option<&TemporalCounterexample> {
+        self.counterexample.as_ref()
+    }
+
+    /// Consume the native record when transferring a reproduced counterexample.
+    pub fn into_counterexample(self) -> Option<TemporalCounterexample> {
+        self.counterexample
+    }
+
+    /// Retain the identical terminal value for output, preserving the original on refusal.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn try_split_for_retention(
+        mut self: Box<Self>,
+        owner: &mut OutputAdmission,
+    ) -> Result<(Box<Self>, TerminalValue), (Box<Self>, OutputAdmissionFailure)> {
+        match self.value.try_split_for_retention(owner) {
+            Ok((native, terminal)) => {
+                self.value = native;
+                Ok((self, terminal))
+            }
+            Err((original, failure)) => {
+                self.value = original;
+                Err((self, failure))
+            }
+        }
+    }
+
     fn row(
         value: TerminalValue,
         label: ResultLabel,

@@ -23,6 +23,8 @@ use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::{Code, JsonPointer, LimitExceeded, Locus, StageFailure, Staged};
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
+#[cfg(any(test, feature = "test-support"))]
+use fsl_foundation::source::provenance::InvalidProvenance;
 use fsl_foundation::Setting;
 use fsl_package_base::{ClosureProvision, EmittedPackage};
 use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
@@ -769,18 +771,27 @@ pub fn read_checked_package_v2(
     limits: V2ReadLimits,
     evidence: &CheckedPackageEvidence,
 ) -> V2ReadOutcome {
+    let artifact_identity = match fixture_artifact_identity() {
+        Ok(identity) => identity,
+        Err(_) => {
+            return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
+                "I2",
+                "static-fixture-artifact-identity-invalid",
+            )));
+        }
+    };
     read_checked_package_v2_at(
         bytes,
         identity,
-        fixture_artifact_identity(),
+        artifact_identity,
         limits,
         evidence,
     )
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn fixture_artifact_identity() -> RawSourceRef {
-    RawSourceRef::new("fsl-package-test", "fixture").expect("static identity is valid")
+pub(crate) fn fixture_artifact_identity() -> Result<RawSourceRef, InvalidProvenance> {
+    RawSourceRef::new("fsl-package-test", "fixture")
 }
 
 /// Why [`read_import_view`] built no import view (ADR-015 D-1 step 6).

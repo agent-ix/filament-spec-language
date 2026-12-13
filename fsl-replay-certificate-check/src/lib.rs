@@ -65,7 +65,7 @@ use fsl_replay_base::{
     supplied_limits, target, task_transition, timed, witness, witness_entry_name,
     written_operation,
 };
-use fsl_replay_spine::{admitted, application, build_inventory, replay_model_input, scalar};
+use fsl_replay_spine::{build_inventory, replay_model_input, scalar};
 
 mod outcome {
     pub(crate) use counterexample::{
@@ -90,8 +90,9 @@ use certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage};
 use certificate::task_product::replay_task_product_trace;
 use certificate::zone_certificate::TaskReplayResourceRefusal;
 use certificate::CertificateRule;
+use probability_certificate::witness::ProbabilisticCounterexample;
 use exact_probabilistic::{
-    ExactProbBuildIssue, ProbabilisticCounterexample, ProbabilityWitnessStep,
+    ExactProbBuildIssue, ProbabilityWitnessStep,
 };
 use filament_exact::Cancel;
 use fsl_foundation::QualifiedName;
@@ -216,7 +217,7 @@ use certificate::zone_certificate::retention::ZoneCertificateScope;
 #[cfg(test)]
 use certificate::zone_certificate::{CertEdge, CertNode, ZoneCertificate};
 #[cfg(test)]
-use execute::compilation::fixtures::{acquire_checked_closure, compile_package};
+use execute::compilation::fixtures::{compile as compile_fixture, compile_package};
 #[cfg(test)]
 use execute::ReplayRefusal;
 #[cfg(test)]

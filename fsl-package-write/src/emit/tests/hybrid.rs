@@ -1401,9 +1401,11 @@ fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
         .expect("the capture parameter typed by the range")
         .node_id
         .clone();
-    let read = route_types_of(&package, &emission, Default::default(), &capture);
+    let read = route_types_of(&package, &emission, Default::default(), &capture)
+        .expect("the admitted package has a projection index");
     assert_eq!(read.node, Some(expected.clone()));
-    let read = route_types_of(&package, &emission, Default::default(), &rational);
+    let read = route_types_of(&package, &emission, Default::default(), &rational)
+        .expect("the admitted package has a projection index");
     assert_eq!(read.literal, Some(expected));
 
     let (_, integer_package) =
@@ -1416,7 +1418,8 @@ fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
         hybrid_value_type_of(&package, &integer).expect("the hybrid route reads it"),
         expected
     );
-    let read = route_types_of(&package, &integer_emission, Default::default(), &integer);
+    let read = route_types_of(&package, &integer_emission, Default::default(), &integer)
+        .expect("the admitted package has a projection index");
     assert_eq!(read.declared, Some(expected));
     // The declared-type reader is the shared one; the node's own exact type
     // and a literal's type are the base `Integer`, which the range bounds.

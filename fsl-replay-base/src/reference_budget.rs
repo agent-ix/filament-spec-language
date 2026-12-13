@@ -6,7 +6,6 @@ use fsl_eval::simulation::model::ModelKeyError;
 
 #[derive(Clone, Copy)]
 enum ResultOwner<'a> {
-    Physical,
     Source(&'a fsl_semantics::model::intake::SelectedModels),
     Snapshot(&'a fsl_package_read::reference_catalog::ReferenceCatalog<'a>),
 }
@@ -57,24 +56,6 @@ impl<'a> NormalizationReferenceBudget<'a> {
     }
 }
 
-/// Internal operations on [`NormalizationReferenceBudget`] used by higher replay layers.
-#[doc(hidden)]
-pub trait NormalizationReferenceBudgetExt<'a>: Sized {
-    fn physical() -> Self;
-}
-
-impl<'a> NormalizationReferenceBudgetExt<'a> for NormalizationReferenceBudget<'a> {
-    fn physical() -> Self {
-        Self {
-            owner: ResultOwner::Physical,
-            point: fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceResult,
-            selected: None,
-            previous: None,
-            stopped: None,
-            physical: PhysicalReferenceBudget::default(),
-        }
-    }
-}
 impl Reservation for NormalizationReferenceBudget<'_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.physical.reserve(bytes)
@@ -83,7 +64,6 @@ impl Reservation for NormalizationReferenceBudget<'_> {
 impl IntegerDecimalBudget for NormalizationReferenceBudget<'_> {
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         let result = match self.owner {
-            ResultOwner::Physical => return self.physical.work(units),
             ResultOwner::Source(owner) => owner.charge_reference_work(self.point, units),
             ResultOwner::Snapshot(_) => match self.selected {
                 Some(owner) => owner.charge_reference_work(self.point, units),
@@ -107,11 +87,6 @@ impl fsl_eval::simulation::model::RunValueBudget for NormalizationReferenceBudge
         reference: &filament_exact::ObjectReference,
     ) -> Result<(), ModelKeyError> {
         self.previous = self.selected;
-        if matches!(self.owner, ResultOwner::Physical) {
-            return Err(ModelKeyError::Unsupported(
-                "reference has no admitted normalization owner",
-            ));
-        }
         if let ResultOwner::Snapshot(catalog) = self.owner {
             self.selected = catalog
                 .normalization_owner_for(reference)

@@ -417,7 +417,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    let fsl_replay_base::witness::ReplaySource::ObservedTemporal(envelope) = &wrong_source.source else {
+    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) = &wrong_source.source else {
         unreachable!("the helper constructs an observed temporal source");
     };
     let mut packet = envelope.to_packet().expect("external target encodes");
@@ -427,7 +427,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         fsl_replay_base::bounds::ReplayLimits::default(),
     )
     .expect("the envelope admits either source arm");
-    wrong_source.source = fsl_replay_base::witness::ReplaySource::ObservedTemporal(Box::new(envelope));
+    wrong_source.source = fsl_replay_base::result::ReplaySource::ObservedTemporal(Box::new(envelope));
     let refusal = replay_observed(wrong_source, fsl_replay_base::bounds::ReplayLimits::default())
         .expect_err("the observed temporal source must be a witness envelope");
     assert_eq!(refusal.pointer().as_deref(), Some("/replay/source"));
@@ -450,7 +450,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         authority: "test".to_owned(),
         identity: "observed-temporal-wrong-target".to_owned(),
     });
-    let fsl_replay_base::witness::ReplaySource::ObservedTemporal(envelope) = &wrong_target.source else {
+    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) = &wrong_target.source else {
         unreachable!("the helper constructs an observed source");
     };
     wrong_target.replay_target.occurrence_key = Some(envelope.occurrence_key().clone());
@@ -471,7 +471,7 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    ordinary_state_clause.source = fsl_replay_base::witness::ReplaySource::Input(Vec::new());
+    ordinary_state_clause.source = fsl_replay_base::result::ReplaySource::Input(Vec::new());
     assert!(matches!(
         replay_observed(ordinary_state_clause, fsl_replay_base::bounds::ReplayLimits::default()),
         Err(fsl_replay_certificate_check::execute::refusal::ReplayRefusal::WrongReplayTarget { .. })

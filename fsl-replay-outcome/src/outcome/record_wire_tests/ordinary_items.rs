@@ -34,7 +34,7 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
         end: None,
         undefined: None,
     };
-    let mut terminal = fsl_replay_base::proof_result::TerminalRecord::from_value(
+    let mut terminal = fsl_replay_settle::TerminalRecord::from_value(
         fsl_foundation::RequestIndex::new(0),
         fsl_replay_base::proof_result::TerminalValue::Refuted,
     );

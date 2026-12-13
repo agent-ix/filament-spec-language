@@ -1,11 +1,68 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent replay of a timed path ending at its first undefined read.
 
-use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 use super::*;
 use filament_checked::model::probabilistic::Event;
 use filament_semantic_value::bound::TimedInterval;
 use fsl_eval::simulation::model::{TimedState, TimedSystem};
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
+
+#[implements("FR-202-AC-24", "FR-202-AC-25", "FR-202-AC-26")]
+#[allow(clippy::too_many_arguments)]
+fn replay_first_undefined_race(
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    current: &TimedState,
+    binding: Option<&filament_exact::ObjectReference>,
+    steps: &[ProbabilityWitnessStep],
+    exact_limits: &ExactProbLimits,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<bool, ProbabilityWitnessError> {
+    let unknown = || {
+        ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::RegionNotBuilt(
+            fsl_eval::simulation::model::RegionCause::DelayWeightedFraction,
+        )))
+    };
+    let mut fire_elapsed = rational(0);
+    let mut selected = None;
+    for (position, step) in steps.iter().enumerate() {
+        bounded::visit(meter, cancel)?;
+        fire_elapsed = bounded::arithmetic(
+            filament_exact::RationalArithmetic::Add(&fire_elapsed, &step.elapsed),
+            meter,
+            cancel,
+        )?;
+        check_bits(&fire_elapsed, exact_limits.max_rational_bits)?;
+        if let Some(action) = step.action.as_ref() {
+            if selected.is_some() || position + 1 != steps.len() {
+                return Err(unknown());
+            }
+            selected = Some(action);
+        } else if !matches!(
+            step.choice,
+            ProductAction::UnitDelay | ProductAction::PostState(_)
+        ) {
+            return Err(unknown());
+        }
+    }
+    let selected = selected.ok_or_else(unknown)?;
+    super::super::document::first_free_undefined_race(
+        timed,
+        claim,
+        current,
+        binding,
+        &fire_elapsed,
+        selected,
+        limits,
+        cancel,
+        meter,
+        storage,
+    )
+    .map_err(ProbabilityWitnessError::from)
+}
 
 pub(super) fn is_timed_key(key: &ProbabilityProductKey) -> bool {
     serde_json::from_slice::<serde_json::Value>(key.as_bytes())
@@ -151,48 +208,18 @@ pub(super) fn replay(
         // race: another original proposal can have a mandatory earlier window.
         // This first-race bridge uses the independent full Plan law and never
         // selects a completion from a future random draw or physical post.
-        let unknown = || {
-            ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::RegionNotBuilt(
-                fsl_eval::simulation::model::RegionCause::DelayWeightedFraction,
-            )))
-        };
-        let mut fire_elapsed = rational(0);
-        let mut selected = None;
-        for (position, step) in path.steps.iter().enumerate() {
-            bounded::visit(&mut meter, cancel)?;
-            fire_elapsed = bounded::arithmetic(
-                filament_exact::RationalArithmetic::Add(&fire_elapsed, &step.elapsed),
-                &mut meter,
-                cancel,
-            )?;
-            check_bits(&fire_elapsed, limits.max_rational_bits)?;
-            if let Some(action) = step.action.as_ref() {
-                if selected.is_some() || position + 1 != path.steps.len() {
-                    return Err(unknown());
-                }
-                selected = Some(action);
-            } else if !matches!(
-                step.choice,
-                ProductAction::UnitDelay | ProductAction::PostState(_)
-            ) {
-                return Err(unknown());
-            }
-        }
-        let selected = selected.ok_or_else(unknown)?;
-        if !super::super::document::first_free_undefined_race(
+        if !replay_first_undefined_race(
             &timed,
             claim,
             current,
             binding.as_ref().map(|binding| &binding.reference),
-            &fire_elapsed,
-            selected,
+            &path.steps,
+            limits,
             ProbabilityDocumentLimits::for_exact(limits, system.meter_limits()),
             cancel,
             &mut meter,
             &mut storage,
-        )
-        .map_err(ProbabilityWitnessError::from)?
-        {
+        )? {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
     }

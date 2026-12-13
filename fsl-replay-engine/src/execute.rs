@@ -59,8 +59,9 @@ use fsl_replay_base::result::{
 };
 use fsl_replay_base::shared_wire::LocatedReason;
 use fsl_replay_base::target::{ReplayEntry, ReplayTarget, TargetMember};
+use fsl_replay_base::result::ReplaySource;
 use fsl_replay_base::witness::{
-    EnvelopeSource, ReplaySource, WitnessBinding, WitnessValue, WitnessValueType,
+    EnvelopeSource, WitnessBinding, WitnessValue, WitnessValueType,
 };
 use argument::Stopped;
 use filament_exact::Identifier;

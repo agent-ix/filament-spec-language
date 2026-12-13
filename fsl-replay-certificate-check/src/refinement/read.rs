@@ -110,13 +110,12 @@ use crate::refinement_cas as refinement_fixture;
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_spine::application::CheckedClosureHandleExt as _;
     use super::*;
     use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
     use crate::model_check::refinement_replay::replay_timed_refinement_trace;
     use crate::model_check::replay::ModelTraceRefusal;
     use crate::{
-        acquire_checked_closure, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
+        compile_fixture, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
         StageLimits,
     };
     use fsl_eval::simulation::model::ModelCheckInput;
@@ -146,7 +145,7 @@ use fsl_replay_spine::application::CheckedClosureHandleExt as _;
              unit ms : Time = rational(1, 1);\n\
              time Impl dense unit ms;\n"
         );
-        let compiled = acquire_checked_closure(
+        let compiled = compile_fixture(crate::spine::compile::CompileRequest::new(
             CompileUnit {
                 source: SourceIdentity::new("agent-ix", "timed-other-package"),
                 package_name: "timed-other-package".to_owned(),
@@ -157,9 +156,9 @@ use fsl_replay_spine::application::CheckedClosureHandleExt as _;
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),
-        )
+        ))
         .expect("the other package has a timed model");
-        let other_input = ModelCheckInput::source(compiled.handle().checked_package());
+        let other_input = ModelCheckInput::source(compiled.checked.package());
         let mut input = ModelCheckInput::source(world.package());
         input.timed_models = other_input.timed_models;
 

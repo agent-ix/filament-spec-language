@@ -102,7 +102,7 @@ pub fn selected_source_enum_rows(
                 .selected_enum_member_rows()
                 .iter()
                 .find(|member| &member.variant == variant)
-                .expect("preflight found exactly one original member per variant");
+                .ok_or_else(|| NativeRowError::incomplete_enum(locus))?;
             members.push(member.clone());
         }
         rows.push(SelectedSourceEnumRow {

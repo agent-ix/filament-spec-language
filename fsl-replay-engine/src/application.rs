@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-485: in-process checked-closure acquisition and application through the replay facade.
 
-use crate::spine::lifecycle::CheckedUnitExt as _;
+use fsl_replay_spine::spine::lifecycle::CheckedUnitExt as _;
+macro_rules! test_support_public {
+    ($fallback:vis, $(#[$attr:meta])* fn $($item:tt)*) => {
+        #[cfg(feature = "test-support")]
+        $(#[$attr])*
+        pub fn $($item)*
+
+        #[cfg(not(feature = "test-support"))]
+        $(#[$attr])*
+        $fallback fn $($item)*
+    };
+}
+
 use ix_trace_rs::implements;
 
 use filament_checked::node::NodeKind;
@@ -26,8 +38,8 @@ use fsl_package_base::{CheckedPackage, EmittedPackage};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
-use crate::admitted::{context_of, AdmittedContext, AdmittedRefusal};
-use crate::spine::{CheckedUnit, EmittedUnit};
+use fsl_replay_spine::admitted::{context_of, AdmittedContext, AdmittedRefusal};
+use fsl_replay_spine::spine::{CheckedUnit, EmittedUnit};
 
 /// The checked form of a nominal declaration available through the closure facade.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -508,14 +520,8 @@ impl CheckedClosureHandle {
 }
 
 /// Internal operations on [`CheckedClosureHandle`] used by higher replay layers.
-#[doc(hidden)]
-pub trait CheckedClosureHandleExt: Sized {
-    /// The retained checked package, for the replay facade's own entries.
-    fn checked_package(&self) -> &CheckedPackage;
-}
-
-impl CheckedClosureHandleExt for CheckedClosureHandle {
-    fn checked_package(&self) -> &CheckedPackage {
+impl CheckedClosureHandle {
+    pub(crate) fn checked_package(&self) -> &CheckedPackage {
         &self.package
     }
 }
@@ -780,8 +786,7 @@ pub enum NestedCallSiteRefusal {
     Unreachable,
 }
 
-#[doc(hidden)]
-pub fn retain_compiled_closure(
+pub(crate) fn retain_compiled_closure(
     checked: &CheckedUnit,
     emitted: EmittedUnit,
     package_name: LibraryName,
@@ -792,7 +797,7 @@ pub fn retain_compiled_closure(
         package: emitted,
         context,
         handle: CheckedClosureHandle {
-            package: Arc::clone(checked.shared_package()),
+            package: Arc::clone(checked.retained_package()),
             package_name,
             acquisition: Arc::new(()),
             library_packages: Arc::clone(checked.shared_library_packages()),
