@@ -863,11 +863,17 @@ impl ModuleLocation {
         }
     }
 
-    /// An inline child in the same physical file, owning its named directory.
+    /// An inline child in the same physical file, owning its `#[path]` or
+    /// named directory for nested modules.
     #[must_use]
     #[implements("FR-356-AC-10")]
-    pub fn inline(&self, name: &str) -> Self {
-        let directory = self.children.join(name.trim_start_matches("r#"));
+    pub fn inline(&self, module: &syn::ItemMod) -> Self {
+        let directory = path_attribute(&module.attrs)
+            .map(|path| self.paths.join(path))
+            .unwrap_or_else(|| {
+                self.children
+                    .join(module.ident.to_string().trim_start_matches("r#"))
+            });
         Self {
             source: self.source.clone(),
             children: directory.clone(),
@@ -883,6 +889,14 @@ impl ModuleLocation {
             .parent()
             .unwrap_or_else(|| Path::new(""))
             .join(path)
+    }
+
+    /// Open an included source file with the same lookup rules as a target
+    /// root. The caller retains its logical module and package identity.
+    #[must_use]
+    #[implements("FR-356-AC-10")]
+    pub fn included(&self, path: &Path) -> Self {
+        Self::root(&self.include_path(path))
     }
 
     /// Resolve an out-of-line child, retaining the existing file and directory
@@ -990,7 +1004,7 @@ impl ModuleVisitor for TreeReader<'_> {
         if inline {
             return ControlFlow::Continue(Entry::Inline(ModuleContext {
                 source: parent.source,
-                location: parent.location.inline(name),
+                location: parent.location.inline(module),
             }));
         }
         let location = match parent.location.file(module) {
@@ -1226,7 +1240,10 @@ mod tests {
         assert_eq!(outer.source, root.join("outer.rs"));
         assert_eq!(outer.children, root.join("outer"));
         assert_eq!(outer.paths, root);
-        let inline = outer.inline("inline");
+        let inline_module: syn::ItemMod = syn::parse_quote!(
+            mod inline {}
+        );
+        let inline = outer.inline(&inline_module);
         assert_eq!(inline.source, outer.source);
         assert_eq!(inline.children, root.join("outer/inline"));
         assert_eq!(inline.paths, inline.children);
@@ -1267,18 +1284,114 @@ mod tests {
 
     #[test]
     #[trace("TC-3247", "FR-356-AC-10")]
-    fn shared_include_is_anchored_to_each_physical_host() {
+    fn inline_path_attribute_sets_the_child_lookup_directory() {
         let temp = tempfile::tempdir().expect("a temporary directory");
         let root = temp.path();
-        let left = ModuleLocation::root(&root.join("left/host.rs"));
-        let right = ModuleLocation::root(&root.join("right/host.rs"));
-        assert_eq!(
-            left.include_path(Path::new("shared.rs")),
-            root.join("left/shared.rs")
+        fs::create_dir_all(root.join("vault_world/tp4")).expect("inline path directory");
+        fs::write(root.join("vault_world/tp4/false_claim.rs"), "").expect("path-selected child");
+        let target = root.join("vault_world.rs");
+        fs::write(
+            &target,
+            "#[path = \"vault_world/tp4\"] mod tp4 { mod false_claim; }",
+        )
+        .expect("physical host source");
+        let location = ModuleLocation::root(&target);
+        let module: syn::ItemMod = syn::parse_quote!(
+            #[path = "vault_world/tp4"]
+            mod tp4 {
+                mod false_claim;
+            }
+        );
+        let tp4 = location.inline(&module);
+        let false_claim: syn::ItemMod = syn::parse_quote!(
+            mod false_claim;
         );
         assert_eq!(
-            right.include_path(Path::new("shared.rs")),
-            root.join("right/shared.rs")
+            tp4.file(&false_claim)
+                .expect("inline path's out-of-line child resolves")
+                .source,
+            root.join("vault_world/tp4/false_claim.rs")
+        );
+        let mut tree = SourceTree::default();
+        read_source_tree(root, &target, &mut tree)
+            .expect("reader follows the inline path attribute");
+        assert_eq!(
+            tree.files
+                .iter()
+                .map(|file| file.name.as_str())
+                .collect::<Vec<_>>(),
+            ["vault_world.rs", "vault_world/tp4/false_claim.rs"]
+        );
+    }
+
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn shared_include_uses_one_physical_context_from_two_hosts() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        fs::create_dir_all(root.join("left")).expect("left host directory");
+        fs::create_dir_all(root.join("right")).expect("right host directory");
+        fs::create_dir_all(root.join("shared/ordinary")).expect("ordinary module directory");
+        fs::write(root.join("left/host.rs"), "").expect("left host");
+        fs::write(root.join("right/host.rs"), "").expect("right host");
+        fs::write(root.join("shared/body.rs"), "").expect("shared included source");
+        fs::write(root.join("shared/ordinary.rs"), "").expect("ordinary child");
+        fs::write(root.join("shared/ordinary/leaf.rs"), "").expect("nested child");
+        fs::write(root.join("shared/selected.rs"), "").expect("path-selected child");
+        fs::write(root.join("shared/nested.rs"), "").expect("nested include");
+
+        let left_host = "inline_host";
+        let right_host = "path_host";
+        let left = ModuleLocation::root(&root.join("left/host.rs"));
+        let right = ModuleLocation::root(&root.join("right/host.rs"));
+        let included_from_left = left.included(Path::new("../shared/body.rs"));
+        let included_from_right = right.included(Path::new("../shared/body.rs"));
+        let physical = |path: &Path| fs::canonicalize(path).expect("source file exists");
+        assert_eq!(
+            physical(&included_from_left.source),
+            physical(&root.join("shared/body.rs"))
+        );
+        assert_eq!(
+            physical(&included_from_left.source),
+            physical(&included_from_right.source)
+        );
+        assert_ne!(left_host, right_host, "logical hosts remain distinct");
+
+        let ordinary: syn::ItemMod = syn::parse_quote!(
+            mod ordinary;
+        );
+        let ordinary = included_from_left
+            .file(&ordinary)
+            .expect("ordinary child resolves from included file");
+        assert_eq!(
+            physical(&ordinary.source),
+            physical(&root.join("shared/ordinary.rs"))
+        );
+        let leaf: syn::ItemMod = syn::parse_quote!(
+            mod leaf;
+        );
+        let nested_ordinary = ordinary
+            .file(&leaf)
+            .expect("nested ordinary child resolves");
+        assert_eq!(
+            physical(&nested_ordinary.source),
+            physical(&root.join("shared/ordinary/leaf.rs"))
+        );
+        let selected: syn::ItemMod = syn::parse_quote!(
+            #[path = "selected.rs"]
+            mod selected;
+        );
+        let path_child = included_from_right
+            .file(&selected)
+            .expect("path child resolves");
+        assert_eq!(
+            physical(&path_child.source),
+            physical(&root.join("shared/selected.rs"))
+        );
+        let nested_include = included_from_right.included(Path::new("nested.rs"));
+        assert_eq!(
+            physical(&nested_include.source),
+            physical(&root.join("shared/nested.rs"))
         );
     }
 
