@@ -12,6 +12,29 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
 
+fn occurrence(
+    package: &BarePackage<'_>,
+    name: &str,
+) -> filament_semantic_value::provenance::OccurrenceKey {
+    let selected = package.claim_name(name).expect("the original claim");
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        package
+            .node_key(&selected.declaration)
+            .expect("the original claim identity"),
+        filament_exact::Origin::new(
+            filament_exact::Role::new(selected.occurrence.role.as_wire()),
+            selected.occurrence.ordinal,
+        ),
+    )
+}
+
+fn output_admission() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 10_000_000,
+        output_bytes: 16_777_216,
+    })
+}
+
 fn with_package(
     source: &CheckedPackage,
     documents: &ModelDocuments,
@@ -52,7 +75,7 @@ fn with_package(
     run(&package);
 }
 
-#[trace("FR-940-AC-6", "FR-940-AC-68")]
+#[trace("FR-940-AC-6")]
 #[test]
 fn both_builders_reach_the_same_operation_identity_and_location() {
     let document = counter::document(false);
@@ -107,7 +130,7 @@ fn both_builders_reach_the_same_operation_identity_and_location() {
     });
 }
 
-#[trace("FR-940-AC-6", "FR-173-AC-6", "FR-940-AC-61")]
+#[trace("FR-940-AC-6", "FR-173-AC-6")]
 #[test]
 fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity() {
     use crate::hyper_world::{Vault, World};
@@ -129,16 +152,7 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
             ModelNormalizationLimits::default(),
         )
         .expect("both selected model tables read");
-        let selected = package.claim_name("Equal").expect("the original claim");
-        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-            package
-                .node_key(&selected.declaration)
-                .expect("the original claim identity"),
-            filament_exact::Origin::new(
-                filament_exact::Role::new(selected.occurrence.role.as_wire()),
-                selected.occurrence.ordinal,
-            ),
-        );
+        let occurrence = occurrence(package, "Equal");
         let clause = owned
             .hyper_clause(&occurrence, 100_000)
             .expect("existing hyper view");
@@ -162,9 +176,10 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
             package_request.snapshots = package_provisions[index]
                 .as_ref()
                 .expect("the package alias has its own snapshot provision");
-            let source = ModelSystem::for_alias(source_request, identity)
-                .expect("source canonical identity scopes");
-            let package = ModelSystem::for_alias(package_request, identity)
+            let source =
+                ModelSystem::for_hyper_alias(source_request, &world.extra.clause, alias.as_str())
+                    .expect("source canonical identity scopes");
+            let package = ModelSystem::for_hyper_alias(package_request, &clause, alias.as_str())
                 .expect("package canonical identity scopes");
             assert_eq!(source.populations().len(), 1);
             assert_eq!(source.populations()[0].key, package.populations()[0].key);
@@ -181,6 +196,229 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
                 panic!("unknown identity must refuse: {failure:?}");
             };
             assert_eq!(record.catalog.cause(), "wrong-role-mapping");
+        }
+    });
+}
+
+#[trace("FR-940-AC-6", "FR-173-AC-6")]
+#[test]
+fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
+    use crate::hyper_world::{Vault, World};
+    use filament_exact::Cancel;
+    use fsl_analyze::model_check::{check_single_existential, SingleExistentialRequest};
+    use fsl_eval::hyper::CheckedHyperLetters;
+    use fsl_eval::model_subject::ModelSubject;
+    use fsl_replay::{ExistentialOutcome, ModelCheckLimits, ResultLabel};
+
+    let world = World::with_second_vaults(
+        Vault::Secure,
+        &[("first", (1, 0))],
+        &[("second", (1, 0))],
+        "hyper Possible using inf over behaviours () exists trace b of V { eventually holds(true) }",
+    );
+    let subject = world.subject();
+    with_package(&world.package, &world.documents, |package| {
+        let owned = PackageModelInput::of(
+            package,
+            &world.documents.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("two selected models admit");
+        let occurrence = occurrence(package, "Possible");
+        let package_clause = owned
+            .hyper_clause(&occurrence, 100_000)
+            .expect("admitted HP-5 clause");
+        let mut witnessed = Vec::new();
+        for (clause, input) in [
+            (&world.extra.clause, ModelCheckInput::source(&world.package)),
+            (&package_clause, owned.input()),
+        ] {
+            let mut simulation = subject.simulation.clone();
+            simulation.input = input;
+            let alias = clause.identity().aliases().first().expect("the HP-5 alias");
+            assert_eq!(alias.as_str(), "V");
+            let system = ModelSystem::for_hyper_alias(simulation.clone(), clause, alias.as_str())
+                .expect("the authored alias resolves");
+            assert_eq!(system.model(), Some("test/vault"));
+            let letters = CheckedHyperLetters::for_evaluator(
+                simulation.input.evaluator,
+                clause,
+                vec![&system],
+            )
+            .expect("letters from the selected model");
+            let limits = ModelCheckLimits {
+                witness_samples: 0,
+                ..ModelCheckLimits::default()
+            };
+            let mut output = output_admission();
+            let mut run = check_single_existential(
+                SingleExistentialRequest {
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                    clause,
+                    evaluator_clause: clause,
+                    subject: ModelSubject {
+                        simulation: simulation.clone(),
+                        proof_bounds: Vec::new(),
+                    },
+                    letters: &letters,
+                    limits,
+                    max_depth: None,
+                    seed: Some(0),
+                    meter: UNLIMITED,
+                },
+                &mut output,
+                &Cancel::new(),
+            )
+            .expect("the real HP-5 engine admits both routes");
+            assert_eq!(run.instances.len(), 1);
+            let instance = run.instances.remove(0);
+            let ExistentialOutcome::Witnessed { lassos } = &instance.outcome else {
+                panic!("true has a complete witness: {:?}", instance.outcome);
+            };
+            assert_eq!(lassos.len(), 1);
+            witnessed.push(lassos.clone());
+            let check = fsl_replay::ProductClosureRequest {
+                subject: fsl_replay::CheckedProductSubject {
+                    subjects: vec![fsl_replay::checked_subject(&simulation, Vec::new())
+                        .expect("original checked subject")],
+                    claim: clause.occurrence().expect("original occurrence").clone(),
+                    position_limit: 100_000,
+                },
+                meter: UNLIMITED,
+            };
+            let method = fsl_replay::StateGraphMethod {
+                limits,
+                max_depth: None,
+                seed: 0,
+                state_constraint: false,
+            };
+            let settled = fsl_replay::settle_existential(
+                &check,
+                instance,
+                &method,
+                &mut output,
+                &Cancel::new(),
+            )
+            .expect("the checker derives its own selected model and accepts the witness");
+            assert_eq!(settled.record.label, ResultLabel::Proved);
+        }
+        assert_eq!(witnessed[0], witnessed[1]);
+    });
+}
+
+#[trace("FR-106-AC-3", "FR-173-AC-6")]
+#[test]
+fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
+    use crate::hyper_world::{Vault, World};
+    use filament_exact::Cancel;
+    use fsl_analyze::model_check::{check_hyper, HyperCheckRequest, ModelCheckRefusal};
+    use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch};
+    use fsl_eval::model_subject::ModelSubject;
+    use fsl_replay::{HyperOutcome, ModelCheckLimits};
+    use fsl_semantics::model::observation::AdmissionFailure;
+
+    let world = World::with_second_vaults(
+        Vault::Secure, &[("first", (1, 0))], &[("second", (1, 0))],
+        "hyper Equal using inf over behaviours (v: V::Vault, w: N::Vault) forall trace a of V forall trace b of N { always holds(v.h @ a = w.h @ b) }",
+    );
+    let subject = world.subject();
+    with_package(&world.package, &world.documents, |package| {
+        let owned = PackageModelInput::of(
+            package,
+            &world.documents.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("both models admit");
+        let package_clause = owned
+            .hyper_clause(&occurrence(package, "Equal"), 100_000)
+            .expect("admitted universal clause");
+        for (clause, input) in [
+            (&world.extra.clause, ModelCheckInput::source(&world.package)),
+            (&package_clause, owned.input()),
+        ] {
+            let mut simulation = subject.simulation.clone();
+            simulation.input = input;
+            let systems = clause
+                .identity()
+                .aliases()
+                .iter()
+                .map(|alias| {
+                    ModelSystem::for_hyper_alias(simulation.clone(), clause, alias.as_str())
+                        .expect("original sibling populations admit")
+                })
+                .collect::<Vec<_>>();
+            let letters = CheckedHyperLetters::for_evaluator(
+                simulation.input.evaluator,
+                clause,
+                systems.iter().collect(),
+            )
+            .expect("original admitted letters");
+            let matcher = CheckedStepMatch::for_evaluator(simulation.input.evaluator, clause);
+            for foreign in [
+                None,
+                Some("ix://outside/vaults"),
+                Some("ix://test/vault/not-declared"),
+            ] {
+                let mut snapshots = world.documents.snapshots.clone();
+                if let Some(foreign) = foreign {
+                    let bytes = snapshots
+                        .get_mut(&simulation.initial[0])
+                        .expect("the original initial snapshot");
+                    let mut document: serde_json::Value =
+                        serde_json::from_slice(bytes).expect("snapshot JSON");
+                    let mut population = document["populations"][0].clone();
+                    population["population"] = json!(foreign);
+                    document["populations"]
+                        .as_array_mut()
+                        .expect("populations")
+                        .push(population);
+                    *bytes = serde_json::to_vec(&document).expect("snapshot bytes");
+                }
+                let mut original = simulation.clone();
+                original.snapshots = &snapshots;
+                let mut output = output_admission();
+                let result = check_hyper(
+                    HyperCheckRequest {
+                        clause,
+                        evaluator_clause: clause,
+                        subjects: clause
+                            .identity()
+                            .aliases()
+                            .iter()
+                            .map(|_| ModelSubject {
+                                simulation: original.clone(),
+                                proof_bounds: Vec::new(),
+                            })
+                            .collect(),
+                        letters: &letters,
+                        matcher: &matcher,
+                        limits: ModelCheckLimits::default(),
+                        fingerprint: None,
+                        spill_memory_ceiling_bytes: None,
+                        max_depth: None,
+                        meter: UNLIMITED,
+                        reductions: Default::default(),
+                        retained: None,
+                    },
+                    &mut output,
+                    &Cancel::new(),
+                );
+                if let Some(foreign) = foreign {
+                    let Err(ModelCheckRefusal::Admission(failure)) = result else {
+                        panic!("direct entry must reject foreign population {foreign}: {result:?}");
+                    };
+                    let AdmissionFailure::Refused(record) = *failure else {
+                        panic!("foreign population has a typed refusal: {failure:?}");
+                    };
+                    assert_eq!(record.catalog.cause(), "wrong-role-mapping");
+                } else {
+                    assert!(
+                        matches!(result, Ok(HyperOutcome::Holds { .. })),
+                        "known siblings remain valid: {result:?}"
+                    );
+                }
+            }
         }
     });
 }

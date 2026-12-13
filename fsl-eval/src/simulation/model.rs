@@ -2953,9 +2953,8 @@ impl<'a> ModelSystem<'a> {
         Self::for_model_identity(request, &model)
     }
 
-    /// Build a source-form alias's model system from its checked graph.
-    /// Package-form callers use [`Self::for_hyper_alias_with_package_models`]
-    /// to supply the source metadata paired with the evaluator clause.
+    /// Build an alias's model system from its own authenticated clause mapping
+    /// or the source package's checked model selection.
     /// Snapshot admission keeps the original bytes and excludes only
     /// populations belonging to another selected model, as in
     /// [`Self::for_model_identity`].
@@ -2969,13 +2968,15 @@ impl<'a> ModelSystem<'a> {
         clause: &filament_checked::model::hyper::CheckedHyperClause,
         alias: &str,
     ) -> Result<Self, AdmissionFailure> {
-        let models = request.source_package().and_then(|package| {
-            package
-                .checked()
-                .hyper_clauses()
-                .iter()
-                .find(|source| source.name() == clause.name())
-                .and_then(|source| source.package_subject_models())
+        let models = clause.package_subject_models().or_else(|| {
+            request.source_package().and_then(|package| {
+                package
+                    .checked()
+                    .hyper_clauses()
+                    .iter()
+                    .find(|source| source.name() == clause.name())
+                    .and_then(|source| source.package_subject_models())
+            })
         });
         Self::for_hyper_alias_with_models(request, clause, alias, models)
     }

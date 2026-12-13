@@ -5,23 +5,20 @@
 //! request's initial states that model owns.
 //!
 //! A request's snapshot document spans the selected models: it holds the
-//! populations of every one. A system over one model admits the populations of
-//! that model only, so [`alias_provisions`] reads each document down to them
-//! and [`alias_system`] builds the system over the result.
+//! populations of every one. Scoped model admission validates those original
+//! bytes before excluding populations belonging to another selected model.
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision};
 use ix_trace_rs::implements;
-use serde_json::Value;
 
-/// The snapshot documents of each alias of `clause`, reduced to the
-/// populations of the alias's model: `None` for an alias whose system is not
-/// over one model (a unit that selects one model). Package aliases use their
-/// clause's authenticated subject mapping.
+/// The original snapshot documents retained for each scoped alias of `clause`:
+/// `None` when the unit selects only one model. Scoped admission checks every
+/// original population before excluding known sibling models.
 #[must_use]
-#[implements("FR-173-AC-6")]
+#[implements("FR-173-AC-6", "FR-106-AC-3")]
 pub fn alias_provisions(
     simulation: &ModelSimulationRequest<'_>,
     clause: &CheckedHyperClause,
@@ -30,45 +27,10 @@ pub fn alias_provisions(
         .identity()
         .aliases()
         .iter()
-        .map(|alias| {
-            if simulation.input.model_selections.len() < 2 {
-                return None;
-            }
-            let identity = match clause.package_subject_models() {
-                Some(models) => models.get(alias.as_str()).map(AsRef::as_ref),
-                None => simulation.input.model_identity(alias.as_str()),
-            }?;
-            Some(
-                simulation
-                    .snapshots
-                    .iter()
-                    .map(|(reference, bytes)| (reference.clone(), model_part(bytes, identity)))
-                    .collect(),
-            )
+        .map(|_| {
+            (simulation.input.model_selections.len() > 1).then(|| simulation.snapshots.clone())
         })
         .collect()
-}
-
-/// The document `bytes` with the populations of the package `identity` alone,
-/// under that package's identity. A document that is no JSON snapshot is
-/// returned as it is, for admission to refuse.
-fn model_part(bytes: &[u8], identity: &str) -> Vec<u8> {
-    let Ok(mut document) = serde_json::from_slice::<Value>(bytes) else {
-        return bytes.to_vec();
-    };
-    let prefix = format!("ix://{identity}/");
-    if let Some(Value::Array(populations)) = document.get_mut("populations") {
-        populations.retain(|entry| {
-            entry
-                .get("population")
-                .and_then(Value::as_str)
-                .is_some_and(|population| population.starts_with(&prefix))
-        });
-    }
-    if let Some(model) = document.get_mut("model").and_then(Value::as_object_mut) {
-        model.insert("identity".to_owned(), Value::String(identity.to_owned()));
-    }
-    serde_json::to_vec(&document).unwrap_or_else(|_| bytes.to_vec())
 }
 
 /// The system of alias `alias`: over its own model, started from `provision`
