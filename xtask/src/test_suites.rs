@@ -52,7 +52,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use ix_trace_rs::string_edge;
+use ix_trace_rs::{implements, string_edge};
 
 mod facade;
 
@@ -1224,6 +1224,7 @@ fn lane_named(name: &str) -> Option<&'static Lane> {
 
 /// A lane's empty-suite declarations are valid only for the package and
 /// feature scope that `make ci` assigned to that lane.
+#[implements("NFR-014-AC-1")]
 fn validate_lane_selection(lane: &Lane, cargo_args: &[OsString]) -> Result<()> {
     let selection = TestSuiteSelection::from_cargo_args(cargo_args)?;
     let mut all_features = false;

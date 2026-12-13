@@ -947,6 +947,7 @@ impl<'a> CheckedPlanReader<'a> {
         self.evaluate_node(body.root(), plan)
     }
 
+    #[implements("FR-063-AC-1")]
     fn evaluate_node(&mut self, node: CheckedNode<'_>, plan: Value) -> Result<Evaluated, RuleStop> {
         self.poll_cancellation()?;
         let evaluation = fsl_eval::value::evaluate_plan_node(

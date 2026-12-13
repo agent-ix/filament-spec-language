@@ -80,6 +80,7 @@ pub mod checked_package {
     }
 
     /// Retain the original source-use owner on a package.
+    #[implements("FR-087-AC-1")]
     pub fn set_source_use_owner(
         package: &mut CheckedPackage,
         owner: Arc<Mutex<UseEmissionBudgetState>>,
@@ -88,6 +89,7 @@ pub mod checked_package {
     }
 
     /// The retained original source-use owner, if present.
+    #[implements("FR-087-AC-1")]
     pub fn source_use_owner(
         package: &CheckedPackage,
     ) -> Option<&Arc<Mutex<UseEmissionBudgetState>>> {

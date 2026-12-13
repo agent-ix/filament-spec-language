@@ -607,6 +607,7 @@ pub fn scan(workspace_root: &Path, dirs: &[&str]) -> Result<Items> {
 /// Every shipped `.rs` file under each of `dirs` (relative to
 /// `workspace_root`; `tests/` directories excluded), parsed, with its path
 /// relative to `workspace_root` (this module's doc, "Shipped code").
+#[implements("FR-356-AC-10")]
 pub fn shipped_files(workspace_root: &Path, dirs: &[&str]) -> Result<Vec<(String, syn::File)>> {
     let mut parsed = Vec::new();
     for dir in dirs {

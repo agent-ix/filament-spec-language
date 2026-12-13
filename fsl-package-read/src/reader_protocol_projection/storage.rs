@@ -92,7 +92,7 @@ impl super::ReaderProtocolProjection {
     }
 }
 
-#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-13", "FR-063-AC-1")]
 fn visit_kind<'input, S: ReaderStorageSink<'input>>(
     kind: &'input NodeKind<usize, CheckedLiteral>,
     sink: &mut S,

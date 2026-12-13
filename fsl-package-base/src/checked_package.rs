@@ -117,6 +117,7 @@ pub struct CheckedPackage {
 
 #[cfg(feature = "std")]
 impl CheckedPackage {
+    #[implements("FR-087-AC-1")]
     pub(crate) fn set_source_use_owner(
         &mut self,
         owner: Arc<std::sync::Mutex<crate::UseEmissionBudgetState>>,
@@ -124,6 +125,7 @@ impl CheckedPackage {
         self.source_use_owner = Some(owner);
     }
 
+    #[implements("FR-087-AC-1")]
     pub(crate) fn source_use_owner(
         &self,
     ) -> Option<&Arc<std::sync::Mutex<crate::UseEmissionBudgetState>>> {

@@ -412,6 +412,7 @@ fn occurrence(
 /// The rebuilt structural keys of an admitted package's graph (FR-322
 /// "Operand index segments"): every id the package holds resolves its index
 /// segments against this graph.
+#[implements("NFR-141-AC-25")]
 pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireIdError> {
     #[cfg(any(test, feature = "test-support"))]
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
@@ -427,6 +428,7 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
 /// Rebuild the same admitted graph through the caller-funded original codec.
 /// Borrow node ids directly; no clone or intermediate id vector precedes
 /// admission. The caller retains its original first work/storage/cancel stop.
+#[implements("NFR-141-AC-25")]
 pub(crate) fn wire_graph_with(
     package: &CheckedPackageV2,
     budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),

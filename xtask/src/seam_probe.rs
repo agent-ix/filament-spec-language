@@ -2296,7 +2296,7 @@ mod tests {
     /// other, unrelated fixture. Walks every entry `checked_in_locations()`
     /// returns with `syn` and asserts each one's own function or method
     /// carries the deny.
-    #[ix_trace_rs::trace("TC-161", "FR-063-AC-7")]
+    #[trace("TC-161", "FR-063-AC-7")]
     #[test]
     fn checked_in_seam_functions_deny_the_wildcard_lint() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))

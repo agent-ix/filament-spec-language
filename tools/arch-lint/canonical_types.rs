@@ -968,6 +968,7 @@ fn source_module_paths(
 /// [`scan`] with the wire rules' owners given; `None` runs the older rules
 /// alone, for a tree that holds no wire owners.
 #[ix_trace_rs::string_edge]
+#[implements("FR-272-AC-1")]
 pub fn scan_with(
     workspace_root: &Path,
     packages: Vec<Package>,
