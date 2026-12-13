@@ -1074,7 +1074,6 @@ dependencies = [
  "fsl-command",
  "fsl-cst",
  "fsl-eval",
- "fsl-eval-kernel",
  "fsl-forms",
  "fsl-foundation",
  "fsl-inspect",
@@ -2042,7 +2041,6 @@ dependencies = [
  "fsl-package",
  "fsl-package-base",
  "fsl-package-read",
- "fsl-replay",
  "fsl-replay-base",
  "fsl-replay-certificate-check",
  "fsl-replay-clause",
@@ -4002,7 +4000,6 @@ checksum = "b9be42f50aa861c555654aa3a37f52f4b1074bacf4e48fe0ef7fa584e80f1f0f"
 name = "smt-proof-consumer"
 version = "0.1.0"
 dependencies = [
- "fsl-foundation",
  "fsl-replay",
 ]
 

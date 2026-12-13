@@ -17,6 +17,7 @@ external = [
     "filament-contract-runtime",
     "filament-driver",
     "filament-eval",
+    "filament-eval-corpus",
     "filament-exact",
     "filament-mltl",
     "filament-observation",
@@ -76,6 +77,10 @@ normal = [
 dev = [
     "arch-lint",
     "filament-eval",
+    # ADR-011 §6.1: root integration fixtures exercise lift→replay routes.
+    "agent-ix-extraction-frontend",
+    # ADR-011 §6.1 EC: root evaluator differential harness consumes the corpus.
+    "filament-eval-corpus",
     "filament-observation",
     "filament-specification-qualification",
     "fsl-bench",
@@ -243,7 +248,13 @@ normal = [
     "fsl-semantics",
     "fsl-source",
 ]
-dev = ["filament-observation", "tl-mltl", "tl-syntax"]
+dev = [
+    "filament-observation",
+    # ADR-011 §6.1 command row: published fixture bytes and private composition assertions.
+    "filament-specification-qualification",
+    "tl-mltl",
+    "tl-syntax",
+]
 build = []
 
 [[packages]]
@@ -959,6 +970,7 @@ exact_normal = [
     "filament-observation",
     "filament-semantic-value",
     "filament-walk",
+    "fsl-eval-kernel",
     "fsl-foundation",
     "fsl-package-base",
     "fsl-package-read",
