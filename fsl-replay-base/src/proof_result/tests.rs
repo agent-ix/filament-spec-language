@@ -1269,7 +1269,7 @@ fn tc_178_refuses_an_oversized_replay_parity_cause() {
 #[test]
 fn to_source_refuses_an_empty_envelope_set() {
     assert_eq!(
-        ProofResultEnvelope::to_source(&[]).unwrap_err(),
+        ProofResultEnvelope::<std::convert::Infallible>::to_source(&[]).unwrap_err(),
         EnvelopeSourceRefusal::Empty
     );
 }
