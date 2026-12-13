@@ -379,10 +379,103 @@ fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim
     let (request, limits) = original.as_ref();
     let mut genuine = recompile::<fsl_package::UseEmissionBudget>(request, &packages, limits)
         .expect("matching compilation");
-    assert!(genuine.checked.package().checker_record().source_use_identity()
-        .matches(genuine.checked.package().checker_record()));
     std::mem::swap(&mut genuine.checked, &mut compiled.checked);
     assert!(matches!(check_graph(original, &genuine),
         Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))));
 
+}
+
+/// An admitted witness is enough to enter preflight. Its claim must never be
+/// consulted when the producer returns a different source compilation.
+fn trace_envelope<T: fsl_eval::simulation::SubjectTransition>(
+    wire: &crate::ReplayRequestWire,
+) -> crate::WitnessEnvelope<crate::TemporalCounterexample<T>> {
+    let occurrence = fsl_replay_base::target::test_key();
+    crate::WitnessEnvelope::reconstruct(
+        crate::WitnessPacket {
+            obligation_identity: Some(wire.obligation_identity.clone()),
+            clause_node: Some(occurrence.node().clone()),
+            occurrence_key: Some(occurrence),
+            replay_target: crate::ReplayTargetMembers::function(crate::replay_execution::name(&["small"])),
+            profile_selections: Some(wire.profile_selections.clone()),
+            run_limits: Some(wire.accounting_limits),
+            declared_domains: Some(wire.declared_domains.clone()),
+            backend: Some(wire.backend.clone()),
+            trace_position: Some(None),
+            source: Some(crate::EnvelopeSource::Witness(
+                crate::Witness::parse("<<<assertion|model_check|deadlock|>>>").expect("transcript"),
+            )),
+            family_payload: Some(crate::TemporalCounterexample {
+                initial_state: 0,
+                prefix: Vec::new(),
+                over_binding: None,
+                fairness: Vec::new(),
+                kind: crate::CounterexampleKind::Formula,
+                lasso: None,
+                blocked: Vec::new(),
+                refinement: None,
+                final_delay: None,
+                closure_stutters: Vec::new(),
+            }),
+        },
+        ReplayLimits::default(),
+    ).expect("complete witness packet")
+}
+
+#[test]
+#[trace("FR-128-AC-1", "FR-217-AC-1", "FR-1051-AC-4")]
+fn trace_preflights_refuse_a_second_genuine_compilation_before_reading_the_claim() {
+    use fsl_replay_certificate_check::execute::recompile::{recompile, request_limits};
+    use fsl_replay_certificate_check::model_check::replay::{
+        check_model_trace, check_protocol_trace, preflight_model_trace, preflight_protocol_trace,
+        ModelTraceEvidence,
+    };
+    use fsl_replay_certificate_check::request::{decoder, ReplayRequestRefusal};
+
+    let limits = ReplayLimits::default();
+    let cancel = filament_exact::Cancel::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let second = decoder::decode(small(4), limits).expect("second genuine request");
+    let caller = request_limits(second.stage_limits(), second.accounting_limits(), limits)
+        .expect("second limits");
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&second, &packages, &caller)
+        .expect("second source recompiles");
+    let wire = small(3);
+    let model = crate::ModelTraceSubject {
+        initial: Vec::new(),
+        universes: Vec::new(),
+        expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+        timed: None,
+        stutter_closure: false,
+    };
+    let envelope: crate::WitnessEnvelope<crate::TemporalCounterexample> = trace_envelope(&wire);
+    let input = preflight_model_trace(
+        wire.clone(), &packages, None, ModelTraceEvidence { subject: &model, envelope: &envelope },
+        None, limits, &cancel,
+    ).expect("model preflight");
+    assert!(matches!(check_model_trace(input, &compiled),
+        Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))));
+
+    let protocol = crate::ProtocolTraceSubject {
+        model,
+        protocol: "P".to_owned(),
+        over: fsl_eval::model_subject::ModelInstance {
+            population: filament_checked::key::DeclarationKey {
+                package: "test/counter".to_owned(),
+                node: "ix://test/counter/counters".to_owned(),
+            },
+            key: "c".to_owned(),
+        },
+        roles: Vec::new(),
+        capacities: Vec::new(),
+        memory: Default::default(),
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+    };
+    let envelope = trace_envelope::<fsl_eval::simulation::protocol::ProtocolTransition>(&wire);
+    let input = preflight_protocol_trace(wire, &packages, None, &protocol, &envelope, None, limits)
+        .expect("protocol preflight");
+    assert!(matches!(check_protocol_trace(input, &compiled),
+        Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))));
 }

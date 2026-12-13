@@ -730,7 +730,7 @@ pub use fsl_replay_spine::source_inventory;
 /// Source operations and higher replay operations at the public facade.
 pub mod spine {
     pub use fsl_replay_engine::spine::{
-        admission_evidence, check, check_units, check_with_profile_catalog, package,
+        admission_evidence, bind_scalar_operands, check, check_units, check_with_profile_catalog, package,
         package_with_temporal_selections, request_available_package_selections,
         request_check_selections, request_model_selections, request_package_selections, run,
     };
@@ -740,7 +740,7 @@ pub mod spine {
     pub use fsl_replay_spine::spine::package_with_temporal_selections_and_probe;
     pub use fsl_replay_spine::spine::{
         admit_canonical_value_form, admit_parsed_unit_list,
-        bind_scalar_operands, canonical_function_arguments,
+        canonical_function_arguments,
         classify_clause_run, classify_compile, classify_refusal,
         core_vocabulary, default_accounting, effective_form, extension_forms,
         from_source_diagnostic, invalid_snapshot_relationship_identity, item_run_disposition_value,

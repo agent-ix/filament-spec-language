@@ -35,6 +35,21 @@ pub fn check<'a>(
     spine::check::<UseEmissionBudget>(subject, options)
 }
 
+/// Map the selected semantic occurrence with the same producer as emission.
+pub fn bind_scalar_operands(
+    admitted: &filament_contract_model::CheckedPackageV2,
+    models: &AdmittedModels,
+    checked: &CheckedUnit,
+    call: &spine::Call,
+    occurrence: &spine::ScalarOccurrence,
+    environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+    cancel: &Cancel,
+) -> Result<spine::BindOutcome, Box<RunRefusal>> {
+    spine::bind_scalar_operands::<UseEmissionBudget>(
+        admitted, models, checked, call, occurrence, environment, cancel,
+    )
+}
+
 /// Compile the clause with its recorded function modes under the ordinary check policy.
 pub fn check_clause(
     subject: CheckSubject<'_>,

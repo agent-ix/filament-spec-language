@@ -22,7 +22,7 @@ use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
 
 use crate::spine::call_fixtures::{lookup_driver_context, lookup_driver_fixture};
 use crate::spine::{
-    check, default_accounting, package as emit, parse, run, select as select_models, CallArgument,
+    bind_scalar_operands, check, default_accounting, package as emit, parse, run, select as select_models, CallArgument,
     CallOutcome, DependencyInput, ParseRequest, SpineLimits,
 };
 
@@ -142,7 +142,7 @@ fn inputs<'a>(unit: &'a Unit, admitted: &'a CheckedPackageV2, graph: &'a WireGra
         admitted,
         graph,
         models: &unit.models,
-        checked: &unit.checked,
+        checked: unit.checked.package(),
     }
 }
 

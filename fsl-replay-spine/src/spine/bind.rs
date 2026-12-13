@@ -23,6 +23,7 @@ use filament_exact::{Cancel, Integer, Value, ValueType};
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
+use fsl_package_base::CheckedPackage;
 use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::state::CompositeBounds;
@@ -279,7 +280,7 @@ use super::call::call_run as fault;
 ///
 /// `Err` is [`super::run`]'s own refusal for the call's admission, and its
 /// internal failure. `cancel` is polled as [`super::run`] polls it.
-pub fn bind_scalar_operands(
+pub fn bind_scalar_operands<W: super::SourceWriter>(
     admitted: &CheckedPackageV2,
     models: &AdmittedModels,
     checked: &CheckedUnit,
@@ -300,9 +301,9 @@ pub fn bind_scalar_operands(
         admitted,
         graph: &graph,
         models,
-        checked,
+        checked: checked.package(),
     };
-    match bind(&package, call, occurrence, environment, cancel) {
+    match bind::<W>(&package, call, occurrence, environment, cancel) {
         Ok(bound) => Ok(BindOutcome::Bound(bound)),
         Err(Halt::Refused(refusal)) => Ok(BindOutcome::Refused(refusal)),
         Err(Halt::Run(refusal)) => Err(refusal),
@@ -317,19 +318,19 @@ struct Package<'a> {
     /// `admitted`'s graph, against which its ids' index segments resolve.
     pub graph: &'a WireGraph,
     pub models: &'a AdmittedModels,
-    pub checked: &'a CheckedUnit,
+    pub checked: &'a CheckedPackage,
 }
 );
 
 #[implements("FR-650-AC-24")]
-fn bind(
+fn bind<W: super::SourceWriter>(
     package: &Package<'_>,
     call: &Call,
     occurrence: &ScalarOccurrence,
     objects: &ObjectEnvironment,
     cancel: &Cancel,
 ) -> Result<BoundScalarOperands, Halt> {
-    let checked = package.checked.package();
+    let checked = package.checked;
     let selected = select(checked, &call.function)?;
     let arguments = bind_arguments(selected.parameters, &call.arguments)?;
     let types = checked.checked().scope().types();
@@ -355,7 +356,7 @@ fn bind(
         types,
         cancel,
     )?;
-    let (application, origin) = locate(package.checked, package.graph, call, occurrence)?;
+    let (application, origin) = locate::<W>(checked, package.graph, call, occurrence)?;
     let operands = package
         .admitted
         .scalar_application_operands(&application, &origin)
@@ -412,13 +413,12 @@ fn supplied_positions(parameters: &[(String, ValueType)], call: &Call) -> Vec<us
 /// Check `occurrence` as FR-357's operator entry checks a claim's scalar
 /// node, in the order FR-367 Behavior 2 states.
 #[ix_trace_rs::string_edge]
-fn locate(
-    unit: &CheckedUnit,
+fn locate<W: super::SourceWriter>(
+    checked: &CheckedPackage,
     wire: &WireGraph,
     call: &Call,
     occurrence: &ScalarOccurrence,
 ) -> Result<(CheckedNodeId, filament_contract_model::CheckedOccurrence), BindRefusal> {
-    let checked = unit.package();
     let identity = |cause| BindRefusal::ScalarIdentity(cause);
     if occurrence.function != call.function {
         return Err(identity(BindIdentityCause::Function {
@@ -462,7 +462,7 @@ fn locate(
                 if *function == call.function)
         })
         .ok_or_else(absent)?;
-    let checked_origin = unit.checked_occurrence(origin).ok_or_else(absent)?;
+    let checked_origin = W::checked_occurrence(origin).ok_or_else(absent)?;
     let application = wire.wire_id(&node).map_err(|_| not_a_node())?;
     Ok((application, checked_origin))
 }
@@ -500,7 +500,7 @@ impl<'a> Resolver<'a> {
         parameters: &'a [(String, ValueType)],
         arguments: &'a [Value],
     ) -> Result<Self, Box<RunRefusal>> {
-        let checked = package.checked.package();
+        let checked = package.checked;
         let callable = checked
             .checked()
             .functions()

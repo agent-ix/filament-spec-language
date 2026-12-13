@@ -878,7 +878,6 @@ impl AdmittedModelsExt for AdmittedModels {
 /// sources it was compiled from.
 #[derive(Debug)]
 pub struct CheckedUnit {
-    occurrence: fn(&filament_exact::Origin) -> Option<filament_contract_model::CheckedOccurrence>,
     package: Arc<pkg::CheckedPackage>,
     source: Source,
     sources: Vec<Source>,
@@ -910,13 +909,6 @@ pub struct ProtocolCheckSite {
 }
 
 impl CheckedUnit {
-    pub(super) fn checked_occurrence(
-        &self,
-        origin: &filament_exact::Origin,
-    ) -> Option<filament_contract_model::CheckedOccurrence> {
-        (self.occurrence)(origin)
-    }
-
     /// The shared checked package used by the evaluator's retained closure.
     test_support_public!(pub(crate),
     fn shared_package(&self) -> &Arc<pkg::CheckedPackage> {
@@ -2223,7 +2215,6 @@ pub fn check_units_controlled<W: SourceWriter>(
             let protocol_check_sites =
                 protocol_check_sites(parsed, package.checker_record(), &type_report);
             checked_units.push(CheckedUnit {
-                occurrence: W::checked_occurrence,
                 package: Arc::clone(&package),
                 type_report,
                 protocol_check_sites,
@@ -2407,7 +2398,6 @@ pub fn check_controlled<W: SourceWriter>(
         let protocol_check_sites =
             protocol_check_sites(parsed, package.checker_record(), &type_report);
         let checked = CheckedUnit {
-            occurrence: W::checked_occurrence,
             package,
             source: parsed.source().clone(),
             sources: vec![parsed.source().clone()],
