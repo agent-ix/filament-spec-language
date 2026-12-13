@@ -285,7 +285,7 @@ fn an_undefined_terminal_is_not_a_timed_deadlock_freedom_proof() {
 /// FR-124-AC-11: one unknown declaration and no true sibling cannot prove;
 /// a true sibling still intends the state.
 #[test]
-#[trace("FR-124-AC-11", "FR-239-AC-17", "FR-245-AC-17")]
+#[trace("FR-124-AC-11", "FR-239-AC-17", "FR-245-AC-17", "FR-235-AC-10")]
 fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
     let bound = "bound OnePerSet on M::calls [1]\n";
     for sibling in ["false", "true"] {
@@ -302,22 +302,46 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
                 ));
                 assert!(matches!(run(simulation), ZoneCheckOutcome::Holds { .. }));
             } else {
-                assert!(matches!(
-                    system.terminal_class(&state, false),
-                    Ok(TerminalClass::Undecided { .. })
-                ));
+                let Ok(TerminalClass::Undecided { model: expected }) =
+                    system.terminal_class(&state, false)
+                else {
+                    panic!("the bounded population makes Done undecided")
+                };
                 let outcome = run(simulation.clone());
+                let ZoneCheckOutcome::Undecided {
+                    cause: ZoneUndecided::UndecidedSuccessor(TimedStop::Undecided(reading)),
+                    ..
+                } = &outcome
+                else {
+                    panic!("the terminal reading stays undecided: {outcome:?}")
+                };
                 assert!(matches!(
-                    &outcome,
-                    ZoneCheckOutcome::Undecided {
-                        cause: ZoneUndecided::UndecidedSuccessor(TimedStop::Undecided(_)),
-                        ..
-                    }
+                    &reading.site,
+                    fsl_eval::simulation::model::TimedSite::Terminal { model }
+                        if model == expected.identity()
                 ));
+                let location = reading
+                    .location
+                    .as_ref()
+                    .expect("the terminal declaration location");
+                let resolved = simulation
+                    .input
+                    .terminal_at(location)
+                    .expect("the original terminal rows resolve")
+                    .expect("the location names a terminal declaration");
+                assert_eq!(
+                    resolved, expected,
+                    "aliases share identity but not declaration ordinal"
+                );
+                let record = settled(&world, &outcome);
                 assert!(matches!(
-                    settled(&world, &outcome).value(),
+                    record.value(),
                     TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)
                 ));
+                assert!(
+                    record.limit_reached().is_none(),
+                    "unknown is not a meter denial"
+                );
                 let control = terminal_world(
                     "terminal Done using v on M when { true };\n",
                     &[0, 0],
@@ -351,7 +375,7 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
 /// A terminal predicate's actual evaluation meter stop keeps its native limit;
 /// it is not evidence that the state is intended or deadlock-free.
 #[test]
-#[trace("FR-239-AC-17", "FR-245-AC-17")]
+#[trace("FR-239-AC-17", "FR-245-AC-17", "FR-235-AC-10")]
 fn a_terminal_evaluation_stop_is_preserved_by_both_timed_paths() {
     let world = terminal_world(
         "terminal Done using v on M when { self.phase + 1 > self.phase };\n",
@@ -364,7 +388,21 @@ fn a_terminal_evaluation_stop_is_preserved_by_both_timed_paths() {
         simulation.meter.work_units = 0;
         let outcome = run(simulation.clone());
         assert!(
-            matches!(outcome, ZoneCheckOutcome::Undecided { cause: ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop)), .. } if stop.limit == Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits)))
+            matches!(&outcome, ZoneCheckOutcome::Undecided { cause: ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop)), .. } if stop.limit == Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits)))
+        );
+        let record = settled(&world, &outcome);
+        assert!(matches!(
+            record.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)
+        ));
+        assert_eq!(
+            record.limit_reached(),
+            Some(fsl_replay::ReachedLimit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits
+                },
+                value: 0,
+            })
         );
         let checked = check_over(
             &world,

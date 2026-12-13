@@ -39,7 +39,7 @@ use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
-use filament_exact::{Cancel, Integer, Meter, Rational};
+use filament_exact::{Cancel, Integer, Meter, Rational, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -48,7 +48,7 @@ use fsl_eval::simulation::model::{
     UndecidedReading,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
+    ExpansionLimit, ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -61,8 +61,10 @@ use fsl_replay_base::model_check::counterexample::{
     undefined_finding, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::outcome::AppliedReduction;
 use fsl_replay_base::model_check::outcome::ReductionCause;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use num_bigint::BigInt;
 
@@ -709,6 +711,7 @@ pub fn check_timed_model<S: Clone>(
                 Err(vacuity) => {
                     return Ok(ZoneCheckOutcome::Undecided {
                         cause: vacuity.into(),
+                        limit_reached: None,
                         non_zeno: None,
                         stats: ZoneStats::default(),
                     });
@@ -840,7 +843,13 @@ pub fn check_timed_model<S: Clone>(
     let combined = fold
         .finish()
         .map_err(|_| ZoneCheckRefusal::Fault("instance-fold"))?;
-    settle_plans(combined, total, request.obligation, symmetric)
+    settle_plans(
+        combined,
+        total,
+        request.obligation,
+        symmetric,
+        system.meter_limits(),
+    )
 }
 
 /// What an item's searches have charged against `max_symbolic_states`,
@@ -894,6 +903,7 @@ fn settle_plans<S>(
     stats: ZoneStats,
     obligation: ItemObligation<S>,
     symmetric: bool,
+    meter: ScalarLimits,
 ) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
     match combined {
         Combined::Refuted { outcome, .. }
@@ -908,6 +918,7 @@ fn settle_plans<S>(
                 stats,
             }),
             PlanEnd::Undecided { cause, non_zeno } => Ok(ZoneCheckOutcome::Undecided {
+                limit_reached: evaluation_limit(&cause, &meter),
                 cause,
                 non_zeno,
                 stats,
@@ -944,6 +955,21 @@ fn settle_plans<S>(
             })
         }
     }
+}
+
+/// Keep a denied evaluation counter's original configured allowance while
+/// the timed member's no-value result remains inconclusive.
+fn evaluation_limit(cause: &ZoneUndecided, meter: &ScalarLimits) -> Option<ReachedLimit> {
+    let ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop)) = cause else {
+        return None;
+    };
+    let Some(ExpansionLimit::EvaluationMeter(counter)) = stop.limit else {
+        return None;
+    };
+    Some(ReachedLimit {
+        limit: ModelCheckLimit::EvaluationMeter { counter },
+        value: meter_bound(meter, counter),
+    })
 }
 
 /// Whether `request`'s item admits no symmetry: the time-lock-freedom item,

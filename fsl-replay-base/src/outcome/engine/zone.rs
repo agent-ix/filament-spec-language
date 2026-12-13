@@ -14,6 +14,7 @@ pub use super::zone_data::{
 use crate::certificate::zone_certificate::vocabulary::{NonZeno, StoredZoneCertificate};
 use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::outcome::AppliedReduction;
+use crate::result::terminal_data::ReachedLimit;
 use crate::proof_result::refinement_values::Undetermined;
 use crate::proof_result::{SymmetryBrokenCause, SymmetryRefusal};
 use fsl_eval::automaton::AutomatonError;
@@ -56,6 +57,8 @@ pub enum ZoneCheckOutcome<S> {
     Undecided {
         /// Why.
         cause: ZoneUndecided,
+        /// The original evaluation counter and configured bound, if denied.
+        limit_reached: Option<ReachedLimit>,
         /// `Refuted` when a liveness-product item has no admitted behavior.
         non_zeno: Option<NonZeno>,
         /// The run's counts.

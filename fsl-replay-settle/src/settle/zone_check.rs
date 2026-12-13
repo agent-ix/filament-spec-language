@@ -123,7 +123,7 @@ impl ZoneCheckRecord {
         self.method
     }
 
-    /// The limit a stopped run or check reached.
+    /// The limit a run, check or inconclusive evaluation reached.
     pub fn limit_reached(&self) -> Option<ReachedLimit> {
         self.limit_reached
     }
@@ -354,10 +354,14 @@ pub fn settle_zone_check<'a, S: Clone + Eq>(
             }
         },
         ZoneCheckOutcome::Undecided {
-            cause, non_zeno, ..
+            cause,
+            non_zeno,
+            limit_reached,
+            ..
         } => {
             let mut record = ZoneCheckRecord::inconclusive(undecided_cause(cause));
             record.non_zeno = *non_zeno;
+            record.limit_reached = *limit_reached;
             record
         }
         ZoneCheckOutcome::Stopped { cause, .. } => stopped(*cause, cancel),
