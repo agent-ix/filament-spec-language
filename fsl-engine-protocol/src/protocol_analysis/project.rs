@@ -9,11 +9,9 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_package::protocol_view::{
     clause_activation_trigger, protocol_view, role_replication_maximum, PortRef, ViewRefusal,
 };
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
 use fsl_replay_base::proof_result::protocol_causes::InconclusiveCause;
 use fsl_replay_base::proof_result::protocol_evidence::{
     Action, DecisionKind, DecisionOwner, ProjectionCounterexample, ProjectionDecision,
-    WalkDisagreement,
 };
 use fsl_replay_base::proof_result::protocol_key::{
     MissingMember, ProjectionBoundsDraft, ProjectionKeyDraft, ProtocolAnalysisKey, ProtocolPremises,
@@ -28,6 +26,8 @@ use fsl_replay_base::protocol_analysis::structure::vocabulary::{
 use fsl_replay_base::protocol_analysis::vocabulary::{
     AnalysisOutcome, PremiseRefusal, ProtocolAnalysisResult, RunLimit,
 };
+use fsl_replay_base::result::replay_values::WalkDisagreement;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_base::shared_wire::node_id_text::node_text;
 use fsl_replay_base::spine::protocol_structure::vocabulary::StructureError;

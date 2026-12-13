@@ -73,7 +73,8 @@ use crate::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject};
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::footprint::Location;
-use crate::simulation::key::{self, EncodingRefusal};
+use crate::simulation::key;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::model::encode::{
     self, map_enc, value_enc, Canonicalizer, Enc, EncOwnership,
 };

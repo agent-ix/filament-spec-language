@@ -433,7 +433,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
                 &Cancel::new(),
             )
             .unwrap_err();
-        let ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Limit(
+        let ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
             exceeded,
         )) = error
         else {
@@ -597,7 +597,7 @@ fn the_cyclic_mdp_entries_observe_passes_and_keep_the_identity_limit() {
             matches!(
                 error,
                 ProbabilityDocumentError::KeyEncoding(
-                    fsl_eval::simulation::EncodingRefusal::Limit(_)
+                    fsl_foundation::diagnostic::EncodingRefusal::Limit(_)
                 )
             ),
             "{route}: the identity-input limit refuses: {error:?}"

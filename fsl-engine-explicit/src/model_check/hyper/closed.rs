@@ -44,9 +44,10 @@ use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperStep, HyperTrace, HyperUndefined, StepMark,
 };
 use fsl_replay_base::model_check::hyper_outcome::HyperOutcome;
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::outcome::AppliedReduction;
 use fsl_replay_base::model_check::outcome::UndecidedCause;
-use fsl_replay_base::proof_result::{AppliedReduction, IncompleteCause};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 
 use super::closed_read::{closed_found_state_key, read_closed_undefined, ClosedRead};

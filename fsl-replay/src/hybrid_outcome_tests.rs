@@ -5,7 +5,7 @@ use crate::hybrid_replay::*;
 use crate::proof_result::*;
 use crate::proof_result::solver_basis::{ClaimHorizon, NegativeHorizon, SolverCoverage, SolverHorizon, SolverMethod, SolverOutcome, SolverStop};
 use crate::proof_result::bound_dimension::BoundDimension;
-use crate::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use crate::outcome::OutcomeItem;
 use filament_exact::{CancelCause, Integer, LimitKind, NonZeroInteger, Rational};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};

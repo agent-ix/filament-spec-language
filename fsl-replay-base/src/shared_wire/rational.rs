@@ -3,7 +3,6 @@
 //! every certificate form writes its exact numbers in (FSpec FR-331, FR-418,
 //! FR-652).
 
-use crate::reference_codec::ReferenceScopeExt as _;
 use filament_exact::{Integer, Rational};
 use serde_json::{json, Value};
 
@@ -49,81 +48,6 @@ impl RationalObject {
     /// integer string, with a positive denominator.
     pub fn read_unreduced(value: &Value) -> Result<Rational, WireDefect> {
         parts(value).map(|(_, _, reduced)| reduced)
-    }
-}
-
-/// Internal operations on [`RationalObject`] used by higher replay layers.
-#[doc(hidden)]
-pub trait RationalObjectExt: Sized {
-    fn value_with(
-        rational: &Rational,
-        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Value, crate::reference_codec::ReferenceCodecError>;
-    fn read_with<E: From<crate::reference_codec::ReferenceCodecError>>(
-        value: &Value,
-        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
-        shape: impl Fn(WireDefect) -> E,
-    ) -> Result<Rational, E>;
-}
-
-impl RationalObjectExt for RationalObject {
-    fn value_with(
-        rational: &Rational,
-        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Value, crate::reference_codec::ReferenceCodecError> {
-        let mut map = serde_json::Map::new();
-        for (name, integer) in [
-            ("denominator", rational.denominator()),
-            ("numerator", rational.numerator()),
-        ] {
-            let text = resources.resource_member(name, |r| r.resource_decimal(integer))?;
-            resources.resource_put(&mut map, name, Value::String(text))?;
-        }
-        Ok(Value::Object(map))
-    }
-    fn read_with<E: From<crate::reference_codec::ReferenceCodecError>>(
-        value: &Value,
-        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
-        shape: impl Fn(WireDefect) -> E,
-    ) -> Result<Rational, E> {
-        resources.resource_work(1)?;
-        if let Some(map) = value.as_object() {
-            for name in map.keys() {
-                let work = name
-                    .len()
-                    .checked_mul(Self::MEMBERS.len())
-                    .ok_or_else(|| resources.resource_overflow())?;
-                resources.resource_work(work)?;
-            }
-        }
-        let map = closed_object(value, &Self::MEMBERS, &[]).map_err(&shape)?;
-        let mut integer = |name: &str| {
-            resources.resource_member(name, |resources| {
-                let text = member(map, name).map_err(&shape)?.as_str().ok_or_else(|| {
-                    shape(WireDefect::new(
-                        format!("/{name}"),
-                        WireDefectKind::WrongKind,
-                    ))
-                })?;
-                resources.resource_integer(text)?.ok_or_else(|| {
-                    shape(WireDefect::new(format!("/{name}"), WireDefectKind::Invalid))
-                })
-            })
-        };
-        let numerator = integer("numerator")?;
-        let denominator = integer("denominator")?;
-        resources.resource_work(1)?;
-        if denominator.is_zero() || denominator.is_negative() {
-            return Err(shape(WireDefect::new("", WireDefectKind::Invalid)));
-        }
-        if !resources.resource_coprime(&numerator, &denominator)? {
-            return Err(shape(WireDefect::new("", WireDefectKind::Invalid)));
-        }
-        if denominator == Integer::one() {
-            Ok(Rational::from_integer(numerator))
-        } else {
-            Err(resources.resource_rational_unavailable().into())
-        }
     }
 }
 

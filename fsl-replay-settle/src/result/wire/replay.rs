@@ -14,7 +14,7 @@ use serde_json::value::RawValue;
 
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::result::wire::CauseWire;
-use fsl_replay_base::shared_wire::witness_record::RecordWire;
+use fsl_replay_base::result::wire::witness_record::RecordWire;
 use fsl_replay_base::result::{InputSettlement, ReplayResult, WitnessSettlement};
 
 mod arms;

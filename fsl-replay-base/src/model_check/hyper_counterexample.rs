@@ -14,7 +14,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 
 use crate::model_check::counterexample::ModelStep;
-use crate::witness::FamilyPayload;
+use crate::witness_payload::FamilyPayload;
 
 /// One step of a hyper trace: a model step, or the stutter marker of a
 /// terminal component (FSpec FR-400 `HyperStep`).

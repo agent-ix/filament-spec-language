@@ -4450,7 +4450,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     ///
-    /// [`crate::simulation::EncodingRefusal`] when the state has no
+    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the state has no
     /// canonical encoding within the identity limits.
     #[implements("FR-236-AC-1")]
     fn state_key_encoding(&self, state: &TimedState) -> super::encode::Enc {
@@ -4518,7 +4518,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     pub fn state_key(
         &self,
         state: &TimedState,
-    ) -> Result<crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
+    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
         crate::simulation::key::canonical_state_key(
             &self.state_key_encoding(state),
             super::identity_limits(),

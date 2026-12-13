@@ -19,7 +19,7 @@ use super::{
     run_limits, temporal, ClauseItemSource, ExtractionRecord, ItemRecord, NativeClauseRun,
     NativeRunResultError,
 };
-use fsl_replay_base::shared_wire::witness_record::RecordWire;
+use fsl_replay_base::result::wire::witness_record::RecordWire;
 use crate::spine::clause::{run_correction, ClauseDisposition, ClauseRunReport};
 use fsl_replay_spine::spine::{
     ClauseRunSelection, TemporalIndeterminateReason as Reason,

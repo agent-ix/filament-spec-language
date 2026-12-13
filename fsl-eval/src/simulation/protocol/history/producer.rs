@@ -12,7 +12,7 @@ use super::bindings::Binding;
 use super::origins::LogicalOriginRetention;
 use super::values::{NativeValues, ValueIndex};
 use crate::simulation::model::ModelKeyError;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// A private evidence reference, never a runtime occurrence ordinal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

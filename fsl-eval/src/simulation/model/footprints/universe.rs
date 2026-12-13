@@ -17,7 +17,8 @@ use super::{FootprintBuildError, ModelSystem};
 use crate::model_subject::ModelInstance;
 use crate::simulation::model::domain::values::Values;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError, SelectedKeys};
-use crate::simulation::{EncodingRefusal, NotSimulated};
+use crate::simulation::NotSimulated;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Native metadata inability is the original conservative widening case;
 /// construction resources remain the distinct original diagnostic failure.

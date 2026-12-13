@@ -133,13 +133,13 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::ConstraintValue;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    any_affects, Bounded, Cut, EncodingRefusal, Expansion, ExpansionLimit, ExpansionStop,
+    any_affects, Bounded, Cut, Expansion, ExpansionLimit, ExpansionStop,
     ExplorationLimits, Footprint, InitialStateRefusal, Limit, OfferedReductions, Outcome,
     Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::Setting;
+use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,
 };
@@ -150,14 +150,14 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
 use fsl_replay_base::model_check::item::{Instance, ItemRefusal, ModelCheckItem};
-use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::outcome::{
-    MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
+    AppliedReduction, MemoryCause, ModelCheckOutcome, Proviso, ReductionCause, RunStats,
+    UndecidedCause,
 };
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
-use fsl_replay_base::proof_result::{
-    AppliedReduction, IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember, Proviso,
-};
+use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 
 use ix_trace_rs::implements;
 
@@ -681,7 +681,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal>;
+    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal>;
 
     fn reconstruction(
         &self,
@@ -725,7 +725,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         &self,
         expansion: &Bounded<Tr<Self>, Self::State>,
         identity: IdentityLimits,
-    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal>;
+    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal>;
 
     /// How the state constraint `name` reads at `state` (FR-158).
     fn constraint_value(
@@ -837,7 +837,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         &self,
         state: &Self::State,
         _identity: IdentityLimits,
-    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal> {
+    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal> {
         Ok(std::mem::size_of::<ModelSimState>()
             .saturating_add(model_state_retained_bytes(state.state())))
     }
@@ -920,7 +920,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         &self,
         (expansion, cut): &Bounded<ModelTransition, ModelSimState>,
         identity: IdentityLimits,
-    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal> {
+    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal> {
         let mut bytes = std::mem::size_of::<Bounded<ModelTransition, ModelSimState>>()
             .saturating_add(
                 expansion
@@ -1035,7 +1035,7 @@ where
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal> {
+    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal> {
         let model_state = model_state_retained_bytes(state.model().state());
         let protocol_key = self.encoded_state_key(state, identity)?.as_bytes().len();
         Ok(state
@@ -1107,7 +1107,7 @@ where
         &self,
         (expansion, cut): &Bounded<ProtocolTransition, Self::State>,
         identity: IdentityLimits,
-    ) -> Result<usize, fsl_eval::simulation::EncodingRefusal> {
+    ) -> Result<usize, fsl_foundation::diagnostic::EncodingRefusal> {
         let mut bytes = std::mem::size_of::<Bounded<ProtocolTransition, Self::State>>()
             .saturating_add(
                 expansion
@@ -4079,7 +4079,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 allocation_requested: Some(requested),
                 ..
             }) => {
-                return Err(fsl_eval::simulation::EncodingRefusal::Allocation { requested }.into());
+                return Err(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into());
             }
             Halt::Expansion(stop) => match stop.limit {
                 Some(ExpansionLimit::EvaluationMeter(counter)) => reached(

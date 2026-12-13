@@ -16,7 +16,7 @@ use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind,
 };
 use fsl_replay_base::model_check::hyper_outcome::HyperOutcome;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 use super::super::{fault, widen, Run, Totals};

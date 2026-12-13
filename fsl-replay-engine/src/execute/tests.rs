@@ -28,6 +28,7 @@ use super::recompile::{
 use super::*;
 use fsl_replay_base::limits::spine_limits::LimitAboveReader;
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::request::StateEnvironment;
 use fsl_replay_base::result::{InputSettlement, WitnessSettlement};
 use crate::scalar::{ScalarOutcome, ValueIdentity};
@@ -3013,7 +3014,7 @@ fn tc_904_a_starved_function_evaluation_is_incomplete() {
     );
     assert!(matches!(
         report.terminal_value(),
-        TerminalValue::Incomplete(fsl_replay_base::proof_result::IncompleteCause::ResourceExhausted)
+        TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::ResourceExhausted)
     ));
 }
 
@@ -3581,7 +3582,7 @@ mod operator_arm {
         ));
         assert!(matches!(
             report.terminal_value(),
-            TerminalValue::Incomplete(fsl_replay_base::proof_result::IncompleteCause::ResourceExhausted)
+            TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::ResourceExhausted)
         ));
     }
 

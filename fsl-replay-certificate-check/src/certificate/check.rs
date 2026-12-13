@@ -11,13 +11,14 @@
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimulationRequest, ModelSystem};
-use fsl_eval::simulation::{EncodingRefusal, ExpansionLimit, ExpansionStop, BOUND_POSITIONS};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, BOUND_POSITIONS};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::bound::ProofBound;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::{ClosureRefusal, TemporalCertificateCheck};
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
-use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 /// The fault component of the checker that broke an invariant.
 #[derive(Clone, Copy)]

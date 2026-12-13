@@ -272,7 +272,7 @@ fn identity_input_bytes_accepts_the_full_u64_range_and_uses_the_exact_bound() {
 
             let zero = encode_state(system, state, 0).expect_err("zero refuses nonempty key bytes");
             let fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Limit(limit),
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
             ) = zero
             else {
                 panic!("zero-byte bound has the exact byte-limit refusal: {zero:?}");
@@ -299,7 +299,7 @@ fn identity_input_bytes_refusal_reports_the_reached_bound_and_exact_bound_succee
             let too_small = encode_state(system, state, exact_bound - 1)
                 .expect_err("one byte below the key length refuses");
             let fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Limit(limit),
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
             ) = too_small
             else {
                 panic!("one-byte-short bound has the exact byte-limit refusal: {too_small:?}");

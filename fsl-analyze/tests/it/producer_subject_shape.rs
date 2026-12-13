@@ -89,7 +89,7 @@ fn identity_ceiling_undecided_successor_and_cancellation_are_typed_refusals() {
     assert!(matches!(
         &producer,
         Err(ProbabilityDocumentError::KeyEncoding(
-            fsl_eval::simulation::EncodingRefusal::Limit(exceeded)
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded)
         )) if exceeded.configured_bound() == 0
     ));
 

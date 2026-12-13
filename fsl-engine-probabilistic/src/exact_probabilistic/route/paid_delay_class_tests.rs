@@ -7,7 +7,7 @@ use crate::exact_probabilistic::ProductStop;
 use filament_exact::CancelCause;
 use filament_exact::{Charge, ChargePoint, Integer, LimitKind, WorkScope};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::trace;
 
 #[trace("FR-204-AC-45")]

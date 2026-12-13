@@ -12,7 +12,8 @@ use fsl_eval::hyper::{
     ClosedUndefined, ClosedVerdict,
 };
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::{EncodingRefusal, ExpansionStop, StateKey, TransitionSystem};
+use fsl_eval::simulation::{ExpansionStop, StateKey, TransitionSystem};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 
 /// An invariant of the closed reading broke.

@@ -5,8 +5,8 @@ mod worker_determinism_tests {
     use crate::counter::CounterStarts as _;
     use filament_semantic_value::checking::CheckMode;
     use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
-    use fsl_replay_base::model_check::limits::ModelCheckLimit;
     use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
+    use fsl_replay_base::result::terminal_data::ModelCheckLimit;
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
 

@@ -8,7 +8,7 @@ use filament_exact::{
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
-use fsl_eval::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 use serde_json::Value;
 

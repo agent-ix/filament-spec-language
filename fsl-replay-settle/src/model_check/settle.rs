@@ -47,7 +47,7 @@ use fsl_replay_certificate_check::certificate::smt::{
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_base::model_check::outcome::{MemoryCause, ModelCheckOutcome, ReductionCause, RunStats};
 use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
@@ -58,11 +58,12 @@ use fsl_replay_base::proof_result::settling::{
     SettledEvidence,
 };
 use fsl_replay_base::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
+    Certification, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, ProofBasis, RecordWarning, SettlementBasis, SharedCertificateLocus,
     StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord, TerminalRecordRefusal,
     TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_replay_certificate_check::settlement_diagnostics as diagnostics;
 use fsl_eval::simulation::model::ModelSystem;
@@ -1759,7 +1760,7 @@ pub(super) fn row_of_check(
             ),
         ))) => {
             let mut row = match &error {
-                fsl_eval::simulation::EncodingRefusal::Limit(limit) => row_incomplete(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => row_incomplete(
                     IncompleteCause::LimitReached {
                         limit: ModelCheckLimit::IdentityInputBytes,
                         value: limit.configured_bound(),
@@ -1770,12 +1771,12 @@ pub(super) fn row_of_check(
                         value: limit.configured_bound(),
                     }),
                 ),
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => {
                     return Err(ModelCheckSettlementError::NativeConstruction(
                         ExpansionStop::allocation(*requested),
                     ));
                 }
-                fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => row_failed(),
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => row_failed(),
             };
             row.canonical_refusal = Some(error);
             row
@@ -1887,7 +1888,8 @@ mod family_incomplete_settlement_tests {
     use super::{
         row_of_check, ClosureRefusal, Execution, ModelCheckSettlementError, SharedCertificateLocus,
     };
-    use fsl_replay_base::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
+    use fsl_replay_base::proof_result::{SettlementBasis, TerminalValue};
+    use fsl_replay_base::result::terminal_data::IncompleteCause;
     use fsl_replay_base::certificate::closure::vocabulary::CertificateRejection;
     use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
@@ -1986,7 +1988,7 @@ mod family_incomplete_settlement_tests {
     #[test]
     fn checker_identity_resources_never_settle_certified_or_failed() {
         use fsl_eval::automaton::{KeyRefusal, TranslationRefusal};
-        use fsl_eval::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::EncodingRefusal;
         for error in [
             EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::IdentityInputBytes,
@@ -2368,7 +2370,7 @@ mod shared_stop_outcome_tests {
 mod retained_terminal_tests {
     use super::*;
     use fsl_replay_base::proof_result::settling::storage_value;
-    use fsl_replay_base::proof_result::ExactRational;
+    use fsl_replay_base::result::terminal_data::ExactRational;
     use filament_exact::{CancelCause, Integer, Rational};
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use ix_trace_rs::trace;

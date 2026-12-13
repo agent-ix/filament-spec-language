@@ -21,7 +21,7 @@ use ix_trace_rs::implements;
 use super::super::{ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelKeyResultBudget};
 use super::projection::{self, ArrayOrder, Scalar, StructuralSink, ValueSink};
 use super::Typing;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 #[derive(Clone, Copy)]
 enum OutputPurpose {

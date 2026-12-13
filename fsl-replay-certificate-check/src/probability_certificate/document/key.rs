@@ -465,7 +465,7 @@ pub fn formula_product_key_with_budget(
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
     use filament_canonical::{Reservation, ReservationDenied};
     use fsl_eval::simulation::model::ModelKeyError;
-    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     struct Reserve<'a>(&'a mut dyn fsl_eval::simulation::model::ModelKeyBudget);
     impl Reservation for Reserve<'_> {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {

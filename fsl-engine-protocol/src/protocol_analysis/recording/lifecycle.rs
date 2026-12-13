@@ -829,7 +829,7 @@ pub(super) fn metadata_text(
     result.try_reserve_exact(value.len()).map_err(|_| {
         RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested: value.len(),
                 },
             ),
@@ -863,7 +863,7 @@ fn metadata_member(
     result.try_reserve_exact(length).map_err(|_| {
         RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: length },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: length },
             ),
         ))
     })?;
@@ -896,7 +896,7 @@ fn metadata_index(
     result.try_reserve_exact(length).map_err(|_| {
         RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: length },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: length },
             ),
         ))
     })?;
@@ -1008,7 +1008,7 @@ pub(super) fn metadata_reserve<T>(
             .map_err(|_| {
                 RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                     ),
                 ))
             })?;
@@ -1217,7 +1217,7 @@ pub(super) fn same_definition(
         filament_exact::ValueFundingError::Allocation { requested } => {
             RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                 ),
             ))
         }
@@ -1534,7 +1534,7 @@ fn evidence_invalid_at<M: MemoryModel>(
     let mut pointer = String::new();
     pointer.try_reserve_exact(capacity).map_err(|_| {
         NativeProtocolPrefixRefusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation {
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested: capacity,
             },
         ))
@@ -3355,7 +3355,7 @@ fn classify_prefix(
     prepared: &mut PreparedLifecycle,
 ) -> NativeAuthority {
     use fsl_eval::simulation::model::ModelKeyError;
-    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     let pointer = match &failure {
         NativeProtocolPrefixRefusal::Initial { .. } => {
             Some(std::mem::take(&mut prepared.initial_pointer))

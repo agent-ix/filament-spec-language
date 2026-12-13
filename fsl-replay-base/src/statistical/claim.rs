@@ -4,9 +4,10 @@
 //! settings. Planned for the envelopes crate (QSL-4182); `statistical`
 //! re-exports them.
 
+use crate::result::terminal_data::{IdleTailReason, IdleTailUndecided};
 use filament_exact::Rational;
 
-use crate::shared_wire::bound::verdict::BoundComparison;
+use crate::model_check::bound::verdict::BoundComparison;
 
 /// The form of a probabilistic claim, as EN-4 decides it (ADR-024 PF-1 to
 /// PF-6).
@@ -149,26 +150,6 @@ pub enum MeasureHorizon {
         /// The declared time unit.
         unit: String,
     },
-}
-
-/// Why a dense idle tail's completions are not decided (FSpec FR-420
-/// "Undecided completions").
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum IdleTailReason {
-    /// A predicate or `when` guard of the form reads a clock.
-    ClockPredicate,
-    /// A timed formula.
-    TimedFormula,
-}
-
-/// The `idle-tail-undecided` stop (FR-254 "Undecided completions"): the one
-/// record the sampler writes and the run, settlement and wire carry.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct IdleTailUndecided {
-    /// The canonical timed-state key at the idle tail's first position.
-    pub state: fsl_eval::simulation::StateKey,
-    /// Which kind of reading is not decided.
-    pub reason: IdleTailReason,
 }
 
 impl IdleTailUndecided {

@@ -13,13 +13,13 @@ pub struct UnspelledMember {
 
 impl UnspelledMember {
     /// The member at `at`.
-    pub(super) fn new(at: impl Into<String>) -> Self {
+    pub(crate) fn new(at: impl Into<String>) -> Self {
         Self { at: at.into() }
     }
 
     /// The same member, as the document holding it under `prefix` points at
     /// it.
-    pub(super) fn under(self, prefix: &str) -> Self {
+    pub(crate) fn under(self, prefix: &str) -> Self {
         Self::new(format!("{prefix}{}", self.at))
     }
 }

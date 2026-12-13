@@ -2628,7 +2628,7 @@ impl AnalyzeRefusal {
                 use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;
                 let requested = match original {
                     ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                     )
                     | ModelKeyError::Origins(ReferenceOriginProjectionError::Allocation {
                         requested,
@@ -3559,7 +3559,7 @@ pub(crate) enum Refusal {
     /// Transport an actual replay byte materialization failure without a terminal stand-in.
     ReplayMaterialization(Box<fsl_replay::ReplayRefusal>),
     /// Canonical identity resource refusal, preserved through provider settlement.
-    Identity(fsl_eval::simulation::EncodingRefusal),
+    Identity(fsl_foundation::diagnostic::EncodingRefusal),
     /// The original recording owner's typed admission refusal and source chain.
     Recording(Box<crate::protocol_analysis::recording::RecordingRefusal>),
     /// Original typed catalog/codec output refusal, retained through settlement.

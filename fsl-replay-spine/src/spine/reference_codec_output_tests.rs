@@ -159,7 +159,7 @@ fn analysis_output_converts_typed_slots_and_preserves_opaque_metadata() {
             matches!(codec.scope(&mut short, &cancel, 64, filament_canonical::Limits::new(bytes - 1))
             .encode_output(&input, ReferenceOutputKind::Temporal),
             Err(ReferenceCodecError::Key { source: fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Limit(limit)), .. })
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)), .. })
                 if limit.setting() == fsl_foundation::Setting::IdentityInputBytes
                     && limit.configured_bound() == bytes - 1 && limit.actual() == u128::from(bytes))
         );
@@ -257,7 +257,7 @@ fn proof_basis_converts_all_entry_references_under_one_carrier_limit() {
                 .retain_output(&native, ReferenceOutputKind::ProofBasis),
                 Err(ReferenceCodecError::Key { source:
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Limit(limit)), .. })
+                        fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)), .. })
                     if limit.setting() == fsl_foundation::Setting::IdentityInputBytes
                         && limit.actual() == u128::from(bytes)));
         }

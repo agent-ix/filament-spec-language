@@ -3,6 +3,8 @@
 //!
 //! [`Locus`] is ADR-013 T-5's foundation diagnostic locus.
 use crate::source::{LocatedSpan, Source, SourceIdentity, SourceReadCause, Span};
+use crate::setting::Setting;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use alloc::{
     borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::String, string::ToString,
     vec::Vec,
@@ -28,6 +30,46 @@ pub use warning::LoadBufferingWarning;
 pub use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{CatalogCoded, Category};
 use ix_trace_rs::implements;
+
+/// A `TransitionSystem::Key` or `TransitionId` was not encoded under
+/// `filament-canonical`: it has no RFC 8785 encoding, or its canonical bytes
+/// reached the caller's `identity.input_bytes` limit. These caller-provided
+/// values are refused rather than treated as internal invariant failures.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum EncodingRefusal {
+    /// No RFC 8785 encoding exists for the value: for example an integer
+    /// outside the exact-double range, a non-finite float, a non-string map
+    /// key, or events written out of order.
+    #[error("no RFC 8785 encoding: {0}")]
+    NoEncoding(String),
+    /// The value's canonical bytes would exceed `identity.input_bytes`.
+    #[error("{0}")]
+    Limit(LimitExceeded),
+    /// A heap reservation for the canonical bytes failed: this is
+    /// `resource_exhausted`/`allocation-failed`, with no limit and no setting.
+    #[error("resource_exhausted/allocation-failed: {requested} bytes")]
+    Allocation {
+        /// The size in bytes of the reservation that failed.
+        requested: usize,
+    },
+}
+
+impl EncodingRefusal {
+    /// Convert an encoding error under `identity` into the caller's refusal.
+    pub fn of(error: &filament_canonical::Error, identity: IdentityLimits) -> Self {
+        match error {
+            filament_canonical::Error::Limit(limit) => Self::Limit(LimitExceeded::new(
+                Setting::IdentityInputBytes,
+                identity.input_bytes,
+                u128::from(limit.required),
+            )),
+            filament_canonical::Error::Allocation { requested } => Self::Allocation {
+                requested: *requested,
+            },
+            other => Self::NoEncoding(other.to_string()),
+        }
+    }
+}
 
 /// Native processing phase; successful syntax does not imply later execution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

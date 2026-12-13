@@ -139,7 +139,7 @@ impl Zone<Integer> {
         scope.reserve(footprint.bytes)?;
         value.try_clone().map_err(|error| match error {
             filament_exact::IntegerCopyError::Allocation { requested } => {
-                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested,
                 })
             }
@@ -297,7 +297,7 @@ impl Zone<Integer> {
                         filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
                         filament_exact::IntegerReserveError::Allocation { requested } => {
                             ModelKeyError::Encoding(
-                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                             )
                         }
                     })?;
@@ -342,7 +342,7 @@ impl Zone<Integer> {
         let reserved = |error| match error {
             filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
             filament_exact::IntegerReserveError::Allocation { requested } => {
-                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested,
                 })
             }

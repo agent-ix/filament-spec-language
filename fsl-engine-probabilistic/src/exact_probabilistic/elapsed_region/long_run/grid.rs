@@ -8,7 +8,7 @@ use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{IntegerDecimalBudget, Rational, Reservation};
 use fsl_eval::simulation::model::{ModelKeyError, TimedSystem};
 use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;

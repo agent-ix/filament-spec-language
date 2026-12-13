@@ -25,8 +25,9 @@ use super::request::{
     EnvironmentRecord, PremiseResult, RecordSupplies, SettlementRequest, SlotFill,
 };
 use fsl_replay_base::outcome::label::ItemLabel;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::proof_result::{
-    Certification, CertificationPolicy, IncompleteCause, InconclusiveCause, PremiseOutcome,
+    Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome,
     SettlementBasis, TerminalValue, TransferReason, UnavailabilityCause,
 };
 use filament_exact::NodeKey;

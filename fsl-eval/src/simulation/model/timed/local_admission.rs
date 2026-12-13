@@ -78,7 +78,7 @@ pub(super) fn formatted(
                             .try_reserve_exact(needed - self.text.len())
                             .map_err(|_| {
                                 policy.fail(
-                                    crate::simulation::EncodingRefusal::Allocation {
+                                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                                         requested: needed,
                                     }
                                     .into(),

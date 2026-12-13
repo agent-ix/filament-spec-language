@@ -26,7 +26,7 @@ const fn call(row: &'static str, item: &'static str, count: usize) -> Entry {
 pub(super) const ENTRIES: &[Entry] = &[
     shared(
         "S-1",
-        "fsl_eval::automaton::translate::PropertyAutomaton",
+        "fsl_eval_kernel::automaton::translate::PropertyAutomaton",
         4,
     ),
     shared("S-5", "fsl_eval::hyper::checked::CheckedStepMatch", 3),
@@ -155,11 +155,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     call(
         "P-11",
         "fsl_replay_certificate_check::hybrid_replay::class::polynomial_class_gap",
-        1,
-    ),
-    call(
-        "P-12",
-        "fsl_engine_protocol::protocol_analysis::native_prefix::with_producer_native_protocol_prefix",
         1,
     ),
 ];

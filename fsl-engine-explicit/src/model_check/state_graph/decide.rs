@@ -33,7 +33,7 @@ use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::state_graph::{
     GraphWitness, ModelPath, OpenCause, StateGraphOutcome, WitnessSource,
 };
-use fsl_replay_base::proof_result::state_graph_certificate::StateGraphCertificate;
+use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
 use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
 
 use super::explore::StateReplay;

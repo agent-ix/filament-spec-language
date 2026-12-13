@@ -521,7 +521,7 @@ impl<'a> AnalyzeCompute<'a> {
         preparations.try_reserve_exact(count).map_err(|_| {
             AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                         requested: preparation_bytes,
                     },
                 ),
@@ -533,7 +533,7 @@ impl<'a> AnalyzeCompute<'a> {
         records.try_reserve_exact(count).map_err(|_| {
             AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                         requested: record_bytes,
                     },
                 ),
@@ -586,7 +586,7 @@ impl<'a> AnalyzeCompute<'a> {
         indices.try_reserve_exact(count).map_err(|_| {
             AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                 ),
             ))
         })?;

@@ -11,8 +11,10 @@ use fsl_replay_base::exact_probabilistic::ExactProbBuildIssue;
 use fsl_replay_base::proof_result::TerminalRecord;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_eval::simulation::model::RegionCause;
-use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit};
-use fsl_replay_base::proof_result::{IncompleteCause, InconclusiveCause, TerminalValue, UnavailabilityCause};
+use fsl_replay_base::model_check::limits::meter_bound;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue, UnavailabilityCause};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::statistical::settle::vocabulary::SubjectLimits;
 
 /// One exact-product build issue retained for replay-side settlement.
@@ -126,8 +128,8 @@ pub fn settle_exact_prob_build_issue(
         },
         ExactProbBuildIssue::PrecisionBudget { lower, upper } => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
-                lower: Box::new(fsl_replay_base::proof_result::ExactRational::new(lower)),
-                upper: Box::new(fsl_replay_base::proof_result::ExactRational::new(upper)),
+                lower: Box::new(fsl_replay_base::result::terminal_data::ExactRational::new(lower)),
+                upper: Box::new(fsl_replay_base::result::terminal_data::ExactRational::new(upper)),
             }),
             diagnostic: None,
             region: None,
@@ -207,7 +209,7 @@ fn predicate_shared(
             value.limit,
         ),
         ClauseOutcome::FamilyIncomplete(_) => {
-            let cause = fsl_replay_base::proof_result::RetainedClauseSemanticIncomplete::new(outcome)
+            let cause = fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(outcome)
                 .map_err(ExactProbBuildIssue::PredicateShared)?;
             ExactProbBuildRecord {
                 value: TerminalValue::Incomplete(

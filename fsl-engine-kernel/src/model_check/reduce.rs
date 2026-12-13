@@ -19,9 +19,10 @@ use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-    EncodingRefusal, ExpansionStop, InitialStateRefusal, OfferedReductions, Permutation,
+     ExpansionStop, InitialStateRefusal, OfferedReductions, Permutation,
     SubjectSystem, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::ReductionKind;
 use fsl_replay_base::model_check::item::ModelCheckItem;
 use fsl_replay_base::model_check::outcome::ReductionCause;

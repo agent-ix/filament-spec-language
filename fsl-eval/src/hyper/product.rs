@@ -55,9 +55,10 @@ use crate::simulation::model::{
     ModelFinding, ModelKey, ModelRestoreError, ModelSimState, ModelSystem,
 };
 use crate::simulation::{
-    ConstraintValue, EncodingRefusal, Expansion, ExpansionStop, OfferedReductions, Permutation,
+    ConstraintValue, Expansion, ExpansionStop, OfferedReductions, Permutation,
     StateKey, SymmetryGroup, TransitionSystem,
 };
+use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::temporal::UndefinedCause;
 
 /// The property component of a product state.

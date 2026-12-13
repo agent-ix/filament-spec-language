@@ -20,6 +20,20 @@ use crate::written_operation::WrittenOperation;
 
 const KIND: &str = "transition";
 
+/// Failure to encode a source transition's canonical wire identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("the counterexample's source transition has no wire spelling")]
+pub struct TaskSourceTransitionWireError;
+
+/// Encode a source transition with FR-120's one canonical writer.
+#[implements("FR-120-AC-40")]
+pub fn task_source_transition_wire(
+    identity: &ModelTransition,
+) -> Result<Value, TaskSourceTransitionWireError> {
+    serde_json::to_value(TransitionIdentity::borrowed(identity))
+        .map_err(|_| TaskSourceTransitionWireError)
+}
+
 /// The digits of FSpec FR-181's `identity` for the object identity `identity`,
 /// `None` for an empty identity, which has no spelling. The one writer of the
 /// spelling; a budgeted caller admits `2 * identity.len()` bytes before
@@ -1273,7 +1287,7 @@ impl ProtocolWireScope<'_> {
             self.admit(bytes)?;
             list.try_reserve_exact(target - list.len()).map_err(|_| {
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                 )
             })?;
         }
@@ -1311,7 +1325,7 @@ impl ProtocolWireScope<'_> {
         result.map_err(|error| match error {
             filament_canonical::Error::Limit(_) | filament_canonical::Error::Allocation { .. } => {
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::of(&error, self.identity),
+                    fsl_foundation::diagnostic::EncodingRefusal::of(&error, self.identity),
                 )
             }
             filament_canonical::Error::ReservationDenied { .. } => {
@@ -1340,12 +1354,12 @@ impl ProtocolWireScope<'_> {
         result.map_err(|error| match error {
             filament_canonical::ReadError::Allocation { requested } => {
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                 )
             }
             filament_canonical::ReadError::Limit(limit) => {
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::of(
+                    fsl_foundation::diagnostic::EncodingRefusal::of(
                         &filament_canonical::Error::Limit(limit),
                         self.identity,
                     ),
@@ -1425,7 +1439,7 @@ impl ProtocolWireScope<'_> {
         let mut written = String::new();
         written.try_reserve_exact(count).map_err(|_| {
             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: count },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: count },
             )
         })?;
         written.extend(digits);

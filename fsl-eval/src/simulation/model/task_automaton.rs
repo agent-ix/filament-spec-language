@@ -640,7 +640,7 @@ pub enum TaskAutomatonRefusal {
     Source(TimedStop),
     /// A source state has no canonical key.
     #[error("a source state has no canonical key")]
-    Key(#[from] crate::simulation::EncodingRefusal),
+    Key(#[from] fsl_foundation::diagnostic::EncodingRefusal),
     /// A release transition has no canonical identity.
     #[error("a release transition has no canonical identity")]
     Identity,

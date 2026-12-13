@@ -685,7 +685,7 @@ pub(super) fn operation_row(
     let count = remaining.len().checked_sub(1).ok_or_else(unavailable)?;
     let mut rest = Vec::new();
     rest.try_reserve_exact(count).map_err(|_| {
-        Error::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+        Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested: count.saturating_mul(std::mem::size_of::<Schedule>()),
         })
     })?;

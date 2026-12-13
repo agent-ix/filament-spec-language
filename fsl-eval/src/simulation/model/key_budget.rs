@@ -5,7 +5,7 @@ use ix_trace_rs::implements;
 
 use filament_exact::{CancelCause, Integer, IntegerDecimalBudget, ReservationDenied};
 
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 mod copy;
 pub(super) use copy::{
@@ -556,7 +556,7 @@ impl<'a> OwnershipScope<'a> {
                 .reserve(bytes)
                 .map_err(|_| ModelKeyError::Denied)?;
             list.try_reserve_exact(capacity - list.len()).map_err(|_| {
-                ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation {
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested: bytes,
                 })
             })?;

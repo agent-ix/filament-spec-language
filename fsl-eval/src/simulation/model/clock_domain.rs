@@ -422,7 +422,7 @@ impl ModelSystem<'_> {
                         &mut |admission| {
                             source.population_scope_with(&population.key, Some(&node), admission.budget).map_err(|error| match error {
                             fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Denied => super::ModelKeyError::Denied.into(),
-                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Allocation { requested } => super::ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation { requested }).into(),
+                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Allocation { requested } => super::ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }).into(),
                             fsl_semantics::model::object_environment::ReferenceOriginProjectionError::SizeOverflow => super::ModelKeyError::SizeOverflow.into(),
                             fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Unavailable { .. } | fsl_semantics::model::object_environment::ReferenceOriginProjectionError::InvalidPrefix { .. } => super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN)),
                         })
@@ -626,7 +626,7 @@ impl ModelSystem<'_> {
                                             | filament_canonical::Error::Allocation { .. }
                                         ))) => {
                                             return Err(super::ModelKeyError::Encoding(
-                                                crate::simulation::EncodingRefusal::of(
+                                                fsl_foundation::diagnostic::EncodingRefusal::of(
                                                     &error,
                                                     identity_limits,
                                                 ),
@@ -695,7 +695,7 @@ impl ModelSystem<'_> {
                                                     requested,
                                                 },
                                             ) => Err(super::ModelKeyError::Encoding(
-                                                crate::simulation::EncodingRefusal::Allocation {
+                                                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                                                     requested,
                                                 },
                                             )

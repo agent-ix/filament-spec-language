@@ -52,7 +52,7 @@ pub use explore::{
 };
 pub use footprint::{any_affects, independent, Footprint, Location};
 pub use frontier::{Frontier, Limit};
-pub use key::{EncodingRefusal, StateKey};
+pub use key::StateKey;
 pub use not_simulated::{
     ClockReferenceDomain, ConflictingIdentity, NotSimulated, RequiresBound, Root, BOUND_POSITIONS,
 };

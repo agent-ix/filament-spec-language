@@ -3615,7 +3615,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// [`crate::simulation::EncodingRefusal`] when the key has no RFC 8785
+    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the key has no RFC 8785
     /// encoding under the supplied bound.
     #[implements("FR-262-AC-2")]
     #[implements("FR-259-AC-3")]
@@ -3625,7 +3625,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         identity: IdentityLimits,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), crate::simulation::EncodingRefusal> {
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal> {
         let key = self.canonical_state_key_ref_with_identity(state, identity)?;
         Ok((key.as_bytes().to_vec(), key.clone()))
     }
@@ -3691,7 +3691,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &fsl_semantics::model::state::ModelState,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
+    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
         #[cfg(feature = "test-support")]
         self.canonical_encodes
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3702,9 +3702,9 @@ impl<'a> ModelSystem<'a> {
         let bytes = encoded.map_err(|error| match error {
             ModelKeyError::Encoding(refusal) => refusal,
             ModelKeyError::Unsupported(reason) => {
-                crate::simulation::EncodingRefusal::NoEncoding(reason.to_owned())
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(reason.to_owned())
             }
-            ModelKeyError::SizeOverflow => crate::simulation::EncodingRefusal::Limit(
+            ModelKeyError::SizeOverflow => fsl_foundation::diagnostic::EncodingRefusal::Limit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::setting::Setting::IdentityInputBytes,
                     identity.input_bytes,
@@ -3932,7 +3932,7 @@ impl<'a> ModelSystem<'a> {
             filament_exact::IdentityCopyError::Policy(error) => error,
             filament_exact::IdentityCopyError::Allocation { requested } => {
                 scope.fail(ModelKeyError::Encoding(
-                    crate::simulation::EncodingRefusal::Allocation { requested },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                 ))
             }
             filament_exact::IdentityCopyError::Capacity { .. } => {
@@ -4268,7 +4268,7 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn canonical_state_key(
         &self,
         state: &ModelSimState,
-    ) -> Result<crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
+    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
         self.canonical_state_key_ref(state).cloned()
     }
 
@@ -4276,7 +4276,7 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn canonical_state_key_ref<'s>(
         &self,
         state: &'s ModelSimState,
-    ) -> Result<&'s crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
+    ) -> Result<&'s crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
         self.canonical_state_key_ref_with_identity(state, self.identity_limits())
     }
 
@@ -4287,7 +4287,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &'s ModelSimState,
         identity: IdentityLimits,
-    ) -> Result<&'s crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
+    ) -> Result<&'s crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
         let key = state.memoized_key(|state| self.encode_state_key(state, identity))?;
         let actual = u128::try_from(key.as_bytes().len()).unwrap_or(u128::MAX);
         if actual > u128::from(identity.input_bytes) {
@@ -4344,17 +4344,17 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// [`crate::simulation::EncodingRefusal`] when the identity has no RFC
+    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the identity has no RFC
     /// 8785 encoding under exploration's identity limits.
     #[implements("FR-101-AC-1")]
     pub fn transition_key(
         &self,
         transition: &ModelTransition,
-    ) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
         let shared = self.shared_transition_key(transition)?;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(shared.len()).map_err(|_| {
-            crate::simulation::EncodingRefusal::Allocation {
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested: shared.len(),
             }
         })?;
@@ -4372,7 +4372,7 @@ impl<'a> ModelSystem<'a> {
     pub fn shared_transition_key(
         &self,
         transition: &ModelTransition,
-    ) -> Result<std::sync::Arc<[u8]>, crate::simulation::EncodingRefusal> {
+    ) -> Result<std::sync::Arc<[u8]>, fsl_foundation::diagnostic::EncodingRefusal> {
         use filament_exact::length_amount;
 
         let mut keys = self
@@ -4774,7 +4774,7 @@ impl<'a> ModelSystem<'a> {
                     .map_err(|error| match error {
                         filament_exact::IdentityCopyError::Policy(stop) => stop,
                         filament_exact::IdentityCopyError::Allocation { requested } => scope.fail(
-                            crate::simulation::EncodingRefusal::Allocation { requested }.into(),
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into(),
                         ),
                         filament_exact::IdentityCopyError::Capacity { .. } => {
                             scope.fail(ModelKeyError::SizeOverflow)
@@ -6314,7 +6314,7 @@ impl TransitionSystem for ModelSystem<'_> {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
+    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
         self.canonical_state_key_ref_with_identity(state, identity)
             .cloned()
     }
@@ -6325,7 +6325,7 @@ impl TransitionSystem for ModelSystem<'_> {
         &self,
         transition: &Self::TransitionId,
         identity: IdentityLimits,
-    ) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
         if identity == self.identity_limits() {
             self.transition_key(transition)
         } else {
@@ -6426,7 +6426,7 @@ impl<'s, 'a> ModelRunView<'s, 'a> {
     pub(super) fn transition_key(
         &self,
         transition: &ModelTransition,
-    ) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
         self.system.transition_key(transition)
     }
 }
@@ -6471,7 +6471,7 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
+    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
         self.system.encoded_state_key(state, identity)
     }
 
@@ -6480,7 +6480,7 @@ impl TransitionSystem for ModelRunView<'_, '_> {
         &self,
         transition: &Self::TransitionId,
         identity: IdentityLimits,
-    ) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
         self.system.encoded_transition_key(transition, identity)
     }
 
@@ -7402,7 +7402,7 @@ impl WalkMemo {
         state: &ModelSimState,
         key: &crate::simulation::StateKey,
         cancel: Option<&filament_exact::Cancel>,
-    ) -> Result<OrderedModelExpansion, crate::simulation::EncodingRefusal> {
+    ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         use filament_exact::{Charge, ChargePoint, Meter};
         let mut work = Meter::new(system.meter);
         if let Some(cancel) = cancel {
@@ -7423,7 +7423,7 @@ impl WalkMemo {
         state: &ModelSimState,
         key: &crate::simulation::StateKey,
         cancel: Option<&filament_exact::Cancel>,
-    ) -> Result<OrderedModelExpansion, crate::simulation::EncodingRefusal> {
+    ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         use filament_exact::{length_amount, Charge, ChargePoint, Meter};
 
         let anchor = state.anchor();
@@ -7619,7 +7619,7 @@ impl TransitionSystem for OneInitial<'_, '_> {
         &self,
         state: &Self::State,
         identity: IdentityLimits,
-    ) -> Result<crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
+    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
         self.system.encoded_state_key(state, identity)
     }
 
@@ -7628,7 +7628,7 @@ impl TransitionSystem for OneInitial<'_, '_> {
         &self,
         transition: &Self::TransitionId,
         identity: IdentityLimits,
-    ) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
         self.system.encoded_transition_key(transition, identity)
     }
 

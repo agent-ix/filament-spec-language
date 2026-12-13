@@ -13,7 +13,7 @@
 
 use fsl_replay_base::outcome::counterexample::ProtocolCounterexampleWireExt as _;
 use fsl_replay_base::outcome::counterexample::ModelCounterexampleWireExt as _;
-use fsl_replay_base::shared_wire::StateLocusExt as _;
+use fsl_replay_base::reference_codec::StateLocusExt as _;
 use super::*;
 use crate::limits::CallerLimits;
 use crate::model_check::counterexample::{ModelStep, StepSite};
@@ -1142,7 +1142,7 @@ impl NativeProtocolPrefixScope<'_> {
             list.try_reserve_exact(capacity - list.len()).map_err(|_| {
                 NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                     ),
                 )
             })?;
@@ -1229,7 +1229,7 @@ impl NativeProtocolPrefixScope<'_> {
                 filament_canonical::Error::Allocation { .. }
                 | filament_canonical::Error::Limit(_) => NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::of(&error, self.original.1),
+                        fsl_foundation::diagnostic::EncodingRefusal::of(&error, self.original.1),
                     ),
                 ),
                 filament_canonical::Error::ReservationDenied { .. } => {
@@ -1260,7 +1260,7 @@ impl NativeProtocolPrefixScope<'_> {
                 text.try_reserve_exact(bytes).map_err(|_| {
                     NativeProtocolPrefixRefusal::Key(
                         fsl_eval::simulation::model::ModelKeyError::Encoding(
-                            fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                         ),
                     )
                 })?;
@@ -1315,7 +1315,7 @@ impl NativeProtocolPrefixScope<'_> {
                     filament_canonical::ReadError::Allocation { requested } => {
                         NativeProtocolPrefixRefusal::Key(
                             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                             ),
                         )
                     }
@@ -1749,7 +1749,7 @@ pub fn read_native_protocol_node_key<M: MemoryModel>(
     if u64::try_from(text.len()).map_or(true, |bytes| bytes > original.1.input_bytes) {
         return scope.remember(Err(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Limit(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(
                     fsl_foundation::diagnostic::LimitExceeded::new(
                         fsl_foundation::Setting::IdentityInputBytes,
                         original.1.input_bytes,
@@ -2084,7 +2084,7 @@ impl SeparatingWitnessRecordWire for crate::SeparatingWitnessRecord {
             cancel,
             self,
             locus,
-            crate::shared_wire::witness_record::ProtocolWitnessWire::recording,
+            fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::recording,
             |wire, writer| wire.encode_recording_into(writer),
         )
     }
@@ -2190,7 +2190,7 @@ fn recording_protocol_witness_wire<M: MemoryModel, W>(
         let mut text = String::new();
         text.try_reserve_exact(value.len()).map_err(|_| {
             P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested: value.len(),
                 },
             ))
@@ -2230,7 +2230,7 @@ fn recording_protocol_witness_wire<M: MemoryModel, W>(
             fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
                 filament_exact::ValueFundingError::Allocation { requested },
             ) => P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
             )),
             fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
                 filament_exact::ValueFundingError::Capacity { requested: _ },

@@ -14,9 +14,9 @@ use super::{
     ProjectionDecision, ProtocolAnalysisKey, RealizabilityCounterexample, StrategyAction,
 };
 use fsl_replay_base::result::SeparatingWitnessRecord;
-use fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire;
+use fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire;
 use fsl_replay_base::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
-use fsl_replay_base::outcome::counterexample::CounterexampleWireError;
+use fsl_replay_base::outcome::CounterexampleWireError;
 
 mod key;
 use key::KeyWire;

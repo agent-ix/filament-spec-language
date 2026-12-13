@@ -31,7 +31,8 @@ use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_replay_base::model_check::counterexample::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::statistical::claim::{IdleTailReason, IdleTailUndecided, MeasureValue};
+use fsl_replay_base::result::terminal_data::{IdleTailReason, IdleTailUndecided};
+use fsl_replay_base::statistical::claim::MeasureValue;
 use ix_trace_rs::implements;
 
 use super::idle_clock::{activated_reading, monotone, settled_over, Monotone};

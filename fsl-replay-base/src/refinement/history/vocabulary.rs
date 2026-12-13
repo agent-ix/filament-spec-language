@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use filament_exact::Value;
 use fsl_eval::simulation::model::ModelSystem;
 
-use crate::proof_result::refinement_values::ObjectKey;
+use crate::model_check::counterexample::ObjectKey;
 
 /// The value of each history field of each object of a concrete state
 /// (FR-138 `HistoryValues`), sorted by object key and field.
@@ -36,12 +36,12 @@ impl HistoryValues {
     ///
     /// # Errors
     ///
-    /// [`fsl_eval::simulation::EncodingRefusal`] when a value has no typed
+    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when a value has no typed
     /// canonical form.
     pub fn key(
         &self,
         system: &ModelSystem<'_>,
-    ) -> Result<Vec<u8>, fsl_eval::simulation::EncodingRefusal> {
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
         let mut bytes = Vec::new();
         for ((object, field), value) in &self.entries {
             for part in [

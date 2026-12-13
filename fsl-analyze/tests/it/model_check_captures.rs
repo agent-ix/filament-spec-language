@@ -965,7 +965,7 @@ fn capture_vector_values_preserve_the_identity_byte_limit() {
             filament_semantic_value::identity_limits::IdentityLimits { input_bytes: 3 },
         )
         .expect("tiny identity allowance is admitted");
-    let fsl_eval::model_subject::AtomStop::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(
+    let fsl_eval::model_subject::AtomStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
         limit,
     )) = tiny
         .capture_vector_values(&values, false)

@@ -33,8 +33,9 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use crate::automaton::AutomatonError;
 use crate::hyper::product::{HyperKey, HyperProduct, HyperProductHalt, HyperState, Property};
 use crate::simulation::{
-    EncodingRefusal, ExpansionStop, Permutation, SymmetryClass, SymmetryGroup,
+     ExpansionStop, Permutation, SymmetryClass, SymmetryGroup,
 };
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The population whose "keys" are a clause's trace variables.
 pub fn copy_population() -> DeclarationKey {

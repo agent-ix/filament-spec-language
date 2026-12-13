@@ -17,7 +17,7 @@ use fsl_eval::simulation::model::{
     Action, ClockValuation, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint,
     ScheduledIdentity, TimedState, TimedStop, TimedSystem, TimedTerminalClass,
 };
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use num_bigint::BigInt;
 use num_integer::Integer as _;

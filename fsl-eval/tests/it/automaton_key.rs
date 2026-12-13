@@ -2637,7 +2637,7 @@ fn an_unguarded_on_each_tp4_clause_is_keyed_each_buchi() {
 #[test]
 fn identity_allowance_is_exact_and_never_part_of_safety_key_bytes() {
     use filament_semantic_value::identity_limits::IdentityLimits;
-    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     use fsl_foundation::Setting;
 
     let expected = deadlock().key(SafetyState::Carried).unwrap();
@@ -2683,7 +2683,7 @@ fn identity_allowance_is_exact_and_never_part_of_safety_key_bytes() {
 fn caller_can_encode_full_context_above_default_without_changing_identity() {
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::automaton::ContextBinding;
-    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
 
     let fixture = fixture(INFINITE, "c: Counter", "on origin", "always holds(p)");
     let binding = ContextBinding::instance(
@@ -2731,7 +2731,7 @@ fn caller_can_encode_full_context_above_default_without_changing_identity() {
 fn assert_explicit_key_budget(
     encode: impl Fn(u64) -> Result<fsl_eval::automaton::AutomatonStateKey, KeyRefusal>,
 ) {
-    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     let expected = encode(u64::MAX).unwrap();
     let size = u64::try_from(expected.as_bytes().len()).unwrap();
     assert_eq!(encode(size).unwrap(), expected);
@@ -2812,7 +2812,7 @@ fn sibling_state_algebras_apply_the_same_explicit_identity_allowance() {
 fn bounded_admission_preserves_exact_caller_byte_refusal() {
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::automaton::BoundedTranslation;
-    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     use fsl_foundation::Setting;
 
     let bounded = fixture(EVENT, "c: Counter", "on origin", "eventually[0,2] holds(p)");

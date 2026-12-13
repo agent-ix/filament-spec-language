@@ -61,8 +61,8 @@ use fsl_replay_base::model_check::counterexample::{
     undefined_finding, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_base::model_check::outcome::AppliedReduction;
 use fsl_replay_base::model_check::outcome::ReductionCause;
-use fsl_replay_base::proof_result::AppliedReduction;
 
 use num_bigint::BigInt;
 
@@ -3333,7 +3333,7 @@ fn zero_stamp() -> Rational {
 /// extent that could not be classified.
 pub(super) fn not_simulated(refusal: NotSimulated) -> ZoneCheckRefusal {
     match refusal {
-        NotSimulated::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+        NotSimulated::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested,
         }) => ZoneCheckRefusal::NativeConstruction(ExpansionStop::allocation(requested)),
         NotSimulated::RequiresBound(roots) => ZoneCheckRefusal::RequiresBound(roots),

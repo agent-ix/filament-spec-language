@@ -116,7 +116,7 @@ pub(super) enum Stop {
     ConditionRefused(TemporalPosition),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
-    Encoding(crate::simulation::EncodingRefusal),
+    Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     Fault(InternalFault),
 }
 
@@ -412,7 +412,7 @@ pub enum DecisiveStop {
     /// The atom returned a semantic family incomplete result.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// Canonical identity encoding refused the selected caller allowance.
-    Encoding(crate::simulation::EncodingRefusal),
+    Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     /// The descent broke an evaluator invariant.
     Fault(InternalFault),
 }

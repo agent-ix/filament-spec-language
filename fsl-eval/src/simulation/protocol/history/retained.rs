@@ -34,7 +34,7 @@ use ix_trace_rs::implements;
 
 use super::admission::ProjectionStop;
 use crate::simulation::model::ModelKeyError;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 mod enum_storage;
 mod state_storage;

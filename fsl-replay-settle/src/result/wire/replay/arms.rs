@@ -11,12 +11,14 @@ use serde_json::value::RawValue;
 use serde_json::Value;
 
 use super::{limit_wire, Charges, LimitWire};
-use fsl_replay_base::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
-use fsl_replay_base::proof_result::protocol_evidence::{ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement};
+use fsl_replay_base::result::replay_values::{
+    GraphReplayResult, GraphReplaySettlement, ProtocolReplayResult, ProtocolReplaySettlement,
+    WalkDisagreement,
+};
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::result::wire::CauseWire;
 use fsl_replay_base::result::wire::temporal::{replay_locus_wire, replay_outcome_wire};
-use fsl_replay_base::model_check::limits::ReachedLimit;
+use fsl_replay_base::result::terminal_data::ReachedLimit;
 use fsl_replay_base::model_check::counterexample::ObservedTemporalKind;
 use fsl_replay_base::result::{
     HybridReplayResult, HybridReplaySettlement, ObservedTemporalResult,

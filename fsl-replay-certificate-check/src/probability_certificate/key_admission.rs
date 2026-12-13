@@ -9,7 +9,7 @@ use filament_exact::{
 use filament_semantic_value::model_transition::TransitionCause;
 use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
-use fsl_eval::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::setting::Setting;
 use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;

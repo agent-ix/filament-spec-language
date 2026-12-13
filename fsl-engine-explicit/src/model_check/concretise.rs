@@ -23,8 +23,9 @@ use fsl_eval::simulation::model::{
     ModelKeyError, ModelKeyExpansionError, ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::{
-    EncodingRefusal, ExpansionStop, Permutation, SubjectSystem, SymmetryGroup, TransitionSystem,
+     ExpansionStop, Permutation, SubjectSystem, SymmetryGroup, TransitionSystem,
 };
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay_base::model_check::counterexample::{CounterexampleKind, ModelStep};
 use ix_trace_rs::implements;
 

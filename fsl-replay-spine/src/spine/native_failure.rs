@@ -90,11 +90,11 @@ pub enum IdentityEncodingRefusal {
 
 impl IdentityEncodingRefusal {
     /// Read the evaluator's refusal into this record.
-    pub(crate) fn from_refusal(refusal: fsl_eval::simulation::EncodingRefusal) -> Self {
+    pub(crate) fn from_refusal(refusal: fsl_foundation::diagnostic::EncodingRefusal) -> Self {
         match refusal {
-            fsl_eval::simulation::EncodingRefusal::NoEncoding(reason) => Self::NoEncoding(reason),
-            fsl_eval::simulation::EncodingRefusal::Limit(limit) => Self::Limit(limit),
-            fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
+            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(reason) => Self::NoEncoding(reason),
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => Self::Limit(limit),
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => {
                 Self::Allocation { requested }
             }
         }

@@ -29,8 +29,9 @@ use crate::simulation::order::Expanded;
 use crate::simulation::{
     expansion::{ExpansionLimit, ExpansionStop},
     trace::{SimulationTraceStep, StopReason, Trace},
-    EncodingRefusal, ExplorationLimits,
+     ExplorationLimits,
 };
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 use super::domain::{admitted_text_value, Domain};
 use super::{

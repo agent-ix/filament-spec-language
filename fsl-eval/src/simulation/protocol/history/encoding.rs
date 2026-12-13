@@ -248,7 +248,7 @@ mod tests {
     use crate::simulation::model::encode::{value_enc, Enc, Typing};
     use crate::simulation::model::ModelKeyError;
     use crate::simulation::protocol::identity::ThreadPath;
-    use crate::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
 
     fn limits(work_units: u64) -> ScalarLimits {
         ScalarLimits {

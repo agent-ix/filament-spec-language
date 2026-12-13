@@ -220,7 +220,7 @@ pub(super) fn decimal(text: &str) -> Result<u64, KeyRefusal> {
 /// Preserve canonical reader allocation and configured identity denials.
 #[implements("FR-259-AC-7", "FR-259-AC-8")]
 pub(super) fn read_error(error: filament_canonical::ReadError, max_bytes: u64) -> KeyRefusal {
-    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     match error {
         filament_canonical::ReadError::Limit(limit) => KeyRefusal::Canonical(
             EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
@@ -238,7 +238,7 @@ pub(super) fn read_error(error: filament_canonical::ReadError, max_bytes: u64) -
 
 #[implements("FR-259-AC-7")]
 pub(super) fn canonical_error(error: &filament_canonical::Error, max_bytes: u64) -> KeyRefusal {
-    KeyRefusal::Canonical(fsl_eval::simulation::EncodingRefusal::of(
+    KeyRefusal::Canonical(fsl_foundation::diagnostic::EncodingRefusal::of(
         error,
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: max_bytes,

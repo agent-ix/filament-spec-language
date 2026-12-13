@@ -675,7 +675,7 @@ pub(super) fn ranks_where(
     let mut rank: Vec<Option<u64>> = vec![None; count];
     let mut queue = VecDeque::new();
     queue.try_reserve_exact(count).map_err(|_| {
-        ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+        ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested: count.saturating_mul(std::mem::size_of::<usize>()),
         })
     })?;
@@ -714,7 +714,7 @@ pub(super) fn ranks_where(
                         .try_reserve_exact(capacity - targets.len())
                         .map_err(|_| {
                             ProbabilityDocumentError::KeyEncoding(
-                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                             )
                         })?;
                 }

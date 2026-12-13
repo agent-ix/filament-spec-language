@@ -28,7 +28,7 @@ fn transition_identity_memo_readmits_smaller_allowances_without_losing_shared_by
                 .expect_err("cold writer denial");
         assert_eq!(
             refused,
-            crate::simulation::EncodingRefusal::of(&error, identity)
+            fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity)
         );
     }
     for allowance in [exact, u64::MAX, IdentityLimits::default().input_bytes] {

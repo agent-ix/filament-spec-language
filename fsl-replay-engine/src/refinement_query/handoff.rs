@@ -6,10 +6,12 @@ use filament_exact::Cancel;
 use fsl_foundation::diagnostic::FaultEnvelope;
 use ix_trace_rs::implements;
 
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::fault;
 use fsl_replay_base::limits::CertificateCheckLimits;
-use fsl_replay_base::proof_result::IncompleteCause;
-use fsl_replay_certificate_check::certificate::smt::{ProofFormat, RefinementSmtCertificate, RefutedQuery};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
+use fsl_replay_certificate_check::certificate::smt::{
+    ProofFormat, RefinementSmtCertificate, RefutedQuery,
+};
 
 use super::{refinement_step_rows, RefinementQueryRequest};
 
@@ -40,7 +42,7 @@ impl Budget<'_> {
     fn poll(&self) -> Result<(), RefinementHandoffRefusal> {
         if self.cancel.poll() {
             let source = self.cancel.cause().ok_or_else(|| {
-                RefinementHandoffRefusal::Fault(fsl_replay_base::fault::refinement_handoff_fault(
+                RefinementHandoffRefusal::Fault(fault::refinement_handoff_fault(
                     "a cancelled handle has a cause",
                 ))
             })?;
@@ -83,7 +85,7 @@ impl<'a> Cursor<'a> {
     #[implements("FR-090-AC-28")]
     fn take(&mut self, length: usize) -> Result<&'a [u8], RefinementHandoffRefusal> {
         let (value, remaining) = self.remaining.split_at_checked(length).ok_or_else(|| {
-            RefinementHandoffRefusal::Malformed(fsl_replay_base::fault::malformed_refinement_handoff(
+            RefinementHandoffRefusal::Malformed(fault::malformed_refinement_handoff(
                 std::io::Error::new(
                     std::io::ErrorKind::UnexpectedEof,
                     format!(
@@ -100,7 +102,7 @@ impl<'a> Cursor<'a> {
     #[implements("FR-090-AC-28")]
     fn number(&mut self) -> Result<u64, RefinementHandoffRefusal> {
         let octets = self.take(8)?.try_into().map_err(|source| {
-            RefinementHandoffRefusal::Malformed(fsl_replay_base::fault::malformed_refinement_handoff(source))
+            RefinementHandoffRefusal::Malformed(fault::malformed_refinement_handoff(source))
         })?;
         Ok(u64::from_le_bytes(octets))
     }
@@ -108,7 +110,7 @@ impl<'a> Cursor<'a> {
     #[implements("FR-090-AC-28")]
     fn field(&mut self) -> Result<&'a [u8], RefinementHandoffRefusal> {
         let length = usize::try_from(self.number()?).map_err(|source| {
-            RefinementHandoffRefusal::Malformed(fsl_replay_base::fault::malformed_refinement_handoff(source))
+            RefinementHandoffRefusal::Malformed(fault::malformed_refinement_handoff(source))
         })?;
         self.take(length)
     }
@@ -175,12 +177,12 @@ pub(super) fn assemble(
     )?;
     let rows = refinement_step_rows(request.closure.checked_package(), &request.refinement)
         .ok_or_else(|| {
-            RefinementHandoffRefusal::Fault(fsl_replay_base::fault::refinement_handoff_fault(
+            RefinementHandoffRefusal::Fault(fault::refinement_handoff_fault(
                 "the request names a refinement of its package",
             ))
         })?;
     let count = rows.checked_add(1).ok_or_else(|| {
-        RefinementHandoffRefusal::Fault(fsl_replay_base::fault::refinement_handoff_fault(
+        RefinementHandoffRefusal::Fault(fault::refinement_handoff_fault(
             "the selected row count fits a certificate",
         ))
     })?;
@@ -198,7 +200,7 @@ pub(super) fn assemble(
     // many records can be framed before allocating selected-row slots.
     if count > cursor.remaining.len() / 17 {
         return Err(RefinementHandoffRefusal::Malformed(
-            fsl_replay_base::fault::malformed_refinement_handoff(std::io::Error::new(
+            fault::malformed_refinement_handoff(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 "record count exceeds the available framed bytes",
             )),
@@ -222,7 +224,7 @@ pub(super) fn assemble(
             }
             _ => {
                 return Err(RefinementHandoffRefusal::Malformed(
-                    fsl_replay_base::fault::malformed_refinement_handoff(std::io::Error::new(
+                    fault::malformed_refinement_handoff(std::io::Error::new(
                         std::io::ErrorKind::InvalidData,
                         format!("unexpected record tag {tag}"),
                     )),
@@ -234,7 +236,7 @@ pub(super) fn assemble(
             proof: Some(cursor.field()?),
         };
         let place = parts.get_mut(slot).ok_or_else(|| {
-            RefinementHandoffRefusal::Fault(fsl_replay_base::fault::refinement_handoff_fault(
+            RefinementHandoffRefusal::Fault(fault::refinement_handoff_fault(
                 "a record slot lies inside the part table",
             ))
         })?;
@@ -244,7 +246,7 @@ pub(super) fn assemble(
     }
     if !cursor.remaining.is_empty() {
         return Err(RefinementHandoffRefusal::Malformed(
-            fsl_replay_base::fault::malformed_refinement_handoff(std::io::Error::new(
+            fault::malformed_refinement_handoff(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!("{} trailing bytes", cursor.remaining.len()),
             )),
