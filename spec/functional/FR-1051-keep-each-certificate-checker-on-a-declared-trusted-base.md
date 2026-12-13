@@ -111,6 +111,12 @@ relative to the defining replay root (`fsl-replay/src`, `fsl-replay-base/src`, `
 
 Classes are by file, except the items of checker code listed under Checker code inside the producer files `refinement_query.rs`, `hybrid/provider.rs` and `timed.rs`. The Trusted base table says what checker code may name; it does not class files, so a file of `fsl-replay` whose type items are trusted base (rows B-11, B-12) is still producer or out-of-scope code for its functions.
 
+The QSL-4432 inventory against main `eefc19b6` reports 23 producer paths
+present in trusted-base data but absent from this file list, and four data
+paths with no matching source file. The detailed path inventory was not
+available for this edit, so those mismatches remain unresolved here; no
+additional class membership is inferred from their counts.
+
 - The arch-lint check SHALL fail, naming the crate or file, when a workspace
   member crate, or a non-test file of a crate whose class is given by file,
   is in no class or in two.
