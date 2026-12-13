@@ -141,12 +141,15 @@ Its normal dependencies are exactly: `filament-exact`, `filament-canonical`,
 `fsl-cst`, `fsl-eval`, `fsl-replay` or `filament-observation`. It uses
 `std` (`std::sync`, `std::thread`; `key.rs` spills keys to a file).
 
-Its dev-dependencies do not enable `filament-checked`'s `construct` either:
-only `fsl-semantics` may (FR-400-AC-1, AC-3), and FR-400 routes test code
-that needs checked terms through the checker. Two inline test modules of
-`automaton` build checked formulas with `filament_checked::construct::checked_formula`
-today (`timed_window.rs` from line 976, 4 tests; `timed_claim.rs` from line
-2,291, 4 tests). They move to `fsl-eval`'s integration tests, which
+Neither production nor development dependencies enable
+`filament-checked`'s `construct`; only `fsl-semantics` may (FR-400-AC-1,
+AC-3), and FR-400 routes test code that needs checked terms through the
+checker. The current `fsl-eval-kernel` manifest enables `construct` in a
+dev-dependency, which is an implementation gap against this target. Two
+inline test modules of `automaton` build checked formulas with
+`filament_checked::construct::checked_formula` today (`timed_window.rs` from
+line 976, 4 tests; `timed_claim.rs` from line 2,291, 4 tests). They move to
+`fsl-eval`'s integration tests, which
 already depend on `fsl-semantics`, and build their formulas through the
 checker. The extraction PR moves them; no test is dropped.
 

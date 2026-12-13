@@ -21,6 +21,10 @@ the `[[crates]]` map of ADR-039 for the replay checkers named in D-4, and
 ADR-039 criterion 3 for this split (D-10). Changes no verdict, code, cause,
 certificate byte or work accounting.
 
+The crate placements below describe the target. The settlement modules listed
+in Context that remain under `fsl-analyze` are unresolved moves, not evidence
+that the target has been met.
+
 ## Context
 
 An engine has four parts: the search kernel it steps and explores with, the

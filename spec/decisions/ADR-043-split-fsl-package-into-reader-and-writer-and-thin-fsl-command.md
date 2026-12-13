@@ -16,6 +16,12 @@ Accepted, 2026-12-08. Refines the layer-4 (`package`) and `command` rows of
 ADR-011 section 6.1. `fsl-package` stays the crate that consumers name; its
 body moves into the crates below it, in the manner of ADR-039.
 
+The facade-size and root-surface rows below are target constraints, not a
+claim that the target is complete. At the recorded workspace head,
+`fsl-package/src/lib.rs` is 290 lines and declares `test_support`, and
+`spec/architecture/package-root-surface.txt` is absent. The facade limit and
+root-surface inventory remain implementation gaps.
+
 ## Context
 
 Measured on `main` at `b60f2eba5c`. Line counts are production lines: a file
@@ -155,7 +161,7 @@ A crate refers only to crates of lower rank.
 | 0 | `fsl-package-base` | The S4 `CheckedPackage` value and its data-only accessors; the records both sides exchange: the `Emission` record and its row types, `EmissionIdentity`, `AnalysisEmission` and `EmissionGraph`, the refusal records `EmitRefusal` and `V2ReadRefusal`, `SourceObjectMemberFacts`, `SourceObjectOperationFacts`, the timed-model value types, `TemporalClockSelection`; the caller-owned `UseEmissionBudget` carrier retained by `CheckedPackage` (its source check, charge and emission operations stay in the writer); the new `PackageProvision` and `ClosureProvision` (below); the limit types `EmitLimits`, `V2ReadLimits`, `NativeJoinLimits`; `ObligationIdentity` and its wire form; `native_row`, `number`, `term_scan` | 2,700 today, about 6,000 after the moves |
 | 1 | `fsl-package-read` | The I2 reader and admission (`checked_v2`, `package_admission`), the byte-only round-trip reads (`read_import_view`, `read_evaluation_emission`, `supply_closure`, `AdmittedPackages`), the package-route views (`bare*`, `checked_views`, `protocol_view`, `reader_protocol_projection`, `analysis_view`, `evaluation_view`, `composition_*`, `refinement_view`, `occurrence_source`, `protocol_*`), `equality_file`, `source_model_read`, `reference_catalog`, the read half of `verification_plan` | about 53,500 |
 | 2 | `fsl-package-write` | The emitter (`emit.rs`, `emit/`), the emitting half of `analysis_emission`, `source_supply`, `link_with` and `source_emission_operation` as free functions taking `&CheckedPackage` where applicable, the emit half of `verification_plan`, `read_evaluation_package` (emit, then read), and `provide_closure`, which emits the closure libraries a root did not link | about 28,000 |
-| top | `fsl-package` | The facade: re-exports only | under 100 |
+| top | `fsl-package` | Target facade: re-exports only | under 100 |
 
 The one remaining dependency between the writer and the reader points from
 the writer to the reader: `read_evaluation_package` and

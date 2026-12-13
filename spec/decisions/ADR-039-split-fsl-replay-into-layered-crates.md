@@ -35,7 +35,7 @@ file as checker code.
 or reviewed alone, and a change to any module rebuilds all of it. The cycle
 exists because result and envelope types name the engines that fill them, and
 the engines name each other. `spec/architecture/replay-split.toml` maps every
-module to one planned crate and `arch-lint replay-split` counts the references
+module to one planned crate and `arch-lint crate-split` counts the references
 that point upward or sideways across a planned boundary. The current counts
 are the `[ratchet]` table in that file.
 
@@ -248,7 +248,7 @@ path in these three repositories.
 ### Ratchet and stop rule
 
 `[ratchet]` in `replay-split.toml` is the count reached so far and may only
-fall. `arch-lint replay-split` fails when a count rises above the ratchet, when a
+fall. `arch-lint crate-split` fails when a count rises above the ratchet, when a
 crossing item has no class in `replay-split-items.toml`, when a class
 contradicts the item's fields, or when `replay-path-consumers.txt` is wrong. A
 cut series stops, and is reported instead of continued, when two consecutive

@@ -87,24 +87,21 @@ filament-semantic-value = { workspace = true }
 # native-temporal document identities encode through the one RFC 8785
 # implementation.
 filament-canonical = { workspace = true }
-# ADR-011 §7.3 X-2: layer F, extracted out of this crate.
+# ADR-011 §6.1: the foundation layer below the syntax and semantic crates.
 fsl-foundation = { path = "fsl-foundation" }
-# ADR-011 §7.3 X-3: layer 1, extracted out of this crate.
+# ADR-011 §6.1: the concrete syntax tree and parser layer.
 fsl-cst = { path = "fsl-cst" }
-# ADR-011 §7.3 X-5: layer 2, extracted out of this crate.
+# ADR-011 §6.1: the parsed, unchecked forms layer.
 fsl-forms = { path = "fsl-forms" }
-# ADR-011 §7.3 X-6: layer 3, extracted out of this crate. This crate
-# re-exports none of its items (ADR-011 §7.2); callers name them at
-# `fsl_semantics::...`.
+# ADR-041: consumer-facing facade over semantic value, model, library and
+# check member crates. Callers retain the `fsl_semantics::...` paths.
 fsl-semantics = { path = "fsl-semantics" }
-# ADR-011 §7.3 X-7: layer 4, extracted out of this crate. This crate
-# re-exports none of its items (ADR-011 §7.2); callers name them at
-# `fsl_package::...`.
+# ADR-043: consumer-facing facade over checked-package base, reader and
+# writer crates. Callers retain the `fsl_package::...` paths.
 fsl-package = { path = "fsl-package" }
 fsl-package-base = { path = "fsl-package-base" }
-# ADR-011 §6.1 layer 6 `replay`: `command`'s CLI `compile` calls
-# its spine compile (`fsl_replay::spine`), the one S1-to-S4 chain `replay`
-# and `command` share. This crate re-exports none of its items.
+# ADR-039: consumer-facing replay facade over the split replay crates;
+# `command`'s CLI `compile` uses its spine compile (`fsl_replay::spine`).
 fsl-replay = { path = "fsl-replay" }
 # The root package directly uses the admitted model projection API.
 filament-contract-model = { workspace = true }
@@ -151,11 +148,9 @@ fsl-semantics = { path = "fsl-semantics", features = ["test-support"] }
 # dev-dependency enables it; `no_shipped_dependency_enables_test_support`
 # refuses a normal or build dependency that does.
 filament-checked = { workspace = true, features = ["test-support"] }
-# ADR-011 §7.3 X-9: layer R, extracted out of this crate. No
-# shipped module of this crate calls it, so it is a dev dependency only
-# (ADR-011 §7.1: "A dependency needed only by tests is a dev dependency"):
-# `tests/it/layer_crate_reexports.rs` checks that this crate re-exports none
-# of its items (ADR-011 §7.2).
+# `fsl-route` is used only by this root crate's integration-test fixtures;
+# keep it development-only. The current layer policy is in
+# `spec/architecture/layering.toml`.
 fsl-route = { path = "fsl-route" }
 # FR-571-AC-7: a package compiled back from a checked handoff directory is
 # dispatched to the realizability engine. No shipped module calls it.
