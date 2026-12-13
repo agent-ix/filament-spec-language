@@ -82,7 +82,8 @@ pub(crate) fn observed_replay_request(
     use fsl_replay_base::identity::TracePosition;
     use fsl_replay_base::model_check::counterexample::ObservedTemporalStep;
     use fsl_replay_base::target::{ReplayOverBinding, ReplayTarget};
-    use fsl_replay_base::witness::{ReplaySource, Witness, WitnessEnvelope, WitnessPacket};
+    use fsl_replay_base::result::ReplaySource;
+    use fsl_replay_base::witness::{Witness, WitnessEnvelope, WitnessPacket};
 
     let (base, packages) = unit_and_packages(OPERATIONS);
     let header = "profile v = \"filament.value.complete/v1\";\n";
@@ -270,7 +271,7 @@ pub(crate) fn rewrite_observed_packet(
         >,
     ),
 ) -> ObservedReplayInput {
-    let fsl_replay_base::witness::ReplaySource::ObservedTemporal(envelope) = &wire.source else {
+    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) = &wire.source else {
         unreachable!("the helper constructs an observed source");
     };
     let mut packet = envelope.to_packet().expect("external target encodes");
@@ -279,6 +280,6 @@ pub(crate) fn rewrite_observed_packet(
         fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample,
     >::reconstruct(packet, ReplayLimits::default())
     .expect("the changed payload remains a complete envelope");
-    wire.source = fsl_replay_base::witness::ReplaySource::ObservedTemporal(Box::new(envelope));
+    wire.source = fsl_replay_base::result::ReplaySource::ObservedTemporal(Box::new(envelope));
     wire
 }

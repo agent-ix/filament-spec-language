@@ -526,7 +526,7 @@ fn plugin_result_claiming_a_fsl_only_cause_fails() {
             fsl_replay::PluginResultRefusal::FslOnlyCause(cause)
         );
         assert_eq!(cause.as_str(), kind);
-        let record = refusal.record(RequestIndex::new(2), BackendId::new("acme-prover"));
+        let record: TerminalRecord = refusal.record(RequestIndex::new(2), BackendId::new("acme-prover"));
         assert!(matches!(
             record.value().native_value(),
             TerminalValue::Failed
@@ -692,7 +692,7 @@ fn refused_plugin_results_carry_pl7_diagnostics() {
     assert_eq!(missing.code(), "invalid_result");
     assert_eq!(missing.cause(), Some("missing-member"));
     assert!(missing.message().contains("/counterexample"));
-    let record = no_counterexample.record(RequestIndex::new(1), BackendId::new("acme-prover"));
+    let record: TerminalRecord = no_counterexample.record(RequestIndex::new(1), BackendId::new("acme-prover"));
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Failed

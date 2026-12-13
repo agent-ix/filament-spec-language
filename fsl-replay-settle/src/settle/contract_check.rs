@@ -4,9 +4,10 @@
 use fsl_replay_certificate_check::contract_check::{ContractCheckUnsupported, ContractForm, ReproducedContractViolation};
 use fsl_replay_certificate_check::contract_check::{ContractCounterexample, ReadDocument};
 use fsl_replay_base::outcome::engine::ContractOutcome;
-use fsl_replay_base::proof_result::settling::refuted_record;
+use crate::settling::refuted_record;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_replay_base::proof_result::{InconclusiveCause, TerminalRecord};
+use crate::TerminalRecord;
+use fsl_replay_base::proof_result::{InconclusiveCause, };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::{BackendId, RequestIndex};

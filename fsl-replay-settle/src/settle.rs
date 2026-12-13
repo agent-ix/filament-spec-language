@@ -2,10 +2,12 @@
 //! Settlement maps from checker and engine outcomes to FR-331 terminal records.
 
 use fsl_replay_base::outcome::counterexample::CounterexampleWireError;
-use fsl_replay_base::proof_result::{TerminalRecord, ValueCheckUnsupported};
+use crate::TerminalRecord;
+use fsl_replay_base::proof_result::{ValueCheckUnsupported};
 use ix_trace_rs::implements;
 
 pub mod cross_check;
+pub mod entry;
 pub mod plugin;
 pub mod plugin_replay;
 pub mod settlement;

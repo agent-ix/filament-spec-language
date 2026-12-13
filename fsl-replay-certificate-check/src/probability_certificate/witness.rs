@@ -1,10 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent checked-subject replay of finite probabilistic witnesses.
 
-use fsl_replay_base::exact_probabilistic::ProbabilitySubsystemCertificateExt as _;
+/// A bounded, canonical subsystem certificate carried as unchecked evidence.
+#[derive(Clone, Debug)]
+pub struct ProbabilitySubsystemCertificate {
+    bytes: Box<[u8]>,
+}
+
+impl ProbabilitySubsystemCertificate {
+    /// Canonical certificate bytes, independently checked again by native replay.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl ProbabilitySubsystemCertificate {
+    fn from_canonical_bytes(bytes: Box<[u8]>) -> Self {
+        Self { bytes }
+    }
+}
+
+impl AsRef<[u8]> for ProbabilitySubsystemCertificate {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+/// Typed path-set evidence with a canonical subsystem document.
+pub type ProbabilisticCounterexample =
+    crate::exact_probabilistic::ProbabilisticCounterexample<ProbabilitySubsystemCertificate>;
+/// Undefined replay witness with the same certificate owner.
+pub type ProbabilityUndefinedWitness =
+    crate::exact_probabilistic::ProbabilityUndefinedWitness<ProbabilitySubsystemCertificate>;
+
 use super::*;
 pub use crate::exact_probabilistic::{
-    ProbabilisticCounterexample, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
     ProbabilityWitnessError, ProbabilityWitnessPath, ProbabilityWitnessStep,
 };
 pub(crate) use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;

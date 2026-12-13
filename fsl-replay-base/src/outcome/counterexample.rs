@@ -2774,8 +2774,8 @@ fn assignments_wire_using(
 ///
 /// [`CounterexampleWireError::Unspelled`] when a state or value has no
 /// encoding, including a value absent from `value_schema`'s enum-member index.
-pub fn probabilistic_wire(
-    witness: &ProbabilisticCounterexample,
+pub fn probabilistic_wire<C: AsRef<[u8]>>(
+    witness: &ProbabilisticCounterexample<C>,
     bound: &ProbabilisticBound,
     value_schema: &ProbabilisticValueSchema<'_>,
     state_key: &dyn Fn(
@@ -2821,8 +2821,8 @@ fn scheduled_transition(
 }
 
 #[implements("FR-267-AC-32", "FR-201-AC-81", "FR-202-AC-3", "FR-286-AC-14")]
-fn probabilistic_wire_using(
-    witness: &ProbabilisticCounterexample,
+fn probabilistic_wire_using<C: AsRef<[u8]>>(
+    witness: &ProbabilisticCounterexample<C>,
     bound: &ProbabilisticBound,
     state_key: &dyn Fn(
         &fsl_eval::simulation::model::ModelSimState,
@@ -2882,7 +2882,7 @@ fn probabilistic_wire_using(
         if !witness.paths.is_empty() {
             return Err(Unspelled("mixed probabilistic evidence"));
         }
-        let certificate: Json = serde_json::from_slice(subsystem.as_bytes())
+        let certificate: Json = serde_json::from_slice(subsystem.as_ref().as_ref())
             .map_err(|_| Unspelled("probabilistic subsystem certificate"))?;
         written["instance"] = Json::Null;
         written["evidence"] = json!({"type":"subsystem","certificates":[certificate]});
@@ -2985,8 +2985,8 @@ fn randomized_scheduler_wire_entry(
 
 /// Spell a checked-subject undefined path with its complete pre-read product key.
 /// This writes untrusted evidence; only semantic replay can reproduce it.
-pub fn probabilistic_undefined_wire(
-    witness: &ProbabilityUndefinedWitness,
+pub fn probabilistic_undefined_wire<C: AsRef<[u8]>>(
+    witness: &ProbabilityUndefinedWitness<C>,
     claim: &OccurrenceKey,
     bound: &ProbabilisticBound,
     value_schema: &ProbabilisticValueSchema<'_>,

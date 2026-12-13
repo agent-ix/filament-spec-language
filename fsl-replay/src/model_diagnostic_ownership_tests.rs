@@ -11,7 +11,7 @@ use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
-use fsl_replay_base::model_check::settle::record::ModelCheckRecord;
+use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
 use fsl_replay_base::proof_result::RecordWarning;
 use fsl_replay_settle::model_check::settle::{model_terminal, try_map_model_diagnostics};
 use fsl_semantics::model::object_environment::ReferenceOrigins;

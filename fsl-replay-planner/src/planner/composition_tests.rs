@@ -19,9 +19,10 @@ use super::tests::{
 };
 use super::*;
 use fsl_replay_base::outcome::label::ItemLabel;
+use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome, ProofBasis,
-    TerminalRecord, TerminalValue,
+    TerminalValue,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};

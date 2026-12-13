@@ -318,20 +318,12 @@ fn falsified_rows(
         });
     }
     // F-7.
-    Ok(if exact == falsified.shadow {
-        CompositeParityResult::Agrees {
-            agreement: scalar_agreement(
-                ScalarClaim::CompositeEquality(Box::new(identity.clone())),
-                ScalarOutcome::Equality(exact),
-            ),
-            charges,
-        }
-    } else {
-        CompositeParityResult::Diverged {
-            exact,
-            shadow: falsified.shadow,
-            charges,
-        }
+    Ok(match scalar_agreement(
+        ScalarClaim::CompositeEquality(Box::new(identity.clone())),
+        ScalarOutcome::Equality(exact),
+    ) {
+        Ok(agreement) => CompositeParityResult::Agrees { agreement, charges },
+        Err(_) => CompositeParityResult::Diverged { exact, shadow: falsified.shadow, charges },
     })
 }
 

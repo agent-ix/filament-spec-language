@@ -11,7 +11,8 @@ use super::frame_replay::{
     config_version_unit, packet, request, unit_for, wire, witness_source, Unit, IDENTITY,
 };
 use super::*;
-use fsl_replay_base::witness::{FamilyPayload, ReplaySource, StateClauseCounterexample, WitnessEnvelope};
+use fsl_replay_base::result::{ReplaySource, StateClauseCounterexample};
+use fsl_replay_base::witness::{FamilyPayload, WitnessEnvelope};
 use fsl_replay_base::target::ReplayTarget;
 use fsl_replay_base::result::{DisagreementCause, EvaluatedValue, InputSettlement, ReplayResult, ReplayResultVerdict, WitnessSettlement};
 use fsl_replay_base::request::ReplayRequestRefusal;

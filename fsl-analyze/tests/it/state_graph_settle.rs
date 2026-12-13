@@ -556,9 +556,12 @@ fn read_proof_cap_shared_selects_the_trusted_premise() {
         certification: Certification::Certified,
     };
     let (native, sibling) = certified.try_split_for_retention(&mut output).unwrap();
-    let (parts, _) =
-        TerminalRecord::proved(RequestIndex::new(7), BackendId::new("cap-fixture"), 1).into_parts();
-    let capped = parts.with_value(native).cap_certification_from_bytes();
+    let record = |index, value| {
+        TerminalRecord::of_model_settlement::<filament_semantic_value::model_transition::ModelTransition>(
+            RequestIndex::new(index), BackendId::new("cap-fixture"), value, None,
+        ).expect("a proof needs no counterexample")
+    };
+    let capped = record(7, native).cap_certification_from_bytes();
     let TerminalValue::ProofView(view) = capped.value() else {
         panic!("the selector receives the actual capped proof view");
     };
@@ -569,16 +572,8 @@ fn read_proof_cap_shared_selects_the_trusted_premise() {
     );
     assert!(std::ptr::eq(view.original_value(), sibling.native_value()));
     let capped = capped.cap_certification_from_bytes();
-    let (parts, _) =
-        TerminalRecord::proved(RequestIndex::new(8), BackendId::new("cap-fixture"), 1).into_parts();
-    let original_record = parts.with_value(sibling);
-    let (parts, _) = TerminalRecord::proved_by_provider(
-        RequestIndex::new(9),
-        BackendId::new("cap-fixture"),
-        Certification::Trusted,
-    )
-    .into_parts();
-    let trusted = parts.with_value(TerminalValue::Proved {
+    let original_record = record(8, sibling);
+    let trusted = record(9, TerminalValue::Proved {
         basis: ProofBasis::Reduced {
             reductions: vec![AppliedReduction::CopySwap {
                 classes: vec![vec!["original-a".to_owned(), "original-b".to_owned()]],

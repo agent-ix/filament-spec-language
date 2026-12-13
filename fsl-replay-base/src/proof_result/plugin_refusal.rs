@@ -142,12 +142,12 @@ impl PluginResultRefusal {
     /// The item's terminal record: `failed`, naming the plugin. The record
     /// carries no diagnostic; the driver carries the refusal in the outcome
     /// document (`OutcomeDiagnostic::new`).
-    pub fn record(self, request_index: RequestIndex, plugin: BackendId) -> TerminalRecord {
-        TerminalRecord::failed(request_index, plugin)
+    pub fn record<A>(self, request_index: RequestIndex, plugin: BackendId) -> super::TerminalStorage<A> {
+        super::TerminalStorage::<A>::failed(request_index, plugin)
     }
 }
 
-impl TerminalRecord {
+impl<A> super::TerminalStorage<A> {
     /// A plugin's `proved` result: `proved` with the basis the plugin
     /// reports, the certification `trusted` and `plugin`'s identity
     /// (ADR-029 PL-7, RU-4). The Kani check-count basis is refused, and so
@@ -165,14 +165,6 @@ impl TerminalRecord {
                 cause: ValueFault::InvalidValue,
             });
         }
-        Self::trusted_proof(request_index, plugin, basis)
-    }
-
-    pub(crate) fn trusted_proof(
-        request_index: RequestIndex,
-        plugin: BackendId,
-        basis: ProofBasis,
-    ) -> Result<Self, PluginResultRefusal> {
         // Exhaustive on purpose: a new `ProofBasis` variant must be decided
         // here. A basis whose certificate or evidence the core checks
         // (ADR-018 §1, ADR-026, ADR-028) is never a plugin's to claim.

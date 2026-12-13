@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-039 rank 4: settlement from engine and checker outcomes.
+//!
+//! A settled zone decision cannot be overwritten by a consumer.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! use fsl_replay_settle::settle::zone_check::ZoneCheckRecord;
+//! use fsl_replay_base::proof_result::TerminalValue;
+//! #[trace("FR-235-AC-1")]
+//! fn substitute(mut record: ZoneCheckRecord) { record.value = TerminalValue::Refuted; }
+//! ```
 
 #![forbid(unsafe_code)]
 
@@ -8,6 +18,18 @@ pub mod model_check;
 pub mod recording_accounting;
 pub mod result;
 pub mod settle;
+mod settling;
+pub use settling::hybrid_plugin_proof_record;
+/// A terminal record whose privileged writes belong to settlement.
+pub type TerminalRecord<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> = fsl_replay_base::proof_result::TerminalStorage<settling::Authority, D>;
+/// Non-value fields preserving the settlement authority.
+pub type TerminalRecordParts<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> = fsl_replay_base::proof_result::TerminalStorageParts<settling::Authority, D>;
+/// A rejected solver report with its original record.
+pub type CrossCheckRefused = fsl_replay_base::proof_result::CrossCheckRefused<settling::Authority>;
+/// Settled records retained by a backend.
+pub type BackendProviderSource = fsl_replay_base::proof_result::BackendProviderSource<settling::Authority>;
+/// Envelope retaining the exact settled record owner.
+pub type ProofResultEnvelope<'a> = fsl_replay_base::proof_result::ProofResultEnvelope<'a, settling::Authority>;
 pub mod statistical;
 
 #[cfg(test)]

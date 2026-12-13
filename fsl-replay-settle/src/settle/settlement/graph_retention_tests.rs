@@ -2,6 +2,7 @@
 //! Native graph metadata and source identity across owner-funded retention.
 
 use fsl_replay_base::proof_result::*;
+use crate::TerminalRecord;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_foundation::{BackendId, RequestIndex};
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};

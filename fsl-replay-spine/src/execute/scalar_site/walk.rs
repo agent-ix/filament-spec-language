@@ -8,7 +8,7 @@ use std::borrow::Borrow;
 use filament_exact::NodeKey;
 use fsl_semantics::check::{LeafTerm, NodeTag, SemanticGraph, SemanticNode};
 
-use crate::scalar::operator::ScalarOperator;
+use crate::scalar::operator::{CatalogOperator as _, ScalarOperator};
 
 /// Whether `target` is `function`'s node or one its body reaches. The walk
 /// follows every node a body names through its leaves, and stops at another

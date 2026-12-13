@@ -13,4 +13,4 @@ items_sideways = 0
 name = "settle"
 package = "fsl-replay-settle"
 rank = 4
-paths = ["call_replay_context", "model_check", "recording_accounting", "result", "settle", "statistical"]
+paths = ["call_replay_context", "model_check", "recording_accounting", "result", "settle", "settling", "statistical"]

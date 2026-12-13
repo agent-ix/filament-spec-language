@@ -20,7 +20,8 @@
 #
 # A `widened` row is not a class: it names a `#[doc(hidden)] pub` item of a
 # split crate by its full path (`fsl_replay_base::...`) and, in `widened`, the
-# higher split package that names it (ADR-039 criterion 3).
+# primary higher split package that names it (ADR-039 criterion 3).
+# Only this caller and the exact packages in also_called_by may use it.
 # Engine services used by clause and settlement retain their actual owner;
 # these rows record the compiler-required public access, without facade exports.
 
@@ -120,22 +121,27 @@ widened = "fsl-replay-clause"
 [[item]]
 item = "fsl_replay_engine::model_check::derivation::derive_separating_witness"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_engine::model_check::derivation::derive_package_separating_witness"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_engine::model_check::derivation::decisive_package_stop"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_engine::model_check::derivation::decisive_stop"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_engine::model_check::derivation::Derived"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_engine::model_check::derivation::Derived::into_parts"
@@ -154,16 +160,13 @@ item = "fsl_replay_base::contract_check::vocabulary::ContractCaseExt"
 widened = "fsl-replay-certificate-check"
 
 [[item]]
-item = "fsl_replay_base::exact_probabilistic::ProbabilitySubsystemCertificateExt"
-widened = "fsl-replay-certificate-check"
-
-[[item]]
 item = "fsl_replay_base::fault::contract"
 widened = "fsl-replay-certificate-check"
 
 [[item]]
 item = "fsl_replay_base::fault::identity"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay-certificate-check", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::fault::malformed_refinement_handoff"
@@ -394,18 +397,6 @@ item = "fsl_replay_base::limits::PlanCheckerBounds"
 widened = "fsl-replay-certificate-check"
 
 [[item]]
-item = "fsl_replay_base::limits::spine_limits::ExternalPackageBytes"
-widened = "fsl-replay-certificate-check"
-
-[[item]]
-item = "fsl_replay_base::limits::spine_limits::ExternalPackageBytes::bound"
-widened = "fsl-replay-spine"
-
-[[item]]
-item = "fsl_replay_base::limits::spine_limits::ExternalPackageBytes::spent"
-widened = "fsl-replay-spine"
-
-[[item]]
 item = "fsl_replay_base::limits::spine_limits::StageLimitsExt"
 widened = "fsl-replay-certificate-check"
 
@@ -423,22 +414,6 @@ widened = "fsl-replay-certificate-check"
 
 [[item]]
 item = "fsl_replay_base::model_check::outcome::UndecidedCauseExt"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::model_check::settle::record::ModelCheckRecordExt"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::model_check::settle::record::model_record_cancellation"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::model_check::settle::record::model_record_from_parts"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::model_check::settle::record::store_model_record_cancellation"
 widened = "fsl-replay-settle"
 
 [[item]]
@@ -480,10 +455,12 @@ widened = "fsl-replay-settle"
 [[item]]
 item = "fsl_replay_base::outcome::accounting::ItemAccountingExt"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay-settle"]
 
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::Derived"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::Derived::terminal_state"
@@ -512,6 +489,7 @@ widened = "fsl-replay-certificate-check"
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::ProtocolWireKind"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::Spelling"
@@ -520,22 +498,27 @@ widened = "fsl-replay-certificate-check"
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::binding_wire"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::model_clause_wire"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::protocol_step_members_with"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::write_protocol_temporal"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_base::outcome::counterexample::write_temporal"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_base::outcome::diagnostic::ItemDiagnosticDetail"
@@ -544,6 +527,7 @@ widened = "fsl-replay-outcome"
 [[item]]
 item = "fsl_replay_base::outcome::diagnostic::OutcomeDiagnosticExt"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::outcome::diagnostic::RecordingDiagnosticExt"
@@ -580,6 +564,7 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::outcome::front_end_refusal::causes::RefusalCauseExt"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::outcome::front_end_refusal::types::LocatedAssemblyRefusal::iter"
@@ -596,10 +581,12 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::shared_wire::diagnostic::kernel_undefined_reason"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::outcome::locus::WireLocusExt"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay-certificate-check", "fsl-replay-clause", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::shared_wire::locus::WireNodeExt"
@@ -612,6 +599,7 @@ widened = "fsl-replay-outcome"
 [[item]]
 item = "fsl_replay_base::outcome::locus::snapshot_admission_locus"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_base::outcome::recording::accounting_may_be_absent"
@@ -619,11 +607,13 @@ widened = "fsl-replay-outcome"
 
 [[item]]
 item = "fsl_replay_base::outcome::recording::is_recording_result_entry"
-widened = "fsl-replay-planner"
+widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_base::outcome::recording::is_recording_result_member"
-widened = "fsl-replay-planner"
+widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_base::outcome::recording::read_in_document"
@@ -752,10 +742,12 @@ widened = "fsl-replay-outcome"
 [[item]]
 item = "fsl_replay_base::proof_result::PROOF_NOT_CERTIFIED_KIND"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::proof_result::basis_wire::serialize_bounded_solver"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::proof_result::claim_forms::SubsystemBoundKindExt"
@@ -788,53 +780,14 @@ widened = "fsl-replay-outcome"
 [[item]]
 item = "fsl_replay_base::proof_result::retention::shared_storage_bytes"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay"]
 
 [[item]]
-item = "fsl_replay_base::proof_result::scalar_agreement::AgreedScalar"
-widened = "fsl-replay-engine"
-
-[[item]]
-item = "fsl_replay_base::proof_result::scalar_agreement::ScalarAgreementExt"
-widened = "fsl-replay-engine"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::RetainedProvenance"
+item = "fsl_replay_base::proof_result::settling::SettlementWrite"
 widened = "fsl-replay-settle"
 
 [[item]]
-item = "fsl_replay_base::proof_result::settling::RetainedProvenance::load_buffering_diagnostics"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::RetainedProvenance::verdict_cancellation"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::RetainedProvenance::warnings"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::SettledEvidence"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::SettledEvidence::exact_certificate"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::SettledEvidence::exact_certificate_document"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::SettledEvidence::exact_counterpart_document"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::attach_warnings"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::cross_check_disagreement"
+item = "fsl_replay_base::proof_result::settling::TerminalStorage::write_settlement"
 widened = "fsl-replay-settle"
 
 [[item]]
@@ -846,48 +799,27 @@ item = "fsl_replay_base::proof_result::settling::proof_source"
 widened = "fsl-replay-outcome"
 
 [[item]]
-item = "fsl_replay_base::proof_result::settling::record_provenance"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::refuted_record"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::set_cross_check"
-widened = "fsl-replay-settle"
-
-[[item]]
-item = "fsl_replay_base::proof_result::settling::settled_record"
-widened = "fsl-replay-settle"
-
-[[item]]
 item = "fsl_replay_base::proof_result::settling::take_load_buffering_diagnostics"
 widened = "fsl-replay-outcome"
 
 [[item]]
-item = "fsl_replay_base::proof_result::settling::trusted_proof"
-widened = "fsl-replay-certificate-check"
-
-[[item]]
 item = "fsl_replay_base::proof_result::wire_members::child"
 widened = "fsl-replay-planner"
+also_called_by = ["fsl-replay", "fsl-replay-settle"]
 
 [[item]]
 item = "fsl_replay_base::proof_result::wire_members::first_undefined"
 widened = "fsl-replay-planner"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::proof_result::wire_members::name_order"
 widened = "fsl-replay-planner"
+also_called_by = ["fsl-replay", "fsl-replay-settle"]
 
 [[item]]
 item = "fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNamesExt"
 widened = "fsl-replay-engine"
-
-[[item]]
-item = "fsl_replay_base::reference_budget::NormalizationReferenceBudgetExt"
-widened = "fsl-replay-spine"
 
 [[item]]
 item = "fsl_replay_base::reference_budget::PhysicalReferenceBudget"
@@ -916,6 +848,7 @@ widened = "fsl-replay-certificate-check"
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::catalog_error_cause"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::catalog_error_code"
@@ -928,6 +861,7 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::reference_error_cause"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::reference_error_code"
@@ -936,14 +870,12 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::reference_codec::refusal::reference_error_pointer"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_base::request::ByteProvisionExt"
 widened = "fsl-replay-certificate-check"
-
-[[item]]
-item = "fsl_replay_base::request::decoded_dependency"
-widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay-clause", "fsl-replay-engine"]
 
 [[item]]
 item = "fsl_replay_base::request::package::Descriptor"
@@ -992,10 +924,12 @@ widened = "fsl-replay-engine"
 [[item]]
 item = "fsl_replay_base::result::TemporalDecisiveExt"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay-engine"]
 
 [[item]]
 item = "fsl_replay_base::result::cause_codec::DecisiveWire"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::cause_codec::DecisiveWire::of"
@@ -1004,18 +938,22 @@ widened = "fsl-replay-clause"
 [[item]]
 item = "fsl_replay_base::result::cause_codec::validate_state_element"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::decode_state_value"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::encode_state_value"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::expression_location_json"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::hybrid_counterexample"
@@ -1028,30 +966,37 @@ widened = "fsl-replay-engine"
 [[item]]
 item = "fsl_replay_base::result::identity_admission::IdentityAdmission"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay-engine"]
 
 [[item]]
 item = "fsl_replay_base::result::identity_admission::IdentityAdmission::new"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay-engine"]
 
 [[item]]
 item = "fsl_replay_base::result::identity_admission::IdentityAdmission::stopped"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay-engine"]
 
 [[item]]
 item = "fsl_replay_base::result::keep_incomplete_fields_json"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::same_element"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::value_bytes"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::CauseWire"
 widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::CauseWire::of"
@@ -1076,6 +1021,7 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::DocumentRefWire::typed"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::EnvelopeTag"
@@ -1148,6 +1094,7 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::ReasonWire"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::StepWire"
@@ -1160,6 +1107,7 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::TemporalWire"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::UndefinedEnvelope"
@@ -1196,10 +1144,12 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::replay_locus_wire"
 widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::replay_outcome_wire"
 widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::temporal::retained_family_wire"
@@ -1212,6 +1162,7 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::shared_wire::SAMPLE_AUTHORITY"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt"
@@ -1220,14 +1171,17 @@ widened = "fsl-replay-outcome"
 [[item]]
 item = "fsl_replay_base::shared_wire::diagnostic::kernel_diagnostic_fields"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::shared_wire::diagnostic::kernel_diagnostic_pair"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::shared_wire::diagnostic::validate_diagnostic_context"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::fairness::DeclarationKeyWire"
@@ -1248,6 +1202,7 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::result::wire::fairness::fairness_wire"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::fairness::nullable"
@@ -1260,18 +1215,22 @@ widened = "fsl-replay-spine"
 [[item]]
 item = "fsl_replay_base::shared_wire::transition::identity_from_wire"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::shared_wire::transition::identity_octets"
 widened = "fsl-replay-spine"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-certificate-check", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::deciding_node"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::encode_recording_into"
@@ -1280,10 +1239,12 @@ widened = "fsl-replay-certificate-check"
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::equal_record_using"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::of"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-certificate-check", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::recording"
@@ -1292,18 +1253,22 @@ widened = "fsl-replay-certificate-check"
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::trace_position"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-certificate-check", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::validate"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-certificate-check", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::RecordWire"
 widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay-clause", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::RecordWire::of"
 widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_base::result::wire::witness_record::RecordWire::read_state"
@@ -1346,8 +1311,9 @@ item = "fsl_replay_base::timed::model_constants"
 widened = "fsl-replay-certificate-check"
 
 [[item]]
-item = "fsl_replay_base::witness::ReplaySourceExt"
+item = "fsl_replay_base::result::ReplaySourceExt"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay-engine"]
 
 [[item]]
 item = "fsl_replay_base::witness::WitnessExt"
@@ -1355,7 +1321,7 @@ widened = "fsl-replay-engine"
 
 [[item]]
 item = "fsl_replay_base::witness::finite_bound_bytes"
-widened = "fsl-replay-engine"
+widened = "fsl-replay-certificate-check"
 
 [[item]]
 item = "fsl_replay_spine::admitted::classify"
@@ -1363,14 +1329,6 @@ widened = "fsl-replay-certificate-check"
 
 [[item]]
 item = "fsl_replay_spine::admitted::context_of"
-widened = "fsl-replay-engine"
-
-[[item]]
-item = "fsl_replay_spine::application::CheckedClosureHandleExt"
-widened = "fsl-replay-engine"
-
-[[item]]
-item = "fsl_replay_spine::application::retain_compiled_closure"
 widened = "fsl-replay-engine"
 
 [[item]]
@@ -1394,24 +1352,9 @@ item = "fsl_replay_spine::spine::DependencyInputExt"
 widened = "fsl-replay-certificate-check"
 
 [[item]]
-item = "fsl_replay_spine::spine::call::CallSources"
-widened = "fsl-replay-clause"
-
-[[item]]
-item = "fsl_replay_spine::spine::call::CallSources::model_limits"
-widened = "fsl-replay-clause"
-
-[[item]]
-item = "fsl_replay_spine::spine::call::CallSources::package_name"
-widened = "fsl-replay-clause"
-
-[[item]]
-item = "fsl_replay_spine::spine::call::CallSources::packages"
-widened = "fsl-replay-clause"
-
-[[item]]
 item = "fsl_replay_spine::spine::call::RunRefusalExt"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_spine::spine::call::Selected"
@@ -1440,6 +1383,7 @@ widened = "fsl-replay-clause"
 [[item]]
 item = "fsl_replay_spine::spine::call::convert_outcome"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay", "fsl-replay-engine"]
 
 [[item]]
 item = "fsl_replay_spine::spine::call::convert_outcome_resolving"
@@ -1451,7 +1395,7 @@ widened = "fsl-replay-clause"
 
 [[item]]
 item = "fsl_replay_spine::spine::call::run_reading"
-widened = "fsl-replay-settle"
+widened = "fsl-replay-engine"
 
 [[item]]
 item = "fsl_replay_spine::spine::call::select"
@@ -1462,12 +1406,13 @@ item = "fsl_replay_spine::spine::call::temporal_run"
 widened = "fsl-replay-clause"
 
 [[item]]
-item = "fsl_replay_spine::spine::call::with_admitted_call"
+item = "fsl_replay_spine::spine::call::evaluate_snapshot_call"
 widened = "fsl-replay-clause"
 
 [[item]]
 item = "fsl_replay_spine::spine::call_requirements::CallRequirementsExt"
 widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_spine::spine::call_requirements::associate"
@@ -1591,7 +1536,8 @@ widened = "fsl-replay-settle"
 
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::CheckControls"
-widened = "fsl-replay-clause"
+widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay", "fsl-replay-certificate-check"]
 
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::CheckControls::continue_protocol_refusals"
@@ -1607,11 +1553,13 @@ widened = "fsl-replay-certificate-check"
 
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::CheckControls::function_modes"
-widened = "fsl-replay-clause"
+widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-certificate-check"]
 
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::CheckedUnitExt"
 widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay-engine"]
 
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::EmittedUnitExt"
@@ -1619,19 +1567,22 @@ widened = "fsl-replay-engine"
 
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::check_controlled"
-widened = "fsl-replay-clause"
+widened = "fsl-replay-engine"
 
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::check_for_continuation"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::check_units_controlled"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::parse_for_continuation"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt"
@@ -1648,6 +1599,7 @@ widened = "fsl-replay-clause"
 [[item]]
 item = "fsl_replay_spine::spine::native_result::item_record"
 widened = "fsl-replay-outcome"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_spine::spine::native_result::temporal::contradiction_wire"
@@ -1664,6 +1616,7 @@ widened = "fsl-replay-clause"
 [[item]]
 item = "fsl_replay_spine::spine::native_result::temporal::undefined_cause"
 widened = "fsl-replay-certificate-check"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_spine::spine::native_result::temporal::verdict_wire"
@@ -1836,10 +1789,12 @@ widened = "fsl-replay-clause"
 [[item]]
 item = "fsl_replay_spine::spine::run_value::unit_bound_defect"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay"]
 
 [[item]]
 item = "fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt"
 widened = "fsl-replay-clause"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_spine::spine::temporal_verdict::trace_refusal"
@@ -1966,22 +1921,27 @@ widened = "fsl-replay-engine"
 [[item]]
 item = "fsl_replay_certificate_check::execute::recompile::Recompiled"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_certificate_check::execute::recompile::Recompiled::checked"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_certificate_check::execute::recompile::Recompiled::declaring"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_certificate_check::execute::recompile::Recompiled::emitted"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_certificate_check::execute::recompile::Recompiled::model_limits"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_certificate_check::execute::recompile::Recompiled::own"
@@ -1990,10 +1950,12 @@ widened = "fsl-replay-engine"
 [[item]]
 item = "fsl_replay_certificate_check::execute::recompile::Recompiled::package"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_certificate_check::execute::recompile::Recompiled::packages"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_certificate_check::execute::recompile::recompile"
@@ -2006,10 +1968,12 @@ widened = "fsl-replay-engine"
 [[item]]
 item = "fsl_replay_certificate_check::execute::recompile::request_limits"
 widened = "fsl-replay-engine"
+also_called_by = ["fsl-replay-clause"]
 
 [[item]]
 item = "fsl_replay_certificate_check::execute::refusal::ReplayAllocation"
 widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay-outcome"]
 
 [[item]]
 item = "fsl_replay_certificate_check::execute::refusal::fault"

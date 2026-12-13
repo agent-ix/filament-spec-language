@@ -26,7 +26,7 @@ pub fn grant() -> DiagnosticGrant {
     }
 }
 
-pub fn with_stop(stop: DiagnosticStop) -> TerminalRecord {
+pub fn with_stop<A>(stop: DiagnosticStop) -> TerminalStorage<A> {
     let grant = grant();
     let owner = grant.budget(&filament_exact::Cancel::new());
     let reservation = crate::DiagnosticStreamReservation::new(&owner).unwrap();
@@ -36,7 +36,7 @@ pub fn with_stop(stop: DiagnosticStop) -> TerminalRecord {
         cause,
         usage: owner.usage(),
     });
-    TerminalRecord::from_value(
+    TerminalStorage::<A>::from_value(
         RequestIndex::new(0),
         TerminalValue::Proved {
             basis: ProofBasis::BoundedComplete { depth: 1 },
@@ -164,7 +164,7 @@ fn diagnostic_budget_reservation_funds_one_shared_recording_observation() {
     ));
 }
 
-pub fn source(record: TerminalRecord) -> BackendProviderSource {
+pub fn source<A>(record: TerminalStorage<A>) -> BackendProviderSource<A> {
     BackendProviderSource {
         backend_identity: "en-1".into(),
         items: vec![record],
@@ -175,7 +175,7 @@ pub fn source(record: TerminalRecord) -> BackendProviderSource {
 #[test]
 fn empty_incomplete_original_cause_payload_cannot_bypass_input_bound() {
     let make = |value: String| {
-        source(with_stop(DiagnosticStop::Refused(Box::new(
+        source(with_stop::<std::convert::Infallible>(DiagnosticStop::Refused(Box::new(
             fsl_foundation::diagnostic::RefusalRecord::new(
                 CatalogCode::new("invalid_runtime_input", "invalid-value"),
                 std::collections::BTreeMap::from([("path", value)]),
@@ -214,7 +214,7 @@ fn deep_original_kernel_keys_use_admitted_borrowed_measurement_at_exact_input_bo
     for _ in 0..512 {
         key = NodeKey::new("model", vec![filament_exact::PathSegment::Node(key)], 0).unwrap();
     }
-    let input = source(with_stop(DiagnosticStop::KernelRefused(
+    let input = source(with_stop::<std::convert::Infallible>(DiagnosticStop::KernelRefused(
         filament_exact::Refusal::ForeignReference {
             required: filament_exact::UniverseId::new(key.clone()),
             supplied: filament_exact::UniverseId::new(key),

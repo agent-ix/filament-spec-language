@@ -29,7 +29,7 @@
 //! S3's (`CheckedRefinement::property_form`), and its obligation identity is
 //! the request writer's (`fsl_route::deadlock::ModelRefinementItem`).
 
-use fsl_replay_base::model_check::settle::record::ModelCheckRecordExt as _;
+use crate::model_check::settle::record::ModelCheckRecordExt as _;
 use fsl_replay_base::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;

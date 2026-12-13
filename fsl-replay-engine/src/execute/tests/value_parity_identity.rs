@@ -344,24 +344,24 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
             .obligation_identity
             .clone();
         let envelope_source = match wire.source.clone() {
-            fsl_replay_base::witness::ReplaySource::Witness(witness) => fsl_replay_base::witness::EnvelopeSource::Witness(witness),
-            fsl_replay_base::witness::ReplaySource::Input(assignments) => fsl_replay_base::witness::EnvelopeSource::Input(assignments),
-            fsl_replay_base::witness::ReplaySource::ClaimFree => {
+            fsl_replay_base::result::ReplaySource::Witness(witness) => fsl_replay_base::witness::EnvelopeSource::Witness(witness),
+            fsl_replay_base::result::ReplaySource::Input(assignments) => fsl_replay_base::witness::EnvelopeSource::Input(assignments),
+            fsl_replay_base::result::ReplaySource::ClaimFree => {
                 panic!("value-parity packets cannot carry a claim-free source")
             }
-            fsl_replay_base::witness::ReplaySource::ObservedTemporal(_) => {
+            fsl_replay_base::result::ReplaySource::ObservedTemporal(_) => {
                 panic!("value-parity packets cannot carry observed temporal sources")
             }
-            fsl_replay_base::witness::ReplaySource::ModelGraph(_) => {
+            fsl_replay_base::result::ReplaySource::ModelGraph(_) => {
                 panic!("value-parity packets cannot carry state-graph sources")
             }
-            fsl_replay_base::witness::ReplaySource::ProtocolAnalysis(_) => {
+            fsl_replay_base::result::ReplaySource::ProtocolAnalysis(_) => {
                 panic!("value-parity packets cannot carry protocol analysis sources")
             }
-            fsl_replay_base::witness::ReplaySource::Hybrid(_) => {
+            fsl_replay_base::result::ReplaySource::Hybrid(_) => {
                 panic!("value-parity packets cannot carry hybrid sources")
             }
-            fsl_replay_base::witness::ReplaySource::ModelTrace => {
+            fsl_replay_base::result::ReplaySource::ModelTrace => {
                 panic!("value-parity packets cannot carry model-trace sources")
             }
         };

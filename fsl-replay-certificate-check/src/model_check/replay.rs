@@ -1010,7 +1010,7 @@ pub fn preflight_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexampl
 /// #[trace("FR-071-AC-34")]
 /// fn force_typed_target<'a>(
 ///     mut input: TraceInput<'a, TemporalCounterexample>,
-///     package: &CheckedPackage,
+///     package: &fsl_replay_certificate_check::execute::recompile::Recompiled,
 /// ) {
 ///     input.typed_target = true;
 ///     let _ = check_model_trace(input, package);
@@ -1026,8 +1026,9 @@ pub fn preflight_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexampl
 #[implements("FR-1051-AC-4", "FR-1051-AC-20")]
 pub fn check_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     input: TraceInput<'_, P>,
-    package: &CheckedPackage,
+    compiled: &crate::execute::recompile::Recompiled,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let package = compiled.package_for(&input.compilation.0)?;
     let TraceInput {
         subject,
         envelope,
@@ -1531,7 +1532,7 @@ pub fn preflight_protocol_trace<
 /// #[trace("FR-071-AC-34")]
 /// fn discard_occurrence<'a>(
 ///     mut input: ProtocolInput<'a, TemporalCounterexample<ProtocolTransition>>,
-///     package: &CheckedPackage,
+///     package: &fsl_replay_certificate_check::execute::recompile::Recompiled,
 /// ) {
 ///     input.protocol_occurrence = None;
 ///     let _ = check_protocol_trace(input, package);
@@ -1543,8 +1544,9 @@ pub fn check_protocol_trace<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
 >(
     input: ProtocolInput<'_, P>,
-    package: &CheckedPackage,
+    compiled: &crate::execute::recompile::Recompiled,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let package = compiled.package_for(&input.compilation.0)?;
     let ProtocolInput {
         subject,
         envelope,

@@ -657,6 +657,38 @@ fn without_source_observation_documents(mut wire: ReplayRequestWire) -> ReplayRe
     wire
 }
 
+#[trace("FR-071-AC-7")]
+#[test]
+fn hidden_recompiles_refuse_another_route_or_allowance_before_parsing() {
+    use fsl_replay_certificate_check::execute::recompile::{
+        recompile_with_temporal_selections_and_counter, NoopParseCallCounter,
+        reset_noop_parse_calls, noop_parse_call_count,
+    };
+    use fsl_replay_certificate_check::request::{decoder, ReplayRequestRefusal};
+    let limits = ReplayLimits::default();
+    let source = decoder::decode(p(3), limits).expect("source request");
+    let package = decoder::decode_package_route(p(3), limits).expect("package route");
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let admitted = request_limits(source.stage_limits(), source.accounting_limits(), limits)
+        .expect("admitted limits");
+    let mut other = admitted;
+    other.replay.input_bytes += 1;
+    let mut changed = admitted;
+    changed.spine.source.tokens = 1;
+    for (request, caller) in [(&source, other), (&source, changed), (&package, admitted)] {
+        reset_noop_parse_calls();
+        let first = super::recompile::<fsl_package::UseEmissionBudget>(request, &packages, &caller);
+        let second = recompile_with_temporal_selections_and_counter::<fsl_package::UseEmissionBudget, _>(
+            request, &packages, &caller, &[], &mut NoopParseCallCounter,
+        );
+        for result in [first, second] {
+            assert!(matches!(result, Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))));
+        }
+        assert_eq!(noop_parse_call_count(), 0);
+    }
+    assert!(super::recompile::<fsl_package::UseEmissionBudget>(&source, &packages, &admitted).is_ok());
+}
+
 fn recompile_wire(wire: ReplayRequestWire) -> Result<(), ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let replay_limits = ReplayLimits::default();

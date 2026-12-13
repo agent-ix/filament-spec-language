@@ -523,13 +523,13 @@ normal = [
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-eval", "filament-exact", "filament-semantic-value", "fsl-eval",
     "fsl-foundation", "fsl-package", "fsl-package-base", "fsl-replay-base",
-    "fsl-replay-certificate-check", "fsl-replay-outcome", "fsl-semantics",
+    "fsl-replay-certificate-check", "fsl-replay-outcome", "fsl-replay-settle", "fsl-semantics",
 ]
 exact_normal = [
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-eval", "filament-exact", "filament-semantic-value", "fsl-eval",
     "fsl-foundation", "fsl-package", "fsl-package-base", "fsl-replay-base",
-    "fsl-replay-certificate-check", "fsl-replay-outcome", "fsl-semantics",
+    "fsl-replay-certificate-check", "fsl-replay-outcome", "fsl-replay-settle", "fsl-semantics",
     "ix-trace-rs", "num-bigint", "num-integer", "num-traits",
     "serde", "serde_json", "thiserror",
 ]

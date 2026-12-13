@@ -1044,7 +1044,7 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-        record.value.native_value()
+        record.value().native_value()
     else {
         panic!("the safety rejection must retain its original typed locus: {record:?}");
     };

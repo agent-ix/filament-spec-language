@@ -2,6 +2,7 @@
 //! Box and native-source custody at the hyper terminal retention boundary.
 
 use fsl_replay_base::proof_result::*;
+use crate::TerminalRecord;
 use fsl_replay_base::model_check::hyper_outcome::BoundCovers;
 use crate::model_check::hyper_settle::{LimitOrigin, UsedLimit};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};

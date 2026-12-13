@@ -12,14 +12,14 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn native_item(
-    terminal: &mut fsl_replay_base::proof_result::TerminalRecord,
+    terminal: &mut fsl_replay_settle::TerminalRecord,
     diagnostics: Vec<fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic>,
 ) -> Value {
     typed_item(terminal, diagnostics, true)
 }
 
 fn typed_item(
-    terminal: &mut fsl_replay_base::proof_result::TerminalRecord,
+    terminal: &mut fsl_replay_settle::TerminalRecord,
     diagnostics: Vec<fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic>,
     nest_terminal_members: bool,
 ) -> Value {
@@ -74,7 +74,8 @@ fn analyze_document(item: Value) -> Value {
 #[test]
 fn recording_identity_echo_without_result_payload_is_not_a_result_entry() {
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalRecord};
+    use fsl_replay_settle::TerminalRecord;
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, };
     use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use fsl_foundation::diagnostic::CatalogCode;
 
@@ -137,7 +138,8 @@ fn recording_identity_echo_without_result_payload_is_not_a_result_entry() {
 
 fn evidence_item(selection: bool) -> Value {
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalRecord};
+    use fsl_replay_settle::TerminalRecord;
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, };
     use fsl_replay_base::outcome::{diagnostic::OutcomeDiagnostic, locus::OutcomeLocus};
     use fsl_foundation::diagnostic::CatalogCode;
     let pointer = if selection {
@@ -348,7 +350,7 @@ fn recording_lifecycle_evidence_uses_nested_terminal_and_exact_document_correlat
 fn recording_disposition_serializes_its_diagnostic_in_the_record_and_reads_back() {
     use fsl_replay_base::outcome::locus::OutcomeLocus;
     let pointer = "/request/items/0/recording/selection";
-    let mut terminal = fsl_replay_base::proof_result::TerminalRecord::disposition_invalid_request(
+    let mut terminal = fsl_replay_settle::TerminalRecord::disposition_invalid_request(
         fsl_foundation::RequestIndex::new(0),
         fsl_foundation::diagnostic::CatalogCode::new("invalid-request", "invalid-value"),
         [("member".to_owned(), json!(pointer))]
@@ -399,7 +401,8 @@ fn recording_disposition_serializes_its_diagnostic_in_the_record_and_reads_back(
 fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_context_for_accounting_omission(
 ) {
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalRecord};
+    use fsl_replay_settle::TerminalRecord;
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, };
     use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 
     use fsl_foundation::diagnostic::CatalogCode;
@@ -497,7 +500,7 @@ fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_contex
 fn recording_acquisition_display_requires_exact_disposition_accounting_and_carrying_failure_frame()
 {
     use fsl_foundation::RequestIndex;
-    use fsl_replay_base::proof_result::TerminalRecord;
+    use fsl_replay_settle::TerminalRecord;
     use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use fsl_foundation::diagnostic::CatalogCode;
     let detail = json!({"pointer":"/obligations/0/bad~0~1member","locus":"/items/0"})
@@ -600,7 +603,7 @@ fn recording_acquisition_display_requires_exact_disposition_accounting_and_carry
 
 fn unsupported_item() -> Value {
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_base::proof_result::TerminalRecord;
+    use fsl_replay_settle::TerminalRecord;
     use fsl_foundation::diagnostic::CatalogCode;
     let mut terminal = TerminalRecord::disposition_unsupported_by(
         RequestIndex::new(0),
@@ -718,7 +721,8 @@ fn complete_outcome_reader_preserves_entry_pointer_and_outer_locus_before_schema
 #[test]
 fn incremental_prefix_omission_requires_its_own_native_incomplete_terminal() {
     use crate::outcome::ConformancePrefixOutput;
-    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalRecord};
+    use fsl_replay_settle::TerminalRecord;
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, };
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_foundation::{BackendId, Code, RequestIndex};
     let prefix = || ConformancePrefixOutput {

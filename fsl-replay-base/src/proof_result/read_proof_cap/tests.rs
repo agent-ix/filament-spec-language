@@ -35,7 +35,7 @@ pub fn basis_buffer(value: &TerminalValue) -> *const AppliedReduction {
     reductions.as_ptr()
 }
 
-pub fn with_stream(record: TerminalRecord) -> TerminalRecord {
+pub fn with_stream<A>(record: crate::proof_result::TerminalStorage<A>) -> crate::proof_result::TerminalStorage<A> {
     use fsl_foundation::budget::{DiagnosticGrant, DiagnosticWarningStream};
     let grant = DiagnosticGrant {
         retained_bytes: 4096,
