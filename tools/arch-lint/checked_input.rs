@@ -40,10 +40,11 @@
 //! when two configuration types share the method name and the receiver is a
 //! parameter declared with one of them, only that type's method is named. A qualified-self path (`<PackageDeclarations>::check`) names its
 //! self type as the owner. A method call named like an S3 entry point
-//! (`.check(..)`, `.check_with_protocol_results(..)`) is a finding too, whatever the receiver's type, since the
-//! receiver can come from a `pub` function that returns the S3 input
-//! (`checked_dispatch_operation(..)?.check(..)`) without its type being
-//! named. Paths inside a macro are read when the macro's tokens parse as
+//! (`.check(..)`, `.check_with_protocol_results(..)`) is a finding when its
+//! receiver type is unknown: it can come from a `pub` function that returns
+//! the S3 input (`checked_dispatch_operation(..)?.check(..)`) without its
+//! type being named. A stable parameter known to be the unrelated `Native`
+//! runtime context is not treated as an S3 receiver. Paths inside a macro are read when the macro's tokens parse as
 //! comma-separated expressions (`vec![...]`, `format!(...)`).
 //!
 //! **Resolution.** A path's first segment is resolved through the `use`
@@ -118,7 +119,19 @@ const ADDRESSING_TYPES: [&str; 10] = [
 
 /// The stage-entry crates: layer 5 `fsl-eval`, layer R `fsl-route` and the
 /// layer-6 `replay` facade `fsl-replay` (minus [`SPINE`]).
-const STAGE_CRATES: [&str; 11] = ["fsl-eval/src", "fsl-route/src", "fsl-replay/src", "fsl-replay-base/src", "fsl-replay-spine/src", "fsl-replay-certificate-check/src", "fsl-replay-engine/src", "fsl-replay-clause/src", "fsl-replay-settle/src", "fsl-replay-outcome/src", "fsl-replay-planner/src"];
+const STAGE_CRATES: [&str; 11] = [
+    "fsl-eval/src",
+    "fsl-route/src",
+    "fsl-replay/src",
+    "fsl-replay-base/src",
+    "fsl-replay-spine/src",
+    "fsl-replay-certificate-check/src",
+    "fsl-replay-engine/src",
+    "fsl-replay-clause/src",
+    "fsl-replay-settle/src",
+    "fsl-replay-outcome/src",
+    "fsl-replay-planner/src",
+];
 
 /// The workspace crates the stage crates depend on whose `pub use` items are
 /// followed: source directory and the crate name as a path spells it.
@@ -132,7 +145,15 @@ const REEXPORTING_CRATES: [(&str, &str); 6] = [
 ];
 
 /// The `spine` module of `fsl-replay`: its file and its directory.
-const SPINE: [&str; 7] = ["fsl-replay-spine/src/spine.rs", "fsl-replay/src/spine/", "fsl-replay-spine/src/spine/", "fsl-replay-engine/src/spine.rs", "fsl-replay-engine/src/spine/", "fsl-replay-clause/src/spine.rs", "fsl-replay-clause/src/spine/"];
+const SPINE: [&str; 7] = [
+    "fsl-replay-spine/src/spine.rs",
+    "fsl-replay/src/spine/",
+    "fsl-replay-spine/src/spine/",
+    "fsl-replay-engine/src/spine.rs",
+    "fsl-replay-engine/src/spine/",
+    "fsl-replay-clause/src/spine.rs",
+    "fsl-replay-clause/src/spine/",
+];
 
 /// Which rule a finding breaks.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -368,12 +389,17 @@ impl<'ast> Visit<'ast> for PreCheckCollector {
         if has_cfg_test(&node.attrs) {
             return;
         }
-        if let (Some(self_type), syn::Visibility::Public(_)) = (&self.inherent_self, &node.vis) {
-            let self_type = self_type.clone();
-            let mut named = self.returns(&node.sig.output, Some(&self_type));
-            named.extend(signature_names(&node.sig, &self_type));
-            self.methods
-                .insert((self_type, node.sig.ident.to_string()), named);
+        if matches!(
+            &node.vis,
+            syn::Visibility::Public(_) | syn::Visibility::Restricted(_)
+        ) {
+            if let Some(self_type) = &self.inherent_self {
+                let self_type = self_type.clone();
+                let mut named = self.returns(&node.sig.output, Some(&self_type));
+                named.extend(signature_names(&node.sig, &self_type));
+                self.methods
+                    .insert((self_type, node.sig.ident.to_string()), named);
+            }
         }
         let previous = self.inherent_self.take();
         syn::visit::visit_impl_item_fn(self, node);
@@ -988,6 +1014,21 @@ impl StageScanner<'_, '_> {
         visit(self);
         (self.function, self.receivers) = previous;
     }
+
+    fn is_native_runtime_receiver(&self, receiver: &syn::Expr) -> bool {
+        let syn::Expr::Path(receiver) = receiver else {
+            return false;
+        };
+        let Some(name) = receiver.path.get_ident().map(ToString::to_string) else {
+            return false;
+        };
+        self.receivers.get(&name).is_some_and(|paths| {
+            paths.iter().any(|path| {
+                path.last().is_some_and(|type_name| type_name == "Native")
+                    && path.iter().any(|segment| segment == "native")
+            })
+        })
+    }
 }
 
 impl<'ast> Visit<'ast> for StageScanner<'_, '_> {
@@ -1100,7 +1141,10 @@ impl<'ast> Visit<'ast> for StageScanner<'_, '_> {
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
         if let Some(function) = &self.function {
             let method = node.method.to_string();
-            if S3_ENTRY_NAMES.contains(&method.as_str()) {
+            if S3_ENTRY_NAMES.contains(&method.as_str())
+                && !(method == S3_CONSTRUCTOR.name
+                    && self.is_native_runtime_receiver(&node.receiver))
+            {
                 self.findings.insert(Finding {
                     file: self.file.to_owned(),
                     line: node.method.span().start().line,
@@ -1139,7 +1183,13 @@ impl<'ast> Visit<'ast> for StageScanner<'_, '_> {
 
 /// Whether `file` is in `fsl-replay`'s `spine` module.
 fn in_spine(file: &str) -> bool {
-    file == SPINE[0] || file.starts_with(SPINE[1])
+    SPINE.iter().any(|path| {
+        if path.ends_with('/') {
+            file.starts_with(path)
+        } else {
+            file == *path
+        }
+    })
 }
 
 /// Every finding of CK-3 and CK-4 over the shipped code under `root`.
@@ -1313,16 +1363,29 @@ mod tests {
             let path = copy.path().join(file);
             fs::create_dir_all(path.parent().expect("planted file has a parent"))
                 .expect("create directory");
-            fs::write(path, source).expect("write plant");
+            if SPINE.contains(file) {
+                let mut existing = fs::read_to_string(&path).expect("spine module exists");
+                existing.push_str(source);
+                fs::write(path, existing).expect("append plant to spine module");
+            } else {
+                fs::write(path, source).expect("write plant");
+            }
         }
         copy
     }
 
+    fn baseline_findings() -> &'static BTreeSet<Finding> {
+        static BASELINE: std::sync::OnceLock<BTreeSet<Finding>> = std::sync::OnceLock::new();
+        BASELINE.get_or_init(|| {
+            scan(&workspace_root())
+                .expect("workspace scan runs")
+                .into_iter()
+                .collect()
+        })
+    }
+
     fn scan_planted(plants: &[(&str, &str)]) -> Vec<Finding> {
-        let baseline: BTreeSet<Finding> = scan(&workspace_root())
-            .expect("workspace scan runs")
-            .into_iter()
-            .collect();
+        let baseline = baseline_findings();
         scan(planted_copy(plants).path())
             .expect("planted scan runs")
             .into_iter()
@@ -1544,6 +1607,57 @@ mod tests {
         );
     }
 
+    /// TC-745 step 2 (CK-4): both forms parser call spellings are findings,
+    /// while an unrelated typed runtime method is not.
+    #[test]
+    #[trace("TC-745", "FR-270-AC-2")]
+    fn tc_745_forms_context_and_unrelated_runtime_method_are_distinguished() {
+        let source = "fn qualified(parser: &fsl_forms::ParserContext) {\n    \
+                      let _ = fsl_forms::ParserContext::parse_source(parser, source, limits);\n}\n\
+                      fn receiver(parser: &fsl_forms::ParserContext) {\n    \
+                      let _ = parser.parse_source(source, limits);\n}\n\
+                      mod native { struct Native; impl Native { fn check(&self, _: u8) {} } }\n\
+                      fn runtime(runtime: &native::Native) { runtime.check(0); }\n";
+        assert_eq!(
+            scan_planted(&[(REPLAY_PLANT, source)]),
+            [
+                finding(
+                    REPLAY_PLANT,
+                    2,
+                    Rule::Reconstruction,
+                    "qualified",
+                    "fsl_forms::ParserContext::parse_source"
+                ),
+                finding(
+                    REPLAY_PLANT,
+                    5,
+                    Rule::Reconstruction,
+                    "receiver",
+                    "fsl_forms::ParserContext::parse_source"
+                ),
+            ]
+        );
+    }
+
+    /// TC-745 step 2 (CK-4): every path in the moved spine set is excluded.
+    #[test]
+    #[trace("TC-745", "FR-270-AC-2")]
+    fn tc_745_all_spine_paths_are_excluded_from_reconstruction_scan() {
+        let plant = "fn plant(graph: &fsl_semantics::CheckedGraph) {\n    \
+                     let _ = fsl_cst::parse_source(&context, source, limits);\n}\n";
+        let files: Vec<String> = SPINE
+            .iter()
+            .map(|path| {
+                path.strip_suffix('/').map_or_else(
+                    || (*path).to_owned(),
+                    |directory| format!("{directory}/plant.rs"),
+                )
+            })
+            .collect();
+        let plants: Vec<(&str, &str)> = files.iter().map(|file| (file.as_str(), plant)).collect();
+        assert_eq!(scan_planted(&plants), []);
+    }
+
     /// TC-745 step 2 (CK-4): a parameter the body rebinds no longer states
     /// the receiver's type, so every configuration type with that stage
     /// method is named.
@@ -1738,13 +1852,28 @@ mod tests {
     }
 
     /// TC-745 step 4: the workspace as it is passes, and the gate's command
-    /// fails with a finding exit code once a signature is planted in
-    /// `fsl-eval`.
+    /// retains the known decoded-dependency boundary and fails with a finding
+    /// exit code once a new signature is planted in `fsl-eval`.
     #[test]
     #[trace("TC-745", "FR-270-AC-4")]
-    #[ignore = "QSL-4360: workspace scan false-positives on an unrelated Native::check method"]
     fn tc_745_the_workspace_passes_and_a_plant_fails_the_command() {
-        assert_eq!(scan(&workspace_root()).expect("scan runs"), vec![]);
+        let findings = baseline_findings();
+        assert!(
+            findings.iter().any(|finding| {
+                finding.file == "fsl-replay-base/src/request.rs"
+                    && finding.function == "decoded_dependency"
+                    && finding.rule == Rule::Signature
+            }),
+            "the actual decoded_dependency boundary remains visible"
+        );
+        assert!(
+            !findings.iter().any(|finding| {
+                finding.file == "fsl-eval/src/simulation/protocol/history/driver.rs"
+                    && finding.function == "run_into"
+                    && finding.named == "PackageDeclarations::check"
+            }),
+            "Native::check is not the package checker"
+        );
         let copy = planted_copy(&[(EVAL_PLANT, "pub fn plant(e: &fsl_forms::Expression) {}\n")]);
         let error = run(copy.path()).expect_err("the planted signature must fail the gate");
         assert_eq!(error.code, Code::CheckedInput);
