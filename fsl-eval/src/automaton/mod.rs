@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Facade for the source-free property automata in `fsl-eval-kernel`.
 
 mod capture_vector;

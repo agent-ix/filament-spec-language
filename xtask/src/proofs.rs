@@ -14,6 +14,8 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use ix_trace_rs::implements;
+
 use crate::error::{Error, Result};
 use crate::Outcome;
 
@@ -190,27 +192,20 @@ pub(crate) fn proof_packages(cargo: &OsStr, workspace_root: &Path) -> Result<Vec
 
 /// Whether a Rust source under `directory` has a line that starts a harness
 /// attribute. Build output and hidden directories are not sources.
+#[implements("FR-356-AC-10")]
 fn holds_harness(directory: &Path) -> Result<bool> {
-    let entries = fs::read_dir(directory).map_err(|error| Error::io(directory, error))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| Error::io(directory, error))?;
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(|error| Error::io(&path, error))?;
-        let skipped = path
+    use arch_lint::walk::{self, Kind};
+
+    let sources = walk::rs_files(directory, |path, kind| match kind {
+        Kind::Dir => !path
             .file_name()
-            .and_then(OsStr::to_str)
-            .is_none_or(|name| name == "target" || name.starts_with('.'));
-        if skipped || file_type.is_symlink() {
-            continue;
-        }
-        let holds = if file_type.is_dir() {
-            holds_harness(&path)?
-        } else if path.extension() == Some(OsStr::new("rs")) {
-            file_holds_harness(&path)?
-        } else {
-            false
-        };
-        if holds {
+            .is_some_and(|name| name == "target" || name.to_string_lossy().starts_with('.')),
+        Kind::File => walk::is_rs(path),
+        Kind::Symlink => false,
+    })
+    .map_err(|error| Error::io(error.path, error.source))?;
+    for source in sources {
+        if file_holds_harness(&source)? {
             return Ok(true);
         }
     }

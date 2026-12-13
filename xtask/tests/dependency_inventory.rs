@@ -3,10 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ix_trace_rs::trace;
+use arch_lint::walk::ModuleLocation;
+use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 use syn::visit::Visit;
 
@@ -115,14 +117,28 @@ struct Imports {
 
 impl Imports {
     fn read(&mut self, path: &str, source: &str) {
-        let file = syn::parse_file(source).unwrap_or_else(|error| panic!("{path}: {error}"));
-        if is_never_compiled(&file.attrs) {
+        self.read_with_guard(path, source, false, SourceKind::File);
+    }
+
+    fn read_with_guard(
+        &mut self,
+        path: &str,
+        source: &str,
+        inherited_verifier_cfg: bool,
+        kind: SourceKind,
+    ) {
+        let syntax = parse_source(source, kind).unwrap_or_else(|error| panic!("{path}: {error}"));
+        if is_never_compiled(syntax.attributes()) {
             return;
         }
         let previous_source_path = std::mem::replace(&mut self.source_path, path.to_owned());
         let previous_verifier_cfg = self.verifier_cfg;
-        self.verifier_cfg |= has_verus_keep_ghost_cfg(&file.attrs);
-        self.visit_file(&file);
+        self.verifier_cfg |=
+            inherited_verifier_cfg || has_verus_keep_ghost_cfg(syntax.attributes());
+        match &syntax {
+            SourceSyntax::File(file) => self.visit_file(file),
+            SourceSyntax::Expression(expression) => self.visit_expr(expression),
+        }
         self.verifier_cfg = previous_verifier_cfg;
         self.source_path = previous_source_path;
     }
@@ -305,6 +321,7 @@ fn item_attributes(item: &syn::Item) -> Option<&[syn::Attribute]> {
         syn::Item::Fn(item) => &item.attrs,
         syn::Item::Impl(item) => &item.attrs,
         syn::Item::Mod(item) => &item.attrs,
+        syn::Item::Macro(item) => &item.attrs,
         syn::Item::Static(item) => &item.attrs,
         syn::Item::Struct(item) => &item.attrs,
         syn::Item::Trait(item) => &item.attrs,
@@ -323,27 +340,606 @@ fn has_verus_keep_ghost_cfg(attributes: &[syn::Attribute]) -> bool {
     })
 }
 
-/// The Rust sources of the package in `directory`: its target directories and
-/// build script, without the packages nested inside them.
+/// All authored Rust sources of the package in `directory`, including flat
+/// target roots, tests and build scripts, without nested packages or output.
 fn package_sources(directory: &Path) -> Vec<PathBuf> {
-    fn walk(path: &Path, found: &mut Vec<PathBuf>) {
-        if path.is_file() {
-            if path.extension().is_some_and(|extension| extension == "rs") {
-                found.push(path.to_path_buf());
+    use arch_lint::walk::{self, Kind};
+
+    // Some members put lib.rs and main.rs beside Cargo.toml, rather than
+    // under src/. Keep test and verifier sources too: this inventory covers
+    // imports under every cfg, not only a production module tree.
+    walk::rs_files(directory, |path, kind| match kind {
+        Kind::Dir => {
+            !path.join("Cargo.toml").is_file()
+                && !path
+                    .file_name()
+                    .is_some_and(|name| name == "target" || name.to_string_lossy().starts_with('.'))
+        }
+        Kind::File => walk::is_rs(path),
+        Kind::Symlink => false,
+    })
+    .unwrap_or_else(|error| panic!("{}: {}", error.path.display(), error.source))
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn source_inventory_includes_flat_targets_and_all_cfgs_but_not_nested_packages() {
+    let directory = tempfile::tempdir().expect("source inventory fixture");
+    for file in [
+        "lib.rs",
+        "main.rs",
+        "checks.rs",
+        "src/conditional.rs",
+        "tests/it/case.rs",
+        "nested/src/lib.rs",
+        "target/generated.rs",
+    ] {
+        let path = directory.path().join(file);
+        fs::create_dir_all(path.parent().expect("source directory")).unwrap();
+        fs::write(path, "").unwrap();
+    }
+    fs::write(directory.path().join("Cargo.toml"), "[package]\n").unwrap();
+    fs::write(directory.path().join("nested/Cargo.toml"), "[package]\n").unwrap();
+    let sources: BTreeSet<_> = package_sources(directory.path())
+        .into_iter()
+        .map(|path| path.strip_prefix(directory.path()).unwrap().to_path_buf())
+        .collect();
+    assert_eq!(
+        sources,
+        BTreeSet::from([
+            PathBuf::from("lib.rs"),
+            PathBuf::from("main.rs"),
+            PathBuf::from("checks.rs"),
+            PathBuf::from("src/conditional.rs"),
+            PathBuf::from("tests/it/case.rs"),
+        ])
+    );
+}
+
+/// Grammar context supplied by the actual Rust include occurrence.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum SourceKind {
+    File,
+    Expression,
+    Statement,
+}
+
+enum SourceSyntax {
+    File(syn::File),
+    Expression(syn::Expr),
+}
+
+impl SourceSyntax {
+    fn attributes(&self) -> &[syn::Attribute] {
+        match self {
+            Self::File(file) => &file.attrs,
+            Self::Expression(expression) => expression_attributes(expression),
+        }
+    }
+}
+
+fn parse_source(source: &str, kind: SourceKind) -> syn::Result<SourceSyntax> {
+    let syntax = match kind {
+        SourceKind::File => syn::parse_file(source).map(SourceSyntax::File),
+        SourceKind::Expression => syn::parse_str(source).map(SourceSyntax::Expression),
+        SourceKind::Statement => match syn::parse_file(source) {
+            Ok(file) => Ok(SourceSyntax::File(file)),
+            Err(mut items_error) => match syn::parse_str(source) {
+                Ok(expression) => Ok(SourceSyntax::Expression(expression)),
+                Err(expression_error) => {
+                    items_error.combine(expression_error);
+                    Err(items_error)
+                }
+            },
+        },
+    }?;
+    if let SourceSyntax::Expression(expression @ syn::Expr::Verbatim(_)) = &syntax {
+        return Err(syn::Error::new_spanned(
+            expression,
+            "unsupported verbatim include expression",
+        ));
+    }
+    Ok(syntax)
+}
+
+/// Attributes on the expression itself, not those of a nested operand.
+fn expression_attributes(expression: &syn::Expr) -> &[syn::Attribute] {
+    match expression {
+        syn::Expr::Array(node) => &node.attrs,
+        syn::Expr::Assign(node) => &node.attrs,
+        syn::Expr::Async(node) => &node.attrs,
+        syn::Expr::Await(node) => &node.attrs,
+        syn::Expr::Binary(node) => &node.attrs,
+        syn::Expr::Block(node) => &node.attrs,
+        syn::Expr::Break(node) => &node.attrs,
+        syn::Expr::Call(node) => &node.attrs,
+        syn::Expr::Cast(node) => &node.attrs,
+        syn::Expr::Closure(node) => &node.attrs,
+        syn::Expr::Const(node) => &node.attrs,
+        syn::Expr::Continue(node) => &node.attrs,
+        syn::Expr::Field(node) => &node.attrs,
+        syn::Expr::ForLoop(node) => &node.attrs,
+        syn::Expr::Group(node) => &node.attrs,
+        syn::Expr::If(node) => &node.attrs,
+        syn::Expr::Index(node) => &node.attrs,
+        syn::Expr::Infer(node) => &node.attrs,
+        syn::Expr::Let(node) => &node.attrs,
+        syn::Expr::Lit(node) => &node.attrs,
+        syn::Expr::Loop(node) => &node.attrs,
+        syn::Expr::Macro(node) => &node.attrs,
+        syn::Expr::Match(node) => &node.attrs,
+        syn::Expr::MethodCall(node) => &node.attrs,
+        syn::Expr::Paren(node) => &node.attrs,
+        syn::Expr::Path(node) => &node.attrs,
+        syn::Expr::Range(node) => &node.attrs,
+        syn::Expr::RawAddr(node) => &node.attrs,
+        syn::Expr::Reference(node) => &node.attrs,
+        syn::Expr::Repeat(node) => &node.attrs,
+        syn::Expr::Return(node) => &node.attrs,
+        syn::Expr::Struct(node) => &node.attrs,
+        syn::Expr::Try(node) => &node.attrs,
+        syn::Expr::TryBlock(node) => &node.attrs,
+        syn::Expr::Tuple(node) => &node.attrs,
+        syn::Expr::Unary(node) => &node.attrs,
+        syn::Expr::Unsafe(node) => &node.attrs,
+        syn::Expr::While(node) => &node.attrs,
+        syn::Expr::Yield(node) => &node.attrs,
+        _ => &[],
+    }
+}
+
+/// Actual Cargo-target owners, separate from the physical source census.
+#[derive(Default)]
+struct SourceOwnership {
+    owners: BTreeMap<PathBuf, BTreeSet<String>>,
+    sources: BTreeMap<String, BTreeSet<OwnerSource>>,
+}
+
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+struct OwnerSource {
+    path: PathBuf,
+    target: PathBuf,
+    lexical: String,
+    verifier_cfg: bool,
+    kind: SourceKind,
+}
+
+#[derive(Clone)]
+struct OwnerModule {
+    location: ModuleLocation,
+    target: PathBuf,
+    lexical: String,
+    verifier_cfg: bool,
+    ancestry: BTreeSet<PathBuf>,
+}
+
+enum OwnerJob {
+    Items(OwnerModule, Vec<syn::Item>),
+    Expression(OwnerModule, syn::Expr),
+}
+
+struct OwnerWalk<'a> {
+    package: &'a str,
+    ownership: &'a mut SourceOwnership,
+    pending: Vec<OwnerJob>,
+}
+
+impl OwnerWalk<'_> {
+    fn read_source(
+        &mut self,
+        mut context: OwnerModule,
+        kind: SourceKind,
+        edge: &str,
+    ) -> Result<Option<OwnerJob>, String> {
+        let source = &context.location.source;
+        let content =
+            fs::read_to_string(source).map_err(|error| format!("{}: {error}", source.display()))?;
+        let syntax = parse_source(&content, kind)
+            .map_err(|error| format!("{}: {error}", source.display()))?;
+        if is_never_compiled(syntax.attributes()) {
+            return Ok(None);
+        }
+        let physical = source
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", source.display()))?;
+        if context.ancestry.contains(&physical) {
+            return Err(format!(
+                "{}: {edge} cycle at {} ({})",
+                source.display(),
+                context.lexical,
+                physical.display()
+            ));
+        }
+        context.ancestry.insert(physical.clone());
+        context.verifier_cfg |= has_verus_keep_ghost_cfg(syntax.attributes());
+        self.ownership
+            .owners
+            .entry(physical.clone())
+            .or_default()
+            .insert(self.package.to_owned());
+        self.ownership
+            .sources
+            .entry(self.package.to_owned())
+            .or_default()
+            .insert(OwnerSource {
+                path: physical,
+                target: context.target.clone(),
+                lexical: context.lexical.clone(),
+                verifier_cfg: context.verifier_cfg,
+                kind,
+            });
+        Ok(Some(match syntax {
+            SourceSyntax::File(file) => OwnerJob::Items(context, file.items),
+            SourceSyntax::Expression(expression) => OwnerJob::Expression(context, expression),
+        }))
+    }
+
+    fn schedule(&mut self, nested: NestedOwnership, context: &OwnerModule) -> Result<(), String> {
+        for include in nested.includes {
+            let Some(kind) = include.kind else {
+                return Err(format!(
+                    "{}: {}: unsupported executable include! position",
+                    context.location.source.display(),
+                    context.lexical
+                ));
+            };
+            let literal = include
+                .syntax
+                .parse_body::<syn::LitStr>()
+                .map_err(|error| {
+                    format!(
+                        "{}: {}: unsupported nonliteral include! path: {error}",
+                        context.location.source.display(),
+                        context.lexical
+                    )
+                })?;
+            let resolved = context.location.include_path(Path::new(&literal.value()));
+            // Included text owns its physical child and include bases;
+            // package, target, lexical identity and guard remain caller-owned.
+            let child = OwnerModule {
+                location: ModuleLocation::root(&resolved),
+                target: context.target.clone(),
+                lexical: context.lexical.clone(),
+                verifier_cfg: include.verifier_cfg,
+                ancestry: context.ancestry.clone(),
+            };
+            let job = self.read_source(child, kind, "include").map_err(|error| {
+                format!(
+                    "{}: include! {:?}: {error}",
+                    context.location.source.display(),
+                    literal.value()
+                )
+            })?;
+            if let Some(job) = job {
+                self.pending.push(job);
             }
-        } else if path.is_dir() && !path.join("Cargo.toml").is_file() {
-            for entry in
-                fs::read_dir(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
-            {
-                walk(&entry.expect("directory entry").path(), found);
+        }
+        for (module, verifier_cfg) in nested.modules {
+            let mut parent = context.clone();
+            parent.verifier_cfg = verifier_cfg;
+            self.pending
+                .push(OwnerJob::Items(parent, vec![syn::Item::Mod(module)]));
+        }
+        Ok(())
+    }
+}
+
+impl arch_lint::walk::ModuleVisitor for OwnerWalk<'_> {
+    type Ctx = OwnerModule;
+    type Stop = String;
+
+    fn module(
+        &mut self,
+        module: &syn::ItemMod,
+        inline: bool,
+        parent: &mut OwnerModule,
+    ) -> ControlFlow<String, arch_lint::walk::Entry<OwnerModule>> {
+        if is_never_compiled(&module.attrs) {
+            return ControlFlow::Continue(arch_lint::walk::Entry::Skip);
+        }
+        let name = module.ident.to_string();
+        let lexical = format!("{}::{name}", parent.lexical);
+        let verifier_cfg = parent.verifier_cfg || has_verus_keep_ghost_cfg(&module.attrs);
+        if inline {
+            return ControlFlow::Continue(arch_lint::walk::Entry::Inline(OwnerModule {
+                location: parent.location.inline(module),
+                target: parent.target.clone(),
+                lexical,
+                verifier_cfg,
+                ancestry: parent.ancestry.clone(),
+            }));
+        }
+        let location = match parent.location.file(module) {
+            Ok(location) => location,
+            Err(expected) => {
+                return ControlFlow::Break(format!(
+                    "{}: module {lexical} has no source file; expected {}",
+                    parent.location.source.display(),
+                    expected.display()
+                ))
+            }
+        };
+        let child = OwnerModule {
+            location,
+            target: parent.target.clone(),
+            lexical,
+            verifier_cfg,
+            ancestry: parent.ancestry.clone(),
+        };
+        match self.read_source(child, SourceKind::File, "module") {
+            Ok(Some(OwnerJob::Items(context, items))) => {
+                ControlFlow::Continue(arch_lint::walk::Entry::File(context, items))
+            }
+            Ok(Some(OwnerJob::Expression(_, _))) => {
+                ControlFlow::Break("module source is not a Rust item file".to_owned())
+            }
+            Ok(None) => ControlFlow::Continue(arch_lint::walk::Entry::Skip),
+            Err(error) => ControlFlow::Break(error),
+        }
+    }
+
+    fn item(&mut self, item: syn::Item, context: &mut OwnerModule) -> ControlFlow<String> {
+        let mut nested = NestedOwnership {
+            verifier_cfg: context.verifier_cfg,
+            ..NestedOwnership::default()
+        };
+        nested.visit_item(&item);
+        match self.schedule(nested, context) {
+            Ok(()) => ControlFlow::Continue(()),
+            Err(error) => ControlFlow::Break(error),
+        }
+    }
+
+    fn exit_module(&mut self, _: OwnerModule, _: Option<&mut OwnerModule>) -> ControlFlow<String> {
+        ControlFlow::Continue(())
+    }
+}
+
+struct RustInclude {
+    syntax: syn::Macro,
+    kind: Option<SourceKind>,
+    verifier_cfg: bool,
+}
+
+/// Find real nested code, retaining each include occurrence's grammar and guard.
+#[derive(Default)]
+struct NestedOwnership {
+    verifier_cfg: bool,
+    modules: Vec<(syn::ItemMod, bool)>,
+    includes: Vec<RustInclude>,
+}
+
+impl NestedOwnership {
+    #[implements("NFR-002-M-1")]
+    fn with_attributes(&mut self, attributes: &[syn::Attribute], visit: impl FnOnce(&mut Self)) {
+        if is_never_compiled(attributes) {
+            return;
+        }
+        let previous = self.verifier_cfg;
+        self.verifier_cfg |= has_verus_keep_ghost_cfg(attributes);
+        visit(self);
+        self.verifier_cfg = previous;
+    }
+
+    fn include(&mut self, syntax: &syn::Macro, kind: Option<SourceKind>) {
+        if syntax
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "include")
+        {
+            self.includes.push(RustInclude {
+                syntax: syntax.clone(),
+                kind,
+                verifier_cfg: self.verifier_cfg,
+            });
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for NestedOwnership {
+    #[implements("NFR-002-M-1")]
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        let attributes = item_attributes(item).unwrap_or_default();
+        self.with_attributes(attributes, |visitor| syn::visit::visit_item(visitor, item));
+    }
+
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        self.modules.push((module.clone(), self.verifier_cfg));
+    }
+
+    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        self.include(&node.mac, Some(SourceKind::File));
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_expr(&mut self, expression: &'ast syn::Expr) {
+        let attributes = expression_attributes(expression);
+        self.with_attributes(attributes, |visitor| {
+            syn::visit::visit_expr(visitor, expression)
+        });
+    }
+
+    fn visit_expr_macro(&mut self, node: &'ast syn::ExprMacro) {
+        self.include(&node.mac, Some(SourceKind::Expression));
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_stmt_macro(&mut self, node: &'ast syn::StmtMacro) {
+        self.with_attributes(&node.attrs, |visitor| {
+            visitor.include(&node.mac, Some(SourceKind::Statement))
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_local(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_impl_item_fn(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_trait_item_fn(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_impl_item_const(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_trait_item_const(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_arm(&mut self, node: &'ast syn::Arm) {
+        self.with_attributes(&node.attrs, |visitor| syn::visit::visit_arm(visitor, node));
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_variant(&mut self, node: &'ast syn::Variant) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_variant(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_field(&mut self, node: &'ast syn::Field) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_field(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_field_value(&mut self, node: &'ast syn::FieldValue) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_field_value(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_type_param(&mut self, node: &'ast syn::TypeParam) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_type_param(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_const_param(&mut self, node: &'ast syn::ConstParam) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_const_param(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_pat_type(&mut self, node: &'ast syn::PatType) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_pat_type(visitor, node)
+        });
+    }
+
+    #[implements("NFR-002-M-1")]
+    fn visit_bare_fn_arg(&mut self, node: &'ast syn::BareFnArg) {
+        self.with_attributes(&node.attrs, |visitor| {
+            syn::visit::visit_bare_fn_arg(visitor, node)
+        });
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        self.include(node, None);
+    }
+}
+
+fn source_ownership(workspace: &Path, metadata: &Value) -> Result<SourceOwnership, String> {
+    let mut ownership = SourceOwnership::default();
+    for member in array(metadata, "workspace_members") {
+        let id = member.as_str().expect("member id");
+        let package = package(metadata, id);
+        for target in array(package, "targets") {
+            let source = workspace.join(text(target, "src_path"));
+            let mut walk = OwnerWalk {
+                package: id,
+                ownership: &mut ownership,
+                pending: Vec::new(),
+            };
+            let context = OwnerModule {
+                location: ModuleLocation::root(&source),
+                target: source.clone(),
+                lexical: text(target, "name").to_owned(),
+                verifier_cfg: false,
+                ancestry: BTreeSet::new(),
+            };
+            if let Some(root) = walk.read_source(context, SourceKind::File, "module")? {
+                walk.pending.push(root);
+            }
+            while let Some(job) = walk.pending.pop() {
+                match job {
+                    OwnerJob::Items(context, items) => {
+                        if let ControlFlow::Break(error) =
+                            arch_lint::walk::walk_modules(context, items, &mut walk)
+                        {
+                            return Err(error);
+                        }
+                    }
+                    OwnerJob::Expression(context, expression) => {
+                        let mut nested = NestedOwnership {
+                            verifier_cfg: context.verifier_cfg,
+                            ..NestedOwnership::default()
+                        };
+                        nested.visit_expr(&expression);
+                        walk.schedule(nested, &context)?;
+                    }
+                }
             }
         }
     }
-    let mut found = Vec::new();
-    for part in ["src", "tests", "benches", "examples", "build.rs"] {
-        walk(&directory.join(part), &mut found);
+    for member in array(metadata, "workspace_members") {
+        let id = member.as_str().expect("member id");
+        let package = package(metadata, id);
+        let directory = Path::new(text(package, "manifest_path"))
+            .parent()
+            .expect("manifest directory");
+        let physical = package_sources(directory);
+        assert!(
+            !physical.is_empty(),
+            "{} has sources",
+            text(package, "name")
+        );
+        for source in physical {
+            let source = source
+                .canonicalize()
+                .map_err(|error| format!("{}: {error}", source.display()))?;
+            if !ownership.owners.contains_key(&source) {
+                ownership
+                    .sources
+                    .entry(id.to_owned())
+                    .or_default()
+                    .insert(OwnerSource {
+                        path: source,
+                        target: PathBuf::new(),
+                        lexical: "authored orphan".to_owned(),
+                        verifier_cfg: false,
+                        kind: SourceKind::File,
+                    });
+            }
+        }
     }
-    found
+    Ok(ownership)
 }
 
 /// Every crate a workspace member's sources import, in any target and under
@@ -353,14 +949,24 @@ fn package_sources(directory: &Path) -> Vec<PathBuf> {
 #[trace("NFR-002-M-1")]
 fn every_imported_crate_is_a_declared_and_locked_dependency() {
     let metadata = metadata();
-    let members = array(&metadata, "workspace_members");
+    let findings =
+        import_findings(&root(), &metadata).expect("Cargo-target source ownership resolves");
+    assert!(
+        findings.is_empty(),
+        "imported crates that no manifest declares: {findings:#?}"
+    );
+}
+
+fn import_findings(workspace: &Path, metadata: &Value) -> Result<Vec<String>, String> {
+    let ownership = source_ownership(workspace, metadata)?;
+    let members = array(metadata, "workspace_members");
     assert!(!members.is_empty(), "the workspace has members");
     let mut findings = Vec::new();
     for member in members {
         let id = member.as_str().expect("member id");
-        let package = package(&metadata, id);
+        let package = package(metadata, id);
         let package_name = text(package, "name");
-        let mut dependencies: BTreeSet<String> = direct_dependencies(&metadata, id)
+        let mut dependencies: BTreeSet<String> = direct_dependencies(metadata, id)
             .keys()
             .map(|name| (*name).to_owned())
             .collect();
@@ -378,16 +984,16 @@ fn every_imported_crate_is_a_declared_and_locked_dependency() {
                 "unreviewed verifier-only dependency declaration"
             );
         }
-        let directory = Path::new(text(package, "manifest_path"))
-            .parent()
-            .expect("manifest directory");
         let mut imports = Imports::default();
-        let sources = package_sources(directory);
-        assert!(!sources.is_empty(), "{} has sources", text(package, "name"));
-        for source in sources {
-            let content = fs::read_to_string(&source)
-                .unwrap_or_else(|error| panic!("{}: {error}", source.display()));
-            imports.read(&source.display().to_string(), &content);
+        for source in ownership.sources.get(id).into_iter().flatten() {
+            let content = fs::read_to_string(&source.path)
+                .map_err(|error| format!("{}: {error}", source.path.display()))?;
+            imports.read_with_guard(
+                &source.path.display().to_string(),
+                &content,
+                source.verifier_cfg,
+                source.kind,
+            );
         }
         let verifier_roots: BTreeSet<String> = verifier_only.keys().cloned().collect();
         findings.extend(
@@ -401,10 +1007,7 @@ fn every_imported_crate_is_a_declared_and_locked_dependency() {
             format!("{package_name}: verifier-only crate `{root}` is declared but not imported")
         }));
     }
-    assert!(
-        findings.is_empty(),
-        "imported crates that no manifest declares: {findings:#?}"
-    );
+    Ok(findings)
 }
 
 #[test]
@@ -498,6 +1101,785 @@ fn the_import_scan_reports_only_undeclared_crates() {
         unguarded_extern_crate.unguarded_verifier_imports,
         ["ordinary_extern.rs: `vstd` import is not under `cfg(verus_keep_ghost)`"]
     );
+}
+
+struct OwnerFixture(tempfile::TempDir);
+
+impl OwnerFixture {
+    fn new(host: &str) -> Self {
+        let fixture = Self(tempfile::tempdir().expect("owner fixture"));
+        fixture.write(
+            "Cargo.toml",
+            "[workspace]\nmembers=['host','stored','dependency']\nresolver='2'\n",
+        );
+        fixture.write("host/Cargo.toml", &format!(
+            "[package]\nname='{host}'\nversion='0.1.0'\nedition='2021'\nbuild='build.rs'\n\
+             [features]\nrare=[]\ntest-support=[]\n\
+             [dependencies]\nreviewed-dependency={{path='../dependency'}}\n\
+             [build-dependencies]\nreviewed-dependency={{path='../dependency'}}\n\
+             [dev-dependencies]\nreviewed-dependency={{path='../dependency'}}\n\
+             [[bin]]\nname='owner-bin'\npath='src/main.rs'\n\
+             [[test]]\nname='owner-test'\npath='tests/route.rs'\n\
+             [[example]]\nname='owner-example'\npath='examples/demo.rs'\nrequired-features=['rare']\n\
+             [[bench]]\nname='owner-bench'\npath='benches/measure.rs'\nharness=false\n"
+        ));
+        for (directory, name) in [
+            ("stored", "stored-source"),
+            ("dependency", "reviewed-dependency"),
+        ] {
+            fixture.write(
+                &format!("{directory}/Cargo.toml"),
+                &format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2021'\n"),
+            );
+            fixture.write(&format!("{directory}/src/lib.rs"), "pub fn present() {}\n");
+        }
+        for file in ["host/src/lib.rs", "host/tests/route.rs"] {
+            fixture.write(file, "pub fn present() {}\n");
+        }
+        for file in [
+            "host/src/main.rs",
+            "host/examples/demo.rs",
+            "host/benches/measure.rs",
+            "host/build.rs",
+        ] {
+            fixture.write(file, "fn main() {}\n");
+        }
+        fixture.write("Cargo.lock", &format!(
+            "version=4\n[[package]]\nname='{host}'\nversion='0.1.0'\ndependencies=['reviewed-dependency']\n\
+             [[package]]\nname='reviewed-dependency'\nversion='0.1.0'\n\
+             [[package]]\nname='stored-source'\nversion='0.1.0'\n"
+        ));
+        fixture
+    }
+
+    fn root(&self) -> &Path {
+        self.0.path()
+    }
+
+    fn write(&self, relative: &str, source: &str) {
+        let path = self.root().join(relative);
+        fs::create_dir_all(path.parent().expect("fixture parent")).unwrap();
+        fs::write(path, source).unwrap();
+    }
+
+    fn metadata(&self) -> Value {
+        let output = Command::new(env!("CARGO"))
+            .current_dir(self.root())
+            .args([
+                "metadata",
+                "--locked",
+                "--offline",
+                "--all-features",
+                "--format-version",
+                "1",
+            ])
+            .output()
+            .expect("read real fixture target metadata");
+        assert!(
+            output.status.success(),
+            "fixture metadata: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("fixture metadata JSON")
+    }
+
+    fn id(metadata: &Value, name: &str) -> String {
+        let package = array(metadata, "packages")
+            .iter()
+            .find(|package| package["name"] == name)
+            .expect("fixture package");
+        text(package, "id").to_owned()
+    }
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_follow_all_cargo_targets_and_cfgs() {
+    let fixture = OwnerFixture::new("logical-host");
+    let targets = [
+        ("src/lib.rs", "lib", "#[cfg(test)]", "../../"),
+        ("src/main.rs", "bin", "#[cfg(windows)]", "../../"),
+        ("tests/route.rs", "test", "", "../../"),
+        (
+            "examples/demo.rs",
+            "example",
+            "#[cfg(feature=\"rare\")]",
+            "../../",
+        ),
+        (
+            "benches/measure.rs",
+            "bench",
+            "#[cfg(feature=\"test-support\")]",
+            "../../",
+        ),
+        ("build.rs", "custom-build", "#[cfg(test)]", "../"),
+    ];
+    for (file, kind, cfg, prefix) in targets {
+        fixture.write(
+            &format!("stored/src/route_{kind}.rs"),
+            "use reviewed_dependency::present;\n",
+        );
+        fixture.write(
+            &format!("host/{file}"),
+            &format!(
+                "{cfg}\n#[path=\"{prefix}stored/src/route_{kind}.rs\"]\nmod shared;\nfn main() {{}}\n"
+            ),
+        );
+    }
+    let metadata = fixture.metadata();
+    let host = OwnerFixture::id(&metadata, "logical-host");
+    let storage = OwnerFixture::id(&metadata, "stored-source");
+    let storage_targets: BTreeSet<_> = array(package(&metadata, &storage), "targets")
+        .iter()
+        .map(|target| {
+            Path::new(text(target, "src_path"))
+                .canonicalize()
+                .expect("storage target source")
+        })
+        .collect();
+    let kinds: BTreeSet<_> = array(package(&metadata, &host), "targets")
+        .iter()
+        .flat_map(|target| {
+            array(target, "kind")
+                .iter()
+                .map(|kind| kind.as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        BTreeSet::from(["lib", "bin", "test", "example", "bench", "custom-build"])
+    );
+    let ownership =
+        source_ownership(fixture.root(), &metadata).expect("all cfg module sources resolve");
+    for (_, kind, _, _) in targets {
+        let source = fixture
+            .root()
+            .join(format!("stored/src/route_{kind}.rs"))
+            .canonicalize()
+            .unwrap();
+        assert!(
+            !storage_targets.contains(&source),
+            "{kind} helper must not be a storage-package target root"
+        );
+        assert_eq!(
+            ownership.owners[&source],
+            BTreeSet::from([host.clone()]),
+            "{kind}"
+        );
+    }
+    assert!(import_findings(fixture.root(), &metadata)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_check_every_compiling_package() {
+    let fixture = OwnerFixture::new("logical-host");
+    fixture.write(
+        "stored/src/shared.rs",
+        "use reviewed_dependency::present;\n",
+    );
+    fixture.write(
+        "host/src/lib.rs",
+        "#[path=\"../../stored/src/shared.rs\"] mod shared;\n",
+    );
+    let metadata = fixture.metadata();
+    assert!(import_findings(fixture.root(), &metadata)
+        .unwrap()
+        .is_empty());
+    fixture.write("stored/src/lib.rs", "mod shared;\n");
+    let source = fixture
+        .root()
+        .join("stored/src/shared.rs")
+        .canonicalize()
+        .unwrap();
+    let ownership = source_ownership(fixture.root(), &metadata).unwrap();
+    assert_eq!(
+        ownership.owners[&source],
+        BTreeSet::from([
+            OwnerFixture::id(&metadata, "logical-host"),
+            OwnerFixture::id(&metadata, "stored-source"),
+        ])
+    );
+    assert_eq!(
+        import_findings(fixture.root(), &metadata).unwrap(),
+        ["stored-source: `reviewed_dependency`"]
+    );
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_preserve_text_read_orphan_fallback() {
+    let fixture = OwnerFixture::new("logical-host");
+    fixture.write(
+        "stored/src/shared.rs",
+        "use reviewed_dependency::present;\n",
+    );
+    fixture.write(
+        "host/src/lib.rs",
+        "\
+        /// ../../stored/src/shared.rs is fixture text, not a module.\n\
+        const TEXT: &str = include_str!(\"../../stored/src/shared.rs\");\n\
+        const BYTES: &[u8] = include_bytes!(\"../../stored/src/shared.rs\");\n\
+        const PATH: &str = \"../../stored/src/shared.rs\";\n",
+    );
+    let metadata = fixture.metadata();
+    let source = fixture
+        .root()
+        .join("stored/src/shared.rs")
+        .canonicalize()
+        .unwrap();
+    let ownership = source_ownership(fixture.root(), &metadata).unwrap();
+    assert!(!ownership.owners.contains_key(&source));
+    assert_eq!(
+        import_findings(fixture.root(), &metadata).unwrap(),
+        ["stored-source: `reviewed_dependency`"]
+    );
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_retain_unregistered_sources() {
+    let fixture = OwnerFixture::new("logical-host");
+    fixture.write(
+        "stored/src/orphan.rs",
+        "use missing_orphan_dependency::Thing;\n",
+    );
+    let metadata = fixture.metadata();
+    assert_eq!(
+        import_findings(fixture.root(), &metadata).unwrap(),
+        ["stored-source: `missing_orphan_dependency`"]
+    );
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_preserve_each_verifier_context() {
+    let fixture = OwnerFixture::new("fsl-eval");
+    let manifest = fs::read_to_string(fixture.root().join("host/Cargo.toml")).unwrap();
+    fixture.write("host/Cargo.toml", &format!(
+        "{manifest}\n[package.metadata.ix-dependency-inventory.verifier-only]\nvstd='verus_keep_ghost'\n"
+    ));
+    fixture.write(
+        "stored/src/ghost.rs",
+        "#![cfg(verus_keep_ghost)]\nuse vstd::prelude::*;\n",
+    );
+    fixture.write(
+        "host/src/lib.rs",
+        "#[path=\"../../stored/src/ghost.rs\"] mod ghost;\n",
+    );
+    let metadata = fixture.metadata();
+    assert!(import_findings(fixture.root(), &metadata)
+        .unwrap()
+        .is_empty());
+    fixture.write("stored/src/ghost.rs", "use vstd::prelude::*;\n");
+    fixture.write(
+        "host/src/lib.rs",
+        "#[cfg(verus_keep_ghost)]\n#[path=\"../../stored/src/ghost.rs\"] mod guarded;\n",
+    );
+    assert!(import_findings(fixture.root(), &metadata)
+        .unwrap()
+        .is_empty());
+    fixture.write(
+        "host/src/lib.rs",
+        "\
+        #[cfg(verus_keep_ghost)]\n#[path=\"../../stored/src/ghost.rs\"] mod guarded;\n\
+        #[path=\"../../stored/src/ghost.rs\"] mod unguarded;\n",
+    );
+    let source = fixture
+        .root()
+        .join("stored/src/ghost.rs")
+        .canonicalize()
+        .unwrap();
+    let ownership = source_ownership(fixture.root(), &metadata).unwrap();
+    let id = OwnerFixture::id(&metadata, "fsl-eval");
+    let contexts: BTreeSet<_> = ownership.sources[&id]
+        .iter()
+        .filter(|context| context.path == source)
+        .map(|context| context.verifier_cfg)
+        .collect();
+    assert_eq!(contexts, BTreeSet::from([false, true]));
+    assert_eq!(
+        import_findings(fixture.root(), &metadata).unwrap(),
+        [format!(
+            "{}: `vstd` import is not under `cfg(verus_keep_ghost)`",
+            source.display()
+        )]
+    );
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_follow_shared_includes_in_distinct_logical_hosts() {
+    let fixture = OwnerFixture::new("logical-host");
+    fixture.write(
+        "host/src/lib.rs",
+        "\
+        mod inline_host { include!(\"../../stored/src/shared/body.rs\"); }\n\
+        #[path=\"hosts/path_host.rs\"] mod path_host;\n",
+    );
+    fixture.write(
+        "host/src/hosts/path_host.rs",
+        "include!(\"../../../stored/src/shared/body.rs\");\n",
+    );
+    fixture.write(
+        "stored/src/shared/body.rs",
+        "\
+        use reviewed_dependency::present as _;\nmod ordinary;\n\
+        #[path=\"selected.rs\"] mod selected;\ninclude!(\"nested/middle.rs\");\n",
+    );
+    fixture.write(
+        "stored/src/shared/ordinary.rs",
+        "use reviewed_dependency::present as _;\nmod leaf;\n",
+    );
+    fixture.write(
+        "stored/src/shared/ordinary/leaf.rs",
+        "use reviewed_dependency::present as _;\n",
+    );
+    fixture.write(
+        "stored/src/shared/selected.rs",
+        "use reviewed_dependency::present as _;\n",
+    );
+    fixture.write(
+        "stored/src/shared/nested/middle.rs",
+        "include!(\"leaf.rs\");\n",
+    );
+    fixture.write(
+        "stored/src/shared/nested/leaf.rs",
+        "use reviewed_dependency::present as _;\n",
+    );
+    let decoys = [
+        "host/src/inline_host/ordinary.rs",
+        "host/src/inline_host/selected.rs",
+        "host/src/hosts/ordinary.rs",
+        "host/src/hosts/selected.rs",
+        "stored/src/shared/body/ordinary.rs",
+        "stored/src/shared/body/selected.rs",
+    ];
+    for source in decoys {
+        fixture.write(source, "pub fn sentinel() {}\n");
+    }
+    let metadata = fixture.metadata();
+    let owner = OwnerFixture::id(&metadata, "logical-host");
+    let ownership = source_ownership(fixture.root(), &metadata).unwrap();
+    for relative in [
+        "body.rs",
+        "ordinary.rs",
+        "ordinary/leaf.rs",
+        "selected.rs",
+        "nested/middle.rs",
+        "nested/leaf.rs",
+    ] {
+        let source = fixture
+            .root()
+            .join("stored/src/shared")
+            .join(relative)
+            .canonicalize()
+            .unwrap();
+        assert_eq!(
+            ownership.owners[&source],
+            BTreeSet::from([owner.clone()]),
+            "{relative}"
+        );
+    }
+    let body = fixture
+        .root()
+        .join("stored/src/shared/body.rs")
+        .canonicalize()
+        .unwrap();
+    let hosts: BTreeSet<_> = ownership.sources[&owner]
+        .iter()
+        .filter(|source| source.path == body)
+        .map(|source| source.lexical.rsplit("::").next().unwrap())
+        .collect();
+    assert_eq!(hosts, BTreeSet::from(["inline_host", "path_host"]));
+    for relative in decoys {
+        assert!(
+            !ownership
+                .owners
+                .contains_key(&fixture.root().join(relative).canonicalize().unwrap()),
+            "{relative}"
+        );
+    }
+    assert!(import_findings(fixture.root(), &metadata)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_read_statement_and_expression_include_fragments() {
+    let fixture = OwnerFixture::new("logical-host");
+    fixture.write(
+        "host/src/lib.rs",
+        "\
+        const VALUE: u8 = include!(\"../../stored/src/block.expr\");\n\
+        fn f() { include!(\"../../stored/src/block.expr\"); }\n",
+    );
+    fixture.write(
+        "stored/src/block.expr",
+        "{ use reviewed_dependency::present; include!(\"value.expr\") }",
+    );
+    fixture.write(
+        "stored/src/value.expr",
+        "{ use reviewed_dependency::present; 7u8 }",
+    );
+    let metadata = fixture.metadata();
+    let owner = OwnerFixture::id(&metadata, "logical-host");
+    let ownership = source_ownership(fixture.root(), &metadata).unwrap();
+    let source = fixture
+        .root()
+        .join("stored/src/block.expr")
+        .canonicalize()
+        .unwrap();
+    let kinds: BTreeSet<_> = ownership.sources[&owner]
+        .iter()
+        .filter(|context| context.path == source)
+        .map(|context| context.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        BTreeSet::from([SourceKind::Expression, SourceKind::Statement])
+    );
+    let nested = fixture
+        .root()
+        .join("stored/src/value.expr")
+        .canonicalize()
+        .unwrap();
+    assert_eq!(ownership.owners[&nested], BTreeSet::from([owner]));
+    assert!(import_findings(fixture.root(), &metadata)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_preserve_include_level_and_parent_verifier_guards() {
+    let fixture = OwnerFixture::new("fsl-eval");
+    let manifest = fs::read_to_string(fixture.root().join("host/Cargo.toml")).unwrap();
+    fixture.write("host/Cargo.toml", &format!(
+        "{manifest}\n[package.metadata.ix-dependency-inventory.verifier-only]\nvstd='verus_keep_ghost'\n"
+    ));
+    fixture.write("stored/src/ghost.rs", "use vstd::prelude::*;\n");
+    fixture.write(
+        "host/src/lib.rs",
+        "\
+        #[cfg(verus_keep_ghost)] include!(\"../../stored/src/ghost.rs\");\n\
+        #[cfg(any())] include!(\"missing-item.rs\");\n\
+        fn held_statement() { #[cfg(any())] include!(\"missing-statement.rs\"); }\n",
+    );
+    let metadata = fixture.metadata();
+    assert!(import_findings(fixture.root(), &metadata)
+        .unwrap()
+        .is_empty());
+    fixture.write(
+        "host/src/lib.rs",
+        "\
+        #[cfg(verus_keep_ghost)] mod guarded { include!(\"../../stored/src/ghost.rs\"); }\n",
+    );
+    assert!(import_findings(fixture.root(), &metadata)
+        .unwrap()
+        .is_empty());
+    fixture.write(
+        "host/src/lib.rs",
+        "\
+        #[cfg(verus_keep_ghost)] mod guarded { include!(\"../../stored/src/ghost.rs\"); }\n\
+        include!(\"../../stored/src/ghost.rs\");\n",
+    );
+    let source = fixture
+        .root()
+        .join("stored/src/ghost.rs")
+        .canonicalize()
+        .unwrap();
+    assert_eq!(
+        import_findings(fixture.root(), &metadata).unwrap(),
+        [format!(
+            "{}: `vstd` import is not under `cfg(verus_keep_ghost)`",
+            source.display()
+        )]
+    );
+    fixture.write("stored/src/ghost.expr", "{ use vstd::prelude::*; 7u8 }");
+    fixture.write(
+        "host/src/lib.rs",
+        "\
+        #[cfg(verus_keep_ghost)] include!(\"../../stored/src/ghost.rs\");\n\
+        fn f() { #[cfg(verus_keep_ghost)] include!(\"../../stored/src/ghost.expr\"); }\n",
+    );
+    assert!(import_findings(fixture.root(), &metadata)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_preserve_nested_parent_include_guards() {
+    let fixture = OwnerFixture::new("fsl-eval");
+    let manifest = fs::read_to_string(fixture.root().join("host/Cargo.toml")).unwrap();
+    fixture.write("host/Cargo.toml", &format!(
+        "{manifest}\n[package.metadata.ix-dependency-inventory.verifier-only]\nvstd='verus_keep_ghost'\n"
+    ));
+    fixture.write("stored/src/ghost.expr", "{ use vstd::prelude::*; 7 }");
+    let metadata = fixture.metadata();
+    let owner = OwnerFixture::id(&metadata, "fsl-eval");
+    let ghost = fixture
+        .root()
+        .join("stored/src/ghost.expr")
+        .canonicalize()
+        .unwrap();
+    let routes = [
+        ("local", "fn f() {", "let _ =", ";", "let _ =", "; }"),
+        (
+            "impl method",
+            "struct S; impl S {",
+            "fn f() { let _ =",
+            "; }",
+            "fn g() { let _ =",
+            "; } }",
+        ),
+        (
+            "trait default method",
+            "trait T {",
+            "fn f() { let _ =",
+            "; }",
+            "fn g() { let _ =",
+            "; } }",
+        ),
+        (
+            "impl const",
+            "struct S; impl S {",
+            "const G: u8 =",
+            ";",
+            "const U: u8 =",
+            "; }",
+        ),
+        (
+            "trait default const",
+            "trait T {",
+            "const G: u8 =",
+            ";",
+            "const U: u8 =",
+            "; }",
+        ),
+        (
+            "match arm",
+            "fn f(x: u8) -> u8 { match x {",
+            "0 =>",
+            ",",
+            "1 =>",
+            ", _ => 0 } }",
+        ),
+        ("variant", "enum E {", "G =", "+1,", "U =", "+2, Z = 0 }"),
+        ("field", "struct S {", "g: [u8;", "],", "u: [u8;", "] }"),
+        (
+            "field value",
+            "#[derive(Default)] struct S { g: u8, u: u8 } fn f() { let _ = S {",
+            "g:",
+            ",",
+            "u:",
+            ", ..S::default() }; }",
+        ),
+        (
+            "type parameter",
+            "trait T<",
+            "G = [u8;",
+            "],",
+            "U = [u8;",
+            "]> {}",
+        ),
+        (
+            "const parameter",
+            "trait T<",
+            "const G: usize = {",
+            "},",
+            "const U: usize = {",
+            "}> {}",
+        ),
+        (
+            "typed argument",
+            "fn f(",
+            "_: [u8;",
+            "],",
+            "_: [u8;",
+            "]) {}",
+        ),
+        (
+            "bare fn argument",
+            "type F = fn(",
+            "[u8;",
+            "],",
+            "[u8;",
+            "]);",
+        ),
+    ];
+    for (route, prefix, first, between, second, suffix) in routes {
+        let render =
+            |first_guard: &str, first_path: &str, second_guard: &str, second_path: &str| {
+                format!(
+                    "{prefix}{first_guard} {first} include!(\"{first_path}\"){between}\n\
+                 {second_guard} {second} include!(\"{second_path}\"){suffix}"
+                )
+            };
+        fixture.write(
+            "host/src/lib.rs",
+            &render(
+                "#[cfg(any())]",
+                "absent-first.expr",
+                "#[cfg(any())]",
+                "absent-second.expr",
+            ),
+        );
+        let findings = import_findings(fixture.root(), &metadata).unwrap();
+        assert_eq!(
+            findings,
+            ["fsl-eval: verifier-only crate `vstd` is declared but not imported"],
+            "{route}: excluded parents must not open included files; findings: {findings:#?}"
+        );
+        fixture.write(
+            "host/src/lib.rs",
+            &render(
+                "#[cfg(verus_keep_ghost)]",
+                "../../stored/src/ghost.expr",
+                "#[cfg(any())]",
+                "absent-second.expr",
+            ),
+        );
+        let ownership = source_ownership(fixture.root(), &metadata).unwrap();
+        assert_eq!(
+            ownership.owners[&ghost],
+            BTreeSet::from([owner.clone()]),
+            "{route}"
+        );
+        let guards: BTreeSet<_> = ownership.sources[&owner]
+            .iter()
+            .filter(|source| source.path == ghost)
+            .map(|source| source.verifier_cfg)
+            .collect();
+        assert_eq!(guards, BTreeSet::from([true]), "{route}");
+        let findings = import_findings(fixture.root(), &metadata).unwrap();
+        assert!(
+            findings.is_empty(),
+            "{route}: the included import retains its parent guard; findings: {findings:#?}"
+        );
+        fixture.write(
+            "host/src/lib.rs",
+            &render(
+                "#[cfg(verus_keep_ghost)]",
+                "../../stored/src/ghost.expr",
+                "",
+                "../../stored/src/ghost.expr",
+            ),
+        );
+        let ownership = source_ownership(fixture.root(), &metadata).unwrap();
+        let guards: BTreeSet<_> = ownership.sources[&owner]
+            .iter()
+            .filter(|source| source.path == ghost)
+            .map(|source| source.verifier_cfg)
+            .collect();
+        assert_eq!(guards, BTreeSet::from([false, true]), "{route}");
+        assert_eq!(
+            import_findings(fixture.root(), &metadata).unwrap(),
+            [format!(
+                "{}: `vstd` import is not under `cfg(verus_keep_ghost)`",
+                ghost.display()
+            )],
+            "{route}: the first parent's guard must not reach its sibling"
+        );
+    }
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_reject_nonliteral_missing_and_cyclic_includes() {
+    let fixture = OwnerFixture::new("logical-host");
+    let metadata = fixture.metadata();
+    fixture.write(
+        "host/src/lib.rs",
+        "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/body.rs\"));",
+    );
+    let error = import_findings(fixture.root(), &metadata)
+        .err()
+        .expect("nonliteral include paths are not guessed");
+    assert!(
+        error.contains("unsupported nonliteral include!") && error.contains("host/src/lib.rs"),
+        "{error}"
+    );
+    fixture.write("host/src/lib.rs", "include!(\"missing.rs\");");
+    let error = import_findings(fixture.root(), &metadata)
+        .err()
+        .expect("unreadable included sources fail");
+    assert!(
+        error.contains("host/src/lib.rs") && error.contains("missing.rs"),
+        "{error}"
+    );
+    fixture.write("host/src/lib.rs", "type Unknown = include!(\"type.rs\");");
+    let error = import_findings(fixture.root(), &metadata)
+        .err()
+        .expect("unsupported include grammar fails without assigning an owner");
+    assert!(
+        error.contains("unsupported executable include! position")
+            && error.contains("host/src/lib.rs"),
+        "{error}"
+    );
+    fixture.write("host/src/lib.rs", "include!(\"../../stored/src/a.rs\");");
+    fixture.write("stored/src/a.rs", "include!(\"b.rs\");");
+    fixture.write("stored/src/b.rs", "include!(\"a.rs\");");
+    let error = import_findings(fixture.root(), &metadata)
+        .err()
+        .expect("ancestry-local include cycles fail");
+    assert!(
+        error.contains("include cycle") && error.contains("stored/src/a.rs"),
+        "{error}"
+    );
+    fixture.write(
+        "host/src/lib.rs",
+        "const VALUE: u8 = include!(\"../../stored/src/bad.expr\");",
+    );
+    fixture.write("stored/src/bad.expr", "let not_an_expression = 0;");
+    let error = import_findings(fixture.root(), &metadata)
+        .err()
+        .expect("invalid expression fragments fail");
+    assert!(
+        error.contains("host/src/lib.rs") && error.contains("bad.expr"),
+        "{error}"
+    );
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn logical_owners_preserve_never_compiled_and_resolution_failures() {
+    let fixture = OwnerFixture::new("logical-host");
+    let metadata = fixture.metadata();
+    fixture.write("host/src/lib.rs", "mod missing;\n");
+    let error = import_findings(fixture.root(), &metadata)
+        .err()
+        .expect("missing registered modules fail");
+    assert!(
+        error.contains("host/src/lib.rs") && error.contains("missing/mod.rs"),
+        "{error}"
+    );
+    fixture.write("host/src/lib.rs", "#[path=\"lib.rs\"] mod recursive;\n");
+    let error = import_findings(fixture.root(), &metadata)
+        .err()
+        .expect("module cycles fail");
+    assert!(
+        error.contains("module cycle") && error.contains("host/src/lib.rs"),
+        "{error}"
+    );
+    fixture.write(
+        "stored/src/held.rs",
+        "#![cfg(any())]\nuse excluded_dependency::Thing;\n",
+    );
+    fixture.write(
+        "host/src/lib.rs",
+        "\
+        #[path=\"../../stored/src/held.rs\"] mod held_file;\n\
+        #[cfg(any())] #[path=\"absent.rs\"] mod held_module;\n\
+        #[cfg(any())] fn held_function() { include!(\"absent.rs\"); }\n",
+    );
+    assert!(import_findings(fixture.root(), &metadata)
+        .unwrap()
+        .is_empty());
 }
 
 /// The grant and notices of two third-party packages xtask depends on, at
@@ -637,7 +2019,7 @@ fn every_tracked_implementation_file_records_its_selected_grant() {
     for expected in [
         "Makefile",
         "src/lib.rs",
-        "fsl-semantics/src/model/dispatch.rs",
+        "fsl-semantics-model/src/model/dispatch.rs",
         "tools/check-no-committed-binaries.sh",
     ] {
         assert!(inventoried.contains(expected), "{expected} is inventoried");

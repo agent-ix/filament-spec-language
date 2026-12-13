@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(feature = "test-support")]
 mod receipt_tests {
     use super::*;

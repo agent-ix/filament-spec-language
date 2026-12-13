@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 /// The shared closed conditioning payload. Each enclosing certificate family
 /// still admits only the roles its original checked claim establishes.

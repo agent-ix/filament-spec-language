@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /// A membership query that reserved no storage settles
 /// `ReplayRefusal::Storage`: `resource_exhausted` with the allocator-denial
 /// or size-overflow cause, never an `Input` wrong-value-kind refusal.

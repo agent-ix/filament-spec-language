@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /// One concrete step of [`failing_compensation`]: along each abstract
 /// path that fails the compensation of `inc`, the engine's label takes
 /// the class of `add` and leaves the class of `inc` enabled and not
