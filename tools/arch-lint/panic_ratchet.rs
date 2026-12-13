@@ -261,8 +261,15 @@ fn test_only_files(
                     .into()
             }
         };
+        let parent = path.parent().unwrap_or(Path::new("."));
         let mut visitor = IncludePathCollector {
-            parent: path.parent().unwrap_or(Path::new(".")),
+            parent,
+            children: if module.is_empty() || path.ends_with("mod.rs") {
+                parent.to_owned()
+            } else {
+                path.with_extension("")
+            },
+            inline: false,
             module: module.clone(),
             module_files: &module_files,
             in_test_module: false,
@@ -292,6 +299,8 @@ fn test_only_files(
 
 struct IncludePathCollector<'a> {
     parent: &'a Path,
+    children: std::path::PathBuf,
+    inline: bool,
     module: String,
     module_files: &'a BTreeMap<String, std::path::PathBuf>,
     in_test_module: bool,
@@ -311,12 +320,24 @@ impl<'ast> Visit<'ast> for IncludePathCollector<'_> {
         };
 
         if let Some((_, items)) = &item.content {
+            // Inline modules own a directory for #[path]. An include! still
+            // resolves from the containing source file at every depth.
+            let directory = self.children.join(item.ident.unraw().to_string());
+            let previous_children = std::mem::replace(&mut self.children, directory);
+            let previous_inline = std::mem::replace(&mut self.inline, true);
             self.in_test_module = test_only;
             self.module = child_module;
             for child in items {
                 syn::visit::Visit::visit_item(self, child);
             }
+            self.children = previous_children;
+            self.inline = previous_inline;
         } else {
+            let paths = if self.inline {
+                &self.children
+            } else {
+                self.parent
+            };
             let path_attribute = item
                 .attrs
                 .iter()
@@ -331,7 +352,7 @@ impl<'ast> Visit<'ast> for IncludePathCollector<'_> {
                     },
                     _ => None,
                 })
-                .map(|path| self.parent.join(path.value()));
+                .map(|path| paths.join(path.value()));
             let path = path_attribute.or_else(|| self.module_files.get(&child_module).cloned());
             if let Some(path) = path {
                 let path = path.canonicalize().unwrap_or(path);
@@ -855,6 +876,22 @@ mod tests {
         .expect("inline harness descendant");
         let baseline = zero_baseline();
         assert!(check_with_baseline(root.path(), &baseline).is_ok());
+        fs::write(
+            source.join("lib.rs"),
+            r#"#[cfg(test)] mod test_helpers;
+               #[cfg(test)] mod harness { mod helper; }
+               #[cfg(not(test))] mod harness {
+                   #[path = "helper/nested.rs"] mod shipped;
+                   include!("test_helpers/nested.rs");
+               }"#,
+        )
+        .expect("production alias and file-relative include");
+        let error = check_with_baseline(root.path(), &baseline)
+            .expect_err("the production alias and include both consume the budget");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-semantics panic_macro: 2 is above ratchet 0"
+        );
     }
 
     #[test]
