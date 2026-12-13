@@ -290,7 +290,7 @@ impl<'a> ModelCheckInput<'a> {
     /// model identity on either route. Package hyper aliases are resolved by
     /// their clause's authenticated subject mapping before this lookup.
     #[implements("FR-173-AC-6")]
-    pub fn model_identity(&self, model: &str) -> Option<&str> {
+    pub(super) fn model_identity(&self, model: &str) -> Option<&str> {
         self.source
             .and_then(|package| package.checked().model_package_identity(model))
             .or_else(|| {
