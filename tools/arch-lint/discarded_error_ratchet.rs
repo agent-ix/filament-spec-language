@@ -16,6 +16,14 @@ const BASELINE: &str = include_str!("discarded-error-ratchet.toml");
 #[derive(Deserialize)]
 struct Policy {
     crates: BTreeMap<String, usize>,
+    #[serde(default)]
+    families: BTreeMap<String, Family>,
+}
+
+#[derive(Deserialize)]
+struct Family {
+    crates: Vec<String>,
+    limit: usize,
 }
 
 #[derive(Default)]
@@ -85,9 +93,12 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, usize>, String> {
     for root in workspace::crate_roots() {
         let name = crate_name(&root);
         let mut count = 0_usize;
-        for file in workspace::source_files(workspace_root, &root.to_string_lossy())
-            .map_err(|error| error.to_string())?
-        {
+        let files = workspace::source_files(workspace_root, &root.to_string_lossy())
+            .map_err(|error| error.to_string())?;
+        if files.is_empty() {
+            return Err(format!("no source files read under {name}"));
+        }
+        for file in files {
             let syntax =
                 workspace::parse_file(workspace_root, &file).map_err(|error| error.to_string())?;
             let mut counter = Counter::default();
@@ -106,9 +117,9 @@ pub fn run(workspace_root: &Path) -> Result<(String, bool), String> {
     let observed = collect(workspace_root)?;
     let mut report = String::new();
     let mut passed = true;
-    for (crate_id, found) in observed {
-        let limit = policy.crates.get(&crate_id).copied().unwrap_or(0);
-        if found > limit {
+    for (crate_id, found) in &observed {
+        let limit = policy.crates.get(crate_id).copied().unwrap_or(0);
+        if *found > limit {
             passed = false;
             let _ = writeln!(report, "FAIL {crate_id}: {found} above ratchet {limit}");
         } else {
@@ -124,7 +135,73 @@ pub fn run(workspace_root: &Path) -> Result<(String, bool), String> {
             let _ = writeln!(report, "FAIL {crate_id}: baseline has no source root");
         }
     }
+    for (family_name, family) in policy.families {
+        let Some(total) = family_total(&observed, &family) else {
+            for crate_id in &family.crates {
+                if !observed.contains_key(crate_id) {
+                    passed = false;
+                    let _ = writeln!(
+                        report,
+                        "FAIL {family_name}: member {crate_id} has no measured source root"
+                    );
+                }
+            }
+            continue;
+        };
+        if total > family.limit {
+            passed = false;
+            let _ = writeln!(
+                report,
+                "FAIL {family_name}: {total} above aggregate ratchet {}",
+                family.limit
+            );
+        } else {
+            let _ = writeln!(
+                report,
+                "{family_name}: {total} / {} aggregate",
+                family.limit
+            );
+        }
+    }
     Ok((report, passed))
+}
+
+#[cfg(test)]
+mod family_tests {
+    use super::{family_total, Family};
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    #[trace("FR-090-AC-28")]
+    #[test]
+    fn family_measurement_requires_every_member_and_sums_the_full_denominator() {
+        let family = Family {
+            crates: vec![
+                "base".into(),
+                "checker".into(),
+                "spine".into(),
+                "upper".into(),
+            ],
+            limit: 1_364,
+        };
+        let observed = BTreeMap::from([
+            ("base".into(), 157),
+            ("checker".into(), 942),
+            ("spine".into(), 78),
+            ("upper".into(), 194),
+        ]);
+        assert_eq!(family_total(&observed, &family), Some(1_371));
+        assert_eq!(family.limit, 1_364);
+        assert_eq!(family_total(&BTreeMap::new(), &family), None);
+    }
+}
+
+fn family_total(observed: &BTreeMap<String, usize>, family: &Family) -> Option<usize> {
+    family.crates.iter().try_fold(0_usize, |total, crate_id| {
+        observed
+            .get(crate_id)
+            .map(|count| total.saturating_add(*count))
+    })
 }
 
 #[cfg(test)]
