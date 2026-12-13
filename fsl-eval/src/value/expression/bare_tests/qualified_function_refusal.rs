@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /// QSL-4380 source-spelling ruling: a qualified name refused by the
 /// source-facing route retains the source `::` spelling in its
 /// diagnostic. This rendering rule has no matching FR acceptance

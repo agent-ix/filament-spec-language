@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-101-AC-1")]
 #[test]
 fn transition_identity_memo_readmits_smaller_allowances_without_losing_shared_bytes() {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use ix_trace_rs::trace;
 use std::cell::RefCell;

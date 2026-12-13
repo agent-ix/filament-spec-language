@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /// FR-143-AC-7 (TC-548 step 7): an internal fault of the second phase,
 /// injected into a refinement whose safety half holds, makes the check
 /// return a refusal carrying the fault and no outcome; with the real

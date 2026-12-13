@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 pub(super) fn slot_vectors(maxima: &[usize]) -> Vec<Vec<usize>> {
     maxima.iter().fold(vec![Vec::new()], |vectors, max| {

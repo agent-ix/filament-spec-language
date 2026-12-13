@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #[test]
 #[trace("TC-950", "NFR-014-AC-1")]
 fn an_unknown_package_is_refused_by_cargo_before_the_guard_checks_anything() {

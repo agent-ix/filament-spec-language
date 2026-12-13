@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /// The JCS bytes of `value` under the identity limits.
 pub(super) fn jcs(value: &impl filament_canonical::Encode) -> Result<Vec<u8>, ProtocolRefusal> {
     crate::simulation::key::canonical_bytes(value, super::identity_limits())

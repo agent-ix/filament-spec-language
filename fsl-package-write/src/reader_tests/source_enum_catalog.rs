@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use fsl_package_read::source_enum_catalog::*;
 use fsl_package_read::source_enum_catalog::test_support::{locus, node_equal};
 use fsl_package_read::internal::read::wire_graph;

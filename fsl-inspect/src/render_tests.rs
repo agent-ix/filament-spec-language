@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #[test]
 #[trace("FR-865-AC-2")]
 fn text_witness_renders_shop_paid_short_operands_in_source_order() {

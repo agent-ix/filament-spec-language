@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod shared_state_tests {

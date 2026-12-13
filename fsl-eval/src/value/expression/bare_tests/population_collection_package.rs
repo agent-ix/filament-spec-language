@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 fn population_collection_package() -> (
     fsl_package::CheckedPackage,
     fsl_semantics::model::intake::ModelPackageInput,

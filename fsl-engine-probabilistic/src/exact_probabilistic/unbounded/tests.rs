@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use crate::exact_probabilistic::ProbKey;
 use fsl_replay_base::limits::spine_limits::default_accounting;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 mod scc_allocation_tests {
     use super::{lowering_scc_error, SemanticCheckRefusal};
 
