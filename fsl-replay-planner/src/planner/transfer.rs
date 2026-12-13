@@ -9,6 +9,7 @@ use fsl_foundation::node_wire::node_key_to_json;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_package::CheckedPackage;
 use fsl_replay_settle::TerminalRecord;
+use fsl_semantics::check::ExtentClass;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
@@ -375,8 +376,8 @@ fn admit_identity(
         .ok_or(super::KeyWireError)?
         .requirements();
     let extent = match requirements.extent() {
-        fsl_semantics::family::ClaimExtent::Bounded => super::ExtentClass::Bounded,
-        fsl_semantics::family::ClaimExtent::Unbounded(_) => super::ExtentClass::Unbounded,
+        fsl_semantics::family::ClaimExtent::Bounded => ExtentClass::Bounded,
+        fsl_semantics::family::ClaimExtent::Unbounded(_) => ExtentClass::Unbounded,
     };
     if key.extent != extent {
         return Err(TransferSettlementRefusal::Binding("checked claim extent"));
