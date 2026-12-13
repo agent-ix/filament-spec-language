@@ -3,6 +3,7 @@
 //! file is visited. A factory can supply a receiver without its caller ever
 //! spelling the receiver's type.
 
+use ix_trace_rs::implements;
 use super::{follow, Collector};
 use std::collections::{BTreeMap, BTreeSet};
 use syn::visit::Visit;
@@ -22,6 +23,7 @@ struct Types {
 }
 
 impl Results {
+    #[implements("FR-059-AC-25")]
     pub(super) fn extend(&mut self, other: Self) {
         self.aliases.extend(other.aliases);
         self.functions.extend(other.functions);
@@ -29,6 +31,7 @@ impl Results {
 
     /// Resolve aliases through the actual definition module, including
     /// private imports in sibling files. Never follow an alias cycle twice.
+    #[implements("FR-059-AC-25")]
     pub(super) fn resolve(
         self,
         imports: &BTreeMap<Path, Path>,
@@ -80,6 +83,7 @@ impl Results {
 }
 
 impl Collector<'_> {
+    #[implements("FR-059-AC-25")]
     pub(super) fn record_alias(&mut self, item: &syn::ItemType) {
         let mut path = self.module.clone();
         path.push(item.ident.to_string());
@@ -87,6 +91,7 @@ impl Collector<'_> {
         self.scan.results.aliases.insert(path, types);
     }
 
+    #[implements("FR-059-AC-25")]
     pub(super) fn record_result(&mut self, path: Path, output: &syn::ReturnType) {
         if let syn::ReturnType::Type(_, ty) = output {
             let types = self.result_types(ty);
@@ -96,6 +101,7 @@ impl Collector<'_> {
         }
     }
 
+    #[implements("FR-059-AC-25")]
     fn result_types(&self, ty: &syn::Type) -> Types {
         let mut visitor = TypePaths {
             collector: self,
@@ -114,12 +120,14 @@ struct TypePaths<'a, 'b> {
 }
 
 impl<'ast> Visit<'ast> for TypePaths<'_, '_> {
+    #[implements("FR-059-AC-25")]
     fn visit_type_reference(&mut self, reference: &'ast syn::TypeReference) {
         let previous = std::mem::replace(&mut self.borrowed, true);
         self.visit_type(&reference.elem);
         self.borrowed = previous;
     }
 
+    #[implements("FR-059-AC-25")]
     fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
         let c = self.collector;
         let mut written: Path = ty
