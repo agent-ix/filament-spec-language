@@ -7,7 +7,6 @@ use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::source_map::{Layout, Segment, SourceMap};
 use fsl_foundation::{Setting, Source, SourceIdentity, Span};
-use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
 use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, FilamentFenceCheckCause};
@@ -84,7 +83,7 @@ fn run(
     limits: CheckLimits,
     cancel: &Cancel,
 ) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
-    run_with_input(entries, limits, cancel, "Shop", ModelPackageInput::clone)
+    run_with_alias(entries, limits, cancel, "Shop")
 }
 
 fn run_with_alias(
@@ -92,16 +91,6 @@ fn run_with_alias(
     limits: CheckLimits,
     cancel: &Cancel,
     alias: &str,
-) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
-    run_with_input(entries, limits, cancel, alias, namespace_fixture_input)
-}
-
-fn run_with_input(
-    entries: &[Entry],
-    limits: CheckLimits,
-    cancel: &Cancel,
-    alias: &str,
-    input: fn(&ModelPackageInput) -> ModelPackageInput,
 ) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
     let artifacts: Vec<_> = entries
         .iter()
@@ -139,40 +128,12 @@ fn run_with_input(
         .collect();
     let request = FenceCheckRequest {
         inventory: &artifacts,
-        package: &input(&admitted.input),
+        package: &admitted.input,
         artifacts: &metadata,
         alias,
     };
     check_fences::<fsl_package::UseEmissionBudget>(&request, limits, cancel)
         .map(|staged| staged.into_value())
-}
-
-/// Qualified-scope tests start with neutral FCD input. The pinned frontend
-/// supplies namespace members and still emits their authoring edges as
-/// navigable relationships. PLAT-34 owns fixing that producer projection.
-fn namespace_fixture_input(input: &ModelPackageInput) -> ModelPackageInput {
-    let mut documents = Vec::new();
-    for (_, document) in input.iter() {
-        let mut tree = document.tree().clone();
-        for definition in tree["types"]
-            .as_array_mut()
-            .expect("authored type definitions")
-        {
-            if definition["kind"]["name"] == "domain" {
-                let definition = definition.as_object_mut().expect("namespace definition");
-                if let Some(relations) = definition.remove("relationships") {
-                    assert!(relations
-                        .as_array()
-                        .expect("membership authoring edges")
-                        .iter()
-                        .all(|relation| relation["sourceEnd"]["role"] == "contains"));
-                }
-            }
-        }
-        documents.push(serde_json::to_vec(&tree).expect("neutral fixture bytes"));
-    }
-    fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
-        .expect("valid neutral package containing namespace members")
 }
 
 fn admit(
@@ -444,8 +405,7 @@ fn native_selection_carries_the_same_case_keys_under_both_aliases() {
         )
         .expect("unit parses")
         .into_value();
-        let package = namespace_fixture_input(&admitted.input);
-        let models = select(&parsed, &package, limits.spine.model, &cancel)
+        let models = select(&parsed, &admitted.input, limits.spine.model, &cancel)
             .expect("carried clause parses")
             .into_value();
         check::<fsl_package::UseEmissionBudget>(

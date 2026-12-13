@@ -164,8 +164,13 @@ pub fn package_input_from_inventory(
         .collect();
     check_inventory_cancel(cancel)?;
     let envelope = Envelope::new(&lowering_bundle, &manifests);
-    let document = assemble(&envelope, &lowered.types, &lowered.constructs)
-        .map_err(InventoryPackageFailure::Assemble)?;
+    let document = assemble(
+        &envelope,
+        &lowered.types,
+        &lowered.populations,
+        &lowered.constructs,
+    )
+    .map_err(InventoryPackageFailure::Assemble)?;
     check_inventory_cancel(cancel)?;
     let document = validate(document).map_err(InventoryPackageFailure::Validation)?;
     check_inventory_cancel(cancel)?;
