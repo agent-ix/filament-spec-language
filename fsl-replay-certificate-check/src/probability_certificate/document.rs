@@ -93,6 +93,7 @@ pub use mdp::{
     write_probability_proof_document, write_probability_proof_document_with_work_scope,
     ProbabilityProofDocument, ProofProfile,
 };
+pub(super) use mdp::read_probability_proof_document_in_scope;
 #[cfg(feature = "test-support")]
 pub(crate) use mdp::{
     check_cyclic_mdp_probability_certificate_observing,
@@ -2280,14 +2281,14 @@ fn check_document_with_control(
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
         if offer.side.is_some() {
             accepted.document = Some(bytes.into());
-            accepted.bound = offer.side;
+            accepted.bound = offer.side.map(Into::into);
         }
     }
     check = super::initial_roots::retain(check, system, claims, item, limits, cancel, work)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
-        if offer.side.is_some() {
+        if let Some(bound) = &mut accepted.bound {
             let roots = super::initial_roots::model_roots(system, claims, item, limits, cancel, work)?;
-            accepted.bound_settlement = Some(super::CheckedBoundSettlement {
+            bound.settlement = Some(super::CheckedBoundSettlement {
                 role,
                 identity: item.clone(),
                 roots: roots.into_iter().map(|root| root.key).collect(),
@@ -2606,7 +2607,7 @@ fn check_document_bytes(
         && matches!(claim.form(), ProbForm::ExpectedReward { .. })
         && (document.cyclic_dtmc || graph.initial_states.len() != 1)
     {
-        let check = check_dtmc_expected_reward_exact(
+        return check_dtmc_expected_reward_exact(
             &graph,
             objective,
             &bound,
@@ -2619,13 +2620,7 @@ fn check_document_bytes(
             cancel,
             &mut meter,
             control,
-        )?;
-        return if matches!(check, ExactProbabilityCertificateCheck::Accepted(_)) {
-            let roots = super::initial_roots::model_roots(system, claims, item, limits, cancel, work)?;
-            super::initial_roots::retain_checked(check, roots, &positive_infinity_values)
-        } else {
-            Ok(check)
-        };
+        );
     }
     if !timed::formula_keys_admitted(
         &graph,
@@ -3349,7 +3344,6 @@ pub(super) fn check_threshold_at(
         ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
-            bound_settlement: None,
             policy: Vec::new(),
             certificate: ExactProbabilityCertificate {
                 values: values

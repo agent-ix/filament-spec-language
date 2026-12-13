@@ -14,7 +14,6 @@ mod tests {
             certificate: ExactProbabilityCertificate { values: Vec::new() },
             document: None,
             bound: None,
-            bound_settlement: None,
             policy: Vec::new(),
             initial_values: Some(CheckedInitialValues {
                 values: vec![(0, None), (1, Some(value.clone()))],
@@ -604,7 +603,6 @@ mod tests {
             ExactProbabilityCertificateCheck::Accepted(ExactProbabilityAcceptance {
                 initial_values: None,
                 bound: None,
-                bound_settlement: None,
                 policy: Vec::new(),
                 document: None,
                 value: Rational::new(Integer::from(4_i64), Integer::from(5_i64)).unwrap(),

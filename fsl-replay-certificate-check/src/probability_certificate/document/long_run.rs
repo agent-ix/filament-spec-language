@@ -729,6 +729,7 @@ struct Context<'a> {
     witness_root: Option<ProbabilityProductKey>,
     /// The chain is the one a scheduler witness induces over every scheduler.
     scheduled: bool,
+    work_scope: Option<&'a filament_exact::WorkScope>,
     #[cfg(feature = "test-support")]
     observe: Option<&'a mut dyn FnMut(LongRunProbabilityPhase)>,
 }
@@ -742,6 +743,7 @@ impl<'a> Context<'a> {
             identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
             witness_root: None,
             scheduled: false,
+            work_scope: None,
             #[cfg(feature = "test-support")]
             observe: None,
         }
@@ -1220,6 +1222,7 @@ pub(super) fn check(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut cx = Context::new(limits, cancel);
     cx.meter = limits.accounting_meter_in_scope(cancel, work);
+    cx.work_scope = work;
     check_with_context(system, claims, item, bytes, &mut cx)
 }
 
@@ -1304,6 +1307,7 @@ pub(crate) fn check_long_run_probability_certificate_with_identity(
     check_with_context(system, claims, item, bytes, &mut cx)
 }
 
+#[implements("FR-203-AC-25")]
 fn check_with_context(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1312,7 +1316,16 @@ fn check_with_context(
     cx: &mut Context<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     match check_scheduled(system, claims, item, bytes, &[], cx)? {
-        LongRunRefutation::Checked(check) => Ok(*check),
+        LongRunRefutation::Checked(check) => {
+            if matches!(&*check, ExactProbabilityCertificateCheck::Accepted(_)) {
+                let roots = super::super::initial_roots::model_roots(
+                    system, claims, item, cx.limits, cx.cancel, cx.work_scope,
+                )?;
+                super::super::initial_roots::retain_checked(*check, roots, &[])
+            } else {
+                Ok(*check)
+            }
+        }
         LongRunRefutation::SchedulerRefused => Err(ProbabilityDocumentError::Unsupported),
     }
 }
@@ -2045,7 +2058,6 @@ fn check_graph(
         ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
-            bound_settlement: None,
             policy: Vec::new(),
             certificate: ExactProbabilityCertificate {
                 values: document.values.clone(),
@@ -2761,7 +2773,6 @@ fn check_mdp(
         ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
-            bound_settlement: None,
             certificate: ExactProbabilityCertificate {
                 values: document.values.clone(),
             },

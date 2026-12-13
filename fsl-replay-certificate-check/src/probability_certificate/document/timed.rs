@@ -1865,7 +1865,6 @@ fn check_mean_time_values(
         ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
-            bound_settlement: None,
             policy: Vec::new(),
             value: initial.clone(),
             side: match bound {

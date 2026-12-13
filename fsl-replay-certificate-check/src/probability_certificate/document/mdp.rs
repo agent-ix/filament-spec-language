@@ -109,7 +109,7 @@ pub fn read_probability_proof_document(
 }
 
 #[implements("FR-203-AC-29")]
-fn read_probability_proof_document_in_scope(
+pub(in crate::probability_certificate) fn read_probability_proof_document_in_scope(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -1852,7 +1852,7 @@ fn check_with_context(
         let Some(reward) = reward.as_ref() else {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
         };
-        let check = check_expected_reward_exact(ExpectedRewardInput {
+        return check_expected_reward_exact(ExpectedRewardInput {
             graph: &graph,
             objective,
             bound: &bound,
@@ -1862,13 +1862,7 @@ fn check_with_context(
             ranking_rows: &document.ranking,
             bytes,
             cx: &mut cx,
-        })?;
-        return if matches!(check, ExactProbabilityCertificateCheck::Accepted(_)) {
-            let roots = super::super::initial_roots::model_roots(system, claims, item, limits, cancel, cx.work)?;
-            super::super::initial_roots::retain_checked(check, roots, &positive_infinity_values)
-        } else {
-            Ok(check)
-        };
+        });
     }
     if let (Some(side), Some(captured)) = (offer.side, captured) {
         // FR-1042 value bounds currently cover cyclic reward only on a

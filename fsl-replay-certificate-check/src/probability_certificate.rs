@@ -544,8 +544,7 @@ pub struct ExactProbabilityAcceptance {
     certificate: ExactProbabilityCertificate,
     document: Option<Box<[u8]>>,
     // The FR-1042 side this acceptance certified; absent for an exact value.
-    bound: Option<SubsystemBoundKind>,
-    bound_settlement: Option<CheckedBoundSettlement>,
+    bound: Option<CheckedBound>,
     // The action the checker selected at each existential state of a bound
     // document, in key order; empty where no existential choice was checked.
     policy: Vec<(ProbabilityProductKey, crate::ProductAction)>,
@@ -571,6 +570,22 @@ struct CheckedBoundSettlement {
     roots: Vec<ProbabilityProductKey>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CheckedBound {
+    kind: SubsystemBoundKind,
+    settlement: Option<CheckedBoundSettlement>,
+}
+
+impl From<SubsystemBoundKind> for CheckedBound {
+    #[implements("FR-1042-AC-37")]
+    fn from(kind: SubsystemBoundKind) -> Self {
+        Self {
+            kind,
+            settlement: None,
+        }
+    }
+}
+
 impl ExactProbabilityAcceptance {
     /// Canonical document bytes when this token was produced by the document checker.
     pub fn document(&self) -> Option<&[u8]> {
@@ -578,16 +593,18 @@ impl ExactProbabilityAcceptance {
     }
     /// The FR-1042 side (`lower` or `upper`) this acceptance certified, absent
     /// for an exact value.
+    #[implements("FR-1042-AC-37")]
     pub fn bound(&self) -> Option<SubsystemBoundKind> {
-        self.bound
+        self.bound.as_ref().map(|bound| bound.kind)
     }
     /// This bound was checked against the claim's inclusive threshold.
     #[implements("FR-1042-AC-16", "FR-1042-AC-37")]
     pub fn is_claim_bound(&self) -> bool {
         self.bound.is_some()
             && self
-                .bound_settlement
+                .bound
                 .as_ref()
+                .and_then(|bound| bound.settlement.as_ref())
                 .is_some_and(|checked| checked.role == CertificateRole::Claim)
     }
 
@@ -595,8 +612,10 @@ impl ExactProbabilityAcceptance {
     /// ordered initial states as `claim`.
     #[implements("FR-1042-AC-37")]
     pub fn is_counterpart_of(&self, claim: &Self) -> bool {
-        let (Some(counterpart), Some(claim)) = (&self.bound_settlement, &claim.bound_settlement)
-        else {
+        let (Some(counterpart), Some(claim)) = (
+            self.bound.as_ref().and_then(|bound| bound.settlement.as_ref()),
+            claim.bound.as_ref().and_then(|bound| bound.settlement.as_ref()),
+        ) else {
             return false;
         };
         counterpart.role == CertificateRole::Counterpart
@@ -2264,7 +2283,6 @@ fn check_reachability_values(
         ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
-            bound_settlement: None,
             policy: Vec::new(),
             document: None,
             value: initial.clone(),
@@ -2446,7 +2464,6 @@ fn check_exact_terminal_rewards(
             ExactProbabilityAcceptance {
                 initial_values: None,
                 bound: None,
-                bound_settlement: None,
                 policy: Vec::new(),
                 document: None,
                 value: value.clone(),

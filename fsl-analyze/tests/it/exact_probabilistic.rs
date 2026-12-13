@@ -5062,8 +5062,8 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
                 &instance.as_slice()[0],
             )
             .expect("the admitted instance has a reference");
-        let TerminalValue::Proved {
-            basis: ProofBasis::ExactValue { value, entries, .. },
+        let fsl_replay::TerminalValue::Proved {
+            basis: fsl_replay::ProofBasis::ExactValue { value, entries, .. },
             ..
         } = terminal.value()
         else {

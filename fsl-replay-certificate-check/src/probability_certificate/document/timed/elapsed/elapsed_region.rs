@@ -2459,7 +2459,6 @@ pub(super) fn check(
         ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
-            bound_settlement: None,
             policy: Vec::new(),
             document: Some(bytes.into()),
             value: initial.clone(),

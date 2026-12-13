@@ -9,7 +9,7 @@ use crate::probability_forgery_support::check;
 use base64::Engine as _;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::{
-    analyze_items, claim_identity, exact_probabilistic_item, AnalyzeRecord, Engines,
+    analyze_items, claim_binding, claim_identity, exact_probabilistic_item, AnalyzeRecord, Engines,
 };
 use fsl_replay::{
     ExactOrBounds, ExactProbabilityCertificateCheck, IncompleteCause, ModelCheckLimits,
@@ -484,6 +484,20 @@ fn qsl4498_long_run_exact_entries_keep_both_roots_in_both_modes() {
                 let record = run(&world, name, |_| {});
                 let (basis, _) = proved(&record);
                 assert_entries(basis, &values, &aggregate, true);
+                let system =
+                    fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
+                        .expect("the initial binding is independently admitted");
+                let binding = claim_binding(&system, world.claim(name))
+                    .expect("one binding")
+                    .expect("the claim has its authored over binding")
+                    .reference;
+                let ProofBasis::ExactValue { entries, .. } = basis else {
+                    unreachable!()
+                };
+                assert!(entries
+                    .iter()
+                    .all(|entry| entry.binding.as_ref() == Some(&binding)
+                        && entry.instance.is_none()));
                 for (phase, value) in order.iter().zip(&values) {
                     let alone = fractions(scheduler, &[*phase]);
                     let record = run(&alone, name, |_| {});
