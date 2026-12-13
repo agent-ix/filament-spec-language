@@ -190,7 +190,7 @@ fn ms(value: u64) -> Rational {
 
 /// The value of `body` at `position` of the trace with `stamps` (in `ms`)
 /// and `c.level` `levels`.
-fn at(body: &str, stamps: &[u64], levels: &[i64], position: u64) -> TemporalOutcome {
+pub(super) fn at(body: &str, stamps: &[u64], levels: &[i64], position: u64) -> TemporalOutcome {
     let fixture = timed(body);
     let trace = TimedTrace::new(stamps.iter().copied().map(ms).collect()).expect("a timed trace");
     let mut letters = Levels {

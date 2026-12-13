@@ -25,8 +25,6 @@ pub use fsl_eval_kernel::automaton::{
     SafetyStates, SafetyTranslation, ShiftCounter, StateContext, StateId, SubjectKind, TimedClaim,
     Transition, TranslationRefusal, Violated, Window, AUTOMATON_STATE_KEY_V1, MAX_ATOMS,
 };
-#[cfg(feature = "test-support")]
-pub use fsl_eval_kernel::automaton::{timed_claim_test_support, timed_window_test_support};
 pub use timed_window::{
     bounded_formula_verdict, bounded_window_verdict, Atoms, Read, Stamp, Undefined, WindowAtomStop,
     WindowClaim, WindowFault, WindowRefusal,
