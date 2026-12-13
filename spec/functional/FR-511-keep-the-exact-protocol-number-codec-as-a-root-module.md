@@ -21,7 +21,7 @@ relationships:
 FR-038 and TC-117 specify the canonical decimal-string numeric codec
 `filament.protocol.numeric/1` (`ProtocolNumber`, `ExactInteger`, `ExactRational`,
 `NumberError`, `NumberWire`, `NUMERIC_PROFILE`) in
-`fsl-package/src/number.rs` (formerly also re-exported at the root path
+`fsl-package-base/src/number.rs` (formerly also re-exported at the root path
 `src/number.rs`, now deleted). FR-493-AC-4 deletes `protocol_artifact`, and
 FR-493 gives FR-038 no disposition. FR-499 gives the codec the row "PORT
 QSL-1506; KEEP `number.rs` until then". The planner's ruling for item 9 is to
@@ -46,7 +46,7 @@ Evidence:
 3. The consumers are: inside `protocol_artifact`, `wire.rs`, `v2`, `v3`,
    `models.rs`, `validate.rs`, `native/metadata.rs` and the
    native emission modules (all kept until QSL-1501, FR-513); outside it,
-   the spine vector suite `fsl-package/tests/protocol_number.rs`.
+   the spine vector suite `tests/it/package_facade/it/protocol_number.rs`.
 4. The codec depends on nothing in `protocol_artifact` except its module path.
 
 ## Inputs
@@ -64,7 +64,7 @@ Evidence:
 
 - The codec SHALL keep the behavior FR-038-AC-1 to AC-5 state, unchanged, when
   `protocol_artifact` is deleted.
-- The implementation SHALL live at `fsl-package/src/number.rs` with no
+- The implementation SHALL live at `fsl-package-base/src/number.rs` with no
   dependency on `protocol_artifact`. `protocol_artifact` is deleted and has no
   `number` path.
 - The root crate SHALL re-export no codec item and has no `number` module

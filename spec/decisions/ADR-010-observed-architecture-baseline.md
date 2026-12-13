@@ -874,14 +874,14 @@ dispositions and for the merge order.
 
 | Item | Scope | Disposition | Layer 1 link or cited fact |
 |---|---|---|---|
-| FSL PR #228 `task/120-normalize-order` | `src/model/normalize.rs` charge and refusal order | keep | merges second (after #204) |
-| FSL PR #204 `task/176-173-174-dispatch` | dispatch through inherited operations, redefinition conflicts, query-only | keep | round 1 implements #176(b); merged first; changes `src/model/checked_dispatch.rs` (OBS-007 site) |
+| FSL PR #228 `task/120-normalize-order` | `fsl-semantics-model/src/model/normalize.rs` charge and refusal order | keep | merges second (after #204) |
+| FSL PR #204 `task/176-173-174-dispatch` | dispatch through inherited operations, redefinition conflicts, query-only | keep | round 1 implements #176(b); merged first; changes `fsl-semantics-check/src/check/checked_dispatch.rs` (OBS-007 site) |
 | FSL PR #200 `task/131-intake-wiring` | Semantic IR 2.0.0 domain-package intake (`model::intake`) | keep | waits on FCD PR #200; merges third; OBS-006, OBS-014, OBS-041 |
 | IR PR #139 | typed `Witness` replacing `witness: String` | keep | changes the OBS-027 fact when merged |
 | IR PR #138 | FR-031-AC-3 states replay is planned | keep | changes FR-031 text cited by OBS-036 when merged |
 | FCD PR #200 | no-slot identities and node-identity frame entries | keep | prerequisite of FSL PR #200 |
 
-Single writer: Agent A writes `src/model/normalize.rs`,
+Single writer: Agent A writes `fsl-semantics-model/src/model/normalize.rs`,
 `src/model/conformance.rs` and `src/model/refusal.rs`. Merge order:
 #204 (merged) → #228 → #200; #228 builds on #204's typed `RedefinitionTarget`.
 

@@ -44,7 +44,7 @@ These existing types ground the design at the source head:
 | Existing owner | Use in this contract |
 | --- | --- |
 | `fsl_package::CheckedPackage` (`fsl-package/src/checked.rs`) | Source S4 checked typestate; distinct from wire admission. |
-| `filament_contract_model::CheckedPackageV2` | Strictly admitted package, produced by `fsl-package/src/package_admission.rs`. |
+| `filament_contract_model::CheckedPackageV2` | Strictly admitted package, produced by `fsl-package-read/src/package_admission.rs`. |
 | `fsl_semantics::model::intake::SelectedModels` (`intake/unit.rs`) | Model-stage retained structural rows; `exact_identities(package, NativeJoinBudget)` performs the package join. Fixture/default instances do not establish authority. |
 | `fsl_semantics::model::state::StateModel` | Genuine model-owned type identity, type key, reference components and declaring-key resolution. Use work-aware resolution for unbounded comparisons. |
 | `fsl_eval::simulation::model::ModelSystem` | Existing `object_reference` and `type_key_of` owner; replay uses its original model context. This layer must not become a dependency of `fsl-package`. |
@@ -197,8 +197,8 @@ use borrowed traversal and a bounded work stack where needed.
 ## File ownership and later integration
 
 Currently authorized: this private contract and worker report only. Future new
-Rust files: `fsl-package/src/reference_catalog.rs` and
-`fsl-replay/src/reference_codec.rs`. All existing Rust files, including exports,
+Rust files: `fsl-package-read/src/reference_catalog.rs` and
+`fsl-replay-base/src/reference_codec.rs`. All existing Rust files, including exports,
 remain reserved until terra's `peter/qsl-2726-package-remainder` model/report
 slice (reported head `4d06bbabb7`, not frozen/PR) lands.
 

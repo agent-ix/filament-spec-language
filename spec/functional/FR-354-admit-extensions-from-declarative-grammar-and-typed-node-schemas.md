@@ -227,7 +227,7 @@ The emitter SHALL write each admitted form as FSpec FR-469 states:
   exactly the definition's FR-467 `grammar_schema` and `typed_node_schema`.
   Those paths are the emission's own evidence (`Emission::evidence`), the
   evidence the two readers build, and `fsl_replay::spine::admission_evidence`
-  (`fsl-replay/src/spine/bind.rs`), which extends the emission's evidence.
+  (`fsl-replay-spine/src/spine/bind.rs`), which extends the emission's evidence.
 - The held definitions are reader input, never artifact data: inserting or
   withholding them changes no package byte or node id.
 - The reader SHALL report the first failing FR-469 reader join of the first

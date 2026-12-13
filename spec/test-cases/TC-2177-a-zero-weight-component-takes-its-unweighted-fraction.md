@@ -16,7 +16,7 @@ Scope: FR-199-AC-4, FR-199-AC-5.
 
 ## Test Procedure
 
-Decide FR-199-AC-3's `Avail` variant whose only reachable cycle carries `duration` 0, then check its certificate with `tools/fsl-probability-check`. Test: `fsl-analyze/tests/it/weighted_long_run_certificate.rs` `long_run_zero_weight_component`, `zero_weight_certificate_checks`, and `reachable_zero_weight_components_take_their_unweighted_fraction` (negative: a document copied from the positive-weight variant is not accepted).
+Decide FR-199-AC-3's `Avail` variant whose only reachable cycle carries `duration` 0, then check its certificate with `tools/fsl-probability-check`. Test: `fsl-analyze/tests/it/long_run_certificate.rs` `long_run_zero_weight_component`, `zero_weight_certificate_checks`, and `reachable_zero_weight_components_take_their_unweighted_fraction` (negative: a document copied from the positive-weight variant is not accepted).
 
 Tag the tests `#[trace("TC-2177", "FR-199-AC-4")]`.
 

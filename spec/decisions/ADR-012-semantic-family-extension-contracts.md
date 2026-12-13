@@ -1343,8 +1343,8 @@ of `0-draft` sources (FR-027, kept until M-6c by the 2026-09-24 ruling),
 `NativePackage` and its native-linked-package/1 reader (FR-028), and the
 `0-draft` route of CLI `run`, which FR-100 sends to native run (FR-026).
 `native_model`, `model_source` and `mapped` are imported by native compile
-(`src/linking.rs`, `src/command/extraction.rs`), by `NativePackage`
-(`src/package/reading.rs`), by SEAM-2 (`src/checking/composed/solver.rs`) and
+(`src/linking.rs`, `fsl-replay-spine/src/spine/native_result/wire/extraction.rs`), by `NativePackage`
+(`src/package/reading.rs`), by SEAM-2 (`fsl-hybrid-reference/src/solver.rs`) and
 by SEAM-3 (`src/protocol_artifact/mod.rs`). So the order is:
 
 1. FR-102 to FR-109 land. Nothing native is deleted. FR-108's parity test
@@ -1360,7 +1360,7 @@ by SEAM-3 (`src/protocol_artifact/mod.rs`). So the order is:
    end (the `0-draft` parser). `formal_source` is SEAM-2 and is not deleted in step 2 (ADR-011
    §7.3 X-2, M-6e). FR-108's check against its independent expected
    dispositions stays.
-3. `native_model` goes last. SEAM-2 (`src/checking/composed/solver.rs`) and
+3. `native_model` goes last. SEAM-2 (`fsl-hybrid-reference/src/solver.rs`) and
    SEAM-3 (`src/protocol_artifact/mod.rs`) import `NativeModel`, so it is
    deleted in the PR that removes the last of those importers (ADR-011 §7.3
    M-6d and M-6e), not in step 2.
@@ -1432,7 +1432,7 @@ alternatives"). S2 therefore builds no construction form. `U::m(e, ...)`
 reaches S3 as `Expression::Call` and a nullary `U::m` as `Expression::Name`.
 Neither a resolver nor a resolved-target enum exists in the `check` core
 today. The `Call` arm of `Typer::infer_form`
-(`fsl-semantics/src/check/check/typing.rs:783-794`) calls `Value`'s
+(`fsl-semantics-check/src/check/check/typing.rs:783-794`) calls `Value`'s
 `Application::resolve` (`fsl-semantics/src/check/family.rs:795`) directly.
 That function tries an import qualifier first, then a declared function,
 then a tuple constructor. It returns `Application { Function, Tuple,
@@ -1441,7 +1441,7 @@ Imported }` (`family.rs:739`). A bare qualified name reaches `Typer::name`
 #187 adds the following:
 
 1. **One `check`-core call-target seam function**, in the new module
-   `check::call_target` (`fsl-semantics/src/check/call_target.rs`). The `Call` arm and the `Name` arm each call it
+   `check::call_target` (`fsl-semantics-check/src/check/call_target.rs`). The `Call` arm and the `Name` arm each call it
    exactly once, with no branch of their own. The function performs S3 name
    binding (ADR-011 §1) and returns a closed `check`-core enum of resolved
    targets. The enum has one union-member variant, and one variant that
@@ -1526,14 +1526,14 @@ they have an arm.
 | --- | --- | --- | --- | --- |
 | S1 | a `union` keyword in the token vocabulary (`fsl-cst/src/token.rs:138`, `vocabulary!`); the `union-decl` production; the expression `case` production. `case` is already a keyword (`token.rs:159`) and the protocol `choice` production uses it (`fsl-cst/src/grammar.rs:1205-1213`). The two productions differ by syntactic context (shared-grammar.md). | `fsl-cst` | none | none |
 | S2 | the leading-token kind `Union` (`fsl-forms/src/dispatch.rs:159`, spelling table `:460-472`) with one entry, `sum_case::union_declaration`, in `dispatch` (`:415`); `DeclarationForm::Union(UnionForm)` (`fsl-forms/src/syntax.rs:1496`); `Expression::Case(CaseForm)` (`syntax.rs:253-480`) with `CaseForm { scrutinee, arms: Vec<ArmForm> }` and `ArmForm { member, binders, body, span }`. There is no construction form (§16.2). | `forms` core; new `fsl-forms/src/sum_case.rs` | S2 | none |
-| S3 declaration | the assembler's `DeclarationForm::Union` arm (`fsl-semantics/src/check/assemble.rs:476-477` region) registers the union in the type environment. `SumCaseFamily: FamilyContract` checks the declaration: duplicate member names, payload type resolution, and the FR-143-AC-13 recursion rule. Payload positions join the existing record and tuple recursion graph, `filament_semantic_value::declaration::TypeEnvironment::check_recursion`, as named edges. That call site is shared code, not a family's internals. | new `fsl-semantics/src/check/sum_case.rs`; `check::assemble`; `filament_semantic_value::declaration` | S1 (first real `FamilyKind::SumCase` implementer), S3 | none |
+| S3 declaration | the assembler's `DeclarationForm::Union` arm (`fsl-semantics-check/src/check/assemble.rs:476-477` region) registers the union in the type environment. `SumCaseFamily: FamilyContract` checks the declaration: duplicate member names, payload type resolution, and the FR-143-AC-13 recursion rule. Payload positions join the existing record and tuple recursion graph, `filament_semantic_value::declaration::TypeEnvironment::check_recursion`, as named edges. That call site is shared code, not a family's internals. | new `fsl-semantics/src/check/sum_case.rs`; `check::assemble`; `filament_semantic_value::declaration` | S1 (first real `FamilyKind::SumCase` implementer), S3 | none |
 | S3 construction | the `check`-core call-target seam function (§16.2), then `check::sum_case::construct`. The member is resolved against the union, and each payload argument is checked against its declared position type. FR-143's four construction refusals are the existing `CheckCause::IllTyped` with tag `type-mismatch` (§16.5). | `check::sum_case`; the `check`-core call-target seam function; the `Call` and `Name` arms of `Typer::infer_form` | S3 | none |
 | S3 `case` | the `Case` arm of `Typer::infer_form` makes one call to `check::sum_case::check_case`. That function is a §4 staged builder with states Scrutinee, then Arms (§16.5). Each arm is a clause with independent meaning (§4.1). | `check::sum_case`; `check` core dispatch arm | S3, S4 | none |
-| S3 checked nodes | `NodeKind` (`fsl-semantics/src/check/ir.rs:294-547`) gains a union-construction variant and a `Case` variant. The compiler forces one arm at each existing match over `NodeKind`. `Pre` forced the same sites: `check/check/typing.rs`, `check/lowering.rs` (`Lowering::lower_node`, `:2739`), `check/claims.rs`, `check/facts.rs`, `check/observation.rs`, `ir.rs` children (`:590`) and the evaluator's `Machine::apply` (`fsl-eval/src/value/expression/evaluate.rs:929`). Each forced arm walks children or makes one call into `sum_case`. | `check` core; each listed site | S3 | none |
+| S3 checked nodes | `NodeKind` (`fsl-semantics-check/src/check/ir.rs:294-547`) gains a union-construction variant and a `Case` variant. The compiler forces one arm at each existing match over `NodeKind`. `Pre` forced the same sites: `check/check/typing.rs`, `check/lowering.rs` (`Lowering::lower_node`, `:2739`), `check/claims.rs`, `check/facts.rs`, `check/observation.rs`, `ir.rs` children (`:590`) and the evaluator's `Machine::apply` (`fsl-eval/src/value/expression/evaluate.rs:929`). Each forced arm walks children or makes one call into `sum_case`. | `check` core; each listed site | S3 | none |
 | S3 collection element types | a set, bag or ordered set whose element type contains a union is admitted at S3 and keyed by FSpec FR-144's union row (FR-323): sets and bags in key order, ordered sets in first-occurrence order. The kernel's key arm for a union value produces exactly that key and invents no other order. A union whose payload contains a `Float32` or `Float64` is admitted and keyed by the FR-144 union row over its payload keys (a float by its FR-148 `totalOrder` key), its members being the same member by bit identity of the floats (FSpec FR-144's membership relation). A `Sequence<U>` needs no key and is admitted. | `filament_semantic_value::declaration`; `filament-exact` `key.rs` | none | FSpec FR-144 (SC-G5) |
 | S3 requirements | none new. A state clause containing `case` records one `operation-contract` claim, the clause's own, through the state family. A scalar operation application in an arm body is a `Value` claim site found by the existing walk (`check/claims.rs`), which only gains the forced child-walk arm. `SumCaseFamily::requirements()` returns no claim (FR-057; recipe "A note on `requirements()`"). | none | none | none |
-| S3 lowering | FR-093 lowering of the union type node, a union construction and a `case` expression to v2 nodes. This needs the wire vocabulary `NodeTag`, `SemanticTerm` and `Operator` (`fsl-semantics/src/check/node_key/mod.rs:288`, `:324`, `:631`), and a member variant (`fsl-semantics/src/value/member.rs:96` region), each with FSpec FR-440's spelling and FSpec FR-441's member key. | `check::lowering`, `check::node_key`, `value::member` | S3, S5 wire totality | FSpec FR-440, FR-441 (SC-G1 to SC-G3, §16.10) |
-| S4 | the emitter's `BodyNames::of` arm for each new body term (`fsl-package/src/emit.rs:279`; the `SemanticTerm::Frame` arm at `:319-330` is the precedent). `emit_checked` (`:780`) is otherwise generic. A node whose (tag, form) the IR cannot decode is omitted with `UnsupportedForm` (`:194`, `:393`), together with every node that names it (§2 "Packaging"). | `package` | S3 | SC-G1 |
+| S3 lowering | FR-093 lowering of the union type node, a union construction and a `case` expression to v2 nodes. This needs the wire vocabulary `NodeTag`, `SemanticTerm` and `Operator` (`fsl-semantics/src/check/node_key/mod.rs:288`, `:324`, `:631`), and a member variant (`fsl-semantics-value/src/value/member.rs:96` region), each with FSpec FR-440's spelling and FSpec FR-441's member key. | `check::lowering`, `check::node_key`, `value::member` | S3, S5 wire totality | FSpec FR-440, FR-441 (SC-G1 to SC-G3, §16.10) |
+| S4 | the emitter's `BodyNames::of` arm for each new body term (`fsl-package-write/src/emit.rs:279`; the `SemanticTerm::Frame` arm at `:319-330` is the precedent). `emit_checked` (`:780`) is otherwise generic. A node whose (tag, form) the IR cannot decode is omitted with `UnsupportedForm` (`:194`, `:393`), together with every node that names it (§2 "Packaging"). | `package` | S3 | SC-G1 |
 | I2 | none. `library` exposes exported declarations as data and classifies no node kind (ADR-013 T-2, QC-19). | none | none | none |
 | S6a | `case` arm selection and construction. `Machine::apply` gets one arm per new `NodeKind` variant, each making one call into `value::expression::sum_case`. Selection evaluates the scrutinee, selects the arm whose member identity equals the value's active member, binds the payload positionally and evaluates the body (FR-146-AC-11). A scrutinee outcome other than `Completed` propagates unchanged. Argument admission refuses every ill-formed supplied union value before S6a, per SC-R3 (`InputRefusal`, T-4). A checked `case` is exhaustive, so a value that reaches S6a and matches no arm can only come from an FSL defect. That is `Err(InternalFault)`, an S6a invariant break (O-16), and never a refusal. There is no `S6aFamilyKind` variant (§16.6). | new `fsl-eval/src/value/expression/sum_case.rs`; `evaluate.rs`; argument admission in `fsl-eval/src/value/expression/mod.rs` | S3 | charge points: SC-G4 |
 | Route, E7 | none in FSL. No `SumCase` claim requests a kind. For a `value-validity` item whose function body contains `case`, IR decodes the new tag and form at v2 intake and returns an explicit `unsupported` lower arm until an IR form exists. CG `negotiate_*` settles it `unsupported` with a catalog code (§12.1 IR and CG rows, unchanged). | IR, CG | S6 | IR, CG tickets |
@@ -1546,7 +1546,7 @@ first failure is reported. FR-146 also checks typing before reachability.
 
 **One refusal per `case`.** The S3 `Typer` fails fast.
 `Typer::infer_form` returns `Result<Step, SemanticCheckRefusal>`
-(`fsl-semantics/src/check/check/typing.rs:613-619`), and a family `check`
+(`fsl-semantics-check/src/check/check/typing.rs:613-619`), and a family `check`
 returns one refusal (`fsl-semantics/src/family/contract.rs:370-373`). A
 `case` therefore yields at most one refusal, and it is the first refusal in
 this order:
@@ -1640,7 +1640,7 @@ row exist today:
 | --- | --- | --- |
 | S1 `FamilyKind` | `fsl-semantics/src/family/mod.rs:90`. `SumCase` is already a variant (`:96`). Its one match is `catalog_code_prefix` (`:124-149`, prefix `"sum-case"` at `:128`), beside the const prefix-distinctness assertion (`:198-219`). `S6aFamilyKind::family` (`fsl-eval/src/value/expression/s6a/mod.rs:121-137`) maps the S6a kind to `FamilyKind` and does not match over `FamilyKind`. | the first `FamilyContract` implementer for `SumCase`. `FamilyKind` gets no new variant, so no S1 site changes. |
 | S2 `LeadingTokenKind`, `Expression`, `DeclarationForm` | `fsl-forms/src/dispatch.rs:159`, `:415`; `fsl-forms/src/syntax.rs:253-480`, `:1496` | `Union`, `Expression::Case`, `DeclarationForm::Union` |
-| S3 `NodeKind` | `fsl-semantics/src/check/ir.rs:294` | the construction and `Case` variants |
+| S3 `NodeKind` | `fsl-semantics-check/src/check/ir.rs:294` | the construction and `Case` variants |
 | S4 family causes | `CheckCause::code` (`fsl-semantics/src/check/refusal.rs:868`) | the boxed `SumCaseCause` arm and its own `code()` |
 | resolved-target kind and the call-target seam function (§16.2) | new in the `check` core; nothing exists today | the enum, its union-member variant, and the seam function's match with no `_` arm under the §5.1 lint rules |
 
@@ -1733,7 +1733,7 @@ variant and no capability kind. It changes no FSpec file. The FSpec items in
 §16.10 are FSpec's.
 
 **M-6e.** No SEAM-2 code implements sum types or `case`. The `case` in
-`src/checking/composed/solver/roots.rs:84` and `src/parser/composed/protocol.rs`
+`xtask/src/merge_gate_recipe/roots.rs:84` and `src/parser/composed/protocol.rs`
 is the protocol `choice` guard, a `ProtocolClause` concern. The M-6e exit
 criterion that #221 adds (lane deletions above) therefore deletes nothing in
 #187's PRs, and #187 must not delete protocol `choice` code.

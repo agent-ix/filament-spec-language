@@ -16,7 +16,7 @@ Scope: FR-650-AC-16.
 
 ## Test Procedure
 
-Inspect the run stage's mapping from `ValueType` to the run value form in `fsl-replay/src/spine/run_value.rs`.
+Inspect the run stage's mapping from `ValueType` to the run value form in `fsl-replay-spine/src/spine/run_value.rs`.
 
 ## Expected Results
 

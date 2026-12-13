@@ -525,7 +525,7 @@ that role (FR-110's layer table).
 
 **Amended (2026-09-24).** The emitter takes the edition and
 each law's `DefinitionRef` from the layer table
-(`fsl-semantics/src/value/definition.rs`), by definition identity. The
+(`fsl-semantics-value/src/value/definition.rs`), by definition identity. The
 catalog names each definition the FSL build implements and holds no copy of
 an FSpec document. The diagnostics catalog reference is
 FSpec's `native-diagnostics.md` `DefinitionRef`, `{agent-ix,

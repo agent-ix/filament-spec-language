@@ -42,7 +42,7 @@ function-parameter shadowing case. Scope: FR-104-AC-18 and FR-016-AC-11.
 9. In a unit whose source declares object type `Dial` with operation
    `turn(by: P)`, check `pre T using v on Dial::turn { Dial::turn::by >= 0.00 }`.
 10. Through `fsl compile`, compile the source corpus case
-    `tests/corpus/operations/parameters/decimal-keyword-parameter.native`
+    `tests/corpus/operations/parameters/pending/decimal-keyword-parameter.native`
     (a `pre` on `M::Meter::adjust` of the `test/decimal` model) with its body
     written `M::Meter::adjust::by >= 0.00`, and a sibling case with the bare
     body `by >= 0.00`. The corpus case is added by the code change that

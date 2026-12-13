@@ -23,7 +23,7 @@ undefined cause only through `CatalogCoded` and `UndefinedCoded` (ADR-013
 O-16, O-17). Scope: FR-090-AC-9.
 
 The test uses the same resolved-import and definition-scan approach as
-TC-256, TC-170 and TC-176 (`xtask/src/import_graph.rs`,
+TC-256, TC-170 and TC-176 (`tools/arch-lint/import_graph.rs`,
 `xtask/src/definition_scan.rs`). A `use` scan alone is not enough, because a
 fully-qualified inline path such as `crate::family::FamilyResult` with no
 `use` line would pass it.

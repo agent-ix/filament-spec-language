@@ -37,7 +37,7 @@ Parts of both are already enforced:
 
 - The S3 and S4 output types have private fields, one owner file each, and
   only the named stage constructors return them (FR-087, TC-243 and TC-244 in
-  `xtask/src/typestate_scan.rs`). `compile_fail` tests show that code outside
+  `tools/arch-lint/typestate_scan.rs`). `compile_fail` tests show that code outside
   the stage module cannot build them.
 - `xtask/src/definition_scan.rs` resolves "exactly one defining location"
   claims for named items across the layer crates and `filament-semantic-value`.

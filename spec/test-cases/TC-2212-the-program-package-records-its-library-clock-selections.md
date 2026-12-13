@@ -36,7 +36,7 @@ Scope: FR-640-AC-10, FR-640-AC-16, FR-640-AC-17.
 Test: `fsl-command/tests/it/clock_derivation.rs`
 `the_program_package_records_its_library_clock_selections`, tagged
 `#[trace("TC-2212", "FR-640-AC-10", "FSpec-TC-1661", "FSpec-FR-322-AC-452")]`.
-Step 3: `fsl-package/tests/temporal_occurrences.rs`
+Step 3: `tests/it/package_facade/temporal_occurrences.rs`
 `a_later_dependency_emission_replaces_the_remembered_one`, tagged
 `#[trace("TC-2212", "FR-640-AC-16")]`.
 Step 4: the same file,

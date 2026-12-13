@@ -161,7 +161,7 @@ above.
 
 **Required conversions, as delivered:**
 - v2 emitter: `fsl_package::emit`, over the S4-linked
-  `CheckedPackage` (`fsl-package/src/emit.rs`). `FamilyContract::package`
+  `CheckedPackage` (`fsl-package-write/src/emit.rs`). `FamilyContract::package`
   (and `ValueFunctionFamily`'s implementation of it) is deleted (PR #262
   review, findings F1/F2 -- see the entry below): the family's own
   now-deleted `emit_function_package_v2` originally called it into a scratch

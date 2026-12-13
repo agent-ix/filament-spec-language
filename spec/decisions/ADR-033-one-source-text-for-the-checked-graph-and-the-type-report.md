@@ -139,19 +139,19 @@ Measured on main when this was written.
   family's PR deletes the remainder, including `parse_native`,
   `parse_native_source`, `src/parser/composed*` and `src/syntax/composed*`.
   The historical `0-draft` parser in `src/parser.rs` (`parse`, `parse_source`),
-  its `src/syntax.rs`, `src/linking*` and `src/checking*` were deleted in
+  its `fsl-forms/src/syntax.rs`, `src/linking*` and `src/checking*` were deleted in
   QSL-1810 with the last consumer of native `compile` (ADR-011 M-6c; FR-499).
 - *Files, over the whole sequence:* `src/linking/composed/**` and
   `src/checking/composed/**` (about 13,000 lines in total, deleted per family);
   `src/syntax/composed*`; the composed arms of `src/parser.rs` and
-  `src/parser/composed*`; `src/protocol_artifact/handoff/writer.rs` (its
+  `src/parser/composed*`; `fsl-replay-certificate-check/src/probability_certificate/document/writer.rs` (its
   namespace comes from the producer once its families have moved);
-  `src/checking/source_inventory.rs`; the `parse_native*` re-exports in
+  `fsl-replay-spine/src/source_inventory.rs`; the `parse_native*` re-exports in
   `src/lib.rs`.
 - *Migration cost:* high. Composed `profile X = ".." version ".."`
   lines appear in 18 source and test files (including format-string
-  generators): `src/linking/composed/arena.rs`, `src/parser.rs`,
-  `src/protocol_artifact/handoff/writer.rs`, twelve `tests/it` files,
+  generators): `fsl-replay-engine/src/protocol_analysis/arena.rs`, `src/parser.rs`,
+  `fsl-replay-certificate-check/src/probability_certificate/document/writer.rs`, twelve `tests/it` files,
   `tests/support/composed_types`, `tests/support/protocol_artifact` and
   `tests/fixtures/composed-choreography.native`; and in 40 files under
   `artifacts/compiled-protocol-v1` and `artifacts/compiled-protocol-v2`. A

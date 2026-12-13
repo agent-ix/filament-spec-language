@@ -83,7 +83,7 @@ located literal source bytes and the admitted source map. The caller spellings
 uses even though the checked atom is shared; no printer supplies their text.
 
 For rows 48–50 and 52, use the existing `sampled` fixture in
-`fsl-package/src/emit/tests/temporal_aggregate.rs`: `Sample` has
+`fsl-package-write/src/emit/tests/temporal_aggregate.rs`: `Sample` has
 `v: Int[0, 9]` and `w: Int[0, 9]`, clause `Window` binds `e: Sample` under
 the event-position profile. Put the stated aggregate or conjunction under
 `always[0,0]`, with one sample `{v: 0, w: 1}`. For row 51 use that file's

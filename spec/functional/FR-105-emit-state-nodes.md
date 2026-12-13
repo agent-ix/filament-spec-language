@@ -42,7 +42,7 @@ already do, and SHALL emit no `model`/`field_declaration` or
 nodes. Its `package_id` identifies the package by its identity and version.
 
 Today FSL emits no `state` node. `NodeTag::State` appears only in the tag map
-(`fsl-package/src/emit.rs:254`) and the declaration-absent rule
+(`fsl-package-write/src/emit.rs:254`) and the declaration-absent rule
 (`emit.rs:388-396`); `CheckedClauseKind::StateTransition` is identity
 vocabulary with no emitter (`fsl-semantics/src/check/identity.rs:150-195`).
 The IR vocabulary already decodes all five `StateForm`s

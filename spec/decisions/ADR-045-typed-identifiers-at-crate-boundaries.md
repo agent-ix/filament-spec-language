@@ -53,7 +53,7 @@ Measured on `main` at `b60f2eba5c` by text search over shipped files
 - Storage handles are not identities: `Interned` (three definitions:
   `fsl-eval/src/automaton/numbering.rs`,
   `fsl-replay/src/certificate/automaton/numbering.rs`,
-  `fsl-analyze/src/model_check/check/lanes.rs`), `Arena`
+  `fsl-engine-explicit/src/model_check/check/lanes.rs`), `Arena`
   (`fsl-replay::protocol_analysis::arena`, a test-local one in
   `fsl-semantics`), `StateKeyStore`, `RowStore` and `LaneStore`. Each is a
   store, or an index into one. Only the replay `Arena` is named outside its
@@ -71,7 +71,7 @@ Measured on `main` at `b60f2eba5c` by text search over shipped files
   (`object_environment.rs:1023`). Outside `fsl-semantics`, 53 shipped call
   sites use it (`fsl-eval` 23, `fsl-replay` 17, `fsl-package` 5, `fsl-jit` 3,
   `fsl-bench` 2, `fsl-conformance` 3).
-- `xtask/src/typestate_scan.rs` already records, for every shipped struct and
+- `tools/arch-lint/typestate_scan.rs` already records, for every shipped struct and
   function, its field types, map key types and return types. The
   `QualifiedName` criterion (FR-071-AC-3) uses it to keep a qualified name out
   of string-keyed positions.
