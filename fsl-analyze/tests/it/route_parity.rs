@@ -138,10 +138,18 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
         let source_provisions = alias_provisions(&subject.simulation, &world.extra.clause);
         let package_provisions = alias_provisions(&request, &clause);
         assert_eq!(source_provisions, package_provisions);
-        for identity in ["test/vault", "test/vault-other"] {
-            let source = ModelSystem::for_alias(subject.simulation.clone(), identity)
+        for (index, identity) in ["test/vault", "test/vault-other"].into_iter().enumerate() {
+            let mut source_request = subject.simulation.clone();
+            source_request.snapshots = source_provisions[index]
+                .as_ref()
+                .expect("the alias has its own snapshot provision");
+            let mut package_request = request.clone();
+            package_request.snapshots = package_provisions[index]
+                .as_ref()
+                .expect("the package alias has its own snapshot provision");
+            let source = ModelSystem::for_alias(source_request, identity)
                 .expect("source canonical identity scopes");
-            let package = ModelSystem::for_alias(request.clone(), identity)
+            let package = ModelSystem::for_alias(package_request, identity)
                 .expect("package canonical identity scopes");
             assert_eq!(source.populations().len(), 1);
             assert_eq!(source.populations()[0].key, package.populations()[0].key);
