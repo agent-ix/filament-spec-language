@@ -151,10 +151,11 @@ The `refinement_transfer` member:
   checked obligation and subject its settlement decided, including the
   abstract premise's actual stutter-closure selection. Caller-written facts,
   slot verdicts and certification labels SHALL confer no settlement authority.
-  The binding SHALL retain the actual source graph or opaque package admission,
-  initial documents and admitted population universes. The transfer's output
-  subject SHALL be derived from its validated concrete premise. Reading bytes
-  SHALL cap certification irreversibly through terminal-record projections.
+  FSL SHALL retain the actual source graph or opaque package admission,
+  initial documents and admitted population universes. FSL SHALL derive the
+  transfer's output subject from its validated concrete premise. When FSL reads
+  supplied premise bytes, FSL SHALL cap certification irreversibly through
+  terminal-record projections.
   Supplied premise bytes retain AC-3's trust contract.
 - An abstract premise whose proof FR-127 cannot settle `proved` is a typed
   unproved slot 1, never `proved`. A past or interval (TP-3) clause over an
