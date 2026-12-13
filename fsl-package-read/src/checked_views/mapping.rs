@@ -148,7 +148,7 @@ pub struct Retained {
 /// parameter map. Only the classifier constructs one; its fields are private:
 ///
 /// ```compile_fail,E0451
-/// use fsl_package::checked_views::AuthenticatedSelection;
+/// use fsl_package_read::checked_views::AuthenticatedSelection;
 /// fn forge(
 ///     package: &filament_contract_model::CheckedPackageV2,
 ///     clause: filament_contract_model::CheckedNodeId,
@@ -168,7 +168,7 @@ pub struct Retained {
 /// It has no constructor function either:
 ///
 /// ```compile_fail,E0599
-/// use fsl_package::checked_views::AuthenticatedSelection;
+/// use fsl_package_read::checked_views::AuthenticatedSelection;
 /// fn forge(clause: filament_contract_model::CheckedNodeId) -> AuthenticatedSelection {
 ///     AuthenticatedSelection::new("forged", clause)
 /// }
@@ -267,7 +267,7 @@ pub enum MappingRefusal {
 /// is a different type and does not compile here:
 ///
 /// ```compile_fail,E0308
-/// use fsl_package::checked_views::{mapping_support, TemporalSubjectView};
+/// use fsl_package_read::checked_views::{mapping_support, TemporalSubjectView};
 /// enum DecisionScope {
 ///     Complete,
 ///     Open,
