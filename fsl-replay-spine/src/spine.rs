@@ -99,7 +99,7 @@ use ix_trace_rs::implements;
 ///         cancel: &Cancel,
 ///         output: &std::sync::OnceLock<(
 ///             fsl_semantics::check::SourceUseIdentity,
-///             crate::EmittedPackage,
+///             fsl_package_base::EmittedPackage,
 ///         )>,
 ///     ) -> Result<ProtocolProvision<'a>, EmitRefusal> { unreachable!() }
 ///
