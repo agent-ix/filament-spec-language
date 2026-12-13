@@ -1222,6 +1222,7 @@ mod tests {
         WindowOracleOutcome::Built
     }
 
+    #[trace("FR-356-AC-8", "TC-902")]
     #[test]
     fn a_deep_expression_drops_on_a_small_stack() {
         on_small_stack(|| {
