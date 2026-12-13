@@ -154,18 +154,19 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
             })
             .collect();
         let test_modules = test_only_module_declarations(&modules)?;
-        let test_only_includes = test_only_include_files(&modules)?;
+        let (test_only_includes, production_includes) = test_only_include_files(&modules)?;
         let mut counts = Counts::default();
         for (path, module) in modules {
             if is_test_file(&path) {
                 continue;
             }
-            if test_modules.iter().any(|test_module| {
+            let canonical_path = path.canonicalize().unwrap_or_else(|_| path.clone());
+            let test_only_module = test_modules.iter().any(|test_module| {
                 module == *test_module || module.starts_with(&format!("{test_module}::"))
-            }) {
-                continue;
-            }
-            if test_only_includes.contains(&path.canonicalize().unwrap_or_else(|_| path.clone())) {
+            });
+            if (test_only_module && !production_includes.contains(&canonical_path))
+                || test_only_includes.contains(&canonical_path)
+            {
                 continue;
             }
             let parsed = match arch_lint::workspace::shared_syntax_path(&path) {
@@ -233,7 +234,13 @@ fn test_only_module_declarations(
 
 fn test_only_include_files(
     modules: &[(std::path::PathBuf, String)],
-) -> Result<std::collections::BTreeSet<std::path::PathBuf>, String> {
+) -> Result<
+    (
+        std::collections::BTreeSet<std::path::PathBuf>,
+        std::collections::BTreeSet<std::path::PathBuf>,
+    ),
+    String,
+> {
     let mut test_only = std::collections::BTreeSet::new();
     let mut production = std::collections::BTreeSet::new();
     let module_files: BTreeMap<_, _> = modules
@@ -266,7 +273,10 @@ fn test_only_include_files(
         };
         visitor.visit_file(&parsed);
     }
-    Ok(test_only.difference(&production).cloned().collect())
+    Ok((
+        test_only.difference(&production).cloned().collect(),
+        production,
+    ))
 }
 
 struct IncludePathCollector<'a> {
@@ -872,6 +882,40 @@ mod tests {
         .expect("shared live module source");
         let error = check_with_baseline(root.path(), &zero_baseline())
             .expect_err("the production module must consume its panic budget");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-semantics panic_macro: 1 is above ratchet 0"
+        );
+    }
+
+    #[test]
+    fn production_module_survives_test_only_inline_stub_with_the_same_name() {
+        let root = fixture("#[cfg(test)] mod live {} #[cfg(not(test))] mod live;");
+        let source = root.path().join(CRATES[0]).join("src");
+        fs::write(
+            source.join("live.rs"),
+            "fn shipped() { panic!(\"shipped\"); }",
+        )
+        .expect("production module source");
+        let error = check_with_baseline(root.path(), &zero_baseline())
+            .expect_err("a test-only inline stub must not hide the shipped module");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-semantics panic_macro: 1 is above ratchet 0"
+        );
+    }
+
+    #[test]
+    fn production_path_alias_survives_test_only_module_with_the_default_name() {
+        let root = fixture("#[cfg(test)] mod live; #[path = \"live.rs\"] mod shipped;");
+        let source = root.path().join(CRATES[0]).join("src");
+        fs::write(
+            source.join("live.rs"),
+            "fn shipped() { panic!(\"shipped\"); }",
+        )
+        .expect("shared module source");
+        let error = check_with_baseline(root.path(), &zero_baseline())
+            .expect_err("a production path alias must override a test-only module name");
         assert_eq!(
             error.trim(),
             "FAIL fsl-semantics panic_macro: 1 is above ratchet 0"
