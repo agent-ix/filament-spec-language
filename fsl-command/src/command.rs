@@ -2987,6 +2987,7 @@ struct Settlement<'a> {
 
 #[implements("FR-961-AC-7")]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
+#[implements("FR-296-AC-5")]
 fn run_configured(
     path: &Path,
     limits: RunLimits,
@@ -3107,6 +3108,7 @@ fn run_configured(
 }
 
 #[cfg(feature = "filament-extraction")]
+#[implements("FR-296-AC-5")]
 fn run_extracted_clause_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -6706,6 +6708,7 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
 }
 
 /// Admit only the backend this command route can execute.
+#[implements("FR-296-AC-5")]
 fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -> Result<()> {
     if let Some(backend) = backend
         .filter(|backend| *backend != filament_eval::ExecutionBackendChoice::Interpreter)

@@ -60,7 +60,7 @@ fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> 
     }
 }
 
-#[implements("FR-1039-AC-16", "FR-1039-AC-21", "FR-100-AC-27")]
+#[implements("FR-1039-AC-16", "FR-1039-AC-21", "FR-100-AC-27", "FR-296-AC-5")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run_bytes(
     directory: &Path,
