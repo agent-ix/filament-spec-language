@@ -1083,6 +1083,24 @@ mod tests {
         assert!(found.iter().any(|line| line.contains("returns a verdict")), "{found:?}");
     }
 
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn a_glob_does_not_let_an_unlisted_package_call_a_widened_item() {
+        let dir = fixture("", BASE, ENGINE, "app-base = {}\n");
+        write(dir.path(), "tool/src/lib.rs", "use app_base::*; fn run() { hex_bytes(); }");
+        let found = problems(&dir, &[ROW]);
+        assert!(found.iter().any(|line| line.contains("unlisted caller tool")), "{found:?}");
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25", "FR-289-AC-3")]
+    fn a_type_alias_does_not_hide_a_widened_verdict_constructor() {
+        let base = "pub struct TerminalRecord; type Stored = Box<TerminalRecord>; #[doc(hidden)] pub fn mint() -> Stored { todo!() }";
+        let dir = fixture("", base, "fn run() { app_base::mint(); }", "");
+        let found = problems(&dir, &[("app_base::mint", "app-engine")]);
+        assert!(found.iter().any(|line| line.contains("returns a verdict")), "{found:?}");
+    }
+
     fn facade_problems(
         dir: &tempfile::TempDir,
         base_item: &str,
