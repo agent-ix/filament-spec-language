@@ -4222,6 +4222,7 @@ fn compiled_edge_obligations(
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-14")]
 #[implements("FR-895-AC-3")]
+#[implements("FR-895-AC-36")]
 fn control_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
@@ -7771,6 +7772,7 @@ pub(super) type JoinTables = BTreeMap<String, Vec<bool>>;
 ///
 /// Source and package inputs select the same evaluator interface over their
 /// checked function identities.
+#[implements("FR-895-AC-34", "FR-895-AC-36")]
 fn predicate_join_tables(
     package: &CheckedPackage<'_, '_>,
     protocol: &CheckedProtocol,

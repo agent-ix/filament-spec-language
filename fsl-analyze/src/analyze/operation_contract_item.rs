@@ -77,6 +77,7 @@ pub fn contract_item<'a>(
 }
 
 /// An authored contract selected from its admitted requirement row and original subject.
+#[implements("FR-940-AC-28", "FR-940-AC-33")]
 pub(crate) fn package_contract_item<'a>(
     index: RequestIndex,
     claim: OccurrenceKey,

@@ -346,6 +346,7 @@ impl<'a> ModelSystem<'a> {
     /// [`ContractStateError::Unspelled`] when the record references a
     /// declaration the package does not hold.
     #[implements("FSpec-FR-485-AC-20")]
+    #[implements("FR-940-AC-28")]
     pub fn contract_item_reads(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -393,6 +394,7 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// As [`Self::contract_item_reads`].
+    #[implements("FR-940-AC-28")]
     pub fn contract_clause_reads(
         &self,
         clause: &filament_exact::NodeKey,

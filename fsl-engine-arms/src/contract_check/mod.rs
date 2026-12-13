@@ -149,6 +149,7 @@ pub fn case_accounting(
 /// [`ContractRefusal`] when the item settles without a check.
 #[implements("FSpec-FR-485-AC-2", "FSpec-FR-485-AC-3")]
 #[implements("FSpec-FR-483-AC-3")]
+#[implements("FR-940-AC-28")]
 pub fn check_contract<E>(
     request: ContractRequest<'_>,
     cancel: &Cancel,
@@ -306,6 +307,7 @@ pub enum ReceivedContract<E> {
 /// [`ContractRefusal`] when the item settles without a replay.
 #[doc(hidden)]
 #[implements("FSpec-FR-483-AC-3")]
+#[implements("FR-940-AC-28")]
 pub fn read_received<E>(
     request: ContractRequest<'_>,
     received: &ContractCounterexampleDocument,
@@ -425,6 +427,7 @@ fn source_simulation<'a>(
 }
 
 /// Open the systems of `request`.
+#[implements("FR-940-AC-28")]
 fn open<'a>(
     request: &ContractRequest<'a>,
     package: Option<&'a CheckedPackage>,

@@ -92,6 +92,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     }
 
     /// Derive the target from the concrete system's original source or package input.
+    #[implements("FR-940-AC-28")]
     pub(crate) fn from_input(
         claim: ContractClaim,
         concrete: &'s ModelSystem<'a>,
@@ -142,6 +143,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     }
 
     /// Derive this part of the operation-contract result.
+    #[implements("FR-940-AC-28")]
     pub fn document(
         &self,
         counterexample: &ContractCounterexample,
@@ -421,6 +423,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         }
     }
 
+    #[implements("FR-940-AC-28")]
     fn anchor_of(&self, declaring: &EffectiveId, name: &str) -> Option<NodeKey> {
         self.concrete
             .input()
@@ -488,6 +491,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             .ok_or_else(|| Stop::Fault(fault("a-context-type-has-a-declaration-key")))
     }
 
+    #[implements("FR-940-AC-28")]
     fn execution(
         &self,
         context: DeclarationKey,

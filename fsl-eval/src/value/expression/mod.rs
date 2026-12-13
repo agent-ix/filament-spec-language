@@ -2278,6 +2278,7 @@ pub(crate) fn evaluate_join_predicate_with_points_diagnostic(
 }
 
 /// Move already produced Boolean join arguments into the original funded frame.
+#[implements("FR-226-AC-13")]
 fn prepare_join_frame(
     arguments: Vec<Value>,
     slots: usize,

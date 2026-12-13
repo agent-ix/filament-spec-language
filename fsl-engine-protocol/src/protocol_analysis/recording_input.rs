@@ -84,6 +84,7 @@ pub(super) enum Parallel<'a> {
 }
 
 impl Parallel<'_> {
+    #[implements("FR-895-AC-36")]
     pub(super) fn node(&self) -> ProtocolNodeId {
         match self {
             Self::Source(parallel) => parallel.node(),
@@ -91,6 +92,7 @@ impl Parallel<'_> {
         }
     }
 
+    #[implements("FR-895-AC-36")]
     pub(super) fn policy(&self) -> &filament_checked::model::protocol::CheckedJoinPolicy {
         match self {
             Self::Source(parallel) => parallel.policy(),
@@ -98,6 +100,7 @@ impl Parallel<'_> {
         }
     }
 
+    #[implements("FR-895-AC-36")]
     pub(super) fn joined(&self) -> &[String] {
         match self {
             Self::Source(parallel) => parallel.joined(),
@@ -105,6 +108,7 @@ impl Parallel<'_> {
         }
     }
 
+    #[implements("FR-895-AC-36")]
     pub(super) fn outstanding(
         &self,
     ) -> Option<filament_checked::model::protocol::CheckedOutstanding> {
@@ -277,6 +281,7 @@ struct DeclaringRegion {
     subject: NodeSubject,
 }
 
+#[implements("FR-895-AC-36")]
 fn package_regions(
     program: &PackageProtocolProgram<'_>,
     admitted: &filament_contract_model::CheckedPackageV2,
@@ -533,6 +538,7 @@ pub struct Protocol<'a> {
 }
 
 impl<'a> Protocol<'a> {
+    #[implements("FR-895-AC-36")]
     pub fn source(
         source: &'a filament_checked::model::protocol::CheckedProtocol,
         owner: &fsl_package::CheckedPackage,
@@ -632,7 +638,7 @@ impl<'a> Protocol<'a> {
 
     /// The finite recording slice over original admitted package controls,
     /// expression slots, compensation templates and causal edges.
-    #[implements("FR-990-AC-12", "FR-990-AC-14")]
+    #[implements("FR-990-AC-12", "FR-990-AC-14", "FR-895-AC-36")]
     pub fn package(
         input: &ModelCheckInput<'a>,
         name: &str,
@@ -1312,6 +1318,7 @@ pub enum Input<'a, 'input> {
 }
 
 impl<'a> Input<'a, '_> {
+    #[implements("FR-895-AC-36")]
     pub(super) fn evaluator(&self) -> &dyn fsl_eval::simulation::model::ModelEvaluator {
         match self {
             Self::Source(package) => *package,

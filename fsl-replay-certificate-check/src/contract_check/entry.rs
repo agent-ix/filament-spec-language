@@ -63,6 +63,7 @@ pub fn read_contract_counterexample_document(
     })
 }
 
+#[implements("FR-940-AC-28")]
 fn contract_system<'a>(
     request: &ContractReplayRequest<'a>,
 ) -> Result<ModelSystem<'a>, ContractRefusal> {
@@ -154,6 +155,7 @@ fn with_target<R>(
 
 #[implements("FR-940-AC-54")]
 #[implements("FR-1051-AC-4")]
+#[implements("FR-940-AC-28")]
 fn with_package<R>(
     request: &ContractReplayRequest<'_>,
     owner: &PackageModelInput<'_>,

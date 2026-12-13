@@ -6,6 +6,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_semantics::check::AbstractionKey;
+use ix_trace_rs::implements;
 
 use super::{ContractClaim, ContractForm, ContractSelection, ContractSubject};
 
@@ -14,6 +15,7 @@ use super::{ContractClaim, ContractForm, ContractSelection, ContractSubject};
 /// # Errors
 /// Missing or mismatched owner facts select no form; incomplete implementation
 /// bindings preserve the same unbound-element refusal as source selection.
+#[implements("FR-940-AC-28", "FR-940-AC-33")]
 pub(super) fn select_package_contract(
     owner: &PackageModelInput<'_>,
     claim: &OccurrenceKey,
@@ -94,6 +96,7 @@ pub(super) fn select_package_contract(
     })
 }
 
+#[implements("FR-940-AC-28")]
 fn require_bindings(
     owner: &PackageModelInput<'_>,
     record: &filament_contract_model::OperationContractRecord,

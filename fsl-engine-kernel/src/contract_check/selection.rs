@@ -314,6 +314,7 @@ fn not_step_simulable(
 /// # Errors
 /// Refuses an absent claim, inconsistent owner facts or missing implementation
 /// provenance, as the checked-source selector does.
+#[implements("FR-940-AC-28", "FR-940-AC-33")]
 pub fn select_package_contract(
     owner: &fsl_eval::simulation::model::PackageModelInput<'_>,
     claim: &OccurrenceKey,
@@ -399,6 +400,7 @@ pub fn select_package_contract(
     })
 }
 
+#[implements("FR-940-AC-28")]
 fn package_bindings(
     owner: &fsl_eval::simulation::model::PackageModelInput<'_>,
     record: &filament_contract_model::OperationContractRecord,

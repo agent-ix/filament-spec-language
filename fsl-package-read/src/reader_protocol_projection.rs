@@ -2588,6 +2588,7 @@ impl<'wire> BareWalker<'wire> {
     }
 
     /// Project one already selected predicate function under the original caller admission.
+    #[implements("FR-226-AC-13")]
     pub(crate) fn project_clause_function_with(
         &self,
         function: &NodeKey,

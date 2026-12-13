@@ -575,6 +575,7 @@ impl<'a> ModelCheckInput<'a> {
     ///
     /// # Errors
     /// A selected operation whose admitted owner facts cannot be read.
+    #[implements("FR-940-AC-28")]
     pub fn contract_operation(
         &self,
         declaring: &EffectiveId,
@@ -637,6 +638,7 @@ impl<'a> ModelCheckInput<'a> {
 
     /// Resolve an admitted contract population domain to its original declaration.
     /// `None` when the member type, selected model or original ordinal is absent.
+    #[implements("FR-940-AC-28")]
     pub fn contract_population(
         &self,
         member_type: &CheckedNodeId,
@@ -4680,6 +4682,7 @@ impl ModelEvaluator for BarePackage<'_> {
         crate::value::evaluate_generated_package_protocol_proof(self, proof, supply, meter)
     }
 
+    #[implements("FR-895-AC-36")]
     fn evaluate_join_predicate(
         &self,
         function: &NodeKey,

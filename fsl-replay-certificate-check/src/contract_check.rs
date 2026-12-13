@@ -494,6 +494,7 @@ fn undefined_of(outcome: &ClauseOutcome) -> Option<UndefinedCause> {
 /// operation. An [`InternalFault`] when a simulation item has no
 /// abstract system.
 #[implements("FSpec-FR-485-AC-5")]
+#[implements("FR-940-AC-28")]
 fn contract_target_new<'s, 'a>(
     claim: ContractClaim,
     package: Option<&'s CheckedPackage>,
@@ -545,6 +546,7 @@ fn contract_target_new<'s, 'a>(
 #[implements("FSpec-FR-485-AC-16")]
 #[implements("FSpec-FR-485-AC-20")]
 #[implements("FSpec-FR-485-AC-21")]
+#[implements("FR-940-AC-28")]
 fn contract_target_document(
     target: &ContractTargetData<'_, '_>,
     counterexample: &ContractCounterexample,
@@ -1094,6 +1096,7 @@ fn contract_target_violations(
 
 /// The `state`/`operation_anchor` node of the operation `name` that
 /// `declaring` declares, from the concrete system's admitted input.
+#[implements("FR-940-AC-28")]
 fn contract_target_anchor_of(
     target: &ContractTargetData<'_, '_>,
     declaring: &EffectiveId,
@@ -1239,6 +1242,7 @@ fn contract_target_context_key(
 }
 
 #[implements("FSpec-FR-485-AC-10")]
+#[implements("FR-940-AC-28")]
 fn contract_target_execution(
     target: &ContractTargetData<'_, '_>,
     context: DeclarationKey,

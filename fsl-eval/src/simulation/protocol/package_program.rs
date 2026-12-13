@@ -97,6 +97,7 @@ pub struct PackageJoin {
 
 impl PackageControl {
     /// The admitted parallel's join facts, when this is a parallel control.
+    #[implements("FR-895-AC-36")]
     pub fn join(&self) -> Option<&PackageJoin> {
         self.join.as_ref()
     }
@@ -104,16 +105,19 @@ impl PackageControl {
 
 impl PackageJoin {
     /// The original admitted join policy and predicate function identity.
+    #[implements("FR-895-AC-36")]
     pub fn policy(&self) -> &filament_checked::model::protocol::CheckedJoinPolicy {
         &self.policy
     }
 
     /// The original joined labels, including authored duplicates.
+    #[implements("FR-895-AC-36")]
     pub fn joined(&self) -> &[String] {
         &self.joined
     }
 
     /// The original outstanding-branch policy.
+    #[implements("FR-895-AC-36")]
     pub fn outstanding(&self) -> Option<filament_checked::model::protocol::CheckedOutstanding> {
         self.outstanding
     }

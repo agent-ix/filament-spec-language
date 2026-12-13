@@ -78,6 +78,7 @@ impl From<DiagnosticFrameError> for Stop {
 
 impl Expressions<'_> {
     /// Evaluate the original prepared join arena with the same context and points.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn evaluate_join_with_points(
         &self,
         function: &NodeKey,

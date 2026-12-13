@@ -128,6 +128,7 @@ impl<'p> BarePackage<'p> {
     ///
     /// # Errors
     /// Preserves original preparation denials and typed selection refusals.
+    #[implements("FR-226-AC-13")]
     pub fn prepare_clause_function_with(
         &self,
         function: &NodeKey,

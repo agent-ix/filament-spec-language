@@ -1423,7 +1423,7 @@ impl Native<'_, '_, '_> {
         topology::join(configuration, parallel, self.program, self.owner)
     }
 
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    #[implements("FR-206-AC-11", "FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn join_enabled(
         &self,
         configuration: &Configuration,

@@ -7,12 +7,14 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::DiagnosticFrameError;
 use fsl_package_read::{BarePackage, BareWorld};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ReferenceOrigins};
+use ix_trace_rs::implements;
 
 use super::super::evaluate::reader_source::ReaderNode;
 use super::super::evaluate::Machine;
 use super::run_prepared_package_protocol_frame;
 
 /// Execute an admitted join function through the package expression machine.
+#[implements("FR-895-AC-36")]
 pub(crate) fn evaluate_join_predicate(
     package: &BarePackage<'_>,
     function: &NodeKey,
@@ -34,6 +36,7 @@ pub(crate) fn evaluate_join_predicate(
 }
 
 /// Execute the original prepared package join with its native points and ledger.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(crate) fn evaluate_prepared_package_join_with_points_diagnostic(
     prepared: (
         &BareWorld,

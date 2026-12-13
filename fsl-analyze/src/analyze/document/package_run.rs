@@ -4116,6 +4116,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// (FR-962). Pre/post clauses retain their admitted operation-contract
     /// record for the shared contract checker.
     /// A default item with no model subject refuses the request.
+    #[implements("FR-940-AC-28", "FR-940-AC-33")]
     fn state_clause(
         &self,
         index: RequestIndex,
@@ -4410,6 +4411,7 @@ struct WorkInputs<'w, 'a> {
 }
 
 impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
+    #[implements("FR-940-AC-28")]
     fn uses_authored_contract_checker(negotiated: &NegotiatedItem) -> bool {
         negotiated.item.kind == Capability::OperationContract
             && negotiated.disposition.target().is_some_and(|backend| {
@@ -4417,6 +4419,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             })
     }
 
+    #[implements("FR-940-AC-28")]
     fn carried_contract_item(&self, negotiated: &'w NegotiatedItem) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         crate::analyze::package_contract_item(
