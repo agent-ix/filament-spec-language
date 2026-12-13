@@ -21,18 +21,10 @@
 //!
 //! ```no_run
 //! use fsl_command::checked_handoff::{
-//!     write, CheckedHandoffRequest, Corpus, CheckedHandoffSelection,
+//!     write, CheckedHandoffRequest, CheckedHandoffSelection,
 //! };
-//! use fsl_command::package_inputs::Request;
-//! use fsl_package_base::NativeJoinLimits;
-//!
-//! fn handoff(emit: Request, directory: &std::path::Path) {
-//!     let request = CheckedHandoffRequest {
-//!         emit,
-//!         corpus: Corpus::None,
-//!         native_join: NativeJoinLimits::new(1 << 20, 1 << 20),
-//!     };
-//!     write(&request, directory).expect("the handoff is written");
+//! fn handoff(request: &CheckedHandoffRequest, directory: &std::path::Path) {
+//!     write(request, directory).expect("the handoff is written");
 //!     let sidecar = std::fs::read(directory.join("selection.json")).unwrap();
 //!     let _selection = CheckedHandoffSelection::read(&sidecar).expect("a sidecar");
 //! }
