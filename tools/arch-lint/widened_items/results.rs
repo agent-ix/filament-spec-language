@@ -3,8 +3,8 @@
 //! file is visited. A factory can supply a receiver without its caller ever
 //! spelling the receiver's type.
 
-use ix_trace_rs::implements;
 use super::{follow, Collector};
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use syn::visit::Visit;
 
@@ -142,18 +142,33 @@ impl<'ast> Visit<'ast> for TypePaths<'_, '_> {
                     first.clone_from(owner);
                 }
             }
-            let path = if matches!(first.as_str(), "crate" | "self" | "super")
+            let paths = if self.borrowed {
+                &mut self.types.borrowed
+            } else {
+                &mut self.types.owned
+            };
+            if matches!(first.as_str(), "crate" | "self" | "super")
                 || c.externs.contains_key(first)
                 || first == c.krate
             {
-                c.absolute(&written)
+                paths.insert(c.absolute(&written));
             } else {
-                c.module.iter().cloned().chain(written).collect()
-            };
-            if self.borrowed {
-                self.types.borrowed.insert(path);
-            } else {
-                self.types.owned.insert(path);
+                // A private glob need not appear in the re-export index.
+                // Preserve its module as a candidate owner for bare names.
+                for glob in &c.bindings.globs {
+                    let mut prefix = if glob.first().is_some_and(|name| {
+                        matches!(name.as_str(), "crate" | "self" | "super")
+                            || c.externs.contains_key(name)
+                            || name == c.krate
+                    }) {
+                        c.absolute(glob)
+                    } else {
+                        c.module.iter().chain(glob).cloned().collect()
+                    };
+                    prefix.extend(written.iter().cloned());
+                    paths.insert(prefix);
+                }
+                paths.insert(c.module.iter().cloned().chain(written).collect());
             }
         }
         syn::visit::visit_type_path(self, ty);
