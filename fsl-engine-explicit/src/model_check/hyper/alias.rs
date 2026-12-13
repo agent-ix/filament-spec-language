@@ -18,8 +18,10 @@ use serde_json::Value;
 
 /// The snapshot documents of each alias of `clause`, reduced to the
 /// populations of the alias's model: `None` for an alias whose system is not
-/// over one model (a unit that selects one model, or a package-route input).
+/// over one model (a unit that selects one model). Package aliases use their
+/// clause's authenticated subject mapping.
 #[must_use]
+#[implements("FR-173-AC-6")]
 pub fn alias_provisions(
     simulation: &ModelSimulationRequest<'_>,
     clause: &CheckedHyperClause,
@@ -29,11 +31,13 @@ pub fn alias_provisions(
         .aliases()
         .iter()
         .map(|alias| {
-            let package = simulation.source_package()?;
             if simulation.input.model_selections.len() < 2 {
                 return None;
             }
-            let identity = package.checked().model_package_identity(alias.as_str())?;
+            let identity = match clause.package_subject_models() {
+                Some(models) => models.get(alias.as_str()).map(AsRef::as_ref),
+                None => simulation.input.model_identity(alias.as_str()),
+            }?;
             Some(
                 simulation
                     .snapshots

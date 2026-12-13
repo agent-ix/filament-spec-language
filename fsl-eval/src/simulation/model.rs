@@ -44,8 +44,8 @@ mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod initial_domain;
-pub mod plan_ledger;
 mod input;
+pub mod plan_ledger;
 mod relation_input;
 pub use input::{
     BodyReads, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
@@ -2458,8 +2458,10 @@ impl<'a> ModelSystem<'a> {
             &ModelSimState,
             &fsl_semantics::model::observation::Observation,
         ),
-    ) -> Result<&'a fsl_package_read::BarePackage<'a>, filament_semantic_value::catalog::InternalFault>
-    {
+    ) -> Result<
+        &'a fsl_package_read::BarePackage<'a>,
+        filament_semantic_value::catalog::InternalFault,
+    > {
         self.precheck_package_context(current)?;
         self.original_package_owner
             .map(|owner| owner.package())
@@ -2924,26 +2926,33 @@ impl<'a> ModelSystem<'a> {
     /// "Event-position form": each trace is read over its own model). A unit
     /// that selects several models gets [`Self::over_model`] the package the
     /// alias names, so a trace ranges over its own model's executions alone;
-    /// a unit with one model, or a package-route input, gets [`Self::new`].
+    /// a unit with one model gets [`Self::new`]. Admitted package inputs name
+    /// their model by its identity; a hyper clause resolves its aliases
+    /// through its authenticated subject mapping.
     ///
     /// # Errors
     ///
     /// As [`Self::new`] and [`Self::over_model`].
+    #[implements("FR-173-AC-6")]
     pub fn for_alias(
         request: ModelSimulationRequest<'a>,
         alias: &str,
     ) -> Result<Self, AdmissionFailure> {
-        let model = match request.source_package() {
-            Some(package) if request.input.model_selections.len() > 1 => package
-                .checked()
-                .model_package_identity(alias)
-                .map(str::to_owned),
-            _ => None,
-        };
-        match model {
-            Some(model) => Self::over_model_of(request, &model, true),
-            None => Self::new(request),
+        if request.input.model_selections.len() < 2 {
+            return Self::new(request);
         }
+        let model = request
+            .input
+            .model_identity(alias)
+            .ok_or_else(|| {
+                refused(
+                    Code::InvalidRuntimeInput,
+                    "wrong-role-mapping",
+                    &[("alias", alias.to_owned())],
+                )
+            })?
+            .to_owned();
+        Self::for_model_identity(request, &model)
     }
 
     /// Build a source-form alias's model system from its checked graph.
@@ -3188,11 +3197,13 @@ impl<'a> ModelSystem<'a> {
                         )?,
                     )
                 }
-                _ => AdmittedModel::Source(fsl_package_read::bare::state_model_with_population_domains(
-                    selections,
-                    types,
-                    normalized_models,
-                )?),
+                _ => AdmittedModel::Source(
+                    fsl_package_read::bare::state_model_with_population_domains(
+                        selections,
+                        types,
+                        normalized_models,
+                    )?,
+                ),
             },
         };
         let populations = model.populations();
@@ -3623,7 +3634,8 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         identity: IdentityLimits,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal> {
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal>
+    {
         let key = self.canonical_state_key_ref_with_identity(state, identity)?;
         Ok((key.as_bytes().to_vec(), key.clone()))
     }
@@ -4772,7 +4784,8 @@ impl<'a> ModelSystem<'a> {
                     .map_err(|error| match error {
                         filament_exact::IdentityCopyError::Policy(stop) => stop,
                         filament_exact::IdentityCopyError::Allocation { requested } => scope.fail(
-                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into(),
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }
+                                .into(),
                         ),
                         filament_exact::IdentityCopyError::Capacity { .. } => {
                             scope.fail(ModelKeyError::SizeOverflow)
