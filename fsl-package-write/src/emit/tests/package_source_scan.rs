@@ -12,8 +12,26 @@ pub(super) fn find_forbidden_calls(
     let source_root = source_root
         .canonicalize()
         .map_err(|error| format!("cannot resolve {}: {error}", source_root.display()))?;
-    let root_file = source_root.join("lib.rs");
-    let mut pending = vec![(root_file, source_root.clone())];
+    find_forbidden_calls_from_file(
+        &source_root,
+        &source_root.join("lib.rs"),
+        &source_root,
+        forbidden,
+    )
+}
+
+pub(super) fn find_forbidden_calls_from_file(
+    source_root: &Path,
+    root_file: &Path,
+    module_dir: &Path,
+    forbidden: &[&str],
+) -> Result<Vec<String>, String> {
+    let source_root = source_root
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve {}: {error}", source_root.display()))?;
+    let root_file = root_file.to_path_buf();
+    let module_dir = module_dir.to_path_buf();
+    let mut pending = vec![(root_file, module_dir)];
     let mut visited = BTreeSet::new();
     let mut calls = Vec::new();
 
@@ -117,6 +135,21 @@ impl<'ast> Visit<'ast> for ShippedSourceVisitor {
         self.calls
             .push((self.file.clone(), call.method.to_string()));
         visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_macro(&mut self, invocation: &'ast syn::Macro) {
+        if invocation.path.is_ident("include") {
+            if let Ok(path) = syn::parse2::<syn::LitStr>(invocation.tokens.clone()) {
+                self.pending.push((
+                    self.file
+                        .parent()
+                        .unwrap_or(Path::new("."))
+                        .join(path.value()),
+                    self.module_dir.clone(),
+                ));
+            }
+        }
+        visit::visit_macro(self, invocation);
     }
 }
 
@@ -321,6 +354,25 @@ mod tests {
         assert_eq!(
             find_forbidden_calls(&source, FORBIDDEN).unwrap(),
             ["lib.rs calls LeafTerm::literal("],
+        );
+    }
+
+    #[trace("FR-093-CON-2", "TC-416")]
+    #[test]
+    fn included_shipped_source_is_scanned_for_forbidden_calls() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("src");
+        write_source(&source, "lib.rs", "mod emit;");
+        write_source(&source, "emit.rs", "include!(\"emit_own_evidence.rs\");");
+        write_source(
+            &source,
+            "emit_own_evidence.rs",
+            "pub fn included() { node_key(); }",
+        );
+
+        assert_eq!(
+            find_forbidden_calls(&source, FORBIDDEN).unwrap(),
+            ["emit_own_evidence.rs calls node_key("],
         );
     }
 }

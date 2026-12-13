@@ -2384,7 +2384,13 @@ fn a_cancelled_handle_stops_the_emitter_before_it_writes_a_node() {
 #[trace("FR-093-CON-2", "TC-416")]
 #[test]
 fn the_package_crate_builds_no_term_and_mints_no_key() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let package_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let writer_root = package_root.join("src");
+    let reader_source_root = package_root
+        .parent()
+        .expect("the package manifest is inside the workspace")
+        .join("fsl-package-read/src");
+    let reader_root = reader_source_root.join("read/mod.rs");
     let forbidden = [
         "LeafTerm::reference(",
         "LeafTerm::literal(",
@@ -2397,9 +2403,21 @@ fn the_package_crate_builds_no_term_and_mints_no_key() {
         "NodeKey::from_digest(",
         "NodeKey::from(",
     ];
-    let calls = package_source_scan::find_forbidden_calls(&root, &forbidden)
-        .expect("the shipped source module tree can be scanned");
-    assert!(calls.is_empty(), "{}", calls.join("\n"));
+    let writer_calls = package_source_scan::find_forbidden_calls(&writer_root, &forbidden)
+        .expect("the shipped writer source module tree can be scanned");
+    let reader_calls = package_source_scan::find_forbidden_calls_from_file(
+        &reader_source_root,
+        &reader_root,
+        &reader_source_root.join("read"),
+        &forbidden,
+    )
+    .expect("the shipped reader module tree can be scanned");
+    assert!(
+        writer_calls.is_empty() && reader_calls.is_empty(),
+        "writer findings:\n{}\nreader findings:\n{}",
+        writer_calls.join("\n"),
+        reader_calls.join("\n"),
+    );
 }
 
 /// `t` read from [`TEXT`]: its form carries the span of its declaration and
