@@ -1200,6 +1200,12 @@ fn resolve_wire_variants(
             path: enum_path.join("::"),
         };
         let is_root_surface = enum_path.len() == 1
+            || items.values().any(|item| {
+                item.key.package == variant.package
+                    && item.key.kind == "reexport"
+                    && item.path.len() == 1
+                    && item.alias_of.as_ref() == Some(&enum_key)
+            })
             || caller_aliases.iter().any(|((package, path), targets)| {
                 package == &variant.package && !path.contains("::") && targets.contains(&enum_key)
             });
@@ -1671,7 +1677,7 @@ fn module_path(source_root: &Path, path: &Path) -> Vec<String> {
 fn resolve_reexports(
     packages: &[Package],
     reexports: Vec<Reexport>,
-    items: &BTreeMap<ApiKey, ApiItem>,
+    items: &mut BTreeMap<ApiKey, ApiItem>,
     caller_aliases: &mut ItemIndex,
 ) {
     let packages_by_name: BTreeMap<_, _> = packages
@@ -1691,23 +1697,9 @@ fn resolve_reexports(
             cross_crate.push(reexport);
             continue;
         }
-        let mut target = normalize_use_path(&reexport.module, &reexport.source);
-        let mut candidates =
+        let target = normalize_use_path(&reexport.module, &reexport.source);
+        let candidates =
             reexport_candidates(items, caller_aliases, &package.name, &target, reexport.glob);
-        if candidates.is_empty() && !reexport.module.is_empty() {
-            let mut relative_target = reexport.module.clone();
-            relative_target.extend(reexport.source.iter().cloned());
-            candidates = reexport_candidates(
-                items,
-                caller_aliases,
-                &package.name,
-                &relative_target,
-                reexport.glob,
-            );
-            if !candidates.is_empty() {
-                target = relative_target;
-            }
-        }
         if !candidates.is_empty() {
             for candidate in candidates {
                 let mut exported = reexport.module.clone();
@@ -1723,9 +1715,51 @@ fn resolve_reexports(
                     );
                     exported.extend(candidate.path[target.len()..].iter().cloned());
                 }
-                insert_caller_alias(caller_aliases, &reexport.package, exported, candidate.key);
+                insert_reexport(items, &reexport, exported, Some(candidate.key));
+            }
+            continue;
+        }
+
+        if !reexport.module.is_empty() {
+            let mut relative_target = reexport.module.clone();
+            relative_target.extend(reexport.source.iter().cloned());
+            let fallback_candidates = reexport_candidates(
+                items,
+                caller_aliases,
+                &package.name,
+                &relative_target,
+                reexport.glob,
+            );
+            if !fallback_candidates.is_empty() {
+                for candidate in fallback_candidates {
+                    let mut exported = reexport.module.clone();
+                    if reexport.glob {
+                        exported.extend(candidate.path[relative_target.len()..].iter().cloned());
+                    } else {
+                        exported.push(
+                            reexport
+                                .alias
+                                .clone()
+                                .or_else(|| relative_target.last().cloned())
+                                .unwrap_or_default(),
+                        );
+                        exported.extend(candidate.path[relative_target.len()..].iter().cloned());
+                    }
+                    insert_caller_alias(caller_aliases, &reexport.package, exported, candidate.key);
+                }
+                continue;
             }
         }
+
+        let mut exported = reexport.module.clone();
+        if let Some(alias) = &reexport.alias {
+            exported.push(alias.clone());
+        } else if let Some(name) = target.last() {
+            exported.push(name.clone());
+        } else if reexport.glob {
+            exported.push("*".to_owned());
+        }
+        insert_reexport(items, &reexport, exported, None);
     }
 
     for reexport in cross_crate {
@@ -1807,6 +1841,25 @@ fn insert_caller_alias(aliases: &mut ItemIndex, package: &str, path: Vec<String>
         .entry((package.to_owned(), path.join("::")))
         .or_default()
         .push(target);
+}
+
+fn insert_reexport(
+    items: &mut BTreeMap<ApiKey, ApiItem>,
+    reexport: &Reexport,
+    path: Vec<String>,
+    alias_of: Option<ApiKey>,
+) {
+    let key = ApiKey {
+        package: reexport.package.clone(),
+        kind: "reexport".to_owned(),
+        path: path.join("::"),
+    };
+    items.entry(key.clone()).or_insert(ApiItem {
+        key,
+        path,
+        test_support: reexport.test_support,
+        alias_of,
+    });
 }
 
 fn normalize_use_path(module: &[String], source: &[String]) -> Vec<String> {
