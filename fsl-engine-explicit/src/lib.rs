@@ -51,6 +51,38 @@
 //! }
 //! ```
 //!
+//! ```compile_fail,E0432
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-289-AC-3")]
+//! fn cannot_use_settled_record() {
+//!     use fsl_replay_base::proof_result::settling::settled_record;
+//! }
+//! ```
+//!
+//! ```compile_fail,E0432
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-289-AC-3")]
+//! fn cannot_use_trusted_proof() {
+//!     use fsl_replay_base::proof_result::settling::trusted_proof;
+//! }
+//! ```
+//!
+//! ```compile_fail,E0432
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-290-AC-16")]
+//! fn cannot_use_set_cross_check() {
+//!     use fsl_replay_base::proof_result::settling::set_cross_check;
+//! }
+//! ```
+//!
+//! ```compile_fail,E0432
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-226-AC-13")]
+//! fn cannot_use_record_provenance() {
+//!     use fsl_replay_base::proof_result::settling::record_provenance;
+//! }
+//! ```
+//!
 //! A producer cannot manufacture a refutation without replay.
 //!
 //! ```compile_fail

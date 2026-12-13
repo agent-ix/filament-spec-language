@@ -389,7 +389,7 @@ pub(crate) fn test_support_facade(
             module: absolute,
             caller: module.clone(),
             owner: None,
-            bindings: BTreeMap::new(),
+            bindings: Bindings::default(),
             scan: &mut scan,
         }
         .visit_item_use(&item);
@@ -411,7 +411,7 @@ pub(crate) fn test_support_facade(
             module: absolute,
             caller,
             owner: None,
-            bindings: bindings.0,
+            bindings,
             scan: &mut scan,
         }
         .visit_block(&function.block);
@@ -592,7 +592,7 @@ fn scan_with_dependencies(
             module,
             caller: source.module.clone(),
             owner: None,
-            bindings: bindings.0,
+            bindings,
             scan: &mut scan,
         }
         .visit_file(&source.file);
@@ -602,15 +602,25 @@ fn scan_with_dependencies(
 
 /// Every name a `use` in one file binds, to the path as written.
 #[derive(Default)]
-struct Bindings(BTreeMap<String, Vec<String>>);
+struct Bindings {
+    imports: BTreeMap<String, Vec<String>>,
+    aliases: BTreeMap<String, syn::Type>,
+    globs: Vec<Vec<String>>,
+}
 
 impl<'ast> Visit<'ast> for Bindings {
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         for (name, path) in leaves(&item.tree) {
             if let Some(name) = name {
-                self.0.insert(name, path);
+                self.imports.insert(name, path);
+            } else {
+                self.globs.push(path);
             }
         }
+    }
+
+    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
+        self.aliases.insert(item.ident.to_string(), (*item.ty).clone());
     }
 }
 
@@ -655,7 +665,7 @@ struct Collector<'a> {
     module: Vec<String>,
     caller: Vec<String>,
     owner: Option<String>,
-    bindings: BTreeMap<String, Vec<String>>,
+    bindings: Bindings,
     scan: &'a mut Scan,
 }
 
@@ -735,20 +745,26 @@ macro_rules! scoped {
 }
 
 /// Inspect owned return positions, including nested wrappers and Self.
-fn verdict_result(output: &syn::ReturnType, owner: Option<&str>, bindings: &BTreeMap<String, Vec<String>>) -> bool {
+fn verdict_result(output: &syn::ReturnType, owner: Option<&str>, bindings: &Bindings) -> bool {
     struct Owned<'a> {
-        bindings: &'a BTreeMap<String, Vec<String>>,
+        bindings: &'a Bindings,
+        seen: BTreeSet<String>,
         owner: Option<&'a str>,
         found: bool,
     }
-    impl<'ast> Visit<'ast> for Owned<'_> {
+    impl<'ast, 'a: 'ast> Visit<'ast> for Owned<'a> {
         fn visit_type_reference(&mut self, _: &'ast syn::TypeReference) {}
 
         fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
             if let Some(last) = ty.path.segments.last() {
                 let name = last.ident.to_string();
                 let actual = if name == "Self" { self.owner.unwrap_or("") } else { &name };
-                let actual = self.bindings.get(actual).and_then(|p| p.last()).map_or(actual, String::as_str);
+                let actual = self.bindings.imports.get(actual).and_then(|p| p.last()).map_or(actual, String::as_str);
+                if let Some(alias) = self.bindings.aliases.get(actual) {
+                    if self.seen.insert(actual.to_owned()) {
+                        self.visit_type(alias);
+                    }
+                }
                 self.found |= matches!(actual, "TerminalRecord" | "TerminalStorage"
                     | "ModelCheckRecord" | "ZoneCheckRecord" | "StateGraphRecord"
                     | "HyperRecord" | "StatisticalRecord" | "StepSimulationSettlement");
@@ -756,7 +772,7 @@ fn verdict_result(output: &syn::ReturnType, owner: Option<&str>, bindings: &BTre
             syn::visit::visit_type_path(self, ty);
         }
     }
-    let mut owned = Owned { owner, bindings, found: false };
+    let mut owned = Owned { owner, bindings, seen: BTreeSet::new(), found: false };
     owned.visit_return_type(output);
     owned.found
 }
@@ -971,8 +987,16 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             .iter()
             .map(|segment| segment.ident.to_string())
             .collect();
-        if let Some(bound) = written.first().and_then(|first| self.bindings.get(first)) {
+        if let Some(bound) = written.first().and_then(|first| self.bindings.imports.get(first)) {
             written.splice(..1, bound.iter().cloned());
+        } else if let Some(first) = written.first() {
+            if !matches!(first.as_str(), "self" | "crate" | "super" | "Self") {
+                for glob in &self.bindings.globs {
+                    let mut qualified = self.absolute(glob);
+                    qualified.extend(written.iter().cloned());
+                    self.scan.callers.entry(self.caller.clone()).or_default().named.insert(qualified);
+                }
+            }
         }
         let named = self.absolute(&written);
         self.references().named.insert(named);
