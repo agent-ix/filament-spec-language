@@ -1932,10 +1932,10 @@ pub struct TerminalStorageParts<A, D = RecordedDiagnosticStream> {
 }
 
 impl<A, D> TerminalStorageParts<A, D> {
-    /// Put a transformed terminal value back with every original record field.
+    /// Restore the original value under shared storage without exposing a verdict setter.
     #[implements("FR-226-AC-16")]
     #[must_use]
-    pub fn with_value(self, value: TerminalValue) -> TerminalStorage<A, D> {
+    fn with_value(self, value: TerminalValue) -> TerminalStorage<A, D> {
         TerminalStorage {
             authority: std::marker::PhantomData,
             request_index: self.request_index,

@@ -29729,7 +29729,6 @@ baseline	fsl-replay-base	method	proof_result::TerminalRecord::with_backend_basis
 baseline	fsl-replay-base	method	proof_result::TerminalRecord::with_diagnostic	replaces	fsl-replay	method	proof_result::TerminalRecord::with_diagnostic
 baseline	fsl-replay-base	method	proof_result::TerminalRecord::with_recording_document_diagnostics	replaces	fsl-replay	method	proof_result::TerminalRecord::with_recording_document_diagnostics
 baseline	fsl-replay-base	method	proof_result::TerminalRecord::with_reference_output_error	replaces	fsl-replay	method	proof_result::TerminalRecord::with_reference_output_error
-baseline	fsl-replay-base	method	proof_result::TerminalRecordParts::with_value	replaces	fsl-replay	method	proof_result::TerminalRecordParts::with_value
 baseline	fsl-replay-base	method	proof_result::TerminalValue::certification	replaces	fsl-replay	method	proof_result::TerminalValue::certification
 baseline	fsl-replay-base	method	proof_result::TerminalValue::inconclusive_cause	replaces	fsl-replay	method	proof_result::TerminalValue::inconclusive_cause
 baseline	fsl-replay-base	method	proof_result::TerminalValue::is_unlisted_certificate_rejection	replaces	fsl-replay	method	proof_result::TerminalValue::is_unlisted_certificate_rejection

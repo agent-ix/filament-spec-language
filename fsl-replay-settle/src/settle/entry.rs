@@ -1825,9 +1825,9 @@ mod byte_certification_tests {
                 Some(Certification::Certified)
             );
             let source = if shared {
-                let (parts, value) = entry.record.into_parts();
-                let source = Arc::new(value);
-                entry.record = parts.with_value(TerminalValue::Shared(Arc::clone(&source)));
+                let mut owner = fsl_replay_base::proof_result::read_proof_cap_fixtures::owner(65_536);
+                let (record, source) = entry.record.try_share_value(&mut owner).expect("share proof");
+                entry.record = record;
                 Some(source)
             } else {
                 None
