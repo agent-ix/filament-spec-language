@@ -375,9 +375,20 @@ trusted-base construction authority remain unchanged. Unsplittable producer
 algorithms retain their engine home.
 
 The current workspace also defines `fsl-replay-spine`'s `test-support`
-feature, which forwards test-support features to the base and package crates
-(`fsl-replay-spine/Cargo.toml`). This is outside D-10's no-spine-test-surface
-target and remains an implementation gap for its owning design work.
+feature, which is off by default and enabled by no production dependency. Its
+Cargo feature also forwards test-support features to the base and package
+crates. Fixture operations run the real spine path and `Prepared` is opaque,
+but the surface does not meet the no-spine-test-surface target: the feature's
+implementation spans `spine.rs` (including the entry at line 1379),
+`source_fixture.rs` and `timed_fixture.rs`, rather than one module. In
+addition, `Prepared::check` accepts unchecked declarations and a caller
+`CheckMode`; the feature enables 19 older visibility widenings, a gated probe
+re-export and `CallableSelection::replace_fixture_key`; and
+`run_spine_with_temporal_selections_and_execution_points<W>` also takes
+caller-selected modes. These are implementation gaps, not a test-support
+exception, a new cap or acceptance of caller-selected authority. This note
+records only these evidenced gaps and does not claim a complete inventory of
+the wider visibility table.
 
 ## Consequences
 
