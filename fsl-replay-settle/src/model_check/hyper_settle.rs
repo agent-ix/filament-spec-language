@@ -330,6 +330,7 @@ impl ProductMember {
 /// denial returns the complete original rejection and admission failure.
 /// Replay receives a temporary loan of this same owner for materialization.
 #[implements("FR-182-AC-1")]
+#[implements("FR-1051-AC-36")]
 #[implements("FSpec-FR-331-AC-87")]
 pub fn settle_hyper_check(
     outcome: HyperOutcome,
@@ -364,6 +365,7 @@ pub fn settle_hyper_check(
 /// # Errors
 /// Returns the untouched original outcome and [`HyperSettleRefusal`].
 #[implements("FR-182-AC-1", "FSpec-FR-331-AC-87")]
+#[implements("FR-1051-AC-36")]
 pub fn settle_hyper_check_with_source(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,
@@ -474,6 +476,7 @@ fn certificate_rejection_cause(
 
 #[implements("FR-090-AC-27")]
 #[implements("FR-182-AC-1")]
+#[implements("FR-1051-AC-36")]
 #[implements("FSpec-FR-331-AC-87")]
 fn settle_hyper_check_with(
     outcome: HyperOutcome,

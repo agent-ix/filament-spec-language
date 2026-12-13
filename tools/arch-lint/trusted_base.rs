@@ -223,6 +223,7 @@ impl Outcome {
         self.findings.is_empty() && self.errors.is_empty()
     }
 
+    #[implements("FR-1051-AC-39")]
     pub(crate) fn report(&self) -> String {
         let mut report = String::from("FR-1051 certificate checker trusted base\n");
         for path in &self.settlement_entries {
@@ -836,6 +837,7 @@ impl Check<'_> {
         "FR-1051-AC-23"
     )]
     #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    #[implements("FR-1051-AC-39")]
     fn run(&self) -> Outcome {
         let mut outcome = Outcome {
             errors: self.class_errors(),

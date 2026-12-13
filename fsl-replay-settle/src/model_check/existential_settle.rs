@@ -516,6 +516,8 @@ fn settle_existential_read(
 /// found and holds the body, and a trap only when no execution from the initial
 /// state does.
 #[implements("FR-181-AC-12", "FR-940-AC-17")]
+#[implements("FR-1051-AC-38")]
+#[implements("FR-1051-AC-40")]
 fn settle_closed(
     request: ExistentialRequest<'_, '_>,
     system: &ModelSystem<'_>,

@@ -11,6 +11,7 @@ use fsl_replay_base::proof_result::{InconclusiveCause, };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::{BackendId, RequestIndex};
+use ix_trace_rs::implements;
 
 type ContractWire = Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>;
 type ContractOutcomeInput = ContractOutcome<
@@ -34,6 +35,7 @@ fn refuted_by_contract(
 }
 
 /// Settle one operation-contract outcome as its FR-331 terminal record.
+#[implements("FR-1051-AC-37", "FSpec-FR-483-AC-2")]
 pub(super) fn settle_contract_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
