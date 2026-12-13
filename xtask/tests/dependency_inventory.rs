@@ -1127,18 +1127,27 @@ fn logical_owners_follow_all_cargo_targets_and_cfgs() {
     ];
     for (file, kind, cfg, prefix) in targets {
         fixture.write(
-            &format!("stored/src/{kind}.rs"),
+            &format!("stored/src/route_{kind}.rs"),
             "use reviewed_dependency::present;\n",
         );
         fixture.write(
             &format!("host/{file}"),
             &format!(
-                "{cfg}\n#[path=\"{prefix}stored/src/{kind}.rs\"]\nmod shared;\nfn main() {{}}\n"
+                "{cfg}\n#[path=\"{prefix}stored/src/route_{kind}.rs\"]\nmod shared;\nfn main() {{}}\n"
             ),
         );
     }
     let metadata = fixture.metadata();
     let host = OwnerFixture::id(&metadata, "logical-host");
+    let storage = OwnerFixture::id(&metadata, "stored-source");
+    let storage_targets: BTreeSet<_> = array(package(&metadata, &storage), "targets")
+        .iter()
+        .map(|target| {
+            Path::new(text(target, "src_path"))
+                .canonicalize()
+                .expect("storage target source")
+        })
+        .collect();
     let kinds: BTreeSet<_> = array(package(&metadata, &host), "targets")
         .iter()
         .flat_map(|target| {
@@ -1156,9 +1165,13 @@ fn logical_owners_follow_all_cargo_targets_and_cfgs() {
     for (_, kind, _, _) in targets {
         let source = fixture
             .root()
-            .join(format!("stored/src/{kind}.rs"))
+            .join(format!("stored/src/route_{kind}.rs"))
             .canonicalize()
             .unwrap();
+        assert!(
+            !storage_targets.contains(&source),
+            "{kind} helper must not be a storage-package target root"
+        );
         assert_eq!(
             ownership.owners[&source],
             BTreeSet::from([host.clone()]),
