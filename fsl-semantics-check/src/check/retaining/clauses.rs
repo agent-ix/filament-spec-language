@@ -460,8 +460,10 @@ fn type_type_invariants(
         ) {
             Ok((checked, used)) => {
                 budget.nodes_used = used;
-                type_invariants.push(checked);
-                type_invariant_carried.push(invariant.carried);
+                if !invariant.is_guard {
+                    type_invariants.push(checked);
+                    type_invariant_carried.push(invariant.carried);
+                }
             }
             Err(refusal) => {
                 let exhausted = matches!(

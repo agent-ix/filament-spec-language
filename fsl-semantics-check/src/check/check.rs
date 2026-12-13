@@ -997,6 +997,17 @@ impl<'a> SourceScope<'a> {
         self.domain_owner.filter(|_| name.contains("::"))
     }
 
+    fn alias_declaration(&self, name: &str) -> Option<crate::value::member::TypeArgumentAlias> {
+        match self.domain_qualifier(name) {
+            Some(owner) => self.scope.model_spellings.domain_alias(owner, name),
+            None => self.scope.alias_declaration(name),
+        }
+    }
+
+    fn form_bounds(&self, form: &fsl_forms::TypeForm) -> Vec<MemberBound> {
+        self.scope.form_bounds_by(form, |name| self.alias_declaration(name))
+    }
+
     /// Every type `name` binds in this unit; see [`Scope::named_types`].
     pub(crate) fn named_types(&self, name: &str) -> &'a [ValueType] {
         match self.domain_qualifier(name) {
@@ -1625,6 +1636,14 @@ impl Scope {
     /// the payload of an option, empty for any other type (FSpec FR-154-AC-31).
     #[implements("FSpec-FR-154-AC-31")]
     pub(crate) fn form_bounds(&self, form: &fsl_forms::TypeForm) -> Vec<MemberBound> {
+        self.in_source(None).form_bounds(form)
+    }
+
+    fn form_bounds_by(
+        &self,
+        form: &fsl_forms::TypeForm,
+        alias_declaration: impl Fn(&str) -> Option<crate::value::member::TypeArgumentAlias>,
+    ) -> Vec<MemberBound> {
         use fsl_forms::{BuiltinType, TypeFormHead};
         let mut bounds = Vec::new();
         let mut pending = vec![form];
@@ -1632,7 +1651,7 @@ impl Scope {
             match &form.head {
                 TypeFormHead::Name(name) if form.arguments.is_empty() => {
                     bounds.extend(
-                        self.alias_declaration(&name.name)
+                        alias_declaration(&name.name)
                             .map(|alias| self.unit_bounds.alias_bounds(&alias.node).to_vec())
                             .unwrap_or_default(),
                     );
@@ -3457,12 +3476,24 @@ impl<'a> Typer<'a> {
         name: &str,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
-        if let (Some(owner), Some((qualifier, _))) = (self.domain_owner, name.split_once("::")) {
-            if !self.scope.model_spellings.names_owner_namespace(owner, qualifier) {
-                return Err(refuse(location, CheckCause::MissingName(qualifier.to_owned())));
-            }
+        if let Some(qualifier) = self.invalid_domain_qualifier(name) {
+            return Err(refuse(location, CheckCause::MissingName(qualifier.to_owned())));
         }
         Ok(())
+    }
+
+    fn invalid_domain_qualifier<'n>(&self, name: &'n str) -> Option<&'n str> {
+        let owner = self.domain_owner?;
+        let (qualifier, _) = name.split_once("::")?;
+        (!self.scope.model_spellings.names_owner_namespace(owner, qualifier)).then_some(qualifier)
+    }
+
+    /// The first token of an unauthorized qualifier with its authored span.
+    fn missing_domain_qualifier(&self, name: &fsl_forms::NameForm) -> Option<fsl_forms::NameForm> {
+        let qualifier = self.invalid_domain_qualifier(&name.name)?;
+        let start = name.span.start;
+        let end = start.saturating_add(qualifier.len()).min(name.span.end);
+        Some(fsl_forms::NameForm::new(qualifier, fsl_foundation::Span { start, end }))
     }
 
     pub(crate) fn is_domain_clause(&self) -> bool {
@@ -4278,7 +4309,16 @@ impl<'a> Typer<'a> {
         form: &fsl_forms::TypeForm,
         location: &Location,
     ) -> Result<ValueType, SemanticCheckRefusal> {
-        super::type_form::resolve_type_form(&self.source_scope(), form, location)
+        super::type_form::resolve_type_form(&self.source_scope(), form, location).map_err(
+            |mut refusal| {
+                if let CheckCause::MissingQualifiedName(name) = refusal.cause.as_mut() {
+                    if let Some(qualifier) = self.missing_domain_qualifier(name) {
+                        *name = qualifier;
+                    }
+                }
+                refusal
+            },
+        )
     }
 
     fn element_type(&self, collection: &NodeDraft) -> Result<ValueType, SemanticCheckRefusal> {

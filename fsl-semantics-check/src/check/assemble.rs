@@ -3285,14 +3285,16 @@ fn type_invariant_declarations(
                 .filter(|(_, invariants)| invariants.contains(&invariant.clause))
                 .filter_map(|(ty, _)| slot(ty))
                 .collect();
+            let is_guard = roles.role(&invariant.clause)
+                == Some(crate::model::type_invariant::ClauseRole::Guard);
             Ok(TypeInvariantDeclaration {
                 invariant: invariant.clone(),
                 self_type,
                 context,
                 applies_to,
                 span,
-                carried: roles.role(&invariant.clause)
-                    != Some(crate::model::type_invariant::ClauseRole::Guard)
+                is_guard,
+                carried: !is_guard
                     && !package.records.iter().any(|record| {
                         record.key() == &invariant.owner
                             && matches!(record, DomainPackageRecord::PersistenceInterface(_))

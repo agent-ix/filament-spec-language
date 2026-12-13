@@ -49,7 +49,7 @@ pub struct SelectedModel {
     /// parsed by the compile driver (FR-103). I1 parses none, so admission
     /// leaves this empty.
     pub operation_clauses: Vec<ParsedOperationClause>,
-    /// Each `Invariant` clause of the package's types, parsed by the
+    /// Each `Invariant` or `Guard` clause of the package's types, parsed by the
     /// compile driver (FR-366). I1 parses none, so admission leaves this
     /// empty.
     pub type_invariants: Vec<ParsedTypeInvariant>,
@@ -493,8 +493,8 @@ pub struct TypeInvariantFailure<E> {
 
 impl SelectedModel {
     /// FR-366: this model with the text of each type-level clause classified
-    /// `Invariant` parsed by `parse`, the caller's FR-146 expression
-    /// production. A clause in another language, and a guard, is not parsed.
+    /// `Invariant` or `Guard` parsed by `parse`, the caller's FR-146 expression
+    /// production. A clause in another language is carried without parsing.
     /// The first clause `parse` refuses stops the walk, located at
     /// `TypeDefinition.clauses[k]`, `k` the clause's position among its
     /// owner's clauses in the package.
@@ -519,7 +519,7 @@ impl SelectedModel {
                 *next += 1;
                 position
             };
-            if roles.role(&clause.key) != Some(ClauseRole::Invariant) {
+            if !matches!(roles.role(&clause.key), Some(ClauseRole::Invariant | ClauseRole::Guard)) {
                 continue;
             }
             let expression = parse(&clause.text).map_err(|cause| TypeInvariantFailure {

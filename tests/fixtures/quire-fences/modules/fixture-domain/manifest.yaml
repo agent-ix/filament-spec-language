@@ -8,7 +8,7 @@ semantic:
   exports: [entity, enumeration, domain, value_object, state_machine]
   imports: {}
   targets: [json-schema]
-  mappings: [typed-table, presence]
+  mappings: [typed-table, presence, relationships, located-relationships]
   compatibility_posture: strict
   legacy_forms: warning
 edge_types:
@@ -97,6 +97,13 @@ object_types:
             from: section_body
             after_heading: Bounded Context
             required: true
+          relationships:
+            from: table_row
+            under_section: Relationships
+            required: false
+            assert:
+              columns: [Name, Verb, Target, Multiplicity, Source Multiplicity]
+              optional_columns: [Source Multiplicity]
   - name: value_object
     construct:
       identity: value

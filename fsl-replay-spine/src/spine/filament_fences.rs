@@ -166,9 +166,19 @@ pub fn check_fences<W: super::SourceWriter>(
         }));
     }
     let package_identity = package_identity.as_str();
+    let parser = fsl_cst::ParserContext::new();
+    if !parser.admits_identifier(request.alias) {
+        return Err(StageFailure::Refused(FilamentFenceCheckCause::Intake {
+            code: Code::InvalidModelBinding,
+            detail: "inventory model alias must be one FSL identifier".to_owned(),
+        }));
+    }
+    let unit = format!(
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel {} = {package_identity:?};\n",
+        request.alias,
+    );
     let mut report = FenceReport { fences: Vec::new() };
     let mut work = StageWork::default();
-    let parser = fsl_cst::ParserContext::new();
     for artifact in request.inventory {
         if cancel.poll() {
             if let Some(cause) = cancel.cause() {
@@ -212,10 +222,6 @@ pub fn check_fences<W: super::SourceWriter>(
                     ));
                     continue;
                 };
-                let unit = format!(
-                    "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel {} = {package_identity:?};\n",
-                    request.alias,
-                );
                 let identity = SourceIdentity::new(
                     artifact.identity.authority.clone(),
                     format!("{}#filament-{}", artifact.identity.identity, index + 1),
@@ -374,12 +380,19 @@ pub fn check_fences<W: super::SourceWriter>(
                         CompileRefusal::Check { refusals } => refusals
                             .iter()
                             .map(|refusal| {
-                                let mut span = clause.spans.body.span_at(&refusal.location)?;
-                                if let Some(fsl_semantics::check::CheckCause::MissingName(name)) =
-                                    refusal
-                                        .type_invariant_cause()
-                                        .or(Some(refusal.cause.as_ref()))
+                                let cause = refusal
+                                    .type_invariant_cause()
+                                    .unwrap_or_else(|| refusal.cause.as_ref());
+                                if let fsl_semantics::check::CheckCause::MissingQualifiedName(
+                                    name,
+                                ) = cause
                                 {
+                                    if name.span.start >= CLAUSE_TEXT_OFFSET {
+                                        return Some(name.span);
+                                    }
+                                }
+                                let mut span = clause.spans.body.span_at(&refusal.location)?;
+                                if let fsl_semantics::check::CheckCause::MissingName(name) = cause {
                                     let start = span.start.checked_sub(CLAUSE_TEXT_OFFSET)?;
                                     let end = span.end.checked_sub(CLAUSE_TEXT_OFFSET)?;
                                     if body

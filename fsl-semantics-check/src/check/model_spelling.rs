@@ -88,6 +88,7 @@ struct Package {
     names: PackageNames,
     /// The package's units by member name, as the unit graph holds them.
     units: BTreeMap<String, filament_exact::UnitId>,
+    aliases: BTreeMap<String, crate::value::member::TypeArgumentAlias>,
     /// The member names of the package's Rational value types with no
     /// constraints: the unbounded `Rational`, which has no checked type
     /// (FR-505-AC-6) and no canonical-key row (FSpec FR-144-AC-33).
@@ -140,6 +141,7 @@ impl ModelSpellings {
             selection,
             names: PackageNames::new(),
             units: BTreeMap::new(),
+            aliases: BTreeMap::new(),
             unbounded_rationals: BTreeSet::new(),
             owners: BTreeMap::new(),
         });
@@ -157,15 +159,26 @@ impl ModelSpellings {
             return;
         };
         for record in &domain.records {
-            let DomainPackageRecord::Namespace(namespace) = record else {
+            let key = record.key();
+            let Some(artifact) = type_identity_segment(&key.package, &key.node) else {
                 continue;
             };
-            let Some(alias) = type_identity_segment(&namespace.key.package, &namespace.key.node)
-            else {
-                continue;
-            };
-            for member in &namespace.members {
-                slot.owners.insert(member.clone(), alias.to_owned());
+            match record {
+                DomainPackageRecord::Namespace(namespace) => {
+                    for member in &namespace.members {
+                        slot.owners.insert(member.clone(), artifact.to_owned());
+                    }
+                }
+                DomainPackageRecord::AliasType(_) => {
+                    slot.aliases.insert(
+                        artifact.to_owned(),
+                        crate::value::member::TypeArgumentAlias {
+                            package: key.package.clone(),
+                            node: key.node.clone(),
+                        },
+                    );
+                }
+                _ => {}
             }
         }
     }
@@ -213,6 +226,15 @@ impl ModelSpellings {
     pub(crate) fn domain_unbounded_rational(&self, owner: &DeclarationKey, name: &str) -> bool {
         self.domain_member(owner, name)
             .is_some_and(|(package, member)| package.unbounded_rationals.contains(member))
+    }
+
+    pub(crate) fn domain_alias(
+        &self,
+        owner: &DeclarationKey,
+        name: &str,
+    ) -> Option<crate::value::member::TypeArgumentAlias> {
+        let (package, member) = self.domain_member(owner, name)?;
+        package.aliases.get(member).cloned()
     }
 
     /// Give the package at `package` its type names.

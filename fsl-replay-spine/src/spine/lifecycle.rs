@@ -3383,7 +3383,7 @@ fn admit_models(
         })
 }
 
-/// FR-366: parses the text of each type-level `Invariant` clause of `model`
+/// FR-366: parses the text of each type-level `Invariant` and `Guard` of `model`
 /// with the unit clause production, and hands the parsed expressions to the
 /// assembler on the model. The first clause that does not parse refuses,
 /// located at its owner's `TypeDefinition.clauses[k]` member.

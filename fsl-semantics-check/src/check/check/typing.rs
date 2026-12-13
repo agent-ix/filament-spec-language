@@ -1033,7 +1033,7 @@ impl<'a> Typer<'a> {
         &self,
         written: &str,
     ) -> Option<crate::value::member::TypeArgumentAlias> {
-        self.scope.alias_declaration(written)
+        self.source_scope().alias_declaration(written)
     }
 
     /// The value type expected for one selector in a `ref` path, resolved
@@ -1788,7 +1788,7 @@ impl<'a> Typer<'a> {
             self.check_declared_type(annotation, &location)?;
         }
         let bounds = declared
-            .map(|form| self.scope.form_bounds(form))
+            .map(|form| self.source_scope().form_bounds(form))
             .unwrap_or_default();
         let value_goal = match &annotation {
             Some(annotation) => Goal::Expect(
@@ -1986,20 +1986,19 @@ impl<'a> Typer<'a> {
                     self.limits.rational_bits(),
                     &location,
                 )?;
-                let Some(unit) = self
-                    .scope
-                    .unit_named(self.source_owner.as_ref(), &quantity.unit.name)
-                else {
+                let names = self.source_scope();
+                let Some(unit) = names.unit_named(&quantity.unit.name) else {
                     return Err(SemanticCheckRefusal {
                         location,
                         cause: Box::new(if quantity.unit.is_qualified() {
-                            CheckCause::MissingQualifiedName(quantity.unit.clone())
+                            CheckCause::MissingQualifiedName(
+                                self.missing_domain_qualifier(&quantity.unit)
+                                    .unwrap_or_else(|| quantity.unit.clone()),
+                            )
                         } else {
                             CheckCause::UnresolvedUnitName {
                                 name: quantity.unit.name.clone(),
-                                packages: self
-                                    .scope
-                                    .unit_packages(self.source_owner.as_ref(), &quantity.unit.name),
+                                packages: names.unit_packages(&quantity.unit.name),
                             }
                         }),
                     });
@@ -2064,6 +2063,7 @@ impl<'a> Typer<'a> {
             // anywhere else outside a refinement `M::P` names nothing.
             ExprNode::Name(name)
                 if self.populations.is_none()
+                    && self.invalid_domain_qualifier(&name.name).is_none()
                     && !self.population_hidden(&name.name)
                     && self
                         .scope
@@ -2698,6 +2698,12 @@ impl<'a> Typer<'a> {
     where
         'a: 'r,
     {
+        if let Some(qualifier) = self.missing_domain_qualifier(type_name) {
+            return Err(SemanticCheckRefusal {
+                location,
+                cause: Box::new(CheckCause::MissingQualifiedName(qualifier)),
+            });
+        }
         let typed = {
             let declared = self.type_named(&type_name.name, &location)?;
             let Some(object_type) = self.source_scope().object_type_named(&type_name.name) else {

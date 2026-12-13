@@ -444,7 +444,7 @@ pub(super) fn checked_diagnostic(
 /// disjoint cause kinds, so a stage leaves the message untouched for the rest.
 fn check_message_one(first: &SemanticCheckRefusal) -> String {
     let cause = match first.type_invariant_cause() {
-        Some(missing @ CheckCause::MissingName(_)) => missing,
+        Some(missing @ (CheckCause::MissingName(_) | CheckCause::MissingQualifiedName(_))) => missing,
         _ => first.cause.as_ref(),
     };
     let message = check_message_head(first);
@@ -559,6 +559,9 @@ fn check_message_general(message: String, cause: &CheckCause) -> String {
         | CheckCause::AmbiguousName { name, .. }
         | CheckCause::ClockReadingCall(name) => {
             message = format!("{message}: `{name}`");
+        }
+        CheckCause::MissingQualifiedName(name) => {
+            message = format!("{message}: `{}`", name.name);
         }
         CheckCause::PlanUnsupported { form, .. } => {
             message = format!("{message}: {form}");
