@@ -171,7 +171,7 @@ pub(super) fn finish_recording_acquisition_headers(
                 use fsl_eval::simulation::model::{
                     ModelKeyError as Key, ModelKeyExpansionError as Expansion,
                 };
-                use fsl_eval::simulation::EncodingRefusal;
+                use fsl_foundation::diagnostic::EncodingRefusal;
                 use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
                 if let Some((setting, amount, consumed, bound, locus)) =
                     RecordingRefusal::native_prefix_limit(native)
