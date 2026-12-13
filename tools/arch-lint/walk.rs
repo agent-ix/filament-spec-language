@@ -848,9 +848,21 @@ struct ModuleContext {
 struct TreeReader<'a> {
     root: &'a Path,
     tree: &'a mut SourceTree,
+    include_test_support: bool,
 }
 
 impl TreeReader<'_> {
+    fn is_test_only(&self, attributes: &[syn::Attribute]) -> bool {
+        if self.include_test_support {
+            attributes
+                .iter()
+                .any(|attribute| attribute.path().is_ident("test"))
+                || has_cfg_test(attributes)
+        } else {
+            test_only(attributes)
+        }
+    }
+
     fn read(&mut self, path: &Path) -> Result<(usize, Vec<syn::Item>), SourceTreeError> {
         let text = fs::read_to_string(path)
             .map_err(|error| SourceTreeError::Io(path.to_owned(), error))?;
@@ -866,7 +878,7 @@ impl TreeReader<'_> {
             renames: std::collections::BTreeMap::new(),
             globs: std::collections::BTreeSet::new(),
         });
-        let items = if test_only(&file.attrs) {
+        let items = if self.is_test_only(&file.attrs) {
             Vec::new()
         } else {
             file.items
@@ -885,7 +897,7 @@ impl ModuleVisitor for TreeReader<'_> {
         inline: bool,
         parent: &mut ModuleContext,
     ) -> ControlFlow<SourceTreeError, Entry<ModuleContext>> {
-        if test_only(&module.attrs) {
+        if self.is_test_only(&module.attrs) {
             return ControlFlow::Continue(Entry::Skip);
         }
         let name = module.ident.to_string();
@@ -963,7 +975,35 @@ pub fn read_source_tree(
     target: &Path,
     tree: &mut SourceTree,
 ) -> Result<(), SourceTreeError> {
-    let mut reader = TreeReader { root, tree };
+    read_source_tree_with_test_support(root, target, tree, false)
+}
+
+/// Read the shipped modules of one package, excluding only `cfg(test)` code.
+/// The `test-support` feature remains part of the shipped source tree.
+///
+/// # Errors
+///
+/// An unreadable or unparsable source and a module declaration with no file.
+#[implements("FR-356-AC-10")]
+pub fn read_source_tree_including_test_support(
+    root: &Path,
+    target: &Path,
+    tree: &mut SourceTree,
+) -> Result<(), SourceTreeError> {
+    read_source_tree_with_test_support(root, target, tree, true)
+}
+
+fn read_source_tree_with_test_support(
+    root: &Path,
+    target: &Path,
+    tree: &mut SourceTree,
+    include_test_support: bool,
+) -> Result<(), SourceTreeError> {
+    let mut reader = TreeReader {
+        root,
+        tree,
+        include_test_support,
+    };
     let (source, items) = reader.read(target)?;
     let directory = target.parent().map(Path::to_path_buf).unwrap_or_default();
     let module = ModuleContext {

@@ -480,7 +480,7 @@ fn read_sources(src: &Path) -> Result<Vec<Source>> {
             parsed,
         });
     }
-    if sources.iter().all(|source| source.module.is_empty()) {
+    if sources.is_empty() {
         return Err(Error::new(
             Code::Usage,
             format!("no modules under {}: the file set is empty", src.display()),
@@ -2527,6 +2527,19 @@ paths = ["top"]
             .err()
             .expect("empty fails");
         assert!(error.to_string().contains("empty"));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn a_lib_only_source_root_is_not_an_empty_file_set() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("fsl-package/src/lib.rs");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "pub mod base;\n").unwrap();
+
+        let sources = read_sources(&root.path().join("fsl-package/src")).unwrap();
+        assert_eq!(sources.len(), 1);
+        assert!(sources[0].module.is_empty());
     }
 
     #[test]
