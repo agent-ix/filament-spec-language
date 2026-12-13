@@ -3198,6 +3198,42 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         "equal bytes independently admitted cannot relabel an original record"
     );
     let mut changed = refinement_key.clone();
+    changed.component_package = Some("unrelated-component".to_owned());
+    assert!(
+        settle(
+            package,
+            [(&changed, &native.records[0]), premises[1]],
+            Some(&read)
+        )
+        .is_err(),
+        "a caller component label cannot qualify a genuine ordinary refinement proof"
+    );
+    let mut changed = claim_key.clone();
+    changed.assumptions.push(0);
+    assert!(
+        settle(
+            package,
+            [premises[0], (&changed, &admitted.records[0])],
+            Some(&read)
+        )
+        .is_err(),
+        "a caller cannot attach peer assumptions to a genuine ordinary claim proof"
+    );
+    let mut changed = refinement_key.clone();
+    changed.extent = match changed.extent {
+        fsl_semantics::check::ExtentClass::Bounded => fsl_semantics::check::ExtentClass::Unbounded,
+        fsl_semantics::check::ExtentClass::Unbounded => fsl_semantics::check::ExtentClass::Bounded,
+    };
+    assert!(
+        settle(
+            package,
+            [(&changed, &native.records[0]), premises[1]],
+            Some(&read)
+        )
+        .is_err(),
+        "the checked requirement record owns the extent classification"
+    );
+    let mut changed = refinement_key.clone();
     changed.temporal.as_mut().unwrap().subject = "{".to_owned();
     assert!(
         matches!(settle(package, [(&changed, &native.records[0]), premises[1]], Some(&read)),

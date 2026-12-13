@@ -245,6 +245,9 @@ pub fn settle_transfer(
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
 ) -> Result<SettledTransfer, TransferSettlementRefusal> {
     let graph = package.checker_record();
+    for (key, _) in premises {
+        admit_identity(package, key)?;
+    }
     let (declaration, refinement_facts) = graph
         .refinement_emitting(refinement)
         .ok_or(super::KeyWireError)?;
@@ -260,7 +263,10 @@ pub fn settle_transfer(
         ));
     }
     let concrete_temporal = premises[0].0.temporal.as_ref().ok_or(super::KeyWireError)?;
-    if concrete_temporal.item_kind != super::TemporalItemKind::Refinement {
+    if concrete_temporal.item_kind != super::TemporalItemKind::Refinement
+        || !concrete_temporal.fairness.is_empty()
+        || concrete_temporal.stutter_closure
+    {
         return Err(TransferSettlementRefusal::Binding("concrete item kind"));
     }
     let subject = serde_json::from_str(&concrete_temporal.subject)
@@ -343,6 +349,39 @@ pub fn settle_transfer(
         ],
     );
     settle_transfer_facts(&settled, budget, policy).map_err(TransferSettlementRefusal::Key)
+}
+
+#[implements("FR-1030-AC-13")]
+fn admit_identity(
+    package: &CheckedPackage,
+    key: &super::ItemKey,
+) -> Result<(), TransferSettlementRefusal> {
+    if key.component_package.is_some()
+        || !key.assumptions.is_empty()
+        || key.correspondence.is_some()
+        || !key.premises.is_empty()
+    {
+        return Err(TransferSettlementRefusal::Binding(
+            "ordinary transfer slot qualifiers",
+        ));
+    }
+    let requirements = package
+        .checker_record()
+        .requirements()
+        .get_kind(
+            &key.claim,
+            filament_checked::model::capability::Capability::TemporalSatisfaction,
+        )
+        .ok_or(super::KeyWireError)?
+        .requirements();
+    let extent = match requirements.extent() {
+        fsl_semantics::family::ClaimExtent::Bounded => super::ExtentClass::Bounded,
+        fsl_semantics::family::ClaimExtent::Unbounded(_) => super::ExtentClass::Unbounded,
+    };
+    if key.extent != extent {
+        return Err(TransferSettlementRefusal::Binding("checked claim extent"));
+    }
+    Ok(())
 }
 
 #[implements("FR-1030-AC-13")]

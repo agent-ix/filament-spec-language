@@ -14,7 +14,7 @@ use super::{
 mod route_rules;
 
 #[test]
-#[trace("FR-1051-AC-4", "FR-1030-AC-13")]
+#[trace("FR-1051-AC-4", "FR-1051-AC-8", "FR-1030-AC-13")]
 fn checked_transfer_settlement_rejects_a_producer_built_parameter() {
     let fixture = Fixture::new();
     fixture
@@ -39,6 +39,12 @@ fn checked_transfer_settlement_rejects_a_producer_built_parameter() {
     let outcome = fixture.run(&policy);
     assert_eq!(outcome.findings, ["check entry fsl_replay::planner::transfer::settle_transfer takes producer-built ModelSystem through system"]);
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    for source in ["pub fn removed_entry() {}\n", "fn settle_transfer() {}\n"] {
+        fixture.write("fsl-replay/src/planner/transfer.rs", source);
+        assert!(fixture.run(&policy).errors.iter().any(|error| error.contains(
+            "settlement entry fsl_replay::planner::transfer::settle_transfer: not a public function of settling code"
+        )));
+    }
 }
 
 /// The base rows the fixtures use, with nothing recorded.
