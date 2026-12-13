@@ -230,7 +230,7 @@ impl ProofBasisSettlement for ProofBasis {
             reductions: Vec::new(),
         })
     }
-    #[implements("FR-1042-AC-11", "FR-125-AC-9")]
+    #[implements("FR-1042-AC-11", "FR-125-AC-9", "FR-1042-AC-36")]
     fn from_probability_bounds(
         claim: &ExactProbabilityCertificateCheck,
         counterpart: &ExactProbabilityCertificateCheck,
@@ -269,7 +269,7 @@ impl ProofBasisSettlement for ProofBasis {
             reductions: Vec::new(),
         })
     }
-    #[implements("FR-1042-AC-11", "FR-125-AC-9")]
+    #[implements("FR-1042-AC-11", "FR-125-AC-9", "FR-1042-AC-36")]
     fn from_partial_probability_bounds(
         claim: &ExactProbabilityCertificateCheck,
         upper: ExactBound,

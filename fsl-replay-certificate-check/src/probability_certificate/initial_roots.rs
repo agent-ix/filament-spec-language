@@ -9,11 +9,11 @@ use filament_exact::{Cancel, ObjectReference, Rational};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package_base::ObligationIdentity;
-use ix_trace_rs::implements;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
+use ix_trace_rs::implements;
 
 use super::{
-    bind_claim, claim_bindings, claim_facts, CheckedInitialValues, CheckerGraph,
+    bind_claim, claim_bindings, CheckedInitialValues, CheckerGraph,
     ExactProbabilityCertificateCheck, ExactProbabilityGraphError, ProbabilityDocumentError,
     ProbabilityDocumentLimits, ProbabilityKeyAdmission, ProbabilityProductKey,
 };
@@ -69,7 +69,7 @@ pub(super) fn retain(
     if accepted.initial_values.is_some() {
         return unchanged(accepted);
     }
-    let claim = bind_claim(claims, claim_facts(system), item, cancel)?;
+    let claim = bind_claim(claims, item, cancel)?;
     if !matches!(
         claim.form(),
         ProbForm::Reach { .. } | ProbForm::Probability { .. } | ProbForm::ExpectedReward { .. }
@@ -110,7 +110,7 @@ pub(super) fn retain(
             let key = system
                 .state_key_bytes_with_budget(state, identity, &mut admission, cancel)
                 .and_then(|bytes| {
-                    ProbabilityProductKey::for_model_state_with_budget(
+                    super::document::model_product_key_with_budget(
                         *reference,
                         &bytes,
                         identity,
@@ -126,10 +126,12 @@ pub(super) fn retain(
                 .and_then(|position| rows.get(position))
             else {
                 return if accepted.bound.is_some() {
-                    Ok(ExactProbabilityCertificateCheck::Rejected(super::ProbabilityCertificateRejection {
-                        rule: super::ProbabilityCertificateRule::Malformed,
-                        at: super::ProbabilityCertificateLocus::Member("values"),
-                    }))
+                    Ok(ExactProbabilityCertificateCheck::Rejected(
+                        super::ProbabilityCertificateRejection {
+                            rule: super::ProbabilityCertificateRule::Malformed,
+                            at: super::ProbabilityCertificateLocus::Member("values"),
+                        },
+                    ))
                 } else {
                     unchanged(accepted)
                 };

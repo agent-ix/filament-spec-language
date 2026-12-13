@@ -3286,6 +3286,7 @@ fn check_document_equalities(
     )
 }
 
+#[implements("FR-1042-AC-36", "FR-203-AC-23", "FR-203-AC-24")]
 fn check_threshold(
     graph: &CheckerGraph,
     values: &BTreeMap<ProbabilityProductKey, Rational>,

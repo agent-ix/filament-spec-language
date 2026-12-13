@@ -5,6 +5,7 @@ use super::*;
 use fsl_eval::simulation::model::PredicateReading;
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-23")]
 pub(super) fn enumerate(
     system: &ModelSystem<'_>,
     target: &ReachTarget,

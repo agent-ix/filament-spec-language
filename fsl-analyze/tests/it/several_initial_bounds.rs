@@ -6,6 +6,7 @@
 
 use crate::prob_world::{self, World};
 use crate::probability_forgery_support::check;
+use base64::Engine as _;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::{
     analyze_items, claim_identity, exact_probabilistic_item, AnalyzeRecord, Engines,
@@ -482,9 +483,9 @@ fn qsl4498_a_state_event_document_of_one_initial_state_does_not_cover_two() {
 }
 
 /// A long-run witness renamed to the initial state that meets the bound is
-/// rejected. Phase 0 moves to 2 or to 3, and phase 2 to 1 or 3 in the ratio
-/// 3:1, so the fractions of phase 1 are 3/8 and 3/4, and the rows of phase 0's
-/// chain cover phase 2's.
+/// rejected at that root. Both transient states reach one another: x = y/2,
+/// y = x/10 + 9/10, giving fractions 9/19 and 18/19. The same scheduler rows
+/// and certificate cover either root, so policy admission cannot mask the check.
 #[trace("FR-202-AC-49")]
 #[test]
 fn qsl4498_a_long_run_witness_naming_a_satisfying_initial_state_is_rejected() {
@@ -492,7 +493,7 @@ fn qsl4498_a_long_run_witness_naming_a_satisfying_initial_state_is_rejected() {
     for scheduler in ["Even", "every scheduler"] {
         for order in [[0, 2], [2, 0]] {
             let world =
-                two_loops_with(scheduler, "2: 1, 3: 1", "1: 3, 3: 1", "", FRACTIONS, &order);
+                two_loops_with(scheduler, "2: 1, 3: 1", "0: 1, 1: 9", "", FRACTIONS, &order);
             let satisfying = std::cell::RefCell::new(None);
             crate::false_claim_witnesses::tampered(&world, "Tight", |witness| {
                 *satisfying.borrow_mut() =
@@ -505,12 +506,18 @@ fn qsl4498_a_long_run_witness_naming_a_satisfying_initial_state_is_rejected() {
                 witness.initial_key = key.clone();
             });
             let value = record.terminal().map(|terminal| terminal.value());
-            if !matches!(
-                value,
+            let rule = if scheduler == "Even" {
+                fsl_replay::CertificateRule::ThresholdMissed
+            } else {
+                fsl_replay::CertificateRule::InequalityFails
+            };
+            let rejected = matches!(value,
                 Some(TerminalValue::Inconclusive(
-                    fsl_replay::InconclusiveCause::CertificateRejected { .. }
-                ))
-            ) {
+                    fsl_replay::InconclusiveCause::CertificateRejected { rule: actual, at }
+                )) if *actual == rule && matches!(at.as_locus(),
+                    fsl_replay::CertificateLocus::ProbabilityProductState(actual) if actual == &key)
+            );
+            if !rejected {
                 wrong.push(format!("{scheduler} {order:?}: {value:?}"));
             }
         }
@@ -608,5 +615,85 @@ fn qsl4498_a_value_bound_basis_encloses_each_initial_value() {
             ),
             "{order:?}: {capped:#?}"
         );
+    }
+}
+
+/// Finite rewards retain root identity at exact and interval limits, including
+/// the unchanged single-root controls, under either admitted scheduler mode.
+#[trace("FR-1042-AC-36", "FR-203-AC-24")]
+#[test]
+fn qsl4498_reward_entries_cover_both_orders_modes_and_single_root_controls() {
+    for scheduler in ["Even", "every scheduler"] {
+        for order in [&[0, 2][..], &[2, 0][..], &[0][..], &[2][..]] {
+            for bits in [5, 65_536] {
+                let world = costs_under(scheduler, order);
+                let values = order
+                    .iter()
+                    .map(|phase| ratio(if *phase == 0 { 40 } else { 10 }, 1))
+                    .collect::<Vec<_>>();
+                for (name, aggregate) in [
+                    ("Floor", values.iter().min().unwrap()),
+                    ("Ceiling", values.iter().max().unwrap()),
+                ] {
+                    let record = run(&world, name, |limits| limits.max_rational_bits = bits);
+                    let (basis, document) = proved(&record);
+                    assert_entries(basis, &values, aggregate, bits != 5);
+                    assert!(
+                        matches!(
+                            check(&world, name, &document),
+                            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+                        ),
+                        "{scheduler} {order:?} bits={bits} {name}"
+                    );
+                    if name == "Floor" && order.contains(&2) {
+                        let forged = for_claim(&world, "False", &document);
+                        let rejected = check(&world, "False", &forged);
+                        assert!(
+                            matches!(rejected, Ok(ExactProbabilityCertificateCheck::Rejected(ref rejection))
+                            if rejection.rule == ProbabilityCertificateRule::ThresholdMissed),
+                            "{scheduler} {order:?} bits={bits}: {rejected:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Omitting an initial lower row uses the base's least value. It cannot turn
+/// a multi-root document into unchecked singleton coverage in either order.
+#[trace("FR-1042-AC-18", "FR-1042-AC-36")]
+#[test]
+fn qsl4498_an_omitted_initial_lower_row_is_compared_at_that_root() {
+    for scheduler in ["Even", "every scheduler"] {
+        let alone = costs_under(scheduler, &[2]);
+        let root = run(&alone, "False", |_| {})
+            .probabilistic_counterexample
+            .expect("the cost-10 state violates >=15")
+            .evidence()
+            .initial_key
+            .clone();
+        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(root.as_bytes());
+        for order in [[0, 2], [2, 0]] {
+            let world = costs_under(scheduler, &order);
+            let record = run(&world, "Floor", |limits| limits.max_rational_bits = 5);
+            let (_, mut document) = proved(&record);
+            assert_eq!(document["kind"], "lower");
+            for member in ["values", "ranking"] {
+                let rows = document[member].as_array_mut().expect("bound rows");
+                let before = rows.len();
+                rows.retain(|row| row["state"].as_str() != Some(encoded.as_str()));
+                assert_eq!(
+                    before,
+                    rows.len() + 1,
+                    "the initial root had a {member} row"
+                );
+            }
+            assert_eq!(
+                missed_at(&world, "Floor", &document),
+                ProbabilityCertificateLocus::ProductState(root.clone()),
+                "{scheduler} {order:?}"
+            );
+        }
     }
 }

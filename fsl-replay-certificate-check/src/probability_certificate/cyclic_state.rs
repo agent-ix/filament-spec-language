@@ -73,6 +73,7 @@ pub(super) fn objective_of(scheduler: &ProbScheduler) -> ProbabilityObjective {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-23")]
 pub(super) fn certificate_graph(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

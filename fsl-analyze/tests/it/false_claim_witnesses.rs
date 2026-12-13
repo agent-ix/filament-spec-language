@@ -188,9 +188,10 @@ fn r19_a_witness_naming_a_satisfying_initial_state_is_rejected_threshold_missed(
                 Some(TerminalValue::Inconclusive(
                     fsl_replay::InconclusiveCause::CertificateRejected {
                         rule: fsl_replay::CertificateRule::ThresholdMissed,
-                        ..
+                        at,
                     }
                 ))
+                    if matches!(at.as_locus(), fsl_replay::CertificateLocus::ProbabilityProductState(actual) if actual == &key)
             );
             if !rejected {
                 wrong.push(format!("{scheduler} {order:?}: {value:?}"));
@@ -198,6 +199,31 @@ fn r19_a_witness_naming_a_satisfying_initial_state_is_rejected_threshold_missed(
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Analyze `claim` of `world`, altering its witness before replay.
+/// A disconnected scheduler witness cannot be renamed to a satisfying root:
+/// its scheduler rows cover the old component, not the named root's chain.
+#[trace("FR-202-AC-49")]
+#[test]
+fn r19_a_witness_naming_a_satisfying_initial_state_is_rejected_malformed() {
+    for order in [[0, 2], [2, 0]] {
+        let world = crate::several_initial_bounds::costs_under("every scheduler", &order);
+        let satisfying = std::cell::RefCell::new(None);
+        tampered(&world, "False", |witness| {
+            *satisfying.borrow_mut() = Some((witness.initial.clone(), witness.initial_key.clone()));
+        });
+        let (state, key) = satisfying.into_inner().expect("the cost-10 initial state");
+        let record = tampered(&world, "Capped", |witness| {
+            witness.initial = state.clone();
+            witness.initial_key = key.clone();
+        });
+        let value = record.terminal().expect("the forgery settles").value();
+        assert!(matches!(value,
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
+                rule: fsl_replay::CertificateRule::Malformed, ..
+            })), "{order:?}: {value:?}");
+    }
 }
 
 /// Analyze `claim` of `world`, altering its witness before replay.
