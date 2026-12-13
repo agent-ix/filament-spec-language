@@ -22,7 +22,6 @@ use fsl_package_base::CheckedPackage;
 use fsl_replay_base::limits::CallerLimitsExt as _;
 use fsl_replay_base::request::package::ReplayPackageExt as _;
 use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_base::request::ReplayRequestExt as _;
 use fsl_replay_spine::spine::DependencyInputExt as _;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;

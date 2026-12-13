@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Data passed between the planning engine and replay's independent checker.
 
+use crate::certificate::subject::vocabulary::CheckedSubject;
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_exact::{Cancel, CancelCause, Rational};
-use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem, SharedClauseOutcome};
+use fsl_eval::simulation::model::{plan_ledger::PlanLedger, ClauseOutcome, SharedClauseOutcome};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::Budget;
-use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
 
 use crate::plan_certificate_transport::PlanCertificateTransport;
@@ -92,13 +92,25 @@ pub enum PlanCertificateCheckStop {
 }
 
 /// All admitted inputs for one independent certificate check.
+///
+/// FR-1051-AC-4. Search cannot supply its evaluator to R-64.
+///
+/// ```compile_fail,E0609
+/// use fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest;
+/// use fsl_eval::simulation::model::ModelSystem;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-4")]
+/// fn inject<'a>(mut request: PlanCertificateCheckRequest<'a>, system: &'a ModelSystem<'a>) {
+///     request.system = system;
+/// }
+/// ```
 pub struct PlanCertificateCheckRequest<'a> {
-    /// The checked model package whose plan is being verified.
-    pub package: &'a CheckedPackage,
+    /// Checked package, model documents, universes and run limits for independent admission.
+    pub subject: &'a CheckedSubject<'a>,
     /// The checked synthesis declaration whose certificate is being verified.
     pub synthesis: &'a CheckedSynthesis,
-    /// The already admitted model used by search; checker work shares its meter.
-    pub system: &'a ModelSystem<'a>,
+    /// The active evaluation allowance, including the work spent in search.
+    pub ledger: PlanLedger,
     /// The checked policy clauses, in the request's order.
     pub policies: Vec<&'a TemporalClauseNode>,
     /// The data-only certificate supplied as evidence to the checker.

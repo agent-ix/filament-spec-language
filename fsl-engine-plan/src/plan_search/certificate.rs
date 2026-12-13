@@ -5,10 +5,10 @@
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::ModelSimState;
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::plan_ledger::PlanLedger;
+use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
-use fsl_package::CheckedPackage;
 use fsl_replay_base::plan_certificate_transport::CertificateKind;
 use fsl_semantics::check::CheckedSynthesis;
 use ix_trace_rs::implements;
@@ -21,10 +21,9 @@ use super::{
 };
 
 /// Checker adapter bound to the checked package, synthesis declaration and
-/// caller-selected independent checker. Checking borrows the admitted search
-/// model and shares its meter.
+/// caller-selected independent checker. Only accounting is shared with search.
 pub struct CheckedPackagePlanCertificateChecker<'a, E: std::fmt::Debug, T> {
-    package: &'a CheckedPackage,
+    subject: CheckedSubject<'a>,
     synthesis: &'a CheckedSynthesis,
     policies: Vec<&'a TemporalClauseNode>,
     map_stop: fn(
@@ -40,8 +39,9 @@ pub struct CheckedPackagePlanCertificateChecker<'a, E: std::fmt::Debug, T> {
 
 impl<'a, E: std::fmt::Debug, T> CheckedPackagePlanCertificateChecker<'a, E, T> {
     /// Bind the caller's independent checker to the checked package and synthesis.
+    #[implements("FR-1051-AC-4")]
     pub fn new(
-        package: &'a CheckedPackage,
+        subject: CheckedSubject<'a>,
         synthesis: &'a CheckedSynthesis,
         policies: Vec<&'a TemporalClauseNode>,
         map_stop: fn(
@@ -55,7 +55,7 @@ impl<'a, E: std::fmt::Debug, T> CheckedPackagePlanCertificateChecker<'a, E, T> {
         >,
     ) -> Self {
         Self {
-            package,
+            subject,
             synthesis,
             policies,
             checker,
@@ -70,7 +70,7 @@ impl<E: std::fmt::Debug, T> super::PlanCertificateChecker<E, T>
     #[implements("FR-755-AC-1", "FR-755-AC-2")]
     fn check(
         &mut self,
-        system: &ModelSystem<'_>,
+        ledger: PlanLedger,
         transport: fsl_replay_base::plan_certificate_transport::PlanCertificateTransport,
         budget: Budget,
         cancel: &Cancel,
@@ -78,9 +78,9 @@ impl<E: std::fmt::Debug, T> super::PlanCertificateChecker<E, T>
     ) -> Result<CertificateOutcome, PlanStopCause<E, T>> {
         (self.checker)(
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest {
-                package: self.package,
+                subject: &self.subject,
                 synthesis: self.synthesis,
-                system,
+                ledger,
                 policies: self.policies.clone(),
                 transport,
                 budget,

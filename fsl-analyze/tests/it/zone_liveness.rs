@@ -486,13 +486,7 @@ fn settled_non_zeno(
         fsl_replay::settle::zone_check::ZoneItem::Outcome(&outcome),
         output_admission,
         &Cancel::new(),
-        |certificate| {
-            crate::zone_search::check(
-                world,
-                certificate,
-                fsl_replay::CertificateCheckLimits::default(),
-            )
-        },
+        || crate::zone_search::proof_inputs(world, fsl_replay::CertificateCheckLimits::default()),
         |payload, _output_owner| {
             replay(world, payload).map(|settlement| fsl_replay::ModelTraceReplayResult {
                 settlement,

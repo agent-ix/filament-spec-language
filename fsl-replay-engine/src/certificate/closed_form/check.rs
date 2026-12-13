@@ -3,7 +3,7 @@
 
 use crate::certificate::source::{Compilation, SourcePhase, SourceRequest, SourceResult};
 use filament_exact::Cancel;
-use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_certificate_check::certificate::closed_form::{
     check::{self, CertificateRefusal, ClaimTriple, ClosedFormResult},
     recompute::{recompute, ClosedFormCheck},

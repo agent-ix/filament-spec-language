@@ -38,7 +38,7 @@ use fsl_replay_engine::execute::{
 use fsl_replay_certificate_check::execute::recompile::{recompile, request_limits, Recompiled};
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_base::identity::DefinitionSourceRef;
-use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::result::{
     DecidingElement, EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict,
     SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessArmResult, WitnessCheck,

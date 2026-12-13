@@ -19,7 +19,7 @@ use fsl_semantics::model::observation::{
 use super::argument::ReferenceModel;
 use super::refusal::fault;
 use super::{Declaring, ObjectEnvironmentFailure, Recompiled, ReplayRefusal, Unresolved};
-use fsl_replay_base::request::ReplayRequest;
+use fsl_replay_certificate_check::request::ReplayRequest;
 
 /// Whether a parameter of `declared` holds a `Reference`, directly or nested
 /// in an `Option`, record, tuple, union or collection.

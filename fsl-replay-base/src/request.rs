@@ -14,23 +14,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_exact::ScalarLimits;
-
-use crate::bounds::{BoundExceeded, ReplayLimits};
-use crate::identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, SourceRefWire};
-pub(crate) use crate::limits::spine_limits::{ExternalPackageBytes, StageLimits};
-use crate::target::{
-    ModelSubjectTarget, ReplayOverBinding, ReplayTarget, ReplayTargetConversionRefusal,
-    RequestTargetWire, TargetMember, TargetSelectionRefusal,
-};
-use crate::witness::ReplaySource;
-use filament_semantic_value::supplied_stop::SuppliedLimits;
-use filament_semantic_value::value_path::InvocationDocumentRef;
-use filament_semantic_value::value_path::ObservationIdentity;
-use fsl_foundation::BackendId;
+use crate::bounds::BoundExceeded;
+use crate::identity::{DefinitionSourceRef, ProfileSelection, SourceRefWire};
+use crate::target::TargetMember;
 use fsl_foundation::Code;
-use fsl_foundation::SettingName;
-use fsl_package_base::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
 
 pub mod package;
@@ -253,298 +240,6 @@ impl ObjectEnvironmentRef {
     }
 }
 
-/// FR-071/ADR-013 O-26: the typed replay request. Every
-/// recompilation input is reachable only through [`ByteProvision::get`].
-#[derive(Clone, Debug)]
-pub struct ReplayRequest {
-    encoded_input_bytes: usize,
-    package: ReplayPackage,
-    package_name: String,
-    sources: Vec<DefinitionSourceRef>,
-    refinement_internals: Option<Vec<CheckedRefinementInternal>>,
-    dependencies: Vec<DependencyEntry>,
-    replay_target: Option<ReplayTarget>,
-    model_subject_target: Option<ModelSubjectTarget>,
-    over: Option<ReplayOverBinding>,
-    source: ReplaySource,
-    source_invocation: Option<InvocationDocumentRef>,
-    invocation: Option<InvocationDocumentRef>,
-    observation: Option<ObservationIdentity>,
-    /// The `validated-witness` certificate supplied with a hybrid replay.
-    hybrid_certificate: Option<serde_json::Value>,
-    profile_selections: Vec<ProfileSelection>,
-    obligation_identity: ObligationIdentity,
-    backend: BackendId,
-    state_environment: StateEnvironment,
-    accounting_limits: ScalarLimits,
-    stage_limits: StageLimits,
-    supplied_limits: SuppliedLimits,
-    object_environment: Option<ObjectEnvironmentRef>,
-    declared_domains: Vec<DeclaredDomain>,
-    byte_provision: ByteProvision,
-    replay_limits: ReplayLimits,
-}
-
-/// Decoder-validated data passed to the request owner's constructor.
-#[doc(hidden)]
-pub struct ReplayRequestParts {
-    #[doc(hidden)]
-    pub encoded_input_bytes: usize,
-    #[doc(hidden)]
-    pub package: ReplayPackage,
-    #[doc(hidden)]
-    pub package_name: String,
-    #[doc(hidden)]
-    pub sources: Vec<DefinitionSourceRef>,
-    #[doc(hidden)]
-    pub refinement_internals: Option<Vec<CheckedRefinementInternal>>,
-    #[doc(hidden)]
-    pub dependencies: Vec<DependencyEntry>,
-    #[doc(hidden)]
-    pub replay_target: Option<ReplayTarget>,
-    #[doc(hidden)]
-    pub model_subject_target: Option<ModelSubjectTarget>,
-    #[doc(hidden)]
-    pub over: Option<ReplayOverBinding>,
-    #[doc(hidden)]
-    pub source: ReplaySource,
-    #[doc(hidden)]
-    pub source_invocation: Option<InvocationDocumentRef>,
-    #[doc(hidden)]
-    pub invocation: Option<InvocationDocumentRef>,
-    #[doc(hidden)]
-    pub observation: Option<ObservationIdentity>,
-    #[doc(hidden)]
-    pub hybrid_certificate: Option<serde_json::Value>,
-    #[doc(hidden)]
-    pub profile_selections: Vec<ProfileSelection>,
-    #[doc(hidden)]
-    pub obligation_identity: ObligationIdentity,
-    #[doc(hidden)]
-    pub backend: BackendId,
-    #[doc(hidden)]
-    pub state_environment: StateEnvironment,
-    #[doc(hidden)]
-    pub accounting_limits: ScalarLimits,
-    #[doc(hidden)]
-    pub stage_limits: StageLimits,
-    #[doc(hidden)]
-    pub supplied_limits: SuppliedLimits,
-    #[doc(hidden)]
-    pub object_environment: Option<ObjectEnvironmentRef>,
-    #[doc(hidden)]
-    pub declared_domains: Vec<DeclaredDomain>,
-    #[doc(hidden)]
-    pub byte_provision: ByteProvision,
-    #[doc(hidden)]
-    pub replay_limits: ReplayLimits,
-}
-
-impl ReplayRequest {
-
-
-    /// The complete raw package retained for native admission before evaluation.
-    pub fn package(&self) -> &ReplayPackage {
-        &self.package
-    }
-
-    /// The request's input-size limit, retained from decode for every later
-    /// recompilation of this request.
-    pub fn limits(&self) -> ReplayLimits {
-        self.replay_limits
-    }
-
-    /// The proved package lock's supplied internal-step lists.
-    pub fn refinement_internals(&self) -> Option<&[CheckedRefinementInternal]> {
-        self.refinement_internals.as_deref()
-    }
-    /// The package manifest's top-level name this request replays.
-    pub fn package_name(&self) -> &str {
-        &self.package_name
-    }
-    /// The package's declared source references.
-    pub fn sources(&self) -> &[DefinitionSourceRef] {
-        &self.sources
-    }
-    /// The package reference's `dependencies`, in request order (FSpec
-    /// FR-323, ADR-015 D-4).
-    pub fn dependencies(&self) -> &[DependencyEntry] {
-        &self.dependencies
-    }
-    /// The replay target (FSpec FR-323), when this source selects through
-    /// one. A model-graph request selects its claim from the evidence
-    /// envelope identity. A present target is held as typed names only. No
-    /// constructor or decoder on this type ever accepts a bare `&str` or
-    /// `String` in a target position (FR-071-AC-3), and no `impl
-    /// From<&str>`/`impl From<String>` exists that could satisfy one
-    /// implicitly.
-    pub fn replay_target(&self) -> Option<&ReplayTarget> {
-        self.replay_target.as_ref()
-    }
-
-    /// The object selected for a temporal clause's `over` parameter, when
-    /// this is an observed temporal replay request (FR-331).
-    pub fn over(&self) -> Option<&ReplayOverBinding> {
-        self.over.as_ref()
-    }
-    /// The replay source: a witness transcript, canonical inputs, or a typed
-    /// observed-temporal or hybrid counterexample (FR-331).
-    pub fn source(&self) -> &ReplaySource {
-        &self.source
-    }
-    /// The certificate supplied with a hybrid replay, as the request wrote it.
-    pub fn hybrid_certificate(&self) -> Option<&serde_json::Value> {
-        self.hybrid_certificate.as_ref()
-    }
-    /// The semantic profile selections in effect for the proving run
-    /// (ADR-013 O-25/QC-8: one of the #231 envelope members O-26 carries
-    /// into the request). Each was validated against the closed known set
-    /// at decode time.
-    pub fn profile_selections(&self) -> &[ProfileSelection] {
-        &self.profile_selections
-    }
-    /// The obligation this request replays: the ADR-013 O-09 obligation
-    /// digest, as on the frame and state-clause paths (ADR-013 O-26).
-    pub fn obligation_identity(&self) -> ObligationIdentity {
-        self.obligation_identity.clone()
-    }
-    /// The backend that produced the originating counterexample.
-    pub fn backend(&self) -> &BackendId {
-        &self.backend
-    }
-    /// The scalar environment the replay starts from.
-    pub fn state_environment(&self) -> &StateEnvironment {
-        &self.state_environment
-    }
-    /// The accounting limits the replay run itself is charged against: the
-    /// wire's `accounting_limits` with each counter its `stage_limits` names
-    /// replaced by the entry (FR-255 Behavior 10).
-    pub fn accounting_limits(&self) -> ScalarLimits {
-        self.accounting_limits
-    }
-    /// The stage limits copied from the proving run, by setting.
-    pub fn stage_limits(&self) -> &StageLimits {
-        &self.stage_limits
-    }
-
-    /// The effective supplied-value helper ceilings (FSpec FR-323
-    /// `limits.supplied`): the request's own, or each published default when
-    /// the caller stated none. A defaulted request and one that states the
-    /// defaults are the same request.
-    pub fn supplied_limits(&self) -> SuppliedLimits {
-        self.supplied_limits
-    }
-    /// The snapshot document that supplies the call's object environment
-    /// (FR-071, FR-098), when the request names one. The request never
-    /// reads it: the executor admits it by FR-106.
-    pub fn object_environment(&self) -> Option<&ObjectEnvironmentRef> {
-        self.object_environment.as_ref()
-    }
-    /// The declared domains of the proving run: the caller-substituted
-    /// ADR-014 B-4 bounds the obligation was proved over (FR-071).
-    pub fn declared_domains(&self) -> &[DeclaredDomain] {
-        &self.declared_domains
-    }
-    /// The invocation reference selected by the replay source. This remains
-    /// separate from the product request's selected invocation so source
-    /// metadata survives minimization and request round trips.
-    pub fn source_invocation(&self) -> Option<&InvocationDocumentRef> {
-        self.source_invocation.as_ref()
-    }
-    /// The exact function invocation document selected by the product replay
-    /// request. Decode requires it to equal the source-selected reference.
-    pub fn invocation(&self) -> Option<&InvocationDocumentRef> {
-        self.invocation.as_ref()
-    }
-    /// The independently selected observation identity for function parameter paths (FSpec FR-207).
-    pub fn observation(&self) -> Option<&ObservationIdentity> {
-        self.observation.as_ref()
-    }
-    /// The source-keyed byte provision. The only way to reach a
-    /// recompilation input's bytes (FR-071-AC-2).
-    pub fn byte_provision(&self) -> &ByteProvision {
-        &self.byte_provision
-    }
-}
-
-/// Internal operations on [`ReplayRequest`] used by higher replay layers.
-#[doc(hidden)]
-pub trait ReplayRequestExt: Sized {
-    /// Construct the request after the upper decoder has checked its invariants.
-    fn from_decoded_parts(parts: ReplayRequestParts) -> Self;
-    /// Extend the original FR-071 measurement by the unique external package
-    /// artifacts consumed after decode. Callers supply no root length here.
-    fn check_external_package_bytes(
-        &self,
-        lengths: impl IntoIterator<Item = usize>,
-    ) -> Result<(), ReplayRequestRefusal>;
-    /// The `replay.input_bytes` allowance a recompile charges each library
-    /// package against as the package is emitted, so the bound refuses before
-    /// the closure's later libraries and the root unit are compiled.
-    fn external_package_allowance(&self) -> ExternalPackageBytes;
-    /// The typed internal model selector, absent for external FR-323 replay.
-    fn model_subject_target(&self) -> Option<&ModelSubjectTarget>;
-}
-
-impl ReplayRequestExt for ReplayRequest {
-    fn from_decoded_parts(parts: ReplayRequestParts) -> Self {
-        Self {
-            encoded_input_bytes: parts.encoded_input_bytes,
-            package: parts.package,
-            package_name: parts.package_name,
-            sources: parts.sources,
-            refinement_internals: parts.refinement_internals,
-            dependencies: parts.dependencies,
-            replay_target: parts.replay_target,
-            model_subject_target: parts.model_subject_target,
-            over: parts.over,
-            source: parts.source,
-            source_invocation: parts.source_invocation,
-            invocation: parts.invocation,
-            observation: parts.observation,
-            hybrid_certificate: parts.hybrid_certificate,
-            profile_selections: parts.profile_selections,
-            obligation_identity: parts.obligation_identity,
-            backend: parts.backend,
-            state_environment: parts.state_environment,
-            accounting_limits: parts.accounting_limits,
-            stage_limits: parts.stage_limits,
-            supplied_limits: parts.supplied_limits,
-            object_environment: parts.object_environment,
-            declared_domains: parts.declared_domains,
-            byte_provision: parts.byte_provision,
-            replay_limits: parts.replay_limits,
-        }
-    }
-    fn check_external_package_bytes(
-        &self,
-        lengths: impl IntoIterator<Item = usize>,
-    ) -> Result<(), ReplayRequestRefusal> {
-        let actual = lengths
-            .into_iter()
-            .fold(self.encoded_input_bytes as u128, |total, length| {
-                total.saturating_add(length as u128)
-            });
-        if actual > u128::from(self.replay_limits.input_bytes) {
-            return Err(BoundExceeded {
-                bound: self.replay_limits.input_bytes,
-                actual,
-            }
-            .into());
-        }
-        Ok(())
-    }
-    fn external_package_allowance(&self) -> ExternalPackageBytes {
-        ExternalPackageBytes {
-            spent: self.encoded_input_bytes as u128,
-            bound: self.replay_limits.input_bytes,
-        }
-    }
-    fn model_subject_target(&self) -> Option<&ModelSubjectTarget> {
-        self.model_subject_target.as_ref()
-    }
-}
-
 fn join_members(members: &[TargetMember]) -> String {
     members
         .iter()
@@ -554,8 +249,24 @@ fn join_members(members: &[TargetMember]) -> String {
 }
 
 /// `fsl_replay::decode_replay_request`'s structured refusal.
+///
+/// An external caller cannot bypass byte measurement or provision admission.
+///
+/// ```compile_fail,E0432
+/// use fsl_replay_base::request::{ByteProvision, ReplayRequest, ReplayRequestExt, ReplayRequestParts};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-071-AC-5", "FR-071-AC-7")]
+/// fn inject(mut parts: ReplayRequestParts) -> ReplayRequest {
+///     parts.encoded_input_bytes = 0;
+///     parts.byte_provision = ByteProvision::default();
+///     ReplayRequest::from_decoded_parts(parts)
+/// }
+/// ```
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReplayRequestRefusal {
+    /// The replay job differs from the request's original route or input allowance.
+    #[error("invalid_runtime_input/invalid-value: replay route or limit differs from admission")]
+    AdmissionMismatch,
     /// A field needed to construct the raw package input descriptor is absent
     /// or has the wrong JSON shape. This is not whole-package admission.
     #[error("invalid_package/{cause} at {pointer}: malformed replay package descriptor")]
@@ -774,7 +485,8 @@ impl ReplayRequestRefusal {
             Self::EmptyDependencySelection { .. } | Self::EmptyBackendIdentity => {
                 Code::InvalidIdentifier
             }
-            Self::StageLimitEntry { .. }
+            Self::AdmissionMismatch
+            | Self::StageLimitEntry { .. }
             | Self::MissingReplayTarget
             | Self::MissingOccurrenceKey
             | Self::FunctionOwnerWithoutFunction
@@ -810,7 +522,7 @@ impl ReplayRequestRefusal {
             Self::IncompleteByteProvision { .. } => Some("missing-selection"),
             Self::InvocationIdentity { cause, .. } => Some(cause.as_str()),
             Self::ObservationIdentity { cause, .. } => Some(cause.as_str()),
-            Self::IdentityContentConflict => Some("invalid-value"),
+            Self::AdmissionMismatch | Self::IdentityContentConflict => Some("invalid-value"),
             _ => None,
         }
     }

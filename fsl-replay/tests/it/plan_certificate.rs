@@ -30,6 +30,22 @@ const COUNTER_PACKAGE: &str = "example/plan-counter";
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r64_the_plan_checker_rejects_a_false_infeasibility_certificate() {
+    check_initial_only("false", 0, 1);
+}
+
+#[trace("FR-1051-AC-16")]
+#[test]
+fn r64_rejects_a_truncated_closure_at_the_initial_state() {
+    check_initial_only("false", 0, 0);
+}
+
+#[trace("FR-1051-AC-16")]
+#[test]
+fn r64_cannot_hide_a_goal_reachable_after_one_step() {
+    check_initial_only("Reach.final.value = 2", 0, 0);
+}
+
+fn check_initial_only(goal: &str, min_length: u64, max_length: u64) {
     let document = filament_specification::published_file(
         "proposals/planning-v1/fixtures/counter/model.semantic-ir.json",
     )
@@ -42,6 +58,7 @@ fn r64_the_plan_checker_rejects_a_false_infeasibility_certificate() {
         model M = \"example/plan-counter\";\n\
         type Lengths = Int[0, 1];\n\
         synthesis Reach using v grammar M::Counter domain Lengths satisfies { false };\n";
+    let unit = unit.replace("false", goal);
     let source = fsl_foundation::SourceIdentity::new("agent-ix", "qsl4491-plan-certificate");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -133,7 +150,7 @@ fn r64_the_plan_checker_rejects_a_false_infeasibility_certificate() {
         result_units: 1 << 30,
         projection_bytes: 1 << 30,
     };
-    let system = ModelSystem::new(ModelSimulationRequest {
+    let model = ModelSimulationRequest {
         input: ModelCheckInput::source(&package),
         packages: &packages,
         normalization: ModelNormalizationLimits::default(),
@@ -149,8 +166,9 @@ fn r64_the_plan_checker_rejects_a_false_infeasibility_certificate() {
         },
         meter: limits,
         emit: fsl_package::EmitLimits::fixture(),
-    })
-    .expect("the checked counter subject admits");
+    };
+    let subject = fsl_replay::checked_subject(&model, Vec::new()).expect("checked subject");
+    let system = ModelSystem::new(model).expect("the checked counter subject admits");
     let initial = system
         .try_initial()
         .expect("the initial state constructs")
@@ -168,17 +186,17 @@ fn r64_the_plan_checker_rejects_a_false_infeasibility_certificate() {
     let cancel = Cancel::new();
     let budget = Budget::from_settings(&IntakeLimits::default(), limits, &cancel);
     let result = check_plan_certificate(PlanCertificateCheckRequest {
-        package: &package,
+        subject: &subject,
         synthesis,
-        system: &system,
+        ledger: system.plan_ledger(),
         policies: Vec::new(),
         transport: PlanCertificateTransport {
             kind: CertificateKind::Closure,
             objective: CertificateObjective::General,
             merges: false,
             config: PlanCertificateCheckConfig {
-                min_length: 0,
-                max_length: 1,
+                min_length,
+                max_length,
                 max_state_key_bytes: 1 << 20,
                 max_check_work: 1 << 20,
             },
