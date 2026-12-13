@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Production accounting meters keep fixed-size state.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -41,11 +42,50 @@ fn production_accounting_meters_have_no_per_charge_heap_state() {
         .output()
         .expect("build the production default-feature library");
     succeeded(&build, "build production meters");
-    let artifacts: Vec<Value> = String::from_utf8_lossy(&build.stdout)
+    let messages: Vec<Value> = String::from_utf8_lossy(&build.stdout)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    let artifacts: Vec<&Value> = messages
+        .iter()
         .filter(|message| message["reason"] == "compiler-artifact")
         .collect();
+    let mut dependency_directories = BTreeSet::new();
+    for artifact in &artifacts {
+        let library = artifact["target"]["crate_types"]
+            .as_array()
+            .expect("artifact crate types")
+            .iter()
+            .any(|kind| {
+                matches!(
+                    kind.as_str(),
+                    Some("lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro")
+                )
+            });
+        if !library {
+            continue;
+        }
+        let filenames = artifact["filenames"]
+            .as_array()
+            .expect("artifact filenames");
+        assert!(
+            !filenames.is_empty(),
+            "a library artifact has no files: {artifact}"
+        );
+        for filename in filenames {
+            let path = root.join(filename.as_str().expect("artifact filename"));
+            assert!(
+                path.is_file(),
+                "missing production artifact: {}",
+                path.display()
+            );
+            dependency_directories.insert(path.parent().expect("artifact directory").to_path_buf());
+        }
+    }
+    assert!(
+        !dependency_directories.is_empty(),
+        "production library dependency directories"
+    );
     for name in ["fsl_semantics", "fsl_semantics_model"] {
         let artifact = artifacts
             .iter()
@@ -89,18 +129,34 @@ fn main() {
     )
     .expect("write production meter assertions");
     let executable = directory.path().join("meters");
-    let compile = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+    let mut compiler = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
+    compiler
         .arg(&source)
         .args(["--edition=2021", "--extern"])
-        .arg(format!("fsl_semantics={library}"))
-        .arg("-L")
-        .arg(format!(
-            "dependency={}",
-            Path::new(library)
-                .parent()
-                .expect("artifact directory")
-                .display()
-        ))
+        .arg(format!("fsl_semantics={library}"));
+    // Cargo may place each resolved library in a different output directory.
+    // Use only files reported by this production build, not retained artifacts.
+    for directory in dependency_directories {
+        compiler
+            .arg("-L")
+            .arg(format!("dependency={}", directory.display()));
+    }
+    // Native search paths, when present, come from this same closure's actual
+    // build-script output. Their link libraries are retained in crate metadata.
+    let linked_paths: BTreeSet<&str> = messages
+        .iter()
+        .filter(|message| message["reason"] == "build-script-executed")
+        .flat_map(|message| {
+            message["linked_paths"]
+                .as_array()
+                .expect("build-script linked paths")
+        })
+        .map(|path| path.as_str().expect("build-script linked path"))
+        .collect();
+    for path in linked_paths {
+        compiler.arg("-L").arg(path);
+    }
+    let compile = compiler
         .arg("-o")
         .arg(&executable)
         .output()
