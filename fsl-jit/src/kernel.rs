@@ -194,6 +194,7 @@ struct ContinuationRecord {
 }
 
 impl<'a> KernelState<'a> {
+    #[implements("FR-560-AC-2", "NFR-130-AC-5")]
     fn enter_frame(&mut self, frame: i64) -> Result<i64, Halt> {
         let index = usize::try_from(frame).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
         let occurrences = self
