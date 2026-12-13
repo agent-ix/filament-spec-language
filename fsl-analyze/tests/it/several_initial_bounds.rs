@@ -287,7 +287,9 @@ pub(crate) fn run(
 
 /// The proof basis of a `proved` record and its claim-side document.
 pub(crate) fn proved(record: &AnalyzeRecord) -> (&ProofBasis, serde_json::Value) {
-    let terminal = record.terminal().expect("the claim settles");
+    let terminal = record
+        .terminal()
+        .unwrap_or_else(|| panic!("the claim settles: {record:#?}"));
     let TerminalValue::Proved { basis, .. } = terminal.value() else {
         panic!("proved: {record:#?}");
     };

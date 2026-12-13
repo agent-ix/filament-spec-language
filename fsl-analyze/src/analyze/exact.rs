@@ -3714,6 +3714,7 @@ fn temporal_profile_of(
 
 /// Admit the subject of an expected-reward or state-predicate claim, and
 /// refuse a bounded formula the qualified monitor does not observe.
+#[implements("FR-201-AC-62", "FR-203-AC-23")]
 fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a>> {
     let claim = cx.claim;
     let limits = cx.limits;
@@ -3769,14 +3770,8 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
         if let Some(cause) = cancel.tripped() {
             return stop(settled(ExactProbBuildIssue::Cancelled(cause), subject));
         }
-        let initial = match system.try_initial() {
-            Ok(initial) => initial,
-            Err(expansion) => {
-                return stop(settled(ExactProbBuildIssue::Expansion(expansion), subject))
-            }
-        };
-        if initial.len() > 1 {
-            return stop(not_yet(NOT_YET));
+        if let Err(expansion) = system.try_initial() {
+            return stop(settled(ExactProbBuildIssue::Expansion(expansion), subject));
         }
         let bindings = match claim_subject::claim_bindings(&system, claim) {
             Ok(bindings) => bindings,
