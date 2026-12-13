@@ -2024,14 +2024,17 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         if item.mac.path.is_ident("test_support_public") {
             match syn::parse2::<TestSupportPublicInput>(item.mac.tokens.clone()) {
                 Ok(mut input) => {
+                    let support_only = !is_public(&input.fallback_visibility);
                     set_public_visibility(&mut input.item);
-                    if let Item::Mod(module) = &input.item {
-                        let mut path = self.module_path.clone();
-                        path.push(module.ident.to_string());
-                        self.support_modules.push(path);
+                    if support_only {
+                        if let Item::Mod(module) = &input.item {
+                            let mut path = self.module_path.clone();
+                            path.push(module.ident.to_string());
+                            self.support_modules.push(path);
+                        }
                     }
                     let previous = self.test_support;
-                    self.test_support = true;
+                    self.test_support |= support_only;
                     self.visit_item(&input.item);
                     self.test_support = previous;
                 }
@@ -2048,12 +2051,13 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
 }
 
 struct TestSupportPublicInput {
+    fallback_visibility: Visibility,
     item: Item,
 }
 
 impl Parse for TestSupportPublicInput {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let _: Visibility = input.parse()?;
+        let fallback_visibility: Visibility = input.parse()?;
         input.parse::<syn::Token![,]>()?;
         let attributes = Attribute::parse_outer(input)?;
         let mut item: Item = input.parse()?;
@@ -2068,7 +2072,10 @@ impl Parse for TestSupportPublicInput {
         if input.peek(syn::Token![,]) {
             input.parse::<syn::Token![,]>()?;
         }
-        Ok(Self { item })
+        Ok(Self {
+            fallback_visibility,
+            item,
+        })
     }
 }
 
@@ -3323,9 +3330,10 @@ mod tests {
             .unwrap()
             .write_all(b"#[cfg(feature = \"test-support\")] pub struct SupportAdapter;\n#[cfg(feature = \"test-support\")] impl serde::Serialize for SupportAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match PlainCause::Only { PlainCause::Only => {} } serializer.serialize_unit() } }\n")
             .unwrap();
-        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\ntest_support_public!(pub(crate), mod inline_unused { pub struct Child; });\ntest_support_public!(pub(crate), mod file_unused;);\ntest_support_public!(pub(crate), mod file_called;);\n").unwrap();
+        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\ntest_support_public!(pub(crate), mod inline_unused { pub struct Child; });\ntest_support_public!(pub(crate), mod file_unused;);\ntest_support_public!(pub(crate), mod file_called;);\ntest_support_public!(pub, mod exposed;);\n").unwrap();
         fs::write(root.path().join("provider/src/file_unused.rs"), "pub struct Child;\n").unwrap();
         fs::write(root.path().join("provider/src/file_called.rs"), "pub struct CalledChild;\n").unwrap();
+        fs::write(root.path().join("provider/src/exposed.rs"), "pub struct ExposedCalled;\n").unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }
 pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\npub mod collision { pub enum SharedName { Variant } }\npub use collision::SharedName;\npub mod wired { pub enum SharedName { Encoded } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match SharedName::Encoded { SharedName::Encoded => {} } serializer.serialize_unit() } } }\npub struct RootAdapter;\nimpl serde::Serialize for RootAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match wired::SharedName::Encoded { wired::SharedName::Encoded => {} } serializer.serialize_unit() } }\npub mod separated;\npub mod codec;\npub use separated::Separate;\npub mod peer { pub enum Shared { RootVariant } }\npub use peer::Shared as RootShared;\npub mod inner { pub mod peer { pub enum Shared { NestedVariant } } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match peer::Shared::NestedVariant { peer::Shared::NestedVariant => {} } serializer.serialize_unit() } } }\npub mod aliased { pub enum Shared { Variant } }\npub use aliased::Shared as Alias;\npub struct AliasAdapter;\nimpl serde::Serialize for AliasAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match Alias::Variant { Alias::Variant => {} } serializer.serialize_unit() } }\n").unwrap();
         fs::write(
@@ -3341,7 +3349,7 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
         fs::write(root.path().join("consumer/src/lib.rs"), "use provider::{Metrics, PublicAlias, Service, Used, ViaGlob};\npub struct Local;\nimpl provider::Hooks for Local { fn called(&self) {} }\npub struct Wrapped { metrics: Metrics }\npub fn use_api(_: Used) { let service: Service = Service; service.called(); let alias: PublicAlias = PublicAlias; alias.works(); let _: ViaGlob = ViaGlob; let wrapped = Wrapped { metrics: Metrics { used: 1, dormant: 0, value: 0 } }; assert_eq!(wrapped.metrics.used, 1); let decoy = LocalDecoy { value: 2 }; assert_eq!(decoy.value, 2); }\npub struct LocalDecoy { value: usize }\npub fn use_hook(hook: &dyn provider::Hooks) { hook.called(); }\n").unwrap();
         fs::write(
             root.path().join("consumer/tests/api.rs"),
-            "use provider::{file_called::CalledChild, MacroUsed, MixedSupport, SupportOnly, TestOnly, test_or_support, AllSupport};\nfn exercise(_: MacroUsed, _: SupportOnly, _: TestOnly, _: MixedSupport, _: CalledChild, _: test_or_support, _: AllSupport) {}\n",
+            "use provider::{exposed::ExposedCalled, file_called::CalledChild, MacroUsed, MixedSupport, SupportOnly, TestOnly, AllSupport};\nfn exercise(_: MacroUsed, _: SupportOnly, _: TestOnly, _: MixedSupport, _: CalledChild, _: AllSupport, _: ExposedCalled) { provider::test_or_support(); }\n",
         )
         .unwrap();
         root
