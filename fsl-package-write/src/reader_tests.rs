@@ -5,6 +5,7 @@ mod occurrence_source;
 mod bare_units;
 mod source_enum_catalog;
 mod verification_plan_structural;
+mod timed_model_writer;
 
 mod projection_order_tests;
 
