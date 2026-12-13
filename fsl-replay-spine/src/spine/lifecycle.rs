@@ -3762,6 +3762,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
     /// Charge one library's emitted package against the `replay.input_bytes`
     /// allowance, refusing before the package is read back and before any
     /// later library or the importing unit is compiled.
+    #[implements("FR-071-AC-7")]
     fn charge_external_package(&mut self, length: usize) -> Result<(), Box<CompileRefusal>> {
         let Some(charge) = self.external_package_bytes else {
             return Ok(());

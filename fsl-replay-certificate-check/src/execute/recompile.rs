@@ -113,6 +113,7 @@ pub struct Recompiled {
 impl Recompiled {
     /// A preflight may consume only its own compilation, including the graph
     /// actually checked before the request's package evidence was admitted.
+    #[implements("FR-170-AC-4", "FR-128-AC-1", "FR-217-AC-1")]
     pub(crate) fn package_for(
         &self,
         request: &ReplayRequest,
@@ -359,6 +360,7 @@ pub fn spine_run_count() -> u64 {
 /// package input, applying ADR-015 D-4's seven rules in order: each rule
 /// over every entry, in entry order, before the next.
 #[doc(hidden)]
+#[implements("FR-071-AC-7", "FR-098-AC-1")]
 pub fn recompile<W: SourceWriter>(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -385,6 +387,7 @@ pub(crate) fn recompile_with_temporal_selections<W: SourceWriter>(
 #[implements("NFR-141-AC-5")]
 #[implements("NFR-141-AC-30")]
 #[doc(hidden)]
+#[implements("FR-071-AC-7", "FR-098-AC-1")]
 pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseCallCounter>(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,

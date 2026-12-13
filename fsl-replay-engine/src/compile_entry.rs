@@ -2,6 +2,7 @@
 //! The compile entries: [`compile_package`], [`compile_admitted`] and the
 //! checked-closure acquisition, each over the one spine recompile replay runs.
 
+use ix_trace_rs::implements;
 use fsl_replay_certificate_check::execute::compilation::recompile_request;
 use fsl_replay_spine::spine::lifecycle::EmittedUnitExt as _;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -17,6 +18,7 @@ use fsl_package::UseEmissionBudget;
 use fsl_replay_certificate_check::execute::{compilation, ReplayRefusal};
 
 /// Recompile a clause's admitted source with the producer's writer.
+#[implements("FR-098-AC-1")]
 pub fn recompile(
     request: &fsl_replay_certificate_check::request::ReplayRequest,
     packages: &ModelPackageInput,

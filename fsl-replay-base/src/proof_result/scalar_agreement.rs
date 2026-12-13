@@ -438,6 +438,7 @@ impl std::fmt::Debug for ScalarAgreement {
 impl ScalarAgreement {
     /// Compare a completed exact evaluation with the observation in its claim.
     /// Return the original outcome on divergence, without constructing an agreement.
+    #[implements("FR-357-AC-10")]
     pub fn compare(claim: ScalarClaim, outcome: ScalarOutcome) -> Result<Self, ScalarOutcome> {
         let same = match &claim {
             ScalarClaim::Function(value) => value.generated.same_as(&outcome),

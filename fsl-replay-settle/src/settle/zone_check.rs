@@ -140,6 +140,7 @@ impl ZoneCheckRecord {
     }
 
     /// Retain the identical terminal value for output, preserving the original on refusal.
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn try_split_for_retention(
         mut self: Box<Self>,
         owner: &mut OutputAdmission,

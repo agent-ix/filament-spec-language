@@ -4,6 +4,7 @@
 pub mod protocol_premises;
 pub mod protocol_structure;
 
+use ix_trace_rs::implements;
 use filament_contract_model::CheckedPackageEvidence;
 use filament_exact::Cancel;
 #[cfg(feature = "filament-extraction")]
@@ -36,6 +37,7 @@ pub fn check<'a>(
 }
 
 /// Map the selected semantic occurrence with the same producer as emission.
+#[implements("FR-367-AC-5")]
 pub fn bind_scalar_operands(
     admitted: &filament_contract_model::CheckedPackageV2,
     models: &AdmittedModels,
@@ -51,6 +53,7 @@ pub fn bind_scalar_operands(
 }
 
 /// Compile the clause with its recorded function modes under the ordinary check policy.
+#[implements("FR-098-AC-34")]
 pub fn check_clause(
     subject: CheckSubject<'_>,
     options: UnitCheckOptions<'_>,

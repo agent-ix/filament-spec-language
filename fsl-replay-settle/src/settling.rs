@@ -60,6 +60,7 @@ pub(crate) struct RetainedProvenance {
 /// value is not settled here: the record settles `failed` with the
 /// `runtime_invariant` diagnostic, the way an invalid not-Markov cause does.
 /// [`refuted_record`] is the only way to a `refuted` record.
+#[implements("FR-289-AC-3")]
 pub(crate) fn settled_record(
     request_index: RequestIndex,
     backend: BackendId,
@@ -81,6 +82,7 @@ pub(crate) fn settled_record(
 /// the evidence that earns the verdict (FSpec FR-483-AC-3, FR-289-AC-3): a
 /// reproduced token, the replay of a plugin's counterexample, or a settlement
 /// whose counterexample the replay reproduced.
+#[implements("FR-289-AC-3")]
 pub(crate) fn refuted_record(
     request_index: RequestIndex,
     backend: BackendId,

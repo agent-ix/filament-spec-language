@@ -10,11 +10,13 @@
 //! `Refuted`: that stays with a `Boolean` predicate that is false at its
 //! bindings ([`crate::execute::replay`]).
 
+use ix_trace_rs::implements;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::Code;
 use filament_exact::{Incomplete, Outcome, Refusal, Value};
 pub use fsl_replay_base::proof_result::scalar_agreement::*;
 
+#[implements("FR-357-AC-10")]
 pub(crate) fn scalar_agreement(claim: ScalarClaim, outcome: ScalarOutcome) -> Result<ScalarAgreement, ScalarOutcome> {
     ScalarAgreement::compare(claim, outcome)
 }

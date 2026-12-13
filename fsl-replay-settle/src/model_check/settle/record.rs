@@ -153,6 +153,7 @@ pub(crate) fn model_record_cancellation<T: SubjectTransition, D>(
 }
 
 /// Store the snapshot captured by the upper verdict boundary.
+#[implements("FR-226-AC-13")]
 pub(crate) fn store_model_record_cancellation<T: SubjectTransition, D>(
     record: &mut ModelCheckRecord<T, D>,
     snapshot: Option<VerdictCancellation>,

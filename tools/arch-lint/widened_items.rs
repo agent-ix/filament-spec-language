@@ -573,6 +573,7 @@ fn scan_sources(krate: &str, root: &Path, include_gated: bool) -> Result<Scan, S
     scan_with_dependencies(krate, root, include_gated, &BTreeMap::new())
 }
 
+#[implements("FR-059-AC-25")]
 fn scan_with_dependencies(
     krate: &str,
     root: &Path,
@@ -745,6 +746,7 @@ macro_rules! scoped {
 }
 
 /// Inspect owned return positions, including nested wrappers and Self.
+#[implements("FR-059-AC-25")]
 fn verdict_result(output: &syn::ReturnType, owner: Option<&str>, bindings: &Bindings) -> bool {
     struct Owned<'a> {
         bindings: &'a Bindings,
@@ -778,6 +780,7 @@ fn verdict_result(output: &syn::ReturnType, owner: Option<&str>, bindings: &Bind
 }
 
 impl<'ast> Visit<'ast> for Collector<'_> {
+    #[implements("FR-059-AC-25")]
     fn visit_signature(&mut self, signature: &'ast syn::Signature) {
         let mut path = self.module.clone();
         path.extend(self.owner.clone());

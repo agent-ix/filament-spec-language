@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A closed source operation. Only the producer selects the package binding.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
@@ -152,6 +153,7 @@ pub trait SourceWriter: Sized + private::Bound {
 
 #[cfg(any(test, feature = "fsl-package"))]
 impl private::Bound for fsl_package::UseEmissionBudget {
+    #[implements("FR-367-AC-5")]
     fn checked_occurrence(
         origin: &filament_exact::Origin,
     ) -> Option<filament_contract_model::CheckedOccurrence> {

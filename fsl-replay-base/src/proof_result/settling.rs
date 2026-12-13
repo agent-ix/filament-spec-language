@@ -4,6 +4,7 @@
 //! Provider records use the uninhabited authority. Settlement uses a distinct
 //! authority with a private constructor. The storage is invariant in that type
 //! and never returns a key, including when splitting or mapping a record.
+use ix_trace_rs::implements;
 use super::InconclusiveCause;
 
 
@@ -33,6 +34,7 @@ pub enum SettlementWrite {
 impl<A> TerminalStorage<A> {
     /// Write settlement fields using the exact authority for this storage.
     #[doc(hidden)]
+    #[implements("FR-289-AC-3")]
     pub fn write_settlement(&mut self, _authority: A, write: SettlementWrite) {
         match write {
             SettlementWrite::Verdict(value, replay, certificate, document, counterpart) => {

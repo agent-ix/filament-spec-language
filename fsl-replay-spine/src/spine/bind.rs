@@ -280,6 +280,7 @@ use super::call::call_run as fault;
 ///
 /// `Err` is [`super::run`]'s own refusal for the call's admission, and its
 /// internal failure. `cancel` is polled as [`super::run`] polls it.
+#[implements("FR-367-AC-5")]
 pub fn bind_scalar_operands<W: super::SourceWriter>(
     admitted: &CheckedPackageV2,
     models: &AdmittedModels,
@@ -413,6 +414,7 @@ fn supplied_positions(parameters: &[(String, ValueType)], call: &Call) -> Vec<us
 /// Check `occurrence` as FR-357's operator entry checks a claim's scalar
 /// node, in the order FR-367 Behavior 2 states.
 #[ix_trace_rs::string_edge]
+#[implements("FR-367-AC-5")]
 fn locate<W: super::SourceWriter>(
     checked: &CheckedPackage,
     wire: &WireGraph,

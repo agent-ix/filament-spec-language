@@ -494,6 +494,7 @@ impl ReplayRequest {
         Ok(())
     }
     /// Start a ledger from this decoder's measured request and its own limit.
+    #[implements("FR-071-AC-7")]
     pub(crate) fn external_package_allowance(
         &self,
     ) -> impl Fn(usize) -> Result<(), fsl_foundation::diagnostic::LimitExceeded> {
