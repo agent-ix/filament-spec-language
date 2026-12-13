@@ -2,7 +2,6 @@
 //! Facade for the source-free state-key types and canonical helpers.
 
 pub(crate) use fsl_eval_kernel::{canonical_bytes, canonical_state_key, plain_digest, state_key};
-use fsl_foundation::diagnostic::EncodingRefusal;
 pub use fsl_eval_kernel::{
     IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet,
 };

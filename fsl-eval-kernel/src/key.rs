@@ -9,8 +9,7 @@
 
 use filament_canonical::{Encode, Limits};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
-use fsl_foundation::Setting;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::fs::File;

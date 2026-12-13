@@ -3,7 +3,8 @@
 //!
 //! [`Locus`] is ADR-013 T-5's foundation diagnostic locus.
 use crate::source::{LocatedSpan, Source, SourceIdentity, SourceReadCause, Span};
-use crate::{identity_limits::IdentityLimits, setting::Setting};
+use crate::setting::Setting;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use alloc::{
     borrow::ToOwned, boxed::Box, collections::BTreeMap, format, string::String, string::ToString,
     vec::Vec,
