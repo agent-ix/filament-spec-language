@@ -2,7 +2,7 @@ use super::*;
 use ix_trace_rs::trace;
 use std::cell::RefCell;
 
-fn workspace_root() -> &'static Path {
+pub(super) fn workspace_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("workspace root")
@@ -16,10 +16,10 @@ fn pr_workspace() -> &'static Path {
     Path::new("/selected-pr-workspace")
 }
 
-struct FakeRunner {
+pub(super) struct FakeRunner {
     calls: RefCell<Vec<(String, Vec<String>)>>,
-    no_tests: bool,
-    ignored_only: bool,
+    pub(super) no_tests: bool,
+    pub(super) ignored_only: bool,
     changed_ignore: bool,
     fetch_fails: bool,
     merge_fails: bool,
@@ -31,7 +31,7 @@ struct FakeRunner {
 }
 
 impl FakeRunner {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             calls: RefCell::new(Vec::new()),
             no_tests: false,
@@ -155,70 +155,7 @@ impl CommandRunner for FakeRunner {
     }
 }
 
-/// The package directory of a fixture target rooted at `root`.
-fn fixture_manifest_dir(root: &str) -> String {
-    ["/src/", "/tests/"]
-        .into_iter()
-        .find_map(|marker| root.split_once(marker).map(|(directory, _)| directory))
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// Records `targets` as the test targets of the fixture workspace `root`,
-/// unless they are already recorded.
-fn seed_targets(root: &Path, targets: Vec<TargetRoot>) {
-    WORKSPACE_TARGETS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .entry(root.to_path_buf())
-        .or_insert_with(|| targets.into());
-}
-
-/// Records, for a fixture workspace with no Cargo manifest, the targets
-/// Cargo would build from its files: each package's existing integration
-/// roots and library root.
-fn seed_fixture_targets(root: &Path) {
-    let mut packages = vec![
-        "filament-spec-language".to_owned(),
-        "fsl-probability-check".to_owned(),
-        "xtask".to_owned(),
-    ];
-    for entry in fs::read_dir(root).expect("a fixture workspace") {
-        let name = entry.expect("an entry").file_name();
-        if let Some(name) = name.to_str().filter(|name| name.starts_with("fsl-")) {
-            packages.push(name.to_owned());
-        }
-    }
-    let mut targets = Vec::new();
-    for package in packages {
-        for (target, test_root) in integration_roots(&package) {
-            if root.join(&test_root).is_file() {
-                targets.push(TargetRoot {
-                    package: package.clone(),
-                    target: TestTarget::Integration(target),
-                    manifest_dir: fixture_manifest_dir(&test_root),
-                    root: test_root,
-                });
-            }
-        }
-        let library = match package.as_str() {
-            "filament-spec-language" => "src/lib.rs".to_owned(),
-            "fsl-probability-check" => "tools/fsl-probability-check/src/lib.rs".to_owned(),
-            _ => format!("{package}/src/lib.rs"),
-        };
-        if root.join(&library).is_file() {
-            targets.push(TargetRoot {
-                package,
-                target: TestTarget::Library,
-                manifest_dir: fixture_manifest_dir(&library),
-                root: library,
-            });
-        }
-    }
-    seed_targets(root, targets);
-}
-
-fn plan(root: &Path, paths: &[&str]) -> Recipe {
+pub(super) fn plan(root: &Path, paths: &[&str]) -> Recipe {
     if !root.join("Cargo.toml").is_file() {
         seed_fixture_targets(root);
     }
@@ -240,6 +177,7 @@ fn integration_selector(package: &str, target: &str, filter: &str) -> TestSelect
         exact: false,
         skip: Vec::new(),
         timed: false,
+        include_ignored: false,
         threads: None,
         no_match_is_note: false,
         features: Vec::new(),
@@ -448,10 +386,16 @@ fn unrelated_replay_paths_do_not_run_the_probability_check() {
     let recipe = plan(
         workspace_root(),
         &[
-            "fsl-replay/src/refinement_query.rs",
+            "fsl-replay-engine/src/refinement_query.rs",
             "fsl-replay-certificate-check/src/refinement.rs",
         ],
     );
+    assert!(recipe.selectors.iter().any(|selector| {
+        selector.package == "fsl-replay-engine"
+            && selector.target == TestTarget::Library
+            && selector.filter.as_deref() == Some("refinement_query::")
+    }));
+    assert_selects_owner(&recipe, "fsl-command", "dependency_handoff");
     assert!(!recipe
         .selectors
         .iter()
@@ -880,17 +824,18 @@ fn a_support_file_declared_by_an_auto_discovered_test_target_selects_that_target
 
         assert!(
             recipe.selectors.contains(&TestSelector {
-                package: "fsl-package".to_owned(),
-                target: TestTarget::Integration("checked_term_protocol_rows".to_owned()),
-                filter: None,
+                package: "filament-spec-language".to_owned(),
+                target: TestTarget::Integration("it".to_owned()),
+                filter: Some("package_facade".to_owned()),
                 exact: false,
                 skip: Vec::new(),
                 timed: false,
+                include_ignored: false,
                 threads: None,
                 no_match_is_note: false,
                 features: Vec::new(),
             }),
-            "fsl-package/tests/checked_term_protocol_rows.rs declares {path}: {}",
+            "tests/it/package_facade/checked_term_protocol_rows.rs declares {path}: {}",
             displays(&recipe).join("\n")
         );
     }
@@ -1215,7 +1160,7 @@ fn live_included_and_named_fixtures_select_their_readers() {
         ),
         (
             "fsl-semantics/tests/fixtures/orders_model.rs",
-            vec![library("fsl-package")],
+            vec![library("fsl-package-write")],
         ),
         (
             "fsl-command/tests/fixtures/monitor-golden/FR-644-AC-2.jsonl",
@@ -1509,22 +1454,36 @@ fn a_selection_that_would_match_no_test_fails_closed() {
 
 #[test]
 fn every_table_filter_matches_a_test() {
-    let tables = RULES
+    let mut checked = 0;
+    for table in RULES
         .iter()
         .flat_map(|rule| rule.it_filters)
         .chain(EMIT_CONSUMERS)
-        .chain(TIMED_CONSUMER);
-    let filters = tables
-        .filter_map(|it_filter| match it_filter.rule {
-            ItRule::Fixed(filter) | ItRule::Exact(filter) => Some((it_filter.package, filter)),
-            ItRule::LibraryExact(_) | ItRule::ChangedModule | ItRule::AllModules(_) => None,
-        })
-        .collect::<BTreeSet<_>>();
-    assert!(!filters.is_empty());
-    for (package, filter) in filters {
-        integration_targets_for_filter(workspace_root(), package, filter)
-            .unwrap_or_else(|error| panic!("{package}: {error}"));
+        .chain(TIMED_CONSUMER)
+    {
+        match table.rule {
+            ItRule::Fixed(filter) => {
+                integration_targets_for_filter(workspace_root(), table.package, filter)
+                    .unwrap_or_else(|error| panic!("{}: {error}", table.package));
+            }
+            ItRule::Exact(filter) => {
+                integration_targets_for_exact_filter(workspace_root(), table.package, filter)
+                    .unwrap_or_else(|error| panic!("{}: {error}", table.package));
+            }
+            ItRule::LibraryExact(filter) => {
+                add_library_exact(
+                    workspace_root(),
+                    &mut Recipe::default(),
+                    table.package,
+                    filter,
+                )
+                .unwrap_or_else(|error| panic!("{}: {error}", table.package));
+            }
+            ItRule::ChangedModule | ItRule::AllModules(_) => continue,
+        }
+        checked += 1;
     }
+    assert!(checked > 0);
 }
 
 #[test]
@@ -1547,11 +1506,11 @@ fn the_isolated_cx1_module_and_root_select_the_cx1_binary() {
 
 #[test]
 fn emitter_is_serial_skips_heavy_tests_and_splits_them_as_timed_controls() {
-    let recipe = plan(workspace_root(), &["fsl-package/src/emit.rs"]);
+    let recipe = plan(workspace_root(), &["fsl-package-write/src/emit.rs"]);
     let emit = recipe
         .selectors
         .iter()
-        .find(|item| item.package == "fsl-package" && item.filter.as_deref() == Some("emit"))
+        .find(|item| item.package == "fsl-package-write" && item.filter.as_deref() == Some("emit"))
         .expect("emit filter");
     assert_eq!(emit.threads, Some(1));
     assert_eq!(
@@ -1564,16 +1523,55 @@ fn emitter_is_serial_skips_heavy_tests_and_splits_them_as_timed_controls() {
     assert!(recipe
         .selectors
         .iter()
-        .any(|item| item.package == "fsl-replay"
+        .any(|item| item.package == "fsl-replay-engine"
             && item.filter.as_deref()
                 == Some("tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict")
             && item.timed));
     assert!(recipe.selectors.iter().any(|item| {
-        item.package == "fsl-package"
+        item.package == "fsl-package-write"
             && item.filter.as_deref() == Some(LARGE_FAMILIES_FILTER)
             && item.exact
             && item.timed
     }));
+    for selector in &recipe.selectors {
+        let filter = selector.filter.as_deref().expect("named emission control");
+        let target = workspace_targets(workspace_root())
+            .expect("workspace target registration")
+            .iter()
+            .find(|target| target.package == selector.package && target.target == selector.target)
+            .cloned()
+            .expect("registered emission-control owner");
+        let walk = root_walk(workspace_root(), &target.root).expect("emission-control source tree");
+        let matches = walk
+            .tests
+            .iter()
+            .filter(|test| {
+                (if selector.exact {
+                    test.as_str() == filter
+                } else {
+                    test.contains(filter)
+                }) && !selector.skip.iter().any(|skip| test.contains(skip))
+            })
+            .count();
+        assert!(
+            matches > 0,
+            "{} must select native tests",
+            selector.display()
+        );
+        if selector.timed {
+            assert_eq!(
+                matches,
+                1,
+                "{} must select its native test",
+                selector.display()
+            );
+        }
+        eprintln!(
+            "source registration: {matches} test(s): {}",
+            selector.display()
+        );
+        assert!(!selector.no_match_is_note);
+    }
     assert!(recipe
         .selectors
         .iter()
@@ -1764,6 +1762,7 @@ fn preflight_output_is_stable_and_builds_once_per_package() {
         exact: false,
         skip: Vec::new(),
         timed: false,
+        include_ignored: false,
         threads: None,
         no_match_is_note: false,
         features: Vec::new(),
@@ -1865,6 +1864,7 @@ fn local_module_without_tests_keeps_its_preflight_note() {
             exact: false,
             skip: Vec::new(),
             timed: false,
+            include_ignored: false,
             threads: None,
             no_match_is_note: true,
             features: Vec::new(),
@@ -2064,13 +2064,16 @@ fn low_level_changes_select_named_downstream_modules() {
         item.package == "fsl-semantics" && item.target == TestTarget::Integration("it".to_owned())
     }));
 
-    let package = plan(workspace_root(), &["fsl-package/src/probabilistic_read.rs"]);
+    let package = plan(
+        workspace_root(),
+        &["fsl-package-read/src/probabilistic_read.rs"],
+    );
     assert!(package.selectors.iter().any(|item| {
         item.package == "fsl-eval"
             && item.target == TestTarget::Integration("it_temporal".to_owned())
     }));
     assert!(package.selectors.iter().any(|item| {
-        item.package == "fsl-replay"
+        item.package == "fsl-replay-engine"
             && item.target == TestTarget::Library
             && item.filter.as_deref()
                 == Some("tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict")
@@ -2230,6 +2233,7 @@ fn required_features_apply_to_every_line_of_the_package() {
         exact: false,
         skip: Vec::new(),
         timed: false,
+        include_ignored: false,
         threads: None,
         no_match_is_note: false,
         features: Vec::new(),
@@ -2448,6 +2452,7 @@ fn unfiltered_library_preflight_passes_test_options_after_separator() {
         exact: false,
         skip: Vec::new(),
         timed: false,
+        include_ignored: false,
         threads: None,
         no_match_is_note: false,
         features: Vec::new(),

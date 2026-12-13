@@ -323,27 +323,60 @@ fn has_verus_keep_ghost_cfg(attributes: &[syn::Attribute]) -> bool {
     })
 }
 
-/// The Rust sources of the package in `directory`: its target directories and
-/// build script, without the packages nested inside them.
+/// All authored Rust sources of the package in `directory`, including flat
+/// target roots, tests and build scripts, without nested packages or output.
 fn package_sources(directory: &Path) -> Vec<PathBuf> {
-    fn walk(path: &Path, found: &mut Vec<PathBuf>) {
-        if path.is_file() {
-            if path.extension().is_some_and(|extension| extension == "rs") {
-                found.push(path.to_path_buf());
-            }
-        } else if path.is_dir() && !path.join("Cargo.toml").is_file() {
-            for entry in
-                fs::read_dir(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
-            {
-                walk(&entry.expect("directory entry").path(), found);
-            }
+    use arch_lint::walk::{self, Kind};
+
+    // Some members put lib.rs and main.rs beside Cargo.toml, rather than
+    // under src/. Keep test and verifier sources too: this inventory covers
+    // imports under every cfg, not only a production module tree.
+    walk::rs_files(directory, |path, kind| match kind {
+        Kind::Dir => {
+            !path.join("Cargo.toml").is_file()
+                && !path
+                    .file_name()
+                    .is_some_and(|name| name == "target" || name.to_string_lossy().starts_with('.'))
         }
+        Kind::File => walk::is_rs(path),
+        Kind::Symlink => false,
+    })
+    .unwrap_or_else(|error| panic!("{}: {}", error.path.display(), error.source))
+}
+
+#[test]
+#[trace("NFR-002-M-1")]
+fn source_inventory_includes_flat_targets_and_all_cfgs_but_not_nested_packages() {
+    let directory = tempfile::tempdir().expect("source inventory fixture");
+    for file in [
+        "lib.rs",
+        "main.rs",
+        "checks.rs",
+        "src/conditional.rs",
+        "tests/it/case.rs",
+        "nested/src/lib.rs",
+        "target/generated.rs",
+    ] {
+        let path = directory.path().join(file);
+        fs::create_dir_all(path.parent().expect("source directory")).unwrap();
+        fs::write(path, "").unwrap();
     }
-    let mut found = Vec::new();
-    for part in ["src", "tests", "benches", "examples", "build.rs"] {
-        walk(&directory.join(part), &mut found);
-    }
-    found
+    fs::write(directory.path().join("Cargo.toml"), "[package]\n").unwrap();
+    fs::write(directory.path().join("nested/Cargo.toml"), "[package]\n").unwrap();
+    let sources: BTreeSet<_> = package_sources(directory.path())
+        .into_iter()
+        .map(|path| path.strip_prefix(directory.path()).unwrap().to_path_buf())
+        .collect();
+    assert_eq!(
+        sources,
+        BTreeSet::from([
+            PathBuf::from("lib.rs"),
+            PathBuf::from("main.rs"),
+            PathBuf::from("checks.rs"),
+            PathBuf::from("src/conditional.rs"),
+            PathBuf::from("tests/it/case.rs"),
+        ])
+    );
 }
 
 /// Every crate a workspace member's sources import, in any target and under
@@ -637,7 +670,7 @@ fn every_tracked_implementation_file_records_its_selected_grant() {
     for expected in [
         "Makefile",
         "src/lib.rs",
-        "fsl-semantics/src/model/dispatch.rs",
+        "fsl-semantics-model/src/model/dispatch.rs",
         "tools/check-no-committed-binaries.sh",
     ] {
         assert!(inventoried.contains(expected), "{expected} is inventoried");

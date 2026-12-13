@@ -237,7 +237,7 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
             item: "dispatch".to_owned(),
         },
         SeamLocation {
-            file: "fsl-replay/src/execute.rs".to_owned(),
+            file: "fsl-replay-engine/src/execute.rs".to_owned(),
             item: "replay_with_cancel_temporal_selections_and_counter".to_owned(),
         },
         // FR-100: `fsl_replay::spine::run`'s own seam over
@@ -250,13 +250,13 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         // `FamilyOutcome` (`decisive_over`), mirroring `convert_outcome_resolving`'s
         // above.
         SeamLocation {
-            file: "fsl-replay/src/spine/clause/temporal.rs".to_owned(),
+            file: "fsl-replay-clause/src/spine/clause/temporal.rs".to_owned(),
             item: "decisive_over".to_owned(),
         },
         // The package route's decisive-atom reader, mirroring the compiled
         // route's `decisive_over` above.
         SeamLocation {
-            file: "fsl-replay/src/spine/clause/temporal/package_selection.rs".to_owned(),
+            file: "fsl-replay-clause/src/spine/clause/temporal/package_selection.rs".to_owned(),
             item: "decisive_over".to_owned(),
         },
         // FR-337: the temporal letter reader's `match` over `FamilyOutcome`
@@ -278,21 +278,10 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
             file: "fsl-eval/src/temporal/observed_aggregate.rs".to_owned(),
             item: "reading".to_owned(),
         },
-        // The protocol simulation's two readers of `FamilyOutcome`: the
-        // loop-proof value and the value route's outcome. #4684 moved the
-        // loop-proof match out of the method into `loop_value_outcome`; this
-        // worktree remains on the pre-#4684 base until the agreed #4630 order,
-        // so keep the probe aligned with whichever source boundary is present.
+        // The protocol simulation's loop-proof and value-route readers.
         SeamLocation {
             file: "fsl-eval/src/simulation/protocol.rs".to_owned(),
-            item: if include_str!("../../fsl-eval/src/simulation/protocol.rs")
-                .contains("fn loop_value_outcome(")
-            {
-                "loop_value_outcome"
-            } else {
-                "ProtocolSystem::evaluate_loop_value"
-            }
-            .to_owned(),
+            item: "loop_value_outcome".to_owned(),
         },
         SeamLocation {
             file: "fsl-eval/src/simulation/protocol.rs".to_owned(),
@@ -305,13 +294,13 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         // FR-357: `replay_value_parity`'s own seam over `FamilyOutcome`,
         // mirroring `execute::replay`'s above.
         SeamLocation {
-            file: "fsl-replay/src/execute/value_parity.rs".to_owned(),
+            file: "fsl-replay-engine/src/execute/value_parity.rs".to_owned(),
             item: "settle".to_owned(),
         },
         // FSpec FR-483: the value-validity check arm's own seam over
         // `FamilyOutcome`, mirroring `replay_value_parity`'s above.
         SeamLocation {
-            file: "fsl-replay/src/value_check.rs".to_owned(),
+            file: "fsl-replay-engine/src/value_check.rs".to_owned(),
             item: "ValueTarget::evaluate_with_case_budget".to_owned(),
         },
     ]
@@ -390,7 +379,7 @@ fn enclosing_item_name(source: &str, line: u32) -> Option<String> {
 /// resolution failing before rustc ever runs).
 ///
 /// **Its own `--target-dir` (PR #262 review, finding F7).** This function
-/// runs `cargo build` nine times with different `RUSTFLAGS` (three plain
+/// runs `cargo build` ten times with different `RUSTFLAGS` (three plain
 /// builds, then seven probe builds); without a target dir of its own, it inherited whatever
 /// `CARGO_TARGET_DIR` the caller had set -- the same directory `cargo
 /// test`/`cargo clippy` use elsewhere in the same `make ci` run. Each
@@ -403,6 +392,7 @@ fn enclosing_item_name(source: &str, line: u32) -> Option<String> {
 /// probe's own RUSTFLAGS churn out of the shared target dir without also
 /// planting a second, redundant build tree in every worktree that already
 /// sets its own `CARGO_TARGET_DIR` (PR #434 review, LOW-5).
+#[implements("FR-063-AC-1", "FR-063-AC-3")]
 fn build_and_collect_e0004(
     workspace_root: &Path,
     package: &str,
@@ -414,7 +404,7 @@ fn build_and_collect_e0004(
     };
     let mut command = Command::new("cargo");
     command.current_dir(workspace_root);
-    command.args(["build", "--offline", "-p", package]);
+    command.args(["build", "--locked", "--offline", "-p", package]);
     command.args(["--lib", "--message-format=json", "--target-dir"]);
     command.arg(&target_dir);
     if !rustflags.is_empty() {
@@ -493,36 +483,16 @@ fn offline_registry_unavailable(stderr: &str) -> bool {
 /// One probe build: a workspace package whose seams it reports, and the
 /// `RUSTFLAGS` it is built under.
 ///
-/// **One probe build per crate.** A seam `match` makes its own
-/// crate fail to compile under `--cfg seam_probe`, and a crate that fails
-/// stops every crate that depends on it: rustc never reaches them. Since X-6b
-/// moved `check` and `family` into the semantic core (now
-/// `fsl-semantics-check`), the S1 seam
-/// (`FamilyKind::catalog_code_prefix`) is in that crate, while the root
-/// crate's seams match over that crate's probe variants. So the probe
-/// builds `fsl-forms` alone under `--cfg seam_probe_forms` (which
-/// reports the leading-token table, and is separate from `seam_probe` so
-/// that seam hides nothing above it), then `fsl-semantics-check` alone under
-/// `--cfg seam_probe`, which reports its
-/// own seam, and then the root crate under `--cfg seam_probe --cfg
-/// seam_probe_downstream`, where the downstream cfg gives each lower crate's
-/// own seam its probe arm so that crate compiles and the root crate's seams
-/// are reached. `fsl-route` and `fsl-eval` each get a downstream build of
-/// their own, which reports that crate's seams.
-/// Each build enables the probe arms in the crates below it. The spine
-/// enables the route and eval arms. Replay adds `seam_probe_spine_downstream`
-/// and the root adds `seam_probe_replay_downstream`. This lets the compiler
-/// visit the seams in each successive crate.
-/// Each build must fail; together they must report exactly the checked-in
-/// list.
+/// Each build enables the probe arms of its dependencies so their seams
+/// cannot prevent rustc reaching the selected owner. The forms dispatch has
+/// its own `seam_probe_forms` cfg. Semantic checking uses `seam_probe`;
+/// route and eval add `seam_probe_downstream`; the spine also enables the
+/// route/eval arms; the replay engine adds the spine arms; and the clause
+/// owner enables the engine arms with `seam_probe_replay_downstream`.
+/// Each build must fail and their union must equal the checked-in list.
 const PROBE_BUILDS: [(&str, &str); 7] = [
     ("fsl-forms", "--cfg seam_probe_forms"),
     ("fsl-semantics-check", "--cfg seam_probe"),
-    (
-        "filament-spec-language",
-        "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
-         --cfg seam_probe_eval_downstream --cfg seam_probe_replay_downstream --cfg seam_probe_spine_downstream",
-    ),
     ("fsl-route", "--cfg seam_probe --cfg seam_probe_downstream"),
     ("fsl-eval", "--cfg seam_probe --cfg seam_probe_downstream"),
     (
@@ -531,9 +501,14 @@ const PROBE_BUILDS: [(&str, &str); 7] = [
          --cfg seam_probe_eval_downstream",
     ),
     (
-        "fsl-replay",
+        "fsl-replay-engine",
         "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
          --cfg seam_probe_eval_downstream --cfg seam_probe_spine_downstream",
+    ),
+    (
+        "fsl-replay-clause",
+        "--cfg seam_probe --cfg seam_probe_downstream --cfg seam_probe_route_downstream \
+         --cfg seam_probe_eval_downstream --cfg seam_probe_replay_downstream --cfg seam_probe_spine_downstream",
     ),
 ];
 
@@ -555,7 +530,7 @@ struct ProbeBuild {
 /// A probe build that compiled is an error, but not an early one: the
 /// comparison runs over every build first, so the error names the package
 /// that compiled and the checked-in locations no build reported
-/// (FR-063-AC-2, TC-161 step 4). `fsl-semantics-check` and `fsl-route` each hold
+/// (FR-063-AC-2, TC-161 step 4). `fsl-route` holds
 /// one seam, so adding a probe arm to that seam makes the whole build
 /// compile, and the missing location is the only thing that says which seam
 /// it was.
@@ -590,6 +565,7 @@ fn compare_probe_builds(builds: &[ProbeBuild], checked_in: &BTreeSet<SeamLocatio
 /// that fail with exactly the checked-in `E0004` locations, and a normal
 /// build that succeeds with none), then the checked-in-list comparison
 /// itself.
+#[implements("FR-063-AC-1", "FR-063-AC-2", "FR-063-AC-3")]
 pub fn run(workspace_root: &Path) -> Result<String> {
     let model_arms = state_model_arm_report(workspace_root)?;
     // FR-063 constraint: assert the probe build fails AND the normal build
@@ -643,7 +619,7 @@ pub fn run(workspace_root: &Path) -> Result<String> {
         .join(", ");
     Ok(format!(
         "seam-probe: {} checked-in locations confirmed under RUSTFLAGS=--cfg seam_probe (fsl-forms: seam_probe_forms) \
-         (fsl-forms, fsl-semantics, then filament-spec-language, fsl-route, fsl-eval and fsl-replay); normal builds have none: \
+         (fsl-forms, fsl-semantics-check, then fsl-route, fsl-eval, fsl-replay-spine, fsl-replay-engine and fsl-replay-clause); normal builds have none: \
          {locations}.\n{model_arms}",
         checked_in.len()
     ))
@@ -1178,6 +1154,7 @@ mod tests {
     /// Every checked-in location names a function that exists in its file
     /// and holds a `match`, so a renamed, moved or deleted seam fails here
     /// as well as in the probe build.
+    #[trace("TC-161", "FR-063-AC-6")]
     #[test]
     fn checked_in_locations_name_functions_that_hold_a_match() {
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1241,7 +1218,7 @@ mod tests {
     #[test]
     fn checked_in_locations_contains_value_check_case_budget_seam() {
         assert!(checked_in_locations().contains(&SeamLocation {
-            file: "fsl-replay/src/value_check.rs".to_owned(),
+            file: "fsl-replay-engine/src/value_check.rs".to_owned(),
             item: "ValueTarget::evaluate_with_case_budget".to_owned(),
         }));
     }
@@ -1564,7 +1541,8 @@ mod tests {
 
     /// FR-063-AC-3: nothing outside `xtask seam-probe`'s own build
     /// invocation can set the `seam_probe` cfg -- no `[features]` table
-    /// entry, no `build.rs`, no `.cargo/config.toml` `rustflags` key, and no
+    /// entry, no build-script cfg/flag emission, no `.cargo/config.toml`
+    /// `rustflags` key, and no
     /// cfg flag or Rust-flag setting in the Makefile or a CI workflow. A
     /// grep-shaped check over those specific files (this criterion's own
     /// text), not a proof that no code path anywhere could set the cfg: a
@@ -1590,16 +1568,22 @@ mod tests {
             "workspace_members parsed suspiciously few members from Cargo.toml: {members:?}"
         );
 
-        // No `build.rs`: the only other place a crate could inject a `--cfg`
-        // outside `xtask`'s own build invocation.
+        // Inspect build scripts for cfg/flag emissions. A version-only
+        // script is not a probe setting; rustc-cfg and rustc-flags outputs
+        // can inject one, including when the value is formatted at runtime.
         for member in &members {
             let build_rs = workspace_root.join(member).join("build.rs");
-            assert!(
-                !build_rs.exists(),
-                "{} exists: a build.rs can set RUSTFLAGS/cfg outside xtask's own build \
-                 invocation (FR-063-AC-3)",
-                build_rs.display()
-            );
+            if build_rs.is_file() {
+                let source = fs::read_to_string(&build_rs)
+                    .unwrap_or_else(|error| panic!("{}: {error}", build_rs.display()));
+                let settings = probe_cfg_settings(&source, CommandFile::BuildScript);
+                assert!(
+                    settings.is_empty(),
+                    "{} can set probe cfg outside xtask's own build invocation \
+                     (FR-063-AC-3): {settings:?}",
+                    build_rs.display()
+                );
+            }
         }
 
         // No `[features]` table entry named `seam_probe`/`seam-probe`: a
@@ -1694,17 +1678,27 @@ mod tests {
     enum CommandFile {
         Makefile,
         Workflow,
+        BuildScript,
     }
 
     fn probe_cfg_settings(source: &str, kind: CommandFile) -> Vec<String> {
         let source = match kind {
-            CommandFile::Makefile => source.to_owned(),
+            CommandFile::Makefile | CommandFile::BuildScript => source.to_owned(),
             CommandFile::Workflow => fold_yaml_commands(source),
+        };
+        let sets_probe = |command: &str| {
+            has_probe_cfg_setting(command)
+                || matches!(kind, CommandFile::BuildScript)
+                    && (command.contains("rustc-cfg") || command.contains("rustc-flags"))
         };
         let mut commands = Vec::new();
         let mut command = String::new();
         for line in source.lines() {
-            if command.is_empty() && line.trim_start().starts_with('#') {
+            if command.is_empty()
+                && (line.trim_start().starts_with('#')
+                    || matches!(kind, CommandFile::BuildScript)
+                        && line.trim_start().starts_with("//"))
+            {
                 continue;
             }
             let continued = line.chars().rev().take_while(|c| *c == '\\').count() % 2 == 1;
@@ -1714,16 +1708,36 @@ mod tests {
                 line
             });
             if !continued {
-                if has_probe_cfg_setting(&command) {
+                if sets_probe(&command) {
                     commands.push(std::mem::take(&mut command));
                 }
                 command.clear();
             }
         }
-        if has_probe_cfg_setting(&command) {
+        if sets_probe(&command) {
             commands.push(command);
         }
         commands
+    }
+
+    #[trace("TC-161", "FR-063-AC-3")]
+    #[test]
+    fn build_scripts_may_report_versions_but_cannot_emit_cfg_or_flags() {
+        assert!(probe_cfg_settings(
+            r#"fn main() { println!("cargo:rustc-env=FSL_VERSION=0.1.0"); }"#,
+            CommandFile::BuildScript,
+        )
+        .is_empty());
+        for source in [
+            r#"fn main() { println!("cargo:rustc-cfg=seam_probe"); }"#,
+            r#"fn main() { println!("cargo::rustc-cfg={}", "seam_probe"); }"#,
+            r#"fn main() { println!("cargo:rustc-flags=--cfg seam_probe"); }"#,
+        ] {
+            assert!(
+                !probe_cfg_settings(source, CommandFile::BuildScript).is_empty(),
+                "a build script may inject the probe: {source}"
+            );
+        }
     }
 
     // Fold YAML's block, plain and quoted scalar paragraphs before applying

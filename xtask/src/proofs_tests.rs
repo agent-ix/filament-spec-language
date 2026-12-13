@@ -258,15 +258,21 @@ fn a_crate_that_runs_zero_harnesses_fails_the_gate() {
 fn the_real_workspace_discovery_includes_every_crate_that_holds_a_harness() {
     let packages =
         proof_packages(OsStr::new("cargo"), workspace()).expect("the workspace metadata reads");
-    for expected in ["fsl-replay", "fsl-eval"] {
+    for expected in [
+        "fsl-eval",
+        "fsl-replay-certificate-check",
+        "fsl-semantics-check",
+    ] {
         assert!(
             packages.iter().any(|package| package == expected),
             "{expected} holds Kani harnesses: {packages:?}"
         );
     }
     assert!(
-        packages.iter().all(|package| package != "xtask"),
-        "the gate's own sources are not harnesses: {packages:?}"
+        packages
+            .iter()
+            .all(|package| package != "xtask" && package != "fsl-replay"),
+        "the gate and replay facade hold no harnesses: {packages:?}"
     );
 }
 

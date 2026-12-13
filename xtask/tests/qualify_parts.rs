@@ -700,7 +700,8 @@ fn every_staged_successor_location_names_its_traced_test() {
                         continue;
                     }
                     let relative = if let Some(path) = path.strip_prefix("QP/") {
-                        inherited_directory = Path::new("fsl-package/src/emit/tests").to_path_buf();
+                        inherited_directory =
+                            Path::new("fsl-package-write/src/emit/tests").to_path_buf();
                         inherited_directory.join(path)
                     } else if let Some(path) = path.strip_prefix("EV/") {
                         inherited_directory = if path == "protocol_slots.rs" {

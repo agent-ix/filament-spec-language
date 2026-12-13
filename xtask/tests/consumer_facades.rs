@@ -186,6 +186,14 @@ fn the_contract_check_passes_over_the_committed_bindings() {
         for fact in consumer["facts"].as_array().expect("facts") {
             let id = fact["fact"].as_str().expect("fact id");
             assert!(text.contains(id), "the report lists {id}: {text}");
+            let module = consumer["module"].as_str().expect("facade module");
+            for accessor in fact["accessors"].as_array().expect("accessors") {
+                let path = format!("{module}::{}", accessor.as_str().expect("accessor"));
+                assert!(
+                    text.contains(&path),
+                    "the report lists {id} at {path}: {text}"
+                );
+            }
         }
     }
     for path in [
