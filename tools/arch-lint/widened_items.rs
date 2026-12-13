@@ -20,6 +20,7 @@ use crate::walk;
 
 mod boundary;
 mod preexisting;
+mod results;
 pub use preexisting::PreexistingPublic;
 
 pub use boundary::{check_outside_dependencies, check_replay_boundary};
@@ -49,7 +50,8 @@ struct Source {
 #[derive(Default)]
 struct Scan {
     hidden: BTreeSet<Vec<String>>,
-    verdicts: BTreeSet<Vec<String>>,
+    results: results::Results,
+    inferred: BTreeSet<Vec<String>>,
     /// Members of an extension trait and the lexical scopes that import it.
     traits: BTreeMap<Vec<String>, BTreeSet<String>>,
     extensions: BTreeMap<Vec<String>, BTreeSet<Vec<String>>>,
@@ -168,6 +170,11 @@ fn check_items(
         }
     }
 
+    let mut results = results::Results::default();
+    for scan in scans.values_mut().chain(std::iter::once(&mut facade_scan)) {
+        results.extend(std::mem::take(&mut scan.results));
+    }
+    let (verdicts, receivers) = results.resolve(&reexports);
     // Resolve each use site once. A path to an associated item names its
     // owner too. A bare import still contributes no facade call.
     for scan in scans.values_mut().chain(std::iter::once(&mut facade_scan)) {
@@ -177,6 +184,11 @@ fn check_items(
                 .iter()
                 .map(|path| follow(&reexports, path))
                 .collect();
+            for path in &references.named {
+                if let Some(types) = receivers.get(path) {
+                    scan.inferred.extend(types.iter().cloned());
+                }
+            }
         }
     }
     // An extension trait is used only where a scope imports the trait and
@@ -259,7 +271,7 @@ fn check_items(
             .checked_sub(2)
             .and_then(|index| item.get(index))
             .is_some_and(|owner| owner.starts_with(char::is_uppercase));
-        if definer.and_then(|name| scans.get(name)).is_some_and(|scan| scan.verdicts.contains(&item)) {
+        if verdicts.contains(&item) {
             problems.push(format!("{}: a widened constructor returns a verdict", row.item));
         }
         let mut allowed = BTreeSet::from([row.caller.as_str()]);
@@ -275,7 +287,7 @@ fn check_items(
                 continue;
             }
             let owner = &item[..item.len().saturating_sub(1)];
-            let names_owner = member && (scan.imported.iter().any(|path| follow(&reexports, path) == owner)
+            let names_owner = member && (scan.inferred.contains(owner) || scan.imported.iter().any(|path| follow(&reexports, path) == owner)
                 || scan.callers.values().any(|references| references.calls(owner, false)));
             if scan.imported.iter().any(|path| follow(&reexports, path) == item)
                 || scan.callers.values().any(|references| references.calls(&item, names_owner)) {
@@ -605,7 +617,6 @@ fn scan_with_dependencies(
 #[derive(Default)]
 struct Bindings {
     imports: BTreeMap<String, Vec<String>>,
-    aliases: BTreeMap<String, syn::Type>,
     globs: Vec<Vec<String>>,
 }
 
@@ -620,9 +631,6 @@ impl<'ast> Visit<'ast> for Bindings {
         }
     }
 
-    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
-        self.aliases.insert(item.ident.to_string(), (*item.ty).clone());
-    }
 }
 
 /// Each leaf of a `use` tree: the name it binds (none for a glob) and its path.
@@ -745,50 +753,13 @@ macro_rules! scoped {
     )*};
 }
 
-/// Inspect owned return positions, including nested wrappers and Self.
-#[implements("FR-059-AC-25")]
-fn verdict_result(output: &syn::ReturnType, owner: Option<&str>, bindings: &Bindings) -> bool {
-    struct Owned<'a> {
-        bindings: &'a Bindings,
-        seen: BTreeSet<String>,
-        owner: Option<&'a str>,
-        found: bool,
-    }
-    impl<'ast, 'a: 'ast> Visit<'ast> for Owned<'a> {
-        fn visit_type_reference(&mut self, _: &'ast syn::TypeReference) {}
-
-        fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
-            if let Some(last) = ty.path.segments.last() {
-                let name = last.ident.to_string();
-                let actual = if name == "Self" { self.owner.unwrap_or("") } else { &name };
-                let actual = self.bindings.imports.get(actual).and_then(|p| p.last()).map_or(actual, String::as_str);
-                if let Some(alias) = self.bindings.aliases.get(actual) {
-                    if self.seen.insert(actual.to_owned()) {
-                        self.visit_type(alias);
-                    }
-                }
-                self.found |= matches!(actual, "TerminalRecord" | "TerminalStorage"
-                    | "ModelCheckRecord" | "ZoneCheckRecord" | "StateGraphRecord"
-                    | "HyperRecord" | "StatisticalRecord" | "StepSimulationSettlement");
-            }
-            syn::visit::visit_type_path(self, ty);
-        }
-    }
-    let mut owned = Owned { owner, bindings, seen: BTreeSet::new(), found: false };
-    owned.visit_return_type(output);
-    owned.found
-}
-
 impl<'ast> Visit<'ast> for Collector<'_> {
     #[implements("FR-059-AC-25")]
     fn visit_signature(&mut self, signature: &'ast syn::Signature) {
         let mut path = self.module.clone();
         path.extend(self.owner.clone());
         path.push(signature.ident.to_string());
-        if self.scan.hidden.contains(&path)
-            && verdict_result(&signature.output, self.owner.as_deref(), &self.bindings) {
-            self.scan.verdicts.insert(path);
-        }
+        self.record_result(path, &signature.output);
         syn::visit::visit_signature(self, signature);
     }
     declared! {
@@ -796,9 +767,20 @@ impl<'ast> Visit<'ast> for Collector<'_> {
         visit_item_enum: syn::ItemEnum, item.ident;
         visit_item_const: syn::ItemConst, item.ident;
         visit_item_static: syn::ItemStatic, item.ident;
-        visit_item_type: syn::ItemType, item.ident;
         visit_impl_item_fn: syn::ImplItemFn, item.sig.ident;
         visit_impl_item_const: syn::ImplItemConst, item.ident;
+    }
+
+    #[implements("FR-059-AC-25")]
+    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
+        if !self.include_gated && walk::test_only(&item.attrs) {
+            return;
+        }
+        self.declare(&item.vis, &item.attrs, &item.ident);
+        self.record_alias(item);
+        self.caller.push(item.ident.to_string());
+        syn::visit::visit_item_type(self, item);
+        self.caller.pop();
     }
 
     #[implements("FR-059-AC-25")]
@@ -814,9 +796,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             .iter()
             .filter_map(|member| match member {
                 syn::TraitItem::Fn(function) if self.include_gated || !walk::test_only(&function.attrs) => {
-                    if verdict_result(&function.sig.output, None, &self.bindings) {
-                        self.scan.verdicts.insert(path.clone());
-                    }
+                    self.record_result(path.clone(), &function.sig.output);
                     Some(function.sig.ident.to_string())
                 }
                 syn::TraitItem::Const(constant) if self.include_gated || !walk::test_only(&constant.attrs) => {
