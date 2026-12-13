@@ -347,6 +347,73 @@ struct Reexport {
     package: usize,
 }
 
+/// Resolve globs to a fixed point over the selected modules. A cycle adds
+/// no names of its own, and a sibling module never contributes by accident.
+#[implements("FR-272-AC-1")]
+fn exported_names(
+    definitions: &[Definition],
+    uses: &[Reexport],
+    crates: &BTreeMap<&str, usize>,
+) -> BTreeMap<(usize, Vec<String>), BTreeSet<String>> {
+    let mut names = BTreeMap::<_, BTreeSet<String>>::new();
+    let mut edges = Vec::new();
+    for d in definitions.iter().filter(|d| d.public) {
+        names
+            .entry((d.package, d.module.clone()))
+            .or_default()
+            .insert(d.ident.clone());
+    }
+    for export in uses {
+        let dest = (export.package, export.module.clone());
+        if !export.glob {
+            if !export.renamed {
+                names.entry(dest).or_default().insert(export.ident.clone());
+            }
+            continue;
+        }
+        let mut package = export.package;
+        let mut path = export.module.clone();
+        match export.root.as_str() {
+            "crate" => path.clear(),
+            "self" => {}
+            "super" => {
+                path.pop();
+            }
+            root => {
+                if let Some(index) = crates.get(root) {
+                    package = *index;
+                    path.clear();
+                } else {
+                    path.push(root.to_owned());
+                }
+            }
+        }
+        for part in &export.target_module {
+            if part == "super" {
+                path.pop();
+            } else {
+                path.push(part.clone());
+            }
+        }
+        edges.push((dest, (package, path)));
+    }
+    loop {
+        let mut changed = false;
+        for (dest, source) in &edges {
+            let Some(imported) = names.get(source).cloned() else {
+                continue;
+            };
+            let local = names.entry(dest.clone()).or_default();
+            let before = local.len();
+            local.extend(imported);
+            changed |= local.len() != before;
+        }
+        if !changed {
+            return names;
+        }
+    }
+}
+
 /// Which rule a finding breaks.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Rule {
@@ -1082,6 +1149,7 @@ pub fn scan_with(
         .enumerate()
         .map(|(index, package)| (package.crate_name.as_str(), index))
         .collect();
+    let exported = exported_names(&definitions, &reexports, &crates);
     let in_workspace = |package: usize| packages[package].repository == Repository::Workspace;
     for reexport in &reexports {
         let Some(&root) = crates.get(reexport.root.as_str()) else {
@@ -1100,17 +1168,9 @@ pub fn scan_with(
                 {
                     continue;
                 }
-                let carried = definitions.iter().any(|d| {
-                    d.public
-                        && d.package == root
-                        && d.ident == *ident
-                        && d.module == reexport.target_module
-                }) || reexports.iter().any(|r| {
-                    r.package == root
-                        && !r.glob
-                        && r.ident == *ident
-                        && r.module == reexport.target_module
-                });
+                let carried = exported
+                    .get(&(root, reexport.target_module.clone()))
+                    .is_some_and(|names| names.contains(*ident));
                 if carried {
                     findings.insert(Finding {
                         rule: Rule::Reexport,
@@ -1962,6 +2022,30 @@ mod tests {
             .filter(|f| f.rule == Rule::Copy && f.ident == "ValueType")
             .collect();
         assert_eq!(copies, Vec::<&Finding>::new());
+    }
+
+    #[test]
+    #[trace("TC-747", "FR-272-AC-1")]
+    fn tc_747_glob_follows_local_reexports_through_a_cycle() {
+        let mut fixture = Fixture::new();
+        fixture
+            .member("fsl-k", "/// filament:canonical\npub struct Value;\n")
+            .member(
+                "fsl-v",
+                "mod api { pub use fsl_k::Value; pub use super::bridge::*; }\n\
+                mod bridge { pub use crate::api::*; }\n\
+                pub use self::bridge::*;\n",
+            )
+            .member("fsl-w", "pub use fsl_v::*;\n");
+        assert_eq!(
+            fixture.findings(),
+            vec![finding(
+                Rule::Reexport,
+                "Value",
+                Some(site("fsl-k/src/lib.rs", 2)),
+                site("fsl-w/src/lib.rs", 1),
+            )]
+        );
     }
 
     /// A public glob carries only items exported by its selected module. A

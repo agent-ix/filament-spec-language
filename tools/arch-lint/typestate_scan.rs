@@ -604,6 +604,74 @@ pub fn scan(workspace_root: &Path, dirs: &[&str]) -> Result<Items> {
     Ok(items)
 }
 
+/// A source file may be reached by both a test include and a normal mod
+/// declaration. Follow shipped mounts before excluding any such file.
+#[implements("FR-356-AC-10")]
+fn shipped_mounts(
+    root: &Path,
+    parsed: &[(String, syn::File)],
+    test_only: &BTreeSet<PathBuf>,
+) -> BTreeSet<PathBuf> {
+    use crate::walk::ModuleLocation;
+    let files: BTreeMap<_, _> = parsed
+        .iter()
+        .map(|(name, ast)| {
+            (
+                normalize(&root.join(name)),
+                (Path::new(name), ast.items.as_slice()),
+            )
+        })
+        .collect();
+    let mut pending = Vec::new();
+    let mut mounted = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    for (file, (name, items)) in &files {
+        if !test_only.iter().any(|excluded| name.starts_with(excluded))
+            && matches!(
+                name.file_name().and_then(|n| n.to_str()),
+                Some("lib.rs" | "main.rs" | "mod.rs")
+            )
+        {
+            pending.push((ModuleLocation::root(file), *items));
+        }
+    }
+    while let Some((location, items)) = pending.pop() {
+        for item in items {
+            let (child, owns_directory) = match item {
+                syn::Item::Mod(module) if !crate::walk::test_only(&module.attrs) => {
+                    if let Some((_, items)) = &module.content {
+                        pending.push((location.inline(module), items.as_slice()));
+                        continue;
+                    }
+                    let Ok(child) = location.file(module) else {
+                        continue;
+                    };
+                    let owns_directory =
+                        path_attribute(&module.attrs).is_some() || child.source.ends_with("mod.rs");
+                    (child, owns_directory)
+                }
+                syn::Item::Macro(mac)
+                    if mac.mac.path.is_ident("include") && !crate::walk::test_only(&mac.attrs) =>
+                {
+                    let Ok(literal) = syn::parse2::<syn::LitStr>(mac.mac.tokens.clone()) else {
+                        continue;
+                    };
+                    (location.included(Path::new(&literal.value())), true)
+                }
+                _ => continue,
+            };
+            let Some((name, children)) = files.get(&normalize(&child.source)) else {
+                continue;
+            };
+            if visited.insert((*name, owns_directory)) {
+                mounted.insert(name.to_path_buf());
+                pending.push((child, *children));
+            }
+        }
+    }
+    mounted
+}
+
 /// Every shipped `.rs` file under each of `dirs` (relative to
 /// `workspace_root`; `tests/` directories excluded), parsed, with its path
 /// relative to `workspace_root` (this module's doc, "Shipped code").
@@ -636,7 +704,7 @@ pub fn shipped_files(workspace_root: &Path, dirs: &[&str]) -> Result<Vec<(String
             break;
         }
     }
-    let mut included_in_shipped = BTreeSet::new();
+    let mut included_in_shipped = shipped_mounts(workspace_root, &parsed, &test_only);
     loop {
         let previous_len = included_in_shipped.len();
         for (file, ast) in &parsed {
@@ -1162,6 +1230,11 @@ mod tests {
                 "src/lib.rs",
                 "include!(\"support/shipped_fixture.rs\");\n\
                  #[cfg(test)] mod test_includes { include!(\"support/test_fixture.rs\"); }\n\
+                 #[cfg(any(test, feature = \"test-support\"))] mod support_only;\n\
+                 #[cfg(test)] #[path = \"support_only.rs\"] mod test_alias;\n\
+                 pub mod live;\n\
+                 #[path = \"support/alternate.rs\"] mod alternate;\n\
+                 #[cfg(test)] mod dual { include!(\"live.rs\"); include!(\"support/alternate.rs\"); }\n\
                  mod forge_tests;\n\
                  mod parent;\n\
                  #[cfg(test)] mod tests;\n\
@@ -1176,6 +1249,9 @@ mod tests {
             ("src/support/test_fixture.rs", "pub fn included_test() {}"),
             ("src/external_tests.rs", "include!(\"nested_test.rs\");\n"),
             ("src/nested_test.rs", "pub fn nested_included_test() {}"),
+            ("src/support_only.rs", "pub fn support_only() {}"),
+            ("src/live.rs", "pub fn live_body() {}"),
+            ("src/support/alternate.rs", "pub fn alternate_body() {}"),
             ("src/forge_tests.rs", "pub fn shipped() {  }"),
             ("src/tests.rs", "pub fn test_only() {  }"),
             ("src/tests/deeper.rs", "pub fn below_test() {  }"),
@@ -1190,6 +1266,8 @@ mod tests {
         assert_eq!(
             names,
             BTreeSet::from([
+                "live_body".to_owned(),
+                "alternate_body".to_owned(),
                 "included_shipped".to_owned(),
                 "nested_included_test".to_owned(),
                 "parent".to_owned(),
