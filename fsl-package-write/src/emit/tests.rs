@@ -2377,7 +2377,6 @@ fn a_cancelled_handle_stops_the_emitter_before_it_writes_a_node() {
         Ok(_) => panic!("a cancelled emitter wrote bytes"),
     }
 }
-
 /// TC-416 step 3 (FR-093-CON-2): the `package` crate's non-test code calls
 /// no node body term constructor, no node key function and no `NodeKey`
 /// constructor. A source scan: the property is the absence of a call.
