@@ -4,7 +4,6 @@
 
 use filament_checked::model::hyper::{CheckedHyperClause, CopyGroup};
 use filament_exact::Cancel;
-use fsl_eval::automaton::PropertyAutomaton;
 use fsl_eval::hyper::{HyperFinding, HyperTransition, ParameterBinding, Property};
 use fsl_eval::simulation::model::ModelSystem;
 
@@ -26,7 +25,7 @@ pub struct ProductEvidence<'a, 's> {
     /// Retained edges by source and target discovery index.
     pub edges: &'a [(usize, usize, HyperTransition)],
     /// The product's already translated property automaton.
-    pub automaton: &'a PropertyAutomaton,
+    pub automaton: &'a fsl_eval::automaton::PropertyAutomaton,
     /// The applied copy group, if any.
     pub reduction: Option<CopyGroup>,
     /// Cancellation of certificate production.
