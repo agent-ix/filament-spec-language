@@ -117,6 +117,9 @@ const ADDRESSING_TYPES: [&str; 10] = [
     "CheckedPackageReadLimits",
 ];
 
+const NATIVE_RUNTIME_DRIVER: &str = "fsl-eval/src/simulation/protocol/history/driver.rs";
+const NATIVE_RUNTIME_TYPE: &str = "super::native::Native";
+
 /// The stage-entry crates: layer 5 `fsl-eval`, layer R `fsl-route` and the
 /// layer-6 `replay` facade `fsl-replay` (minus [`SPINE`]).
 const STAGE_CRATES: [&str; 11] = [
@@ -1016,18 +1019,21 @@ impl StageScanner<'_, '_> {
     }
 
     fn is_native_runtime_receiver(&self, receiver: &syn::Expr) -> bool {
+        if self.file != NATIVE_RUNTIME_DRIVER || self.function.as_deref() != Some("run_into") {
+            return false;
+        }
         let syn::Expr::Path(receiver) = receiver else {
             return false;
         };
         let Some(name) = receiver.path.get_ident().map(ToString::to_string) else {
             return false;
         };
-        self.receivers.get(&name).is_some_and(|paths| {
-            paths.iter().any(|path| {
-                path.last().is_some_and(|type_name| type_name == "Native")
-                    && path.iter().any(|segment| segment == "native")
+        name == "native"
+            && self.receivers.get(&name).is_some_and(|paths| {
+                paths
+                    .iter()
+                    .any(|path| path.join("::") == NATIVE_RUNTIME_TYPE)
             })
-        })
     }
 }
 
@@ -1607,8 +1613,9 @@ mod tests {
         );
     }
 
-    /// TC-745 step 2 (CK-4): both forms parser call spellings are findings,
-    /// while an unrelated typed runtime method is not.
+    /// TC-745 step 2 (CK-4): both forms parser call spellings and an unrelated
+    /// similarly named runtime method are findings. Only the actual fsl-eval
+    /// history Native::check call is excluded by the workspace test below.
     #[test]
     #[trace("TC-745", "FR-270-AC-2")]
     fn tc_745_forms_context_and_unrelated_runtime_method_are_distinguished() {
@@ -1616,8 +1623,8 @@ mod tests {
                       let _ = fsl_forms::ParserContext::parse_source(parser, source, limits);\n}\n\
                       fn receiver(parser: &fsl_forms::ParserContext) {\n    \
                       let _ = parser.parse_source(source, limits);\n}\n\
-                      mod native { struct Native; impl Native { fn check(&self, _: u8) {} } }\n\
-                      fn runtime(runtime: &native::Native) { runtime.check(0); }\n";
+                      mod other { pub mod native { pub struct Native; impl Native { pub fn check(&self, _: u8) {} } } }\n\
+                      fn runtime(runtime: &other::native::Native) { runtime.check(0); }\n";
         assert_eq!(
             scan_planted(&[(REPLAY_PLANT, source)]),
             [
@@ -1634,6 +1641,13 @@ mod tests {
                     Rule::Reconstruction,
                     "receiver",
                     "fsl_forms::ParserContext::parse_source"
+                ),
+                finding(
+                    REPLAY_PLANT,
+                    8,
+                    Rule::Reconstruction,
+                    "runtime",
+                    "PackageDeclarations::check"
                 ),
             ]
         );
