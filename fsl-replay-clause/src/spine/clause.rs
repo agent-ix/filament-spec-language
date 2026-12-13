@@ -87,7 +87,7 @@ pub use trace_subject::{
 };
 
 use fsl_replay_spine::spine::call::{
-    convert_call_failure, convert_outcome, run_compiled as run_call_compiled, select, CallSources,
+    convert_call_failure, convert_outcome, run_compiled as run_call_compiled, select,
 };
 pub(crate) use fsl_replay_spine::spine::{CallOutcome, CallValue, RunRefusal};
 use fsl_replay_spine::spine::clause_request::Unit;
@@ -636,7 +636,7 @@ impl ClauseDisposition {
         }
         match current {
             Self::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => Some(
-                core::mem::replace(outcome, NativeConstructionFailure::hollow()),
+                core::mem::replace(outcome, NativeConstructionFailure::Other(String::new())),
             ),
             _ => None,
         }
@@ -2302,11 +2302,6 @@ fn run_program_batch_with_compile(
                 let result = run_call_compiled(
                     &compiled.program.checked,
                     &compiled.program.models,
-                    CallSources {
-                        package_name: &compilation.package_name,
-                        packages: &compiled.packages,
-                        model_limits: compiled.model_limits,
-                    },
                     &call,
                     &compiled.program.emitted,
                     &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
@@ -3860,12 +3855,9 @@ fn run_canonical_function(
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
     cancel: &Cancel,
 ) -> ClauseRunReport {
-    use fsl_eval::value::CheckedPackageEvaluation;
-
-    let selected = match select_function_claim(run, name) {
-        Ok(selected) => selected,
-        Err(disposition) => return run.report(*disposition),
-    };
+    if let Err(disposition) = select_function_claim(run, name) {
+        return run.report(*disposition);
+    }
     let (environment, admission_usage) = match admit_current_snapshot(
         run.package.checker_record().model_inputs(),
         run.package.checked().scope().types(),
@@ -3896,33 +3888,8 @@ fn run_canonical_function(
         relationship_navigation: None,
     });
     let mut meter = Meter::new(run.accounting).with_cancel(cancel.clone());
-    let outcome = fsl_replay_spine::spine::call::with_admitted_call(
-        run.package,
-        models,
-        fsl_replay_spine::spine::call::CallSources {
-            package_name: run.package_name,
-            packages: run.packages,
-            model_limits: run.model_limits,
-        },
-        &call,
-        &selected,
-        &environment,
-        cancel,
-        |_, bound, objects, supplied_run| {
-            let evaluation = run
-                .package
-                .call_supplied(
-                    &selected.name,
-                    bound,
-                    objects,
-                    &mut meter,
-                    &mut supplied_run
-                        .lock()
-                        .expect("conversion and execution do not unwind"),
-                )
-                .map_err(convert_call_failure)?;
-            convert_outcome(evaluation, run.package.checker_record(), run.sources)
-        },
+    let outcome = fsl_replay_spine::spine::call::evaluate_snapshot_call(
+        run.package, models, &call, &environment, run.sources, &mut meter, cancel,
     );
     let disposition = match outcome {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),

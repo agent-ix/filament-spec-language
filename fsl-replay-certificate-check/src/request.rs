@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Wire admission and replay entry adapters over the base request.
 pub mod decoder;
-pub use decoder::ReplayRequest;
+pub use decoder::{DependencyEntry, ReplayRequest};
 pub use fsl_replay_base::request::{
-    ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause, ObjectEnvironmentRef,
+    ByteProvision, DependencyEntryWire, InvocationIdentityCause, ObjectEnvironmentRef,
     PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequestRefusal,
     StateEnvironment,
 };
 pub(crate) use fsl_replay_base::request::FunctionRecord;
-pub(crate) use fsl_replay_base::limits::spine_limits::{ExternalPackageBytes, StageLimits};
+pub(crate) use fsl_replay_base::limits::spine_limits::StageLimits;
 
 #[cfg(test)]
 mod host_allocation_tests {

@@ -121,7 +121,6 @@ pub use relationships::{
     unknown_snapshot_relationship, RelationshipSelection,
 };
 mod subject;
-pub(crate) use crate::limits::spine_limits::ExternalPackageBytes;
 pub use crate::outcome::front_end_values::ParseReport;
 pub use fsl_replay_base::spine::protocol_structure::vocabulary::StructureError;
 #[cfg(feature = "test-support")]
@@ -276,7 +275,7 @@ pub use call::{
     WireArgument, DEFAULT_LIVE_OCCURRENCES,
 };
 #[cfg(test)]
-pub(crate) use call::{run_compiled, CallSources};
+pub(crate) use call::run_compiled;
 pub(crate) use call::{run_reading, run_reading_with_policy, CallEmissionPolicy};
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{

@@ -535,7 +535,7 @@ const BASE: &[BaseRow] = &[
             "fsl_replay::spine",
             "fsl_replay_spine::spine",
             "fsl_replay_base::spine",
-            "fsl_replay_spine::application",
+            "fsl_replay_engine::application",
             "fsl_replay_base::model_check::identity",
             "fsl_replay_base::model_check::limits",
             "fsl_replay_outcome::outcome",

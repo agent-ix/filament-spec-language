@@ -2,6 +2,55 @@
 #![cfg_attr(not(test), deny(unreachable_pub))]
 //! `fsl-engine-explicit`: ADR-040 layer A2's explicit-state engine.
 //!
+//! Producers cannot manufacture retained evidence or bypass the accounting owner.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn charged_reference() {
+//!     use fsl_replay_base::reference_codec::ReferenceScopeExt;
+//!     fn skip<S: ReferenceScopeExt>(s: &mut S) { let _ = s.retain_charged_value(todo!()); }
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn physical_only() {
+//!     use fsl_replay_base::reference_budget::*;
+//!     let _ = NormalizationReferenceBudget::physical();
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn agreement() {
+//!     use fsl_replay_base::proof_result::scalar_agreement::*;
+//!     fn fabricate(x: impl AgreedScalar) { let _ = ScalarAgreement::retaining(x); }
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn unaccounted() {
+//!     use fsl_replay_base::limits::spine_limits::ExternalPackageBytes;
+//!     let _ = ExternalPackageBytes { spent: 0, bound: 1 };
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-289-AC-3")]
+//! fn fake_authority() {
+//!     use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue, settling::SettlementWrite};
+//!     fn write(r: &mut TerminalRecord) {
+//!         r.write_settlement((), SettlementWrite::Verdict(TerminalValue::Refuted, None, None, None, None));
+//!     }
+//! }
+//! ```
+//!
 //! A producer cannot manufacture a refutation without replay.
 //!
 //! ```compile_fail

@@ -31,76 +31,7 @@ pub(super) const fn extent_class_spelling(extent: ExtentClass) -> &'static str {
     }
 }
 
-/// FR-290's closed capability-kind vocabulary (`filament.capability-kind/v1`).
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum ClaimKind {
-    /// `value-validity`.
-    ValueValidity,
-    /// `operation-contract`.
-    OperationContract,
-    /// `finite-replay`.
-    FiniteReplay,
-    /// `temporal-satisfaction`.
-    TemporalSatisfaction,
-    /// `global-conformance`.
-    GlobalConformance,
-    /// `monitorability`.
-    Monitorability,
-    /// `local-projection`.
-    LocalProjection,
-    /// `refinement`.
-    Refinement,
-    /// `realizability`.
-    Realizability,
-    /// `composition`.
-    Composition,
-    /// `probabilistic-satisfaction`.
-    ProbabilisticSatisfaction,
-    /// `schedulability`.
-    Schedulability,
-}
-
-impl ClaimKind {
-    /// Every kind.
-    pub const ALL: [Self; 12] = [
-        Self::ValueValidity,
-        Self::OperationContract,
-        Self::FiniteReplay,
-        Self::TemporalSatisfaction,
-        Self::GlobalConformance,
-        Self::Monitorability,
-        Self::LocalProjection,
-        Self::Refinement,
-        Self::Realizability,
-        Self::Composition,
-        Self::ProbabilisticSatisfaction,
-        Self::Schedulability,
-    ];
-
-    /// The kind's wire spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ValueValidity => "value-validity",
-            Self::OperationContract => "operation-contract",
-            Self::FiniteReplay => "finite-replay",
-            Self::TemporalSatisfaction => "temporal-satisfaction",
-            Self::GlobalConformance => "global-conformance",
-            Self::Monitorability => "monitorability",
-            Self::LocalProjection => "local-projection",
-            Self::Refinement => "refinement",
-            Self::Realizability => "realizability",
-            Self::Composition => "composition",
-            Self::ProbabilisticSatisfaction => "probabilistic-satisfaction",
-            Self::Schedulability => "schedulability",
-        }
-    }
-
-    /// The kind `text` spells.
-    #[ix_trace_rs::string_edge]
-    pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.as_str() == text)
-    }
-}
+pub use super::entry::ClaimKind;
 
 /// FSpec FR-368 "Item kinds": a temporal item's `item_kind`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

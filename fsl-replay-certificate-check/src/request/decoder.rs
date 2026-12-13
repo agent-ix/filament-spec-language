@@ -1,6 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Request wire decoding and upper-layer replay entry adapters.
 
+/// One entry of the package reference's `dependencies` (FSpec FR-323,
+/// ADR-015 D-4): a dependency of the proved package, with its own lock
+/// `sources`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DependencyEntry {
+    identity: LibraryName,
+    sources: Vec<DefinitionSourceRef>,
+    refinement_internals: Option<Vec<CheckedRefinementInternal>>,
+}
+
+/// Assemble a dependency after the request decoder validates its identity.
+fn decoded_dependency(
+    identity: LibraryName,
+    sources: Vec<DefinitionSourceRef>,
+    refinement_internals: Option<Vec<CheckedRefinementInternal>>,
+) -> DependencyEntry {
+    DependencyEntry { identity, sources, refinement_internals }
+}
+
+impl DependencyEntry {
+    /// The library identity.
+    pub fn identity(&self) -> &LibraryName {
+        &self.identity
+    }
+    /// The dependency's own lock `sources`.
+    pub fn sources(&self) -> &[DefinitionSourceRef] {
+        &self.sources
+    }
+    /// The optional internal-step lists supplied for this dependency.
+    pub fn refinement_internals(&self) -> Option<&[CheckedRefinementInternal]> {
+        self.refinement_internals.as_deref()
+    }
+}
+
 use fsl_replay_base::identity::DefinitionSourceRefExt as _;
 use fsl_replay_base::limits::AccountingLimitsExt as _;
 use fsl_replay_base::limits::spine_limits::StageLimitsExt as _;
@@ -453,10 +487,21 @@ impl ReplayRequest {
         }
         Ok(())
     }
-    pub(crate) fn external_package_allowance(&self) -> ExternalPackageBytes {
-        ExternalPackageBytes {
-            spent: self.encoded_input_bytes as u128,
-            bound: self.replay_limits.input_bytes,
+    /// Start a ledger from this decoder's measured request and its own limit.
+    pub(crate) fn external_package_allowance(
+        &self,
+    ) -> impl Fn(usize) -> Result<(), fsl_foundation::diagnostic::LimitExceeded> {
+        let spent = std::cell::Cell::new(self.encoded_input_bytes as u128);
+        let bound = self.replay_limits.input_bytes;
+        move |length| {
+            let total = spent.get().saturating_add(length as u128);
+            spent.set(total);
+            if total > u128::from(bound) {
+                return Err(fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::ReplayInputBytes, bound, total,
+                ));
+            }
+            Ok(())
         }
     }
     pub(crate) fn model_subject_target(&self) -> Option<&ModelSubjectTarget> {
@@ -740,7 +785,7 @@ fn decode_with_target(
                 .into_iter()
                 .map(|wire: SourceRefWire| DefinitionSourceRef::from_wire(wire))
                 .collect::<Vec<_>>();
-            Ok::<_, ReplayRequestRefusal>(fsl_replay_base::request::decoded_dependency(
+            Ok::<_, ReplayRequestRefusal>(decoded_dependency(
                 identity,
                 sources,
                 entry.refinement_internals,

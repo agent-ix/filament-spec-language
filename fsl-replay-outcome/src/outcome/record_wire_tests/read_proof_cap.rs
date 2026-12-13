@@ -2,7 +2,8 @@
 //! A proof capped from bytes, as the outcome item and the instance sum see it.
 
 use fsl_replay_base::proof_result::read_proof_cap_fixtures::{basis_buffer, owner, proof, with_stream};
-use fsl_replay_base::proof_result::settling::{set_cross_check, settled_record, storage_value, SettledEvidence};
+use fsl_replay_base::proof_result::settling::storage_value;
+use fsl_replay_settle::{TerminalRecord, settle::{TerminalRecordCrossCheck, TerminalRecordSettlement}};
 use fsl_replay_base::proof_result::*;
 use fsl_foundation::BackendId;
 use fsl_foundation::RequestIndex;
@@ -27,19 +28,17 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     let source = Arc::clone(source);
     let original_basis = basis_buffer(&native);
     let before = (output.work_units(), output.output_bytes());
-    let mut record = settled_record(
+    let record = TerminalRecord::of_hybrid(
         RequestIndex::new(7),
         BackendId::new("cap-fixture"),
         native,
-        SettledEvidence::default(),
-    );
-    set_cross_check(
-        &mut record,
+        None,
+    ).expect("proof").with_cross_check(
         fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun::Ran(fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheck {
             tool: "z3".to_owned(),
             verdict: fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckVerdict::Proved,
         }),
-    );
+    ).expect("matching report");
     let record = with_stream(record);
     let stream = std::ptr::from_ref(record.load_buffering_diagnostics().unwrap().native());
     let _ = allocation_counter::measure(|| {});

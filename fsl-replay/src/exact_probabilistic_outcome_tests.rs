@@ -16,7 +16,7 @@ use filament_exact::{CancelCause, Integer, IntegerInterval, ScalarLimits};
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_replay_base::proof_result::TerminalRecord;
+use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::trace;
 
 #[trace("FR-090-AC-27", "FR-203-AC-2")]

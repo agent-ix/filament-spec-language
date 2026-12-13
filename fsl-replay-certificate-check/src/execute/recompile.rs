@@ -495,7 +495,7 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
             refinement_internals: request.refinement_internals(),
             check_mode: request.package().check_mode(),
             function_modes: &request.package().function_modes(),
-            external_package_bytes: request.external_package_allowance(),
+            external_package_bytes: &request.external_package_allowance(),
         },
         parse_calls,
     )
@@ -788,7 +788,7 @@ struct SpineUnitRun<'a> {
         &'a std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
     /// The `replay.input_bytes` allowance the closure's library packages are
     /// charged against as each is emitted.
-    external_package_bytes: spine::ExternalPackageBytes,
+    external_package_bytes: &'a dyn Fn(usize) -> Result<(), fsl_foundation::diagnostic::LimitExceeded>,
 }
 
 /// A library-package charge that crossed `replay.input_bytes` is the

@@ -53,14 +53,16 @@ use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
 };
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
-use fsl_replay_base::proof_result::settling::{
-    attach_warnings, record_provenance, refuted_record, settled_record, RetainedProvenance,
+use crate::settling::attach_warnings;
+use crate::settling::{
+    record_provenance, refuted_record, settled_record, RetainedProvenance,
     SettledEvidence,
 };
+use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, ProofBasis, RecordWarning, SettlementBasis, SharedCertificateLocus,
-    StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord, TerminalRecordRefusal,
+    StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecordRefusal,
     TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
@@ -249,8 +251,8 @@ fn record_of_value(
 #[must_use]
 pub fn move_model_diagnostics_to_terminal<T: SubjectTransition, D, E>(
     record: ModelCheckRecord<T, D>,
-    terminal: fsl_replay_base::proof_result::TerminalRecord<E>,
-) -> (ModelCheckRecord<T>, fsl_replay_base::proof_result::TerminalRecord<D>, Option<E>) {
+    terminal: crate::TerminalRecord<E>,
+) -> (ModelCheckRecord<T>, crate::TerminalRecord<D>, Option<E>) {
     let mut diagnostic = None;
     let model = match try_map_model_diagnostics(record, |original| {
         diagnostic = original;

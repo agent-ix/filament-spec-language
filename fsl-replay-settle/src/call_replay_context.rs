@@ -355,7 +355,8 @@ mod tests {
     use fsl_replay_spine::spine::{self, default_accounting, ParseRequest};
     use fsl_replay_base::witness::WitnessValue;
     use fsl_replay_base::bounds::ReplayLimits;
-    use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue};
+    use crate::TerminalRecord;
+    use fsl_replay_base::proof_result::{TerminalValue};
     use fsl_foundation::SettingLimits;
     use ix_trace_rs::trace;
 
@@ -445,11 +446,6 @@ mod tests {
         let outcome = fsl_replay_spine::spine::call::run_compiled(
             checked,
             models,
-            fsl_replay_spine::spine::call::CallSources {
-                package_name: "fixture",
-                packages: &packages,
-                model_limits: limits.spine.model,
-            },
             call,
             emitted,
             &ObjectEnvironment::default(),

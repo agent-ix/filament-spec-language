@@ -17,7 +17,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::library::LibraryName;
 #[cfg(test)]
 use crate::spine::EmittedUnit;
-pub(crate) use fsl_replay_spine::application::*;
+pub(crate) use fsl_replay_engine::application::*;
 
 #[cfg(test)]
 mod tests {

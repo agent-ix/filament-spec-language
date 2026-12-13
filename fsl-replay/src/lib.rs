@@ -589,7 +589,7 @@ pub use reference_budget::NormalizationReferenceBudget;
 #[path = "../../examples/config-version/spine_unit.rs"]
 mod reference_fixture;
 #[cfg(not(test))]
-use fsl_replay_spine::application;
+use fsl_replay_engine::application;
 pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
 pub use outcome::{
@@ -874,7 +874,7 @@ pub mod spine {
     #[cfg(test)]
     mod lifecycle {
         #[cfg(test)]
-        use fsl_replay_base::limits::spine_limits::{ExternalPackageBytes, PackageEmissionLimits};
+        use fsl_replay_base::limits::spine_limits::PackageEmissionLimits;
         pub(super) use fsl_replay_spine::spine::lifecycle::*;
         #[cfg(test)]
         use fsl_semantics::library::extension::HeldExtensions;
@@ -929,7 +929,6 @@ pub mod spine {
     #[cfg(test)]
     pub(crate) use crate::composition_fixture::{compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit};
     pub(crate) use fsl_replay_base::{
-        limits::spine_limits::ExternalPackageBytes,
         outcome::label::kernel_undefined_reason,
         result::wire::temporal::{replay_locus_wire, replay_outcome_wire, ReasonWire},
         result::wire::fairness::fairness_wire,
@@ -944,7 +943,7 @@ pub mod spine {
     };
     #[cfg(test)]
     pub(crate) use fsl_replay_spine::spine::{
-        call::{run_compiled, CallSources},
+        call::run_compiled,
     };
 }
 use fsl_replay_spine::spine_eval_api;
@@ -1088,7 +1087,7 @@ pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
-pub use fsl_replay_spine::application::{
+pub use fsl_replay_engine::application::{
     ApplicationBeginRefusal, ApplicationEnvironment, ApplicationRegistry, CallableLookupRefusal,
     CallableSelection, CheckedApplicationProgress, CheckedApplicationSession,
     CheckedClosureCompilation, CheckedClosureHandle, ClosureOwnerRefusal, NestedCallOccurrence,
@@ -1156,9 +1155,10 @@ pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use fsl_replay_spine::spine::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
+pub use fsl_replay_settle::hybrid_plugin_proof_record;
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
-    hybrid_plugin_proof_record, settle_hybrid_candidates, AdmittedHybridProcessItem,
+    settle_hybrid_candidates, AdmittedHybridProcessItem,
     AdmittedHybridProcessRequest, BudgetRefusal, CertificateRecord, CertificateStatus,
     HybridAnswer, HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule,
     HybridPlanSolveRequest, HybridPlanVerdict, HybridProcessDependency,
@@ -1407,7 +1407,7 @@ pub use crate::proof_result::cross_check_vocabulary::CrossCheckRefusal;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckRun;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckVerdict;
 pub use crate::proof_result::cross_check_vocabulary::SmtCrossCheckTool;
-pub use exact_probabilistic::{
+pub use crate::probability_certificate::witness::{
     ProbabilisticCounterexample, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
     ProbabilityWitnessPath, ProbabilityWitnessStep,
 };

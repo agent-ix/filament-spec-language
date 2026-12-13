@@ -11,7 +11,6 @@
 //! is built; the package's `lock` supplies every law the call evaluates under,
 //! the integer-division law included (FR-767).
 
-use fsl_replay_base::reference_budget::NormalizationReferenceBudgetExt as _;
 use fsl_replay_base::reference_codec::ReferenceCodecExt as _;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Meter, Outcome, Value, ValueType};
@@ -292,15 +291,12 @@ fn run_package_resolving(
         }
     };
     let encode = |value: &Value| {
-        let mut admission = match &catalog {
-            Some(catalog) => super::run_value::NormalizationReferenceBudget::snapshot(catalog),
-            None => super::run_value::NormalizationReferenceBudget::physical(),
-        };
+        let admission = catalog.as_ref().map(super::run_value::NormalizationReferenceBudget::snapshot);
         super::run_value::write_run_value(
             value,
             (world.types(), &[], &[], Some(world.enum_members())),
             references.as_ref(),
-            &mut admission,
+            admission,
             cancel,
         )
     };

@@ -32,7 +32,6 @@ use crate::spine::DependencyInputExt as _;
 use fsl_replay_base::outcome::front_end_refusal::CompileRefusalExt as _;
 use fsl_replay_base::outcome::front_end_values::ParseReportExt as _;
 pub(crate) use crate::limits::spine_limits::PackageEmissionLimits;
-use crate::limits::spine_limits::ExternalPackageBytes;
 pub(crate) use crate::outcome::front_end_values::ParseReport;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::capability_wire;
@@ -843,6 +842,7 @@ fn assembly_error_source<'a>(
 /// I1, with the package documents they were admitted from.
 #[derive(Clone, Debug, Default)]
 pub struct AdmittedModels {
+    pub(super) limits: ModelNormalizationLimits,
     models: SelectedModels,
     packages: fsl_semantics::model::intake::ModelPackageInput,
 }
@@ -980,6 +980,8 @@ impl CheckedUnit {
 /// Internal operations on [`CheckedUnit`] used by higher replay layers.
 #[doc(hidden)]
 pub trait CheckedUnitExt: Sized {
+    /// Share the checked package with its retained execution closure.
+    fn retained_package(&self) -> &Arc<pkg::CheckedPackage>;
     /// The retained v2 bytes of every resolved library, shared not copied.
     fn shared_library_packages(
         &self,
@@ -990,6 +992,10 @@ pub trait CheckedUnitExt: Sized {
 }
 
 impl CheckedUnitExt for CheckedUnit {
+    fn retained_package(&self) -> &Arc<pkg::CheckedPackage> {
+        self.shared_package()
+    }
+
     fn shared_library_packages(
         &self,
     ) -> &Arc<BTreeMap<LibraryName, pkg::EmittedPackage>> {
@@ -1729,6 +1735,7 @@ pub fn select(
             select_models(parsed, packages, limits, cancel)
         })?;
         Ok::<_, Box<CompileRefusal>>(AdmittedModels {
+            limits,
             models,
             packages: packages.clone(),
         })
@@ -1778,6 +1785,7 @@ pub(super) fn select_inventory_clause(
         Ok::<_, Box<CompileRefusal>>(models
             .with_inventory_clause(owner, clause_id, expression)
             .map(|models| AdmittedModels {
+                limits,
                 models,
                 packages: packages.clone(),
             }))
@@ -1833,6 +1841,7 @@ pub fn select_units(
             source_limits,
         )?;
         Ok::<_, Box<CompileRefusal>>(AdmittedModels {
+            limits,
             models,
             packages: packages.clone(),
         })
@@ -1926,7 +1935,7 @@ pub struct CheckControls<'a> {
     /// The allowance for the libraries' emitted packages, or `None` for a
     /// caller that charges them itself afterwards.
     #[doc(hidden)]
-    pub external_package_bytes: Option<ExternalPackageBytes>,
+    pub external_package_bytes: Option<&'a dyn Fn(usize) -> Result<(), LimitExceeded>>,
     /// Keep an attributable protocol refusal in the checked graph.
     #[doc(hidden)]
     pub continue_protocol_refusals: bool,
@@ -3590,7 +3599,7 @@ struct Resolution<'a, W> {
     extension_catalog: Option<ProfileCatalogInput<'a>>,
     /// The allowance still open for library packages, charged as each is
     /// emitted; `None` charges nothing.
-    external_package_bytes: Option<ExternalPackageBytes>,
+    external_package_bytes: Option<&'a dyn Fn(usize) -> Result<(), LimitExceeded>>,
     /// The libraries whose compile is in progress, outermost first.
     active: Vec<LibraryName>,
     /// Each library whose compile completed. A library is compiled at most
@@ -3750,23 +3759,13 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
     /// allowance, refusing before the package is read back and before any
     /// later library or the importing unit is compiled.
     fn charge_external_package(&mut self, length: usize) -> Result<(), Box<CompileRefusal>> {
-        let Some(allowance) = self.external_package_bytes.as_mut() else {
+        let Some(charge) = self.external_package_bytes else {
             return Ok(());
         };
-        allowance.spent = allowance
-            .spent
-            .saturating_add(u128::try_from(length).unwrap_or(u128::MAX));
-        if allowance.spent > u128::from(allowance.bound) {
-            return Err(Box::new(CompileRefusal::Import {
-                refusal: ImportRefusal::Limit(LimitExceeded::new(
-                    Setting::ReplayInputBytes,
-                    allowance.bound,
-                    allowance.spent,
-                )),
-                region: None,
-            }));
-        }
-        Ok(())
+        charge(length).map_err(|limit| Box::new(CompileRefusal::Import {
+            refusal: ImportRefusal::Limit(limit),
+            region: None,
+        }))
     }
 
     /// Compile supplied libraries with their own internal-list input even

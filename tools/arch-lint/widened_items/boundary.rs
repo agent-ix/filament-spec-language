@@ -27,8 +27,8 @@ const ENGINES: [&str; 8] = [
 
 #[derive(Clone)]
 pub(super) struct DependencyEdge {
-    alias: String,
-    target: String,
+    pub(super) alias: String,
+    pub(super) target: String,
     kind: DependencyKind,
     location: String,
     features: BTreeSet<String>,

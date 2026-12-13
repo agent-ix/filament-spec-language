@@ -17,7 +17,6 @@
 //! and a broken S6a invariant are internal failures ([`RunRefusal::Fault`]),
 //! never a `refused` outcome.
 
-use fsl_replay_base::reference_budget::NormalizationReferenceBudgetExt as _;
 use std::collections::BTreeMap;
 
 use crate::backends::ExecutionSupply;
@@ -45,6 +44,7 @@ use fsl_semantics::model::refusal::OfferedSelection;
 use fsl_semantics::model::state::CompositeBounds;
 use fsl_semantics::value::environment_stage::membership_failure_code;
 use ix_trace_rs::implements;
+use super::lifecycle::AdmittedModelsExt as _;
 
 use super::lifecycle as front_end;
 use super::run_value::{unit_bound_defect, ArgumentDefect, Forms, ReadStop};
@@ -909,7 +909,6 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
             Err(fault) => Box::new(RunRefusal::Fault(fault)),
         },
     };
-    let own_package = package_name.clone();
     let parse_request = front_end::ParseRequest {
         source: &source,
         path,
@@ -987,11 +986,6 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     let outcome = run_compiled_with_emission(
         &checked,
         &models,
-        CallSources {
-            package_name: &own_package,
-            packages,
-            model_limits: limits.model,
-        },
         call,
         artifact,
         objects,
@@ -1003,20 +997,6 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     Ok((outcome, read))
 }
 
-/// The compile inputs a call over an already compiled program still reads
-/// (FR-650): the package it was compiled as, and the model packages and
-/// limits its call snapshot and population universes are admitted against.
-#[derive(Clone, Copy)]
-#[doc(hidden)]
-pub struct CallSources<'a> {
-    #[doc(hidden)]
-    pub package_name: &'a str,
-    #[doc(hidden)]
-    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
-    #[doc(hidden)]
-    pub model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
-}
-
 /// Run a call against one already compiled program. The call gets fresh
 /// argument admission and evaluation accounting while reusing the checked
 /// package, emitted package and admitted model set.
@@ -1026,7 +1006,6 @@ pub struct CallSources<'a> {
 pub fn run_compiled(
     checked: &super::CheckedUnit,
     models: &super::AdmittedModels,
-    sources: CallSources<'_>,
     call: &Call,
     emitted: &super::EmittedUnit,
     objects: &ObjectEnvironment,
@@ -1037,7 +1016,6 @@ pub fn run_compiled(
     run_compiled_with_emission(
         checked,
         models,
-        sources,
         call,
         Ok(emitted),
         objects,
@@ -1053,7 +1031,6 @@ pub fn run_compiled(
 fn run_compiled_with_emission(
     checked: &super::CheckedUnit,
     models: &super::AdmittedModels,
-    sources: CallSources<'_>,
     call: &Call,
     emitted: Result<&super::EmittedUnit, Box<CompileRefusal>>,
     objects: &ObjectEnvironment,
@@ -1065,11 +1042,8 @@ fn run_compiled_with_emission(
         .member(call.backend)
         .map_err(|entry| Box::new(RunRefusal::Unsupported(entry)))?;
     let package = checked.package();
-    let CallSources {
-        package_name: _,
-        packages,
-        model_limits,
-    } = sources;
+    let packages = models.packages();
+    let model_limits = models.limits;
     let selected = select(package, &call.function)?;
     let admitted_world;
     let objects = match &call.snapshot {
@@ -1149,7 +1123,6 @@ fn run_compiled_with_emission(
     with_admitted_call(
         package,
         models,
-        sources,
         call,
         &selected,
         objects,
@@ -1228,14 +1201,38 @@ fn run_compiled_with_emission(
     )
 }
 
+/// Run the snapshot clause's checked call. The admitted arguments and their
+/// meter remain within the same operation through evaluation and conversion.
+#[doc(hidden)]
+pub fn evaluate_snapshot_call(
+    package: &CheckedPackage,
+    models: &super::AdmittedModels,
+    call: &Call,
+    objects: &ObjectEnvironment,
+    sources: &[Source],
+    meter: &mut Meter,
+    cancel: &Cancel,
+) -> Result<CallOutcome, Box<RunRefusal>> {
+    use fsl_eval::value::CheckedPackageEvaluation;
+
+    let selected = select(package, &call.function)?;
+    with_admitted_call(package, models, call, &selected, objects, cancel, |_, bound, objects, supplied| {
+        let mut supplied = supplied.lock().map_err(|_| {
+            Box::new(RunRefusal::Fault(InternalFault::new("call", "supplied-run-poisoned")))
+        })?;
+        let evaluation = package
+            .call_supplied(&selected.name, bound, objects, meter, &mut supplied)
+            .map_err(convert_call_failure)?;
+        convert_outcome(evaluation, package.checker_record(), sources)
+    })
+}
+
 /// Admit a checked call's arguments under their actual model owners and one
 /// supplied-value run, then let the caller execute before choosing a wire form.
 #[allow(clippy::too_many_arguments)]
-#[doc(hidden)]
-pub fn with_admitted_call<T>(
+fn with_admitted_call<T>(
     package: &CheckedPackage,
     models: &super::AdmittedModels,
-    sources: CallSources<'_>,
     call: &Call,
     selected: &Selected<'_>,
     objects: &ObjectEnvironment,
@@ -1247,11 +1244,9 @@ pub fn with_admitted_call<T>(
         &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
     ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<T, Box<RunRefusal>> {
-    let CallSources {
-        package_name: own_package,
-        packages,
-        model_limits,
-    } = sources;
+    let own_package = package.checked().package_name();
+    let packages = models.packages();
+    let model_limits = models.limits;
     let bound_world;
     let objects = if call.snapshot.is_some() {
         bound_world = bind_snapshot_populations(
@@ -1327,13 +1322,12 @@ pub fn with_admitted_call<T>(
         }
     };
     let encode_value = |value: &Value| {
-        let mut admission = match &reference_catalog {
-            Some(_) => super::run_value::NormalizationReferenceBudget::source(
+        let admission = reference_catalog.as_ref().map(|_| {
+            super::run_value::NormalizationReferenceBudget::source(
                 models.selected_models(),
                 fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceResult,
-            ),
-            None => super::run_value::NormalizationReferenceBudget::physical(),
-        };
+            )
+        });
         super::run_value::write_run_value(
             value,
             (
@@ -1343,7 +1337,7 @@ pub fn with_admitted_call<T>(
                 None,
             ),
             references.as_ref(),
-            &mut admission,
+            admission,
             cancel,
         )
     };

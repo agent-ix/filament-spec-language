@@ -35,6 +35,8 @@ pub struct WidenedRow {
     pub item: String,
     /// The higher split package, or facade holding a higher-ranked caller.
     pub caller: String,
+    /// Additional caller packages measured for this exact item.
+    pub also_called_by: Vec<String>,
 }
 
 /// One parsed source file of a package and its module path.
@@ -47,6 +49,7 @@ struct Source {
 #[derive(Default)]
 struct Scan {
     hidden: BTreeSet<Vec<String>>,
+    verdicts: BTreeSet<Vec<String>>,
     /// Members of an extension trait and the lexical scopes that import it.
     traits: BTreeMap<Vec<String>, BTreeSet<String>>,
     extensions: BTreeMap<Vec<String>, BTreeSet<Vec<String>>>,
@@ -144,10 +147,18 @@ fn check_items(
     let mut facade_scan = Scan::default();
     let mut reexports = BTreeMap::new();
     for (name, package) in packages {
-        if name != facade && !name.starts_with(&prefix) {
+        if name != facade && !name.starts_with(&prefix)
+            && !package.dependencies.iter().any(|edge| edge.target.starts_with(&prefix)) {
             continue;
         }
-        let scan = scan(&name.replace('-', "_"), &package.root)?;
+        let externs = package.dependencies.iter()
+            .filter(|edge| edge.target.starts_with(&prefix))
+            .map(|edge| (edge.alias.replace('-', "_"), edge.target.replace('-', "_")))
+            .collect();
+        let mut scan = scan_with_dependencies(&name.replace('-', "_"), &package.root, false, &externs)?;
+        if !name.starts_with(&prefix) {
+            scan.hidden.clear();
+        }
         reexports.extend(scan.aliases.clone());
         reexports.extend(scan.reexports.clone());
         if name == facade {
@@ -248,6 +259,29 @@ fn check_items(
             .checked_sub(2)
             .and_then(|index| item.get(index))
             .is_some_and(|owner| owner.starts_with(char::is_uppercase));
+        if definer.and_then(|name| scans.get(name)).is_some_and(|scan| scan.verdicts.contains(&item)) {
+            problems.push(format!("{}: a widened constructor returns a verdict", row.item));
+        }
+        let mut allowed = BTreeSet::from([row.caller.as_str()]);
+        for caller in &row.also_called_by {
+            if !allowed.insert(caller.as_str()) || !packages.contains_key(caller)
+                || definer == Some(caller) {
+                problems.push(format!("{}: invalid additional caller {caller}", row.item));
+            }
+        }
+        for (name, scan) in scans.iter().map(|(n,s)| (n.as_str(),s))
+            .chain(std::iter::once((facade, &facade_scan))) {
+            if definer.is_some_and(|owner| owner == name) || allowed.contains(name) || (name == facade && exported) {
+                continue;
+            }
+            let owner = &item[..item.len().saturating_sub(1)];
+            let names_owner = member && (scan.imported.iter().any(|path| follow(&reexports, path) == owner)
+                || scan.callers.values().any(|references| references.calls(owner, false)));
+            if scan.imported.iter().any(|path| follow(&reexports, path) == item)
+                || scan.callers.values().any(|references| references.calls(&item, names_owner)) {
+                problems.push(format!("{}: unlisted caller {name}", row.item));
+            }
+        }
         let called = if row.caller == facade {
             facade_callers.iter().any(|(caller_rank, references)| {
                 definer_rank.is_some_and(|definer| caller_rank > definer)
@@ -349,6 +383,7 @@ pub(crate) fn test_support_facade(
         // This separate contract forbids facade exports even behind cfg.
         item.attrs.clear();
         Collector {
+            externs: &BTreeMap::new(),
             include_gated: true,
             krate: &krate,
             module: absolute,
@@ -370,6 +405,7 @@ pub(crate) fn test_support_facade(
         let mut caller = module.clone();
         caller.push(function.sig.ident.to_string());
         Collector {
+            externs: &BTreeMap::new(),
             include_gated: true,
             krate: &krate,
             module: absolute,
@@ -532,12 +568,17 @@ fn sources(source_root: &Path, include_gated: bool) -> Result<Vec<Source>, Strin
     Ok(sources)
 }
 
-fn scan(krate: &str, root: &Path) -> Result<Scan, String> {
-    scan_sources(krate, root, false)
-}
-
 #[implements("FR-059-AC-25")]
 fn scan_sources(krate: &str, root: &Path, include_gated: bool) -> Result<Scan, String> {
+    scan_with_dependencies(krate, root, include_gated, &BTreeMap::new())
+}
+
+fn scan_with_dependencies(
+    krate: &str,
+    root: &Path,
+    include_gated: bool,
+    externs: &BTreeMap<String, String>,
+) -> Result<Scan, String> {
     let mut scan = Scan::default();
     for source in sources(&root.join("src"), include_gated)? {
         let mut module = vec![krate.to_owned()];
@@ -545,6 +586,7 @@ fn scan_sources(krate: &str, root: &Path, include_gated: bool) -> Result<Scan, S
         let mut bindings = Bindings::default();
         bindings.visit_file(&source.file);
         Collector {
+            externs,
             include_gated,
             krate,
             module,
@@ -607,6 +649,7 @@ fn doc_hidden(attributes: &[syn::Attribute]) -> bool {
 }
 
 struct Collector<'a> {
+    externs: &'a BTreeMap<String, String>,
     include_gated: bool,
     krate: &'a str,
     module: Vec<String>,
@@ -634,7 +677,7 @@ impl Collector<'_> {
                 module.pop();
                 module
             }
-            _ => vec![first.clone()],
+            _ => vec![self.externs.get(first).unwrap_or(first).clone()],
         };
         let mut rest = rest;
         while let Some((_, tail)) = rest.split_first().filter(|(next, _)| *next == "super") {
@@ -691,7 +734,44 @@ macro_rules! scoped {
     )*};
 }
 
+/// Inspect owned return positions, including nested wrappers and Self.
+fn verdict_result(output: &syn::ReturnType, owner: Option<&str>, bindings: &BTreeMap<String, Vec<String>>) -> bool {
+    struct Owned<'a> {
+        bindings: &'a BTreeMap<String, Vec<String>>,
+        owner: Option<&'a str>,
+        found: bool,
+    }
+    impl<'ast> Visit<'ast> for Owned<'_> {
+        fn visit_type_reference(&mut self, _: &'ast syn::TypeReference) {}
+
+        fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
+            if let Some(last) = ty.path.segments.last() {
+                let name = last.ident.to_string();
+                let actual = if name == "Self" { self.owner.unwrap_or("") } else { &name };
+                let actual = self.bindings.get(actual).and_then(|p| p.last()).map_or(actual, String::as_str);
+                self.found |= matches!(actual, "TerminalRecord" | "TerminalStorage"
+                    | "ModelCheckRecord" | "ZoneCheckRecord" | "StateGraphRecord"
+                    | "HyperRecord" | "StatisticalRecord" | "StepSimulationSettlement");
+            }
+            syn::visit::visit_type_path(self, ty);
+        }
+    }
+    let mut owned = Owned { owner, bindings, found: false };
+    owned.visit_return_type(output);
+    owned.found
+}
+
 impl<'ast> Visit<'ast> for Collector<'_> {
+    fn visit_signature(&mut self, signature: &'ast syn::Signature) {
+        let mut path = self.module.clone();
+        path.extend(self.owner.clone());
+        path.push(signature.ident.to_string());
+        if self.scan.hidden.contains(&path)
+            && verdict_result(&signature.output, self.owner.as_deref(), &self.bindings) {
+            self.scan.verdicts.insert(path);
+        }
+        syn::visit::visit_signature(self, signature);
+    }
     declared! {
         visit_item_fn: syn::ItemFn, item.sig.ident;
         visit_item_enum: syn::ItemEnum, item.ident;
@@ -715,6 +795,9 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             .iter()
             .filter_map(|member| match member {
                 syn::TraitItem::Fn(function) if self.include_gated || !walk::test_only(&function.attrs) => {
+                    if verdict_result(&function.sig.output, None, &self.bindings) {
+                        self.scan.verdicts.insert(path.clone());
+                    }
                     Some(function.sig.ident.to_string())
                 }
                 syn::TraitItem::Const(constant) if self.include_gated || !walk::test_only(&constant.attrs) => {
@@ -818,6 +901,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             // A bare `child::Item` path in a `use` names a child module.
             let child = written.first().is_some_and(|first| {
                 !matches!(first.as_str(), "crate" | "self" | "super")
+                    && !self.externs.contains_key(first)
                     && !first.starts_with(self.krate.split('_').next().unwrap_or(self.krate))
             });
             let target = if child {
@@ -952,12 +1036,52 @@ mod tests {
             .map(|(item, caller)| WidenedRow {
                 item: (*item).to_owned(),
                 caller: (*caller).to_owned(),
+                also_called_by: Vec::new(),
             })
             .collect();
         check(dir.path(), "app", &ranks, &BTreeMap::new(), &rows).unwrap()
     }
 
     const ROW: (&str, &str) = ("app_base::hex_bytes", "app-engine");
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn widened_caller_list_excludes_other_direct_consumers() {
+        let dir = fixture("", BASE, ENGINE, "app-base = {}\n");
+        write(dir.path(), "tool/src/lib.rs",
+            "use app_base::hex_bytes as build; fn run() { build(); }");
+        let found = problems(&dir, &[ROW]);
+        assert!(found.iter().any(|line| line.contains("app_base::hex_bytes")
+            && line.contains("unlisted caller tool")), "{found:?}");
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25", "FR-289-AC-3")]
+    fn widened_verdict_constructor_is_forbidden_even_with_a_named_caller() {
+        let base = "pub struct TerminalRecord; #[doc(hidden)] pub fn mint() -> Option<TerminalRecord> { Some(TerminalRecord) }";
+        let dir = fixture("", base, "fn read() { app_base::mint(); }", "");
+        let found = problems(&dir, &[("app_base::mint", "app-engine")]);
+        assert!(found.iter().any(|line| line.contains("app_base::mint")
+            && line.contains("verdict")), "{found:?}");
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
+    fn caller_imports_resolve_dependency_renames_in_the_declaring_package() {
+        let dir = fixture("", BASE, ENGINE, "local = { package = \"app-base\" }\n");
+        write(dir.path(), "tool/src/lib.rs", "pub use local::hex_bytes as other;");
+        let found = problems(&dir, &[ROW]);
+        assert!(found.iter().any(|line| line.contains("unlisted caller tool")), "{found:?}");
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25", "FR-289-AC-3")]
+    fn a_local_import_cannot_rename_a_verdict_out_of_the_guard() {
+        let base = "use crate::TerminalRecord as R; pub struct TerminalRecord; #[doc(hidden)] pub fn mint() -> Box<R> { todo!() }";
+        let dir = fixture("", base, "fn run() { app_base::mint(); }", "");
+        let found = problems(&dir, &[("app_base::mint", "app-engine")]);
+        assert!(found.iter().any(|line| line.contains("returns a verdict")), "{found:?}");
+    }
 
     fn facade_problems(
         dir: &tempfile::TempDir,
@@ -972,6 +1096,7 @@ mod tests {
         let row = WidenedRow {
             item: base_item.to_owned(),
             caller: "app".to_owned(),
+                also_called_by: Vec::new(),
         };
         check(dir.path(), "app", &ranks, &facade_ranks, &[row]).unwrap()
     }
@@ -1211,6 +1336,7 @@ mod tests {
             let rows = ["app_base::WireExt", "app_base::read"].map(|name| WidenedRow {
                 item: name.to_owned(),
                 caller: "app".to_owned(),
+                also_called_by: Vec::new(),
             });
             check(dir.path(), "app", &ranks, &prefixes, &rows).unwrap()
         };

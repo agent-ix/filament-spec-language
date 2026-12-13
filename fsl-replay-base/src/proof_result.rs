@@ -1844,13 +1844,19 @@ impl TerminalValue {
     );
 }
 
+/// Provider records have no settlement write authority.
+pub type TerminalRecord<D = RecordedDiagnosticStream> = TerminalStorage<std::convert::Infallible, D>;
+/// Provider record parts retain the same authority across projection.
+pub type TerminalRecordParts<D = RecordedDiagnosticStream> = TerminalStorageParts<std::convert::Infallible, D>;
+
 /// One requested item's FR-331 terminal record: its `request_index` and its
 /// result value. A backend reports exactly one per `request_index`
 /// (ADR-013 O-24), and a consumer joins on the index, never on text.
 ///
 /// filament:canonical
 #[derive(Debug)]
-pub struct TerminalRecord<D = RecordedDiagnosticStream> {
+pub struct TerminalStorage<A, D = RecordedDiagnosticStream> {
+    authority: std::marker::PhantomData<fn(A) -> A>,
     request_index: RequestIndex,
     /// The producing backend, present when this record was settled from a
     /// replay result through the public constructor.  Legacy provider-side
@@ -1900,7 +1906,8 @@ pub struct TerminalRecord<D = RecordedDiagnosticStream> {
 /// The non-value fields of a terminal record, moved out without copying its
 /// diagnostic, warning, replay, or certificate owners.
 #[derive(Debug)]
-pub struct TerminalRecordParts<D = RecordedDiagnosticStream> {
+pub struct TerminalStorageParts<A, D = RecordedDiagnosticStream> {
+    authority: std::marker::PhantomData<fn(A) -> A>,
     request_index: RequestIndex,
     backend: Option<BackendId>,
     cross_check: Option<CrossCheckRun>,
@@ -1924,12 +1931,13 @@ pub struct TerminalRecordParts<D = RecordedDiagnosticStream> {
     backend_basis: Option<ReferenceOutput>,
 }
 
-impl<D> TerminalRecordParts<D> {
+impl<A, D> TerminalStorageParts<A, D> {
     /// Put a transformed terminal value back with every original record field.
     #[implements("FR-226-AC-16")]
     #[must_use]
-    pub fn with_value(self, value: TerminalValue) -> TerminalRecord<D> {
-        TerminalRecord {
+    pub fn with_value(self, value: TerminalValue) -> TerminalStorage<A, D> {
+        TerminalStorage {
+            authority: std::marker::PhantomData,
             request_index: self.request_index,
             backend: self.backend,
             value,
@@ -1955,13 +1963,14 @@ impl<D> TerminalRecordParts<D> {
         }
     }
 }
-impl<D> TerminalRecord<D> {
+impl<A, D> TerminalStorage<A, D> {
     /// Consume this record into its terminal value and the untouched fields
     /// that preserve its request identity, warnings, diagnostics and evidence.
     #[implements("FR-226-AC-16")]
     #[must_use]
-    pub fn into_parts(self) -> (TerminalRecordParts<D>, TerminalValue) {
+    pub fn into_parts(self) -> (TerminalStorageParts<A, D>, TerminalValue) {
         let Self {
+            authority: _,
             request_index,
             backend,
             value,
@@ -1986,7 +1995,8 @@ impl<D> TerminalRecord<D> {
             backend_basis,
         } = self;
         (
-            TerminalRecordParts {
+            TerminalStorageParts {
+                authority: std::marker::PhantomData,
                 request_index,
                 backend,
                 cross_check,
@@ -2029,8 +2039,9 @@ impl<D> TerminalRecord<D> {
     pub fn try_map_load_buffering_diagnostics<E, F>(
         self,
         convert: impl FnOnce(Option<D>) -> Result<Option<E>, (Option<D>, F)>,
-    ) -> Result<TerminalRecord<E>, (Self, F)> {
+    ) -> Result<TerminalStorage<A, E>, (Self, F)> {
         let Self {
+            authority: _,
             request_index,
             backend,
             value,
@@ -2055,7 +2066,8 @@ impl<D> TerminalRecord<D> {
             backend_basis,
         } = self;
         match convert(load_buffering_diagnostics) {
-            Ok(load_buffering_diagnostics) => Ok(TerminalRecord {
+            Ok(load_buffering_diagnostics) => Ok(TerminalStorage {
+                authority: std::marker::PhantomData,
                 request_index,
                 backend,
                 value,
@@ -2081,6 +2093,7 @@ impl<D> TerminalRecord<D> {
             }),
             Err((load_buffering_diagnostics, original)) => Err((
                 Self {
+                    authority: std::marker::PhantomData,
                     request_index,
                     backend,
                     value,
@@ -2188,7 +2201,7 @@ impl RecordingObservationStorage {
     }
 }
 
-impl TerminalRecord {
+impl<A> TerminalStorage<A> {
     /// Retain the backend transition spelling of the original native cause.
     #[must_use]
     #[implements("FR-940-AC-61")]
@@ -2271,6 +2284,7 @@ impl TerminalRecord {
             }
         }
         Ok(Self {
+            authority: std::marker::PhantomData,
             request_index,
             backend: Some(backend),
             value: TerminalValue::Refuted,
@@ -2483,6 +2497,7 @@ impl TerminalRecord {
             return None;
         }
         Some(Self {
+            authority: std::marker::PhantomData,
             request_index,
             backend: None,
             value,
@@ -2517,6 +2532,7 @@ impl TerminalRecord {
         diagnostic: CatalogCode,
     ) -> Self {
         Self {
+            authority: std::marker::PhantomData,
             request_index,
             backend: None,
             value: TerminalValue::Declined { cause, code },
@@ -2574,6 +2590,7 @@ impl TerminalRecord {
         detail: serde_json::Map<String, serde_json::Value>,
     ) -> Self {
         Self {
+            authority: std::marker::PhantomData,
             request_index,
             backend,
             value: TerminalValue::Unsupported(UnavailabilityCause::Disposition),
@@ -2622,6 +2639,7 @@ impl TerminalRecord {
         detail: serde_json::Map<String, serde_json::Value>,
     ) -> Self {
         Self {
+            authority: std::marker::PhantomData,
             request_index,
             backend,
             value: TerminalValue::Declined {
@@ -2677,6 +2695,7 @@ impl TerminalRecord {
     /// backend and the failure's diagnostic.
     pub fn disposition_failed(request_index: RequestIndex, diagnostic: CatalogCode) -> Self {
         Self {
+            authority: std::marker::PhantomData,
             request_index,
             backend: None,
             value: TerminalValue::Failed,
@@ -2953,6 +2972,7 @@ impl TerminalRecord {
         detail.insert("kind".to_owned(), "temporal-satisfaction".into());
         detail.insert("requirement".to_owned(), "hybrid-dynamics".into());
         Self {
+            authority: std::marker::PhantomData,
             request_index,
             backend: None,
             value: TerminalValue::Unsupported(UnavailabilityCause::HybridProviderAbsent),
@@ -2991,6 +3011,7 @@ impl TerminalRecord {
         detail: serde_json::Map<String, serde_json::Value>,
     ) -> Self {
         Self {
+            authority: std::marker::PhantomData,
             request_index,
             backend: Some(backend),
             value: TerminalValue::Unsupported(UnavailabilityCause::Disposition),
@@ -3024,6 +3045,7 @@ impl TerminalRecord {
         detail.insert("kind".to_owned(), "temporal-satisfaction".into());
         detail.insert("backend".to_owned(), backend.as_str().into());
         Self {
+            authority: std::marker::PhantomData,
             request_index,
             backend: Some(backend),
             value: TerminalValue::Unsupported(UnavailabilityCause::Disposition),
@@ -3057,6 +3079,14 @@ impl TerminalRecord {
         backend: BackendId,
         value: TerminalValue,
     ) -> Self {
+        Self::with_optional_backend(request_index, Some(backend), value)
+    }
+
+    fn with_optional_backend(
+        request_index: RequestIndex,
+        backend: Option<BackendId>,
+        value: TerminalValue,
+    ) -> Self {
         let invalid_not_markov = value.invalid_not_markov();
         let value = if invalid_not_markov {
             TerminalValue::Failed
@@ -3072,8 +3102,9 @@ impl TerminalRecord {
             TerminalValue::Unsupported(UnavailabilityCause::Disposition)
         );
         Self {
+            authority: std::marker::PhantomData,
             request_index,
-            backend: Some(backend),
+            backend,
             value,
             replay: None,
             protocol_analysis_key: None,
@@ -3115,6 +3146,7 @@ impl TerminalRecord {
     fn from_value(request_index: RequestIndex, value: TerminalValue) -> Self {
         let invalid_not_markov = value.invalid_not_markov();
         Self {
+            authority: std::marker::PhantomData,
             request_index,
             backend: None,
             value: if invalid_not_markov {
@@ -3410,6 +3442,7 @@ impl TerminalRecord {
             TerminalValue::Shared(shared)
         };
         Ok(Self {
+            authority: std::marker::PhantomData,
             request_index: self.request_index,
             backend,
             value,
@@ -3574,22 +3607,22 @@ pub enum TerminalRecordRefusal {
 ///
 /// filament:canonical
 #[derive(Debug)]
-pub struct ProofResultEnvelope<'a> {
+pub struct ProofResultEnvelope<'a, A = std::convert::Infallible> {
     category: Category,
-    record: &'a TerminalRecord,
-    source: &'a BackendProviderSource,
+    record: &'a TerminalStorage<A>,
+    source: &'a BackendProviderSource<A>,
     backend: BackendId,
     inconclusive_cause: Option<ReportedInconclusiveCause<'a>>,
 }
 
-impl ProofResultEnvelope<'_> {
+impl<A> ProofResultEnvelope<'_, A> {
     /// The item's ADR-013 O-16 category.
     pub fn category(&self) -> Category {
         self.category
     }
 
     /// The FR-331 terminal record this category was read from.
-    pub fn record(&self) -> &TerminalRecord {
+    pub fn record(&self) -> &TerminalStorage<A> {
         self.record
     }
 
@@ -3652,11 +3685,11 @@ pub enum ProofResultRefusal {
 /// vocabulary member: the version check belongs to a byte reader, and none
 /// exists yet.
 #[derive(Debug)]
-pub struct BackendProviderSource {
+pub struct BackendProviderSource<A = std::convert::Infallible> {
     /// The provider identity, as the FR-331 manifest states it.
     pub backend_identity: String,
     /// The per-item terminal records this envelope reports.
-    pub items: Vec<TerminalRecord>,
+    pub items: Vec<TerminalStorage<A>>,
 }
 
 test_support_public!(pub(crate),
@@ -3667,8 +3700,8 @@ test_support_public!(pub(crate),
 /// understate an oversized item list past the bound (B3).
 #[implements("FR-069-AC-4", "FR-226-AC-6")]
 #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-80")]
-fn measured_encoded_bytes(
-    source: &BackendProviderSource,
+fn measured_encoded_bytes<A>(
+    source: &BackendProviderSource<A>,
     limits: ReplayLimits,
 ) -> Result<u128, ProofResultRefusal> {
     struct Admission {
@@ -3733,10 +3766,10 @@ fn measured_encoded_bytes(
 #[implements("FR-069-AC-4", "FR-226-AC-6")]
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-331-AC-81")]
-pub fn read_backend_provider_envelope(
-    source: &BackendProviderSource,
+pub fn read_backend_provider_envelope<A>(
+    source: &BackendProviderSource<A>,
     limits: ReplayLimits,
-) -> Result<Vec<ProofResultEnvelope<'_>>, ProofResultRefusal> {
+) -> Result<Vec<ProofResultEnvelope<'_, A>>, ProofResultRefusal> {
     read_backend_provider_envelope_in_context(source, limits, None)
 }
 
@@ -3745,20 +3778,20 @@ pub fn read_backend_provider_envelope(
 /// # Errors
 /// Retains reader bound/storage errors and typed diagnostic context refusals.
 #[implements("FR-069-AC-4", "FSpec-FR-331-AC-81")]
-pub fn read_backend_provider_envelope_with_diagnostics<'a>(
-    source: &'a BackendProviderSource,
+pub fn read_backend_provider_envelope_with_diagnostics<'a, A>(
+    source: &'a BackendProviderSource<A>,
     limits: ReplayLimits,
     context: &DiagnosticReadContext<'_>,
-) -> Result<Vec<ProofResultEnvelope<'a>>, ProofResultRefusal> {
+) -> Result<Vec<ProofResultEnvelope<'a, A>>, ProofResultRefusal> {
     read_backend_provider_envelope_in_context(source, limits, Some(context))
 }
 
 #[implements("FR-069-AC-4", "FSpec-FR-331-AC-81")]
-fn read_backend_provider_envelope_in_context<'a>(
-    source: &'a BackendProviderSource,
+fn read_backend_provider_envelope_in_context<'a, A>(
+    source: &'a BackendProviderSource<A>,
     limits: ReplayLimits,
     context: Option<&DiagnosticReadContext<'_>>,
-) -> Result<Vec<ProofResultEnvelope<'a>>, ProofResultRefusal> {
+) -> Result<Vec<ProofResultEnvelope<'a, A>>, ProofResultRefusal> {
     // The bound check happens strictly first: nothing below this point
     // touches `source.items` until it has passed.
     let actual = measured_encoded_bytes(source, limits)?;
@@ -3889,14 +3922,14 @@ fn validate_provider_diagnostic_context<'a>(
     Ok(())
 }
 
-impl ProofResultEnvelope<'_> {
+impl<A> ProofResultEnvelope<'_, A> {
     /// Borrow the one source retained by every envelope, preserving original
     /// terminal causes and permitting repeated reads without cloning records.
     /// An empty slice has no source; envelopes assembled from different reads
     /// are refused by source identity.
     pub fn to_source<'a>(
-        envelopes: &[ProofResultEnvelope<'a>],
-    ) -> Result<&'a BackendProviderSource, EnvelopeSourceRefusal> {
+        envelopes: &[ProofResultEnvelope<'a, A>],
+    ) -> Result<&'a BackendProviderSource<A>, EnvelopeSourceRefusal> {
         let first = envelopes.first().ok_or(EnvelopeSourceRefusal::Empty)?;
         if envelopes
             .iter()
@@ -3933,7 +3966,7 @@ pub use read_proof_cap::tests as read_proof_cap_fixtures;
 pub use warning_retention::tests as warning_retention_fixtures;
 
 #[cfg(feature = "test-support")]
-impl TerminalRecord {
+impl<A> TerminalStorage<A> {
     /// Select the backend presence for a settlement test fixture.
     pub fn set_fixture_backend(&mut self, backend: Option<BackendId>) {
         self.backend = backend;

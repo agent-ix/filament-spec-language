@@ -90,13 +90,43 @@ type RunValueDeclarations<'a> = (
     Option<&'a filament_semantic_value::enumeration::EnumMemberIndex>,
 );
 
+/// With no catalog a run can encode plain values but must reject every reference.
+#[derive(Default)]
+struct PlainValueBudget(PhysicalReferenceBudget);
+
+impl Reservation for PlainValueBudget {
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        self.0.reserve(bytes)
+    }
+}
+
+impl IntegerDecimalBudget for PlainValueBudget {
+    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        self.0.work(units)
+    }
+}
+
+impl fsl_eval::simulation::model::ModelKeyBudget for PlainValueBudget {
+    fn integer(&mut self, _: &filament_exact::Integer) -> Result<(), ReservationDenied> {
+        self.work(1)
+    }
+}
+
+impl fsl_eval::simulation::model::RunValueBudget for PlainValueBudget {
+    fn begin_reference(&mut self, _: &filament_exact::ObjectReference) -> Result<(), ModelKeyError> {
+        Err(ModelKeyError::Unsupported("reference has no admitted normalization owner"))
+    }
+    fn end_reference(&mut self) {}
+}
+
 pub(crate) fn write_run_value(
     value: &filament_exact::Value,
     declarations: RunValueDeclarations<'_>,
     codec: Option<&crate::reference_codec::ReferenceCodec<'_, '_, '_>>,
-    budget: &mut NormalizationReferenceBudget<'_>,
+    mut admission: Option<NormalizationReferenceBudget<'_>>,
     cancel: &filament_exact::Cancel,
 ) -> Result<serde_json::Value, super::WriteStop> {
+    let mut plain = PlainValueBudget::default();
     let (types, enums, variants, enum_members) = declarations;
     let written = fsl_eval::simulation::model::run_value_bytes(
         value,
@@ -109,7 +139,10 @@ pub(crate) fn write_run_value(
                 input_bytes: u64::MAX,
             },
         ),
-        budget,
+        match &mut admission {
+            Some(owner) => owner,
+            None => &mut plain,
+        },
         cancel,
     );
     cancel.poll();
@@ -118,7 +151,7 @@ pub(crate) fn write_run_value(
             super::super::RunRefusal::Cancelled(cause),
         )));
     }
-    if let Some(refusal) = take_normalization_refusal(budget) {
+    if let Some(refusal) = admission.as_mut().and_then(take_normalization_refusal) {
         return Err(super::WriteStop::Refusal(refusal));
     }
     let written = written.map_err(|source| {
@@ -129,6 +162,10 @@ pub(crate) fn write_run_value(
             },
         ))))
     })?;
+    let budget: &mut dyn IntegerDecimalBudget = match &mut admission {
+        Some(owner) => owner,
+        None => &mut plain,
+    };
     let result = match codec {
         Some(codec) => codec.encode_value_bytes(&written, budget, cancel, usize::MAX),
         None => {
@@ -141,7 +178,7 @@ pub(crate) fn write_run_value(
             super::super::RunRefusal::Cancelled(cause),
         )));
     }
-    if let Some(refusal) = take_normalization_refusal(budget) {
+    if let Some(refusal) = admission.as_mut().and_then(take_normalization_refusal) {
         return Err(super::WriteStop::Refusal(refusal));
     }
     result.map_err(|cause| super::WriteStop::Refusal(reference_refusal(cause)))

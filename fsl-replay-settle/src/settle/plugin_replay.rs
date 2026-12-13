@@ -18,8 +18,9 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
-use fsl_replay_base::proof_result::settling::{settled_record, SettledEvidence};
-use fsl_replay_base::proof_result::{InconclusiveCause, TerminalRecord, TerminalValue};
+use crate::settling::{settled_record, SettledEvidence};
+use crate::TerminalRecord;
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 use fsl_replay_engine::execute::{process_provider_obligation, BoundEntries};
 use fsl_replay_base::identity::{DeclaredDomain, DefinitionSourceRef};
 use fsl_replay_base::limits::spine_limits::is_replay_wire_stage_setting;

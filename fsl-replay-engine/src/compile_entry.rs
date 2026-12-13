@@ -7,7 +7,7 @@ use fsl_replay_spine::spine::lifecycle::EmittedUnitExt as _;
 use fsl_semantics::model::intake::ModelPackageInput;
 
 use fsl_replay_spine::admitted::{context_of, AdmittedContext, AdmittedRefusal};
-use fsl_replay_spine::application::{retain_compiled_closure, CheckedClosureCompilation};
+use crate::application::{retain_compiled_closure, CheckedClosureCompilation};
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_spine::spine::compile::{CompileRequest, CompileUnit};
 use fsl_replay_base::limits::spine_limits::StageLimits;
@@ -31,9 +31,10 @@ pub fn acquire_checked_closure(
     limits: StageLimits,
     replay_limits: ReplayLimits,
 ) -> Result<CheckedClosureCompilation, AdmittedRefusal> {
-    compilation::acquire_checked_closure::<UseEmissionBudget>(
+    let compiled = recompile_request::<UseEmissionBudget>(CompileRequest::new(
         unit, packages, dependencies, limits, replay_limits,
-    )
+    ))?;
+    retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package)
 }
 
 /// Compile the request as [`compile_package`] does and return the

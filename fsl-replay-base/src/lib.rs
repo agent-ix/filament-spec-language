@@ -1,6 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![forbid(unsafe_code)]
 //! ADR-039 rank 0: replay envelopes, shared vocabulary and wire codecs.
+//!
+//! Only a request decoder may construct an admitted dependency.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-071-AC-9")]
+//! fn unchecked_dependency() { use fsl_replay_base::request::decoded_dependency; }
+//! ```
+//!
+//! Unvalidated bytes cannot be wrapped as a canonical subsystem document.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-059-AC-25")]
+//! fn unchecked_certificate() {
+//!     use fsl_replay_base::exact_probabilistic::{ProbabilitySubsystemCertificate as C, ProbabilitySubsystemCertificateExt};
+//!     let _ = C::from_canonical_bytes(Box::from([0u8]));
+//! }
+//! ```
 
 #[cfg(test)]
 extern crate self as fsl_replay_base;

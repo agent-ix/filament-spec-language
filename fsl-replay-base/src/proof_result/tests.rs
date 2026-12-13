@@ -230,7 +230,7 @@ fn a_disposition_an_engine_refused_names_the_engine() {
     }
 }
 
-pub fn source(items: Vec<TerminalRecord>) -> BackendProviderSource {
+pub fn source<A>(items: Vec<TerminalStorage<A>>) -> BackendProviderSource<A> {
     BackendProviderSource {
         backend_identity: "kani-backend-1".to_owned(),
         items,

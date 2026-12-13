@@ -6,8 +6,8 @@ use crate::retention_fixtures::{
     original, owner, reduction_buffer, uncertified_proof,
 };
 use fsl_replay_settle::settle::settlement::TerminalRecordSettlement;
-use fsl_replay_base::proof_result::settling::{settled_record, SettledEvidence};
 use fsl_replay_base::proof_result::*;
+use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::trace;
@@ -23,7 +23,7 @@ fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
     };
     use crate::outcome::OutcomeItem;
     use fsl_foundation::RequestIndex;
-    use fsl_replay_base::proof_result::TerminalRecord;
+    use fsl_replay_settle::TerminalRecord;
     let mut output = owner(65536);
     let (left, right) = original()
         .try_split_for_retention(&mut output)
@@ -86,7 +86,8 @@ fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
 fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
     use crate::outcome::OutcomeItem;
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_base::proof_result::{Certification, TerminalRecord, TerminalRecordRefusal};
+    use fsl_replay_settle::TerminalRecord;
+    use fsl_replay_base::proof_result::{Certification, TerminalRecordRefusal};
     use fsl_replay_base::proof_result::axes::OutcomeAxes;
     // Public storage may wrap a scalar even though the splitting policy
     // keeps it inline. Admit those fixture sources on the same real owner
@@ -122,15 +123,15 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
     assert_eq!(wire["result"], "proved");
     assert_eq!(wire["certification"], "certified");
 
-    let record = settled_record(
+    let record = TerminalRecord::of_hybrid(
         RequestIndex::new(1),
         BackendId::new("backend"),
         retained(
             TerminalValue::Unsupported(UnavailabilityCause::Disposition),
             &mut output,
         ),
-        SettledEvidence::default(),
-    );
+        None,
+    ).expect("non-refuted outcome");
     assert!(record.settled_by_disposition());
     assert!(
         record.diagnostic().is_some(),
@@ -180,13 +181,13 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
 fn certification_policy_retains_basis_once_and_wire_view_keeps_same_source() {
     use crate::outcome::OutcomeItem;
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_base::proof_result::TerminalRecord;
-    let record = Box::new(settled_record(
+    use fsl_replay_settle::TerminalRecord;
+    let record = Box::new(TerminalRecord::of_hybrid(
         RequestIndex::new(3),
         BackendId::new("backend"),
         uncertified_proof(),
-        SettledEvidence::default(),
-    ));
+        None,
+    ).expect("uncertified proof"));
     let address = record.as_ref() as *const TerminalRecord;
     let basis = reduction_buffer(record.value());
     let mut output = owner(65536);
