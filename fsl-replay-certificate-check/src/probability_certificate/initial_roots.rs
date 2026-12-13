@@ -101,7 +101,10 @@ pub(super) fn retain(
         instances: None,
     };
     for (index, state) in initials.iter().enumerate() {
-        let index = u32::try_from(index).map_err(|_| ProbabilityDocumentError::Malformed)?;
+        let index = match u32::try_from(index) {
+            Ok(index) => index,
+            Err(_) => return Err(ProbabilityDocumentError::Malformed),
+        };
         for reference in &references {
             let mut admission = ProbabilityKeyAdmission::new(
                 &mut meter,
