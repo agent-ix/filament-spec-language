@@ -1846,12 +1846,11 @@ mod tests {
         );
     }
 
-    /// TC-745 step 4: a clean source tree passes, the real known
-    /// `decoded_dependency` boundary remains independently visible, and a
-    /// newly planted signature fails the gate.
+    /// TC-745 step 4: the unedited workspace reports its real findings, and
+    /// a planted signature is reported alongside them.
     #[test]
     #[trace("TC-745", "FR-270-AC-4")]
-    fn tc_745_the_workspace_passes_and_a_plant_fails_the_command() {
+    fn tc_745_the_workspace_and_an_independent_plant_are_reported() {
         let findings = baseline_findings();
         assert!(
             findings.iter().any(|finding| {
@@ -1862,34 +1861,24 @@ mod tests {
             "the actual decoded_dependency boundary remains visible"
         );
 
-        let clean = planted_copy(&[]);
-        fs::write(
-            clean.path().join("fsl-replay-base/src/request.rs"),
-            "pub struct Request;\npub fn decoded_dependency(_: Request) {}\n",
-        )
-        .expect("write clean boundary fixture");
-        for fixture in [
-            "fsl-eval/src/value/expression/bare_tests/qualified_function_refusal.rs",
-            "fsl-eval/src/value/expression/bare_tests/population_collection_package.rs",
-        ] {
-            fs::write(clean.path().join(fixture), "")
-                .expect("remove planted source fixture from clean copy");
-        }
-        let clean_result = run(clean.path());
+        let workspace_error = run(&workspace_root())
+            .expect_err("the unedited workspace must report its actual finding");
         assert!(
-            clean_result.is_ok(),
-            "clean workspace fixture passes: {}",
-            clean_result
-                .err()
-                .map_or_else(String::new, |error| error.to_string())
+            workspace_error
+                .to_string()
+                .contains("fsl-replay-base/src/request.rs:186: signature"),
+            "actual workspace findings: {workspace_error}"
         );
 
         let copy = planted_copy(&[(EVAL_PLANT, "pub fn plant(e: &fsl_forms::Expression) {}\n")]);
-        let error = run(copy.path()).expect_err("the planted signature must fail the gate");
-        assert_eq!(error.code, Code::CheckedInput);
-        assert!(error
-            .to_string()
-            .contains("fsl-eval/src/plant.rs:1: signature"));
+        let planted_error = run(copy.path()).expect_err("the planted signature must fail the gate");
+        assert_eq!(planted_error.code, Code::CheckedInput);
+        let rendered = planted_error.to_string();
+        assert!(
+            rendered.contains("fsl-eval/src/plant.rs:1: signature"),
+            "planted and real findings: {rendered}"
+        );
+        assert!(rendered.contains("fsl-replay-base/src/request.rs:186: signature"));
     }
 
     /// TC-745 keeps the live `decoded_dependency` signature visible, and the

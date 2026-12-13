@@ -836,13 +836,98 @@ pub enum SourceTreeError {
     },
 }
 
-/// Where the items of an open module come from and where its files are.
-struct ModuleContext {
-    source: usize,
+/// Physical source and lookup directories of one open Rust module.
+///
+/// Lexical module names and item visibility remain the visitor's responsibility.
+#[derive(Clone, Debug)]
+pub struct ModuleLocation {
+    /// The physical file whose items are being visited.
+    pub source: PathBuf,
     /// The directory a `mod x;` of this module looks in.
     children: PathBuf,
     /// The directory a `#[path]` of this module is relative to.
     paths: PathBuf,
+}
+
+impl ModuleLocation {
+    /// The target root, whose module files and path attributes are relative to
+    /// its containing directory.
+    #[must_use]
+    #[implements("FR-356-AC-10")]
+    pub fn root(target: &Path) -> Self {
+        let directory = target.parent().map(Path::to_path_buf).unwrap_or_default();
+        Self {
+            source: target.to_owned(),
+            children: directory.clone(),
+            paths: directory,
+        }
+    }
+
+    /// An inline child in the same physical file, owning its named directory.
+    #[must_use]
+    #[implements("FR-356-AC-10")]
+    pub fn inline(&self, name: &str) -> Self {
+        let directory = self.children.join(name.trim_start_matches("r#"));
+        Self {
+            source: self.source.clone(),
+            children: directory.clone(),
+            paths: directory,
+        }
+    }
+
+    /// Resolve a literal include from the physical file containing it.
+    #[must_use]
+    #[implements("FR-356-AC-10")]
+    pub fn include_path(&self, path: &Path) -> PathBuf {
+        self.source
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(path)
+    }
+
+    /// Resolve an out-of-line child, retaining the existing file and directory
+    /// ownership rules for flat, `mod.rs` and explicit `#[path]` modules.
+    ///
+    /// # Errors
+    ///
+    /// The expected physical path when the module has no source file. The
+    /// caller supplies its own module/declaration identity in the diagnostic.
+    #[implements("FR-356-AC-10")]
+    pub fn file(&self, module: &syn::ItemMod) -> Result<Self, PathBuf> {
+        let name = module.ident.to_string();
+        let name = name.trim_start_matches("r#");
+        let (file, owns_directory) = match path_attribute(&module.attrs) {
+            Some(path) => (self.paths.join(path), true),
+            None => {
+                let flat = self.children.join(format!("{name}.rs"));
+                if flat.is_file() {
+                    (flat, false)
+                } else {
+                    (self.children.join(name).join("mod.rs"), true)
+                }
+            }
+        };
+        if !file.is_file() {
+            return Err(file);
+        }
+        let directory = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        let children = if owns_directory {
+            directory.clone()
+        } else {
+            directory.join(name)
+        };
+        Ok(Self {
+            source: file,
+            children,
+            paths: directory,
+        })
+    }
+}
+
+/// A source-tree file index and the physical location of its open module.
+struct ModuleContext {
+    source: usize,
+    location: ModuleLocation,
 }
 
 struct TreeReader<'a> {
@@ -903,46 +988,25 @@ impl ModuleVisitor for TreeReader<'_> {
         let name = module.ident.to_string();
         let name = name.trim_start_matches("r#");
         if inline {
-            let directory = parent.children.join(name);
             return ControlFlow::Continue(Entry::Inline(ModuleContext {
                 source: parent.source,
-                children: directory.clone(),
-                paths: directory,
+                location: parent.location.inline(name),
             }));
         }
-        let (file, owns_directory) = match path_attribute(&module.attrs) {
-            Some(path) => (parent.paths.join(path), true),
-            None => {
-                let flat = parent.children.join(format!("{name}.rs"));
-                if flat.is_file() {
-                    (flat, false)
-                } else {
-                    (parent.children.join(name).join("mod.rs"), true)
-                }
+        let location = match parent.location.file(module) {
+            Ok(location) => location,
+            Err(expected) => {
+                return ControlFlow::Break(SourceTreeError::Unresolved {
+                    module: name.to_owned(),
+                    declared_in: self.tree.files[parent.source].name.clone(),
+                    expected,
+                });
             }
         };
-        if !file.is_file() {
-            return ControlFlow::Break(SourceTreeError::Unresolved {
-                module: name.to_owned(),
-                declared_in: self.tree.files[parent.source].name.clone(),
-                expected: file,
-            });
-        }
-        let directory = file.parent().map(Path::to_path_buf).unwrap_or_default();
-        let children = if owns_directory {
-            directory.clone()
-        } else {
-            directory.join(name)
-        };
-        match self.read(&file) {
-            Ok((source, items)) => ControlFlow::Continue(Entry::File(
-                ModuleContext {
-                    source,
-                    children,
-                    paths: directory,
-                },
-                items,
-            )),
+        match self.read(&location.source) {
+            Ok((source, items)) => {
+                ControlFlow::Continue(Entry::File(ModuleContext { source, location }, items))
+            }
             Err(error) => ControlFlow::Break(error),
         }
     }
@@ -1005,11 +1069,9 @@ fn read_source_tree_with_test_support(
         include_test_support,
     };
     let (source, items) = reader.read(target)?;
-    let directory = target.parent().map(Path::to_path_buf).unwrap_or_default();
     let module = ModuleContext {
         source,
-        children: directory.clone(),
-        paths: directory,
+        location: ModuleLocation::root(target),
     };
     match walk_modules(module, items, &mut reader) {
         ControlFlow::Continue(()) => Ok(()),
@@ -1145,6 +1207,103 @@ mod tests {
         });
         // The nested parentheses plus `include!`'s own `( … )`.
         assert_eq!(found, (DEEP + 1, DEEP + 1, vec!["include".to_owned()]));
+    }
+
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn module_locations_preserve_flat_nested_and_inline_directories() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        fs::create_dir_all(root.join("outer/inline/nested")).expect("module directories");
+        fs::write(root.join("outer.rs"), "").expect("flat module");
+        fs::write(root.join("outer/inline/nested/mod.rs"), "").expect("nested module");
+        let target = root.join("lib.rs");
+        let location = ModuleLocation::root(&target);
+        let flat: syn::ItemMod = syn::parse_quote!(
+            mod outer;
+        );
+        let outer = location.file(&flat).expect("flat module resolves");
+        assert_eq!(outer.source, root.join("outer.rs"));
+        assert_eq!(outer.children, root.join("outer"));
+        assert_eq!(outer.paths, root);
+        let inline = outer.inline("inline");
+        assert_eq!(inline.source, outer.source);
+        assert_eq!(inline.children, root.join("outer/inline"));
+        assert_eq!(inline.paths, inline.children);
+        let nested: syn::ItemMod = syn::parse_quote!(
+            mod nested;
+        );
+        let nested = inline.file(&nested).expect("nested module resolves");
+        assert_eq!(nested.source, root.join("outer/inline/nested/mod.rs"));
+        assert_eq!(nested.children, root.join("outer/inline/nested"));
+        assert_eq!(nested.paths, nested.children);
+    }
+
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn module_locations_preserve_explicit_path_directory_ownership() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        fs::create_dir_all(root.join("layout")).expect("module directory");
+        fs::write(root.join("layout/renamed.rs"), "").expect("explicit module");
+        fs::write(root.join("layout/child.rs"), "").expect("child module");
+        let location = ModuleLocation::root(&root.join("lib.rs"));
+        let module: syn::ItemMod = syn::parse_quote!(
+            #[path = "layout/renamed.rs"]
+            mod outer;
+        );
+        let outer = location.file(&module).expect("explicit module resolves");
+        assert_eq!(outer.source, root.join("layout/renamed.rs"));
+        assert_eq!(outer.children, root.join("layout"));
+        assert_eq!(outer.paths, outer.children);
+        let child: syn::ItemMod = syn::parse_quote!(
+            mod child;
+        );
+        assert_eq!(
+            outer.file(&child).expect("child resolves").source,
+            root.join("layout/child.rs")
+        );
+    }
+
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn shared_include_is_anchored_to_each_physical_host() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        let left = ModuleLocation::root(&root.join("left/host.rs"));
+        let right = ModuleLocation::root(&root.join("right/host.rs"));
+        assert_eq!(
+            left.include_path(Path::new("shared.rs")),
+            root.join("left/shared.rs")
+        );
+        assert_eq!(
+            right.include_path(Path::new("shared.rs")),
+            root.join("right/shared.rs")
+        );
+    }
+
+    #[test]
+    #[trace("TC-3247", "FR-356-AC-10")]
+    fn source_tree_missing_module_retains_declaration_and_expected_path() {
+        let temp = tempfile::tempdir().expect("a temporary directory");
+        let root = temp.path();
+        let target = root.join("lib.rs");
+        fs::write(&target, "mod outer { #[path = \"missing.rs\"] mod child; }")
+            .expect("root source");
+        let mut tree = SourceTree::default();
+        let error =
+            read_source_tree(root, &target, &mut tree).expect_err("missing module fails closed");
+        let SourceTreeError::Unresolved {
+            module,
+            declared_in,
+            expected,
+        } = error
+        else {
+            panic!("missing source must retain the unresolved-module diagnostic");
+        };
+        assert_eq!(module, "child");
+        assert_eq!(declared_in, "lib.rs");
+        assert_eq!(expected, root.join("outer/missing.rs"));
     }
 
     /// The host's `PATH_MAX`, terminating NUL included: 1,024 bytes on

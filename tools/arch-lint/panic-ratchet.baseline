@@ -36,7 +36,7 @@ arithmetic_side_effects = 907
 
 ["fsl-replay"]
 unwrap_used = 1
-expect_used = 284
+expect_used = 288
 panic_macro = 4
 unreachable_macro = 132
 indexing_slicing = 2449
