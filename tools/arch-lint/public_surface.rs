@@ -703,10 +703,13 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         &mut items,
         &mut caller_aliases,
     );
-    resolve_wire_variants(pending_wire_variants, &mut items);
+    resolve_wire_variants(pending_wire_variants, &caller_aliases, &mut items);
     let mut item_index = index_items(&items);
-    for (path, targets) in caller_aliases {
-        item_index.entry(path).or_default().extend(targets);
+    for (path, targets) in &caller_aliases {
+        item_index
+            .entry(path.clone())
+            .or_default()
+            .extend(targets.iter().cloned());
     }
     let mut reachability = resolve_reachability(&items, pending_reachability);
     let trait_items_by_owner = trait_items_by_owner(&item_index);
@@ -718,7 +721,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         .filter(|item| matches!(item.key.kind.as_str(), "struct" | "enum" | "union" | "type"))
         .map(|item| item.key.clone())
         .collect();
-    let type_paths: BTreeSet<Reference> = items
+    let mut type_paths: BTreeSet<Reference> = items
         .values()
         .filter(|item| {
             matches!(item.key.kind.as_str(), "struct" | "enum" | "union" | "type")
@@ -733,6 +736,15 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             glob: false,
         })
         .collect();
+    for ((package, path), targets) in &caller_aliases {
+        if targets.iter().any(|target| type_keys.contains(target)) {
+            type_paths.insert(Reference {
+                package: package.clone(),
+                path: path.split("::").map(str::to_owned).collect(),
+                glob: false,
+            });
+        }
+    }
     let function_return_types =
         resolve_function_return_types(&items, pending_return_types, &type_paths);
     for consumer in &packages {
@@ -814,7 +826,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         };
         unused.insert(item.key.clone(), reason);
     }
-    let aliases: Vec<_> = items
+    let mut aliases: Vec<_> = items
         .values()
         .filter_map(|item| {
             item.alias_of
@@ -822,6 +834,22 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 .map(|target| (item.key.clone(), target.clone()))
         })
         .collect();
+    aliases.extend(
+        caller_aliases
+            .iter()
+            .flat_map(|((package, path), targets)| {
+                targets.iter().map(|target| {
+                    (
+                        ApiKey {
+                            package: package.clone(),
+                            kind: "reexport".to_owned(),
+                            path: path.clone(),
+                        },
+                        target.clone(),
+                    )
+                })
+            }),
+    );
     let mut changed = true;
     while changed {
         changed = false;
@@ -1155,7 +1183,11 @@ fn collect_api_items(
 }
 
 #[implements("FR-060-AC-11")]
-fn resolve_wire_variants(variants: Vec<ApiKey>, items: &mut BTreeMap<ApiKey, ApiItem>) {
+fn resolve_wire_variants(
+    variants: Vec<ApiKey>,
+    caller_aliases: &ItemIndex,
+    items: &mut BTreeMap<ApiKey, ApiItem>,
+) {
     for variant in variants {
         let path: Vec<String> = variant.path.split("::").map(str::to_owned).collect();
         if path.len() < 2 {
@@ -1168,11 +1200,8 @@ fn resolve_wire_variants(variants: Vec<ApiKey>, items: &mut BTreeMap<ApiKey, Api
             path: enum_path.join("::"),
         };
         let is_root_surface = enum_path.len() == 1
-            || items.values().any(|item| {
-                item.key.package == variant.package
-                    && item.key.kind == "reexport"
-                    && item.path.len() == 1
-                    && item.alias_of.as_ref() == Some(&enum_key)
+            || caller_aliases.iter().any(|((package, path), targets)| {
+                package == &variant.package && !path.contains("::") && targets.contains(&enum_key)
             });
         if is_root_surface {
             let test_support = items.get(&variant).is_some_and(|item| item.test_support);
@@ -1642,7 +1671,7 @@ fn module_path(source_root: &Path, path: &Path) -> Vec<String> {
 fn resolve_reexports(
     packages: &[Package],
     reexports: Vec<Reexport>,
-    items: &mut BTreeMap<ApiKey, ApiItem>,
+    items: &BTreeMap<ApiKey, ApiItem>,
     caller_aliases: &mut ItemIndex,
 ) {
     let packages_by_name: BTreeMap<_, _> = packages
@@ -1663,31 +1692,18 @@ fn resolve_reexports(
             continue;
         }
         let mut target = normalize_use_path(&reexport.module, &reexport.source);
-        let mut candidates: Vec<ApiItem> = items
-            .values()
-            .filter(|item| {
-                item.key.package == package.name
-                    && item.key.kind != "reexport"
-                    && item.path.starts_with(&target)
-                    && (!reexport.glob || item.path.len() > target.len())
-                    && (reexport.glob || item.path.len() >= target.len())
-            })
-            .cloned()
-            .collect();
+        let mut candidates =
+            reexport_candidates(items, caller_aliases, &package.name, &target, reexport.glob);
         if candidates.is_empty() && !reexport.module.is_empty() {
             let mut relative_target = reexport.module.clone();
             relative_target.extend(reexport.source.iter().cloned());
-            candidates = items
-                .values()
-                .filter(|item| {
-                    item.key.package == package.name
-                        && item.key.kind != "reexport"
-                        && item.path.starts_with(&relative_target)
-                        && (!reexport.glob || item.path.len() > relative_target.len())
-                        && (reexport.glob || item.path.len() >= relative_target.len())
-                })
-                .cloned()
-                .collect();
+            candidates = reexport_candidates(
+                items,
+                caller_aliases,
+                &package.name,
+                &relative_target,
+                reexport.glob,
+            );
             if !candidates.is_empty() {
                 target = relative_target;
             }
@@ -1707,21 +1723,9 @@ fn resolve_reexports(
                     );
                     exported.extend(candidate.path[target.len()..].iter().cloned());
                 }
-                insert_reexport(items, &reexport, exported, Some(candidate.key));
+                insert_caller_alias(caller_aliases, &reexport.package, exported, candidate.key);
             }
-            continue;
         }
-
-        let mut exported = reexport.module.clone();
-        if let Some(alias) = &reexport.alias {
-            exported.push(alias.clone());
-        } else if let Some(name) = target.last() {
-            exported.push(name.clone());
-        } else if reexport.glob {
-            exported.push("*".to_owned());
-        }
-        let alias_of = candidates.first().map(|candidate| candidate.key.clone());
-        insert_reexport(items, &reexport, exported, alias_of);
     }
 
     for reexport in cross_crate {
@@ -1735,16 +1739,8 @@ fn resolve_reexports(
             continue;
         };
         let target = &reexport.source[1..];
-        let candidates: Vec<ApiItem> = items
-            .values()
-            .filter(|item| {
-                item.key.package == *target_package
-                    && item.path.starts_with(target)
-                    && (!reexport.glob || item.path.len() > target.len())
-                    && (reexport.glob || item.path.len() >= target.len())
-            })
-            .cloned()
-            .collect();
+        let candidates =
+            reexport_candidates(items, caller_aliases, target_package, target, reexport.glob);
         if candidates.is_empty() {
             continue;
         }
@@ -1768,30 +1764,49 @@ fn resolve_reexports(
 }
 
 #[implements("FR-060-AC-11")]
+fn reexport_candidates(
+    items: &BTreeMap<ApiKey, ApiItem>,
+    caller_aliases: &ItemIndex,
+    package: &str,
+    target: &[String],
+    glob: bool,
+) -> Vec<ApiItem> {
+    let matches_path = |path: &[String]| {
+        path.starts_with(target)
+            && (!glob || path.len() > target.len())
+            && (glob || path.len() >= target.len())
+    };
+    let mut candidates = BTreeMap::<(ApiKey, Vec<String>), ApiItem>::new();
+    for item in items.values().filter(|item| {
+        item.key.package == package && item.key.kind != "reexport" && matches_path(&item.path)
+    }) {
+        candidates.insert((item.key.clone(), item.path.clone()), item.clone());
+    }
+    for ((alias_package, alias_path), targets) in caller_aliases {
+        if alias_package != package {
+            continue;
+        }
+        let path: Vec<String> = alias_path.split("::").map(str::to_owned).collect();
+        if !matches_path(&path) {
+            continue;
+        }
+        for target in targets {
+            let Some(mut item) = items.get(target).cloned() else {
+                continue;
+            };
+            item.path = path.clone();
+            candidates.insert((item.key.clone(), path.clone()), item);
+        }
+    }
+    candidates.into_values().collect()
+}
+
+#[implements("FR-060-AC-11")]
 fn insert_caller_alias(aliases: &mut ItemIndex, package: &str, path: Vec<String>, target: ApiKey) {
     aliases
         .entry((package.to_owned(), path.join("::")))
         .or_default()
         .push(target);
-}
-
-fn insert_reexport(
-    items: &mut BTreeMap<ApiKey, ApiItem>,
-    reexport: &Reexport,
-    path: Vec<String>,
-    alias_of: Option<ApiKey>,
-) {
-    let key = ApiKey {
-        package: reexport.package.clone(),
-        kind: "reexport".to_owned(),
-        path: path.join("::"),
-    };
-    items.entry(key.clone()).or_insert(ApiItem {
-        key,
-        path,
-        test_support: reexport.test_support,
-        alias_of,
-    });
 }
 
 fn normalize_use_path(module: &[String], source: &[String]) -> Vec<String> {
