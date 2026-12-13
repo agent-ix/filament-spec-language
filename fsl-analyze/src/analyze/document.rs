@@ -699,7 +699,8 @@ pub enum UniverseRefusal {
 /// is admitted by the engine's binding.
 #[derive(Deserialize)]
 struct SnapshotRead {
-    model: SnapshotModel,
+    #[serde(rename = "model")]
+    _model: SnapshotModel,
     anchor: SnapshotAnchor,
     #[serde(default)]
     populations: Vec<SnapshotPopulation>,
@@ -714,7 +715,8 @@ impl SnapshotRead {
 
 #[derive(Deserialize)]
 struct SnapshotModel {
-    identity: String,
+    #[serde(rename = "identity")]
+    _identity: String,
 }
 
 #[derive(Deserialize)]
@@ -726,13 +728,14 @@ struct SnapshotAnchor {
 struct SnapshotPopulation {
     population: PopulationKey,
     complete: bool,
-    #[serde(default)]
-    objects: Vec<SnapshotObject>,
+    #[serde(default, rename = "objects")]
+    _objects: Vec<SnapshotObject>,
 }
 
 #[derive(Deserialize)]
 struct SnapshotObject {
-    key: String,
+    #[serde(rename = "key")]
+    _key: String,
 }
 
 fn snapshot(bytes: &[u8]) -> Option<SnapshotRead> {
