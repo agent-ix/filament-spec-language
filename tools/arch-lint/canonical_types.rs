@@ -322,6 +322,7 @@ struct Definition {
     ident: String,
     kind: Kind,
     members: Vec<String>,
+    module: Vec<String>,
     public: bool,
     tagged: bool,
     site: Site,
@@ -337,6 +338,10 @@ struct Reexport {
     glob: bool,
     /// The path's first segment.
     root: String,
+    /// Module containing the public use item.
+    module: Vec<String>,
+    /// Module selected by a glob after its crate root.
+    target_module: Vec<String>,
     renamed: bool,
     site: Site,
     package: usize,
@@ -466,6 +471,7 @@ fn field_names(fields: &syn::Fields) -> Vec<String> {
 struct FileScan<'a> {
     file: &'a str,
     package: usize,
+    module: Vec<String>,
     definitions: Vec<Definition>,
     reexports: Vec<Reexport>,
     misplaced: Vec<(String, Site)>,
@@ -496,6 +502,7 @@ impl FileScan<'_> {
             ident: ident.to_string(),
             kind,
             members,
+            module: self.module.clone(),
             public,
             tagged: is_tagged,
             site: self.site(ident),
@@ -535,6 +542,8 @@ impl FileScan<'_> {
                         ident: String::new(),
                         glob: true,
                         root: prefix.first().cloned().unwrap_or_default(),
+                        module: self.module.clone(),
+                        target_module: prefix.iter().skip(1).cloned().collect(),
                         renamed: false,
                         site,
                         package: self.package,
@@ -551,6 +560,8 @@ impl FileScan<'_> {
             ident,
             glob: false,
             root,
+            module: self.module.clone(),
+            target_module: Vec::new(),
             renamed,
             site,
             package: self.package,
@@ -559,6 +570,20 @@ impl FileScan<'_> {
 }
 
 impl<'ast> Visit<'ast> for FileScan<'_> {
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if crate::walk::has_cfg_test(&node.attrs) {
+            return;
+        }
+        self.misplaced_tag(&node.attrs, node.ident.to_string(), &node.ident);
+        if node.content.is_some() {
+            self.module.push(node.ident.to_string());
+            syn::visit::visit_item_mod(self, node);
+            self.module.pop();
+        } else {
+            syn::visit::visit_item_mod(self, node);
+        }
+    }
+
     fn visit_item(&mut self, node: &'ast syn::Item) {
         let skip = match node {
             syn::Item::Mod(item) => crate::walk::has_cfg_test(&item.attrs),
@@ -637,6 +662,7 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
         let mut inner = FileScan {
             file: self.file,
             package: self.package,
+            module: self.module.clone(),
             definitions: Vec::new(),
             reexports: Vec::new(),
             misplaced: Vec::new(),
@@ -660,11 +686,6 @@ impl<'ast> Visit<'ast> for FileScan<'_> {
     fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
         self.misplaced_tag(&node.attrs, node.ident.to_string(), &node.ident);
         syn::visit::visit_item_static(self, node);
-    }
-
-    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        self.misplaced_tag(&node.attrs, node.ident.to_string(), &node.ident);
-        syn::visit::visit_item_mod(self, node);
     }
 
     fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
@@ -840,6 +861,29 @@ pub fn scan(workspace_root: &Path, packages: Vec<Package>) -> Result<Report> {
     scan_with(workspace_root, packages, Some(&WireOwners::declared()))
 }
 
+/// The module path represented by a physical Rust source file below a target
+/// root. Inline modules are added by `FileScan` while it visits the file.
+#[implements("FR-272-AC-1")]
+fn source_module_path(root: &str, file: &str) -> Vec<String> {
+    let file = Path::new(file);
+    let relative = file.strip_prefix(root).unwrap_or(file);
+    let mut module: Vec<String> = relative
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+        .filter_map(|component| component.as_os_str().to_str().map(str::to_owned))
+        .collect();
+    if !matches!(
+        relative.file_stem().and_then(|stem| stem.to_str()),
+        Some("lib" | "main" | "mod") | None
+    ) {
+        if let Some(stem) = relative.file_stem().and_then(|stem| stem.to_str()) {
+            module.push(stem.to_owned());
+        }
+    }
+    module
+}
+
 /// [`scan`] with the wire rules' owners given; `None` runs the older rules
 /// alone, for a tree that holds no wire owners.
 #[ix_trace_rs::string_edge]
@@ -860,6 +904,7 @@ pub fn scan_with(
                 let mut scan = FileScan {
                     file: &file,
                     package: index,
+                    module: source_module_path(&dir, &file),
                     definitions: Vec::new(),
                     reexports: Vec::new(),
                     misplaced: Vec::new(),
@@ -965,12 +1010,14 @@ pub fn scan_with(
                 {
                     continue;
                 }
-                let carried = definitions
-                    .iter()
-                    .any(|d| d.package == root && d.ident == *ident)
-                    || reexports
-                        .iter()
-                        .any(|r| r.package == root && !r.glob && r.ident == *ident);
+                let carried = definitions.iter().any(|d| {
+                    d.package == root && d.ident == *ident && d.module == reexport.target_module
+                }) || reexports.iter().any(|r| {
+                    r.package == root
+                        && !r.glob
+                        && r.ident == *ident
+                        && r.module == reexport.target_module
+                });
                 if carried {
                     findings.insert(Finding {
                         rule: Rule::Reexport,
@@ -1822,6 +1869,49 @@ mod tests {
             .filter(|f| f.rule == Rule::Copy && f.ident == "ValueType")
             .collect();
         assert_eq!(copies, Vec::<&Finding>::new());
+    }
+
+    /// A public glob carries only items exported by its selected module. A
+    /// test-support glob with no canonical type stays clear while the normal
+    /// module's canonical re-export is reported.
+    #[test]
+    #[trace("TC-747", "FR-272-AC-1")]
+    fn tc_747_glob_checks_the_selected_module_and_ignores_empty_target() {
+        let mut fixture = Fixture::new();
+        fixture
+            .member(
+                "fsl-package-base",
+                "/// filament:canonical\npub struct CheckedPackage { pub id: u8 }\n\
+                 /// filament:canonical\npub struct EmittedPackage { pub id: u8 }\n",
+            )
+            .member(
+                "fsl-package-write",
+                "pub mod normal;\npub mod test_support;\n",
+            )
+            .file(
+                "fsl-package-write/src/normal.rs",
+                "pub use fsl_package_base::CheckedPackage;\n",
+            )
+            .file(
+                "fsl-package-write/src/test_support.rs",
+                "pub fn helper() {}\n",
+            )
+            .member(
+                "fsl-package",
+                "pub use fsl_package_write::test_support::*;\n\
+                 pub use fsl_package_write::normal::*;\n",
+            );
+
+        assert_eq!(
+            fixture.findings(),
+            vec![finding(
+                Rule::Reexport,
+                "CheckedPackage",
+                Some(site("fsl-package-base/src/lib.rs", 2)),
+                site("fsl-package/src/lib.rs", 2),
+            )],
+            "the test-support glob exports neither canonical type; the normal glob exports CheckedPackage only",
+        );
     }
 
     /// TC-747 step 4: two namesakes give two findings and a failing exit;

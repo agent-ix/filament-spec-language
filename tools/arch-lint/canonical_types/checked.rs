@@ -145,7 +145,7 @@ pub(super) const ALLOWED: [Allowed; 36] = [
         expires: None,
     },
     Allowed {
-        file: "fsl-package/src/protocol_view.rs",
+        file: "fsl-package-read/src/protocol_view.rs",
         name: "PortRef",
         reason: "a wire-node port reference holding a CheckedNodeId, read from and written to package wire nodes; the provider port reference uses ProtocolNodeId; confirmed another concept, QSL-4412",
         expires: None,
@@ -157,7 +157,7 @@ pub(super) const ALLOWED: [Allowed; 36] = [
         expires: None,
     },
     Allowed {
-        file: "fsl-package/src/emit/value_validity_requirements/frames.rs",
+        file: "fsl-package-write/src/emit/value_validity_requirements/frames.rs",
         name: "Visit",
         reason: "a syntax-visit frame, not a checked node; confirmed another concept, QSL-4412",
         expires: None,

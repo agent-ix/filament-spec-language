@@ -44,8 +44,8 @@ use crate::workspace::{parse_file, source_files};
 pub struct Field {
     /// The field's name; `None` for a tuple field.
     pub name: Option<String>,
-    /// Whether the field has no visibility qualifier (private to its module).
-    pub private: bool,
+    /// Whether the field is not public outside its defining crate.
+    pub externally_private: bool,
     /// Every path segment name the field's type mentions, at any depth.
     pub type_names: BTreeSet<String>,
     /// Every type name the key type of a `BTreeMap`, `HashMap` or
@@ -87,6 +87,8 @@ pub struct Function {
     pub self_type: Option<String>,
     /// The item's name.
     pub name: String,
+    /// Whether this item can be called like a function or method.
+    pub callable: bool,
     /// Every type name its return type (a `static`'s or `const`'s own type)
     /// mentions outside a reference: the types it hands back owned.
     pub owned_return: BTreeSet<String>,
@@ -285,6 +287,7 @@ impl Scanner<'_> {
         &mut self,
         name: String,
         output: Option<&syn::Type>,
+        callable: bool,
         visit: impl FnOnce(&mut BodyScan),
     ) {
         let (mut owned_return, return_map_keys) = output.map(owned_type_names).unwrap_or_default();
@@ -299,6 +302,7 @@ impl Scanner<'_> {
             file: self.file.to_owned(),
             self_type: self.self_type.clone(),
             name,
+            callable,
             owned_return: self.aliases.close(&owned_return),
             return_map_keys: self.aliases.map_keys(&owned_return, &return_map_keys),
             names: self.aliases.close(&body.names),
@@ -310,7 +314,7 @@ impl Scanner<'_> {
             syn::ReturnType::Default => None,
             syn::ReturnType::Type(_, ty) => Some(&**ty),
         };
-        self.record(sig.ident.to_string(), output, |body| {
+        self.record(sig.ident.to_string(), output, true, |body| {
             body.visit_signature(sig);
             body.visit_block(block);
         });
@@ -328,7 +332,7 @@ impl Scanner<'_> {
                 collector.visit_type(&field.ty);
                 Field {
                     name: field.ident.as_ref().map(ToString::to_string),
-                    private: matches!(field.vis, syn::Visibility::Inherited),
+                    externally_private: !matches!(field.vis, syn::Visibility::Public(_)),
                     type_names: self.aliases.close(&collector.names),
                     map_keys: self.aliases.map_keys(&collector.names, &collector.map_keys),
                 }
@@ -381,7 +385,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
         if !has_cfg_test(&node.attrs) {
-            self.record(node.ident.to_string(), Some(&node.ty), |body| {
+            self.record(node.ident.to_string(), Some(&node.ty), false, |body| {
                 body.visit_expr(&node.expr);
             });
         }
@@ -397,7 +401,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
         if !has_cfg_test(&node.attrs) {
-            self.record(node.ident.to_string(), Some(&node.ty), |body| {
+            self.record(node.ident.to_string(), Some(&node.ty), false, |body| {
                 body.visit_expr(&node.expr);
             });
         }
@@ -405,7 +409,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
         if !has_cfg_test(&node.attrs) {
-            self.record(node.ident.to_string(), Some(&node.ty), |body| {
+            self.record(node.ident.to_string(), Some(&node.ty), false, |body| {
                 body.visit_expr(&node.expr);
             });
         }
@@ -502,6 +506,25 @@ fn path_attribute(attrs: &[syn::Attribute]) -> Option<String> {
 /// current module's children live in.
 #[implements("FR-356-AC-10")]
 fn test_modules(file: &Path, dir: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
+    fn included_files(file: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
+        for item in items {
+            match item {
+                syn::Item::Macro(item) if item.mac.path.is_ident("include") => {
+                    if let Ok(path) = syn::parse2::<syn::LitStr>(item.mac.tokens.clone()) {
+                        let parent = file.parent().unwrap_or_else(|| Path::new(""));
+                        out.insert(normalize(&parent.join(path.value())));
+                    }
+                }
+                syn::Item::Mod(item) if item.content.is_some() => {
+                    if let Some((_, items)) = &item.content {
+                        included_files(file, items, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// The children directories of the open inline modules, innermost last.
     struct TestModules<'p, 'o> {
         file: &'p Path,
@@ -525,6 +548,10 @@ fn test_modules(file: &Path, dir: &Path, items: &[syn::Item], out: &mut BTreeSet
                         self.out.insert(dir.join(format!("{name}.rs")));
                         self.out.insert(dir.join(&name));
                     }
+                    false
+                }
+                (Some((_, items)), true) => {
+                    included_files(self.file, items, self.out);
                     false
                 }
                 (Some(_), false) => {
@@ -584,10 +611,33 @@ pub fn shipped_files(workspace_root: &Path, dirs: &[&str]) -> Result<Vec<(String
         }
     }
     let mut test_only = BTreeSet::new();
+    let mut included_in_shipped = BTreeSet::new();
     for (file, ast) in &parsed {
         let path = Path::new(file);
         test_modules(path, &child_dir(path), &ast.items, &mut test_only);
+        fn shipped_includes(file: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
+            for item in items {
+                match item {
+                    syn::Item::Macro(item)
+                        if item.mac.path.is_ident("include") && !has_cfg_test(&item.attrs) =>
+                    {
+                        if let Ok(path) = syn::parse2::<syn::LitStr>(item.mac.tokens.clone()) {
+                            let parent = file.parent().unwrap_or_else(|| Path::new(""));
+                            out.insert(normalize(&parent.join(path.value())));
+                        }
+                    }
+                    syn::Item::Mod(item) if !has_cfg_test(&item.attrs) => {
+                        if let Some((_, items)) = &item.content {
+                            shipped_includes(file, items, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        shipped_includes(path, &ast.items, &mut included_in_shipped);
     }
+    test_only.retain(|file| !included_in_shipped.contains(file));
     Ok(parsed
         .into_iter()
         .filter(|(file, _)| {
@@ -633,14 +683,19 @@ pub const S3_ENTRY_NAMES: [&str; 6] = [
 ];
 
 /// The layer crates ADR-011 §6.1 places the canonical stage types in:
-/// layer 3 `fsl-semantics` and its `fsl-semantics-library` and
-/// `fsl-semantics-check` members, layer 4
-/// `fsl-package`, layer 5 `fsl-eval` and layer 6 `fsl-replay`.
-pub const LAYER_CRATES: [&str; 14] = [
+/// layer 3 `fsl-semantics` and its `fsl-semantics-model`,
+/// `fsl-semantics-library` and `fsl-semantics-check` members, layer 4
+/// `fsl-package` and its base, reader and writer members, layer 5 `fsl-eval`
+/// and layer 6 `fsl-replay`.
+pub const LAYER_CRATES: [&str; 18] = [
     "fsl-semantics/src",
+    "fsl-semantics-model/src",
     "fsl-semantics-library/src",
     "fsl-semantics-check/src",
     "fsl-package/src",
+    "fsl-package-base/src",
+    "fsl-package-read/src",
+    "fsl-package-write/src",
     "fsl-eval/src",
     "fsl-replay/src",
     "fsl-replay-base/src",
@@ -657,16 +712,20 @@ pub const LAYER_CRATES: [&str; 14] = [
 /// crate and every workspace library crate. Not scanned: `xtask` and
 /// `tools/arch-lint` (developer tooling) and `fsl-bench` (the benchmark
 /// harness, which builds its fixture keys directly and ships nothing).
-pub const FSL_CRATES: [&str; 21] = [
+pub const FSL_CRATES: [&str; 25] = [
     "src",
     "fsl-foundation/src",
     "fsl-cst/src",
     "fsl-source/src",
     "fsl-forms/src",
     "fsl-semantics/src",
+    "fsl-semantics-model/src",
     "fsl-semantics-library/src",
     "fsl-semantics-check/src",
     "fsl-package/src",
+    "fsl-package-base/src",
+    "fsl-package-read/src",
+    "fsl-package-write/src",
     "fsl-route/src",
     "fsl-eval/src",
     "fsl-replay/src",
@@ -717,8 +776,8 @@ mod tests {
     /// ADR-013 T-1's four new stage outputs and the file that owns each.
     const STAGE_TYPES: [(&str, &str); 4] = [
         ("SourceCheckedGraph", "fsl-semantics-check/src/check/mod.rs"),
-        ("CheckedPackage", "fsl-package/src/checked.rs"),
-        ("EmittedPackage", "fsl-package/src/checked.rs"),
+        ("CheckedPackage", "fsl-package-base/src/checked_package.rs"),
+        ("EmittedPackage", "fsl-package-base/src/checked.rs"),
         ("ImportView", "fsl-semantics-library/src/library/mod.rs"),
     ];
 
@@ -752,7 +811,11 @@ mod tests {
                 "{name} has no field to keep private"
             );
             for field in &definition.fields {
-                assert!(field.private, "{name}.{:?} is not private", field.name);
+                assert!(
+                    field.externally_private,
+                    "{name}.{:?} is externally public",
+                    field.name
+                );
             }
             let namesakes: Vec<&str> = other.iter().map(|item| item.file.as_str()).collect();
             assert!(
@@ -764,7 +827,7 @@ mod tests {
 
     /// Every item allowed to hand back an owned stage-output type, by
     /// (file, `Self` type, name), and why.
-    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 26] = [
+    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 34] = [
         // S3: the checker, every entry point of `S3_ENTRY_NAMES`.
         (
             S3_CONSTRUCTOR.file,
@@ -830,31 +893,32 @@ mod tests {
         // `check_with_source_use_budget` and records the graph's identity; it
         // builds no graph itself.
         (
-            "fsl-package/src/emit/use_budget.rs",
+            "fsl-package-write/src/emit/use_budget.rs",
             Some("UseEmissionBudget"),
             "check_source",
         ),
+        (
+            "fsl-package-write/src/emit/source_writer.rs",
+            Some("UseEmissionBudget"),
+            "link",
+        ),
         // S4 (QSL-4167): `link` and `link_with` after the prepared-owner
         // check; each delegates to them and attaches the owner.
-        (
-            "fsl-package/src/checked.rs",
-            Some("CheckedPackage"),
-            "link_prepared",
-        ),
-        (
-            "fsl-package/src/checked.rs",
-            Some("CheckedPackage"),
-            "link_with_prepared",
-        ),
+        ("fsl-package-write/src/emit.rs", None, "link_prepared"),
+        ("fsl-package-write/src/emit.rs", None, "link_with_prepared"),
         // S4: the link step, and its dependency-bearing form (E4).
-        ("fsl-package/src/checked.rs", Some("CheckedPackage"), "link"),
         (
-            "fsl-package/src/checked.rs",
+            "fsl-package-base/src/checked_package.rs",
             Some("CheckedPackage"),
-            "link_with",
+            "link",
         ),
+        ("fsl-package-write/src/emit.rs", None, "link_with"),
         // S4 wire: the v2 emitter's constructor.
-        ("fsl-package/src/checked.rs", Some("EmittedPackage"), "new"),
+        (
+            "fsl-package-base/src/checked.rs",
+            Some("EmittedPackage"),
+            "new",
+        ),
         // The source route's own S4 emission after strict readback. This
         // clones that emission's bytes; it constructs no checked graph or
         // checked package (FR-087-AC-2).
@@ -869,12 +933,27 @@ mod tests {
         // importing package's E3 types an imported name from (ADR-015 D-5);
         // it builds no graph.
         (
-            "fsl-package/src/checked.rs",
+            "fsl-package-base/src/checked_package.rs",
             Some("CheckedPackage"),
             "shared_graph",
         ),
+        // Base's fixture-only constructors are present in the shipped lib
+        // tree under test-support and must remain explicit in this inventory.
+        (
+            "fsl-package-base/src/checked_package.rs",
+            None,
+            "dependency_chain",
+        ),
+        (
+            "fsl-package-base/src/internal.rs",
+            None,
+            "dependency_chain_for_test",
+        ),
+        ("fsl-package-base/src/internal.rs", None, "emitted_package"),
+        ("fsl-package-base/src/internal.rs", None, "linked"),
         // I2 over a library's own emission (ADR-015 D-1 step 6).
-        ("fsl-package/src/read.rs", None, "read_import_view"),
+        ("fsl-package-read/src/read/mod.rs", None, "read_import_view"),
+        ("fsl-package-write/src/emit.rs", None, "read_import_view"),
         // The spine's S3 and S4 step over one parsed unit, and the per-library
         // chain the S4 source resolution reruns for each library (ADR-015
         // D-1); each package comes from `link_with`.
@@ -900,16 +979,28 @@ mod tests {
             Some("Resolution"),
             "check_frame",
         ),
+        (
+            "fsl-replay-spine/src/spine/timed_fixture.rs",
+            Some("Prepared"),
+            "link",
+        ),
+        (
+            "fsl-replay-spine/src/spine/writer.rs",
+            Some("UseEmissionBudget"),
+            "link",
+        ),
     ];
 
+    #[implements("FR-087-AC-2")]
     fn stage_returners(items: &Items) -> BTreeSet<(String, Option<String>, String)> {
         items
             .functions
             .iter()
             .filter(|function| {
-                STAGE_TYPES
-                    .iter()
-                    .any(|(name, _)| function.owned_return.contains(*name))
+                function.callable
+                    && STAGE_TYPES
+                        .iter()
+                        .any(|(name, _)| function.owned_return.contains(*name))
             })
             .map(|function| {
                 (
@@ -954,6 +1045,8 @@ mod tests {
              pub fn by_alias() -> Forged { todo!() }\n\
              pub fn outer() { fn nested() -> Option<ImportView> { None } }\n\
              pub trait Mint { fn made(&self) -> EmittedPackage { todo!() } }\n\
+             pub fn unlisted_constructor() -> CheckedPackage { todo!() }\n\
+             pub const CACHED: OnceLock<CheckedPackage> = OnceLock::new();\n\
              pub fn out_param(out: &mut Option<CheckedGraph>) { let _ = out; }\n",
         )]);
         let names: BTreeSet<String> = stage_returners(&items)
@@ -962,7 +1055,9 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["by_alias", "made", "nested"].map(str::to_owned).into(),
+            ["by_alias", "made", "nested", "unlisted_constructor"]
+                .map(str::to_owned)
+                .into(),
             "out_param is the documented blind spot"
         );
         for replay_root in [
@@ -1006,7 +1101,7 @@ mod tests {
         let emitted: Vec<&Struct> = items.structs_named("EmittedPackage").collect();
         let mut files: Vec<&str> = emitted.iter().map(|item| item.file.as_str()).collect();
         files.sort_unstable();
-        assert_eq!(files, ["fsl-package/src/checked.rs"]);
+        assert_eq!(files, ["fsl-package-base/src/checked.rs"]);
 
         let root_uses = || {
             items
@@ -1039,16 +1134,24 @@ mod tests {
     /// The scan skips exactly the files a `#[cfg(test)] mod` declares,
     /// with or without `#[path]`, and the files below them; a file whose
     /// name only looks like a test module is scanned.
+    #[trace("FR-356-AC-10")]
     #[test]
     fn scan_skips_test_modules_by_declaration_not_by_file_name() {
         let items = scan_tree(&[
             (
                 "src/lib.rs",
-                "mod forge_tests;\n\
+                "include!(\"support/shipped_fixture.rs\");\n\
+                 #[cfg(test)] mod test_includes { include!(\"support/test_fixture.rs\"); }\n\
+                 mod forge_tests;\n\
                  mod parent;\n\
                  #[cfg(test)] mod tests;\n\
                  #[cfg(test)] #[path = \"support/fixture.rs\"] mod fixture;\n",
             ),
+            (
+                "src/support/shipped_fixture.rs",
+                "pub fn included_shipped() {}",
+            ),
+            ("src/support/test_fixture.rs", "pub fn included_test() {}"),
             ("src/forge_tests.rs", "pub fn shipped() {  }"),
             ("src/tests.rs", "pub fn test_only() {  }"),
             ("src/tests/deeper.rs", "pub fn below_test() {  }"),
@@ -1062,7 +1165,11 @@ mod tests {
         let names: BTreeSet<String> = items.functions.iter().map(|f| f.name.clone()).collect();
         assert_eq!(
             names,
-            BTreeSet::from(["parent".to_owned(), "shipped".to_owned()])
+            BTreeSet::from([
+                "included_shipped".to_owned(),
+                "parent".to_owned(),
+                "shipped".to_owned(),
+            ])
         );
     }
 
@@ -1102,12 +1209,13 @@ mod tests {
             // This refusal reports the caller's task-set label. It is not
             // an identity preimage and no checked node id is available to
             // TaskSet::new (FR-088-AC-6).
-            if item.file == "fsl-replay-certificate-check/src/certificate/closed_form/task_set.rs"
-                && item.name == "TaskSetRefusal"
-            {
-                continue;
-            }
             for (variant, fields) in &item.variants {
+                if item.file == "fsl-replay-base/src/certificate/closed_form/task_set/vocabulary.rs"
+                    && item.name == "TaskSetRefusal"
+                    && variant == "Empty"
+                {
+                    continue;
+                }
                 assert!(
                     !sole(fields),
                     "{}::{variant} ({}) is a bare QualifiedName",
@@ -1134,7 +1242,7 @@ mod tests {
         for function in items
             .functions
             .iter()
-            .filter(|item| outside_check(&item.file))
+            .filter(|item| item.callable && outside_check(&item.file))
         {
             assert!(
                 !function.return_map_keys.contains("QualifiedName"),
@@ -1143,6 +1251,53 @@ mod tests {
                 function.name
             );
         }
+    }
+
+    /// The one exception is only `TaskSetRefusal::Empty` at its real
+    /// definition; sibling variants and another identity type remain findings.
+    #[trace("TC-258", "FR-088-AC-6")]
+    #[test]
+    fn tc_258_task_set_label_exception_is_variant_and_path_scoped() {
+        let root = tempfile::tempdir().expect("a temp dir");
+        let files = [
+            (
+                "fsl-replay-base/src/certificate/closed_form/task_set/vocabulary.rs",
+                "pub enum TaskSetRefusal { Empty(QualifiedName), Other(QualifiedName) }\n",
+            ),
+            (
+                "fsl-replay-base/src/other.rs",
+                "pub enum OtherIdentity { Bare(QualifiedName) }\n",
+            ),
+        ];
+        for (path, source) in files {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("dirs");
+            std::fs::write(path, source).expect("write");
+        }
+        let items = scan(root.path(), &["fsl-replay-base/src"]).expect("scan runs");
+        let violations: BTreeSet<(String, String)> = items
+            .enums
+            .iter()
+            .flat_map(|item| {
+                item.variants.iter().filter_map(|(variant, fields)| {
+                    let label_case = item.file
+                        == "fsl-replay-base/src/certificate/closed_form/task_set/vocabulary.rs"
+                        && item.name == "TaskSetRefusal"
+                        && variant == "Empty";
+                    (!label_case
+                        && fields.len() == 1
+                        && fields[0].type_names.contains("QualifiedName"))
+                    .then(|| (item.name.clone(), variant.clone()))
+                })
+            })
+            .collect();
+        assert_eq!(
+            violations,
+            BTreeSet::from([
+                ("OtherIdentity".to_owned(), "Bare".to_owned()),
+                ("TaskSetRefusal".to_owned(), "Other".to_owned()),
+            ]),
+        );
     }
 
     /// TC-258's scan sees a map keyed by `QualifiedName` through a `type`
@@ -1176,37 +1331,61 @@ mod tests {
                 && function.return_map_keys.contains("QualifiedName")));
     }
 
-    /// The raw wire views allowed a bare string type field, as (file, type,
-    /// field). Each holds raw document identities or source names until a
-    /// checked declaration resolves them by lookup; none is a model field type.
-    const RAW_WIRE_TYPE_FIELDS: [(&str, &str, &str); 10] = [
+    /// A bare string here is either a raw source spelling or diagnostic text,
+    /// not a model field type. Keep each such field explicit so adjacent
+    /// model records remain subject to TC-260.
+    const BARE_TYPE_FIELD_ALLOWANCES: [(&str, &str, &str); 14] = [
+        // Clock-place rows carry rendered source-path spellings, not
+        // admitted model field types (FR-322 timed-model nodes).
+        (
+            "fsl-semantics-model/src/model/clock_reference.rs",
+            "PlaceRow",
+            "declaring_type",
+        ),
+        (
+            "fsl-semantics-model/src/model/clock_reference.rs",
+            "PlaceRow",
+            "member_type",
+        ),
+        // Model-query refusals retain display text, not a model field type
+        // (FR-090).
+        (
+            "fsl-semantics-model/src/model/model_query.rs",
+            "ModelQueryHalt",
+            "queried_type",
+        ),
+        (
+            "fsl-semantics-model/src/model/model_query.rs",
+            "ModelQueryHalt",
+            "uncovered_subtypes",
+        ),
         // The public raw view of a `record` member.
         (
-            "fsl-semantics/src/model/observation.rs",
+            "fsl-semantics-model/src/model/observation.rs",
             "RawRecord",
             "type_identity",
         ),
         // The public raw view of a `variant` member.
         (
-            "fsl-semantics/src/model/observation.rs",
+            "fsl-semantics-model/src/model/observation.rs",
             "RawVariant",
             "type_identity",
         ),
         // The public raw view of a `tuple` member.
         (
-            "fsl-semantics/src/model/observation.rs",
+            "fsl-semantics-model/src/model/observation.rs",
             "RawTuple",
             "type_identity",
         ),
         // The arena node those views read.
         (
-            "fsl-semantics/src/model/observation.rs",
+            "fsl-semantics-model/src/model/observation.rs",
             "RawNode",
             "type_identity",
         ),
         // The reader's in-progress `record` form.
         (
-            "fsl-semantics/src/model/observation/tree.rs",
+            "fsl-semantics-model/src/model/observation/tree.rs",
             "Open",
             "type_identity",
         ),
@@ -1214,24 +1393,24 @@ mod tests {
         // wire: each node id string to the meaning string its `kind`
         // resolves to, and the node ids of `Rational` value types (FR-208).
         (
-            "fsl-semantics/src/model/intake.rs",
+            "fsl-semantics-model/src/model/intake.rs",
             "TypeNodeReader",
             "type_meanings",
         ),
         (
-            "fsl-semantics/src/model/intake.rs",
+            "fsl-semantics-model/src/model/intake.rs",
             "TypeNodeReader",
             "rational_types",
         ),
         // Raw types[] node ids index the wire and cache its Decimal-type
         // resolution; these keys are not model field types (FR-088-AC-8).
         (
-            "fsl-semantics/src/model/intake.rs",
+            "fsl-semantics-model/src/model/intake.rs",
             "TypeNodeReader",
             "type_positions",
         ),
         (
-            "fsl-semantics/src/model/intake.rs",
+            "fsl-semantics-model/src/model/intake.rs",
             "TypeNodeReader",
             "decimal_type_cache",
         ),
@@ -1239,7 +1418,7 @@ mod tests {
         // declarations; object-link resolution replaces them with checked
         // declaration keys before model admission (FR-088-AC-8).
         (
-            "fsl-semantics/src/model/intake/model_unit.rs",
+            "fsl-semantics-model/src/model/intake/model_unit.rs",
             "ObjectLinks",
             "supertypes",
         ),
@@ -1266,7 +1445,7 @@ mod tests {
                     continue;
                 };
                 if !name.contains("type")
-                    || RAW_WIRE_TYPE_FIELDS.contains(&(file.as_str(), owner.as_str(), name))
+                    || BARE_TYPE_FIELD_ALLOWANCES.contains(&(file.as_str(), owner.as_str(), name))
                 {
                     continue;
                 }
@@ -1282,10 +1461,10 @@ mod tests {
 
     /// TC-260 step 3's scan, self-tested: it rejects a bare-string or
     /// bare-`NodeKey` type field in a struct and in an enum variant, and the
-    /// raw-wire allowance covers only the named (file, type, field) triples.
+    /// field allowances cover only the named (file, type, field) triples.
     #[trace("TC-260", "FR-088-AC-8")]
     #[test]
-    fn tc_260_scan_rejects_bare_type_fields_beyond_the_raw_wire_allowance() {
+    fn tc_260_scan_rejects_unlisted_bare_type_fields() {
         let items = scan_tree(&[(
             "src/lib.rs",
             "pub struct Bad { field_type: String, other_type: NodeKey }\n\
@@ -1301,7 +1480,7 @@ mod tests {
             .iter()
             .any(|f| f.contains("Foo.value_type is a bare String")));
         let root = tempfile::tempdir().expect("a temp dir");
-        let dir = root.path().join("fsl-semantics/src/model");
+        let dir = root.path().join("fsl-semantics-model/src/model");
         std::fs::create_dir_all(&dir).expect("dirs");
         std::fs::write(
             dir.join("observation.rs"),
@@ -1311,11 +1490,32 @@ mod tests {
              pub enum OtherNode { Record { type_identity: String } }\n",
         )
         .expect("write");
-        let allowed = scan(root.path(), &["fsl-semantics/src"]).expect("scan runs");
+        std::fs::write(
+            dir.join("clock_reference.rs"),
+            "pub struct PlaceRow { declaring_type: String, member_type: String }\n\
+             pub struct OtherPlace { declaring_type: String }\n",
+        )
+        .expect("write");
+        std::fs::write(
+            dir.join("model_query.rs"),
+            "pub struct ModelQueryHalt { queried_type: String, uncovered_subtypes: String }\n\
+             pub struct OtherQuery { queried_type: String }\n",
+        )
+        .expect("write");
+        let allowed = scan(root.path(), &["fsl-semantics-model/src"]).expect("scan runs");
         let found = bare_type_fields(allowed.structs.iter(), allowed.enums.iter());
-        assert_eq!(found.len(), 2, "{found:?}");
-        assert!(found[0].contains("Other.type_identity"), "{found:?}");
-        assert!(found[1].contains("OtherNode.type_identity"), "{found:?}");
+        assert_eq!(found.len(), 4, "{found:?}");
+        for expected in [
+            "Other.type_identity",
+            "OtherNode.type_identity",
+            "OtherPlace.declaring_type",
+            "OtherQuery.queried_type",
+        ] {
+            assert!(
+                found.iter().any(|field| field.contains(expected)),
+                "{expected}: {found:?}"
+            );
+        }
     }
 
     /// FR-088-AC-8 (TC-260, partial: steps 1 and 2, and step 3 for fields
@@ -1326,8 +1526,9 @@ mod tests {
     /// `Clock` is a place in a timed
     /// model (FR-230) and carries no field; `Unit`'s string is a unit name the
     /// assembler resolves (FR-056-AC-42), not a type name. In `model`, every
-    /// struct field and enum variant field whose name contains `type` names no `NodeKey` or string (bar the raw wire views), and each of the three
-    /// value-type records carries a `ValueTypeRef`.
+    /// struct field and enum variant field whose name contains `type` names no
+    /// `NodeKey` or string except the individually listed non-model-value
+    /// fields; each of the three value-type records carries a `ValueTypeRef`.
     #[trace("TC-260", "FR-088-AC-8")]
     #[test]
     fn tc_260_value_type_ref_is_the_five_member_union() {
@@ -1367,12 +1568,12 @@ mod tests {
             items
                 .structs
                 .iter()
-                .filter(|item| item.file.starts_with("fsl-semantics/src/model/"))
+                .filter(|item| item.file.starts_with("fsl-semantics-model/src/model/"))
         };
         let model_enums = items
             .enums
             .iter()
-            .filter(|item| item.file.starts_with("fsl-semantics/src/model/"));
+            .filter(|item| item.file.starts_with("fsl-semantics-model/src/model/"));
         let bare = bare_type_fields(model_structs(), model_enums);
         assert!(bare.is_empty(), "{bare:?}");
         for record in [
