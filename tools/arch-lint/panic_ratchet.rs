@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
 use syn::{ext::IdentExt, visit::Visit};
 
-const CRATES: [&str; 10] = [
+const CRATES: [&str; 9] = [
     "fsl-semantics",
     "fsl-semantics-library",
     "fsl-semantics-check",
@@ -13,13 +13,23 @@ const CRATES: [&str; 10] = [
     "fsl-replay",
     "fsl-analyze",
     "fsl-package",
-    "fsl-package-read",
     "fsl-command",
     "fsl-export",
 ];
 // Charge moved replay sites to the original ceiling. Resolve test-only
 // module paths independently in each root.
-const REPLAY_SPLITS: [&str; 8] = ["fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check", "fsl-replay-engine", "fsl-replay-clause", "fsl-replay-settle", "fsl-replay-outcome", "fsl-replay-planner"];
+const REPLAY_SPLITS: [&str; 8] = [
+    "fsl-replay-base",
+    "fsl-replay-spine",
+    "fsl-replay-certificate-check",
+    "fsl-replay-engine",
+    "fsl-replay-clause",
+    "fsl-replay-settle",
+    "fsl-replay-outcome",
+    "fsl-replay-planner",
+];
+// Charge moved package sites to the original package ceiling.
+const PACKAGE_SPLITS: [&str; 3] = ["fsl-package-base", "fsl-package-read", "fsl-package-write"];
 const METRICS: [&str; 6] = [
     "unwrap_used",
     "expect_used",
@@ -127,7 +137,8 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
     let roots = CRATES
         .into_iter()
         .map(|name| (name, name))
-        .chain(REPLAY_SPLITS.into_iter().map(|name| ("fsl-replay", name)));
+        .chain(REPLAY_SPLITS.into_iter().map(|name| ("fsl-replay", name)))
+        .chain(PACKAGE_SPLITS.into_iter().map(|name| ("fsl-package", name)));
     for (budget, crate_name) in roots {
         let relative_root = format!("{crate_name}/src");
         let source_root = workspace_root.join(&relative_root);
@@ -142,20 +153,12 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
                 (path, module)
             })
             .collect();
-        let test_modules = crate::api_surface::cfg_test_module_declarations(&modules)
-            .map_err(|error| error.to_string())?;
-        let test_only_includes = test_only_include_files(&modules)?;
+        let test_only = test_only_files(&modules)?;
         let mut counts = Counts::default();
-        for (path, module) in modules {
-            if is_test_file(&path) {
-                continue;
-            }
-            if test_modules.iter().any(|test_module| {
-                module == *test_module || module.starts_with(&format!("{test_module}::"))
-            }) {
-                continue;
-            }
-            if test_only_includes.contains(&path.canonicalize().unwrap_or_else(|_| path.clone())) {
+        for (path, _) in modules {
+            if is_test_file(&path)
+                || test_only.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
+            {
                 continue;
             }
             let parsed = match arch_lint::workspace::shared_syntax_path(&path) {
@@ -177,12 +180,40 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, Counts>, String> {
     Ok(all)
 }
 
-fn test_only_include_files(
+fn test_only_module_declarations(
     modules: &[(std::path::PathBuf, String)],
-) -> Result<std::collections::BTreeSet<std::path::PathBuf>, String> {
-    let mut test_only = std::collections::BTreeSet::new();
-    let mut production = std::collections::BTreeSet::new();
-    for (path, _) in modules {
+) -> Result<std::collections::BTreeSet<String>, String> {
+    fn collect(
+        items: &[syn::Item],
+        prefix: &str,
+        parent_test_only: bool,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
+        for item in items {
+            let syn::Item::Mod(module) = item else {
+                continue;
+            };
+            let path = if prefix.is_empty() {
+                module.ident.to_string()
+            } else {
+                format!("{prefix}::{}", module.ident)
+            };
+            let test_only = parent_test_only || has_test_only_cfg(&module.attrs);
+            if let Some((_, items)) = &module.content {
+                collect(items, &path, test_only, out);
+            } else if test_only
+                && !module
+                    .attrs
+                    .iter()
+                    .any(|attribute| attribute.path().is_ident("path"))
+            {
+                out.insert(path);
+            }
+        }
+    }
+
+    let mut out = std::collections::BTreeSet::new();
+    for (path, module) in modules {
         let parsed = match arch_lint::workspace::shared_syntax_path(path) {
             Some(parsed) => parsed.map_err(|error| error.to_string())?,
             None => {
@@ -193,19 +224,85 @@ fn test_only_include_files(
                     .into()
             }
         };
+        collect(&parsed.items, module, false, &mut out);
+    }
+    Ok(out)
+}
+
+fn test_only_files(
+    modules: &[(std::path::PathBuf, String)],
+) -> Result<std::collections::BTreeSet<std::path::PathBuf>, String> {
+    let test_modules = test_only_module_declarations(modules)?;
+    let mut test_only = std::collections::BTreeSet::new();
+    let mut children = BTreeMap::new();
+    let module_files: BTreeMap<_, _> = modules
+        .iter()
+        .map(|(path, module)| {
+            (
+                module.clone(),
+                path.canonicalize().unwrap_or_else(|_| path.clone()),
+            )
+        })
+        .collect();
+    for (path, module) in modules {
+        let file = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if test_modules.iter().any(|test_module| {
+            module == test_module || module.starts_with(&format!("{test_module}::"))
+        }) {
+            test_only.insert(file.clone());
+        }
+        let parsed = match arch_lint::workspace::shared_syntax_path(path) {
+            Some(parsed) => parsed.map_err(|error| error.to_string())?,
+            None => {
+                let text = fs::read_to_string(path)
+                    .map_err(|error| format!("io: {error} ({})", path.display()))?;
+                syn::parse_file(&text)
+                    .map_err(|error| format!("source-parse: {error} ({})", path.display()))?
+                    .into()
+            }
+        };
+        let parent = path.parent().unwrap_or(Path::new("."));
         let mut visitor = IncludePathCollector {
-            parent: path.parent().unwrap_or(Path::new(".")),
+            parent,
+            children: if module.is_empty() || path.ends_with("mod.rs") {
+                parent.to_owned()
+            } else {
+                path.with_extension("")
+            },
+            inline: false,
+            module: module.clone(),
+            module_files: &module_files,
             in_test_module: false,
             test_only: &mut test_only,
-            production: &mut production,
+            production: children.entry(file).or_default(),
         };
         visitor.visit_file(&parsed);
     }
-    Ok(test_only.difference(&production).cloned().collect())
+    // A non-test declaration or include overrides a test name or alias, but
+    // only if its declaring file can itself ship. Follow shared files too.
+    let mut pending: Vec<_> = children
+        .keys()
+        .filter(|path| !test_only.contains(*path))
+        .cloned()
+        .collect();
+    while let Some(parent) = pending.pop() {
+        if let Some(paths) = children.remove(&parent) {
+            for path in paths {
+                if test_only.remove(&path) {
+                    pending.push(path);
+                }
+            }
+        }
+    }
+    Ok(test_only)
 }
 
 struct IncludePathCollector<'a> {
     parent: &'a Path,
+    children: std::path::PathBuf,
+    inline: bool,
+    module: String,
+    module_files: &'a BTreeMap<String, std::path::PathBuf>,
     in_test_module: bool,
     test_only: &'a mut std::collections::BTreeSet<std::path::PathBuf>,
     production: &'a mut std::collections::BTreeSet<std::path::PathBuf>,
@@ -213,10 +310,64 @@ struct IncludePathCollector<'a> {
 
 impl<'ast> Visit<'ast> for IncludePathCollector<'_> {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        let previous = self.in_test_module;
-        self.in_test_module |= arch_lint::walk::has_cfg_test(&item.attrs);
-        syn::visit::visit_item_mod(self, item);
-        self.in_test_module = previous;
+        let previous_test = self.in_test_module;
+        let previous_module = self.module.clone();
+        let test_only = previous_test || has_test_only_cfg(&item.attrs);
+        let child_module = if previous_module.is_empty() {
+            item.ident.to_string()
+        } else {
+            format!("{previous_module}::{}", item.ident)
+        };
+
+        if let Some((_, items)) = &item.content {
+            // Inline modules own a directory for #[path]. An include! still
+            // resolves from the containing source file at every depth.
+            let directory = self.children.join(item.ident.unraw().to_string());
+            let previous_children = std::mem::replace(&mut self.children, directory);
+            let previous_inline = std::mem::replace(&mut self.inline, true);
+            self.in_test_module = test_only;
+            self.module = child_module;
+            for child in items {
+                syn::visit::Visit::visit_item(self, child);
+            }
+            self.children = previous_children;
+            self.inline = previous_inline;
+        } else {
+            let paths = if self.inline {
+                &self.children
+            } else {
+                self.parent
+            };
+            let path_attribute = item
+                .attrs
+                .iter()
+                .find(|attribute| attribute.path().is_ident("path"))
+                .and_then(|attribute| match &attribute.meta {
+                    syn::Meta::NameValue(value) => match &value.value {
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(path),
+                            ..
+                        }) => Some(path),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .map(|path| paths.join(path.value()));
+            let path = path_attribute.or_else(|| self.module_files.get(&child_module).cloned());
+            if let Some(path) = path {
+                let path = path.canonicalize().unwrap_or(path);
+                if test_only {
+                    self.test_only.insert(path);
+                } else {
+                    self.production.insert(path);
+                }
+            }
+        }
+
+        if item.content.is_some() {
+            self.in_test_module = previous_test;
+            self.module = previous_module;
+        }
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
@@ -233,6 +384,38 @@ impl<'ast> Visit<'ast> for IncludePathCollector<'_> {
         }
         syn::visit::visit_macro(self, mac);
     }
+}
+
+fn has_test_only_cfg(attributes: &[syn::Attribute]) -> bool {
+    fn is_test_only(meta: &syn::Meta) -> bool {
+        match meta {
+            syn::Meta::Path(path) => path.is_ident("test"),
+            syn::Meta::NameValue(_) => false,
+            syn::Meta::List(list) => {
+                let Ok(nested) = list.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                ) else {
+                    return false;
+                };
+                if list.path.is_ident("all") {
+                    nested.iter().any(is_test_only)
+                } else if list.path.is_ident("any") {
+                    !nested.is_empty() && nested.iter().all(is_test_only)
+                } else {
+                    // Negated and unknown predicates may be enabled in a
+                    // production build, so they do not establish test-only
+                    // code on their own.
+                    false
+                }
+            }
+        }
+    }
+
+    attributes
+        .iter()
+        .filter(|attribute| attribute.path().is_ident("cfg"))
+        .filter_map(|attribute| attribute.parse_args::<syn::Meta>().ok())
+        .any(|meta| is_test_only(&meta))
 }
 
 fn is_test_file(path: &Path) -> bool {
@@ -259,35 +442,35 @@ struct SiteCounter {
 
 impl<'ast> Visit<'ast> for SiteCounter {
     fn visit_file(&mut self, file: &'ast syn::File) {
-        if arch_lint::walk::has_cfg_test(&file.attrs) {
+        if has_test_only_cfg(&file.attrs) {
             return;
         }
         syn::visit::visit_file(self, file);
     }
 
     fn visit_item(&mut self, item: &'ast syn::Item) {
-        if item_attrs(item).is_some_and(arch_lint::walk::has_cfg_test) {
+        if item_attrs(item).is_some_and(has_test_only_cfg) {
             return;
         }
         syn::visit::visit_item(self, item);
     }
 
     fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
-        if impl_item_attrs(item).is_some_and(arch_lint::walk::has_cfg_test) {
+        if impl_item_attrs(item).is_some_and(has_test_only_cfg) {
             return;
         }
         syn::visit::visit_impl_item(self, item);
     }
 
     fn visit_trait_item(&mut self, item: &'ast syn::TraitItem) {
-        if trait_item_attrs(item).is_some_and(arch_lint::walk::has_cfg_test) {
+        if trait_item_attrs(item).is_some_and(has_test_only_cfg) {
             return;
         }
         syn::visit::visit_trait_item(self, item);
     }
 
     fn visit_foreign_item(&mut self, item: &'ast syn::ForeignItem) {
-        if foreign_item_attrs(item).is_some_and(arch_lint::walk::has_cfg_test) {
+        if foreign_item_attrs(item).is_some_and(has_test_only_cfg) {
             return;
         }
         syn::visit::visit_foreign_item(self, item);
@@ -308,7 +491,7 @@ impl<'ast> Visit<'ast> for SiteCounter {
     }
 
     fn visit_stmt_macro(&mut self, statement: &'ast syn::StmtMacro) {
-        if arch_lint::walk::has_cfg_test(&statement.attrs) {
+        if has_test_only_cfg(&statement.attrs) {
             return;
         }
         self.count_macro(&statement.mac);
@@ -473,7 +656,8 @@ fn parse_baseline(text: &str) -> Result<BTreeMap<&'static str, BTreeMap<String, 
 #[cfg(test)]
 mod tests {
     use super::{
-        check_with_baseline, parse_baseline, Counts, SiteCounter, CRATES, METRICS, REPLAY_SPLITS,
+        check_with_baseline, parse_baseline, Counts, SiteCounter, CRATES, METRICS, PACKAGE_SPLITS,
+        REPLAY_SPLITS,
     };
     use std::fs;
     use syn::visit::Visit;
@@ -488,7 +672,11 @@ mod tests {
 
     fn fixture(source: &str) -> TempDir {
         let root = tempfile::tempdir().expect("fixture directory");
-        for crate_name in CRATES.into_iter().chain(REPLAY_SPLITS) {
+        for crate_name in CRATES
+            .into_iter()
+            .chain(REPLAY_SPLITS)
+            .chain(PACKAGE_SPLITS)
+        {
             let src = root.path().join(crate_name).join("src");
             fs::create_dir_all(&src).expect("crate source directory");
             fs::write(
@@ -573,7 +761,17 @@ mod tests {
         assert_new_site_fails("fn f() { panic!(\"stop\"); }", "panic_macro");
 
         let root = fixture("");
-        for package in ["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check", "fsl-replay-engine", "fsl-replay-clause", "fsl-replay-settle", "fsl-replay-outcome", "fsl-replay-planner"] {
+        for package in [
+            "fsl-replay",
+            "fsl-replay-base",
+            "fsl-replay-spine",
+            "fsl-replay-certificate-check",
+            "fsl-replay-engine",
+            "fsl-replay-clause",
+            "fsl-replay-settle",
+            "fsl-replay-outcome",
+            "fsl-replay-planner",
+        ] {
             fs::write(
                 root.path().join(package).join("src/lib.rs"),
                 "fn f() { panic!(\"stop\"); }",
@@ -585,6 +783,33 @@ mod tests {
         assert_eq!(
             error.trim(),
             "FAIL fsl-replay panic_macro: 9 is above ratchet 0"
+        );
+    }
+
+    #[test]
+    fn package_split_sites_consume_the_original_package_budget() {
+        let root = fixture("");
+        for package in [
+            "fsl-package",
+            "fsl-package-base",
+            "fsl-package-read",
+            "fsl-package-write",
+        ] {
+            fs::write(
+                root.path().join(package).join("src/lib.rs"),
+                "fn f(value: Option<u8>) { let _ = value.expect(\"ok\"); }",
+            )
+            .expect("package source");
+        }
+        let baseline = zero_baseline().replace(
+            "[fsl-package]\nunwrap_used = 0\nexpect_used = 0",
+            "[fsl-package]\nunwrap_used = 0\nexpect_used = 1",
+        );
+        let failure = check_with_baseline(root.path(), &baseline)
+            .expect_err("split sites exceed the original package budget");
+        assert_eq!(
+            failure.trim(),
+            "FAIL fsl-package expect_used: 4 is above ratchet 1"
         );
     }
 
@@ -628,15 +853,148 @@ mod tests {
 
     #[test]
     fn out_of_line_cfg_test_modules_do_not_consume_production_budget() {
-        let root = fixture("#[cfg(test)] mod test_helpers;");
+        let root =
+            fixture("#[cfg(test)] mod test_helpers; #[cfg(test)] mod harness { mod helper; }");
         let source = root.path().join(CRATES[0]).join("src");
         fs::write(
             source.join("test_helpers.rs"),
-            "fn fixture() { panic!(\"test\"); }",
+            "mod nested; fn fixture() { panic!(\"test\"); }",
         )
         .expect("test helper source");
+        fs::create_dir(source.join("test_helpers")).expect("test helper directory");
+        fs::write(
+            source.join("test_helpers/nested.rs"),
+            "fn nested_fixture() { panic!(\"nested\"); }",
+        )
+        .expect("nested test helper source");
+        fs::create_dir_all(source.join("harness/helper")).expect("inline harness directory");
+        fs::write(source.join("harness/helper.rs"), "mod nested;").expect("external helper");
+        fs::write(
+            source.join("harness/helper/nested.rs"),
+            "fn fixture() { panic!(\"fixture\"); }",
+        )
+        .expect("inline harness descendant");
         let baseline = zero_baseline();
         assert!(check_with_baseline(root.path(), &baseline).is_ok());
+        fs::write(
+            source.join("lib.rs"),
+            r#"#[cfg(test)] mod test_helpers;
+               #[cfg(test)] mod harness { mod helper; }
+               #[cfg(not(test))] mod harness {
+                   #[path = "helper/nested.rs"] mod shipped;
+                   include!("test_helpers/nested.rs");
+               }"#,
+        )
+        .expect("production alias and file-relative include");
+        let error = check_with_baseline(root.path(), &baseline)
+            .expect_err("the production alias and include both consume the budget");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-semantics panic_macro: 2 is above ratchet 0"
+        );
+    }
+
+    #[test]
+    fn feature_gated_test_support_code_reachable_in_shipped_builds_is_counted() {
+        let root = fixture(
+            "#[cfg(any(test, feature = \"test-support\"))] fn test_support_any(value: Option<u8>) { value.expect(\"fixture\"); panic!(\"fixture\"); } #[cfg(all(test, unix))] fn test_support_all(value: Option<u8>) { value.unwrap(); panic!(\"fixture\"); } #[cfg(all(feature = \"test-support\", unix))] fn feature_support_all() { panic!(\"fixture\"); }",
+        );
+        let source = root.path().join("fsl-package-read/src");
+        fs::write(
+            source.join("lib.rs"),
+            "#[cfg(feature = \"test-support\")] #[path = \"test_support.rs\"] mod tests;",
+        )
+        .expect("feature-gated module declaration");
+        fs::write(
+            source.join("test_support.rs"),
+            "fn fixture(value: Option<u8>) { value.expect(\"fixture\"); panic!(\"fixture\"); }",
+        )
+        .expect("test-support module source");
+        let writer = root.path().join("fsl-package-write/src");
+        fs::write(
+            writer.join("lib.rs"),
+            "#[cfg(any(test, feature = \"test-support\"))] mod test_support;",
+        )
+        .expect("feature-gated module declaration");
+        fs::write(
+            writer.join("test_support.rs"),
+            "fn fixture(value: Option<u8>) { value.unwrap(); value.expect(\"fixture\"); panic!(\"fixture\"); }",
+        )
+        .expect("feature-gated module source");
+        let error = check_with_baseline(root.path(), &zero_baseline())
+            .expect_err("feature-only configurations remain production reachable");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-semantics expect_used: 1 is above ratchet 0\n\
+             FAIL fsl-semantics panic_macro: 2 is above ratchet 0\n\
+             FAIL fsl-package unwrap_used: 1 is above ratchet 0\n\
+             FAIL fsl-package expect_used: 2 is above ratchet 0\n\
+             FAIL fsl-package panic_macro: 2 is above ratchet 0"
+        );
+    }
+
+    #[test]
+    fn shared_module_path_is_retained_when_a_test_alias_uses_it() {
+        let root = fixture("mod live; #[cfg(test)] #[path = \"live.rs\"] mod fixture;");
+        let source = root.path().join(CRATES[0]).join("src");
+        fs::write(
+            source.join("live.rs"),
+            "fn shipped() { panic!(\"shipped\"); }",
+        )
+        .expect("shared live module source");
+        let error = check_with_baseline(root.path(), &zero_baseline())
+            .expect_err("the production module must consume its panic budget");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-semantics panic_macro: 1 is above ratchet 0"
+        );
+    }
+
+    #[test]
+    fn production_module_survives_test_only_inline_stub_with_the_same_name() {
+        let root = fixture("#[cfg(test)] mod live {} #[cfg(not(test))] mod live;");
+        let source = root.path().join(CRATES[0]).join("src");
+        fs::write(
+            source.join("live.rs"),
+            "fn shipped() { panic!(\"shipped\"); }",
+        )
+        .expect("production module source");
+        let error = check_with_baseline(root.path(), &zero_baseline())
+            .expect_err("a test-only inline stub must not hide the shipped module");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-semantics panic_macro: 1 is above ratchet 0"
+        );
+    }
+
+    #[test]
+    fn production_path_alias_survives_test_only_module_with_the_default_name() {
+        let root = fixture("#[cfg(test)] mod live; #[path = \"live.rs\"] mod shipped;");
+        let source = root.path().join(CRATES[0]).join("src");
+        fs::write(
+            source.join("live.rs"),
+            "fn shipped() { panic!(\"shipped\"); }",
+        )
+        .expect("shared module source");
+        let error = check_with_baseline(root.path(), &zero_baseline())
+            .expect_err("a production path alias must override a test-only module name");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-semantics panic_macro: 1 is above ratchet 0"
+        );
+    }
+
+    #[test]
+    fn negative_and_mixed_cfg_predicates_remain_in_the_production_budget() {
+        let root = fixture(
+            "#[cfg(not(feature = \"test-support\"))] fn shipped_when_support_is_off() { panic!(\"shipped\"); } #[cfg(any(test, unix))] fn shipped_on_unix() { panic!(\"shipped\"); }",
+        );
+        let error = check_with_baseline(root.path(), &zero_baseline())
+            .expect_err("negative and mixed predicates may include production code");
+        assert_eq!(
+            error.trim(),
+            "FAIL fsl-semantics panic_macro: 2 is above ratchet 0"
+        );
     }
 
     #[test]

@@ -3155,8 +3155,8 @@ impl<'a> ModelSystem<'a> {
         initial_set: InitialSet,
     ) -> Result<Self, AdmissionFailure> {
         let mut worker_request = request.clone();
-        let worker_selections = selections.selections().to_vec();
-        let worker_other_populations = other_models.map(StateModel::populations);
+        let (worker_selections, worker_other_populations) =
+            worker_selection_inputs(selections, other_models);
         let mut input = request.input;
         input.prepare_normalized_models(request.packages, request.normalization)?;
         worker_request.input = input.clone();
@@ -3167,9 +3167,7 @@ impl<'a> ModelSystem<'a> {
             None => selections,
         };
         let original_package_owner = input.package_owner();
-        let normalized_models = input
-            .normalized_models()
-            .ok_or_else(|| fault("missing-prepared-model-owners"))?;
+        let normalized_models = required_normalized_models(&input)?;
         let model = match original_package_owner {
             Some(owner) => AdmittedModel::Package(
                 owner
@@ -6174,6 +6172,34 @@ impl<'a> ModelSystem<'a> {
         creatable.sort();
         creatable
     }
+}
+
+#[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
+#[implements("FR-921-AC-29", "FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
+#[implements("FR-226-AC-13", "FSpec-FR-331-AC-87")]
+fn worker_selection_inputs<'a>(
+    selections: fsl_semantics::model::observation::ModelSelections<'a>,
+    other_models: Option<&StateModel>,
+) -> (
+    Vec<filament_checked::model::domain_package::DomainPackageRef>,
+    Option<Vec<fsl_semantics::model::state::StatePopulation>>,
+) {
+    (
+        selections.selections().to_vec(),
+        other_models.map(|model| model.populations().to_vec()),
+    )
+}
+
+#[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
+#[implements("FR-921-AC-29", "FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
+#[implements("FR-226-AC-13", "FSpec-FR-331-AC-87")]
+fn required_normalized_models<'a>(
+    input: &'a ModelCheckInput<'_>,
+) -> Result<&'a std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>, AdmissionFailure>
+{
+    input
+        .normalized_models()
+        .ok_or_else(|| fault("missing-prepared-model-owners"))
 }
 
 fn text_nul_value(length: u64) -> String {
