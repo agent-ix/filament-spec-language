@@ -351,7 +351,34 @@ impl<'a> ModelSystem<'a> {
         claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<Vec<DeclarationKey>, ContractStateError> {
         let Some(package) = self.input.source else {
-            return Ok(self.held_populations());
+            let Some(owner) = self.input.package_owner() else {
+                return Err(ContractStateError::Unspelled);
+            };
+            let package = owner.package();
+            let row = package.package().requirement_items().iter().find(|row| {
+                row.kind == filament_contract_model::CapabilityKind::OperationContract
+                    && row.occurrence.role.as_wire() == claim.origin().role().as_str()
+                    && row.occurrence.ordinal == claim.origin().ordinal()
+                    && package.node_key(&row.claim).as_ref() == Some(claim.node())
+            });
+            let Some(row) = row else {
+                return Ok(self.held_populations());
+            };
+            let Some(filament_contract_model::RequirementRecord::OperationContract(record)) =
+                &row.record
+            else {
+                return Err(ContractStateError::Unspelled);
+            };
+            let populations = record
+                .populations
+                .iter()
+                .map(|population| {
+                    self.input
+                        .contract_population(&population.member_type, population.ordinal)
+                        .ok_or(ContractStateError::Unspelled)
+                })
+                .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+            return Ok(populations.into_iter().collect());
         };
         match package.checked().claim_populations(claim) {
             None => Ok(self.held_populations()),
@@ -370,18 +397,15 @@ impl<'a> ModelSystem<'a> {
         &self,
         clause: &filament_exact::NodeKey,
     ) -> Result<Vec<DeclarationKey>, ContractStateError> {
-        let Some(package) = self.input.source else {
-            return Ok(self.held_populations());
-        };
-        let claim = package
-            .checked()
-            .state_clauses()
+        let claim = self
+            .input
+            .state_clauses
             .iter()
-            .find(|checked| *checked.identity() == *clause)
+            .find(|checked| checked.identity == *clause)
             .map(|checked| {
                 filament_semantic_value::provenance::OccurrenceKey::new(
-                    checked.identity().clone(),
-                    checked.claim().clone(),
+                    checked.identity.clone(),
+                    checked.claim.clone(),
                 )
             });
         match claim {

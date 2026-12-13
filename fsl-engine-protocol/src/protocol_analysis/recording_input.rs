@@ -9,7 +9,7 @@ use filament_checked::CheckedBody;
 use filament_exact::NodeKey;
 use fsl_eval::simulation::model::ModelCheckInput;
 use fsl_eval::simulation::protocol::{
-    PackageProgramRefusal, PackageProtocolProgram, ResolvedMemory,
+    PackageControl, PackageJoin, PackageProgramRefusal, PackageProtocolProgram, ResolvedMemory,
 };
 use fsl_eval::value::ProtocolSlot;
 use fsl_package::protocol_view::{self, ControlBody, ControlOperation};
@@ -72,6 +72,47 @@ pub(super) enum Repeat<'a> {
         node: ProtocolNodeId,
         maximum: Option<u64>,
     },
+}
+
+/// Original source join or the same admitted package execution facts.
+pub(super) enum Parallel<'a> {
+    Source(&'a filament_checked::model::protocol::CheckedParallel),
+    Package {
+        node: ProtocolNodeId,
+        join: PackageJoin,
+    },
+}
+
+impl Parallel<'_> {
+    pub(super) fn node(&self) -> ProtocolNodeId {
+        match self {
+            Self::Source(parallel) => parallel.node(),
+            Self::Package { node, .. } => *node,
+        }
+    }
+
+    pub(super) fn policy(&self) -> &filament_checked::model::protocol::CheckedJoinPolicy {
+        match self {
+            Self::Source(parallel) => parallel.policy(),
+            Self::Package { join, .. } => PackageJoin::policy(join),
+        }
+    }
+
+    pub(super) fn joined(&self) -> &[String] {
+        match self {
+            Self::Source(parallel) => parallel.joined(),
+            Self::Package { join, .. } => PackageJoin::joined(join),
+        }
+    }
+
+    pub(super) fn outstanding(
+        &self,
+    ) -> Option<filament_checked::model::protocol::CheckedOutstanding> {
+        match self {
+            Self::Source(parallel) => parallel.outstanding(),
+            Self::Package { join, .. } => PackageJoin::outstanding(join),
+        }
+    }
 }
 
 impl Repeat<'_> {
@@ -230,9 +271,64 @@ fn missing_key() -> RecordingRefusal {
     )
 }
 
-struct DeclaringCase {
+struct DeclaringRegion {
+    kind: filament_semantic_value::protocol::ProtocolNodeKind,
     path: Vec<String>,
     subject: NodeSubject,
+}
+
+fn package_regions(
+    program: &PackageProtocolProgram<'_>,
+    admitted: &filament_contract_model::CheckedPackageV2,
+    control: &PackageControl,
+    anchor: &NodeKey,
+) -> Option<Vec<(ProtocolNodeId, Option<DeclaringRegion>)>> {
+    let kind = match control.operation {
+        ControlOperation::Choice => filament_semantic_value::protocol::ProtocolNodeKind::Case,
+        ControlOperation::Parallel => filament_semantic_value::protocol::ProtocolNodeKind::Branch,
+        _ => return None,
+    };
+    let mut branches = control
+        .branches
+        .iter()
+        .map(|(label, child)| {
+            let native = program
+                .form
+                .controls
+                .iter()
+                .find(|candidate| candidate.id == *child)?;
+            let start = admitted
+                .source_map()
+                .iter()
+                .filter(|entry| entry.node_id == native.node.node_id)
+                .flat_map(|entry| &entry.regions)
+                .map(|region| region.start)
+                .min()?;
+            Some((label, *child, start))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    branches.sort_by_key(|(_, _, start)| *start);
+    Some(
+        branches
+            .into_iter()
+            .rev()
+            .map(|(label, child, _)| {
+                let mut path = control.path.clone();
+                path.push(label.clone());
+                (
+                    child,
+                    Some(DeclaringRegion {
+                        kind,
+                        path,
+                        subject: NodeSubject {
+                            anchor: anchor.clone(),
+                            member: Some(NodeMember::Label(label.clone())),
+                        },
+                    }),
+                )
+            })
+            .collect(),
+    )
 }
 
 impl ProtocolOrderKeys {
@@ -433,7 +529,7 @@ pub struct Protocol<'a> {
     pub channels: Vec<Channel<'a>>,
     pub requirements: Vec<&'a filament_checked::model::protocol::CheckedRequirement>,
     pub awaits: Vec<Await<'a>>,
-    pub parallels: Vec<&'a filament_checked::model::protocol::CheckedParallel>,
+    pub(super) parallels: Vec<Parallel<'a>>,
 }
 
 impl<'a> Protocol<'a> {
@@ -530,7 +626,7 @@ impl<'a> Protocol<'a> {
                 .collect(),
             requirements: source.requirements().iter().collect(),
             awaits: source.awaits().iter().map(Await::Source).collect(),
-            parallels: source.parallels().iter().collect(),
+            parallels: source.parallels().iter().map(Parallel::Source).collect(),
         })
     }
 
@@ -549,6 +645,7 @@ impl<'a> Protocol<'a> {
                 !matches!(
                     control.operation,
                     ControlOperation::Sequence
+                        | ControlOperation::Parallel
                         | ControlOperation::Choice
                         | ControlOperation::Repeat
                         | ControlOperation::Send
@@ -641,15 +738,20 @@ impl<'a> Protocol<'a> {
             let mut owners = Vec::new();
             let mut binders = Vec::new();
             let mut package_binders = vec![program.over.clone()];
-            let mut pending: Vec<(ProtocolNodeId, Option<DeclaringCase>)> =
+            let mut pending: Vec<(ProtocolNodeId, Option<DeclaringRegion>)> =
                 vec![(program.root, None)];
             while let Some((id, parent_case)) = pending.pop() {
                 let control = program.controls.get(&id)?;
-                if let Some(DeclaringCase { path, subject }) = parent_case {
+                if let Some(DeclaringRegion {
+                    kind,
+                    path,
+                    subject,
+                }) = parent_case
+                {
                     let case_id = ProtocolNodeId::new(controls.len());
                     order_keys.controls.insert(case_id, subject);
                     controls.push(PackageRecordingControl {
-                        kind: filament_semantic_value::protocol::ProtocolNodeKind::Case,
+                        kind,
                         name: path.last()?.clone(),
                         path,
                         children: vec![ProtocolNodeId::new(controls.len() + 1)],
@@ -676,6 +778,9 @@ impl<'a> Protocol<'a> {
                     }
                     ControlOperation::Repeat => {
                         filament_semantic_value::protocol::ProtocolNodeKind::Repeat
+                    }
+                    ControlOperation::Parallel => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Parallel
                     }
                     ControlOperation::Send => {
                         filament_semantic_value::protocol::ProtocolNodeKind::Send
@@ -753,41 +858,12 @@ impl<'a> Protocol<'a> {
                             })
                             .collect::<Option<Vec<_>>>()?,
                     });
-                    let mut branches = control
-                        .branches
-                        .iter()
-                        .map(|(label, child)| {
-                            let native = program
-                                .form
-                                .controls
-                                .iter()
-                                .find(|candidate| candidate.id == *child)?;
-                            let region = admitted
-                                .source_map()
-                                .iter()
-                                .filter(|entry| entry.node_id == native.node.node_id)
-                                .flat_map(|entry| &entry.regions)
-                                .min_by_key(|region| region.start)?;
-                            Some((label, child, region.start))
-                        })
-                        .collect::<Option<Vec<_>>>()?;
-                    branches.sort_by_key(|(_, _, start)| *start);
-                    for (label, child, _) in branches.into_iter().rev() {
-                        let mut path = control.path.clone();
-                        path.push(label.clone());
-                        // Local assessment ids come from the derived control tree;
-                        // they never become package node identities or evidence.
-                        pending.push((
-                            *child,
-                            Some(DeclaringCase {
-                                path,
-                                subject: NodeSubject {
-                                    anchor: anchor.clone(),
-                                    member: Some(NodeMember::Label(label.clone())),
-                                },
-                            }),
-                        ));
-                    }
+                }
+                if matches!(
+                    control.operation,
+                    ControlOperation::Choice | ControlOperation::Parallel
+                ) {
+                    pending.extend(package_regions(&program, admitted, control, &anchor)?);
                 } else {
                     pending.extend(control.children.iter().rev().map(|child| (*child, None)));
                 }
@@ -796,7 +872,11 @@ impl<'a> Protocol<'a> {
                 .iter()
                 .enumerate()
                 .map(|(index, control)| {
-                    if control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Case {
+                    if matches!(
+                        control.kind,
+                        filament_semantic_value::protocol::ProtocolNodeKind::Case
+                            | filament_semantic_value::protocol::ProtocolNodeKind::Branch
+                    ) {
                         return Some(control.children.clone());
                     }
                     let node = ProtocolNodeId::new(index);
@@ -804,7 +884,10 @@ impl<'a> Protocol<'a> {
                         .controls
                         .values()
                         .find(|candidate| ids.get(&candidate.id) == Some(&node))?;
-                    if candidate.operation == ControlOperation::Choice {
+                    if matches!(
+                        candidate.operation,
+                        ControlOperation::Choice | ControlOperation::Parallel
+                    ) {
                         candidate
                             .branches
                             .iter()
@@ -1034,6 +1117,18 @@ impl<'a> Protocol<'a> {
                 vias,
                 edges,
             });
+            let parallels = program
+                .controls
+                .values()
+                .filter_map(|control| {
+                    PackageControl::join(control).map(|join| {
+                        Some(Parallel::Package {
+                            node: *ids.get(&control.id)?,
+                            join: join.clone(),
+                        })
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
             Some(Ok(Self {
                 order_keys,
                 name: name.to_owned(),
@@ -1069,7 +1164,7 @@ impl<'a> Protocol<'a> {
                 channels,
                 requirements: Vec::new(),
                 awaits,
-                parallels: Vec::new(),
+                parallels,
                 obligations: Obligations {
                     compensations,
                     package: Some(Box::new(program)),
@@ -1112,17 +1207,37 @@ pub(super) fn admit_package_metadata(
     // The exact-size admitted control slice bounds the metadata census work.
     // Pay it before traversing to determine the additional retained facades.
     raw_budget_charge(&mut budget, NativeJoinChargeKind::Work, controls + 1, locus)?;
-    let repeats = form
-        .controls
-        .iter()
-        .filter(|control| control.operation == ControlOperation::Repeat)
-        .count() as u128;
+    let mut repeats = 0u128;
+    let mut join_rows = 0u128;
+    let mut join_text = 0u128;
+    for control in &form.controls {
+        if control.operation == ControlOperation::Repeat {
+            repeats += 1;
+        }
+        if let ControlBody::Parallel { join, .. } = &control.body {
+            raw_budget_charge(
+                &mut budget,
+                NativeJoinChargeKind::Work,
+                join.joined.len() as u128,
+                locus,
+            )?;
+            join_rows += core::mem::size_of::<Parallel<'_>>() as u128
+                + 1
+                + join.joined.len() as u128 * (core::mem::size_of::<String>() as u128 + 1);
+            join_text += join
+                .joined
+                .iter()
+                .map(|label| label.len() as u128)
+                .sum::<u128>();
+        }
+    }
     let rows = controls * 15
         + templates * 3
         + roles * 3
         + channels * 4
         + 4
-        + repeats * (core::mem::size_of::<Repeat<'_>>() as u128 + 1);
+        + repeats * (core::mem::size_of::<Repeat<'_>>() as u128 + 1)
+        + join_rows;
     let text = form
         .controls
         .iter()
@@ -1135,7 +1250,8 @@ pub(super) fn admit_package_metadata(
                 * 3
         })
         .sum::<u128>()
-        + form.name.len() as u128;
+        + form.name.len() as u128
+        + join_text;
     for (kind, amount) in [
         (NativeJoinChargeKind::Work, rows),
         (NativeJoinChargeKind::Storage, rows + text),
@@ -1196,6 +1312,14 @@ pub enum Input<'a, 'input> {
 }
 
 impl<'a> Input<'a, '_> {
+    pub(super) fn evaluator(&self) -> &dyn fsl_eval::simulation::model::ModelEvaluator {
+        match self {
+            Self::Source(package) => *package,
+            Self::Package(input) => input.evaluator,
+            Self::PackageBorrowed(input) => input.evaluator,
+        }
+    }
+
     pub(super) fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         match self {
             Self::Source(package) => package.checked().scope().types(),

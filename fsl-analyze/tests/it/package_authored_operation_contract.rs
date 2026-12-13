@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Authored pre/post contract execution and independent package replay.
+
+use crate::analyze_cli_support::{
+    analyze, counter_request, label, package_selection, Workspace, HANDOFF,
+};
+use crate::counter::UNLIMITED;
+use crate::graph_world::{config_kernel_world_over, config_version, World, CONFIG_CONTRACT};
+use fsl_analyze::contract_check::{check_contract, ContractOutcome, ContractRequest};
+use fsl_eval::simulation::model::PackageModelInput;
+use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+#[test]
+#[trace("FR-940-AC-28", "FR-940-AC-33")]
+fn bounded_authored_pre_and_post_execute_after_sources_are_removed() {
+    let ws = Workspace::new("authored-package-contract");
+    let items = json!([
+        {"claim":"CanInc", "kind":"operation-contract", "backend":"contract-checker"},
+        {"claim":"Inc", "kind":"operation-contract", "backend":"contract-checker"}
+    ]);
+    let path = counter_request(&ws, "bound Counters on M::counters [1]\n", items);
+    let source = analyze(&path);
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let (members, _) = package_selection(&ws, &request["request"]);
+    request["request"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let reversed_source = analyze(&ws.write("reverse-source.json", request.to_string().as_bytes()));
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    for (reversed, source) in [(false, source), (true, reversed_source)] {
+        let mut members = members.clone();
+        if reversed {
+            members["items"].as_array_mut().unwrap().reverse();
+        }
+        let package = analyze(
+            &ws.write(
+                "package.json",
+                json!({"format":"native-analyze/1", "request":members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        for index in 0..2 {
+            assert_eq!(
+                label(&source.item(index)),
+                "proved",
+                "{}",
+                source.document()
+            );
+            assert_eq!(package.item(index)["record"], source.item(index)["record"]);
+        }
+    }
+}
+
+fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .unwrap();
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &world.documents.packages,
+        V2ReadLimits::fixture(),
+    )
+    .unwrap();
+    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget).unwrap();
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget).unwrap();
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let owner =
+        PackageModelInput::of(&bare, &world.documents.packages, Default::default()).unwrap();
+    run(&owner);
+}
+
+fn result<'a>(world: &'a World, owner: Option<&'a PackageModelInput<'a>>, name: &str) -> Value {
+    result_with_replay(world, owner, name, |_, _| {})
+}
+
+fn result_with_replay<'a>(
+    world: &'a World,
+    owner: Option<&'a PackageModelInput<'a>>,
+    name: &str,
+    verify: impl Fn(
+        &fsl_replay::contract_check::ContractReplayRequest<'_>,
+        &fsl_replay::contract_check::ContractCounterexample,
+    ),
+) -> Value {
+    let clause = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == name)
+        .unwrap();
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+        clause.identity().clone(),
+        clause.claim().clone(),
+    );
+    let mut subject = world.subject(&["a"], UNLIMITED).simulation;
+    let selection = match owner {
+        Some(owner) => {
+            subject.input = owner.input();
+            fsl_analyze::contract_check::select_package_contract(owner, &claim)
+        }
+        None => fsl_replay::contract_check::select_contract(&world.package, &claim),
+    }
+    .unwrap();
+    let request = ContractRequest {
+        package: owner.is_none().then_some(&world.package),
+        input: None,
+        claim: selection,
+        subject,
+        subject_builder: fsl_replay::checked_subject,
+        abstract_subject: None,
+        max_cases: None,
+    };
+    let outcome = check_contract(
+        request,
+        &filament_exact::Cancel::new(),
+        |request, candidate, wire| {
+            verify(request, candidate);
+            fsl_replay::contract_check::replay_contract_counterexample(request, candidate)
+                .map(|result| result.map(|reproduced| ((), wire(reproduced.counterexample()))))
+        },
+    );
+    let outcome = match outcome {
+        Err(fsl_analyze::contract_check::ContractRefusal::Unsupported(form, reason)) => {
+            return json!({"result":"unsupported", "form":form.as_str(), "reason":reason.as_str()});
+        }
+        other => other.unwrap(),
+    };
+    match outcome {
+        ContractOutcome::Proved { cases } => json!({"result":"proved", "cases":cases}),
+        ContractOutcome::Refuted(_, wire) => {
+            json!({"result":"refuted", "counterexample":(*wire).expect("the reproduced counterexample has its original typed value encoding")})
+        }
+        other => panic!("the actual contract must settle: {other:?}"),
+    }
+}
+
+#[test]
+#[trace("FR-940-AC-28", "FSpec-FR-485-AC-4", "FSpec-FR-485-AC-18")]
+fn package_pre_and_post_definedness_violations_replay_with_original_operation_anchors() {
+    for kind in ["pre", "post"] {
+        let world = config_kernel_world_over("", &format!("{kind} Ratio using v on Config::ConfigVersion::attemptUpdate {{ quotient(2 - self.versionNumber) >= 0 }}\n"), &["a"], &[vec![0]]);
+        let source = result(&world, None, "Ratio");
+        assert_eq!(source["result"], "refuted");
+        assert_eq!(source["counterexample"]["obligation"], "definedness");
+        let anchor = &source["counterexample"]["executions"][0]["operation"];
+        assert!(
+            anchor.is_object() || anchor.is_string(),
+            "the original operation anchor is retained"
+        );
+        with_owner(&world, |owner| {
+            assert_eq!(result(&world, Some(owner), "Ratio"), source, "{kind}");
+        });
+    }
+}
+
+#[test]
+#[trace("FR-940-AC-28", "FSpec-FR-485-AC-5", "FSpec-FR-485-AC-7")]
+fn package_bound_contracts_preserve_missing_abstraction_provenance() {
+    for (typed, population_bound) in [(false, true), (true, false), (true, true)] {
+        let object = if typed {
+            "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };"
+        } else {
+            ""
+        };
+        let population = if population_bound {
+            "population Config::config_history to \"store::history\";"
+        } else {
+            ""
+        };
+        let world = World::with_profiles(config_version(),
+            "profile m = \"filament.model.complete/v1\";\n",
+            &format!("{CONFIG_CONTRACT}\npost Bounded using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber >= 0 }}\nabstraction A using v {{ {object}\n{population}\noperation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n}}"),
+            &[&[("a", &[("versionNumber", 0)])]],
+        );
+        let clause = world
+            .package
+            .checked()
+            .state_clauses()
+            .iter()
+            .find(|clause| clause.name() == "Bounded")
+            .unwrap();
+        let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+            clause.identity().clone(),
+            clause.claim().clone(),
+        );
+        let source = fsl_replay::contract_check::select_contract(&world.package, &claim);
+        with_owner(&world, |owner| {
+            let package = fsl_analyze::contract_check::select_package_contract(owner, &claim);
+            if typed && population_bound {
+                assert_eq!(package.unwrap(), source.clone().unwrap());
+                assert!(source.as_ref().unwrap().bound());
+            } else {
+                assert!(matches!(
+                    source,
+                    Err(fsl_replay::contract_check::ContractSelection::Unbound(_))
+                ));
+                assert_eq!(package, source, "the original missing element is retained");
+            }
+        });
+    }
+}
+
+#[test]
+#[trace("FR-940-AC-33")]
+fn package_contract_selector_refuses_a_real_other_package_claim() {
+    let world = crate::graph_world::config_world_over("", "", &["a"], &[vec![0]]);
+    let text = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel Config = \"test/config\";\npost Other using v on Config::ConfigVersion::attemptUpdate { true }\n";
+    let declarations = crate::shared_world::declarations(
+        text,
+        &crate::shared_world::UnitSource {
+            authority: "test",
+            identity: "foreign",
+            path: "foreign.native",
+        },
+        "foreign-package",
+        &world.documents.packages,
+        crate::shared_world::OperationClauses::Parsed,
+        Vec::new(),
+    )
+    .expect("the foreign unit assembles against the same genuine model");
+    let graph = declarations
+        .check(
+            filament_semantic_value::checking::CheckMode::Linked,
+            filament_semantic_value::checking::CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .unwrap();
+    let foreign = fsl_package::CheckedPackage::link(graph);
+    let clause = &foreign.checked().state_clauses()[0];
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+        clause.identity().clone(),
+        clause.claim().clone(),
+    );
+    with_owner(&world, |owner| {
+        assert!(matches!(
+            fsl_analyze::contract_check::select_package_contract(owner, &claim),
+            Err(fsl_replay::contract_check::ContractSelection::NoForm)
+        ));
+    });
+}
+
+#[test]
+#[trace("FR-940-AC-28", "FR-1051-AC-16", "FSpec-FR-485-AC-18")]
+fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_violation() {
+    let world = crate::graph_world::config_world_over(
+        "",
+        "invariant Low using v on Config::ConfigVersion at current { self.versionNumber <= 1 }\n\
+         invariant Small using v on Config::ConfigVersion at current { self.versionNumber <= 2 }\n",
+        &["a"],
+        &[vec![0]],
+    );
+    let small = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Small")
+        .unwrap();
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+        small.identity().clone(),
+        small.claim().clone(),
+    );
+    with_owner(&world, |owner| {
+        let low =
+            result_with_replay(&world, Some(owner), "Low", |request, honest| {
+                assert!(
+                    matches!(
+                        fsl_replay::contract_check::replay_contract_counterexample(request, honest),
+                        Ok(Some(_))
+                    ),
+                    "the genuine package violation is a positive replay control"
+                );
+                let mut forged = honest.clone();
+                forged.violated = claim.clone();
+                let request = fsl_replay::contract_check::ContractReplayRequest {
+                    subject: request.subject.clone(),
+                    claim: claim.clone(),
+                    abstract_initial: request.abstract_initial.clone(),
+                };
+                assert!(matches!(
+                fsl_replay::contract_check::replay_contract_counterexample(&request, &forged),
+                Ok(None)
+            ), "the package's own preserved invariant rejects the producer's substituted claim");
+            });
+        assert_eq!(low["result"], "refuted");
+        assert_eq!(result(&world, Some(owner), "Small")["result"], "proved");
+    });
+}
+
+#[test]
+#[trace("FR-940-AC-28", "FSpec-FR-485-AC-5")]
+fn package_invariant_over_a_bound_frame_refuses_without_running_a_contract_check() {
+    let world = World::with_profiles(
+        config_version(),
+        "profile m = \"filament.model.complete/v1\";\n",
+        &format!("{CONFIG_CONTRACT}\ninvariant Low using v on Config::ConfigVersion at current {{ self.versionNumber <= 1 }}\nabstraction A using v {{\noperation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n}}"),
+        &[&[("a", &[("versionNumber", 0)])]],
+    );
+    let source = result_with_replay(&world, None, "Low", |_, _| {
+        panic!("a bound invariant cannot produce a violation without an implementation engine")
+    });
+    assert_eq!(
+        source,
+        json!({"result":"unsupported", "form":"invariant", "reason":"no-implementation-engine"})
+    );
+    with_owner(&world, |owner| {
+        assert_eq!(
+            result_with_replay(&world, Some(owner), "Low", |_, _| panic!(
+                "the admitted frame binding must refuse before producing a violation"
+            )),
+            source
+        );
+    });
+}

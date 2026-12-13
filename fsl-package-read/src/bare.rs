@@ -124,6 +124,41 @@ pub struct BareSupply<'p> {
 }
 
 impl<'p> BarePackage<'p> {
+    /// Prepare a selected predicate function against the original admitted world.
+    ///
+    /// # Errors
+    /// Preserves original preparation denials and typed selection refusals.
+    pub fn prepare_clause_function_with(
+        &self,
+        function: &NodeKey,
+        world: &crate::BareWorld,
+        meter: &mut filament_exact::Meter,
+        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ) -> Result<
+        crate::reader_protocol_projection::ReaderProtocolProjection,
+        crate::BareProtocolPreparationError,
+    > {
+        if !world.belongs_to(self) {
+            return Err(crate::BareProtocolPreparationError::ForeignWorld);
+        }
+        let (_, identities) = self.witness()?;
+        let walker = crate::reader_protocol_projection::BareWalker::new_with(
+            self.package(),
+            identities,
+            self.equality_decisions(),
+            self.exact_type_projections(),
+            self.dependency_views(),
+            budget,
+        )?;
+        let caller = crate::reader_protocol_projection::PreparationCaller::new(budget, meter);
+        let result = (|| {
+            let mut projection = walker.project_clause_function_with(function, &caller)?;
+            projection.bind_prepared_owner(self.owner());
+            Ok(projection)
+        })();
+        crate::reader_protocol_projection::preparation_finish(&caller, result)
+    }
+
     /// Replace the unit table in an extraction test that exercises package
     /// unit projection independently of the joined evidence path.
     #[cfg(feature = "test-support")]

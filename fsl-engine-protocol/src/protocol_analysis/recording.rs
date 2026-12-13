@@ -4480,24 +4480,20 @@ fn control_obligations(
                                 })
                                 .collect::<Option<Vec<_>>>();
                             arguments.and_then(|arguments| {
-                                let CheckedPackage::Source(package) = package else {
-                                    return None;
-                                };
-                                fsl_eval::value::evaluate_join_predicate(
-                                    package,
-                                    function,
-                                    arguments,
-                                    &mut recording_meter(),
-                                )
-                                .ok()
-                                .and_then(|evaluation| {
-                                    match evaluation.outcome {
+                                package
+                                    .evaluator()
+                                    .evaluate_join_predicate(
+                                        function,
+                                        arguments,
+                                        &mut recording_meter(),
+                                    )
+                                    .ok()
+                                    .and_then(|evaluation| match evaluation.outcome {
                                         FamilyOutcome::Evaluated(Outcome::Completed(
                                             Value::Boolean(value),
                                         )) => Some(value),
                                         _ => None,
-                                    }
-                                })
+                                    })
                             })
                         }
                     };
@@ -7773,9 +7769,8 @@ pub(super) type JoinTables = BTreeMap<String, Vec<bool>>;
 /// join function is total, pure and Boolean (FR-218, FSpec FR-146), so an
 /// evaluation that fails is an evaluator fault, refused as one.
 ///
-/// A predicate join over a package read from its bytes has no table and no
-/// entry here: the package route admits no `parallel` (it refuses the
-/// selection), so `protocol.parallels` is empty there.
+/// Source and package inputs select the same evaluator interface over their
+/// checked function identities.
 fn predicate_join_tables(
     package: &CheckedPackage<'_, '_>,
     protocol: &CheckedProtocol,
@@ -7799,25 +7794,16 @@ fn predicate_join_tables(
                 ),
             ));
         }
-        // Invariant: only a source package holds a `parallel`; the package
-        // route refuses the selection of a protocol with one (FR-895 rule
-        // 25), so a package never reaches this loop with a predicate join.
-        let CheckedPackage::Source(source) = package else {
-            continue;
-        };
         let fault = |detail: String| RecordingRefusal::fault("predicate-join-evaluation", detail);
         let table = (0..1usize << labels)
             .map(|mask| {
                 let arguments = (0..labels)
                     .map(|bit| Value::Boolean(mask >> bit & 1 == 1))
                     .collect();
-                let evaluation = fsl_eval::value::evaluate_join_predicate(
-                    source,
-                    function,
-                    arguments,
-                    &mut recording_meter(),
-                )
-                .map_err(|error| fault(format!("join `{name}`: {error:?}")))?;
+                let evaluation = package
+                    .evaluator()
+                    .evaluate_join_predicate(function, arguments, &mut recording_meter())
+                    .map_err(|error| fault(format!("join `{name}`: {error:?}")))?;
                 match evaluation.outcome {
                     FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => {
                         Ok(value)

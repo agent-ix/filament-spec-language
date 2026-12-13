@@ -38,6 +38,7 @@ pub(super) struct Expressions<'a> {
     pub(super) observation: &'a fsl_semantics::model::observation::Observation,
     pub(super) prepared: &'a [PreparedSlot],
     pub(super) operation_clauses: &'a [crate::value::ProjectedClause],
+    pub(super) joins: &'a [ReaderProtocolProjection],
     pub(super) binder_keys: &'a [Option<NodeKey>],
     pub(super) controls: &'a BTreeMap<ProtocolNodeId, PackageControl>,
     pub(super) finish: Option<&'a ProtocolSlot>,
@@ -76,6 +77,42 @@ impl From<DiagnosticFrameError> for Stop {
 }
 
 impl Expressions<'_> {
+    /// Evaluate the original prepared join arena with the same context and points.
+    pub(super) fn evaluate_join_with_points(
+        &self,
+        function: &NodeKey,
+        arguments: Vec<filament_exact::Value>,
+        producers: &mut Producers<'_>,
+        points: &crate::value::PreparedDiagnosticPoints<'_>,
+    ) -> Result<DiagnosticEvaluation<ReferenceOrigins>, Stop> {
+        for projection in self.joins {
+            driver::work(self.owner, 1)?;
+            let Some(key) = projection.selected_function_node() else {
+                continue;
+            };
+            if !crate::value::native_frame_keys_equal(key, function, self.owner)? {
+                continue;
+            }
+            let context = self.context()?;
+            return producers
+                .with_copy_inputs(|budget| {
+                    crate::value::evaluate_prepared_package_join_with_points_diagnostic(
+                        context,
+                        projection,
+                        arguments,
+                        (self.session, self.identity),
+                        self.owner,
+                        (points, budget),
+                    )
+                })
+                .map_err(Stop::Projection)?
+                .map_err(Stop::Frame);
+        }
+        Err(Stop::Invariant(ProtocolRefusal::fault(
+            "package-join-has-its-paid-preparation",
+        )))
+    }
+
     pub(super) fn context(&self) -> Result<(&BareWorld, &ClockDeclarationTable), Stop> {
         self.model
             .precheck_package_context((self.observed, self.observation))

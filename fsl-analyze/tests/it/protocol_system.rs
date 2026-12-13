@@ -1624,17 +1624,41 @@ fn a_predicate_join_binds_labels_in_ascending_byte_order() {
     let function = "function f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }";
     let run = parallel(&branches, "join predicate(f) [b, b, a] outstanding cancel");
     let case = predicate_case(function, &run);
-    let subject = case.subject("P");
-    let system = sc_system(&subject);
-    let reached = reachable(&system);
-    for (wanted, enabled) in [
-        ([("a", Completed), ("b", Running)], true),
-        ([("a", Running), ("b", Completed)], false),
-        ([("a", Completed), ("b", Completed)], false),
-    ] {
-        let at = at_join(&system, &reached, &wanted);
-        assert_eq!(join_step(&reached, at).is_some(), enabled, "{wanted:?}");
-    }
+    crate::package_protocol_forms::with_routes(
+        &case.checked,
+        || case.subject("P"),
+        "P",
+        |source, package, _| {
+            for (route, package_route) in [(source, false), (package, true)] {
+                let model =
+                    ModelSystem::new(route.model.simulation.clone()).expect("the subject admits");
+                let system = if package_route {
+                    ProtocolSystem::new_package(model, route, Sc)
+                } else {
+                    ProtocolSystem::new(model, route, Sc)
+                }
+                .expect("the original route builds")
+                .with_cycle_keys(BTreeSet::new());
+                let reached = reachable(&system);
+                for (wanted, enabled) in [
+                    ([("a", Completed), ("b", Running)], true),
+                    ([("a", Running), ("b", Completed)], false),
+                    ([("a", Completed), ("b", Completed)], false),
+                ] {
+                    let at = at_join(&system, &reached, &wanted);
+                    let joined = join_step(&reached, at);
+                    assert_eq!(joined.is_some(), enabled, "{wanted:?}");
+                    if let Some(joined) = joined {
+                        assert_eq!(
+                            system.threads(&reached[joined].state).unwrap().len(),
+                            1,
+                            "the join cancels the other running branch"
+                        );
+                    }
+                }
+            }
+        },
+    );
 }
 
 /// FR-206 (TC-651): a `join predicate(f)` whose result is the undefined value

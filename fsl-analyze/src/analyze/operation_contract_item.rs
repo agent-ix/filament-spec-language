@@ -76,6 +76,55 @@ pub fn contract_item<'a>(
     )
 }
 
+/// An authored contract selected from its admitted requirement row and original subject.
+pub(crate) fn package_contract_item<'a>(
+    index: RequestIndex,
+    claim: OccurrenceKey,
+    owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
+    subject: ModelSimulationRequest<'a>,
+    max_cases: Option<NonZeroU64>,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new(
+        index,
+        Capability::OperationContract,
+        Some(filament_checked::model::capability::DeclarationFamily::StateModel),
+        Mode::Bounded,
+        contract_check::manifest::BACKEND_ID,
+        {
+            let claim = claim.clone();
+            move |cancel| {
+                let selected =
+                    match fsl_engine_arms::contract_check::select_package_contract(owner, &claim) {
+                        Ok(claim) => claim,
+                        Err(ContractSelection::NoForm) => {
+                            return EngineReport::Refused(invalid_input())
+                        }
+                        Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
+                            return EngineReport::Refused(incomplete_input());
+                        }
+                        Err(ContractSelection::Fault(fault)) => {
+                            return EngineReport::Refused(Refusal::Failed(fault.catalog_code()));
+                        }
+                    };
+                check_item(
+                    index,
+                    ContractRequest {
+                        subject_builder: fsl_replay::checked_subject,
+                        package: None,
+                        input: None,
+                        claim: selected,
+                        subject,
+                        abstract_subject: None,
+                        max_cases,
+                    },
+                    cancel,
+                )
+            }
+        },
+    )
+    .claimed(claim)
+}
+
 /// The generated relation contract claim settled from its package-owned input.
 /// The admitted input guarantees a binding, so the existing claim refusal is
 /// decided before the source-backed checker opens any model systems.

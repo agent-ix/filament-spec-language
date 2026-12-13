@@ -48,6 +48,7 @@ pub struct PackageControl {
     pub children: Vec<ProtocolNodeId>,
     /// Labels and body nodes of a parallel's branches or a choice's cases.
     pub branches: Vec<(String, ProtocolNodeId)>,
+    /// The admitted join policy and branch labels, for a parallel control.
     pub(super) join: Option<PackageJoin>,
     /// The resolved source default, for a `parallel`.
     pub memory_default: Option<MemoryModelName>,
@@ -83,11 +84,39 @@ pub struct PackageControl {
     pub contract_keys: Vec<NodeKey>,
 }
 
+/// The admitted join facts shared by protocol execution and recording assessment.
 #[derive(Clone, Debug)]
-pub(super) struct PackageJoin {
+pub struct PackageJoin {
+    /// The checked join policy and its authenticated predicate identity.
     pub(super) policy: filament_checked::model::protocol::CheckedJoinPolicy,
+    /// The authored joined labels; execution orders distinct labels before calling the predicate.
     pub(super) joined: Vec<String>,
+    /// The outstanding branch policy, when authored.
     pub(super) outstanding: Option<filament_checked::model::protocol::CheckedOutstanding>,
+}
+
+impl PackageControl {
+    /// The admitted parallel's join facts, when this is a parallel control.
+    pub fn join(&self) -> Option<&PackageJoin> {
+        self.join.as_ref()
+    }
+}
+
+impl PackageJoin {
+    /// The original admitted join policy and predicate function identity.
+    pub fn policy(&self) -> &filament_checked::model::protocol::CheckedJoinPolicy {
+        &self.policy
+    }
+
+    /// The original joined labels, including authored duplicates.
+    pub fn joined(&self) -> &[String] {
+        &self.joined
+    }
+
+    /// The original outstanding-branch policy.
+    pub fn outstanding(&self) -> Option<filament_checked::model::protocol::CheckedOutstanding> {
+        self.outstanding
+    }
 }
 
 /// An admitted channel and its queue premises, before subject binding.
@@ -802,9 +831,15 @@ impl<'a> PackageProtocolProgram<'a> {
                         ParallelJoinPolicy::Quorum => CheckedJoinPolicy::Quorum(
                             join.quorum.ok_or(PackageProgramRefusal::UnknownControl)?,
                         ),
-                        ParallelJoinPolicy::Predicate => {
-                            return Err(PackageProgramRefusal::Unsupported(control.operation));
-                        }
+                        ParallelJoinPolicy::Predicate => CheckedJoinPolicy::Predicate {
+                            function: input
+                                .evaluator
+                                .package_node_key(
+                                    join.predicate
+                                        .ok_or(PackageProgramRefusal::UnknownControl)?,
+                                )
+                                .ok_or(PackageProgramRefusal::UnknownControl)?,
+                        },
                     };
                     let outstanding = match join.outstanding {
                         None => None,
@@ -1086,7 +1121,6 @@ impl<'a> PackageProtocolProgram<'a> {
                 }
                 _ => return Err(PackageProgramRefusal::Unsupported(control.operation)),
             };
-            let ordering = ordering;
             let constraint = if control.operation == ControlOperation::Repeat
                 || matches!(
                     &control.body,

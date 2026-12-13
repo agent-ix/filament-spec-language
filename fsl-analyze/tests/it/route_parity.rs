@@ -478,14 +478,16 @@ fn imported_contract(kind: &str) {
 
 #[trace("FR-940-AC-6")]
 #[test]
-#[ignore = "QSL-4473: imported checked contract bodies need package emission"]
+// Imported checked bodies await QSL-4578 emission and QSL-4579 consumption.
+#[ignore = "QSL-4579"]
 fn imported_requires_are_not_silently_dropped_by_the_package_route() {
     imported_contract("pre");
 }
 
 #[trace("FR-940-AC-6")]
 #[test]
-#[ignore = "QSL-4473: imported checked contract bodies need package emission"]
+// Imported checked bodies await QSL-4578 emission and QSL-4579 consumption.
+#[ignore = "QSL-4579"]
 fn imported_ensures_are_not_silently_dropped_by_the_package_route() {
     imported_contract("post");
 }

@@ -1302,8 +1302,8 @@ fn quorum_joins_at_the_second_distinct_completion_and_applies_its_outstanding_ru
 }
 
 #[test]
-#[trace("TC-3215", "FR-1048-AC-7", "FR-895-AC-36")]
-fn predicate_join_retains_its_typed_package_capability_boundary() {
+#[trace("TC-3215", "FR-1048-AC-7")]
+fn predicate_join_executes_from_the_original_package_function() {
     let ws = Workspace::new("package-predicate-boundary");
     let run = format!(
         "parallel Main {{ branch a {} branch b {} }}
@@ -1315,20 +1315,7 @@ fn predicate_join_retains_its_typed_package_capability_boundary() {
         + "function enough using v(a: Boolean, b: Boolean): Boolean pure { a or b }\n"
         + &crate::fill::protocol("P", "", &run, "true");
     let path = request(&ws, &body, "P", &["w"]);
-    let source = analyze(&path);
-    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
-    let package = package_without_sources(&ws, &path);
-    let item = package.item(0);
-    assert_eq!(item["category"], "unsupported", "{item}");
-    assert_eq!(
-        item["record"]["diagnostic"]["code"], "unsupported_construct",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["cause"], "not-yet-implemented",
-        "{item}"
-    );
-    assert!(item.get("exploration").is_none(), "{item}");
+    assert_parity(&ws, &path, "proved");
 }
 
 /// FR-1051-AC-20, FSpec FR-430 "Scheduler constraints" (ADR-027 PA-3): the

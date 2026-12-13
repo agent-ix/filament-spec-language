@@ -8,9 +8,15 @@
 //! over the projection. No value of the source side (a `CheckedPackage`, a
 //! `CheckedBody`, a source graph) reaches any step.
 
+mod join;
+pub(crate) use join::{
+    evaluate_join_predicate, evaluate_prepared_package_join_with_points_diagnostic,
+};
+
 use filament_checked::model::expression::ExpressionRecord;
 use std::collections::BTreeMap;
 
+use filament_contract_model::CheckedNodeId;
 use filament_eval::{
     CallAdmissionFailure, CallAdmissionLocus, CallFailure, Evaluation, FamilyOutcome, SessionLimits,
 };
@@ -19,7 +25,6 @@ use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::DiagnosticFrameError;
-use filament_contract_model::CheckedNodeId;
 use fsl_package_read::{
     BareClauseTerm, BarePackage, BareSelectionFailure, BareSlot, BareWorld, ClauseBinder,
     ProtocolSlotDescriptor, SourceOperationClause,

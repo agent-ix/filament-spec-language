@@ -4270,7 +4270,6 @@ baseline	fsl-engine-protocol	field	protocol_analysis::recording_input::Protocol:
 baseline	fsl-engine-protocol	field	protocol_analysis::recording_input::Protocol::order_keys
 baseline	fsl-engine-protocol	field	protocol_analysis::recording_input::Protocol::owners
 baseline	fsl-engine-protocol	field	protocol_analysis::recording_input::Protocol::package_control_nodes
-baseline	fsl-engine-protocol	field	protocol_analysis::recording_input::Protocol::parallels
 baseline	fsl-engine-protocol	field	protocol_analysis::recording_input::Protocol::requirements
 baseline	fsl-engine-protocol	field	protocol_analysis::recording_input::Protocol::roles
 baseline	fsl-engine-protocol	field	protocol_analysis::recording_input::Protocol::vias
@@ -5089,7 +5088,6 @@ baseline	fsl-eval	field	simulation::protocol::package_program::PackageAttemptCon
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::binder
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::binder_key
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::binder_type
-baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::branches
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::children
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::constraint
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::contract_keys
@@ -5097,14 +5095,12 @@ baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::c
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::id
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::memory_default
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::name
-baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::operation
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::operation_anchor
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::operation_declaring
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::operation_name
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::operation_path
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::ordering
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::parent
-baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::path
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::role
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageControl::role_key
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::controls
@@ -5112,7 +5108,6 @@ baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolPr
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::finish_binder
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::finish_binder_key
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::finish_binder_type
-baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::form
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::memory
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::name
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::over
@@ -6586,7 +6581,6 @@ baseline	fsl-eval	struct	simulation::protocol::memory::ReadChoice
 baseline	fsl-eval	struct	simulation::protocol::memory::ScComponent
 baseline	fsl-eval	struct	simulation::protocol::memory::SharedCell
 baseline	fsl-eval	struct	simulation::protocol::package_program::PackageAttemptContext
-baseline	fsl-eval	struct	simulation::protocol::package_program::PackageControl
 baseline	fsl-eval	struct	simulation::protocol::ra::CarriedView
 baseline	fsl-eval	struct	simulation::protocol::ra::RaComponent
 baseline	fsl-eval	struct	simulation::protocol::race::Conflict
@@ -9856,7 +9850,6 @@ baseline	fsl-package-read	module	protocol_activation
 baseline	fsl-package-read	module	source_read::equality_reader
 baseline	fsl-package-read	module	source_read::tests
 baseline	fsl-package-read	module	term_scan::deep
-baseline	fsl-package-read	reexport	AbstractionBindingRefusal::MalformedNode
 baseline	fsl-package-read	reexport	AdmittedPackageRead
 baseline	fsl-package-read	reexport	AdmittedPackageRead::admitted
 baseline	fsl-package-read	reexport	AdmittedPackageRead::admitted_packages
@@ -10373,7 +10366,6 @@ baseline	fsl-package-read	struct	read::timed_model::TimedNodeMetadata
 baseline	fsl-package-read	trait	analysis_view::sealed::Sealed
 baseline	fsl-package-read	type	read::V2ReadOutcome
 baseline	fsl-package-read	type	read::test_support::FixtureGraph
-baseline	fsl-package-read	variant	abstraction_bindings::AbstractionBindingRefusal::MalformedNode
 baseline	fsl-package-read	variant	bare::IdentityJoinFailure::Exhausted
 baseline	fsl-package-read	variant	bare::IdentityJoinFailure::Rows
 baseline	fsl-package-read	variant	bare::IdentityJoinFailure::Witness

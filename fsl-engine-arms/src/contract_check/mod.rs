@@ -29,7 +29,7 @@ pub mod manifest;
 pub use derive::ContractTarget;
 pub(crate) use fsl_engine_kernel::contract_check::selection;
 pub use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
-pub use selection::select_contract;
+pub use selection::{select_contract, select_package_contract};
 
 use std::num::NonZeroU64;
 
@@ -190,19 +190,15 @@ pub fn check_contract<E>(
             &concrete,
             abstract_system.as_ref(),
         )
-    } else {
-        let package = package.ok_or_else(|| {
-            ContractRefusal::Fault(InternalFault::new(
-                "contract-check",
-                "source-package-input-is-admitted",
-            ))
-        })?;
+    } else if let Some(package) = package {
         ContractTarget::new(
             request.claim.clone(),
             package,
             &concrete,
             abstract_system.as_ref(),
         )
+    } else {
+        ContractTarget::from_input(request.claim.clone(), &concrete, abstract_system.as_ref())
     }
     .map_err(ContractRefusal::Fault)?
     {
@@ -339,19 +335,15 @@ pub fn read_received<E>(
             &concrete,
             abstract_system.as_ref(),
         )
-    } else {
-        let package = package.ok_or_else(|| {
-            ContractRefusal::Fault(InternalFault::new(
-                "contract-check",
-                "source-package-input-is-admitted",
-            ))
-        })?;
+    } else if let Some(package) = package {
         ContractTarget::new(
             request.claim.clone(),
             package,
             &concrete,
             abstract_system.as_ref(),
         )
+    } else {
+        ContractTarget::from_input(request.claim.clone(), &concrete, abstract_system.as_ref())
     }
     .map_err(ContractRefusal::Fault)?
     {
@@ -467,11 +459,24 @@ fn open<'a>(
             "route-input-refusal-was-not-selected",
         )));
     }
-    if package.is_none() {
+    if package.is_none() && request.subject.input.package_owner().is_none() {
         return Err(ContractRefusal::Fault(InternalFault::new(
             "contract-check",
             "source-package-input-is-admitted",
         )));
+    }
+    if let Some(package) = package {
+        if !request
+            .subject
+            .input
+            .source_package()
+            .is_some_and(|original| std::ptr::eq(original, package))
+        {
+            return Err(ContractRefusal::Fault(InternalFault::new(
+                "contract-check",
+                "contract-input-owner-is-admitted",
+            )));
+        }
     }
     ModelSystem::new(request.subject.clone())
         .map(|system| (system, None))

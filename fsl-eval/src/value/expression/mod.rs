@@ -22,6 +22,8 @@ pub use application_observation::{
 use application_observation::{ApplicationObserver, OperationCapture};
 mod bare;
 pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
+pub(crate) use bare::evaluate_join_predicate as evaluate_bare_join_predicate;
+pub(crate) use bare::evaluate_prepared_package_join_with_points_diagnostic;
 pub(crate) use bare::evaluate_state_clause_with_types;
 pub(crate) use bare::{
     evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_holds_for_use_with_types,
@@ -2171,7 +2173,7 @@ pub fn evaluate_plan_node(
 /// function a `join predicate(..)` names is pure and reads only its
 /// arguments (FR-206-AC-11). A `function` the package does not declare is an
 /// internal fault, as the join was checked against the package.
-pub fn evaluate_join_predicate(
+pub(crate) fn evaluate_join_predicate(
     package: &CheckedPackage,
     function: &NodeKey,
     arguments: Vec<Value>,
@@ -2216,7 +2218,7 @@ pub(crate) fn evaluate_join_predicate_with_points_diagnostic(
     fsl_foundation::diagnostic::DiagnosticEvaluation<evaluate::ReferenceOrigins>,
     fsl_foundation::diagnostic::DiagnosticFrameError,
 > {
-    use fsl_foundation::diagnostic::{DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame};
+    use fsl_foundation::diagnostic::{DiagnosticEvaluation, DiagnosticFrameError};
     let (points, copy_budget) = points;
     points.clear_invocation();
     if !points.authenticates_source(package.checked()) {
@@ -2257,7 +2259,35 @@ pub(crate) fn evaluate_join_predicate_with_points_diagnostic(
                 "join-predicate-function-resolves",
             ))
         })?;
-    let count = state.slots().max(arguments.len());
+    let frame = prepare_join_frame(arguments, state.slots(), owner)?;
+    let objects = ObjectEnvironment::default();
+    let result = evaluate_protocol_slot_diagnostic_using(
+        package,
+        (body.body(), Some(state.formed_units())),
+        frame,
+        &objects,
+        invocation,
+        owner,
+        Some((points, copy_budget)),
+    )
+    .map_err(DiagnosticFrameError::Fault);
+    if matches!(&result, Ok(DiagnosticEvaluation::Completed { .. })) {
+        points.clear_invocation();
+    }
+    result
+}
+
+/// Move already produced Boolean join arguments into the original funded frame.
+fn prepare_join_frame(
+    arguments: Vec<Value>,
+    slots: usize,
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<
+    fsl_foundation::diagnostic::ProtocolFrame<evaluate::ReferenceOrigins>,
+    fsl_foundation::diagnostic::DiagnosticFrameError,
+> {
+    use fsl_foundation::diagnostic::{DiagnosticFrameError, ProtocolFrame};
+    let count = slots.max(arguments.len());
     let bytes = count
         .checked_mul(
             std::mem::size_of::<Option<Value>>()
@@ -2303,21 +2333,7 @@ pub(crate) fn evaluate_join_predicate_with_points_diagnostic(
         unavailable: std::collections::BTreeMap::new(),
         binder_slots: std::collections::BTreeMap::new(),
     };
-    let objects = ObjectEnvironment::default();
-    let result = evaluate_protocol_slot_diagnostic_using(
-        package,
-        (body.body(), Some(state.formed_units())),
-        frame,
-        &objects,
-        invocation,
-        owner,
-        Some((points, copy_budget)),
-    )
-    .map_err(DiagnosticFrameError::Fault);
-    if matches!(&result, Ok(DiagnosticEvaluation::Completed { .. })) {
-        points.clear_invocation();
-    }
-    result
+    Ok(frame)
 }
 
 /// The F-layer diagnostic code of an [`InputRefusal`], as the catalog enum.

@@ -1974,7 +1974,12 @@ impl<'wire> WireIndex<'wire> {
         root: &CheckedNodeId,
         preparation: Option<&dyn preparation::caller::ReaderProvision>,
     ) -> Result<ReaderProtocolProjection, BuildError> {
-        let selected_function_node = Some(self.key(root).map_err(BuildError::Fault)?);
+        let selected_function_node = Some(match preparation {
+            Some(caller) => caller
+                .key(&self.graph, root)
+                .map_err(|AdmissionStopped| BuildError::Preparation)?,
+            None => self.key(root).map_err(BuildError::Fault)?,
+        });
         let mut builder = ReaderBuilder {
             root_index: self,
             owner: 0,
@@ -2580,6 +2585,23 @@ impl<'wire> BareWalker<'wire> {
                 "reader-function-projection-resolves-its-suspensions",
             ))),
         }
+    }
+
+    /// Project one already selected predicate function under the original caller admission.
+    pub(crate) fn project_clause_function_with(
+        &self,
+        function: &NodeKey,
+        caller: &dyn ReaderProvision,
+    ) -> Result<ReaderProtocolProjection, crate::BareProtocolPreparationError> {
+        let result = (|| {
+            let root = self
+                .index
+                .id_using(function, Some(caller))?
+                .ok_or_else(|| fault("reader-join-function-is-retained"))?;
+            self.index.project_function_using(root, Some(caller))
+        })()
+        .map_err(|original| self.preparation_failure(original, caller));
+        preparation_finish(caller, result)
     }
 
     /// `project_slot`, reporting the first refusal of the whole walk by

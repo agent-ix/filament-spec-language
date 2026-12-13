@@ -4,8 +4,8 @@
 use filament_contract_model::CheckedOccurrenceRole;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
-use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_base::CheckedPackage;
+use fsl_package_read::analysis_view::AnalysisView;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
@@ -61,6 +61,15 @@ pub fn read_contract_counterexample_document(
     with_target(request, |target| {
         contract_target_read_document(target, document)
     })
+}
+
+fn contract_system<'a>(
+    request: &ContractReplayRequest<'a>,
+) -> Result<ModelSystem<'a>, ContractRefusal> {
+    ModelSystem::new(crate::certificate::subject::subject_simulation(
+        &request.subject,
+    ))
+    .map_err(|_| ContractRefusal::Admission)
 }
 
 struct Simulation<'a> {
@@ -126,11 +135,8 @@ fn with_target<R>(
                 };
                 return with_simulation(request, claim, Some(package), &simulation, read);
             }
-            let concrete = ModelSystem::new(crate::certificate::subject::subject_simulation(
-                &request.subject,
-            ))
-            .map_err(|_| ContractRefusal::Admission)?;
-            let target = contract_target_new(claim, package, &concrete, None)
+            let concrete = contract_system(request)?;
+            let target = contract_target_new(claim, Some(package), &concrete, None)
                 .map_err(ContractRefusal::Fault)?
                 .map_err(|reason| {
                     ContractRefusal::Unsupported(
@@ -154,6 +160,15 @@ fn with_package<R>(
     read: impl FnOnce(&ContractTargetData<'_, '_>) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     let package = owner.package();
+    if request.claim.origin().role().as_str() == CheckedOccurrenceRole::Claim.as_wire() {
+        let claim = super::select_package_contract(owner, &request.claim).map_err(selection)?;
+        let form = claim.form();
+        let concrete = contract_system(request)?;
+        let target = contract_target_new(claim, None, &concrete, None)
+            .map_err(ContractRefusal::Fault)?
+            .map_err(|reason| ContractRefusal::Unsupported(form, reason))?;
+        return read(&target).map_err(ContractRefusal::from);
+    }
     if filament_contract_model::CheckedOccurrenceRole::from_wire(
         request.claim.origin().role().as_str(),
     ) != Some(CheckedOccurrenceRole::Generated)
