@@ -658,12 +658,14 @@ fn located_span(
 
 #[implements(
     "FR-056-AC-19",
+    "FR-056-AC-5",
     "FR-056-AC-30",
     "FR-260-AC-6",
     "FR-512-AC-4",
     "FR-512-AC-7",
     "FR-710-AC-4"
 )]
+#[implements("FSpec-FR-154-AC-41")]
 #[ix_trace_rs::string_edge]
 fn fcd_refusal(
     document: &agent_ix_semantic_ir::json::Json,

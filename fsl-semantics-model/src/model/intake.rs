@@ -2305,7 +2305,7 @@ fn read_field_member(
 /// per declared field/operation and one [`RelationshipRecord`] per declared
 /// inline relationship, appending all of them to `records` in the type's
 /// own field-then-operation-then-relationship order.
-#[implements("FR-056-AC-30", "FR-512-AC-4")]
+#[implements("FR-056-AC-30", "FR-512-AC-4", "FR-056-AC-2")]
 pub(super) fn read_object_type(
     package: &str,
     type_value: &Value,
@@ -2654,6 +2654,7 @@ pub(super) fn read_namespace(
 /// carry structure through (`operations`/`relationships`/`supertypes`) are
 /// checked so they are never silently dropped.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-16")]
 pub fn read_value_type(
     package: &str,
     type_value: &Value,
@@ -4159,7 +4160,7 @@ fn decimal_type_for_identity(
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("FR-106-AC-88")]
+#[implements("FR-106-AC-88", "FSpec-FR-154-AC-40", "FSpec-FR-154-AC-41")]
 fn read_type_node(
     reader: &TypeNodeReader<'_>,
     type_value: &Value,
@@ -5400,7 +5401,13 @@ pub(crate) fn refusal_node(refusal: &ModelRefusal) -> Option<&str> {
 /// FR-208. Other typed declaration refusals stay on the partial package so
 /// normalization can charge every source record before reporting them under
 /// FR-154.
-#[implements("FSpec-FR-208-AC-4", "FSpec-FR-208-AC-12", "FR-056-AC-5")]
+#[implements(
+    "FSpec-FR-208-AC-4",
+    "FSpec-FR-208-AC-12",
+    "FR-056-AC-5",
+    "FR-056-AC-2"
+)]
+#[implements("FSpec-FR-154-AC-41")]
 fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value) -> bool {
     match &refusal.cause {
         ModelRefusalCause::IntakeMissingDeclaration { .. }
@@ -6121,6 +6128,7 @@ fn read_nodes_partial(
     (records, refusals)
 }
 
+#[implements("FSpec-FR-208-AC-5", "FR-056-AC-5", "FSpec-FR-154-AC-41")]
 #[ix_trace_rs::string_edge]
 fn missing_reference(
     node: &Value,
@@ -6154,7 +6162,13 @@ fn missing_reference(
 /// FR-056-AC-5: package graph references name declarations present in the
 /// selected package. Keep each absent target at the authored reference member
 /// and retain the identity and origin of the declaration that wrote it.
-#[implements("FSpec-FR-208-AC-5", "FR-056-AC-5")]
+#[implements(
+    "FSpec-FR-208-AC-5",
+    "FSpec-FR-208-AC-8",
+    "FSpec-FR-208-AC-12",
+    "FR-056-AC-5"
+)]
+#[implements("FSpec-FR-154-AC-41")]
 fn unresolved_package_references(package_identity: &str, document: &Value) -> Vec<ModelRefusal> {
     fn identities<'a>(document: &'a Value, collection: &str) -> HashSet<&'a str> {
         document
