@@ -460,10 +460,16 @@ fn qsl4498_a_reachability_precision_budget_reports_the_claim_ends() {
 #[trace("FR-201-AC-17", "FR-201-AC-62", "FR-203-AC-23")]
 #[test]
 fn qsl4498_a_state_event_document_of_one_initial_state_does_not_cover_two() {
-    let claims = [(
-        "Until",
-        "probability >= rational(2,5) [ holds(x.phase <= 2) until holds(x.phase = 1) ]",
-    )];
+    let claims = [
+        (
+            "Until",
+            "probability >= rational(2,5) [ holds(x.phase <= 2) until holds(x.phase = 1) ]",
+        ),
+        (
+            "UntilFloor",
+            "probability >= rational(1,10) [ holds(x.phase <= 2) until holds(x.phase = 1) ]",
+        ),
+    ];
     for (fast, slow) in [
         ("1: 1, 3: 1", "1: 1, 3: 4"),
         ("0: 1, 1: 1, 3: 1", "2: 1, 1: 1, 3: 4"),
@@ -478,6 +484,17 @@ fn qsl4498_a_state_event_document_of_one_initial_state_does_not_cover_two() {
                 matches!(checked, Ok(ExactProbabilityCertificateCheck::Rejected(ref rejection))
                     if rejection.rule == ProbabilityCertificateRule::Malformed),
                 "{fast} {order:?}: {checked:?}"
+            );
+            let record = run(&two, "UntilFloor", |_| {});
+            let (basis, full) = proved(&record);
+            let values = order.map(|phase| if phase == 0 { ratio(1, 2) } else { ratio(1, 5) });
+            assert_entries(basis, &values, &ratio(1, 5), true);
+            assert!(
+                matches!(
+                    check(&two, "UntilFloor", &full),
+                    Ok(ExactProbabilityCertificateCheck::Accepted(_))
+                ),
+                "{fast} {order:?}: complete coverage proves the true claim"
             );
         }
     }

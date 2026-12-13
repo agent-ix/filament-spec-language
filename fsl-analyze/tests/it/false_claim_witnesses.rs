@@ -203,6 +203,8 @@ fn r19_a_witness_naming_a_satisfying_initial_state_is_rejected_threshold_missed(
 
 /// A disconnected scheduler witness cannot be renamed to a satisfying root:
 /// its scheduler rows cover the old component, not the named root's chain.
+/// This malformed scheduler is refused at replay admission; the connected
+/// control above reaches the threshold check with valid scheduler coverage.
 #[trace("FR-202-AC-49")]
 #[test]
 fn r19_a_witness_naming_a_satisfying_initial_state_is_rejected_malformed() {
@@ -218,10 +220,15 @@ fn r19_a_witness_naming_a_satisfying_initial_state_is_rejected_malformed() {
             witness.initial_key = key.clone();
         });
         let value = record.terminal().expect("the forgery settles").value();
-        assert!(matches!(value,
-            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
-                rule: fsl_replay::CertificateRule::Malformed, ..
-            })), "{order:?}: {value:?}");
+        assert!(
+            matches!(
+                value,
+                TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
+                    fsl_foundation::diagnostic::Code::InvalidRuntimeInput
+                ))
+            ),
+            "{order:?}: {value:?}"
+        );
     }
 }
 
