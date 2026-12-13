@@ -2950,7 +2950,8 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         registry.register(descriptor.clone()).unwrap();
     }
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limits.spine.imports = fsl_bench::package::read_limits();
+    limits.read = fsl_bench::package::read_limits();
+    limits.emit = limits.emit.with_read(limits.read);
     let units = [checked.source().reference().clone()];
     let resolved = resolve_items(
         package,
