@@ -16,9 +16,6 @@ code-generation backends read the same checked package.
   <img alt="A rule written in FSL, either in a .native file or in a fenced block inside a Markdown spec, is compiled against a domain model into a checked package, then evaluated against data. The result is one of: holds, violated, refused, unsupported or incomplete." src="docs/images/hero-light.svg">
 </picture>
 
-> **Status: public prerelease.** The language, its editions and every API here
-> are still changing. No crate is published yet. Expect breaking changes.
-
 ## A first rule
 
 This unit states three rules about the `ConfigVersion` objects of the domain
@@ -87,8 +84,6 @@ The optional `fsl-replay/filament-extraction` feature reads the block's bytes fr
 the Markdown file through `fsl-source`, using
 [quire-rs](https://github.com/agent-ix/quire-rs), and keeps a source map to the
 document. Errors are reported at their line and column in the Markdown file.
-This is a library API; the `run` command does not yet accept Markdown for
-`1-draft` rules.
 
 ## Outcomes
 
@@ -190,9 +185,8 @@ checks every package against that list.
   <img alt="The complete 1-draft language is a closed list of capabilities in nine families: source, types, expressions, temporal, protocol, runtime, backend, evidence and tooling." src="docs/images/capabilities-light.svg">
 </picture>
 
-**Editions.** This README covers the `1-draft` edition, the complete version-1
-language. The retired `0-draft` edition is refused by `compile`, and its
-historical parser is deleted. Do not write new rules in it.
+**Editions.** Rules use the `1-draft` edition, the complete version-1
+language. `compile` refuses any other edition with `unknown_edition`.
 
 ## Compiler stages
 
@@ -227,41 +221,72 @@ cd filament-spec-language
 cargo build --locked --workspace
 ```
 
-The main FSL interface is a library. The separate
-[`fsl-probability-check`](tools/fsl-probability-check/README.md) developer-tool executable checks
-exact reachability certificate documents against supplied source and data.
-The `fsl` command line is in
-[filament-driver](https://github.com/agent-ix/filament-driver), whose verbs call the
-library API described here.
+FSL is a set of library crates. The `fsl` command line is built from them in
+[filament-driver](https://github.com/agent-ix/filament-driver). Its verbs are:
+
+| Verb | Input | Does |
+| --- | --- | --- |
+| `parse` | `<authority> <identity> <source-path>` | Parses a source and reports its outcome. |
+| `format` | `<authority> <identity> <source-path>` | Writes the source reformatted. |
+| `check` | `<source-path>`, with `--model` for each import | Checks a source and reports its diagnostics. |
+| `compile` | a `native-compile/1` request file | Builds the checked package; `--output` writes it. |
+| `run` | a `native-run/1` request file | Runs a clause or function against data. |
+| `export` | an export request file | Writes an export; `--output` names the file. |
+| `analyze` | a `native-analyze/1` request file | Decides claims with the in-process engines. |
+| `monitor` | a `native-monitor/1` request file and `--input` | Monitors temporal clauses over a record stream. |
+| `prove` | a `native-prove/1` request file | Runs proof providers. |
+| `replay` | a `native-replay/1` request file | Replays a counterexample. |
+| `generate` | a `native-generate/1` request file | Generates artifacts; `--output` names the directory. |
+| `inspect` | `--handoff <directory>` | Verifies a checked-package handoff. |
+
+Every verb takes `--format text|json`, and its exit code is one of the
+[outcomes](#outcomes). `fsl <verb> --help` lists a verb's options.
+
+The separate [`fsl-probability-check`](tools/fsl-probability-check/README.md)
+executable checks exact reachability certificate documents against supplied
+source and data.
 
 **Format.** `fsl_cst::format::format` takes an admissible parsed source and
 returns the formatted source; it leaves the file unchanged. Parse the bytes
-with `fsl_cst::parse`, which takes the source identity (authority and id)
-that every diagnostic carries.
+with `fsl_cst::parse(&ParserContext::new(), identity, path, bytes,
+SyntaxLimits::default())`. Every diagnostic carries the source identity
+(authority and id).
 
 **Run a rule against data.** The ConfigVersion example writes one directory per
 case, holding the unit from [A first rule](#a-first-rule), its domain model and
 a snapshot of `ConfigVersion` objects. `requests.sh` writes a `run.json`
-`native-run/1` request that checks one rule for the object keyed `child`, and
-The non-core `fsl_command::command::run` library entry executes it:
+`native-run/1` request that checks one rule for the object keyed `child`.
+`fsl run` executes it:
 
 ```sh
 cargo run --locked --example config_version_fixtures -- /tmp/config-version
 examples/config-version/requests.sh /tmp/config-version/healthy-parent ParentOrder
+fsl run /tmp/config-version/healthy-parent/run.json
 ```
+
+```text
+run: success (exit 0) at stage execution
+item 0: tested (success) clause ParentOrder
+```
+
+The library entry behind `fsl run` is `fsl_command::command::run`. Its request
+takes a negotiator, which implements
+`fsl_analyze::analyze::document::Negotiate` and picks the backend for each
+requirement item:
 
 ```rust
 use fsl_command::command;
 
-let result = command::run(std::path::Path::new("/tmp/config-version/healthy-parent/run.json"))?;
+let path = std::path::Path::new("/tmp/config-version/healthy-parent/run.json");
+let result = command::run(&command::RunRequest::new(path, &negotiator))?;
 // `result.value` is the JSON result document; `result.exit_code` is the code
-// FR-285 gives its category.
+// of its outcome.
 println!("exit {}", result.exit_code);
 ```
 
-`command::run` takes the request-file and dependent-file byte
-ceilings, and a refusal is a `RunError` whose `category().exit_code()` is the
-code and whose `value()` is the refusal envelope. The test
+Set the request-file and dependent-file byte ceilings in `RunRequest::limits`.
+A refusal is a `RunError` whose `category().exit_code()` is the code and whose
+`value()` is the refusal envelope. The test
 `walkthrough_requests_reproduce_the_documented_exit_codes` in
 `tests/it/config_version_spine.rs` runs every case below this way:
 
@@ -276,13 +301,19 @@ code and whose `value()` is the refusal envelope. The test
 `cycle` case breaks it (exit 10).
 
 **Compile a rule.** `requests.sh` also writes `compile.json`, a `native-compile/1`
-request. `command::compile` accepts only `1-draft` sources and returns the
-checked package as `filament.checked-package/v2` bytes; a source that declares any
-other edition, including `0-draft`, is refused with `unknown_edition`:
+request. `fsl compile` and `command::compile` accept only `1-draft` sources and
+build the checked package as `filament.checked-package/v2` bytes. A source that
+declares any other edition is refused with `unknown_edition`:
+
+```sh
+fsl compile /tmp/config-version/healthy-parent/compile.json --output package.json
+```
 
 ```rust
-let package: Vec<u8> =
-    command::compile(std::path::Path::new("/tmp/config-version/healthy-parent/compile.json"))?;
+let request = command::CompileRequest::new(std::path::Path::new(
+    "/tmp/config-version/healthy-parent/compile.json",
+));
+let package: Vec<u8> = command::compile(&request)?.package_bytes().to_vec();
 ```
 
 **Emit package bytes from a source file.** `compile` needs a request file with
@@ -347,7 +378,7 @@ and a missing member are each a refusal naming the file, and a name that matches
 template is refused before any bytes are emitted.
 
 The [ConfigVersion example](examples/config-version/README.md) lists all
-seventeen cases: parents, cycles, object identity, operation frames, and refused
+eighteen cases: parents, cycles, object identity, operation frames, and refused
 and incomplete runs. `run` can also evaluate one pure function;
 [`fsl-command/tests/it/spine_run.rs`](fsl-command/tests/it/spine_run.rs) shows that request.
 
@@ -360,10 +391,7 @@ uses `fsl analyze` to return advisory calls alongside model-state changes.
 | --- | --- |
 | `fsl-replay/filament-extraction` | Enables FSL's replay library to read rules from Quire Markdown spec artifacts, with locations mapped to the document. |
 | `population-fixtures` | Writes the population fixtures used by the admission tests. |
-
-FSL builds no command line of its own. `fsl` from [filament-driver](https://github.com/agent-ix/filament-driver)
-serves parse, format, run and compile, running FSL, Contract IR and the
-backends as one tool.
+| `checked-handoff` | The checked-handoff writer and its acceptance tests (`it_handoff`). |
 
 ## The Filament ecosystem
 
@@ -383,6 +411,8 @@ analyzers. The driver runs the chain. All of them use a set of shared `no_std` l
 | [filament-exact](https://github.com/agent-ix/filament-exact) | Exact numbers and closed outcomes; `no_std`. | FSL depends on it. |
 | [filament-semantic-value](https://github.com/agent-ix/filament-semantic-value) | Semantic values with their origin, built on filament-exact; `no_std`. | FSL depends on it. |
 | [filament-walk](https://github.com/agent-ix/filament-walk) | Walks deep trees on a heap stack; `no_std`. | FSL depends on it. |
+| [filament-eval](https://github.com/agent-ix/filament-eval) | Checked terms and the evaluation core shared by the compiler, runtime and codegen; `no_std`. | FSL depends on it. |
+| [filament-core-data](https://github.com/agent-ix/filament-core-data) | The model extraction frontend and semantic IR for domain models. | `fsl-model-intake` reads its documents. |
 | [filament-canonical](https://github.com/agent-ix/filament-canonical) | Canonical JSON (RFC 8785). | FSL depends on it. |
 | [filament-contract-ir](https://github.com/agent-ix/filament-contract-ir) | The target-neutral contract model that backends use. | FSL depends on its model crate; IR reads FSL's checked packages. |
 | [filament-contract-codegen](https://github.com/agent-ix/filament-contract-codegen) | Generates Rust, property tests, bounded proofs and evidence from contracts. | Depends on FSL to replay counterexamples. |
@@ -398,48 +428,121 @@ analyzers. The driver runs the chain. All of them use a set of shared `no_std` l
 
 ## Crates
 
-The compiler is a Cargo workspace with explicit dependency layers, defined in [the layering policy](spec/architecture/layering.toml).
-`make arch-lint-layering` checks every workspace package against that policy,
-including optional, target-specific, dev and build dependencies.
-`make arch-lint` runs the API-surface, qualified-core and trusted-base checks.
-The cross-repository check runs separately with
-`make arch-lint-direction IR_CLONE=<path> RT_CLONE=<path> CG_CLONE=<path>`.
+The compiler is a Cargo workspace of 58 packages in dependency layers. The
+[layering policy](spec/architecture/layering.toml) defines each package's layer
+and the dependency edges it may have. The table below is the map of the
+workspace, ordered from the bottom layer up. The
+[architecture decisions](spec/decisions/) record why it is split this way.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/layers-dark.svg">
-  <img alt="FSL workspace architecture: shared libraries and foundation crates under semantic, package, evaluation, replay, engine and command crates; facades expose selected member-crate APIs." src="docs/images/layers-light.svg">
+  <img alt="The FSL workspace in layers, bottom to top: fsl-foundation, fsl-cst, fsl-forms, the optional Markdown intake fsl-source, the fsl-semantics facade over its value, model, library and check crates, the fsl-package facade over its base, read and write crates, fsl-route, fsl-eval-kernel and fsl-eval, and the fsl-replay facade over its eight ranked crates form the qualified core. Above it sit the engines (fsl-engine-kernel, fsl-monitor, the seven fsl-engine crates and fsl-analyze) and the products fsl-hybrid-reference, fsl-jit, fsl-model-intake, fsl-inspect, fsl-export, fsl-command and fsl-qualification." src="docs/images/layers-light.svg">
 </picture>
 
-Workspace package roles:
+The Class column uses the certificate-checking classes: trusted base, producer,
+checker, facade and tool. The replay crates are classed file by file.
 
-| Crate | Contents |
-| --- | --- |
-| `fsl-foundation` | Source identity, source maps, diagnostics and exit codes, wire-format names. |
-| `fsl-cst` | Lexer, grammar, the lossless syntax tree and the formatter. |
-| `fsl-forms` | Parsed, unchecked forms for each declaration family. |
-| `fsl-semantics` | Consumer-facing facade over semantic value, model, library and check crates. |
-| `fsl-semantics-value`, `fsl-semantics-model`, `fsl-semantics-library`, `fsl-semantics-check` | Semantic member crates behind the `fsl-semantics` facade. |
-| `fsl-package` | Consumer-facing facade over the checked-package base, reader and writer crates. |
-| `fsl-package-base`, `fsl-package-read`, `fsl-package-write` | Checked-package records, reading and writing behind the `fsl-package` facade. |
-| `fsl-eval` | Evaluator and model-bound simulation facade. |
-| `fsl-eval-kernel` | Source-free property evaluation kernels and canonical encoding data. |
-| `fsl-route` | Matches a package's requirements to the backends that can check it. |
-| `fsl-analyze` | Analysis adapters and engine entry points. |
-| `fsl-engine-kernel`, `fsl-engine-protocol`, `fsl-engine-arms`, `fsl-engine-explicit`, `fsl-engine-plan`, `fsl-engine-probabilistic`, `fsl-engine-statistical`, `fsl-engine-zone`, `fsl-monitor` | Engine-family implementations and runtime monitor behind `fsl-analyze`. |
-| `fsl-conformance` | Shared library lifecycle cases and expected outcomes for driver conformance tests; see [outcome parity](docs/outcome-parity.md). |
-| `fsl-inspect` | Typed package and result views, rendered as bounded JSON, text or DOT. |
-| `fsl-command` | Command-line and monitoring integration. |
-| `fsl-export` | Export operations. |
-| `fsl-jit` | Just-in-time execution support. |
-| `fsl-model-intake` | Model intake. |
-| `fsl-qualification` | Qualification support. |
-| `fsl-replay` | Consumer-facing facade over the replay crates; codegen calls it. |
-| `fsl-replay-base`, `fsl-replay-spine`, `fsl-replay-certificate-check`, `fsl-replay-engine`, `fsl-replay-clause`, `fsl-replay-settle`, `fsl-replay-outcome`, `fsl-replay-planner` | Replay member crates behind the `fsl-replay` facade. |
-| `fsl-source` | Reads rules from Quire Markdown; its `filament-extraction` feature is enabled by `fsl-replay/filament-extraction`. |
-| `fsl-string-edge` | The FR-064 string-edge scanner (library and `fsl-string-edge` command) that FSL's `xtask string-edge` and consumer repositories run; see [`fsl-string-edge/README.md`](fsl-string-edge/README.md). |
-| `fsl-bench` | Benchmarks. |
-| root crate | The library facade. |
-| `xtask`, `tools/arch-lint` | Repository checks: dependency direction, API surface, qualification and refinement. |
+| Crate | Layer | Class | Contents |
+| --- | --- | --- | --- |
+| `fsl-foundation` | F | trusted base | Source identity, exact source text, source maps, diagnostics, exit codes and wire-format names. |
+| `fsl-cst` | 1 | trusted base | Lexer, recovering parser, declarative grammar, lossless syntax tree and formatter. |
+| `fsl-forms` | 2 | trusted base | Parsed, unchecked forms for each declaration family. |
+| `fsl-source` | I3 | trusted base | Reads a fenced rule from Quire Markdown and keeps its document source map. |
+| `fsl-semantics` | 3 | facade | Re-exports the four semantics crates below. |
+| `fsl-semantics-value` | 3, rank 0 | trusted base | Semantic values and identity rules. |
+| `fsl-semantics-model` | 3, rank 1 | trusted base | Domain model semantics. |
+| `fsl-semantics-library` | 3, rank 2 | trusted base | Reusable semantic libraries. |
+| `fsl-semantics-check` | 3, rank 3 | trusted base | The checker: check core, family checkers and checked source metadata. |
+| `fsl-model-intake` | 3, adapter | producer | Reads filament-core-data model documents into FSL's model input. |
+| `fsl-package` | 4 | facade | Re-exports the three package crates below. |
+| `fsl-package-base` | 4, rank 0 | trusted base | Checked-package, emission and refusal records. |
+| `fsl-package-read` | 4, rank 1 | trusted base | Readers over admitted `checked-package/v2` values. |
+| `fsl-package-write` | 4, rank 2 | producer | Checked-package writers and emission. |
+| `fsl-route` | R | trusted base | Capability-backend registry and router. |
+| `fsl-eval-kernel` | 5 | producer | Source-free property evaluation kernels and canonical encoding data. |
+| `fsl-eval` | 5 | trusted base | Reference evaluator over the checked package, and finite exploration. |
+| `fsl-replay` | 6 | facade | Re-exports the replay crates below: compile, replay and the result envelopes. |
+| `fsl-replay-base` | 6, rank 0 | per file | Replay envelopes, shared vocabulary and wire codecs. |
+| `fsl-replay-spine` | 6, rank 1 | per file | Source compilation, request admission and unit lifecycle. |
+| `fsl-replay-certificate-check` | 6, rank 2 | per file | The independent certificate checks and replay request admission. |
+| `fsl-replay-engine` | 6, rank 3 | per file | Replay execution and protocol analysis replay. |
+| `fsl-replay-clause` | 6, rank 4 | per file | Clause execution over compiled units. |
+| `fsl-replay-settle` | 6, rank 4 | per file | Settles engine and checker outcomes into terminal records. |
+| `fsl-replay-outcome` | 6, rank 5 | per file | Replay operation outcome documents. |
+| `fsl-replay-planner` | 6, rank 6 | per file | Plan readers and settlement of premise results. |
+| `fsl-engine-kernel` | A0 | producer | Shared engine machinery. |
+| `fsl-monitor` | A1 | producer | Runtime monitor engine. |
+| `fsl-engine-arms` | A2 | producer | Value-validity and operation-contract check arms. |
+| `fsl-engine-explicit` | A2 | producer | Explicit-state model checking. |
+| `fsl-engine-plan` | A2 | producer | Plan search, and the check of its plan certificates. |
+| `fsl-engine-probabilistic` | A2 | producer | Exact probabilistic engine. |
+| `fsl-engine-protocol` | A2 | producer | Protocol analysis and recording engines. |
+| `fsl-engine-statistical` | A2 | producer | Statistical model-checking engine. |
+| `fsl-engine-zone` | A2 | producer | Zone search and schedulability engines. |
+| `fsl-analyze` | A | producer | The `analyze` operation; re-exports the engine crates above. |
+| `fsl-hybrid-reference` | H | producer | The first-party reference hybrid provider. |
+| `fsl-jit` | X | producer | Partial Boolean and integer Cranelift backend for the execution seam. |
+| `fsl-inspect` | P | producer | Typed, bounded package and result views as JSON, text or DOT. |
+| `fsl-export` | command | producer | TLA+ and Lean export. |
+| `fsl-command` | command | producer | Request-file intake and command orchestration behind the `fsl` verbs. |
+| `fsl-qualification` | product | producer | Qualification APIs shared with the driver, including the lifecycle matrix. |
+| `filament-spec-language` | root | producer | Editor tooling over `fsl-cst` and the `population-fixtures` writer. |
+| `fsl-conformance` | acceptance | producer | Conformance cases in `cases/` and the tests that run them. |
+| `fsl-bench` | acceptance | tool | Benchmarks and the per-run count probe. |
+| `fsl-certificate-mutation` | acceptance | tool | Single-mutation harness for certificate checker tests. |
+| `fsl-definitional-reference` | acceptance | tool | Brute-force semantic reference for tiny models, used by tests. |
+| `fsl-proptest-policy` | test support | tool | The shared property-test policy and generators. |
+| `tests/fixtures/*-consumer` (4) | acceptance | tool | External callers that compile against the facades. |
+| `xtask` | tool | tool | `cargo xtask`: conformance, qualification, facade and release checks, merge gate recipe. |
+| `tools/arch-lint` | tool | tool | Architecture checks: layering, API surface, trusted base, string-edge. |
+| `fsl-string-edge` | tool | tool | The string-edge scanner; see [its README](fsl-string-edge/README.md). |
+| `tools/fsl-probability-check` | tool | checker | Checks exact probability certificates against supplied source and data. |
+| `tools/fsl-hybrid-test-provider` | tool | producer | Scripted hybrid provider process for the process-provider tests. |
+| `tools/qsl3300-drop-profile` | tool | tool | Allocation-profile test crate. |
+
+The four fixture crates are `checked-closure-consumer`, `hyper-query-consumer`,
+`facade-contract-consumer` and `smt-proof-consumer`.
+
+### Facades, producers and checkers
+
+`fsl-semantics`, `fsl-package` and `fsl-replay` are facades. Each re-exports its
+member crates under one path, so callers write `fsl_semantics::...`,
+`fsl_package::...` and `fsl_replay::...`. `fsl-analyze` re-exports the engine
+crates in the same way.
+
+[`docs/consumer-facades.json`](docs/consumer-facades.json) lists the facade
+items that other repositories use:
+
+- Contract codegen and filament-driver use `fsl_replay`.
+- Contract IR, filament-protocol and filament-observation use `fsl_package`.
+- The contract runtime uses `fsl_analyze::monitor_root`.
+
+The engines in `fsl-analyze` and the `fsl-engine-*` crates produce results and
+certificates. The certificate checks in `fsl-replay-certificate-check` recompute
+each certificate with their own code. A checker names only its trusted base and
+shares no other function with a producer; `make arch-lint-trusted-base` enforces this.
+
+### Where new code goes
+
+- A new engine goes in an `fsl-engine-*` crate, re-exported by `fsl-analyze`.
+- A new certificate check goes in `fsl-replay-certificate-check`, never next to
+  its producer.
+- Settlement of an engine or checker outcome goes in `fsl-replay-settle`.
+- Package reading goes in `fsl-package-read`; package writing goes in
+  `fsl-package-write`.
+- An integration test goes in the `tests/it` of the crate that owns the
+  behavior.
+
+### Architecture checks
+
+- `make arch-lint-guards` runs the required static architecture checks.
+- `make arch-lint` runs the API-surface, qualified-core and trusted-base checks.
+- `make arch-lint-layering` lists every package's edges that break the layering
+  policy, including optional, target-specific, dev and build dependencies.
+- `make arch-lint-crate-split` checks a crate-split plan; `CRATE_SPLIT_PLAN`
+  names it.
+- `make arch-lint-direction IR_CLONE=<path> RT_CLONE=<path> CG_CLONE=<path>`
+  checks dependency direction across the repositories.
 
 Other directories:
 
@@ -453,17 +556,29 @@ Other directories:
 
 ## Contributing
 
-`make ci` is the local gate: formatting, clippy, tests across feature
-combinations, docs and the architecture lints. It reads the standard's test
-vectors from the version-pinned `filament-specification` Cargo package. The hosted
-native compiler CI runs only on manual dispatch, so run the gate before opening
-a pull request.
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
-For path-based, name-filtered PR controls, use the
-[merge gate recipe](docs/merge-gate-recipe.md).
-Use [requirement traceability](docs/traceability.md) to inspect code claims and
-compute the coverage matrix.
+Code in this repository is Rust. Each pull request runs the tests for what it
+changes and gets one independent review.
 
+Print the tests for a change with the
+[merge gate recipe](docs/merge-gate-recipe.md):
+
+```sh
+cargo xtask merge-gate-recipe --workspace . <changed-path>...
+```
+
+Run the tests it prints, one target and filter at a time:
+
+```sh
+cargo test --locked -p <crate> --test <target> <module>::
+```
+
+Tag each new test with the acceptance criterion it checks, as
+`#[trace("FR-n-AC-m")]`. Tag a function that implements a criterion with
+`#[implements("FR-n-AC-m")]`, after `use ix_trace_rs::implements;`.
+[Requirement traceability](docs/traceability.md) shows how to read the tags
+and compute the coverage matrix.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
 Contributions require the [CLA](CLA.md).
 
 ## License

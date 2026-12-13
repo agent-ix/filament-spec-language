@@ -52,8 +52,8 @@ const BUILD_INPUT_PATHS: &[&str] = &[
 ];
 const REPOSITORY_STATIC_CHECKS: &[&str] = &[
     "cargo fmt --all -- --check",
-    "cargo run --locked -p xtask -- string-edge",
-    "cargo run --locked -p xtask -- canonical-types",
+    "cargo run --locked -p arch-lint -- string-edge --fsl .",
+    "cargo run --locked -p arch-lint -- canonical-types --fsl .",
 ];
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
