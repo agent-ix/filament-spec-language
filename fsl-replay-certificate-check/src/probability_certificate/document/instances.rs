@@ -4003,6 +4003,7 @@ fn decode_timed_windows(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-201-AC-54")]
+#[implements("FR-201-AC-79")]
 fn decode(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -4068,7 +4069,7 @@ fn decode(
                     });
                 }
                 ordered(values.iter().map(|row| row.state.clone()))
-                    .map_err(|_| ProbabilityDocumentError::MalformedMember("values"))?;
+                    .map_err(|_| ProbabilityDocumentError::MalformedMember(name))?;
                 let mut ranks = Vec::with_capacity(part.ranking.len());
                 for row in part.ranking {
                     poll(cancel)?;
@@ -4082,7 +4083,7 @@ fn decode(
                     ));
                 }
                 ordered(ranks.iter().map(|(state, _)| state.clone()))
-                    .map_err(|_| ProbabilityDocumentError::MalformedMember("ranking"))?;
+                    .map_err(|_| ProbabilityDocumentError::MalformedMember(name))?;
                 Ok::<_, ProbabilityDocumentError>(PartRows {
                     values,
                     ranks,
