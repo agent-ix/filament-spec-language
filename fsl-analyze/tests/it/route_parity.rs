@@ -117,9 +117,9 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
         Vault::Secure,
         &[("first", (1, 0))],
         &[("second", (1, 0))],
-        "hyper Equal using ep over behaviours (v: V::Vault, w: N::Vault) \
+        "hyper Equal using inf over behaviours (v: V::Vault, w: N::Vault) \
          forall trace a of V forall trace b of N { \
-         always [0, 3] holds(v.h @ a = w.h @ b) }",
+         always holds(v.h @ a = w.h @ b) }",
     );
     let subject = world.subject();
     with_package(&world.package, &world.documents, |package| {
