@@ -1,6 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
 //! `fsl-engine-explicit`: ADR-040 layer A2's explicit-state engine.
+//!
+//! A producer cannot manufacture a refutation without replay.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! use fsl_foundation::{BackendId, RequestIndex};
+//! #[trace("FR-289-AC-3")]
+//! fn mint_refutation() {
+//!     let _ = fsl_replay_base::proof_result::settling::refuted_record(
+//!         RequestIndex::new(0), BackendId::new("engine"), None,
+//!     );
+//! }
+//! # mint_refutation();
+//! ```
+//!
+//! A producer cannot assemble a model record or install a cancellation snapshot.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-289-AC-3")]
+//! fn mint_model_record() {
+//!     use fsl_replay_base::model_check::settle::record::model_record_from_parts;
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! #[trace("FR-226-AC-13")]
+//! fn change_verdict_authority() {
+//!     use fsl_replay_base::model_check::settle::record::store_model_record_cancellation;
+//! }
+//! ```
 #![forbid(unsafe_code)]
 
 macro_rules! test_support_public {
