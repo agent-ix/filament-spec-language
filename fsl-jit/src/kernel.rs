@@ -194,6 +194,33 @@ struct ContinuationRecord {
 }
 
 impl<'a> KernelState<'a> {
+    fn enter_frame(&mut self, frame: i64) -> Result<i64, Halt> {
+        let index = usize::try_from(frame).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let occurrences = self
+            .call_argument_occurrences
+            .get(index)
+            .ok_or(Halt::Fault("jit-call-frame-index"))?;
+        let occurrences = occurrences
+            .iter()
+            .fold(Integer::one(), |sum, occurrences| sum.add(occurrences));
+        self.live_occurrences = admit_live_frame(
+            self.live_occurrences,
+            &occurrences,
+            self.live_occurrence_limit,
+        )
+        .map_err(|stop| Halt::Stop(Stop::Incomplete(stop)))?;
+        let occurrences = occurrences
+            .to_u64()
+            .ok_or(Halt::Fault("jit-admitted-frame-count-fits"))?;
+        self.peak_live_occurrences = self.peak_live_occurrences.max(self.live_occurrences);
+        self.frame_depth = self
+            .frame_depth
+            .checked_add(1)
+            .ok_or(Halt::Fault("jit-frame-depth-overflow"))?;
+        self.call_frames.push((index, occurrences));
+        Ok(0)
+    }
+
     /// The state before any operation, metering into `meter`.
     #[implements("NFR-130-AC-5")]
     pub(crate) fn new(
@@ -296,10 +323,9 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         continuations,
         frame_depth,
         live_occurrences,
-        live_occurrence_limit,
-        peak_live_occurrences,
         iterations,
         losses,
+        ..
     } = state;
     let meter: &mut Meter = meter;
     let (types, graph, environment) = (*types, *graph, *environment);
@@ -383,27 +409,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .push(slot);
             Ok(0)
         }
-        OpKind::FrameEnter => {
-            let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-            let occurrences = call_argument_occurrences
-                .get(index)
-                .ok_or(Halt::Fault("jit-call-frame-index"))?;
-            let occurrences = occurrences
-                .iter()
-                .fold(Integer::one(), |sum, occurrences| sum.add(occurrences));
-            *live_occurrences =
-                admit_live_frame(*live_occurrences, &occurrences, *live_occurrence_limit)
-                    .map_err(|stop| Halt::Stop(Stop::Incomplete(stop)))?;
-            let occurrences = occurrences
-                .to_u64()
-                .ok_or(Halt::Fault("jit-admitted-frame-count-fits"))?;
-            *peak_live_occurrences = (*peak_live_occurrences).max(*live_occurrences);
-            *frame_depth = frame_depth
-                .checked_add(1)
-                .ok_or(Halt::Fault("jit-frame-depth-overflow"))?;
-            call_frames.push((index, occurrences));
-            Ok(0)
-        }
+        OpKind::FrameEnter => state.enter_frame(a),
         OpKind::FrameAddress => {
             let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
             let slots = call_slots
