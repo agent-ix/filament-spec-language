@@ -3,6 +3,8 @@ use super::*;
 use ix_trace_rs::trace;
 use std::cell::RefCell;
 
+mod owner_paths;
+
 pub(super) fn workspace_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
