@@ -185,7 +185,18 @@ fn producer_native_join_refusal(
 /// `replay_target` line, does not compile.
 ///
 /// ```compile_fail,E0308
-/// # use fsl_replay::*;
+/// # use filament_exact::{Identifier, NodeKey, PathSegment, ScalarLimits};
+/// # use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
+/// # use fsl_foundation::{QualifiedName, SourceIdentity};
+/// # use fsl_replay_base::bounds::ReplayLimits;
+/// # use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
+/// # use fsl_replay_base::target::RequestTargetWire;
+/// # use fsl_replay_base::witness::{CanonicalAssignment, ReplaySource, WitnessValue};
+/// # use fsl_replay_certificate_check::request::decoder::{decode, ReplayRequestWire};
+/// # use fsl_replay_engine::execute::{replay, ReplayJob};
+/// # use fsl_replay_engine::spine::call_site;
+/// # use fsl_replay_spine::spine::call_site::CallSiteUnit;
+/// # use fsl_replay_spine::spine::{DependencyInput, RequestClocks};
 /// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
@@ -197,7 +208,7 @@ fn producer_native_join_refusal(
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     &fsl_semantics::model::intake::ModelPackageInput::new(),
 /// #     &DependencyInput::default(),
-/// #     &fsl_replay::RequestClocks::default(),
+/// #     &RequestClocks::default(),
 /// #     &small,
 /// # )
 /// # .unwrap();
@@ -264,7 +275,7 @@ fn producer_native_join_refusal(
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
-///     fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
+///     decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
 ///     &mut output_admission,
@@ -276,7 +287,18 @@ fn producer_native_join_refusal(
 /// replays:
 ///
 /// ```
-/// # use fsl_replay::*;
+/// # use filament_exact::{Identifier, NodeKey, PathSegment, ScalarLimits};
+/// # use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
+/// # use fsl_foundation::{QualifiedName, SourceIdentity};
+/// # use fsl_replay_base::bounds::ReplayLimits;
+/// # use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
+/// # use fsl_replay_base::target::RequestTargetWire;
+/// # use fsl_replay_base::witness::{CanonicalAssignment, ReplaySource, WitnessValue};
+/// # use fsl_replay_certificate_check::request::decoder::{decode, ReplayRequestWire};
+/// # use fsl_replay_engine::execute::{replay, ReplayJob};
+/// # use fsl_replay_engine::spine::call_site;
+/// # use fsl_replay_spine::spine::call_site::CallSiteUnit;
+/// # use fsl_replay_spine::spine::{DependencyInput, RequestClocks};
 /// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
@@ -288,7 +310,7 @@ fn producer_native_join_refusal(
 /// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
 /// #     &fsl_semantics::model::intake::ModelPackageInput::new(),
 /// #     &DependencyInput::default(),
-/// #     &fsl_replay::RequestClocks::default(),
+/// #     &RequestClocks::default(),
 /// #     &small,
 /// # )
 /// # .unwrap();
@@ -355,7 +377,7 @@ fn producer_native_join_refusal(
 /// #     },
 /// # );
 /// let replayed = replay(ReplayJob::new(
-///     fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
+///     decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
 ///     &mut output_admission,
