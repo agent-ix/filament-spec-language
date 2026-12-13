@@ -682,6 +682,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     let mut pending_return_types = Vec::new();
     let mut pending_reexports = Vec::new();
     let mut pending_wire_variants = Vec::new();
+    let mut caller_aliases = ItemIndex::new();
     for package in &packages {
         if let Some(root) = &package.lib_root {
             collect_api_items(
@@ -696,9 +697,17 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             )?;
         }
     }
-    resolve_reexports(&packages, pending_reexports, &mut items);
+    resolve_reexports(
+        &packages,
+        pending_reexports,
+        &mut items,
+        &mut caller_aliases,
+    );
     resolve_wire_variants(pending_wire_variants, &mut items);
-    let item_index = index_items(&items);
+    let mut item_index = index_items(&items);
+    for (path, targets) in caller_aliases {
+        item_index.entry(path).or_default().extend(targets);
+    }
     let mut reachability = resolve_reachability(&items, pending_reachability);
     let trait_items_by_owner = trait_items_by_owner(&item_index);
 
@@ -1634,6 +1643,7 @@ fn resolve_reexports(
     packages: &[Package],
     reexports: Vec<Reexport>,
     items: &mut BTreeMap<ApiKey, ApiItem>,
+    caller_aliases: &mut ItemIndex,
 ) {
     let packages_by_name: BTreeMap<_, _> = packages
         .iter()
@@ -1659,7 +1669,8 @@ fn resolve_reexports(
                 item.key.package == package.name
                     && item.key.kind != "reexport"
                     && item.path.starts_with(&target)
-                    && item.path.len() == target.len() + usize::from(reexport.glob)
+                    && (!reexport.glob || item.path.len() > target.len())
+                    && (reexport.glob || item.path.len() >= target.len())
             })
             .cloned()
             .collect();
@@ -1672,7 +1683,8 @@ fn resolve_reexports(
                     item.key.package == package.name
                         && item.key.kind != "reexport"
                         && item.path.starts_with(&relative_target)
-                        && item.path.len() == relative_target.len() + usize::from(reexport.glob)
+                        && (!reexport.glob || item.path.len() > relative_target.len())
+                        && (reexport.glob || item.path.len() >= relative_target.len())
                 })
                 .cloned()
                 .collect();
@@ -1695,7 +1707,11 @@ fn resolve_reexports(
                     );
                     exported.extend(candidate.path[target.len()..].iter().cloned());
                 }
-                insert_reexport(items, &reexport, exported, Some(candidate.key));
+                if candidate.path.len() == target.len() + usize::from(reexport.glob) {
+                    insert_reexport(items, &reexport, exported, Some(candidate.key));
+                } else {
+                    insert_caller_alias(caller_aliases, &reexport.package, exported, candidate.key);
+                }
             }
             continue;
         }
@@ -1728,7 +1744,8 @@ fn resolve_reexports(
             .filter(|item| {
                 item.key.package == *target_package
                     && item.path.starts_with(target)
-                    && item.path.len() == target.len() + usize::from(reexport.glob)
+                    && (!reexport.glob || item.path.len() > target.len())
+                    && (reexport.glob || item.path.len() >= target.len())
             })
             .cloned()
             .collect();
@@ -1749,9 +1766,21 @@ fn resolve_reexports(
                 );
                 exported.extend(candidate.path[target.len()..].iter().cloned());
             }
-            insert_reexport(items, &reexport, exported, Some(candidate.key));
+            if candidate.path.len() == target.len() + usize::from(reexport.glob) {
+                insert_reexport(items, &reexport, exported, Some(candidate.key));
+            } else {
+                insert_caller_alias(caller_aliases, &reexport.package, exported, candidate.key);
+            }
         }
     }
+}
+
+#[implements("FR-060-AC-11")]
+fn insert_caller_alias(aliases: &mut ItemIndex, package: &str, path: Vec<String>, target: ApiKey) {
+    aliases
+        .entry((package.to_owned(), path.join("::")))
+        .or_default()
+        .push(target);
 }
 
 fn insert_reexport(
