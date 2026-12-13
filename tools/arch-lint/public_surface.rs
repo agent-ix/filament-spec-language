@@ -980,6 +980,7 @@ fn collect_api_items(
         .is_some_and(|(_, syntax)| has_test_support(&syntax.attrs));
     let mut reexports = Vec::new();
     let mut support_modules = Vec::new();
+    let mut unsupported_macro_forms = Vec::new();
     let mut wire_variants = BTreeSet::new();
     for (module_path, syntax) in sources {
         if test_only_modules
@@ -1005,10 +1006,17 @@ fn collect_api_items(
             local_aliases: &imports.local_aliases,
             reexports: &mut reexports,
             support_modules: &mut support_modules,
+            unsupported_macro_forms: &mut unsupported_macro_forms,
             wire_enum_names: &wire_enum_names,
             wire_variants: &mut wire_variants,
         };
         collector.visit_file(&syntax);
+    }
+    if !unsupported_macro_forms.is_empty() {
+        return Err(format!(
+            "public-surface: unsupported test_support_public! form in {}",
+            unsupported_macro_forms.join(", ")
+        ));
     }
     resolve_reexports(package, reexports, items);
     for variant in wire_variants {
@@ -1606,6 +1614,7 @@ struct ExportCollector<'a> {
     local_aliases: &'a BTreeMap<String, Reference>,
     reexports: &'a mut Vec<Reexport>,
     support_modules: &'a mut Vec<Vec<String>>,
+    unsupported_macro_forms: &'a mut Vec<String>,
     wire_enum_names: &'a BTreeSet<String>,
     wire_variants: &'a mut BTreeSet<ApiKey>,
 }
@@ -2013,12 +2022,20 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
 
     fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
         if item.mac.path.is_ident("test_support_public") {
-            if let Ok(mut input) = syn::parse2::<TestSupportPublicInput>(item.mac.tokens.clone()) {
-                set_public_visibility(&mut input.item);
-                let previous = self.test_support;
-                self.test_support = true;
-                self.visit_item(&input.item);
-                self.test_support = previous;
+            match syn::parse2::<TestSupportPublicInput>(item.mac.tokens.clone()) {
+                Ok(mut input) => {
+                    set_public_visibility(&mut input.item);
+                    if let Item::Mod(module) = &input.item {
+                        let mut path = self.module_path.clone();
+                        path.push(module.ident.to_string());
+                        self.support_modules.push(path);
+                    }
+                    let previous = self.test_support;
+                    self.test_support = true;
+                    self.visit_item(&input.item);
+                    self.test_support = previous;
+                }
+                Err(_) => self.unsupported_macro_forms.push(self.module_path.join("::")),
             }
         }
         if has_macro_export(&item.attrs) {
@@ -2043,6 +2060,7 @@ impl Parse for TestSupportPublicInput {
         match &mut item {
             Item::Enum(item) => item.attrs.splice(0..0, attributes),
             Item::Fn(item) => item.attrs.splice(0..0, attributes),
+            Item::Mod(item) => item.attrs.splice(0..0, attributes),
             Item::Struct(item) => item.attrs.splice(0..0, attributes),
             Item::Trait(item) => item.attrs.splice(0..0, attributes),
             _ => return Err(input.error("unsupported test_support_public item")),
@@ -2059,6 +2077,7 @@ fn set_public_visibility(item: &mut Item) {
     match item {
         Item::Enum(item) => item.vis = public,
         Item::Fn(item) => item.vis = public,
+        Item::Mod(item) => item.vis = public,
         Item::Struct(item) => item.vis = public,
         Item::Trait(item) => item.vis = public,
         _ => {}
@@ -3304,7 +3323,9 @@ mod tests {
             .unwrap()
             .write_all(b"#[cfg(feature = \"test-support\")] pub struct SupportAdapter;\n#[cfg(feature = \"test-support\")] impl serde::Serialize for SupportAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match PlainCause::Only { PlainCause::Only => {} } serializer.serialize_unit() } }\n")
             .unwrap();
-        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\n").unwrap();
+        fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"test_support_public!(pub(crate), struct MacroUsed;);\ntest_support_public!(pub(crate), enum MacroUnused { Variant });\ntest_support_public!(pub(crate), mod inline_unused { pub struct Child; });\ntest_support_public!(pub(crate), mod file_unused;);\ntest_support_public!(pub(crate), mod file_called;);\n").unwrap();
+        fs::write(root.path().join("provider/src/file_unused.rs"), "pub struct Child;\n").unwrap();
+        fs::write(root.path().join("provider/src/file_called.rs"), "pub struct CalledChild;\n").unwrap();
         fs::OpenOptions::new().append(true).open(root.path().join("provider/src/lib.rs")).unwrap().write_all(b"#[derive(serde::Serialize)] pub enum WireCause { Allowed }\npub enum PlainCause { Only }
 pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub enum ManualCause { Encoded }\npub struct WireEnvelope;\nimpl serde::Serialize for WireEnvelope { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { serializer.serialize_unit() } }\nimpl WireEnvelope { fn encode_manual(&self, cause: ManualCause) { match cause { ManualCause::Encoded => {} } } }\npub mod collision { pub enum SharedName { Variant } }\npub use collision::SharedName;\npub mod wired { pub enum SharedName { Encoded } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match SharedName::Encoded { SharedName::Encoded => {} } serializer.serialize_unit() } } }\npub struct RootAdapter;\nimpl serde::Serialize for RootAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match wired::SharedName::Encoded { wired::SharedName::Encoded => {} } serializer.serialize_unit() } }\npub mod separated;\npub mod codec;\npub use separated::Separate;\npub mod peer { pub enum Shared { RootVariant } }\npub use peer::Shared as RootShared;\npub mod inner { pub mod peer { pub enum Shared { NestedVariant } } pub struct Adapter; impl serde::Serialize for Adapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match peer::Shared::NestedVariant { peer::Shared::NestedVariant => {} } serializer.serialize_unit() } } }\npub mod aliased { pub enum Shared { Variant } }\npub use aliased::Shared as Alias;\npub struct AliasAdapter;\nimpl serde::Serialize for AliasAdapter { fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error> where S: serde::Serializer { match Alias::Variant { Alias::Variant => {} } serializer.serialize_unit() } }\n").unwrap();
         fs::write(
@@ -3320,7 +3341,7 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
         fs::write(root.path().join("consumer/src/lib.rs"), "use provider::{Metrics, PublicAlias, Service, Used, ViaGlob};\npub struct Local;\nimpl provider::Hooks for Local { fn called(&self) {} }\npub struct Wrapped { metrics: Metrics }\npub fn use_api(_: Used) { let service: Service = Service; service.called(); let alias: PublicAlias = PublicAlias; alias.works(); let _: ViaGlob = ViaGlob; let wrapped = Wrapped { metrics: Metrics { used: 1, dormant: 0, value: 0 } }; assert_eq!(wrapped.metrics.used, 1); let decoy = LocalDecoy { value: 2 }; assert_eq!(decoy.value, 2); }\npub struct LocalDecoy { value: usize }\npub fn use_hook(hook: &dyn provider::Hooks) { hook.called(); }\n").unwrap();
         fs::write(
             root.path().join("consumer/tests/api.rs"),
-            "use provider::{MacroUsed, MixedSupport, SupportOnly, TestOnly};\nfn exercise(_: MacroUsed, _: SupportOnly, _: TestOnly, _: MixedSupport) {}\n",
+            "use provider::{file_called::CalledChild, MacroUsed, MixedSupport, SupportOnly, TestOnly, test_or_support, AllSupport};\nfn exercise(_: MacroUsed, _: SupportOnly, _: TestOnly, _: MixedSupport, _: CalledChild, _: test_or_support, _: AllSupport) {}\n",
         )
         .unwrap();
         root
@@ -3361,7 +3382,7 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
         assert!(paths.contains(&"NegativeSupport"));
         assert!(paths.contains(&"NearMatchSupport"));
         assert!(paths.contains(&"MixedSupport"));
-        assert!(paths.contains(&"AllSupport"));
+        assert!(!paths.contains(&"AllSupport"));
         assert!(!paths.contains(&"Used"));
         assert!(!paths.contains(&"Service::called"));
         assert!(!paths.contains(&"Metrics::used"));
@@ -3372,6 +3393,8 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
         assert!(!paths.contains(&"PublicAlias::works"));
         assert!(!paths.contains(&"ViaGlob"));
         assert!(!paths.contains(&"SupportOnly"));
+        assert!(!paths.contains(&"test_or_support"));
+        assert!(!paths.contains(&"AllSupport"));
         assert!(!paths.contains(&"MacroUsed"));
     }
 
@@ -3565,8 +3588,11 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
         }
         for retained in [
             "SupportUnused",
+            "inline_unused",
+            "inline_unused::Child",
+            "file_unused",
+            "file_unused::Child",
             "gated_item",
-            "test_or_support",
             "inline_support",
             "inline_support::HiddenInlineChild",
             "gated_file",
@@ -3579,6 +3605,24 @@ pub enum PlainOther { Other }\npub fn ignored() {}\npub struct WireStruct;\npub 
                 "missing unused public item: {retained}"
             );
         }
+        assert!(!paths.contains("file_called"));
+        assert!(!paths.contains("file_called::CalledChild"));
+    }
+
+    #[trace("FR-060-AC-11")]
+    #[test]
+    fn unsupported_test_support_public_macro_forms_fail_scanning() {
+        let fixture = fixture();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(fixture.path().join("provider/src/lib.rs"))
+            .expect("provider source")
+            .write_all(b"test_support_public!(pub(crate), const Unsupported: usize = 1;);\n")
+            .expect("append unsupported macro form");
+        let error = scan_public_surface(fixture.path())
+            .err()
+            .expect("unsupported macro is diagnosed");
+        assert!(error.contains("unsupported test_support_public! form"));
     }
 
     #[trace("FR-060-AC-11")]
