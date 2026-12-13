@@ -446,6 +446,7 @@ struct Source {
     parsed: Arc<syn::File>,
 }
 
+#[implements("FR-059-AC-25")]
 fn read_sources(src: &Path) -> Result<Vec<Source>> {
     let source_root = fs::canonicalize(src).map_err(|error| Error::io(src, error))?;
     let shared = arch_lint::workspace::shared_paths_under(&source_root);
@@ -482,10 +483,10 @@ fn read_sources(src: &Path) -> Result<Vec<Source>> {
             parsed,
         });
     }
-    if sources.is_empty() {
+    if sources.is_empty() || sources.iter().all(|source| source.parsed.items.is_empty()) {
         return Err(Error::new(
             Code::Usage,
-            format!("no modules under {}: the file set is empty", src.display()),
+            format!("no modules under {}: the source tree is empty", src.display()),
         ));
     }
     Ok(sources)
@@ -1306,6 +1307,11 @@ fn mirrored_problems(root: &Path, policy: &Policy) -> Result<Vec<String>> {
             if allowed.contains(&crate_root) {
                 continue;
             }
+            if package_name_for_source_root(root, &crate_root)
+                .is_some_and(|name| planned.contains(name.as_str()))
+            {
+                continue;
+            }
             let module = root.join(&crate_root).join(&entry.name);
             if module.is_dir() || module.with_extension("rs").is_file() {
                 problems.push(format!(
@@ -1317,6 +1323,22 @@ fn mirrored_problems(root: &Path, policy: &Policy) -> Result<Vec<String>> {
         }
     }
     Ok(problems)
+}
+
+/// The Cargo package owning one workspace source root, if its manifest is
+/// present. This lets the mirrored-root check match explicit planned owners
+/// without exempting any other workspace roots.
+#[implements("FR-059-AC-24")]
+fn package_name_for_source_root(workspace_root: &Path, source_root: &Path) -> Option<String> {
+    let package_root = source_root.parent()?;
+    let manifest = workspace_root.join(package_root).join("Cargo.toml");
+    let contents = fs::read_to_string(manifest).ok()?;
+    let manifest: toml::Value = toml::from_str(&contents).ok()?;
+    manifest
+        .get("package")?
+        .get("name")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// The entries of the path-consumer inventory that are missing or no longer
@@ -2516,6 +2538,7 @@ paths = ["top"]
     }
 
     #[test]
+    #[trace("FR-059-AC-25")]
     fn an_unowned_module_and_an_empty_tree_fail() {
         let dir = fixture(&[("stray.rs", "")]);
         let data = fs::read_to_string(dir.path().join(DATA)).unwrap();
@@ -2530,6 +2553,31 @@ paths = ["top"]
             .err()
             .expect("empty fails");
         assert!(error.to_string().contains("empty"));
+    }
+
+    #[test]
+    #[trace("FR-059-AC-24")]
+    fn a_mirrored_module_in_a_planned_owner_root_is_allowed() {
+        let dir = fixture(&[]);
+        write(dir.path(), "fsl-engine-explicit/src/split.rs", "");
+        write(dir.path(), "fsl-eval/src/split.rs", "");
+        let data = format!(
+            "{POLICY}\n[[crates]]\nname = \"fsl-engine-explicit\"\nrank = 1\npaths = []\n\
+             \n[[mirrored_modules]]\nname = \"split\"\nowners = [\n\
+             {{ crate = \"low\", role = \"engine\" }},\n\
+             {{ crate = \"high\", role = \"adapter\" }},\n\
+             {{ crate = \"fsl-engine-explicit\", role = \"engine\" }},\n]\n"
+        );
+        write(dir.path(), DATA, &data);
+        let policy: Policy = toml::from_str(&data).expect("plan parses");
+        let problems = mirrored_problems(dir.path(), &policy).expect("mirror scan runs");
+        assert_eq!(
+            problems,
+            [
+                "fsl-eval/src holds a module split; owners: low (engine), high (adapter), fsl-engine-explicit (engine)"
+            ],
+            "the planned package root is accepted while the unlisted root remains visible"
+        );
     }
 
     #[test]
