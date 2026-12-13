@@ -12,7 +12,8 @@ use serde_json::Value;
 #[test]
 fn a_dependency_closure_of_any_length_is_held_on_a_small_stack() {
     const LINKS: usize = 100_000;
-    let chain = fsl_package_base::internal::checked_package::dependency_chain_for_test(LINKS);
+    let chain = fsl_package_base::internal::checked_package::dependency_chain_for_test(LINKS)
+        .expect("the dependency-chain fixture builds");
     let held = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(128 * 1024)
@@ -40,7 +41,8 @@ fn conformance_tank_reads_back_with_a_bare_variable_rate_and_reset() {
 
     let envelope =
         published_json("proposals/checked-package-v2/fixtures/positive-all-families.json");
-    let package = super::tests::admitted_fixture("fixtures/positive-all-families.json", &envelope);
+    let package = super::tests::admitted_fixture("fixtures/positive-all-families.json", &envelope)
+        .expect("the positive all-families fixture is admitted");
     let read = super::read_hybrids(&package, 10_000).expect("the fixture reads back");
     let name = |text: &str| filament_exact::Identifier::new(text).expect("an identifier");
     let [tank] = read.models.as_slice() else {

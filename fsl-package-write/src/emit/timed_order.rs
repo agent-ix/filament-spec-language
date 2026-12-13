@@ -722,13 +722,15 @@ fn text(term: &CheckedTerm) -> Result<&str, OrderFault> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::internal::test_support::reader_fixtures::FixtureSupportError;
     use ix_trace_rs::trace;
     use serde_json::Value;
 
     /// The FSpec checked-package V2 proposal directory, materialized from the
     /// published files; the view lives as long as the returned handle.
     fn proposals() -> (tempfile::TempDir, std::path::PathBuf) {
-        let view = crate::read::internal::test_support::reader_fixtures::fspec_directory();
+        let view = crate::read::internal::test_support::reader_fixtures::fspec_directory()
+            .expect("published files materialize");
         let proposals = view.path().join("proposals/checked-package-v2");
         (view, proposals)
     }
@@ -745,6 +747,7 @@ mod tests {
         patch: Option<&Value>,
     ) -> (Vec<CheckedSemanticNodeV2>, Vec<CheckedSourceMapEntry>) {
         crate::read::internal::test_support::reader_fixtures::admitted_fixture_graph(fixture, patch)
+            .expect("the published fixture is admitted")
     }
 
     /// A model-correspondence body is not a timed aggregate order-key term.
@@ -1030,7 +1033,7 @@ mod tests {
                 .unwrap_or("fixtures/positive-timed-clause-nodes.json");
             let outcome = crate::read::internal::test_support::reader_fixtures::read_fixture_graph(fixture, case.get("patch"));
             if case["schema"] == "invalid" && case.get("expected").is_none() {
-                let Err((code, locus)) = outcome else {
+                let Err(FixtureSupportError::Admission { code, locus }) = outcome else {
                     panic!("{id}: expected a typed refusal");
                 };
                 assert_eq!(
@@ -1054,7 +1057,7 @@ mod tests {
                     assert_eq!(found, None, "{id} is in declared order");
                 }
                 (Some("admitted"), Err(refusal)) => panic!("{id} is admitted: {refusal:?}"),
-                (_, Err((code, locus))) => {
+                (_, Err(FixtureSupportError::Admission { code, locus })) => {
                     let expected_code = serde_json::from_value::<
                         filament_contract_model::CheckedPackageRefusalCode,
                     >(case["expected_code"].clone())
@@ -1066,6 +1069,7 @@ mod tests {
                         "{id} refuses at its locus"
                     );
                 }
+                (_, Err(refusal)) => panic!("{id}: fixture setup failed: {refusal:?}"),
                 (_, Ok(_)) => panic!("{id} is refused"),
             }
             replayed += 1;

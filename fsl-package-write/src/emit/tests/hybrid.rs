@@ -1421,6 +1421,18 @@ fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
     let read = route_types_of(&package, &integer_emission, Default::default(), &integer)
         .expect("the admitted package has a projection index");
     assert_eq!(read.declared, Some(expected));
+    let (_, unrelated_package) =
+        package_from_text("function unrelated(): Boolean pure { true }\n");
+    let unrelated_emission = emit_checked(&unrelated_package).expect("the package emits");
+    assert!(matches!(
+        route_types_of(
+            &package,
+            &unrelated_emission,
+            Default::default(),
+            &integer,
+        ),
+        Err(crate::reader_protocol_projection::RouteTypesRefusal::Fault(_))
+    ));
     // The declared-type reader is the shared one; the node's own exact type
     // and a literal's type are the base `Integer`, which the range bounds.
 }

@@ -500,7 +500,7 @@ impl OutputMeter {
     fn over(&self) -> EmitRefusal {
         fsl_package_base::EmitRefusal::OutputLimit(output_limit(
             self.bound,
-            u128::from(self.bound) + 1,
+            u128::from(self.bound).saturating_add(1),
         ))
     }
 

@@ -112,7 +112,8 @@ pub struct CheckedPackage {
     /// Per-graph storage. Only the writer can name its private cache type.
     /// Binding a new graph drops every slot, including the writer's.
     #[cfg(feature = "std")]
-    pub(crate) writer_state: RwLock<BTreeMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>>,
+    pub(crate) writer_state:
+        RwLock<BTreeMap<std::any::TypeId, Arc<dyn std::any::Any + Send + Sync>>>,
 }
 
 /// One library identity's selection in a package's resolved closure, and the
@@ -517,22 +518,28 @@ fn display_path(path: &[LibraryName]) -> String {
 /// `length`-long library import chain links to, for the stack-depth tests.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg(feature = "std")]
-pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
+pub(crate) fn dependency_chain(
+    length: usize,
+) -> Result<CheckedPackage, crate::internal::checked_package::DependencyChainRefusal> {
+    use crate::internal::checked_package::DependencyChainRefusal as Refusal;
     use filament_exact::{NodeKey, PathSegment, Presence, ValueType};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
     };
     use fsl_semantics::check::PackageDeclarations;
-    static GRAPH: std::sync::OnceLock<Arc<SourceCheckedGraph>> = std::sync::OnceLock::new();
-    let graph = Arc::clone(GRAPH.get_or_init(|| {
+
+    static GRAPH: std::sync::OnceLock<
+        Result<Arc<SourceCheckedGraph>, crate::internal::checked_package::DependencyChainRefusal>,
+    > = std::sync::OnceLock::new();
+    let graph = match GRAPH.get_or_init(|| {
         let source = fsl_foundation::Source::read(
             fsl_foundation::SourceIdentity::new("a", "u"),
             "u".to_owned(),
             b"",
             0,
         )
-        .expect("an empty source reads")
+        .map_err(|_| Refusal::Source)?
         .reference()
         .clone();
         let marker = NodeKey::new(
@@ -540,7 +547,7 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
             vec![PathSegment::Text("Marker".to_owned())],
             0,
         )
-        .expect("the fixture type has a structural key");
+        .map_err(|_| Refusal::StructuralKey)?;
         let mut declarations = PackageDeclarations::new(
             source,
             "test/package",
@@ -558,42 +565,44 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
             )],
             [],
         )
-        .expect("the minimal type fixture is admitted");
-        Arc::new(
-            declarations
-                .check(
-                    CheckMode::Linked,
-                    CheckingLimits::default(),
-                    &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-                )
-                .expect("the minimal package checks"),
-        )
-    }));
-    (0..length).fold(
-        CheckedPackage {
+        .map_err(|_| Refusal::Declaration)?;
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .map_err(|_| Refusal::Check)?;
+        Ok(Arc::new(graph))
+    }) {
+        Ok(graph) => Arc::clone(graph),
+        Err(refusal) => return Err(*refusal),
+    };
+    let mut package = CheckedPackage {
+        graph: Arc::clone(&graph),
+        selected_rows: graph.selected_rows_handoff(),
+        source_use_owner: None,
+        dependencies: BTreeMap::new(),
+        selections: BTreeMap::new(),
+        link_snapshot: None,
+        direct_imports: BTreeSet::new(),
+        writer_state: RwLock::default(),
+    };
+    for link in 0..length {
+        let identity =
+            LibraryName::new(format!("test/chain-{link}")).map_err(|_| Refusal::LibraryName)?;
+        package = CheckedPackage {
             graph: Arc::clone(&graph),
             selected_rows: graph.selected_rows_handoff(),
             source_use_owner: None,
-            dependencies: BTreeMap::new(),
+            dependencies: BTreeMap::from([(identity, Arc::new(package))]),
             selections: BTreeMap::new(),
             link_snapshot: None,
             direct_imports: BTreeSet::new(),
             writer_state: RwLock::default(),
-        },
-        |dependency, link| CheckedPackage {
-            graph: Arc::clone(&graph),
-            selected_rows: graph.selected_rows_handoff(),
-            source_use_owner: None,
-            dependencies: BTreeMap::from([(
-                LibraryName::new(format!("test/chain-{link}")).expect("a library identity"),
-                Arc::new(dependency),
-            )]),
-            selections: BTreeMap::new(),
-            link_snapshot: None,
-            direct_imports: BTreeSet::new(),
-            writer_state: RwLock::default(),
-        },
-    )
+        };
+    }
+    Ok(package)
 }
 
 /// As [`dependency_chain`], but every package also carries a selection of the
@@ -601,10 +610,10 @@ pub(crate) fn dependency_chain(length: usize) -> CheckedPackage {
 #[cfg(test)]
 #[cfg(feature = "std")]
 pub(crate) fn dependency_chain_with_selections(length: usize) -> CheckedPackage {
-    let mut chain = dependency_chain(0);
+    let mut chain = dependency_chain(0).expect("the dependency-chain fixture builds");
     for link in 0..length {
         let below = Arc::new(chain);
-        let mut package = dependency_chain(0);
+        let mut package = dependency_chain(0).expect("the dependency-chain fixture builds");
         let identity = LibraryName::new(format!("test/chain-{link}")).expect("a library identity");
         package.dependencies = BTreeMap::from([(identity.clone(), Arc::clone(&below))]);
         package.selections = BTreeMap::from([(
@@ -636,7 +645,7 @@ mod tests {
     #[trace("FR-099-AC-7", "TC-446")]
     #[test]
     fn a_dependency_chain_of_any_length_drops_on_a_small_stack() {
-        let chain = dependency_chain(100_000);
+        let chain = dependency_chain(100_000).expect("the dependency-chain fixture builds");
         std::thread::Builder::new()
             .stack_size(128 * 1024)
             .spawn(move || drop(chain))
@@ -746,7 +755,6 @@ mod tests {
         .expect("a structural node key");
         assert_eq!(package.checked().resolve_declaration(&other), None);
     }
-
 }
 
 /// A footprint derivation over a linked package reads its checker-side

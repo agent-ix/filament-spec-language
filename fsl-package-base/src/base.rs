@@ -612,7 +612,8 @@ impl From<filament_canonical::Error> for EmitRefusal {
                 Self::OutputLimit(fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::EmitOutputBytes,
                     limit.bound,
-                    u128::from(limit.required).min(u128::from(limit.bound) + 1),
+                    u128::from(limit.required)
+                        .min(u128::from(limit.bound).saturating_add(1)),
                 ))
             }
             other => Self::Encoding {
