@@ -113,11 +113,12 @@ Classes are by file, except the items of checker code listed under Checker code 
 
 The QSL-4432 source audit against main `eefc19b6` reconciles the explicit
 producer crate and file members above with the trusted-base classification:
-23 data-listed producer files are named, four stale data-only names are
-removed, and the checker path is corrected to its certificate-check owner.
-The path list remains explicit; it grants no additional trusted-base
-permission. The `include!` member above inherits its containing producer
-file's class.
+23 producer files listed by guard data are named in the FR class row, and the
+four file names absent from every replay root are removed from that FR row.
+Trusted-base guard data remains untouched with its owner. The checker path is
+corrected to its certificate-check owner. The path list remains explicit; it
+grants no additional trusted-base permission. The `include!` member above
+inherits its containing producer file's class.
 
 - The arch-lint check SHALL fail, naming the crate or file, when a workspace
   member crate, or a non-test file of a crate whose class is given by file,
