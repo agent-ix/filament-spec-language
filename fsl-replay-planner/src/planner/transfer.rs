@@ -259,25 +259,20 @@ pub fn settle_transfer(
             "checked refinement/clause slot",
         ));
     }
-    let identities = [premises[0].0.to_wire()?, premises[1].0.to_wire()?];
     let concrete_temporal = premises[0].0.temporal.as_ref().ok_or(super::KeyWireError)?;
     if concrete_temporal.item_kind != super::TemporalItemKind::Refinement {
         return Err(TransferSettlementRefusal::Binding("concrete item kind"));
     }
-    let subject = serde_json::from_str(
-        &premises[0]
-            .0
-            .temporal
-            .as_ref()
-            .ok_or(super::KeyWireError)?
-            .subject,
-    )
-    .map_err(TransferSettlementRefusal::Subject)?;
-    let facts = TransferFacts::from_package(package, refinement, clause, subject, identities)?;
+    let subject = serde_json::from_str(&concrete_temporal.subject)
+        .map_err(TransferSettlementRefusal::Subject)?;
     let temporal = premises[1].0.temporal.as_ref().ok_or(super::KeyWireError)?;
     if temporal.item_kind != super::TemporalItemKind::Formula {
         return Err(TransferSettlementRefusal::Binding("abstract item kind"));
     }
+    let abstract_subject =
+        serde_json::from_str(&temporal.subject).map_err(TransferSettlementRefusal::Subject)?;
+    let identities = [premises[0].0.to_wire()?, premises[1].0.to_wire()?];
+    let facts = TransferFacts::from_package(package, refinement, clause, subject, identities)?;
     let node = graph
         .checked()
         .temporal_clauses()
@@ -296,8 +291,14 @@ pub fn settle_transfer(
             "abstract fairness identity",
         ));
     }
-    let stutter_closure = admit_record(package, read, premises[1].0, premises[1].1)?;
-    admit_record(package, read, premises[0].0, premises[0].1)?;
+    let stutter_closure = admit_record(
+        package,
+        read,
+        premises[1].0,
+        premises[1].1,
+        &abstract_subject,
+    )?;
+    admit_record(package, read, premises[0].0, premises[0].1, &facts.subject)?;
     if let (Some(refinement), Some(claim)) = (
         premises[0].1.transfer_context(),
         premises[1].1.transfer_context(),
@@ -350,6 +351,7 @@ fn admit_record(
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
     key: &super::ItemKey,
     record: &TerminalRecord,
+    subject: &Value,
 ) -> Result<bool, TransferSettlementRefusal> {
     let temporal = key.temporal.as_ref().ok_or(super::KeyWireError)?;
     match record.transfer_context() {
@@ -380,8 +382,6 @@ fn admit_record(
                     "stutter-closure selection",
                 ));
             }
-            let subject: Value = serde_json::from_str(&temporal.subject)
-                .map_err(TransferSettlementRefusal::Subject)?;
             if subject.as_object().map(serde_json::Map::len) != Some(3) {
                 return Err(TransferSettlementRefusal::Binding("model subject shape"));
             }
