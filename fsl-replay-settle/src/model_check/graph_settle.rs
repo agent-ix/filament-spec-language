@@ -21,11 +21,11 @@ use ix_trace_rs::implements;
 use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
 use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 use fsl_replay_certificate_check::certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
-use fsl_replay_base::proof_result::state_graph_certificate::StateGraphCertificate;
+use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_base::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{
     row_failed, row_incomplete, row_inconclusive, row_of_check, row_proof, row_proved, row_refused,
     row_refuted, row_stopped_run, row_stopped_shared_run,
@@ -36,10 +36,11 @@ use fsl_replay_base::model_check::state_graph::{
     GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,
     WitnessSource,
 };
-use fsl_replay_base::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
+use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 use fsl_replay_base::model_check::graph_settle::vocabulary;
 pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
@@ -508,7 +509,7 @@ mod stop_custody_tests {
     fn terminal_limit_projection_leaves_the_original_run_cause_unchanged() {
         let cause = Arc::new(IncompleteCause::ResourceExhausted);
         let reached = ReachedLimit {
-            limit: fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates,
+            limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
             value: 3,
         };
         let row = row_stopped_shared_run(&cause, Some(reached));
@@ -516,7 +517,7 @@ mod stop_custody_tests {
         assert!(matches!(
             row.value.native_value(),
             TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates,
+                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
                 value: 3,
                 required: None,
             })

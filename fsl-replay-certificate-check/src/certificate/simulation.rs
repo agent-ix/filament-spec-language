@@ -58,7 +58,7 @@ use crate::certificate::closure::{CertificateRejection, ClosureRefusal, Temporal
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 pub use fsl_replay_base::proof_result::failed_step::{
     EvaluationOutcome, FailedStep, IncompleteLimit, UndeterminedStep,
 };
@@ -80,7 +80,7 @@ pub(crate) fn position_matches(
     abstract_system: &ModelSystem<'_>,
     listed: &CertifiedPosition,
     position: &RefinementPosition,
-) -> Result<bool, fsl_eval::simulation::EncodingRefusal> {
+) -> Result<bool, fsl_foundation::diagnostic::EncodingRefusal> {
     let (bytes, _) = concrete.state_key_of(&position.concrete)?;
     let state = StateKey::from_canonical_bytes(bytes);
     if listed.concrete != state {
@@ -439,7 +439,7 @@ impl Run<'_, '_> {
         evaluation_meter_counter(evaluation_of_undetermined(undetermined))
     }
 
-    fn encoding<T>(result: Result<T, fsl_eval::simulation::EncodingRefusal>) -> Step<T> {
+    fn encoding<T>(result: Result<T, fsl_foundation::diagnostic::EncodingRefusal>) -> Step<T> {
         result.map_err(Halt::from)
     }
 

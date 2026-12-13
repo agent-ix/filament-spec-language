@@ -289,11 +289,11 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
                     .expect("a nonzero denominator"),
             },
             TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
-                lower: Box::new(fsl_replay_base::proof_result::ExactRational::new(
+                lower: Box::new(fsl_replay_base::result::terminal_data::ExactRational::new(
                     filament_exact::Rational::new(1_i64.into(), 3_i64.into())
                         .expect("a nonzero denominator"),
                 )),
-                upper: Box::new(fsl_replay_base::proof_result::ExactRational::new(
+                upper: Box::new(fsl_replay_base::result::terminal_data::ExactRational::new(
                     filament_exact::Rational::new(2_i64.into(), 3_i64.into())
                         .expect("a nonzero denominator"),
                 )),

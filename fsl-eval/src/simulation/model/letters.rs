@@ -1326,7 +1326,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                     .map_err(|failure| match failure {
                         crate::automaton::KeyRefusal::Canonical(error) => AtomStop::Encoding(error),
                         other => AtomStop::Encoding(
-                            crate::simulation::EncodingRefusal::NoEncoding(other.to_string()),
+                            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(other.to_string()),
                         ),
                     })?
                 } else {

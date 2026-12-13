@@ -3,13 +3,11 @@
 //! FR-127's settlement map settles.
 
 use crate::model_check::counterexample::TemporalCounterexample;
-use crate::model_check::limits::ReachedLimit;
 use crate::proof_result::proof_certificate::Component;
 use crate::proof_result::proof_certificate::ProofCertificate;
-use crate::proof_result::{
-    AppliedReduction, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    SymmetryBrokenCause,
-};
+use crate::proof_result::{InconclusiveCause, InstanceBound, MemoryBound, SymmetryBrokenCause};
+use crate::result::terminal_data::IncompleteCause;
+use crate::result::terminal_data::ReachedLimit;
 use crate::shared_wire::{state_key_text, StateLocus, TransitionIdentity};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::{CopyGroup, HyperForm};
@@ -17,10 +15,48 @@ use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::protocol::WeakAccessShape;
-use fsl_eval::simulation::{StateKey, SubjectTransition};
+use fsl_eval::simulation::{StateKey, SubjectTransition, SymmetryClass};
 use fsl_foundation::ReductionKind;
 use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
+
+/// One reduction a [`ProofBasis::Reduced`] proof applied (FR-160).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum AppliedReduction {
+    /// Symmetry: the run's group, the keys the checked instance stands for,
+    /// and the stabiliser it ran under.
+    Symmetry {
+        /// The run's group, class by class.
+        groups: Vec<SymmetryClass>,
+        /// Every key of the checked instance's orbit; empty for an item with
+        /// no `over` binding.
+        orbit: Vec<String>,
+        /// The group the instance ran under.
+        stabiliser: Vec<SymmetryClass>,
+    },
+    /// Partial-order reduction with the proviso it was run under.
+    PartialOrder {
+        /// The cycle proviso.
+        proviso: Proviso,
+    },
+    /// FR-174 (ADR-023 CS-5): a hyper item run over the quotient by the
+    /// swaps of its copies of one model, which the compiler found the clause
+    /// to be symmetric under and no request selected.
+    CopySwap {
+        /// The classes of swappable trace variables, in quantifier order.
+        classes: Vec<Vec<String>>,
+    },
+}
+
+/// The cycle proviso of a partial-order reduction (ADR-021 POR-8).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Proviso {
+    /// A state with an ample-set successor already discovered is fully
+    /// expanded.
+    BreadthFirstRevisit,
+}
 
 /// The counts of one run, whatever ended it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

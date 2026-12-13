@@ -9,7 +9,7 @@ pub(super) fn jcs(value: &impl filament_canonical::Encode) -> Result<Vec<u8>, Pr
 pub(super) fn jcs_with_identity(
     value: &impl filament_canonical::Encode,
     identity: IdentityLimits,
-) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
+) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
     crate::simulation::key::canonical_bytes(value, identity)
 }
 

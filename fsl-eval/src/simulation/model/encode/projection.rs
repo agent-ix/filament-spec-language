@@ -214,7 +214,7 @@ impl<'w, 's, 'a> Retained<'w, 's, 'a> {
                     admission.required(ready)?;
                     self.cleanup.try_reserve_exact(slots).map_err(|_| {
                         super::super::ModelKeyError::Encoding(
-                            crate::simulation::EncodingRefusal::Allocation { requested },
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                         )
                     })?;
                 }
@@ -367,8 +367,8 @@ impl<'w, 's, 'a> Retained<'w, 's, 'a> {
                 Err(
                     super::super::ModelKeyError::Unsupported(_)
                     | super::super::ModelKeyError::Encoding(
-                        crate::simulation::EncodingRefusal::Limit(_)
-                        | crate::simulation::EncodingRefusal::NoEncoding(_),
+                        fsl_foundation::diagnostic::EncodingRefusal::Limit(_)
+                        | fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_),
                     ),
                 ) => Ok(Enc::Unencodable(what)),
                 Err(error) => Err(error.into()),
@@ -467,7 +467,7 @@ impl ValueSink for Retained<'_, '_, '_> {
                 Err(
                     super::super::ModelKeyError::Unsupported(_)
                     | super::super::ModelKeyError::Encoding(
-                        crate::simulation::EncodingRefusal::NoEncoding(_),
+                        fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_),
                     ),
                 ) => Ok(Vec::new()),
                 Err(error) => Err(error.into()),

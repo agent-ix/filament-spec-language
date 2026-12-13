@@ -39,9 +39,7 @@ use std::num::NonZeroUsize;
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 
-use fsl_replay_base::instance_records::vocabulary::{
-    Combined, InstanceRecordStep, InstanceVerdict,
-};
+use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceRecordStep, InstanceVerdict};
 use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
 use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalRecord, TerminalValue};
 
@@ -302,8 +300,7 @@ mod tests {
     use super::*;
     use fsl_replay_base::model_check::state_graph::WitnessSource;
     use fsl_replay_base::proof_result::solver_basis::{SolverHorizon, SolverMethod};
-    use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
-    use fsl_replay_base::proof_result::InconclusiveCause;
+    use fsl_replay_base::proof_result::{InconclusiveCause, state_graph_record::StateGraphRecord};
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
 
@@ -318,18 +315,9 @@ mod tests {
             method: "explicit-state",
             max_depth: None,
             limits: [
-                (
-                    fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates,
-                    0,
-                ),
-                (
-                    fsl_replay_base::model_check::limits::ModelCheckLimit::MaxTransitions,
-                    0,
-                ),
-                (
-                    fsl_replay_base::model_check::limits::ModelCheckLimit::MaxAutomatonStates,
-                    0,
-                ),
+                (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates, 0),
+                (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxTransitions, 0),
+                (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxAutomatonStates, 0),
             ],
             limit_reached: None,
             seed: 0,

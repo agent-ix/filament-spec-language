@@ -36,7 +36,8 @@ use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedSite,
 };
-use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::limits::meter_bound;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::model_check::replay::{ModelTraceEnd, ModelTraceRefusal, ModelTraceRun};
 use fsl_replay_engine::model_check::trace_engine::evaluate_model_trace;
 use fsl_replay_spine::spine::{OverObject, TemporalUndefinedCause, TemporalVerdict, TraceInput};

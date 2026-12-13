@@ -325,7 +325,7 @@ fn a_cancellation_when_binding_b_is_read_overrides_binding_a() {
         matches!(
             outcome,
             Ok(ModelCheckOutcome::Stopped {
-                cause: fsl_replay_base::proof_result::IncompleteCause::Cancelled { .. },
+                cause: fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled { .. },
                 limit: None,
                 ..
             })

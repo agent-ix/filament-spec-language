@@ -13,7 +13,7 @@ use ix_trace_rs::trace;
 
 use super::{Admission, ModelKeyBudget, ModelKeyError, ProjectionStop};
 use crate::simulation::model::encode::bounded;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 const LIMITS: ScalarLimits = ScalarLimits {
     integer_bits: 100_000,

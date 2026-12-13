@@ -227,9 +227,9 @@ impl ReplayRefusal {
                 Code::ResourceExhausted
             }
             Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => match error {
-                fsl_eval::simulation::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
-                fsl_eval::simulation::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
-                fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Code::InvalidRuntimeInput,
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => Code::InvalidRuntimeInput,
             },
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => Code::RuntimeInvariant,
             Self::ObservedTemporalRefusal(_) => Code::InvalidRuntimeInput,
@@ -403,9 +403,9 @@ impl ReplayRefusal {
                 Some("allocation-failed")
             }
             Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => Some(match error {
-                fsl_eval::simulation::EncodingRefusal::Limit(_) => "input-bytes-exceeded",
-                fsl_eval::simulation::EncodingRefusal::Allocation { .. } => "allocation-failed",
-                fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => "invalid-value",
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => "input-bytes-exceeded",
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => "allocation-failed",
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => "invalid-value",
             }),
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => None,
             Self::ObservedTemporalRefusal(_) => Some("invalid-value"),

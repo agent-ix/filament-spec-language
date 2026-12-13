@@ -37,9 +37,8 @@ use super::expression::read_expression;
 use super::history::history_environment;
 use fsl_replay_base::refinement::history::vocabulary::HistoryValues;
 
-pub(super) use fsl_replay_base::proof_result::refinement_values::{
-    EvalFailure, MappingRowRef, MappingUndetermined, ObjectKey, StepArgument,
-};
+pub(super) use fsl_replay_base::model_check::counterexample::{MappingRowRef, ObjectKey, StepArgument};
+pub(super) use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined};
 pub(super) use fsl_replay_base::refinement::map::vocabulary::Lifting;
 pub(super) use fsl_replay_base::refinement::map::vocabulary::{
     HiddenSlot, MappedState, MappingFailure,

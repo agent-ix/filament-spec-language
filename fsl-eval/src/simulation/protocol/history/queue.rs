@@ -18,7 +18,7 @@ use crate::simulation::protocol::ProtocolRefusal;
 /// The original native queue-key owner, retaining just its comparison column.
 /// Ordinary execution additionally retains the display encoding in FifoKey.
 pub(super) type QueueKey = crate::simulation::protocol::QueueKey<Vec<u8>>;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 type SendPlan = Result<
     Option<(

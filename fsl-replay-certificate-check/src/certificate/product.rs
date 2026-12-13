@@ -967,7 +967,7 @@ fn product_stop(
             HyperProductHalt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
                 ProductClosureRefusal::NativeConstruction(stop)
             }
-            HyperProductHalt::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+            HyperProductHalt::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested,
             }) => ProductClosureRefusal::NativeConstruction(
                 fsl_eval::simulation::ExpansionStop::allocation(requested),

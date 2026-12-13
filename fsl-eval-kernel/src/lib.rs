@@ -14,7 +14,7 @@ pub use encoding::{
     EncCompareBudget, EncodeAdmission, SharedEnc,
 };
 pub use key::{
-    canonical_bytes, canonical_state_key, plain_digest, state_key, EncodingRefusal, IdentityMap,
+    canonical_bytes, canonical_state_key, plain_digest, state_key, IdentityMap,
     IdentitySet, StateKey, StateKeyMap, StateKeySet,
 };
 pub use timed::{ClockValues, PlaceConstraint};

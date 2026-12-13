@@ -6,7 +6,7 @@ use fsl_foundation::budget::DiagnosticBudget;
 
 use super::admission::ProjectionStop;
 use crate::simulation::model::ModelKeyError;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// An index into the relation's separately owned configuration arena.
 /// This is not a native message, instance, producer or delivery ordinal.

@@ -92,8 +92,10 @@ pub use timed_chain::{
 };
 
 pub use crate::exact_probabilistic::{
-    ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificateLocus,
-    ProbabilityCertificatePart, ProbabilityCertificateRejection, ProbabilityCertificateRule,
+    ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
+};
+pub(crate) use fsl_replay_base::probability_certificate_data::{
+    ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificatePart,
 };
 pub use crate::product_action::ProbabilityProductKey;
 
@@ -363,7 +365,7 @@ fn digital_members_text(
     let mut owned = String::new();
     owned.try_reserve_exact(text.len()).map_err(|_| {
         DigitalProductMembersError::Admission(fsl_eval::simulation::model::ModelKeyError::Encoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation {
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested: text.len(),
             },
         ))

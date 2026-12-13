@@ -8,9 +8,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::StateLocus;
+use crate::shared_wire::{StateGraphInstance, StateLocus, WireLocus};
 use crate::model_check::state_graph::WitnessSourceWire;
-use crate::outcome::{StateGraphInstance, WireLocus};
 use crate::shared_wire::model_step::{ModelStepRead, ModelTransitionRead};
 
 /// The document's `type`.

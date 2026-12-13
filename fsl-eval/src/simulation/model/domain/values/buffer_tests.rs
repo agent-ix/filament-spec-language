@@ -10,7 +10,7 @@ use super::copy_tests::with_native_routes;
 use super::text_tests::{CopyAdmission, LIMITS};
 use super::Values;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 #[trace("FR-226-AC-13")]
 #[test]

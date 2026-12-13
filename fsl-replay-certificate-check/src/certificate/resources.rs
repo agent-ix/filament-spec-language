@@ -152,7 +152,7 @@ impl<'m, 'c> Scope<'m, 'c> {
                     ))?;
                 }
                 Err(CheckerResourceRefusal::Identity(ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Limit(
+                    fsl_foundation::diagnostic::EncodingRefusal::Limit(
                         fsl_foundation::diagnostic::LimitExceeded::new(
                             fsl_foundation::Setting::IdentityInputBytes,
                             self.identity.input_bytes,
@@ -319,7 +319,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         result.map_err(|error| match error {
             Error::Limit(_) | Error::Allocation { .. } => {
                 CheckerResourceRefusal::Identity(ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::of(&error, self.identity),
+                    fsl_foundation::diagnostic::EncodingRefusal::of(&error, self.identity),
                 ))
             }
             Error::ReservationDenied { .. } => self.denied(),
@@ -531,7 +531,7 @@ mod tests {
         assert!(matches!(
             scope.canonical_encode(&serde_json::Value::String("abc".to_owned())),
             Err(CheckerResourceRefusal::Identity(ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Limit(_)
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(_)
             )))
         ));
     }

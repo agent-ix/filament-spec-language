@@ -9,9 +9,10 @@ use fsl_eval::temporal::UndefinedCause;
 use ix_trace_rs::implements;
 use serde::{Serialize, Serializer};
 
+use crate::model_check::counterexample::{RefinementFailure, StepRejection};
 use crate::model_check::counterexample::{UndefinedEvaluation, UndefinedLocus};
-use crate::model_check::limits::ModelCheckLimit;
-use crate::proof_result::refinement_values::{RefinementFailure, StepRejection, Undetermined};
+use crate::proof_result::refinement_values::Undetermined;
+use crate::result::terminal_data::ModelCheckLimit;
 
 /// The limit an incomplete evaluation ran out of.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,7 +74,6 @@ pub struct UndeterminedStep {
 }
 
 impl UndeterminedStep {
-
     /// FR-141's cause.
     pub fn cause(&self) -> &Undetermined {
         &self.cause
@@ -212,7 +212,7 @@ pub(crate) enum VerdictWireError {
     FractionValueLocus,
     /// The transition identity does not spell.
     #[error("{0}")]
-    Transition(crate::outcome::CounterexampleWireError),
+    Transition(crate::shared_wire::TaskSourceTransitionWireError),
 }
 
 impl Serialize for FailedStep {
@@ -227,7 +227,8 @@ impl Serialize for FailedStep {
 /// every transition.
 #[implements("FR-120-AC-40")]
 fn transition_wire(transition: &ModelTransition) -> Result<serde_json::Value, VerdictWireError> {
-    crate::outcome::task_source_transition_wire(transition).map_err(VerdictWireError::Transition)
+    crate::shared_wire::task_source_transition_wire(transition)
+        .map_err(VerdictWireError::Transition)
 }
 
 /// The kind of expression an undefined evaluation names.

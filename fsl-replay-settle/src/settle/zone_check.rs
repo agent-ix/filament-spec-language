@@ -14,10 +14,11 @@ use fsl_replay_certificate_check::certificate::zone_certificate::{
     check_zone_certificate, read_stored_certificate, StoredZoneCertificate, ZoneCertificateRequest,
 };
 use crate::model_check::refinement_settle::undetermined_cause;
-use fsl_replay_base::proof_result::{Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue, UnavailabilityCause};
+use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue, UnavailabilityCause};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
 use fsl_replay_certificate_check::certificate::zone_certificate::{NonZeno, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateVerdict};

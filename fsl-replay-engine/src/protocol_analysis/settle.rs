@@ -9,8 +9,9 @@
 use ix_trace_rs::implements;
 use super::{AnalysisOutcome, ProtocolAnalysisKey, ProtocolAnalysisResult};
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
     UnavailabilityCause,
 };
 use fsl_replay_spine::spine::ProtocolAnalysisSettlement;

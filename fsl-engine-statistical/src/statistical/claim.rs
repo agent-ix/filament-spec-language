@@ -6,7 +6,7 @@
 
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_exact::Rational;
-use fsl_replay_base::shared_wire::bound::verdict::BoundComparison;
+use fsl_replay_base::model_check::bound::verdict::BoundComparison;
 use fsl_replay_base::statistical::claim::{ClaimForm, MeasureValue, VerdictBound};
 use fsl_replay_base::statistical::verdict::StatisticalConfidence;
 use fsl_replay_base::statistical::vocabulary::StatisticalRefusal;

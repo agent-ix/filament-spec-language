@@ -5,7 +5,7 @@
 
 use crate::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_replay_base::result::wire::temporal::CallLocationExt as _;
-use fsl_replay_base::shared_wire::fairness::FairnessReadExt as _;
+use fsl_replay_base::result::wire::fairness::FairnessReadExt as _;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -28,12 +28,12 @@ use crate::limits::AccountingLimits;
 use crate::model_check::counterexample::{
     CounterexampleKind, ObservedTemporalCounterexample, ObservedTemporalKind, UndefinedLocus,
 };
-use crate::model_check::limits::ModelCheckLimit;
+use crate::result::terminal_data::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::CauseCodecError;
-use crate::shared_wire::fairness::nullable;
-pub(crate) use crate::shared_wire::fairness::{fairness_wire, DeclarationKeyWire};
-pub use crate::shared_wire::fairness::{
+use crate::result::wire::fairness::nullable;
+pub(crate) use crate::result::wire::fairness::{fairness_wire, DeclarationKeyWire};
+pub use crate::result::wire::fairness::{
     EffectiveIdRead, FairnessGranularityRead, FairnessKindRead, FairnessOperationRead, FairnessRead,
 };
 use crate::spine::{

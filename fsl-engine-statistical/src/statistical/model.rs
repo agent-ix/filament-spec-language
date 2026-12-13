@@ -210,7 +210,7 @@ pub fn check_statistical_with_references(
     let mut converted = Ok(StatisticalOutput::default());
     let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
         let verdict = if let StatisticalOutcome::Completed(verdict) = &*outcome {
-            match fsl_replay_base::outcome::statistical_wire::statistical_verdict_wire(verdict) {
+            match fsl_replay_base::statistical::wire::statistical_verdict_wire(verdict) {
                 Ok(wire) => Some(wire),
                 Err(cause) => {
                     converted = Err(StatisticalOutputRefusal::Wire(cause));
@@ -524,17 +524,17 @@ fn check_statistical_inner(
     if let StatisticalOutcome::Completed(verdict) = &mut outcome {
         // A witness's values are spelled here, where the subject's
         // declarations are held.
-        use fsl_replay_base::outcome::counterexample::WitnessDeclarations;
-        let spelling = fsl_replay_base::outcome::counterexample::SampledSpelling::new(&system);
+        use fsl_replay_base::statistical::wire::WitnessDeclarations;
+        let spelling = fsl_replay_base::statistical::wire::SampledSpelling::new(&system);
         for test in &mut verdict.provenance.tests {
             test.binding_wire = test.reference.as_ref().and_then(|reference| {
                 spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))
             });
         }
         for witness in &mut verdict.witnesses {
-            witness.wire = Some(
-                fsl_replay_base::outcome::counterexample::sampled_witness_wire(witness, &spelling),
-            );
+            witness.wire = Some(fsl_replay_base::statistical::wire::sampled_witness_wire(
+                witness, &spelling,
+            ));
         }
     }
     if let Some(output) = output {

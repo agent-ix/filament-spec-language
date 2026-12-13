@@ -1286,7 +1286,7 @@ fn sums(
             .try_reserve_exact(state.choices.len())
             .map_err(|_| {
                 ProbabilityDocumentError::KeyEncoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                         requested: state
                             .choices
                             .len()
@@ -1655,7 +1655,7 @@ fn admitted_vector<T>(
     cx.reserve(requested)?;
     let mut result = Vec::new();
     result.try_reserve_exact(count).map_err(|_| {
-        ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+        ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested,
         })
     })?;

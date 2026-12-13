@@ -21,7 +21,7 @@ use super::admission::ProjectionStop;
 use super::retained::LogicalValueRetention;
 use super::values::NativeValues;
 use crate::simulation::model::ModelKeyError;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_semantic_value::declaration::FieldRef;
 
 /// The producer arena owns one such ledger beside its NativeValues on the same

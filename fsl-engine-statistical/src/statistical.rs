@@ -42,10 +42,11 @@ use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::{Setting, SettingLimits};
 use fsl_replay_base::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
+use fsl_replay_base::model_check::bound::verdict::{Decision, SampledUndefined, UndecidedCause};
 use fsl_replay_base::model_check::counterexample::UndefinedEvaluation;
-use fsl_replay_base::shared_wire::bound::verdict::{Decision, SampledUndefined, UndecidedCause};
+use fsl_replay_base::result::terminal_data::IdleTailUndecided;
 use fsl_replay_base::statistical::claim::{
-    ClaimForm, IdleTailUndecided, MeasureHorizon, MeasureValue, StatisticalMethod,
+    ClaimForm, MeasureHorizon, MeasureValue, StatisticalMethod,
 };
 use fsl_replay_base::statistical::verdict::{
     SampledWitness, StatisticalBasis, StatisticalProvenance, StatisticalVerdict, TestProvenance,

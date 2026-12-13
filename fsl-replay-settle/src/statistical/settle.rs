@@ -16,16 +16,18 @@ use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
 use fsl_replay_base::limits::statistical_limits::StatisticalLimit;
-use fsl_replay_base::shared_wire::bound::verdict::{Decision, UndecidedCause};
+use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
 use fsl_replay_base::statistical::vocabulary::{
     OnEachRead, StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
 };
-use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit};
+use fsl_replay_base::model_check::limits::meter_bound;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
 use fsl_replay_base::proof_result::{
-    IncompleteCause, InconclusiveCause, StatisticalRequestRefusal, TerminalRecord, TerminalValue,
+    InconclusiveCause, StatisticalRequestRefusal, TerminalRecord, TerminalValue,
     UnavailabilityCause,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 
@@ -340,7 +342,7 @@ fn predicate_shared(
         return Ok(record);
     }
     if matches!(outcome.as_ref(), ClauseOutcome::FamilyIncomplete(_)) {
-        let retained = fsl_replay_base::proof_result::RetainedClauseSemanticIncomplete::new(outcome)
+        let retained = fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(outcome)
             .map_err(UnsettledRefusal::PredicateShared)?;
         return Ok(statistical_record_of(TerminalValue::Incomplete(
             IncompleteCause::RetainedFamilySemanticIncomplete(retained),

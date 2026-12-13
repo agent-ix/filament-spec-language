@@ -23,9 +23,9 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
         method: fsl_replay_settle::model_check::settle::EXPLICIT_STATE,
         max_depth: None,
         limits: [
-            (fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates, 0),
-            (fsl_replay_base::model_check::limits::ModelCheckLimit::MaxTransitions, 0),
-            (fsl_replay_base::model_check::limits::ModelCheckLimit::MaxAutomatonStates, 0),
+            (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates, 0),
+            (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxTransitions, 0),
+            (fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxAutomatonStates, 0),
         ],
         limit_reached: None,
         seed: 0,

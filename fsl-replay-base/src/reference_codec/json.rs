@@ -291,7 +291,7 @@ impl<'d> NumberHints<'d> {
                     admission.reserve(digits)?;
                     let mut text = String::new();
                     text.try_reserve_exact(digits).map_err(|_| {
-                        ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                             requested: digits,
                         })
                     })?;
@@ -308,7 +308,7 @@ impl<'d> NumberHints<'d> {
                     admission.reserve(bytes)?;
                     let mut text = String::new();
                     text.try_reserve_exact(bytes).map_err(|_| {
-                        ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                             requested: bytes,
                         })
                     })?;
@@ -376,7 +376,7 @@ impl Admission<'_> {
             let bytes = std::mem::size_of::<T>();
             self.reserve(bytes)?;
             list.try_reserve_exact(1).map_err(|_| {
-                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested: bytes,
                 })
             })?;
@@ -458,7 +458,7 @@ impl Admission<'_> {
         self.reserve(text.len())?;
         let mut owned = String::new();
         owned.try_reserve_exact(text.len()).map_err(|_| {
-            ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested: text.len(),
             })
         })?;
@@ -481,7 +481,7 @@ impl Admission<'_> {
             filament_canonical::read_with_reservation(bytes, u64::MAX, &mut Provision(self))
                 .map_err(|error| match error {
                     ReadError::Allocation { requested } => {
-                        ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                             requested,
                         })
                     }
@@ -614,7 +614,7 @@ impl Admission<'_> {
                             let mut values = Vec::new();
                             values.try_reserve_exact(items.len()).map_err(|_| {
                                 ModelKeyError::Encoding(
-                                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                                         requested: bytes,
                                     },
                                 )
@@ -849,7 +849,7 @@ impl Admission<'_> {
                 error @ (filament_canonical::Error::Limit(_)
                 | filament_canonical::Error::Allocation { .. }),
             ) => Err(ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::of(&error, identity),
+                fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
             )),
             Err(filament_canonical::Error::ReservationDenied { .. }) => Err(ModelKeyError::Denied),
             Err(_) => Err(ModelKeyError::Unsupported(

@@ -66,10 +66,10 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay_base::limits::AccountingLimits::setting_of",
     "fsl_replay_base::limits::AccountingLimits::setting_name",
     "fsl_replay_base::limits::CallerLimits::from_operands",
-    "fsl_replay_base::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES",
+    "fsl_replay_base::limits::model_check_limits::DEFAULT_MAX_AUTOMATON_STATES",
     "fsl_replay_base::model_check::limits::meter_bound",
-    "fsl_replay_base::outcome::locus::WireLocus::of",
-    "fsl_replay_base::model_check::limits::ExactProbLimits::default",
+    "fsl_replay_base::shared_wire::locus::WireLocus::of",
+    "fsl_replay_base::limits::model_check_limits::ExactProbLimits::default",
     "fsl_replay_base::request::ByteProvision::admit",
     "fsl_replay_base::request::package::ReplayPackage::read",
     "fsl_replay_certificate_check::request::decoder::decode",
@@ -249,7 +249,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay_certificate_check::probability_certificate::document::value_bounds::ValueBoundsProbabilityCertificate",
     "fsl_replay_certificate_check::probability_certificate::document::value_bounds::ValueBoundsProbabilityProofDocument",
     "fsl_replay_base::result::ReplayResultVerdict::from_category",
-    "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::of",
+    "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::of",
     "fsl_replay_base::reference_codec::output::with_model_output_context",
     "fsl_replay_base::shared_wire::dbm::DbmBound::MEMBERS",
     "fsl_replay_base::shared_wire::dbm::DbmBound::read",
@@ -292,7 +292,7 @@ pub(super) const B13_TYPE_ITEMS: &[&str] = &[
 ];
 
 pub(super) const B14: &[&str] = &[];
-pub(super) const B14_TYPE_ITEMS: &[&str] = &["fsl_eval_kernel::StateKey"];
+pub(super) const B14_TYPE_ITEMS: &[&str] = &["fsl_eval_kernel::key::StateKey"];
 
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).
 pub(super) const LOOP_PROOF_TYPES: &[&str] = &[
@@ -597,7 +597,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
         "C-2",
     ),
     (
-        "fsl_replay_base::shared_wire::witness_record::ProtocolWitnessWire::recording",
+        "fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::recording",
         "C-2",
     ),
     ("fsl_model_intake::parse_neutral_document", "C-1"),
@@ -654,10 +654,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_eval_kernel::fairness::graph::Identity::new", "C-2"),
     ("fsl_eval_kernel::fairness::lasso::LoopStep::new", "C-2"),
     ("fsl_replay_certificate_check::hybrid_replay::certificate::wire::HybridCertificate::body", "C-3"),
-    ("fsl_replay_certificate_check::certificate::closed_form::task_set::TaskSet::tasks", "C-3"),
-    ("fsl_replay_certificate_check::certificate::closed_form::task_set::TaskSet::name", "C-3"),
-    ("fsl_replay_certificate_check::certificate::closed_form::task_set::ScheduleSubject::task_set", "C-3"),
-    ("fsl_replay_certificate_check::certificate::closed_form::task_set::ScheduleSubject::claim", "C-3"),
+    ("fsl_replay_base::certificate::closed_form::task_set::vocabulary::TaskSet::tasks", "C-3"),
+    ("fsl_replay_base::certificate::closed_form::task_set::vocabulary::TaskSet::name", "C-3"),
+    ("fsl_replay_base::certificate::closed_form::task_set::vocabulary::ScheduleSubject::task_set", "C-3"),
+    ("fsl_replay_base::certificate::closed_form::task_set::vocabulary::ScheduleSubject::claim", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::source", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::source_key", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::control", "C-3"),
@@ -685,7 +685,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::shared_wire::read_safe_count", "C-1"),
     ("fsl_replay_base::shared_wire::transition::TransitionIdentity::borrowed", "C-2"),
     ("fsl_replay_base::shared_wire::transition::TransitionIdentity::into_model", "C-3"),
-    ("fsl_replay_base::shared_wire::fairness::fairness_wire", "C-1"),
+    ("fsl_replay_base::result::wire::fairness::fairness_wire", "C-1"),
     ("fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_output", "C-1"),
     ("fsl_replay_certificate_check::model_check::replay::native_wire::read_native_protocol_node_key", "C-1"),
     ("fsl_replay_certificate_check::model_check::replay::native_wire::read_native_protocol_step_owned", "C-1"),
@@ -732,7 +732,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::probability_certificate::monitor_member::MonitorMember::into_value", "C-1"),
     ("fsl_replay_certificate_check::model_check::graph_evidence_read::read_item_evidence", "C-1"),
     ("fsl_replay_base::outcome::counterexample::probabilistic_undefined_wire", "C-1"),
-    ("fsl_replay_base::shared_wire::bound::ProbabilisticBound::read", "C-1"),
+    ("fsl_replay_base::model_check::bound::ProbabilisticBound::read", "C-1"),
     ("fsl_replay_base::product_action::ProbabilityProductKey::from_canonical_bytes", "C-1"),
     ("fsl_replay_certificate_check::probability_certificate::document::read_probability_certificate", "C-1"),
     ("fsl_replay_certificate_check::probability_certificate::document::value_bounds::read_value_bounds_probability_certificate", "C-1"),
@@ -770,7 +770,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_certificate_check::probability_certificate::document::measure::assemble_measure_probability_document", "C-2"),
     ("fsl_replay_certificate_check::probability_certificate::document::mdp::assemble_probability_proof_document", "C-2"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::from", "C-4"),
-    ("fsl_replay_base::model_check::limits::ProbabilityDocumentIoLimits::default", "C-4"),
+    ("fsl_replay_base::limits::model_check_limits::ProbabilityDocumentIoLimits::default", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_exact", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_interval", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_setting", "C-4"),

@@ -42,6 +42,7 @@ pub(crate) use fsl_replay_certificate_check::model_check::replay;
 pub(crate) use fsl_replay_settle::model_check::settle;
 pub(crate) use fsl_replay_engine::model_check::smt_query;
 pub(crate) use fsl_replay_base::model_check::state_graph;
+pub(crate) use fsl_replay_base::model_check::state_graph_certificate;
 pub(crate) use fsl_replay_settle::model_check::step_safety;
 pub(crate) use fsl_replay_settle::model_check::step_settle;
 pub(crate) use fsl_replay_base::model_check::subject_identity;

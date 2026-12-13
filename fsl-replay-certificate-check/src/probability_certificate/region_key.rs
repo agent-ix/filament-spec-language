@@ -1286,7 +1286,7 @@ mod tests {
         assert!(matches!(
             bytes,
             Err(ProbabilityDocumentError::KeyEncoding(
-                fsl_eval::simulation::EncodingRefusal::Limit(_)
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(_)
             ))
         ));
         let cancel = Cancel::new();

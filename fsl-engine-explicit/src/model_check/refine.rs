@@ -68,18 +68,17 @@ use fsl_replay_base::certificate::simulation::vocabulary::{
 };
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
-    CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, UndefinedEvaluation,
-    UndefinedLocus,
+    CounterexampleKind, Lasso, ModelStep, RefinementFailure, TemporalCounterexample,
+    UndefinedEvaluation, UndefinedLocus,
 };
-use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats, UndecidedCause};
 use fsl_replay_base::proof_result::assumption_witness::{
     AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
     AssumptionTarget, PairedAssumptionPath, PairedAssumptionStep, ProtocolAssumptionReason,
     ProtocolAssumptionWitness, ProtocolClassKey,
 };
-use fsl_replay_base::proof_result::refinement_values::{RefinementFailure, Undetermined};
-use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::proof_result::refinement_values::Undetermined;
 use fsl_replay_base::refinement::failure::vocabulary::{
     ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict, Taken,
 };
@@ -94,6 +93,7 @@ use fsl_replay_base::refinement::vocabulary::{
     AbstractInitial, CandidateFairState, CandidateFairStep, CandidateLivenessError,
     ProtocolCandidate, ProtocolSystemsRefusal, SubjectRefusal,
 };
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 
 use super::check::{not_simulated, widen, BOUND_POSITIONS};
@@ -591,7 +591,7 @@ fn expansion_end(
 ) -> End {
     if let Some(requested) = stop.allocation_requested {
         return End::Refusal(ModelCheckRefusal::Encoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ));
     }
     match stop.limit {
@@ -2243,7 +2243,7 @@ impl Run<'_, '_> {
         expansion_end(stop, &self.meter, self.max_candidates)
     }
 
-    fn encoding<T>(result: Result<T, fsl_eval::simulation::EncodingRefusal>) -> Result<T, End> {
+    fn encoding<T>(result: Result<T, fsl_foundation::diagnostic::EncodingRefusal>) -> Result<T, End> {
         result.map_err(|_| End::Fault(InternalFault::new("refinement-check", "state-encodes")))
     }
 

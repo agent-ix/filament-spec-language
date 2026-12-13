@@ -188,12 +188,12 @@ impl From<fsl_eval_kernel::probabilistic::ProbabilisticRestoreError> for ModelRe
 fn read_error(error: filament_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {
     match error {
         filament_canonical::ReadError::Allocation { requested } => {
-            ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation { requested })
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
                 .into()
         }
         filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied.into(),
         filament_canonical::ReadError::Limit(limit) => {
-            ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Limit(
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::IdentityInputBytes,
                     identity.input_bytes,
@@ -284,7 +284,7 @@ impl Restore<'_, '_, '_> {
             values
                 .try_reserve_exact(target - values.len())
                 .map_err(|_| {
-                    ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation {
+                    ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                         requested: bytes,
                     })
                 })?;
@@ -373,7 +373,7 @@ impl Restore<'_, '_, '_> {
                         filament_exact::ClockPlaceReferenceReserveError::Allocation { requested },
                     ),
                 ) => ModelRestoreError::Key(ModelKeyError::Encoding(
-                    crate::simulation::EncodingRefusal::Allocation { requested },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                 )),
                 _ => bad(),
             })?
@@ -1282,7 +1282,7 @@ mod purpose_tests {
         assert_eq!(
             error,
             ModelRestoreError::Key(ModelKeyError::Encoding(
-                crate::simulation::EncodingRefusal::Allocation { requested },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
             ))
         );
         assert_eq!(
@@ -1307,7 +1307,7 @@ mod identity_resource_tests {
         assert_eq!(
             error,
             ModelRestoreError::Key(ModelKeyError::Encoding(
-                crate::simulation::EncodingRefusal::Allocation { requested: 4096 },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: 4096 },
             ))
         );
     }

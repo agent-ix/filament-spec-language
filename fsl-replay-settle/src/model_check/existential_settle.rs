@@ -17,9 +17,10 @@ use super::settle::{
 use fsl_replay_base::model_check::state_graph::{
     GraphEvidence, GraphUndefined, RunEnd, TrapClosure, WitnessPath, WitnessSource,
 };
-use fsl_replay_base::proof_result::graph_replay_values::GraphReplaySettlement;
+use fsl_replay_base::result::replay_values::GraphReplaySettlement;
 use fsl_replay_base::proof_result::SharedCertificateLocus;
-use fsl_replay_base::proof_result::{Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue};
+use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::model_check::counterexample::UndefinedLocus;
 use fsl_replay_certificate_check::certificate::product::{ProductClosureCheck, ProductClosureRefusal, ProductClosureRequest};
 
@@ -555,7 +556,7 @@ fn settle_closed(
         &std::collections::BTreeSet::new(),
         cancel,
     ) {
-        Err(ClosedStop::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+        Err(ClosedStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested,
         })) => {
             return Err(fsl_eval::simulation::ExpansionStop::allocation(requested).into());
@@ -575,8 +576,8 @@ fn settle_closed(
         }
         Err(ClosedStop::Executions { limit }) => row_stopped_run(
             IncompleteCause::ResourceExhausted,
-            Some(fsl_replay_base::model_check::limits::ReachedLimit {
-                limit: fsl_replay_base::model_check::limits::ModelCheckLimit::MaxStates,
+            Some(fsl_replay_base::result::terminal_data::ReachedLimit {
+                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
                 value: u64::try_from(limit).unwrap_or(u64::MAX),
             }),
         ),

@@ -6,6 +6,7 @@ use fsl_replay_base::bounds::{BoundExceeded, ReplayLimits};
 use fsl_replay_base::proof_result::measured_encoded_bytes;
 use fsl_replay_base::proof_result::tests::source;
 use fsl_replay_base::proof_result::*;
+use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSemanticIncomplete};
 use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;

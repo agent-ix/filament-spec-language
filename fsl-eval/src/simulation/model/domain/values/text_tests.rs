@@ -663,7 +663,7 @@ fn native_text_factory_preserves_actual_allocator_request_before_initialization(
     assert!(failed.value.is_none());
     assert!(matches!(failed.stopped,
         Some(ModelKeyExpansionError::Key(ModelKeyError::Encoding(
-            crate::simulation::EncodingRefusal::Allocation { requested: original })))
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: original })))
         if original == requested));
     assert!(failed.original.is_none());
     assert!(failed.scalar.is_none());

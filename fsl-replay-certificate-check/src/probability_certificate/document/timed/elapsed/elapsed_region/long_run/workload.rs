@@ -26,7 +26,7 @@ fn buffer<T>(len: usize, budget: &mut Budget<'_>) -> Result<Vec<T>, Error> {
     budget.retain(bytes)?;
     let mut result = Vec::new();
     result.try_reserve_exact(len).map_err(|_| {
-        Error::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes })
+        Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes })
     })?;
     Ok(result)
 }

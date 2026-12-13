@@ -2,7 +2,7 @@
 //! The producer's own FR-125 instancing over a claim's object parameters
 //! (ADR-023 HS-3), for EN-1 hyper search, hyper routing and EN-5.
 //! FR-1051 keeps this derivation the producer's: the product-closure checker
-//! re-derives the tuples with its own code (`fsl_replay::certificate::product`).
+//! re-derives the tuples with its own code (`fsl-replay-certificate-check/src/certificate/product.rs`).
 
 use fsl_eval::hyper::ParameterBinding;
 use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};

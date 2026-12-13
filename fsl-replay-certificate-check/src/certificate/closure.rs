@@ -97,9 +97,10 @@ use fsl_eval::simulation::protocol::{
     ResolvedMemory, Sc, StepReads, SubjectMemory,
 };
 use fsl_eval::simulation::{
-    ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
+    ConstraintError, ConstraintValue, Cut, Expansion, ExpansionStop, NotSimulated,
     SubjectSystem, SubjectTransition, TransitionSystem, BOUND_POSITIONS,
 };
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -118,9 +119,10 @@ use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::{CheckItem, ItemRefusal, ModelCheckItem};
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 pub(crate) use fsl_replay_base::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
-use fsl_replay_base::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
+use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_package_base::{PackageProvision, TemporalClockSelection};
 use ix_trace_rs::implements;
 

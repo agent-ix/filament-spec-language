@@ -9,7 +9,7 @@ use super::admission::ProjectionStop;
 use super::bindings::{Binding, Bindings, ProducerIndex};
 use crate::simulation::model::ModelKeyError;
 use crate::simulation::protocol::program::Program;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Values are resolved from producer indices only after this actual native
 /// slot selection. A name, population membership or current sender binding

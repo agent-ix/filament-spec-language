@@ -467,7 +467,7 @@ fn read_key_with_scope(
     if u64::try_from(length).map_err(|_| ModelKeyError::SizeOverflow)? > scope.identity.input_bytes
     {
         return Err(ModelKeyError::Encoding(
-            fsl_eval::simulation::EncodingRefusal::Limit(
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::IdentityInputBytes,
                     scope.identity.input_bytes,

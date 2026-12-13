@@ -6,9 +6,11 @@ use std::sync::Arc;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
+use crate::result::terminal_data::IncompleteCause;
+
 use super::{
-    Certification, CertificationPolicy, IncompleteCause, InconclusiveCause, ProofBasis,
-    TerminalValue, UnavailabilityCause,
+    Certification, CertificationPolicy, InconclusiveCause, ProofBasis, TerminalValue,
+    UnavailabilityCause,
 };
 
 /// A checked original proof withheld by the certified-proof requirement.

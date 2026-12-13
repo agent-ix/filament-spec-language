@@ -219,8 +219,8 @@ fn a_budget_stop_names_its_bound_and_setting() {
 #[test]
 fn a_candidate_bound_stop_names_its_bound_and_setting() {
     let stopped = document(&with_disposition(ClauseDisposition::Temporal(
-        TemporalVerdict::ExpansionLimitReached(fsl_replay_base::model_check::limits::ReachedLimit {
-            limit: fsl_replay_base::model_check::limits::ModelCheckLimit::MaxCandidates,
+        TemporalVerdict::ExpansionLimitReached(fsl_replay_base::result::terminal_data::ReachedLimit {
+            limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates,
             value: 1,
         }),
     )));

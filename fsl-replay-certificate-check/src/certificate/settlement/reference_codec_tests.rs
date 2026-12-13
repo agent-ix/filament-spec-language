@@ -320,7 +320,7 @@ fn assert_complete_carrier_limit(
     );
     let error = encode(&mut scope).expect_err("whole-root bytes exceed N-1");
     let ReferenceCodecError::Key {
-        source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)),
+        source: ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)),
         pointer,
     } = error
     else {

@@ -362,7 +362,7 @@ fn assert_failed(value: &TerminalValue) {
 fn assert_resource_exhausted(value: &TerminalValue) {
     assert!(matches!(
         value,
-        TerminalValue::Incomplete(fsl_replay_base::proof_result::IncompleteCause::ResourceExhausted)
+        TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::ResourceExhausted)
     ));
     assert_eq!(value.category(), Category::Incomplete);
 }

@@ -47,7 +47,7 @@ mod threshold_tests {
         ));
         let allocation = build_refusal(
             ProductRefusal::Document(Box::new(ProbabilityDocumentError::KeyEncoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: 19 },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: 19 },
             ))),
             subject,
         );

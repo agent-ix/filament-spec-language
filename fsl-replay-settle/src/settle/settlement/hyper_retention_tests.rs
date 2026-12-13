@@ -4,7 +4,7 @@
 use fsl_replay_base::proof_result::*;
 use fsl_replay_base::model_check::hyper_outcome::BoundCovers;
 use crate::model_check::hyper_settle::{LimitOrigin, UsedLimit};
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
 use crate::settle::settlement::{HyperTerminalRetentionError, TerminalRecordSettlement};
 use fsl_foundation::{BackendId, RequestIndex};

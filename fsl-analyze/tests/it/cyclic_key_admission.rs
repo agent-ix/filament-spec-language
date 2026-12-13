@@ -54,7 +54,7 @@ fn admit(
     )
 }
 fn identity_error(error: ProbabilityDocumentError, bound: u64) {
-    let ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Limit(
+    let ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
         exceeded,
     )) = error
     else {

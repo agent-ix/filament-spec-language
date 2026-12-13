@@ -477,7 +477,7 @@ impl MemoryModel for Sc {
             Error::ReservationDenied { .. } => crate::simulation::model::ModelKeyError::Denied,
             Error::Allocation { .. } | Error::Limit(_) => {
                 crate::simulation::model::ModelKeyError::Encoding(
-                    crate::simulation::EncodingRefusal::of(&error, identity),
+                    fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
                 )
             }
             _ => crate::simulation::model::ModelKeyError::Unsupported("memory component writer"),

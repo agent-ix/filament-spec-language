@@ -43,10 +43,9 @@ use super::protocol_system::AbstractProtocolSystem;
 use fsl_replay_base::model_check::counterexample::{
     MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
-use fsl_replay_base::proof_result::refinement_values::{
-    RefinementFailure, StepRejection, Undetermined,
-};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::counterexample::{RefinementFailure, StepRejection};
+use fsl_replay_base::proof_result::refinement_values::Undetermined;
 use fsl_replay_base::refinement::failure::vocabulary::{
     CandidateStep, ProtocolTrace, StepResult, StepVerdict, Taken,
 };
@@ -1990,7 +1989,7 @@ pub(crate) fn step_row<'r>(
 pub(super) fn protocol_observation_label(
     protocol: &AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
-) -> Result<fsl_replay_base::proof_result::refinement_values::ObservationLabel, InternalFault> {
+) -> Result<fsl_replay_base::model_check::counterexample::refinement::ObservationLabel, InternalFault> {
     let step = super::protocol_transition_class(protocol, transition)
         .ok_or_else(|| InternalFault::new("refinement-relation", "protocol-class-exists"))?;
     let binder = protocol
@@ -2012,7 +2011,7 @@ pub(super) fn protocol_observation_label(
                         InternalFault::new("refinement-relation", "binder-field-has-value")
                     })?;
                     Ok(
-                        fsl_replay_base::proof_result::refinement_values::ObservationField {
+                        fsl_replay_base::model_check::counterexample::refinement::ObservationField {
                             field: field.to_owned(),
                             value,
                         },
@@ -2030,7 +2029,7 @@ pub(super) fn protocol_observation_label(
                     ));
                 };
                 vec![
-                    fsl_replay_base::proof_result::refinement_values::ObservationField {
+                    fsl_replay_base::model_check::counterexample::refinement::ObservationField {
                         field: field.clone(),
                         value,
                     },
@@ -2039,7 +2038,7 @@ pub(super) fn protocol_observation_label(
         },
     };
     Ok(
-        fsl_replay_base::proof_result::refinement_values::ObservationLabel {
+        fsl_replay_base::model_check::counterexample::refinement::ObservationLabel {
             step,
             binder: fields,
         },
@@ -2160,7 +2159,7 @@ pub fn check_protocol_state_relations(
         }
         let mut labels = BTreeMap::<
             Vec<u8>,
-            fsl_replay_base::proof_result::refinement_values::ObservationLabel,
+            fsl_replay_base::model_check::counterexample::refinement::ObservationLabel,
         >::new();
         let mut stable = true;
         for (transition, _) in &expansion.successors {
@@ -2207,7 +2206,7 @@ pub fn check_protocol_state_relations(
             .collect::<Vec<_>>();
         let mut qualifying = Vec::<(
             Vec<u8>,
-            fsl_replay_base::proof_result::refinement_values::ObservationLabel,
+            fsl_replay_base::model_check::counterexample::refinement::ObservationLabel,
         )>::new();
         if let Some(first) = stable_indices.first().copied() {
             for (encoded, label) in &candidate_labels[first] {
@@ -2253,9 +2252,9 @@ pub fn check_protocol_state_relations(
             !candidate_success.is_empty() && candidate_success.iter().all(|success| *success);
         let any_abstract_intended = candidate_success.iter().any(|success| *success);
         let direction = if concrete_intended && !any_abstract_intended {
-            Some(fsl_replay_base::proof_result::refinement_values::TerminalSuccessDirection::ConcreteOnly)
+            Some(fsl_replay_base::model_check::counterexample::refinement::TerminalSuccessDirection::ConcreteOnly)
         } else if !concrete_intended && all_abstract_intended {
-            Some(fsl_replay_base::proof_result::refinement_values::TerminalSuccessDirection::AbstractOnly)
+            Some(fsl_replay_base::model_check::counterexample::refinement::TerminalSuccessDirection::AbstractOnly)
         } else {
             None
         };

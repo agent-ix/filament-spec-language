@@ -47,10 +47,11 @@ use fsl_replay_certificate_check::proof_result::plugin_read::{
 };
 use fsl_replay_base::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
 use fsl_replay_base::proof_result::{
-    child, name_order, Certification, DeclineCode, IncompleteCause, InconclusiveCause,
+    child, name_order, Certification, DeclineCode, InconclusiveCause,
     PluginResultRefusal, ProofBasis, ProofRefusalCause, TerminalRecord, TerminalValue,
     UnavailabilityCause, ValueFault,
 };
+use fsl_replay_base::result::terminal_data::{IncompleteCause, IdleTailUndecided};
 
 /// Who produced an entry. FR-331's Certification table fixes `trusted` for a
 /// backend loaded as a plugin (FR-305), so the reader needs to know.
@@ -556,7 +557,7 @@ pub fn read_analyze_record(
             refusal
         })?;
     if let Some(reached) = &result.limit_reached {
-        use fsl_replay_base::model_check::limits::ModelCheckLimit;
+        use fsl_replay_base::result::terminal_data::ModelCheckLimit;
         if reached.required.is_some() {
             return Err(fault(
                 "/cause/required",
@@ -584,7 +585,7 @@ pub fn read_analyze_record(
         result.record = TerminalRecord::incomplete(
             fsl_foundation::RequestIndex::new(index),
             result.backend.clone(),
-            fsl_replay_base::proof_result::IncompleteCause::LimitReached {
+            fsl_replay_base::result::terminal_data::IncompleteCause::LimitReached {
                 limit,
                 value: reached.value,
                 required: None,
@@ -884,7 +885,7 @@ const INCOMPLETE: Table = &[
     ("bounded-search-incomplete", &["reason"], &[]),
     ("precision-budget", &["lower", "upper"], &[]),
     (
-        fsl_replay_base::statistical::claim::IdleTailUndecided::CAUSE,
+        IdleTailUndecided::CAUSE,
         &["reason", "state"],
         &[],
     ),

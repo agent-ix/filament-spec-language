@@ -17,6 +17,7 @@ use fsl_semantics::model::observation::AdmissionRecord;
 use ix_trace_rs::implements;
 
 use super::native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use super::progress::ProgressLimitReached;
 use crate::proof_result::SettlementBasis;
 use fsl_foundation::progress::{
@@ -119,7 +120,7 @@ pub enum TemporalVerdict {
     /// A model-arm run's expansion stopped at a bound its request does not
     /// carry or at an `accounting.*` counter (FR-203, FR-255): the limit it
     /// reached and the value it ran under; no truth value.
-    ExpansionLimitReached(crate::model_check::limits::ReachedLimit),
+    ExpansionLimitReached(crate::result::terminal_data::ReachedLimit),
 }
 
 impl TemporalVerdict {

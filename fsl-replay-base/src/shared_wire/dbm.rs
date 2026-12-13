@@ -2,14 +2,13 @@
 //! FSpec FR-418's DBM entry (`DbmBound`), which the zone certificate's zones
 //! and LU bounds and FR-331's task-search evidence zones all carry.
 
-use crate::reference_codec::ReferenceScopeExt as _;
 use filament_exact::Integer;
 use serde_json::{json, Value};
 
 use super::{closed_object, member, WireDefect, WireDefectKind};
 
 /// The spelling of an absent bound.
-const INFINITY: &str = "infinity";
+pub(crate) const INFINITY: &str = "infinity";
 
 /// One DBM entry: `"infinity"`, or `{bound, strict}` with a canonical integer
 /// string.
@@ -47,75 +46,6 @@ impl DbmBound {
         let strict = member(map, "strict")?
             .as_bool()
             .ok_or_else(|| WireDefect::new("/strict", WireDefectKind::WrongKind))?;
-        Ok(Self(Some((bound, strict))))
-    }
-}
-
-/// Internal operations on [`DbmBound`] used by higher replay layers.
-#[doc(hidden)]
-pub trait DbmBoundExt: Sized {
-    fn value_with(
-        bound: Option<(&Integer, bool)>,
-        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Value, crate::reference_codec::ReferenceCodecError>;
-    fn read_with<E: From<crate::reference_codec::ReferenceCodecError>>(
-        value: &Value,
-        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
-        shape: impl Fn(WireDefect) -> E,
-    ) -> Result<Self, E>;
-}
-
-impl DbmBoundExt for DbmBound {
-    fn value_with(
-        bound: Option<(&Integer, bool)>,
-        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
-    ) -> Result<Value, crate::reference_codec::ReferenceCodecError> {
-        resources.resource_work(1)?;
-        let Some((bound, strict)) = bound else {
-            return Ok(Value::String(resources.resource_text(INFINITY)?));
-        };
-        let mut map = serde_json::Map::new();
-        let text = resources.resource_member("bound", |r| r.resource_decimal(bound))?;
-        resources.resource_put(&mut map, "bound", Value::String(text))?;
-        resources.resource_put(&mut map, "strict", Value::Bool(strict))?;
-        Ok(Value::Object(map))
-    }
-    fn read_with<E: From<crate::reference_codec::ReferenceCodecError>>(
-        value: &Value,
-        resources: &mut crate::reference_codec::ReferenceScope<'_, '_, '_, '_>,
-        shape: impl Fn(WireDefect) -> E,
-    ) -> Result<Self, E> {
-        resources.resource_work(1)?;
-        if let Some(text) = value.as_str() {
-            resources.resource_work(text.len().max(INFINITY.len()))?;
-            if text == INFINITY {
-                return Ok(Self(None));
-            }
-        }
-        if let Some(map) = value.as_object() {
-            for name in map.keys() {
-                let work = name
-                    .len()
-                    .checked_mul(Self::MEMBERS.len())
-                    .ok_or_else(|| resources.resource_overflow())?;
-                resources.resource_work(work)?;
-            }
-        }
-        let map = closed_object(value, &Self::MEMBERS, &[]).map_err(&shape)?;
-        let bound = resources.resource_member("bound", |resources| {
-            let text = member(map, "bound")
-                .map_err(&shape)?
-                .as_str()
-                .ok_or_else(|| shape(WireDefect::new("/bound", WireDefectKind::WrongKind)))?;
-            resources
-                .resource_integer(text)?
-                .ok_or_else(|| shape(WireDefect::new("/bound", WireDefectKind::Invalid)))
-        })?;
-        resources.resource_work(1)?;
-        let strict = member(map, "strict")
-            .map_err(&shape)?
-            .as_bool()
-            .ok_or_else(|| shape(WireDefect::new("/strict", WireDefectKind::WrongKind)))?;
         Ok(Self(Some((bound, strict))))
     }
 }

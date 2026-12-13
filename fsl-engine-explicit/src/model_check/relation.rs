@@ -21,8 +21,8 @@ use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined,
 };
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;

@@ -4,7 +4,7 @@ use crate::exact_probabilistic::private_scenarios::Scenario;
 use crate::exact_probabilistic::route::ProbabilityOperations;
 use crate::exact_probabilistic::ProductStop;
 use filament_exact::{CancelCause, Charge, ChargePoint, Integer};
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::{implements, trace};
 
 pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &mut S) -> bool {

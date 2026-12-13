@@ -48,7 +48,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::probability_certificate::document::vocabulary::{
     TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
@@ -2680,7 +2680,7 @@ fn reserve_source_capacity_with<T, E>(
             .try_reserve_exact(target - values.len())
             .map_err(|_| {
                 failure(ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                 ))
             })?;
     }
@@ -3407,7 +3407,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             let bytes = count.saturating_mul(std::mem::size_of::<T>());
             let mut admission = caller.borrow_mut();
             admission_error(admission.refusal(ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
             )))
         })?;
         Ok(values)

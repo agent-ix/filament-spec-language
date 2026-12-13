@@ -2386,7 +2386,7 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
             .unwrap_err();
         assert!(matches!(
             error,
-            ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(_))
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(_))
         ));
         if bytes == 0 {
             assert_eq!(budget.storage, 0);

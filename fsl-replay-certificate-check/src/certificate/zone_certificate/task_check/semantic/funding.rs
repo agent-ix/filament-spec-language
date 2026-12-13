@@ -42,8 +42,8 @@ impl From<TaskProductKeyRefusal> for Stop {
     }
 }
 
-impl From<fsl_eval::simulation::EncodingRefusal> for Stop {
-    fn from(value: fsl_eval::simulation::EncodingRefusal) -> Self {
+impl From<fsl_foundation::diagnostic::EncodingRefusal> for Stop {
+    fn from(value: fsl_foundation::diagnostic::EncodingRefusal) -> Self {
         Self::Automaton(TaskAutomatonRefusal::Key(value))
     }
 }

@@ -72,15 +72,14 @@ use fsl_replay_base::model_check::counterexample::{
 use fsl_replay_base::model_check::existential_outcome::{
     ExistentialInstanceOutcome, ExistentialOutcome,
 };
-use fsl_replay_base::model_check::limits::{
-    meter_bound, ModelCheckLimit, ReachedLimit, DEFAULT_WITNESS_SEED,
-};
+use fsl_replay_base::model_check::limits::{meter_bound, DEFAULT_WITNESS_SEED};
 use fsl_replay_base::model_check::outcome::{ProductStateKey, RunStats};
 use fsl_replay_base::model_check::state_graph::{
     LassoWitness, ModelLasso, ModelPath, OpenCause, WitnessSource,
 };
 use fsl_replay_base::proof_result::state_graph_record::RunEnd;
-use fsl_replay_base::proof_result::IncompleteCause;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use ix_trace_rs::implements;
 

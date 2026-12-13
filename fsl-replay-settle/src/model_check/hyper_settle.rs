@@ -29,7 +29,7 @@ use fsl_replay_base::model_check::hyper_smt_outcome::{
     HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult,
 };
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::model_check::replay::ModelTraceSettlement;
 use crate::model_check::settle::{
     row_failed, row_incomplete, row_inconclusive, row_proof, row_proved, row_refused, row_refuted,
@@ -45,9 +45,10 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
 use fsl_replay_base::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis,
     SharedCertificateLocus, TerminalValue, UnavailabilityCause,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 /// Whether a limit's value came from the request or from its published
 /// default (FR-184, FR-182).
@@ -498,7 +499,7 @@ fn settle_hyper_check_with(
         Ok(match original {
             HyperOutcome::HoldsReduced { reductions, .. }
                 if reductions.iter().any(|reduction| {
-                    matches!(reduction, fsl_replay_base::proof_result::AppliedReduction::Symmetry { .. })
+                    matches!(reduction, fsl_replay_base::model_check::outcome::AppliedReduction::Symmetry { .. })
                 }) =>
             {
                 row_proof(
@@ -1222,7 +1223,7 @@ mod shared_family_tests {
 #[cfg(test)]
 mod holding_source_tests {
     use super::*;
-    use fsl_replay_base::proof_result::AppliedReduction;
+    use fsl_replay_base::model_check::outcome::AppliedReduction;
     use fsl_replay_base::model_check::hyper_outcome::HyperReducedScope;
     use fsl_replay_base::model_check::outcome::RunStats;
     use fsl_foundation::budget::OutputAdmissionLimits;
@@ -1412,7 +1413,7 @@ mod certified_proof_tests {
         });
         let original = TerminalValue::Proved {
             basis: ProofBasis::Reduced {
-                reductions: vec![fsl_replay_base::proof_result::AppliedReduction::CopySwap {
+                reductions: vec![fsl_replay_base::model_check::outcome::AppliedReduction::CopySwap {
                     classes: vec![vec!["original".to_owned()]],
                 }],
             },

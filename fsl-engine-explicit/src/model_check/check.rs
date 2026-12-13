@@ -127,23 +127,23 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    any_affects, independent, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit,
+    any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionLimit,
     ExpansionStop, InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation,
     SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::Setting;
+use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_package_base::TemporalClockSelection;
 use fsl_replay_base::certificate::closure::vocabulary::CertificateRequest;
 use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep as FoldStep, InstanceVerdict,
 };
-use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+#[cfg(feature = "test-support")]
 use fsl_replay_base::limits::spine_limits::default_accounting;
-use fsl_replay_base::limits::SmtRunLimits;
+use fsl_replay_base::limits::{model_check_limits::ModelCheckLimits, SmtRunLimits};
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, LoopProofCounterexample, LoopProofFailure, LoopProofObligation,
     ModelStep, Race, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -152,16 +152,16 @@ use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::{
     CheckItem, Instance, ItemRefusal, ModelCheckItem, Translation,
 };
-use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::limits::meter_bound;
+use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_replay_base::model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats, UndecidedCause,
 };
 use fsl_replay_base::proof_result::proof_certificate::{
     ClosureCertificate, ProductStateRef, ProofCertificate,
 };
-use fsl_replay_base::proof_result::{
-    AppliedReduction, IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember, Proviso,
-};
+use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;

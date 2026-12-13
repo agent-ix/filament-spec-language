@@ -6,7 +6,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{Decision, UndecidedCause, VerdictBound};
-use fsl_replay_base::shared_wire::{LocatedReason, ProbabilisticBound};
+use fsl_replay_base::model_check::bound::ProbabilisticBound;
+use fsl_replay_base::shared_wire::LocatedReason;
 
 /// Why a statistical result's claim bound could not be trusted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

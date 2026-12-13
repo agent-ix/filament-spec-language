@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, Integer, Meter, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::product_action::ProbabilityProductKey;
 
 use super::{limit, Admission, BuildError, BuildResult, Draw, Interval, MacroChoice, Source};

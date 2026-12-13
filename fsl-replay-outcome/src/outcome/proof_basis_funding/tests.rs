@@ -5,8 +5,9 @@
 //! inflate FR-331-AC-87's unrelated semantic-incomplete diagnostic evidence.
 
 use super::*;
+use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_replay_base::proof_result::{
-    BoundsExploration, BoundsMethod, Certification, InconclusiveCause, Proviso,
+    BoundsExploration, BoundsMethod, Certification, InconclusiveCause,
 };
 use fsl_foundation::RequestIndex;
 use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue};

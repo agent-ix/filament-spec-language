@@ -12,7 +12,8 @@ use std::borrow::Cow;
 use crate::fairness::{Constraint, Identity, Strength};
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
-use crate::simulation::key::{EncodingRefusal, StateKey};
+use crate::simulation::key::StateKey;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem, TerminalClass};
 use crate::simulation::protocol::{
     AccessRecord, BlockedThread, DataRace, ProtocolFairness, ProtocolFairnessError,

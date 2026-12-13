@@ -28,7 +28,8 @@ use super::{
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::frontier::Limit;
-use crate::simulation::key::{EncodingRefusal, StateKey, StateKeyMap};
+use crate::simulation::key::{StateKey, StateKeyMap};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::subject::{InitialStateRefusal, SubjectSystem};
 use ix_trace_rs::implements;
 

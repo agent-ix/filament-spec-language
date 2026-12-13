@@ -13,9 +13,10 @@ use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_base::proof_result::verdict_label::Truth;
 use fsl_replay_base::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
 use fsl_replay_base::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis,
     SharedCertificateLocus, TerminalRecord, TerminalValue, UnavailabilityCause,
 };
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_foundation::{BackendId, RequestIndex};
 use std::sync::Arc;
 

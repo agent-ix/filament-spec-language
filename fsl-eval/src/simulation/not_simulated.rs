@@ -9,7 +9,7 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::family::{classify_extent_at, ClaimExtent, ClassifyFailure, UnboundedDomains};
 
-use crate::simulation::key::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::protocol::UnboundCapacity;
 
 /// The type positions the requires-bound pre-check visits at most, for every

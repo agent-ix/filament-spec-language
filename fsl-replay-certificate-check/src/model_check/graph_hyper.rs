@@ -32,7 +32,7 @@ use ix_trace_rs::implements;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::Lasso;
 use crate::model_check::graph_replay::{inconclusive, replay_path, result, Position};
-use crate::model_check::limits::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     close_loop, fault, refused, unfair_constraint, LoopState, ModelTraceRefusal,
     Position as ReplayPosition,
@@ -40,7 +40,7 @@ use crate::model_check::replay::{
 use crate::model_check::state_graph::{
     GraphEvidence, ModelLasso, ModelPath, TrapClosure, WitnessPath,
 };
-use fsl_replay_base::proof_result::graph_replay_values::{GraphReplayResult, GraphReplaySettlement};
+use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 
 use crate::certificate::product::{
     ProductClosureRefusal, ProductClosureRequest, ProductInputs as _,
@@ -132,7 +132,6 @@ impl<'a> ExistentialCheckSubject<'a> {
         )
     }
 }
-
 /// Replay HP-5's lasso witnesses or product trap using the body automaton and
 /// fairness filter that FR-181 assigns to those evidence arms.
 #[implements("FR-940-AC-17")]

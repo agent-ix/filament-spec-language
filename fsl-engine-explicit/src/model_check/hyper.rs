@@ -152,12 +152,12 @@ use fsl_replay_base::model_check::hyper_counterexample::{
 use fsl_replay_base::model_check::hyper_outcome::{
     BoundCovers, HyperOutcome, HyperReducedScope, HyperReductionCause,
 };
-use fsl_replay_base::model_check::limits::{meter_bound, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::outcome::{
-    ProductStateKey, ReductionCause, RunStats, UndecidedCause,
+    AppliedReduction, ProductStateKey, ReductionCause, RunStats, UndecidedCause,
 };
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
-use fsl_replay_base::proof_result::{AppliedReduction, IncompleteCause};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 
 use ix_trace_rs::implements;
 
@@ -1671,7 +1671,7 @@ impl<'a> Run<'_, 'a> {
         stop: ExpansionStop,
     ) -> Result<Ending, ModelCheckRefusal> {
         if let Some(requested) = stop.allocation_requested {
-            return Err(fsl_eval::simulation::EncodingRefusal::Allocation { requested }.into());
+            return Err(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into());
         }
         let reached = |limit, value| {
             Ending::Stopped(

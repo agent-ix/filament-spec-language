@@ -23,7 +23,7 @@ use fsl_replay_engine::protocol_analysis::{
 };
 use fsl_replay_base::shared_wire::node_id_text::node_text;
 use fsl_replay_spine::spine::{read_native_run_result, NativeRunResult};
-use fsl_replay_base::model_check::limits::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use filament_semantic_value::value_path::ObservationIdentity;
 
 fn id(name: &str) -> CheckedNodeId {

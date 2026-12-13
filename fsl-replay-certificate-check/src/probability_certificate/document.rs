@@ -903,7 +903,7 @@ fn key_transport_read_error(error: filament_canonical::ReadError) -> Probability
         ),
         filament_canonical::ReadError::Allocation { requested } => {
             ProbabilityDocumentError::KeyEncoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
             )
         }
         _ => ProbabilityDocumentError::Malformed,
@@ -918,7 +918,7 @@ fn key_transport_write_error(error: filament_canonical::Error) -> ProbabilityDoc
         }
         filament_canonical::Error::Allocation { requested } => {
             ProbabilityDocumentError::KeyEncoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
             )
         }
         _ => ProbabilityDocumentError::Malformed,
@@ -3738,7 +3738,7 @@ mod tests {
                 key_transport_write_error(filament_canonical::Error::Allocation { requested }),
             ] {
                 let ProbabilityDocumentError::KeyEncoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: actual },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: actual },
                 ) = actual
                 else {
                     panic!("transport must retain the native allocation refusal");

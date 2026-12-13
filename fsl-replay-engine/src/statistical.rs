@@ -9,8 +9,9 @@
 //! verdict type the settlement map and CG read in `fsl-replay`.
 
 pub use self::claim::{
-    Coverage, IdleTailReason, IdleTailUndecided, MeasureHorizon, MeasureValue, StatisticalMethod,
+    Coverage, MeasureHorizon, MeasureValue, StatisticalMethod,
 };
+pub use fsl_replay_base::result::terminal_data::{IdleTailReason, IdleTailUndecided};
 pub use self::verdict::{
     ConfidenceRefusal, SampledWitness, StatisticalBasis, StatisticalConfidence,
     StatisticalProvenance, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
@@ -20,7 +21,7 @@ pub use self::witness::sampled_witness_counterexample;
 pub use self::witness::vocabulary::WitnessReader;
 
 pub use fsl_replay_base::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
-pub use fsl_replay_base::shared_wire::bound::verdict::{
+pub use fsl_replay_base::model_check::bound::verdict::{
     BoundComparison, Decision, SampledUndefined, UndecidedCause,
 };
 

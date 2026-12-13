@@ -2722,7 +2722,7 @@ fn tso_steps_carry_store_buffer_footprints() {
         );
         let Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Limit(limit),
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
             ),
         )) = denied
         else {

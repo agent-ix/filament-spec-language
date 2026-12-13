@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The package-bound boundary between native and backend reference identities.
 
-use crate::shared_wire::{identity_digits, identity_octets, TransitionIdentity};
+use crate::shared_wire::{identity_digits, identity_octets, write_reference_identities, TransitionIdentity};
 use crate::task_transition::TaskTransitionTemplate;
 use crate::written_operation::{OperationIdentities, WrittenOperation};
 use filament_exact::{
@@ -22,12 +22,31 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 mod json;
 mod output;
+mod wire_ext;
 pub mod refusal;
 pub use output::{
     with_model_output_context, ReferenceOutput, ReferenceOutputError, ReferenceOutputKind,
     TaskProductReferenceError, ZoneCertificateReferenceError, ZoneCertificateWireError,
 };
+pub use wire_ext::{DbmBoundExt, RationalObjectExt, StateLocusExt};
 mod values;
+
+/// Write the shared FR-181 typed canonical object-reference spelling.
+///
+/// A missing value means the native reference has no supported wire spelling.
+#[implements("FR-628-AC-4", "FR-741-AC-7")]
+pub(crate) fn typed_reference(reference: &ObjectReference) -> Option<Value> {
+    let mut written = fsl_eval::simulation::model::value_json(
+        &filament_exact::Value::Reference(reference.clone()),
+    )?;
+    write_reference_identities(&mut written, "").ok()?;
+    Some(written)
+}
+
+/// A task-product value has no wire spelling.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("the task-product value has no wire spelling")]
+pub struct TaskProductWireError;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod resource_tests;
@@ -622,7 +641,7 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
                 filament_exact::IntegerDecimalBudgetError::Denied => ModelKeyError::Denied,
                 filament_exact::IntegerDecimalBudgetError::Decimal(
                     filament_exact::IntegerDecimalError::Allocation { requested },
-                ) => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                ) => ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested,
                 }),
                 filament_exact::IntegerDecimalBudgetError::Decimal(_) => {
@@ -837,7 +856,7 @@ impl Scope<'_, '_> {
 
     fn allocation(&mut self, requested: usize) -> ReferenceCodecError {
         self.stopped(ModelKeyError::Encoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ))
     }
 
@@ -2304,7 +2323,7 @@ impl<'a> Admission<'a> {
         }
         result.map_err(|error| match error {
             filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
-            error => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(
+            error => ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::of(
                 &error,
                 filament_semantic_value::identity_limits::IdentityLimits {
                     input_bytes: limits.max_bytes(),
@@ -2345,7 +2364,7 @@ fn integer_reserve_error(error: filament_exact::IntegerReserveError) -> ModelKey
     match error {
         filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
         filament_exact::IntegerReserveError::Allocation { requested } => {
-            ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested })
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
         }
     }
 }
@@ -2413,7 +2432,7 @@ impl filament_canonical::Sink for Output<'_, '_> {
                 .try_reserve_exact(capacity - self.bytes.len())
                 .map_err(|_| {
                     self.admission.denied(ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation {
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                             requested: capacity,
                         },
                     ))

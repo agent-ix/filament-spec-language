@@ -103,7 +103,7 @@ pub struct ModelInstance {
 #[derive(Debug)]
 pub enum AtomStop {
     /// The operation canonical identity byte allowance or allocator stopped observation.
-    Encoding(crate::simulation::EncodingRefusal),
+    Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     /// The evaluation meter ran out, in the state's observation or in the
     /// evaluation (ADR-014 TR-5).
     Incomplete(Incomplete),
