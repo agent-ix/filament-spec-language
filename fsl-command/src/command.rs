@@ -19,6 +19,7 @@ mod overrides;
 mod package_run;
 pub mod plan;
 mod prove;
+mod recording_read_helpers;
 mod relationships;
 mod request_shape;
 mod runtime_sources;
@@ -90,6 +91,7 @@ use fsl_replay::spine::{
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::domain_package::DOMAIN_PACKAGE_PROFILE;
 use ix_trace_rs::implements;
+use recording_read_helpers::{finish_recording_acquisition_headers, recording_read_details};
 use settle::Settle;
 use std::{
     fs::File,
@@ -1700,17 +1702,6 @@ pub(crate) fn identity_cause(error: fsl_analyze::analyze::document::HeldIdentity
     }
 }
 
-#[implements("FR-621-AC-42")]
-fn recording_read_native_prefix(
-    error: &AnalyzeReadError,
-) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
-    match error {
-        AnalyzeReadError::NativePrefix(source) => Some(source),
-        AnalyzeReadError::RecordingPreparation(failure) => failure.native_prefix(),
-        _ => None,
-    }
-}
-
 #[implements("FR-621-AC-36")]
 fn recording_read_code(error: &AnalyzeReadError) -> Code {
     use analyze::AnalyzeMeaningError;
@@ -1873,106 +1864,6 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
     }
 }
 
-#[implements("FR-621-AC-35")]
-fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, serde_json::Value> {
-    use serde_json::{json, Map, Value};
-    use AnalyzeReadError as Read;
-    let mut details = Map::new();
-    match error {
-        Read::NativePrefix(native) => {
-            details = recording_native_prefix_details(native);
-        }
-        Read::RecordingPreparation(failure) => {
-            if let Some(native) = failure.native_prefix() {
-                details = recording_native_prefix_details(native);
-            }
-            details.insert(
-                "item_index".to_owned(),
-                json!(failure.request_index().get()),
-            );
-        }
-        Read::NativeJoin(native) => {
-            if let Some(limit) = native.limit() {
-                details = package_read_limit_details(limit, None);
-            }
-        }
-        Read::Outcome(fsl_replay::OutcomeReadError::Recording { pointer, locus, .. }) => {
-            details.insert("pointer".to_owned(), json!(pointer));
-            details.insert("locus".to_owned(), json!(locus));
-        }
-        Read::Outcome(fsl_replay::OutcomeReadError::Schema(reason)) => {
-            details.insert("pointer".to_owned(), json!(reason.at));
-        }
-        Read::Context(pointer) => {
-            details.insert("pointer".to_owned(), json!(pointer));
-        }
-        Read::Outcome(fsl_replay::OutcomeReadError::Member { path, .. }) => {
-            details.insert("pointer".to_owned(), json!(path));
-        }
-        Read::Record(error) => {
-            details.insert("pointer".to_owned(), json!(error.pointer));
-            details.insert("item_index".to_owned(), json!(error.item_index));
-        }
-        Read::Assignments(error) => {
-            if let Some(pointer) = error.catalog().2 {
-                details.insert("pointer".to_owned(), json!(pointer));
-            }
-        }
-        Read::Request(error) => {
-            details.insert("pointer".to_owned(), json!(error.pointer));
-        }
-        Read::Cancelled(source) => {
-            details.insert(
-                "source".to_owned(),
-                json!(match source {
-                    filament_exact::CancelCause::Requested => "requested",
-                    filament_exact::CancelCause::Deadline => "deadline",
-                }),
-            );
-        }
-        Read::Limit { resource, limit } => {
-            details.insert("resource".to_owned(), json!(resource));
-            details.insert("value".to_owned(), json!(limit.to_string()));
-        }
-        Read::ReplayLimit => {
-            details.insert("resource".to_owned(), json!("replay-cases"));
-        }
-        Read::Unsupported(pointer) => {
-            details.insert("pointer".to_owned(), json!(pointer));
-        }
-        Read::Json(error) => {
-            details.insert("line".to_owned(), json!(error.line()));
-            details.insert("column".to_owned(), json!(error.column()));
-        }
-        Read::Evaluation(error) => {
-            details.insert("stage".to_owned(), json!(error.stage()));
-            details.insert("invariant".to_owned(), json!(error.invariant()));
-            for (name, value) in error.named() {
-                details.insert((*name).to_owned(), json!(value));
-            }
-        }
-        Read::CanonicalRead(error)
-        | Read::Outcome(fsl_replay::OutcomeReadError::Canonical(error)) => {
-            details = recording_canonical_read_details(error);
-        }
-        Read::Canonical(filament_canonical::Error::Limit(limit))
-        | Read::Meaning(analyze::AnalyzeMeaningError::Canonical(
-            filament_canonical::Error::Limit(limit),
-        )) => {
-            details = recording_canonical_limit_details(limit);
-        }
-        Read::Output(fsl_foundation::canonical_json::CanonicalJsonError::UnsafeInteger {
-            pointer,
-            value,
-        }) => {
-            details.insert("pointer".to_owned(), json!(pointer));
-            details.insert("value".to_owned(), Value::String(value.clone()));
-        }
-        _ => {}
-    }
-    details
-}
-
 fn recording_canonical_read_details(
     error: &filament_canonical::ReadError,
 ) -> serde_json::Map<String, serde_json::Value> {
@@ -2099,176 +1990,6 @@ fn recording_canonical_limit_details(
             serde_json::json!(limit.required.to_string()),
         ),
     ])
-}
-
-#[implements("FR-621-AC-42")]
-fn finish_recording_acquisition_headers(
-    error: &AnalyzeReadError,
-    affected_original: Option<fsl_foundation::RequestIndex>,
-    mut storage: fsl_replay::outcome::RecordingFailureStorage,
-) -> Option<std::sync::Arc<Vec<fsl_replay::OutcomeItem>>> {
-    use AnalyzeReadError as Read;
-    if let Some(index) = affected_original {
-        if !storage.attribute_entry(index) {
-            return None;
-        }
-    }
-    for (index, header) in storage.headers_mut() {
-        let attributed = affected_original == Some(index);
-        let mut valid = header.set_str("locus", "");
-        match error {
-            Read::NativePrefix(_) | Read::RecordingPreparation(_)
-                if let Some(native) = recording_read_native_prefix(error) =>
-            {
-                use fsl_analyze::protocol_analysis::recording::RecordingRefusal;
-                use fsl_eval::simulation::model::{
-                    ModelKeyError as Key, ModelKeyExpansionError as Expansion,
-                };
-                use fsl_foundation::diagnostic::EncodingRefusal;
-                use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
-                if let Some((setting, amount, consumed, bound, locus)) =
-                    RecordingRefusal::native_prefix_limit(native)
-                {
-                    valid &= header.set_static("kind", setting.kind().catalog_cause());
-                    valid &= header.set_u128("bound", bound);
-                    valid &= header.set_u128("actual", amount);
-                    valid &= header.set_u128("consumed", consumed);
-                    valid &= header.set_static("setting", setting.name());
-                    if let Some(locus) = locus {
-                        valid &= header.set_static("native_form", locus.form);
-                    }
-                } else if let Some(limit) = recording_native_prefix_encoding_limit(native) {
-                    valid &= header.set_static("kind", limit.kind().catalog_cause());
-                    valid &= header.set_u128("bound", u128::from(limit.configured_bound()));
-                    valid &= header.set_u128("actual", limit.actual());
-                    valid &= header.set_static("setting", limit.setting().name());
-                } else {
-                    match native {
-                        Prefix::NumberHintMismatch { pointer } if attributed => {
-                            valid &= header.set_str("pointer", pointer);
-                        }
-                        Prefix::JsonRead(error) => {
-                            use filament_canonical::ReadError as E;
-                            match error {
-                                E::Limit(limit) => {
-                                    valid &= header.set_display("resource", limit.kind);
-                                    valid &= header.set_u128("bound", u128::from(limit.bound));
-                                    valid &= header.set_u128("actual", u128::from(limit.required));
-                                }
-                                E::Malformed { offset, .. } => {
-                                    valid &= header.set_numeric("offset", *offset as u128)
-                                }
-                                E::NumberOutOfRange {
-                                    pointer,
-                                    lexeme,
-                                    offset,
-                                } => {
-                                    valid &= header.set_numeric("offset", *offset as u128);
-                                    if attributed {
-                                        valid &= header.set_str("pointer", pointer);
-                                        valid &= header.set_str("value", lexeme);
-                                    }
-                                }
-                                E::DuplicateName { pointer, offset } => {
-                                    valid &= header.set_numeric("offset", *offset as u128);
-                                    if attributed {
-                                        valid &= header.set_str("pointer", pointer);
-                                    }
-                                }
-                                E::Allocation { requested }
-                                | E::ReservationDenied { requested } => {
-                                    valid &= header.set_numeric("requested", *requested as u128)
-                                }
-                                _ => {}
-                            }
-                        }
-                        Prefix::Cancelled(source)
-                        | Prefix::Key(Key::Cancelled(source))
-                        | Prefix::Expansion(Expansion::Key(Key::Cancelled(source))) => {
-                            valid &= header.set_str(
-                                "source",
-                                match source {
-                                    filament_exact::CancelCause::Requested => "requested",
-                                    filament_exact::CancelCause::Deadline => "deadline",
-                                },
-                            );
-                        }
-                        Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
-                        | Prefix::Expansion(Expansion::Key(Key::Encoding(
-                            EncodingRefusal::Allocation { requested },
-                        ))) => {
-                            valid &= header.set_numeric("requested", *requested as u128);
-                        }
-                        Prefix::Expansion(Expansion::Expansion(stop)) => {
-                            if let Some(requested) = stop.allocation_requested {
-                                valid &= header.set_numeric("requested", requested as u128);
-                            }
-                            if let Some(limit) = stop.limit {
-                                valid &= header.set_static("resource", limit.limit_name());
-                            }
-                        }
-                        Prefix::Fault(invariant) => {
-                            valid &= header.set_static("invariant", invariant)
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Read::NativeJoin(native) => {
-                if let Some(limit) = native.limit() {
-                    valid &= header.set_static("kind", limit.kind().catalog_cause());
-                    valid &= header.set_u128("bound", u128::from(limit.configured_bound()));
-                    valid &= header.set_u128("actual", limit.actual());
-                    valid &= header.set_static("setting", limit.setting().name());
-                }
-            }
-            Read::Cancelled(source) => {
-                valid &= header.set_str(
-                    "source",
-                    match source {
-                        filament_exact::CancelCause::Requested => "requested",
-                        filament_exact::CancelCause::Deadline => "deadline",
-                    },
-                )
-            }
-            Read::Outcome(fsl_replay::OutcomeReadError::Recording { pointer, locus, .. })
-                if attributed =>
-            {
-                valid &= header.set_str("pointer", pointer);
-                valid &= header.set_str("locus", locus);
-            }
-            Read::Outcome(fsl_replay::OutcomeReadError::Schema(reason)) if attributed => {
-                valid &= header.set_str("pointer", &reason.at)
-            }
-            Read::Record(refusal) if attributed => {
-                valid &= header.set_str("pointer", &refusal.pointer);
-                valid &= header.set_numeric("item_index", refusal.item_index as u128);
-            }
-            Read::Limit { resource, limit } => {
-                valid &= header.set_static("resource", resource);
-                valid &= header.set_u128("value", u128::from(*limit));
-            }
-            Read::ReplayLimit => valid &= header.set_static("resource", "replay-cases"),
-            Read::RecordingPreparation(failure) => {
-                valid &= header.set_numeric("item_index", failure.request_index().get() as u128)
-            }
-            _ => {}
-        }
-        if let Read::RecordingPreparation(failure) = error {
-            valid &= header.set_numeric("item_index", failure.request_index().get() as u128);
-        }
-        if !valid {
-            return None;
-        }
-    }
-    let code = recording_read_code(error);
-    storage.finish_acquisition(
-        filament_semantic_value::catalog::CatalogCode::new(
-            code.as_str(),
-            recording_read_cause(error).unwrap_or(""),
-        ),
-        code.category(),
-    )
 }
 
 /// Failed command with its typed cause.
