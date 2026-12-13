@@ -644,6 +644,7 @@ struct Reexport {
 #[derive(Clone, Debug)]
 struct Package {
     name: String,
+    library_name: String,
     root: PathBuf,
     lib_root: Option<PathBuf>,
     dependencies: BTreeMap<String, String>,
@@ -773,6 +774,9 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 mark_reference(&item_index, &reference, &mut production_uses);
             }
         }
+        // An integration target is a separate crate and can import its own
+        // package's library as well as normal and development dependencies.
+        aliases.insert(consumer.library_name.clone(), consumer.name.clone());
         for source in source_files(&workspace_root, &consumer.root.join("tests"), true)? {
             let source_uses = file_uses(
                 &workspace_root,
@@ -783,10 +787,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &trait_items_by_owner,
                 &function_return_types,
             )?;
-            for reference in source_uses
-                .into_iter()
-                .filter(|reference| reference.package != consumer.name)
-            {
+            for reference in source_uses {
                 mark_reference(&item_index, &reference, &mut test_uses);
             }
         }
@@ -959,6 +960,11 @@ fn packages(workspace_root: &Path) -> Result<Vec<Package>, String> {
         let has_lib = lib_root.is_file();
         let mut package = Package {
             name: name.to_owned(),
+            library_name: lib
+                .and_then(|lib| lib.get("name"))
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| name.replace('-', "_")),
             root,
             lib_root: has_lib.then_some(lib_root),
             dependencies: BTreeMap::new(),
@@ -1674,6 +1680,38 @@ fn resolve_reexports(
     items: &mut BTreeMap<ApiKey, ApiItem>,
     caller_aliases: &mut ItemIndex,
 ) {
+    // A non-cyclic path crosses each declaration at most once. Bound the
+    // expansion so recursive module re-exports cannot grow paths forever.
+    for _ in 0..=reexports.len() {
+        let before = (
+            items.len(),
+            items
+                .values()
+                .filter(|item| item.alias_of.is_some())
+                .count(),
+            caller_aliases.values().map(Vec::len).sum::<usize>(),
+        );
+        resolve_reexports_pass(packages, &reexports, items, caller_aliases);
+        let after = (
+            items.len(),
+            items
+                .values()
+                .filter(|item| item.alias_of.is_some())
+                .count(),
+            caller_aliases.values().map(Vec::len).sum::<usize>(),
+        );
+        if before == after {
+            break;
+        }
+    }
+}
+
+fn resolve_reexports_pass(
+    packages: &[Package],
+    reexports: &[Reexport],
+    items: &mut BTreeMap<ApiKey, ApiItem>,
+    caller_aliases: &mut ItemIndex,
+) {
     let packages_by_name: BTreeMap<_, _> = packages
         .iter()
         .map(|package| (package.name.as_str(), package))
@@ -1826,9 +1864,24 @@ fn reexport_candidates(
             && (glob || path.len() >= target.len())
     };
     let mut candidates = BTreeMap::<(ApiKey, Vec<String>), ReexportCandidate>::new();
-    for item in items.values().filter(|item| {
-        item.key.package == package && item.key.kind != "reexport" && matches_path(&item.path)
-    }) {
+    for item in items
+        .values()
+        .filter(|item| item.key.package == package && matches_path(&item.path))
+    {
+        if item.key.kind == "reexport" {
+            if let Some(target) = item.alias_of.as_ref().and_then(|key| items.get(key)) {
+                let mut resolved = target.clone();
+                resolved.path = item.path.clone();
+                candidates.insert(
+                    (resolved.key.clone(), resolved.path.clone()),
+                    ReexportCandidate {
+                        item: resolved,
+                        reportable: false,
+                    },
+                );
+            }
+            continue;
+        }
         candidates.insert(
             (item.key.clone(), item.path.clone()),
             ReexportCandidate {
@@ -1863,10 +1916,12 @@ fn reexport_candidates(
 
 #[implements("FR-060-AC-11")]
 fn insert_caller_alias(aliases: &mut ItemIndex, package: &str, path: Vec<String>, target: ApiKey) {
-    aliases
+    let targets = aliases
         .entry((package.to_owned(), path.join("::")))
-        .or_default()
-        .push(target);
+        .or_default();
+    if !targets.contains(&target) {
+        targets.push(target);
+    }
 }
 
 fn insert_reexport(
@@ -1880,12 +1935,19 @@ fn insert_reexport(
         kind: "reexport".to_owned(),
         path: path.join("::"),
     };
-    items.entry(key.clone()).or_insert(ApiItem {
-        key,
-        path,
-        test_support: reexport.test_support,
-        alias_of,
-    });
+    items
+        .entry(key.clone())
+        .and_modify(|item| {
+            if item.alias_of.is_none() {
+                item.alias_of = alias_of.clone();
+            }
+        })
+        .or_insert(ApiItem {
+            key,
+            path,
+            test_support: reexport.test_support,
+            alias_of,
+        });
 }
 
 fn normalize_use_path(module: &[String], source: &[String]) -> Vec<String> {
@@ -3191,6 +3253,111 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::io::Write;
+
+    fn workspace_use_fixture(source: &str, integration: &str) -> tempfile::TempDir {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"provider\", \"consumer\"]\nresolver = \"2\"\n",
+        );
+        write("provider/Cargo.toml", "[package]\nname = \"provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n");
+        write("provider/src/lib.rs", "mod definitions;\npub mod facade { pub use crate::definitions::{Record, Support, Ungated}; }\npub use facade::{Record, Support, Ungated};\n");
+        write("provider/src/definitions.rs", "pub struct Record { pub value: usize }\n#[cfg(feature = \"test-support\")] pub struct Support;\npub struct Ungated;\npub struct Unused;\n");
+        write("consumer/Cargo.toml", "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\nname = \"consumer_api\"\n[features]\ntest-support = []\n[dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n");
+        write("consumer/src/lib.rs", source);
+        write("consumer/tests/it/main.rs", integration);
+        root
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_public_reexport_uses_the_provider_definition() {
+        let root = workspace_use_fixture("pub use provider::Record;\n", "");
+        let scan = scan_public_surface(root.path()).expect("source scan");
+        let record = ApiKey {
+            package: "provider".into(),
+            kind: "struct".into(),
+            path: "definitions::Record".into(),
+        };
+        assert!(
+            scan.items.contains(&record),
+            "provider definition is inventoried"
+        );
+        assert!(
+            !scan.unused.contains_key(&record),
+            "a public re-export uses the provider definition"
+        );
+        assert!(
+            scan.unused
+                .keys()
+                .any(|key| key.path == "definitions::Unused"),
+            "unrelated definitions remain unused"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_struct_literal_uses_the_provider_fields() {
+        let root = workspace_use_fixture(
+            "fn construct() { let _ = provider::Record { value: 7 }; }\n",
+            "",
+        );
+        let scan = scan_public_surface(root.path()).expect("source scan");
+        for (kind, path) in [
+            ("struct", "definitions::Record"),
+            ("field", "definitions::Record::value"),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: path.into(),
+            };
+            assert!(
+                scan.items.contains(&key),
+                "literal target is inventoried: {key}"
+            );
+            assert!(
+                !scan.unused.contains_key(&key),
+                "literal construction uses {key}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_integration_uses_require_test_support() {
+        let root = workspace_use_fixture(
+            "#[cfg(feature = \"test-support\")] pub struct LocalSupport;\npub struct LocalUngated;\n",
+            "#[test] fn exercise() { let _ = provider::Support; let _ = provider::Ungated; let _ = consumer_api::LocalSupport; let _ = consumer_api::LocalUngated; }\n",
+        );
+        let scan = scan_public_surface(root.path()).expect("source scan");
+        for (package, path, unused) in [
+            ("provider", "definitions::Support", false),
+            ("provider", "definitions::Ungated", true),
+            ("consumer", "LocalSupport", false),
+            ("consumer", "LocalUngated", true),
+        ] {
+            let key = ApiKey {
+                package: package.into(),
+                kind: "struct".into(),
+                path: path.into(),
+            };
+            assert!(
+                scan.items.contains(&key),
+                "test target is inventoried: {key}"
+            );
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "tests preserve only test-support items: {key}"
+            );
+        }
+    }
 
     #[test]
     #[trace("FR-060-AC-11")]
