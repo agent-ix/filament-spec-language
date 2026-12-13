@@ -20,6 +20,14 @@ fn a_later_temporal_refusal_keeps_the_state_clause_first_on_check_and_compile() 
         panic!("the checker owns the refusal");
     };
     assert_eq!(checked.len(), 2, "{checked:?}");
+    assert!(
+        matches!(
+            &checked[0].location.origin,
+            filament_semantic_value::location::ExpressionOwner::StateClause { clause, index: 0 }
+                if clause == "Bad"
+        ),
+        "{checked:?}"
+    );
     assert_eq!(checked[1].cause.cause(), Some("non-boolean-root"));
     let expected_code = checked[0].cause.code();
     let expected_cause = checked[0].cause.cause();
