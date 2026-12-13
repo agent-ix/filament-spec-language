@@ -65,10 +65,15 @@ Execution checks both after polling cancellation. The facade keeps its
 existing paths and wire-taking frame and state-clause entry points. Spine
 operations consume the individual members they need.
 
-The accepted residual cycles in the base and engine ranks remain an open
-design gap: this record does not enumerate their member modules or give the
-residual set its acceptance detail. This note adds no cycle allowance or
-measured count; QSL-4426 owns that decomposition.
+The accepted residual cycles remain a design gap, not a change to the
+zero-cycle target. The QSL-4426 measurement recorded at source `eefc19b6`
+(r15107) found one base-rank SCC containing `certificate`,
+`exact_probabilistic`, `model_check`, `outcome`, `probability_certificate`,
+`proof_result`, `protocol_analysis`, `refinement`, `result` and `statistical`
+(10 modules), and one engine-rank SCC containing `execute`, `model_check`,
+`protocol_analysis` and `spine` (4 modules). The seven other replay roots were
+singletons. Upward and sideways references were both zero. These measured
+residual SCCs remain open decomposition work; no cycle allowance is added.
 
 The checker sits below the engine because the engine calls it: the producer
 hands its run to the checker, which shares nothing with the producer's

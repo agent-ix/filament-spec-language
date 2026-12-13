@@ -26,8 +26,12 @@ in Context that remain under `fsl-analyze` are unresolved moves, not evidence
 that the target has been met.
 
 The accepted residual cycles in the engine-homes graph remain an open gap.
-This record does not enumerate their member modules or return paths, and does
-not claim a measured count or that the zero-cycle target has been met.
+The evidence recorded in `spec/architecture/engine-homes.toml` is nine
+modules in cycles; this is residual work, not a revised target or permission
+to retain cycles. The corresponding `eval-split.toml` evidence records 16
+upward references and nine modules in cycles. These counts do not establish
+that the zero-crossing and zero-cycle goals have been met, and this record
+does not add a cycle allowance.
 
 ## Context
 

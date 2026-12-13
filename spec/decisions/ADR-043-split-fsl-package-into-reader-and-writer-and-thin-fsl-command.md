@@ -22,6 +22,10 @@ claim that the target is complete. At the recorded workspace head,
 `spec/architecture/package-root-surface.txt` is absent. The facade limit and
 root-surface inventory remain implementation gaps.
 
+`spec/architecture/package-split.toml` remains an active guard input: the
+public-surface checker reads it and its tests require the file. It is not an
+obsolete planning artifact and remains unchanged by this record cleanup.
+
 ## Context
 
 Measured on `main` at `b60f2eba5c`. Line counts are production lines: a file
