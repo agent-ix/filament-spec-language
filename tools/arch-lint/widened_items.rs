@@ -1120,6 +1120,17 @@ mod tests {
 
     #[test]
     #[trace("FR-059-AC-25")]
+    fn a_glob_imported_sibling_alias_cannot_hide_an_owned_verdict() {
+        let base = "pub struct TerminalRecord; mod types; use types::*;
+                    #[doc(hidden)] pub fn mint() -> Stored { todo!() }";
+        let dir = fixture("", base, "fn read() { app_base::mint(); }", "");
+        write(dir.path(), "app-base/src/types.rs", "pub type Stored = Box<crate::TerminalRecord>;");
+        let found = problems(&dir, &[("app_base::mint", "app-engine")]);
+        assert_eq!(found, ["app_base::mint: a widened constructor returns a verdict"]);
+    }
+
+    #[test]
+    #[trace("FR-059-AC-25")]
     fn an_inferred_receiver_cannot_hide_an_unlisted_caller() {
         let base = "pub struct Widget; impl Widget { #[doc(hidden)] pub fn widened(&self) {} }
                     pub fn make() -> Widget { Widget }";

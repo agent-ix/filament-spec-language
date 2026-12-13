@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
+//! A consumed record cannot be reassembled with a different verdict.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! use fsl_foundation::{BackendId, RequestIndex};
+//! use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue};
+//! #[trace("FR-289-AC-3")]
+//! fn replace_verdict() {
+//!     let _: TerminalRecord = TerminalRecord::failed(RequestIndex::new(0), BackendId::new("engine"))
+//!         .into_parts().0.with_value(TerminalValue::Refuted);
+//! }
+//! ```
+//!
 //! `fsl-engine-explicit`: ADR-040 layer A2's explicit-state engine.
 //!
 //! Producers cannot manufacture retained evidence or bypass the accounting owner.

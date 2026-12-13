@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
 
+//! A consumed record cannot be reassembled with a different verdict.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! use fsl_foundation::{BackendId, RequestIndex};
+//! use fsl_replay::{TerminalRecord, TerminalValue};
+//! #[trace("FR-289-AC-3")]
+//! fn replace_verdict() {
+//!     let _: TerminalRecord = TerminalRecord::failed(RequestIndex::new(0), BackendId::new("engine"))
+//!         .into_parts().0.with_value(TerminalValue::Refuted);
+//! }
+//! ```
+//!
 //! `fsl-replay`: the ADR-011 §6.1 layer **6** crate (ADR-011 §7.3
 //! X-10) -- the CG-facing replay facade (ADR-011 §6.1, ADR-013 O-24 to
 //! O-27, C-13). It depends on layers 1 to 5, F and K, as §6.1 allows.
