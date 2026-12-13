@@ -165,6 +165,7 @@ FR-243 basis, O-16 category and method.
 | Verdict | Input | FSpec FR-360 label | FSpec FR-243 basis | `TerminalValue` | O-16 category |
 | --- | --- | --- | --- | --- | --- |
 | V-1 | `Holds{Exhaustive}` or `Holds{Reduced{…}}` (copy-swap named, FR-174), proof basis `exhaustive` or `reduced` (FSpec FR-399), whose certificate check is `Accepted` | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Certified}` or `Proved{basis: Reduced{…}, certification: Certified}` | success |
+| V-2 | Closed event-position `HoldsClosed` or `HoldsReduced{ClosedExecutions}`, with no certificate checker decision | `proved` | `closed-scope` | `Proved{basis: Exhaustive, certification: Uncertified}` or `Proved{basis: Reduced{…}, certification: Uncertified}` | success |
 | V-3 | SMT `k`-inductive for HP-2 with a safety body, every subject with an initial state, and an empty `μ_U` or an `Accepted` `MatchWitnessCheck` for the outcome's instance | `proved` | `decisive-witness` | `Proved{basis: Inductive{depth: k}, certification: Uncertified}` | success |
 | V-4 | `Violated`, or SMT `Violated` with a `Lockstep` counterexample, whose replay settles `reproduced-with-evaluated-witness` | `refuted` | `decisive-counterexample` | `Refuted` | violation |
 | V-4 | `Violated`, or SMT `Violated` (method `k-induction` from a satisfiable base, or `smt-unrolling`), with an `Undefined` counterexample (FSpec FR-400) whose replay reproduces the undefined value at `trace_position` (FR-183) | `refuted`, cause `UndefinedEvaluation{where, cause}` | `decisive-counterexample` | `Refuted` | violation |
@@ -206,7 +207,8 @@ FR-243 basis, O-16 category and method.
 - A `proved` record SHALL carry ADR-018 PC-1's certification label: `Certified` when the
   product-closure certificate checker accepted its certificate, and
   `Uncertified` for a proof whose method has no certificate checker, which
-  is V-3 from `k-induction`. An `Uncertified` proof SHALL keep the label
+  is V-2 for closed event-position execution enumeration or V-3 from
+  `k-induction`. An `Uncertified` proof SHALL keep the label
   `proved`.
 - A certificate check that a limit stopped SHALL settle V-7 naming the
   limit.
