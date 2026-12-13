@@ -172,6 +172,19 @@ As the trait signatures state.
 
 ## Dependencies
 
+### Shared backend contract conformance
+
+The test-support module `backend_conformance` is run by every existing execution
+backend. It verifies fixed common scalar results, a state clause reading an
+admitted object, cancellation before preparation and call, work and live-session
+bound exhaustion, and unsupported selection as a typed outcome. The suite
+rejects a backend that faults or declines all required common cases. These
+contract cases do not replace FR-563's qualification gate.
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| FR-294-AC-8 | Interpreter and every linked execution backend run the same `backend_conformance` cases: required fixed scalar and model/object results; cancellation before preparation and call; zero and nested session bounds and work exhaustion; typed unsupported selection without fallback. A deliberately faulty backend fails the required scalar case. The suite identifies the actual backend beside each successful evaluation. | Test |
+
 - ADR-029 EB-1 to EB-3: the seam, checked-only input and the reference.
 - ADR-011 §4, E5, FB-07: construction, the IR reader and replay.
 - ADR-013 T-4: `CallFailure`.

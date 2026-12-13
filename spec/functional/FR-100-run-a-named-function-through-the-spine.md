@@ -400,6 +400,14 @@ carries. FR-286 preserves an incomplete `reasons` array unchanged. Its members a
 - `backend`: the execution backend that actually ran, beside `outcome`,
   encoded as `interpreter`, `jit` or `aot`. It is absent when evaluation was
   never entered. This metadata is not part of FR-286's outcome document.
+
+The typed source-call API returns `CallExecution { backend:
+Option<ExecutionBackendChoice>, outcome: CallOutcome }`. The execution boundary
+sets `backend` only after entering the selected backend; a relationship-admission
+result carries `None`. This metadata is retained through calls with requirement
+items and by the command adapter. An evaluator-origin refusal still names the
+engine that evaluated it; its outcome category alone never decides whether an
+engine ran.
 - `outcome`: exactly one of
   - `{"kind": "completed", "value": V}`, where `V` is the completed value
     in FSpec FR-181's tagged canonical form for the function's declared result type:
