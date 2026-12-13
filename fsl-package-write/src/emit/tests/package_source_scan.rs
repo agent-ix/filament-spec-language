@@ -299,7 +299,7 @@ mod tests {
 
     use ix_trace_rs::trace;
 
-    use super::find_forbidden_calls;
+    use super::{find_forbidden_calls, find_forbidden_calls_from_file};
 
     const FORBIDDEN: &[&str] = &[
         "LeafTerm::reference(",
@@ -336,6 +336,38 @@ mod tests {
         assert_eq!(
             find_forbidden_calls(&source, FORBIDDEN).unwrap(),
             ["emit/model_correspondence.rs calls node_key("],
+        );
+    }
+
+    #[trace("FR-093-CON-2", "TC-416")]
+    #[test]
+    fn moved_reader_root_and_nested_modules_are_scanned() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("src");
+        let reader = source.join("read");
+        write_source(
+            &reader,
+            "mod.rs",
+            "pub fn read_root() { LeafTerm::literal(); } mod nested;",
+        );
+        write_source(
+            &reader,
+            "nested.rs",
+            "pub fn read_child() { node_key(); }",
+        );
+
+        assert_eq!(
+            find_forbidden_calls_from_file(
+                &source,
+                &reader.join("mod.rs"),
+                &reader,
+                FORBIDDEN,
+            )
+            .unwrap(),
+            [
+                "read/mod.rs calls LeafTerm::literal(",
+                "read/nested.rs calls node_key(",
+            ],
         );
     }
 
