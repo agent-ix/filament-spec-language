@@ -944,11 +944,11 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoAdmittedBehaviour)
     ));
     assert!(
-        record.counterexample.is_none(),
+        record.counterexample().is_none(),
         "the edge is not a refutation"
     );
 }
@@ -1204,7 +1204,7 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Uncertified,

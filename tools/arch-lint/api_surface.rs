@@ -2173,7 +2173,7 @@ mod tests {
         for (file, module) in [
             ("fsl-replay/src/execute.rs", "execute"),
             ("fsl-replay-base/src/identity.rs", "identity"),
-            ("fsl-replay-spine/src/application.rs", "application"),
+            ("fsl-replay-engine/src/application.rs", "application"),
             ("fsl-replay-certificate-check/src/check.rs", "check"),
             ("fsl-replay-engine/src/execute.rs", "execute"),
             ("fsl-replay-clause/src/clause.rs", "clause"),

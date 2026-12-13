@@ -356,7 +356,7 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
 }
 
 #[implements("FR-277-AC-14")]
-fn write_references<O>(
+pub(super) fn write_references<O>(
     certificate: &ZoneCertificate<O>,
     identity: Value,
     source: Option<&TimedSystem<'_, '_>>,

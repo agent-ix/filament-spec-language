@@ -1106,12 +1106,11 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                     return Ok(report);
                 }
                 let over = record
-                    .counterexample
-                    .as_ref()
+                    .counterexample()
                     .and_then(|found| found.over_binding.as_ref())
                     .zip(clause)
                     .and_then(|(instance, clause)| bound_over(subject.system(), clause, instance));
-                let output = match record.counterexample.as_ref() {
+                let output = match record.counterexample() {
                     Some(found) if subject.system().input().reference_budget().is_some() => {
                         // An initial terminal state has no preceding model
                         // step from which the counterexample writer can
@@ -1787,7 +1786,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                         return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
                     }
                 };
-                let output = match record.counterexample.as_ref() {
+                let output = match record.counterexample() {
                     Some(found) => match super::reference_output::refinement_for_systems(
                         &run.concrete,
                         &run.abstract_system,

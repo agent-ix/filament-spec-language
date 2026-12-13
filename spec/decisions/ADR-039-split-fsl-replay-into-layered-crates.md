@@ -346,16 +346,12 @@ refusal projection and certificate-result mappings remain the crate-private
 refinement, existential and step settlement maps. No settlement decision moves
 into the vocabulary, and the row and its fields keep their current visibility.
 
-`ModelCheckRecord` is stored separately in `model_check::settle::record` at
-base rank. This file remains FR-1051 settling code. Only its stored value and
-verdict-cancellation projections accompany the declaration. Diagnostic
-conversion and transfer, terminal settlement, cancellation settlement and
-owner-funded retention are free functions in `model_check::settle`; the
-converter callbacks, denial restoration and original snapshot capture stay
-there. The base free storage factory and snapshot read/store helpers are
-crate-private, never facade exports. The record remains non-exhaustive and
-its cancellation field keeps its restricted visibility. No constructor,
-evidence token or field is widened in this cut.
+`ModelCheckRecord` and its storage and cancellation functions live together in
+`model_check::settle::record` at settlement rank. The facade exports the
+non-exhaustive record. Only settlement can assemble it or install the verdict
+snapshot. The finite replay engine carries the materializer’s associated record
+and reads the retained counterexample through the same adapter. The analyzer
+projects model metadata after settlement. No engine needs construction access.
 
 **Engine crates and the outcome document crate.** The guard scans only
 `fsl-replay/src`. `fsl-engine-kernel` returns an admission refusal as its
@@ -393,11 +389,12 @@ order and rules. No constructor, field or lower callable visibility widens.
 | `TerminalRecord::of_model_settlement` | `TemporalCounterexample` | Free function in the crate that owns the argument |
 | `TerminalRecord::from_plugin_counterexample` | `ReplayRefusal` | Now the free function `plugin_counterexample_record`, written in `proof_result::plugin` and exported as `settle::plugin_counterexample_record`. It builds its record through the settling kit (below): `refuted_record` when the replay reproduced the violation, which also keeps the replay result, and `settled_record` for every other value. Neither `with_backend` nor the `replay` field is widened |
 | `TerminalRecord::{from_plugin_proof, from_plugin_inconclusive}` and the `trusted_proof` that they and the hybrid proof share | base only | Moved down to `proof_result::plugin_refusal` (base), beside their refusal types, because the certificate rank (`hybrid::process_request`) calls `from_plugin_inconclusive`. The inherent `trusted_proof` stays `pub(crate)` in base; `hybrid` calls the kit's free function `trusted_proof`, which wraps it. The FR-1051 class stays settling |
-| `TerminalRecord::from_hybrid_plugin_proof`, `SolverMethod::is_sound_for`, `SolverCoverage::covers` | hybrid decisions | Certificate crate; only the data moves down. `from_hybrid_plugin_proof` is now the free function `hybrid_plugin_proof_record`, written in `hybrid` and re-exported at the root. It builds its records through the settling kit (below): `settled_record` and the kit's `trusted_proof`, which are widened to the certificate crate. `with_backend` is not widened |
+| `TerminalRecord::from_hybrid_plugin_proof`, `SolverMethod::is_sound_for`, `SolverCoverage::covers` | hybrid decisions | The certificate checker validates coverage and the claim. `hybrid_plugin_proof_record` at the facade passes the decision to settlement, which alone constructs the retained record. The plugin basis table stays inside `TerminalRecord::from_plugin_proof`. |
 | `TerminalValue::from_call_site_refusal` | `CallSiteRefusal` | `From<&CallSiteRefusal>` in base, beside `CallSiteRefusal` |
 | `InconclusiveCause::from_replay_refusal`, `TerminalValue::from_replay_refusal` | `ReplayRefusal` | `From<&ReplayRefusal>` in the crate that owns `ReplayRefusal` |
 | `InconclusiveCause::RetainedRefinementReplayParity` | `RetainedRefinementReplayParity` (move-down: its field types stay at or below base) | Moves down with its field types |
-| `InconclusiveCause::ScalarAgrees` | `ScalarAgreement`, whose claim and outcome are scalar replay types | `ScalarAgreement` is base and holds the claim and outcome behind a base crate trait that the scalar replay implements, so the cause still names both (FR-357-AC-10). `claim` and `outcome` are the extension trait `ScalarAgreementView`, written in the scalar module and re-exported at the root, and return `Option`. The constructor is the `pub(crate)` free function `scalar_agreement` there. At extraction the base trait, `ScalarAgreement::retaining` and `ScalarAgreement::agreed` are widened to the engine crate (criterion 3). The public-surface inventory drops the `ScalarAgreement::claim` and `ScalarAgreement::outcome` re-export rows because the scanner names an inherent method by the module of its impl block; the surface did not shrink, and the two method rows remain. Rejected: moving the claim types down (more than 20 field types, criterion 2); a digest or rendered summary (loses the claim identity FR-357 requires); a second payload type beside the engine's (adds public items); an encoded claim (a new encoding and new work charges) |
+| `InconclusiveCause::ScalarAgrees` | `ScalarAgreement`, its claim and outcome | The base owns the concrete claim, outcome and comparison. The engine evaluates the claim and submits both operands. Only equality produces an agreement. The base measures the retained data itself. This replaces the open trait that allowed arbitrary payloads and caller-selected byte counts. `ScalarAgreementView` preserves access to both values (FR-357-AC-10). |
+| `ReplaySource`, `ObservedTemporalEnvelope`, `StateClauseCounterexample` | The concrete graph, temporal, protocol and separating witness records | Base `result` binds these evidence types and owns `ReplaySourceExt`. Base `witness` keeps the generic envelope, transcript, value types and their accounting. The scalar claim can retain the original source and operands without the witness envelope depending on replay decisions. All three facade paths stay at the root. |
 | `MatchWitnessCheck` variant `Refused` | `ReplayRefusal` | No base item names `MatchWitnessCheck`, so it moves whole to `model_check::hyper_replay`, which returns it |
 | `TerminalRecord::{proved_by_exact_certificate, proved_by_value_bounds, proved_by_partial_value_bounds}`, `ProofBasis::{from_exact_probability, from_probability_bounds, from_partial_probability_bounds}` | `ExactProbabilityCertificateCheck` | Settle, written in `proof_result::settlement` |
 | `TerminalRecord::{refuted_by_finite_hyper, refuted_by_probability_witness, refuted_by_timed_chain}` | a reproduced refutation token, which is not widened (criterion 3) | Settle, written in `proof_result::settlement` |
@@ -638,48 +635,48 @@ files move into it, which needs the wire types they build to be widened too.
 `ClauseDisposition`'s own projections (`Disposition::of`) are still written in
 `native_result`.
 
-**The settling kit (QSL-4421).** Every site above rank 0 that builds or changes
-a `TerminalRecord` uses the free functions of `proof_result::settling` (`pub(crate)`
-until extraction, then `#[doc(hidden)] pub` in the base crate, never
-re-exported by the facade). A free function is not carried by
-`pub use TerminalRecord`, so `fsl_replay::TerminalRecord::with_backend` and the
-record's evidence fields stay unreachable from the facade (criterion 3), which
-`proof_result::settling` checks in a `compile_fail` doctest. Tokens
-(`ReproducedViolation`, `ReproducedContractViolation`, `ReproducedTimedChain`,
-`ReproducedFiniteHyperRefutation`, `ReproducedProbabilityWitness`) are not
-moved or widened: the settle entry points still take them.
+**Settlement authority (QSL-4421, QSL-4432).** The extraction widened
+record construction to public functions in base. A producer could then
+construct a refutation without replay, even though the facade kept the old
+names private. The engine and lower-crate compile-fail tests cover the
+physical paths as well as the facade.
 
-| Kit item | Does | Widened to |
-| --- | --- | --- |
-| `settled_record(index, backend, value, SettledEvidence)` | `with_backend` plus the accepted certificate and documents. A `refuted` value is refused: the record settles `failed` with the `runtime_invariant` diagnostic | settle, certificate, planner |
-| `refuted_record(index, backend, replay)` | The only kit function that makes a `refuted` record | settle (each caller holds a reproduced token, a reproduced replay or a replay-gated counterexample) and planner (see below) |
-| `record_provenance(record, RetainedProvenance)` | Retained warnings source, verdict cancellation, diagnostic stream | settle |
-| `set_cross_check`, `cross_check_disagreement(record, cause)` | The cross-check table's two writes; the second takes an `InconclusiveCause`, so it cannot yield `refuted` | settle |
-| `trusted_proof` | Free wrapper over the base table of plugin-claimable bases | certificate |
-| `invalid_not_markov` | The not-Markov check `of_hyper` reports as a refusal | settle |
-| `proof_source`, `take_load_buffering_diagnostics`, `retained_warning_count` (and `storage_value`, for unit tests only) | Readers that make no verdict; `proof_source` is the free form of the base getter the outcome writer calls | outcome |
-| `attach_warnings(warnings, record)` | The free form of `RecordWarnings::attach_to_terminal`: an owned list moves into the record, an admitted source is forwarded | settle |
+The base stores `TerminalStorage<A, D>`, invariant in the authority type
+`A`. The provider record uses the uninhabited type `Infallible`. The
+settlement record uses a key whose constructor is private to the settlement
+module. The record carries no key. Splitting a record preserves the same
+authority type. The base storage write consumes a key of that exact type.
 
-The engine crates are forbidden to name the kit functions that build or change a
-record or decide a verdict check: `settled_record`, `refuted_record`,
-`SettledEvidence`, `RetainedProvenance`, `record_provenance`, `set_cross_check`,
-`cross_check_disagreement`, `trusted_proof`, `invalid_not_markov` and
-`attach_warnings` (`engine-homes.toml` `settling_items`). The readers
-(`proof_source`, `take_load_buffering_diagnostics`, `retained_warning_count`,
-and the unit-test `storage_value`) make no verdict and change no record, so
-they are not verdict code and are not held there. The planner reader assembles a
-result entry it reads back:
-`refuted` goes through `refuted_record` and `proved` through `settled_record`,
-so the planner is the only caller outside settle that makes a `refuted`
-record. It does so for an entry a producer already settled; the reader has no
-token, so a `refuted` member read from a document is held only by that origin.
+The old `TerminalRecordParts::with_value` setter is retired for every
+authority. It could replace a failed result with a refutation while retaining
+an empty replay field. `try_share_value` takes only an output owner,
+charges before allocating, and shares the original value alongside its
+unchanged metadata. Refusal returns the original record.
+
+| Operation | Owner and input |
+| --- | --- |
+| `settled_record` | Settlement retains evidence and refuses a refuted value, including a shared one. |
+| `refuted_record` | Settlement callers provide the reproduced replay or the evidence of the route that settled the entry. |
+| `record_provenance`, `attach_warnings` | Settlement transfers the original warning source, cancellation snapshot and diagnostics. |
+| `set_cross_check`, `cross_check_disagreement` | The cross-check table in settlement decides whether and how to record the report. |
+| `read_result_entry` | Settlement owns the strict reader. The planner consumes the decoded entry. A read-back retains the entry's origin and does not perform a new replay. |
+| `proof_source`, `storage_value`, `take_load_buffering_diagnostics` | Base projects retained data without giving the reader a write key. |
+
+The spine seals `SourceWriter`. Only the production package writer implements
+the binding outside unit tests. The producer selects that implementation.
+The checker with default features depends on the reader and package data.
+Emission is checked against the original source and checked package name
+as well as the retained graph and output. Graph, model and protocol checks
+match the original admission and checked graph before reading the claim.
+The decoder initializes the external-package ledger from its measured
+input and bound. The spine charges each package against that ledger.
+
 FR-289-AC-3 (no `refuted` record without its reproducing replay through the
 public API) is not met by the existing public constructors
-(`TerminalRecord::of_protocol_analysis`, `TerminalRecordParts::with_value`, the
+(`TerminalRecord::of_protocol_analysis`, the
 `pub value` of `ModelCheckRecord`, `HyperRecord`, `StepSimulationSettlement`
 and `StatisticalRecord`, and `plugin_counterexample_record` given a facade-built
-input arm). That is a separate defect, QSL-4519, and this block does not change
-it and adds no new path. A hand-built `StepSimulationSettlement` or
+input arm). QSL-4519 tracks those remaining pre-extraction paths. A hand-built `StepSimulationSettlement` or
 `StatisticalRecord` with a `refuted` value still settles `refuted`, with no
 replay result, as before: both route that one value through `refuted_record`
 and every other value through `settled_record`. `statistical::settle` belongs to
@@ -693,25 +690,14 @@ are private free functions in `statistical::settle`. The ordinary
 `statistical::settle::vocabulary`, exported directly by the settle facade;
 its settlement, admission and classification rules stay in `statistical::settle`.
 
-**Tests above rank 0 that call a base member the kit does not widen.** Left for
-the checked lane's test-move work, each building a record without a backend
-through `from_value`, a fixture builder the kit does not offer (the absence of a
-backend is part of the fixture and a settled record names one), or reading
-`TerminalRecord::map_value`/`with_warnings`: the `outcome::record_wire_tests`
-files `diagnostic_transport`, `ordinary_items`, `retention`, `terminal_records`
-and `warning_retention`, `outcome::proof_basis_funding::tests`,
-`scalar::terminal_record_tests` (also builds `refuted`),
-`certificate::settlement::terminal_record_tests`, `planner::tests`,
-`planner::composition_tests`, `settle::exact_probabilistic` (test module),
-`hybrid` (test module), `outcome` (test modules) and
-`proof_result::settlement::verdict_cancellation_tests`. They compile today
-because the crate is one crate.
-
 ### Known tool limits
 
 - A widened method or field counts as called when any method call or field
   access of the same bare name is in the named crate, whatever its receiver,
   so a stale widening of a common name (`as_str`, `code`) is not reported.
+  The check for unlisted callers uses names of owners, imports and return
+  types of referenced functions. It resolves aliases across files. It cannot
+  infer every receiver type that Rust resolves from generic bounds.
 - A reference is counted at the path it names, not at the definition, so lower
   code is repointed after each move.
 - Functions and constants are classed by name only. The tool does not read

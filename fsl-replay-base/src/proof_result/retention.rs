@@ -115,6 +115,30 @@ pub fn shared_storage_bytes<T>() -> usize {
     .size()
 }
 
+impl<A, D> super::TerminalStorage<A, D> {
+    /// Share only this record's own value, preserving its evidence and backend.
+    /// A second share reuses the admitted source.
+    ///
+    /// # Errors
+    /// Return the untouched record when the output owner refuses the allocation.
+    #[implements("FR-289-AC-3", "FSpec-FR-331-AC-87")]
+    pub fn try_share_value(
+        self,
+        owner: &mut OutputAdmission,
+    ) -> Result<(Self, Arc<TerminalValue>), Box<(Self, OutputAdmissionFailure)>> {
+        if let TerminalValue::Shared(value) = &self.value {
+            let source = Arc::clone(value);
+            return Ok((self, source));
+        }
+        if let Err(denial) = owner.admit_output_materialization(TerminalValue::retention_bytes()) {
+            return Err(Box::new((self, denial)));
+        }
+        let (parts, original) = self.into_parts();
+        let source = Arc::new(original);
+        Ok((parts.with_value(TerminalValue::Shared(Arc::clone(&source))), source))
+    }
+}
+
 impl TerminalValue {
     /// Split native result custody without duplicating any owned payload.
     /// Inline scalars and existing shared handles need no new storage. A new
@@ -483,6 +507,29 @@ mod tests {
     use super::retention_fixtures::*;
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-289-AC-3", "FSpec-FR-331-AC-87")]
+    fn sharing_preserves_the_original_verdict_and_charges_once() {
+        use crate::proof_result::TerminalRecord;
+        use fsl_foundation::{BackendId, RequestIndex};
+
+        let record = TerminalRecord::proved(RequestIndex::new(7), BackendId::new("sharing"), 3);
+        let charge = u64::try_from(TerminalValue::retention_bytes()).unwrap();
+        let (record, _) = *record.try_share_value(&mut owner(0)).unwrap_err();
+        assert_eq!(record.request_index(), RequestIndex::new(7));
+        assert_eq!(record.backend(), Some(&BackendId::new("sharing")));
+        let mut output = owner(charge);
+        let (record, source) = record.try_share_value(&mut output).unwrap();
+        let (record, again) = record.try_share_value(&mut output).unwrap();
+        assert_eq!(output.output_bytes(), charge);
+        assert!(Arc::ptr_eq(&source, &again));
+        assert!(std::ptr::eq(record.value(), source.as_ref()));
+        assert!(matches!(
+            source.proof_basis(),
+            Some(ProofBasis::Checks { success_checks: 3 })
+        ));
+    }
 
     fn predicate(value: &TerminalValue) -> &str {
         let TerminalValue::Unsupported(UnavailabilityCause::RecoveryView { predicate }) =

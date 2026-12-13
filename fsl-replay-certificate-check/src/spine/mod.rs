@@ -9,8 +9,7 @@ mod composition_fixture;
 #[cfg(test)]
 pub(crate) use composition_fixture::{compose, ComposedUnit};
 #[cfg(test)]
-pub(crate) use fsl_replay_spine::spine::call::{run_compiled, CallSources};
+pub(crate) use fsl_replay_spine::spine::call::run_compiled;
 
 pub(crate) use fsl_replay_spine::spine::*;
-pub(crate) use fsl_replay_base::limits::spine_limits::ExternalPackageBytes;
 pub(crate) use fsl_replay_spine::spine::{lifecycle::{parse_for_continuation,check_for_continuation,check_units_controlled,CheckControls},native_result::temporal::undefined_cause};

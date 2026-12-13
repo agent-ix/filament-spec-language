@@ -92,6 +92,7 @@ pub fn request_limits(
 /// emits.
 #[doc(hidden)]
 pub struct Recompiled {
+    binding: Option<(std::sync::Arc<()>, fsl_semantics::check::SourceUseIdentity)>,
     /// The recompiled in-process package, with the sources it came from.
     #[doc(hidden)]
     pub checked: spine::CheckedUnit,
@@ -110,6 +111,24 @@ pub struct Recompiled {
 }
 
 impl Recompiled {
+    /// A preflight may consume only its own compilation, including the graph
+    /// actually checked before the request's package evidence was admitted.
+    #[implements("FR-170-AC-4", "FR-128-AC-1", "FR-217-AC-1")]
+    pub(crate) fn package_for(
+        &self,
+        request: &ReplayRequest,
+    ) -> Result<&fsl_package_base::CheckedPackage, ReplayRefusal> {
+        let package = self.checked.package();
+        if self.binding.as_ref().is_some_and(|(admission, graph)| {
+            std::sync::Arc::ptr_eq(admission, request.admission())
+                && graph.matches(package.checker_record())
+        }) {
+            Ok(package)
+        } else {
+            Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))
+        }
+    }
+
     /// The unit's own package, the one a one-segment function name resolves in.
     #[doc(hidden)]
     pub fn own(&self) -> Declaring<'_> {
@@ -282,6 +301,7 @@ mod unit {
         .map_err(refusal)?
         .into_value();
         Ok(Recompiled {
+            binding: None,
             checked,
             emitted,
             package: package.clone(),
@@ -340,6 +360,7 @@ pub fn spine_run_count() -> u64 {
 /// package input, applying ADR-015 D-4's seven rules in order: each rule
 /// over every entry, in entry order, before the next.
 #[doc(hidden)]
+#[implements("FR-071-AC-7", "FR-098-AC-1")]
 pub fn recompile<W: SourceWriter>(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -366,6 +387,7 @@ pub(crate) fn recompile_with_temporal_selections<W: SourceWriter>(
 #[implements("NFR-141-AC-5")]
 #[implements("NFR-141-AC-30")]
 #[doc(hidden)]
+#[implements("FR-071-AC-7", "FR-098-AC-1")]
 pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseCallCounter>(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -373,6 +395,11 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     parse_calls: &mut C,
 ) -> Result<Recompiled, ReplayRefusal> {
+    request.validate_execution(limits.replay, false).map_err(ReplayRefusal::Request)?;
+    let admitted = request_limits(request.stage_limits(), request.accounting_limits(), limits.replay)?;
+    if *limits != admitted {
+        return Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch));
+    }
     // Rule 1: strictly ascending identities, before anything is built.
     for (index, pair) in request.dependencies().windows(2).enumerate() {
         if let [before, entry] = pair {
@@ -484,7 +511,7 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
     } else {
         RecompileClocks::Explicit(temporal_selections)
     };
-    let (compiled, evidence) = run_spine_units::<W, _>(
+    let (mut compiled, evidence) = run_spine_units::<W, _>(
         SpineUnitRun {
             units: &units,
             package: &package_name,
@@ -495,7 +522,7 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
             refinement_internals: request.refinement_internals(),
             check_mode: request.package().check_mode(),
             function_modes: &request.package().function_modes(),
-            external_package_bytes: request.external_package_allowance(),
+            external_package_bytes: &request.external_package_allowance(),
         },
         parse_calls,
     )
@@ -530,6 +557,10 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
                 .ok()
             }),
         })?;
+    compiled.binding = Some((
+        std::sync::Arc::clone(request.admission()),
+        compiled.checked.package().checker_record().source_use_identity(),
+    ));
     Ok(compiled)
 }
 
@@ -788,7 +819,7 @@ struct SpineUnitRun<'a> {
         &'a std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
     /// The `replay.input_bytes` allowance the closure's library packages are
     /// charged against as each is emitted.
-    external_package_bytes: spine::ExternalPackageBytes,
+    external_package_bytes: &'a dyn Fn(usize) -> Result<(), fsl_foundation::diagnostic::LimitExceeded>,
 }
 
 /// A library-package charge that crossed `replay.input_bytes` is the
@@ -978,6 +1009,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
     .map_err(ReplayRefusal::PackageEvidence)?;
     Ok((
         Recompiled {
+            binding: None,
             checked,
             emitted,
             package: package.clone(),

@@ -6,8 +6,9 @@
 //! counterexample is the driver's wire record, not a FSL type; this module sees
 //! only its replay.
 
-use fsl_replay_base::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
-use fsl_replay_base::proof_result::{InconclusiveCause, TerminalRecord, TerminalValue};
+use crate::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::TerminalRecord;
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_base::result::{InputSettlement, ReplayResult};
 use filament_semantic_value::catalog::Category;

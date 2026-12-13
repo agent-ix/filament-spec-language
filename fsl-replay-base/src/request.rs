@@ -18,7 +18,6 @@ use crate::bounds::BoundExceeded;
 use crate::identity::{DefinitionSourceRef, ProfileSelection, SourceRefWire};
 use crate::target::TargetMember;
 use fsl_foundation::Code;
-use fsl_semantics::library::LibraryName;
 
 pub mod package;
 use filament_contract_model::CheckedRefinementInternal;
@@ -157,43 +156,7 @@ impl ByteProvisionExt for ByteProvision {
             .collect()
     }
 }
-
-/// One entry of the package reference's `dependencies` (FSpec FR-323,
-/// ADR-015 D-4): a dependency of the proved package, with its own lock
-/// `sources`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DependencyEntry {
-    identity: LibraryName,
-    sources: Vec<DefinitionSourceRef>,
-    refinement_internals: Option<Vec<CheckedRefinementInternal>>,
-}
-
-/// Assemble a dependency after the request decoder validates its identity.
-#[doc(hidden)]
-pub fn decoded_dependency(
-    identity: LibraryName,
-    sources: Vec<DefinitionSourceRef>,
-    refinement_internals: Option<Vec<CheckedRefinementInternal>>,
-) -> DependencyEntry {
-    DependencyEntry { identity, sources, refinement_internals }
-}
-
-impl DependencyEntry {
-    /// The library identity.
-    pub fn identity(&self) -> &LibraryName {
-        &self.identity
-    }
-    /// The dependency's own lock `sources`.
-    pub fn sources(&self) -> &[DefinitionSourceRef] {
-        &self.sources
-    }
-    /// The optional internal-step lists supplied for this dependency.
-    pub fn refinement_internals(&self) -> Option<&[CheckedRefinementInternal]> {
-        self.refinement_internals.as_deref()
-    }
-}
-
-/// A [`DependencyEntry`] in wire-packet shape: `identity`,
+/// A dependency entry in wire-packet shape: `identity`,
 /// and its source references.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DependencyEntryWire {

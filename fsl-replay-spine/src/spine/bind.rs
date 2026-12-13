@@ -13,7 +13,7 @@
 
 use crate::spine::lifecycle::AdmittedModelsExt as _;
 use filament_contract_model::{
-    CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageEvidence,
+    CheckedNodeId, CheckedPackageEvidence,
     CheckedPackageV2, CheckedParameterDeclarationError,
     CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError,
     CheckedScalarOperandRange,
@@ -35,7 +35,7 @@ use super::call::{
 use super::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
 use crate::spine::call_site::value_identity::callable_parameter_keys;
 use crate::execute::scalar_site::walk::{applies, in_body};
-use crate::scalar::operator::ScalarOperator;
+use crate::scalar::operator::{CatalogOperator as _, ScalarOperator};
 
 /// The scalar claim's location (FR-357 Inputs, operator level).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -280,7 +280,8 @@ use super::call::call_run as fault;
 ///
 /// `Err` is [`super::run`]'s own refusal for the call's admission, and its
 /// internal failure. `cancel` is polled as [`super::run`] polls it.
-pub fn bind_scalar_operands(
+#[implements("FR-367-AC-5")]
+pub fn bind_scalar_operands<W: super::SourceWriter>(
     admitted: &CheckedPackageV2,
     models: &AdmittedModels,
     checked: &CheckedUnit,
@@ -303,7 +304,7 @@ pub fn bind_scalar_operands(
         models,
         checked: checked.package(),
     };
-    match bind(&package, call, occurrence, environment, cancel) {
+    match bind::<W>(&package, call, occurrence, environment, cancel) {
         Ok(bound) => Ok(BindOutcome::Bound(bound)),
         Err(Halt::Refused(refusal)) => Ok(BindOutcome::Refused(refusal)),
         Err(Halt::Run(refusal)) => Err(refusal),
@@ -323,7 +324,7 @@ struct Package<'a> {
 );
 
 #[implements("FR-650-AC-24")]
-fn bind(
+fn bind<W: super::SourceWriter>(
     package: &Package<'_>,
     call: &Call,
     occurrence: &ScalarOccurrence,
@@ -356,7 +357,7 @@ fn bind(
         types,
         cancel,
     )?;
-    let (application, origin) = locate(checked, package.graph, call, occurrence)?;
+    let (application, origin) = locate::<W>(checked, package.graph, call, occurrence)?;
     let operands = package
         .admitted
         .scalar_application_operands(&application, &origin)
@@ -413,7 +414,8 @@ fn supplied_positions(parameters: &[(String, ValueType)], call: &Call) -> Vec<us
 /// Check `occurrence` as FR-357's operator entry checks a claim's scalar
 /// node, in the order FR-367 Behavior 2 states.
 #[ix_trace_rs::string_edge]
-fn locate(
+#[implements("FR-367-AC-5")]
+fn locate<W: super::SourceWriter>(
     checked: &CheckedPackage,
     wire: &WireGraph,
     call: &Call,
@@ -462,10 +464,7 @@ fn locate(
                 if *function == call.function)
         })
         .ok_or_else(absent)?;
-    let checked_origin = CheckedOccurrence {
-        role: CheckedOccurrenceRole::from_wire(origin.role().as_str()).ok_or_else(absent)?,
-        ordinal: origin.ordinal(),
-    };
+    let checked_origin = W::checked_occurrence(origin).ok_or_else(absent)?;
     let application = wire.wire_id(&node).map_err(|_| not_a_node())?;
     Ok((application, checked_origin))
 }

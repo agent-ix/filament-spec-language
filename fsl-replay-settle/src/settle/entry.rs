@@ -35,8 +35,78 @@ use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::json::MAX_COUNT;
-use super::key::ClaimKind;
+/// FR-290's closed capability-kind vocabulary (`filament.capability-kind/v1`).
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum ClaimKind {
+    /// `value-validity`.
+    ValueValidity,
+    /// `operation-contract`.
+    OperationContract,
+    /// `finite-replay`.
+    FiniteReplay,
+    /// `temporal-satisfaction`.
+    TemporalSatisfaction,
+    /// `global-conformance`.
+    GlobalConformance,
+    /// `monitorability`.
+    Monitorability,
+    /// `local-projection`.
+    LocalProjection,
+    /// `refinement`.
+    Refinement,
+    /// `realizability`.
+    Realizability,
+    /// `composition`.
+    Composition,
+    /// `probabilistic-satisfaction`.
+    ProbabilisticSatisfaction,
+    /// `schedulability`.
+    Schedulability,
+}
+
+impl ClaimKind {
+    /// Every kind.
+    pub const ALL: [Self; 12] = [
+        Self::ValueValidity,
+        Self::OperationContract,
+        Self::FiniteReplay,
+        Self::TemporalSatisfaction,
+        Self::GlobalConformance,
+        Self::Monitorability,
+        Self::LocalProjection,
+        Self::Refinement,
+        Self::Realizability,
+        Self::Composition,
+        Self::ProbabilisticSatisfaction,
+        Self::Schedulability,
+    ];
+
+    /// The kind's wire spelling.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ValueValidity => "value-validity",
+            Self::OperationContract => "operation-contract",
+            Self::FiniteReplay => "finite-replay",
+            Self::TemporalSatisfaction => "temporal-satisfaction",
+            Self::GlobalConformance => "global-conformance",
+            Self::Monitorability => "monitorability",
+            Self::LocalProjection => "local-projection",
+            Self::Refinement => "refinement",
+            Self::Realizability => "realizability",
+            Self::Composition => "composition",
+            Self::ProbabilisticSatisfaction => "probabilistic-satisfaction",
+            Self::Schedulability => "schedulability",
+        }
+    }
+
+    /// The kind `text` spells.
+    #[ix_trace_rs::string_edge]
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == text)
+    }
+}
+/// The largest FR-331 count, 2^53 - 1.
+pub const MAX_COUNT: u64 = (1 << 53) - 1;
 use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
 use fsl_replay_base::outcome::recording::{
     is_recording_result_entry, is_recording_result_member, read_recording_result_entry,
@@ -45,10 +115,11 @@ use fsl_replay_base::outcome::recording_vocabulary::{OutcomeReadError, Recording
 use fsl_replay_certificate_check::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_certification, read_plugin_inconclusive_cause,
 };
-use fsl_replay_base::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{
     child, name_order, Certification, DeclineCode, InconclusiveCause,
-    PluginResultRefusal, ProofBasis, ProofRefusalCause, TerminalRecord, TerminalValue,
+    PluginResultRefusal, ProofBasis, ProofRefusalCause, TerminalValue,
     UnavailabilityCause, ValueFault,
 };
 use fsl_replay_base::result::terminal_data::{IncompleteCause, IdleTailUndecided};
@@ -1754,9 +1825,9 @@ mod byte_certification_tests {
                 Some(Certification::Certified)
             );
             let source = if shared {
-                let (parts, value) = entry.record.into_parts();
-                let source = Arc::new(value);
-                entry.record = parts.with_value(TerminalValue::Shared(Arc::clone(&source)));
+                let mut owner = fsl_replay_base::proof_result::read_proof_cap_fixtures::owner(65_536);
+                let (record, source) = entry.record.try_share_value(&mut owner).expect("share proof");
+                entry.record = record;
                 Some(source)
             } else {
                 None

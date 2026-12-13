@@ -141,7 +141,7 @@ fn symmetry_permutes_each_timer_with_its_clock() {
     .expect("the fixture native construction succeeds");
     assert!(
         matches!(
-            record.value.native_value(),
+            record.value().native_value(),
             TerminalValue::Proved {
                 basis: ProofBasis::Reduced { .. },
                 certification: fsl_replay::Certification::Uncertified,
@@ -385,7 +385,7 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
         |_, _owner| panic!("no counterexample"),
     )
     .expect("the fixture native construction succeeds");
-    let TerminalValue::Unsupported(cause) = record.value.native_value() else {
+    let TerminalValue::Unsupported(cause) = record.value().native_value() else {
         panic!("expected V-8, got {record:?}");
     };
     assert!(matches!(
@@ -530,7 +530,7 @@ fn symmetry_admission_is_judged_before_the_search() {
     .expect("the fixture native construction succeeds");
     assert!(
         matches!(
-            record.value.native_value(),
+            record.value().native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::SymmetryBroken { .. })
         ),
         "{record:?}"

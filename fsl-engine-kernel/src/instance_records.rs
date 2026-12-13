@@ -41,7 +41,7 @@ use ix_trace_rs::implements;
 
 use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceRecordStep, InstanceVerdict};
 use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
-use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalRecord, TerminalValue};
+use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
 
 /// A record whose terminal value participates in FR-621 instance selection.
 pub trait InstanceRecord {
@@ -66,7 +66,7 @@ impl InstanceRecord for StateGraphRecord {
     }
 }
 
-impl InstanceRecord for TerminalRecord {
+impl<A> InstanceRecord for fsl_replay_base::proof_result::TerminalStorage<A> {
     fn terminal_value(&self) -> &TerminalValue {
         self.value()
     }

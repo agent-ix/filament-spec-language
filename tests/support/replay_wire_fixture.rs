@@ -3,7 +3,8 @@
 //! Original private replay wire input shared by frame and temporal tests.
 use fsl_replay_base::request::StateEnvironment;
 use fsl_replay_base::target::ReplayTarget;
-use fsl_replay_base::witness::{ReplaySource, Witness};
+use fsl_replay_base::result::ReplaySource;
+use fsl_replay_base::witness::Witness;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_spine::spine::default_accounting;
 use fsl_semantics::model::observation::DocumentRef;

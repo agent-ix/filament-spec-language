@@ -6,15 +6,15 @@ use fsl_eval::simulation::SubjectTransition;
 use fsl_foundation::budget::VerdictCancellation;
 use ix_trace_rs::implements;
 
-use crate::model_check::counterexample::TemporalCounterexample;
-use crate::model_check::outcome::RunStats;
-use crate::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel, Truth};
-use crate::proof_result::{
+use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
+use fsl_replay_base::model_check::outcome::RunStats;
+use fsl_replay_base::proof_result::verdict_label::{CertificateChecker, Execution, ResultLabel, Truth};
+use fsl_replay_base::proof_result::{
     RecordWarnings, SettlementBasis, StatedInstanceBound, StatedMemoryBound, TerminalValue,
 };
-use crate::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-use crate::result::wire::fairness::StrongFairnessHint;
-use crate::shared_wire::diagnostic::RecordedDiagnosticStream;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::wire::fairness::StrongFairnessHint;
+use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 
 /// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
 /// of this crate construct one, so a `refuted` record always came from a
@@ -76,8 +76,7 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = Recorded
 }
 
 /// Internal operations on [`ModelCheckRecord`] used by higher replay layers.
-#[doc(hidden)]
-pub trait ModelCheckRecordExt<T: SubjectTransition, D>: Sized {
+pub(crate) trait ModelCheckRecordExt<T: SubjectTransition, D>: Sized {
     /// Consume a settlement when only its terminal value remains relevant.
     fn into_value(self) -> TerminalValue;
 }
@@ -102,8 +101,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
     clippy::too_many_arguments,
     reason = "Store the original record fields without a second parts representation"
 )]
-#[doc(hidden)]
-pub fn model_record_from_parts<T: SubjectTransition, D>(
+pub(crate) fn model_record_from_parts<T: SubjectTransition, D>(
     canonical_refusal: Option<fsl_foundation::diagnostic::EncodingRefusal>,
     value: TerminalValue,
     label: ResultLabel,
@@ -148,16 +146,15 @@ pub fn model_record_from_parts<T: SubjectTransition, D>(
 }
 
 /// Read the stored snapshot without observing cancellation again.
-#[doc(hidden)]
-pub fn model_record_cancellation<T: SubjectTransition, D>(
+pub(crate) fn model_record_cancellation<T: SubjectTransition, D>(
     record: &ModelCheckRecord<T, D>,
 ) -> Option<VerdictCancellation> {
     record.verdict_cancellation
 }
 
 /// Store the snapshot captured by the upper verdict boundary.
-#[doc(hidden)]
-pub fn store_model_record_cancellation<T: SubjectTransition, D>(
+#[implements("FR-226-AC-13")]
+pub(crate) fn store_model_record_cancellation<T: SubjectTransition, D>(
     record: &mut ModelCheckRecord<T, D>,
     snapshot: Option<VerdictCancellation>,
 ) {

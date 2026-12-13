@@ -23,6 +23,7 @@ use crate::settle::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
 };
 use fsl_replay_base::proof_result::*;
+use crate::TerminalRecord;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_engine::execute::{process_provider_obligation, BoundEntries};
 use fsl_replay_base::limits::CallerLimits;
@@ -840,7 +841,7 @@ fn tc_774_refusal_diagnostics_carry_the_table_codes() {
                 "{message}"
             );
         }
-        let record = refusal.record(RequestIndex::new(3), plugin());
+        let record: TerminalRecord = refusal.record(RequestIndex::new(3), plugin());
         assert!(matches!(record.value(), TerminalValue::Failed));
         assert_eq!(record.backend(), Some(&plugin()));
     }
@@ -1311,7 +1312,7 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
         ),
         (refusal, "invalid_runtime_input", "duplicate-member"),
     ] {
-        let record = refusal.record(RequestIndex::new(0), plugin());
+        let record: TerminalRecord = refusal.record(RequestIndex::new(0), plugin());
         assert!(matches!(record.value(), TerminalValue::Failed));
         assert_eq!(record.backend(), Some(&plugin()));
         let diagnostic = refusal.diagnostic(0);

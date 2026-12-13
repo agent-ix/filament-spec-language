@@ -222,35 +222,9 @@ pub struct ProbabilityWitnessPath {
     pub steps: Vec<ProbabilityWitnessStep>,
 }
 
-/// A bounded, canonical subsystem certificate carried as unchecked evidence.
-#[derive(Clone, Debug)]
-pub struct ProbabilitySubsystemCertificate {
-    bytes: Box<[u8]>,
-}
-
-impl ProbabilitySubsystemCertificate {
-    /// Canonical certificate bytes, independently checked again by native replay.
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
-    }
-}
-
-/// Internal operations on [`ProbabilitySubsystemCertificate`] used by higher replay layers.
-#[doc(hidden)]
-pub trait ProbabilitySubsystemCertificateExt: Sized {
-    /// Wrap the canonical bytes a `from_*` constructor admitted or wrote.
-    fn from_canonical_bytes(bytes: Box<[u8]>) -> Self;
-}
-
-impl ProbabilitySubsystemCertificateExt for ProbabilitySubsystemCertificate {
-    fn from_canonical_bytes(bytes: Box<[u8]>) -> Self {
-        Self { bytes }
-    }
-}
-
 /// Typed path-set evidence for one exact checked claim and binding.
 #[derive(Clone, Debug)]
-pub struct ProbabilisticCounterexample {
+pub struct ProbabilisticCounterexample<C> {
     /// The checked claim occurrence, including its owning package identity.
     pub item: ObligationIdentity,
     /// The claim's object binding, absent for an unbound claim.
@@ -267,14 +241,14 @@ pub struct ProbabilisticCounterexample {
     pub paths: Vec<ProbabilityWitnessPath>,
     /// A mean, long-run, expected-reward or event-avoidance subsystem
     /// certificate; mutually exclusive with paths.
-    pub subsystem: Option<Box<ProbabilitySubsystemCertificate>>,
+    pub subsystem: Option<Box<C>>,
 }
 
 /// Untrusted path and the exact pre-read location it claims is undefined.
 #[derive(Clone, Debug)]
-pub struct ProbabilityUndefinedWitness {
+pub struct ProbabilityUndefinedWitness<C> {
     /// Exactly one positive-probability path, with its scheduler and binding.
-    pub path: ProbabilisticCounterexample,
+    pub path: ProbabilisticCounterexample<C>,
     /// First undefined evaluation, including predicate locus and position.
     pub evaluation: UndefinedEvaluation,
     /// Complete product key before the failing observation advances control.

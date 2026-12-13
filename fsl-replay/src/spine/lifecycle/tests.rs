@@ -5002,7 +5002,18 @@ fn library_packages_are_charged_as_each_is_emitted() {
     );
     let cancel = Cancel::new();
     let packages = fsl_model_intake::package_input([]).expect("no model packages");
-    let run = |external_package_bytes| {
+    let run = |bound: Option<u64>| {
+        let spent = std::cell::Cell::new(0u128);
+        let charge = |length: usize| {
+            let total = spent.get().saturating_add(length as u128);
+            spent.set(total);
+            match bound {
+                Some(max) if total > u128::from(max) => Err(LimitExceeded::new(
+                    Setting::ReplayInputBytes, max, total,
+                )),
+                _ => Ok(()),
+            }
+        };
         let parsed = super::parse_for_continuation(
             &request(unit.as_bytes()),
             SourceLimits::default(),
@@ -5031,7 +5042,7 @@ fn library_packages_are_charged_as_each_is_emitted() {
                 &cancel,
             ),
             super::CheckControls {
-                external_package_bytes,
+                external_package_bytes: bound.map(|_| &charge as &dyn Fn(usize) -> Result<(), LimitExceeded>),
                 ..Default::default()
             },
         )
@@ -5055,7 +5066,7 @@ fn library_packages_are_charged_as_each_is_emitted() {
 
     super::UNIT_FINISHES.with(|finishes| finishes.set(0));
     let Err(StageFailure::Limit(limit)) =
-        run(Some(super::ExternalPackageBytes { spent: 0, bound: 0 }))
+        run(Some(0))
     else {
         panic!("the allowance refuses the first library package");
     };
@@ -5073,9 +5084,6 @@ fn library_packages_are_charged_as_each_is_emitted() {
     );
 
     // Room for exactly the closure's packages admits it.
-    run(Some(super::ExternalPackageBytes {
-        spent: 0,
-        bound: total as u64,
-    }))
+    run(Some(total as u64))
     .expect("an allowance equal to the packages admits the closure");
 }

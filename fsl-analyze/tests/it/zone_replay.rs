@@ -436,7 +436,7 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
     );
     assert!(
         matches!(
-            record.value.native_value(),
+            record.value().native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
         ),
         "{record:?}"
@@ -477,7 +477,7 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
         },
         Ok(settlement),
     );
-    assert!(record.value.incomplete_cause().is_some(), "{record:?}");
+    assert!(record.value().incomplete_cause().is_some(), "{record:?}");
 
     let at_bound = stalled(&world, exact(1, 1));
     assert_reproduced(
@@ -505,10 +505,10 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(record.basis, SettlementBasis::ClosedScope);
+    assert_eq!(record.basis(), SettlementBasis::ClosedScope);
 }
 
 /// `Lock` with `ping` resetting `x` when `resets`.
@@ -633,21 +633,21 @@ fn each_timed_verdict_row_settles_as_stated() {
     // V-1.
     let record = settle_proof(&proof, Default::default());
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::ZoneCertified,
             certification: fsl_replay::Certification::Certified,
         }
     ));
     assert_eq!(
-        (record.label, record.basis, record.value.category()),
+        (record.label(), record.basis(), record.value().category()),
         (
             ResultLabel::Proved,
             SettlementBasis::ClosedScope,
             Category::Success
         )
     );
-    assert_eq!(record.method, "zone-certified");
+    assert_eq!(record.method(), "zone-certified");
     // V-6, a rejected certificate.
     let mut missing_initials = proof.clone();
     let ZoneCheckOutcome::Holds { certificate, .. } = &mut missing_initials else {
@@ -658,7 +658,7 @@ fn each_timed_verdict_row_settles_as_stated() {
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule: actual_rule,
         at,
-    }) = record.value.native_value()
+    }) = record.value().native_value()
     else {
         panic!("the original certificate rejection is retained");
     };
@@ -668,7 +668,7 @@ fn each_timed_verdict_row_settles_as_stated() {
         CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Initials)
     ));
     assert_eq!(
-        (record.label, record.basis, record.value.category()),
+        (record.label(), record.basis(), record.value().category()),
         (
             ResultLabel::Inconclusive,
             SettlementBasis::Unsettled,
@@ -681,14 +681,14 @@ fn each_timed_verdict_row_settles_as_stated() {
         ..Default::default()
     });
     assert!(matches!(
-        record.value.incomplete_cause(),
+        record.value().incomplete_cause(),
         Some(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::CertificateMaxEdges,
             value: 1,
             required: None,
         })
     ));
-    assert_eq!(record.value.category(), Category::Incomplete);
+    assert_eq!(record.value().category(), Category::Incomplete);
 
     // V-4: a reproduced formula counterexample.
     let three = rpc(3);
@@ -703,18 +703,18 @@ fn each_timed_verdict_row_settles_as_stated() {
         Ok(reproduced),
     );
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Refuted
     ));
     assert_eq!(
-        (record.label, record.basis, record.value.category()),
+        (record.label(), record.basis(), record.value().category()),
         (
             ResultLabel::Refuted,
             SettlementBasis::DecisiveCounterexample,
             Category::Violation
         )
     );
-    assert!(record.counterexample.is_some());
+    assert!(record.counterexample().is_some());
     // V-6: a replay that settles inconclusive, and one that refuses.
     let cause = DisagreementCause::NoValue {
         proved: fsl_replay::ReplayResultVerdict::from_category(Category::Violation),
@@ -728,7 +728,7 @@ fn each_timed_verdict_row_settles_as_stated() {
     let TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
         proved,
         replayed,
-    })) = record.value.native_value()
+    })) = record.value().native_value()
     else {
         panic!("the original no-value replay disagreement is retained");
     };
@@ -748,10 +748,10 @@ fn each_timed_verdict_row_settles_as_stated() {
         Err(refused),
     );
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
     ));
-    assert!(record.counterexample.is_none());
+    assert!(record.counterexample().is_none());
     // A cancelled run.
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
@@ -766,11 +766,11 @@ fn each_timed_verdict_row_settles_as_stated() {
     .expect("the fixture native construction succeeds");
     assert!(
         matches!(
-            record.value.incomplete_cause(),
+            record.value().incomplete_cause(),
             Some(IncompleteCause::Cancelled { .. })
         ),
         "{:?}",
-        record.value
+        record.value()
     );
 
     // The success bases.
@@ -830,10 +830,10 @@ fn a_timed_refutation_settles_through_its_replay() {
     };
     let record = settle_with(&refuted);
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
+    assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
     let ZoneCheckOutcome::Violated {
         counterexample,
         stats,
@@ -851,10 +851,10 @@ fn a_timed_refutation_settles_through_its_replay() {
     };
     let record = settle_with(&tampered);
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
     ));
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
 
     let locked = strict("> 3");
     let outcome = time_lock_item(&locked);
@@ -873,13 +873,13 @@ fn a_timed_refutation_settles_through_its_replay() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(record.basis, SettlementBasis::ClosedScope);
+    assert_eq!(record.basis(), SettlementBasis::ClosedScope);
     assert_eq!(
         record
-            .counterexample
+            .into_counterexample()
             .map(|counterexample| counterexample.kind),
         Some(CounterexampleKind::TimeLock)
     );
@@ -912,7 +912,7 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         Err(fault()),
     );
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoAdmittedBehaviour)
     ));
 
@@ -936,14 +936,14 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         |_, _output_owner| Err(fault()),
     )
     .expect("the unsupported item settles without native construction failure");
-    assert_eq!(record.label, ResultLabel::Unsupported);
+    assert_eq!(record.label(), ResultLabel::Unsupported);
     let TerminalValue::Unsupported(UnavailabilityCause::PunctualInterval { span: actual }) =
-        record.value.native_value()
+        record.value().native_value()
     else {
         panic!("the punctual interval is unsupported");
     };
     assert_eq!(*actual, span);
-    assert_eq!(record.value.category(), Category::Unsupported);
+    assert_eq!(record.value().category(), Category::Unsupported);
 
     let tight = ZoneCheckLimits {
         max_symbolic_states: 2,
@@ -956,7 +956,7 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         Err(fault()),
     );
     let limit = record
-        .value
+        .value()
         .incomplete_cause()
         .expect("the original budget stop");
     assert!(matches!(
@@ -1000,15 +1000,15 @@ fn an_undefined_timed_evaluation_settles_refuted() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Refuted
     ));
     assert_eq!(
-        (record.basis, record.value.category()),
+        (record.basis(), record.value().category()),
         (SettlementBasis::DecisiveCounterexample, Category::Violation)
     );
     let Some(CounterexampleKind::UndefinedEvaluation(undefined)) = record
-        .counterexample
+        .into_counterexample()
         .map(|counterexample| counterexample.kind)
     else {
         panic!("an undefined evaluation");
@@ -1027,7 +1027,7 @@ fn an_undefined_timed_evaluation_settles_refuted() {
         Err(fault()),
     );
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoAdmittedBehaviour)
     ));
 }
@@ -1053,7 +1053,7 @@ fn a_window_short_of_data_settles_inconclusive() {
         Err(fault()),
     );
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)
     ));
 }
@@ -1462,11 +1462,11 @@ fn the_remaining_timed_rows_settle_as_stated() {
                 Err(fault()),
         );
         assert!(matches!(
-            (record.value).native_value(),
+            (record.value()).native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::LassoNotConcretized)
         ));
         assert_eq!(
-            (record.label, record.basis, record.value.category()),
+            (record.label(), record.basis(), record.value().category()),
             (
                 ResultLabel::Inconclusive,
                 SettlementBasis::Unsettled,
@@ -1490,7 +1490,7 @@ fn the_remaining_timed_rows_settle_as_stated() {
         }),
     );
     assert!(matches!(
-        (record.value).incomplete_cause(),
+        (record.value()).incomplete_cause(),
         Some(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
@@ -1499,10 +1499,10 @@ fn the_remaining_timed_rows_settle_as_stated() {
     ));
     assert_eq!(
         (
-            record.label,
-            record.execution,
-            record.basis,
-            record.value.category()
+            record.label(),
+            record.execution(),
+            record.basis(),
+            record.value().category()
         ),
         (
             ResultLabel::Failed,
@@ -1538,11 +1538,11 @@ fn the_remaining_timed_rows_settle_as_stated() {
         }),
     );
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Refuted
     ));
     assert_eq!(
-        (record.label, record.basis, record.value.category()),
+        (record.label(), record.basis(), record.value().category()),
         (
             ResultLabel::Refuted,
             SettlementBasis::DecisiveCounterexample,
@@ -1757,7 +1757,7 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
         Err(fault()),
     );
     assert!(matches!(
-        (record.value).incomplete_cause(),
+        (record.value()).incomplete_cause(),
         Some(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxClocks,
             value: 1,

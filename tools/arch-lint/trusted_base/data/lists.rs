@@ -581,7 +581,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 
 pub(super) const CODEC: &[(&str, &str)] = &[
     (
-        "fsl_replay_base::exact_probabilistic::ProbabilitySubsystemCertificate::from_canonical_bytes",
+        "fsl_replay_certificate_check::probability_certificate::witness::ProbabilitySubsystemCertificate::from_canonical_bytes",
         "C-2",
     ),
     (

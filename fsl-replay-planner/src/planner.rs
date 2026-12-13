@@ -5,7 +5,7 @@
 //! premise results it carries.
 //!
 //! The module is layer 6 `fsl-replay` (ADR-011 section 6.1), because it reads
-//! FR-331 result entries into [`TerminalRecord`](fsl_replay_base::proof_result::TerminalRecord)s,
+//! FR-331 result entries into [`TerminalRecord`](fsl_replay_settle::TerminalRecord)s,
 //! which this crate owns (ADR-013 O-24). It reads the checked package for the
 //! package identity and the declaration a request names, and nothing else of
 //! it.
@@ -27,7 +27,7 @@ mod admitted_declaration;
 mod compose;
 mod composition_graph;
 mod declaration;
-mod entry;
+use fsl_replay_settle::settle::entry;
 mod from_admitted;
 mod from_package;
 mod item;

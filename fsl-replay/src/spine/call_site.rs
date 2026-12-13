@@ -13,7 +13,8 @@ mod tests {
     use crate::request::decoder::ReplayRequestWire;
     use crate::request::StateEnvironment;
     use crate::spine::DependencyInput;
-    use crate::witness::{CanonicalAssignment, ReplaySource};
+    use fsl_replay_base::result::ReplaySource;
+    use crate::witness::CanonicalAssignment;
     use fsl_foundation::QualifiedName;
 
     /// The TC-452 fixture unit `F`: one function `f` of one parameter `x`.
