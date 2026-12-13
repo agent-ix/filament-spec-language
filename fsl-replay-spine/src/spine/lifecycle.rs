@@ -2450,8 +2450,13 @@ pub fn package_with_temporal_selections_and_probe(
                     .probe(&probe)
                     .protocol_results())?;
             if let Some(emission) = produced.emission() {
-                output.set((package.checker_record().source_use_identity(), emission.package().clone()))
-                    .map_err(|_| pkg::EmitRefusal::SourceUseContextChanged)?;
+                let source_output = (
+                    package.checker_record().source_use_identity(),
+                    emission.package().clone(),
+                );
+                if output.set(source_output).is_err() {
+                    return Err(pkg::EmitRefusal::SourceUseContextChanged);
+                }
             }
             Ok(produced.into())
         },

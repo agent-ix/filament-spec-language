@@ -17,7 +17,13 @@
 //! named type that wraps a string is not judged, and a module path given by
 //! `#[cfg_attr(…, path = …)]` is not followed.
 
-use std::{collections::BTreeMap, fs, ops::ControlFlow, path::Path, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    ops::ControlFlow,
+    path::Path,
+    rc::Rc,
+};
 
 use filament_walk::{walk, Children, Walk};
 use ix_trace_rs::implements;
@@ -183,8 +189,9 @@ impl Resolver<'_> {
         let mut types = Types {
             resolver: self,
             steps: 0,
+            active_aliases: BTreeSet::new(),
         };
-        match walk(&mut types, (ty.clone(), Rc::clone(bindings))) {
+        match walk(&mut types, (ty.clone(), Rc::clone(bindings), None)) {
             ControlFlow::Continue(()) => Ok(false),
             ControlFlow::Break(Ending::Found) => Ok(true),
             ControlFlow::Break(Ending::Limit) => Err(AliasLimit),
@@ -202,8 +209,14 @@ impl Resolver<'_> {
         let mut results = Results {
             resolver: self,
             steps: 0,
+            active_aliases: BTreeSet::new(),
         };
-        let root = (path.clone(), segment.clone(), Rc::<Bindings>::default());
+        let root = (
+            path.clone(),
+            segment.clone(),
+            Rc::<Bindings>::default(),
+            None,
+        );
         match walk(&mut results, root) {
             ControlFlow::Continue(()) => Ok(false),
             ControlFlow::Break(Ending::Found) => Ok(true),
@@ -228,39 +241,46 @@ enum Ending {
 struct Types<'r, 'a> {
     resolver: &'r Resolver<'a>,
     steps: usize,
+    active_aliases: BTreeSet<usize>,
 }
 
 impl Walk for Types<'_, '_> {
-    type Node = (syn::Type, Rc<Bindings>);
-    type Frame = ();
+    type Node = (syn::Type, Rc<Bindings>, Option<usize>);
+    type Frame = Option<usize>;
     type Stop = Ending;
 
     fn enter(
         &mut self,
-        (ty, bindings): Self::Node,
+        (ty, bindings, alias): Self::Node,
         children: &mut Children<'_, Self::Node>,
-    ) -> ControlFlow<Ending> {
+    ) -> ControlFlow<Ending, Self::Frame> {
+        if let Some(alias) = alias {
+            if !self.active_aliases.insert(alias) {
+                return ControlFlow::Continue(None);
+            }
+        }
+        let frame = alias;
         match ty {
-            syn::Type::Reference(inner) => children.push((*inner.elem, bindings)),
-            syn::Type::Paren(inner) => children.push((*inner.elem, bindings)),
-            syn::Type::Group(inner) => children.push((*inner.elem, bindings)),
-            syn::Type::Array(inner) => children.push((*inner.elem, bindings)),
-            syn::Type::Slice(inner) => children.push((*inner.elem, bindings)),
+            syn::Type::Reference(inner) => children.push((*inner.elem, bindings, None)),
+            syn::Type::Paren(inner) => children.push((*inner.elem, bindings, None)),
+            syn::Type::Group(inner) => children.push((*inner.elem, bindings, None)),
+            syn::Type::Array(inner) => children.push((*inner.elem, bindings, None)),
+            syn::Type::Slice(inner) => children.push((*inner.elem, bindings, None)),
             syn::Type::Tuple(tuple) => children.extend(
                 tuple
                     .elems
                     .into_iter()
-                    .map(|element| (element, Rc::clone(&bindings))),
+                    .map(|element| (element, Rc::clone(&bindings), None)),
             ),
             syn::Type::Path(path) => {
                 let Some(last) = path.path.segments.last() else {
-                    return ControlFlow::Continue(());
+                    return ControlFlow::Continue(frame);
                 };
                 let arguments = type_arguments(last);
                 if path.path.segments.len() == 1 && arguments.is_empty() {
                     if let Some((bound, outer)) = bindings.0.get(&last.ident.to_string()) {
-                        children.push((bound.clone(), Rc::clone(outer)));
-                        return ControlFlow::Continue(());
+                        children.push((bound.clone(), Rc::clone(outer), None));
+                        return ControlFlow::Continue(frame);
                     }
                 }
                 let name = self.resolver.name(last);
@@ -271,7 +291,7 @@ impl Walk for Types<'_, '_> {
                     children.extend(
                         arguments
                             .into_iter()
-                            .map(|argument| (argument, Rc::clone(&bindings))),
+                            .map(|argument| (argument, Rc::clone(&bindings), None)),
                     );
                 } else if !from_the_standard_library(&path.path) {
                     for alias in self.resolver.aliases(&name, arguments.len()) {
@@ -282,16 +302,20 @@ impl Walk for Types<'_, '_> {
                         children.push((
                             alias.body.clone(),
                             Bindings::of(alias, &arguments, &bindings),
+                            Some(alias as *const Alias as usize),
                         ));
                     }
                 }
             }
             _ => {}
         }
-        ControlFlow::Continue(())
+        ControlFlow::Continue(frame)
     }
 
-    fn exit(&mut self, (): ()) -> ControlFlow<Ending> {
+    fn exit(&mut self, alias: Self::Frame) -> ControlFlow<Ending> {
+        if let Some(alias) = alias {
+            self.active_aliases.remove(&alias);
+        }
         ControlFlow::Continue(())
     }
 }
@@ -300,29 +324,36 @@ impl Walk for Types<'_, '_> {
 struct Results<'r, 'a> {
     resolver: &'r Resolver<'a>,
     steps: usize,
+    active_aliases: BTreeSet<usize>,
 }
 
 impl Walk for Results<'_, '_> {
-    type Node = (syn::Path, syn::PathSegment, Rc<Bindings>);
-    type Frame = ();
+    type Node = (syn::Path, syn::PathSegment, Rc<Bindings>, Option<usize>);
+    type Frame = Option<usize>;
     type Stop = Ending;
 
     fn enter(
         &mut self,
-        (path, segment, bindings): Self::Node,
+        (path, segment, bindings, alias): Self::Node,
         children: &mut Children<'_, Self::Node>,
-    ) -> ControlFlow<Ending> {
+    ) -> ControlFlow<Ending, Self::Frame> {
+        if let Some(alias) = alias {
+            if !self.active_aliases.insert(alias) {
+                return ControlFlow::Continue(None);
+            }
+        }
+        let frame = alias;
         let name = self.resolver.name(&segment);
         let arguments = type_arguments(&segment);
         if let ("Result", [_, error]) = (name.as_str(), arguments.as_slice()) {
             return match self.resolver.is_string(error, &bindings) {
-                Ok(false) => ControlFlow::Continue(()),
+                Ok(false) => ControlFlow::Continue(frame),
                 Ok(true) => ControlFlow::Break(Ending::Found),
                 Err(AliasLimit) => ControlFlow::Break(Ending::Limit),
             };
         }
         if from_the_standard_library(&path) {
-            return ControlFlow::Continue(());
+            return ControlFlow::Continue(frame);
         }
         for alias in self.resolver.aliases(&name, arguments.len()) {
             if self.steps >= ALIAS_STEPS {
@@ -337,13 +368,17 @@ impl Walk for Results<'_, '_> {
                     body.path.clone(),
                     last.clone(),
                     Bindings::of(alias, &arguments, &bindings),
+                    Some(alias as *const Alias as usize),
                 ));
             }
         }
-        ControlFlow::Continue(())
+        ControlFlow::Continue(frame)
     }
 
-    fn exit(&mut self, (): ()) -> ControlFlow<Ending> {
+    fn exit(&mut self, alias: Self::Frame) -> ControlFlow<Ending> {
+        if let Some(alias) = alias {
+            self.active_aliases.remove(&alias);
+        }
         ControlFlow::Continue(())
     }
 }
