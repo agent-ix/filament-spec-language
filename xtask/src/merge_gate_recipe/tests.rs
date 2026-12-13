@@ -469,12 +469,25 @@ fn exact_and_shared_analyze_paths_include_consumer_integration_filters() {
     for filter in ["monitor_", "timed_", "hyper", "probabilistic"] {
         assert_selects_owner(&recipe, "fsl-analyze", filter);
     }
-    let zone = plan(
-        workspace_root(),
-        &["fsl-analyze/src/zone_check/divergence.rs"],
-    );
-    for filter in ["timed_", "timed_within_200", "timed_within_201"] {
-        assert_selects_owner(&zone, "fsl-analyze", filter);
+    for path in [
+        "fsl-engine-zone/src/zone_check/divergence.rs",
+        "fsl-engine-zone/src/zone_check.rs",
+        "fsl-analyze/src/zone_check.rs",
+    ] {
+        let zone = plan(workspace_root(), &[path]);
+        for filter in ["timed_", "timed_within_200", "timed_within_201"] {
+            assert_selects_owner(&zone, "fsl-analyze", filter);
+        }
+    }
+    for name in [
+        "zone_search::timed_within_200_preserves_divergence_certificate_and_zone_count",
+        "zone_search::timed_within_201_preserves_divergence_certificate_and_zone_count",
+    ] {
+        assert_eq!(
+            integration_targets_for_exact_filter(workspace_root(), "fsl-analyze", name)
+                .expect("the original divergence/horizon case remains registered"),
+            ["it_zone"],
+        );
     }
 }
 

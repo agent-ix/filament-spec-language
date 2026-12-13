@@ -1153,13 +1153,20 @@ mod tests {
             "pub use external_dep::hidden::*; pub use external_dep::Thing;",
             "mod hidden { pub struct Secret; } pub struct Thing;
 \
+             impl Thing { pub fn shipped_member() {} }
+\
              #[cfg(test)] impl Thing { pub fn test_member() {} }
 \
              #[cfg(any(test, feature = \"test-support\"))] impl Thing { pub fn supported_member() {} }",
         );
         assert!(!accessor_resolves(&api, "sample", "Secret"));
         assert!(!accessor_resolves(&api, "sample", "Thing::test_member"));
-        assert!(accessor_resolves(&api, "sample", "Thing::supported_member"));
+        assert!(!accessor_resolves(
+            &api,
+            "sample",
+            "Thing::supported_member"
+        ));
+        assert!(accessor_resolves(&api, "sample", "Thing::shipped_member"));
     }
 
     #[test]

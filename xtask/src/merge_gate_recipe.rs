@@ -698,8 +698,13 @@ const RULES: &[Rule] = &[
         skips: &[],
         threads: None,
     },
+    replay_module(
+        "fsl-engine-zone/src/zone_check",
+        "fsl-engine-zone",
+        TIMED_CONSUMER,
+    ),
     Rule {
-        prefix: "fsl-analyze/src/zone_check/",
+        prefix: "fsl-analyze/src/zone_check.rs",
         package: Some("fsl-analyze"),
         lib: Some(LibRule::SourceModule),
         it_filters: TIMED_CONSUMER,
