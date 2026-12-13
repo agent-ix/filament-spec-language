@@ -238,15 +238,23 @@ fn check_with_baseline_indexed(
     Ok((report, passed))
 }
 
-/// Return the source package for a crate listed in the package-split plan.
-/// The plan's source path is a crate directory; the package name is its last
-/// component. This scopes cross-crate replacement rows to declared cuts.
+/// Return the frozen parent package for a destination crate.
+/// A crate that is split again can also be its own plan's destination, so
+/// ignore self-source entries and require a unique parent.
 #[implements("FR-060-AC-11")]
 fn extracted_source_package(workspace_root: &Path, package: &str) -> Option<String> {
-    source_split_assignments(workspace_root)
+    let parents = source_split_assignments(workspace_root)
         .into_iter()
-        .find(|assignment| assignment.package == package)
+        .filter(|assignment| {
+            assignment.package == package && assignment.source_package != package
+        })
         .map(|assignment| assignment.source_package)
+        .collect::<BTreeSet<_>>();
+    if parents.len() == 1 {
+        parents.into_iter().next()
+    } else {
+        None
+    }
 }
 
 /// Read destination ownership from the checked-in source split plans.
@@ -2943,9 +2951,9 @@ fn invalid_baseline(line: usize) -> String {
 mod tests {
     use super::{
         check_with_baseline, check_with_origin_and_baseline, engine_homes_replacement_is_planned,
-        has_test_support, planned_owner, replay_base_origin_aliases, replay_replacement_is_planned,
-        replay_split_assignments, same_replacement_item, scan_public_surface,
-        source_split_replacement_is_planned, ApiKey, PlannedSourcePaths,
+        extracted_source_package, has_test_support, planned_owner, replay_base_origin_aliases,
+        replay_replacement_is_planned, replay_split_assignments, same_replacement_item,
+        scan_public_surface, source_split_replacement_is_planned, ApiKey, PlannedSourcePaths,
     };
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
@@ -3241,6 +3249,30 @@ mod tests {
             &wrong_path,
             &source
         ));
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn later_split_source_keeps_its_frozen_parent_for_package_counts() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("file");
+        };
+        write(
+            "spec/architecture/replay-split.toml",
+            "version = 1\nsource = \"fsl-replay/src\"\n[[crates]]\nname = \"envelopes\"\npackage = \"fsl-replay-base\"\nrank = 0\npaths = [\"bounds\"]\n",
+        );
+        write(
+            "spec/architecture/replay-base-split.toml",
+            "version = 1\nsource = \"fsl-replay-base/src\"\n[[crates]]\nname = \"envelopes\"\npackage = \"fsl-replay-base\"\nrank = 0\npaths = [\"bounds\"]\n",
+        );
+
+        assert_eq!(
+            extracted_source_package(root.path(), "fsl-replay-base"),
+            Some("fsl-replay".to_owned())
+        );
     }
 
     #[test]
