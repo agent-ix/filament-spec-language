@@ -481,7 +481,7 @@ fn package_owned_unit_and_type_argument_keep_their_meaning_under_importer_aliase
                 ("Measure", "3 Accounts::s = 3 Accounts::s"),
                 (
                     "FoldMeasure",
-                    "fold<Accounts::MeasureType>(acc, x in sequence[true]: acc, identity: 0 Accounts::s) = 0 Accounts::s",
+                    "fold<Accounts::MeasureType>(acc, x in (let xs: Sequence<Boolean>[1, 1] = sequence[true] in xs): acc, identity: 0 Accounts::s) = 0 Accounts::s",
                 ),
             ],
             false,
