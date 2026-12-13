@@ -40,15 +40,14 @@ backend (ADR-029 EB-1):
 - `PreparedEntries::unsupported(&self) -> &[(EntrySelection,
   UnsupportedEntry)]` lists the selected entries the backend did not
   prepare, in selection order, each with its cause.
-- `PreparedEntries::call(&self, entry: &QualifiedName, arguments: &[Value],
-  environment: &ObjectEnvironment, limits: &CallLimits, cancel: &Cancel)`
-  has the contract of `CheckedPackageEvaluation::call_supplied` under a
-  supplied-value run built from `limits.supplied` and `cancel`, metered by
-  `limits.accounting`.
+- `PreparedEntries::call(&self, request: PreparedCall<'_>)` has the contract of
+  `CheckedPackageEvaluation::call_supplied`. The request carries the entry,
+  arguments, environment, `CallLimits`, existing live meter, cumulative
+  supplied-value run and caller's cancellation handle.
 - `PreparedEntries::evaluate(&self, clause: &QualifiedName, input:
-  &AdmittedObservations, accounting: &ScalarLimits, cancel: &Cancel)` has the
+  &AdmittedObservations, meter: &mut Meter, cancel: &Cancel)` has the
   contract of `CheckedPackageEvaluation::evaluate_clause` (FR-107) over
-  `input`, metered by `accounting`, returning that `ClauseEvaluation`'s
+  `input`, metered by the caller's existing meter, returning that `ClauseEvaluation`'s
   `evaluation` member.
 - `PreparedEntries::evaluate_clause` takes the same inputs as `evaluate`
   and returns the complete existing `ClauseEvaluation`, including FR-265's
@@ -64,7 +63,7 @@ The seam's types:
 | `EntrySelection` | One entry to prepare. A named entry holds a `NamedEntryKind` (`Function` or `Clause`) with the entry's `QualifiedName`, built by the constructors `EntrySelection::function(name)` and `EntrySelection::clause(name)`: a checked function or a checked state clause by name. An expression entry (FR-279) holds the expression's root `NodeKey` when the checked graph has one, built by `EntrySelection::expression(root)`. `EntrySelection::kind()` gives the `EntryKind` (`Function`, `Clause` or `Expression`). |
 | Function arguments | `&[Value]`: the argument values in parameter order, as `CheckedPackageEvaluation::call` takes them; admitted by the call, not by `prepare`. |
 | Clause input | `&AdmittedObservations`: the observations FR-106 admitted for the named clause (FR-109's `admit` stage), as `evaluate_clause` takes them. A clause reads its objects and values from them and takes no `ObjectEnvironment`. Observations admitted for another clause return the `CallFailure::Input(ObservationsMismatch)` `evaluate_clause` returns. |
-| `CallLimits` | `accounting: ScalarLimits` and `supplied: SuppliedLimits` (FR-277): the meter limits and the supplied-value helper ceilings one `call` runs under. It has no `Default`, because `ScalarLimits` has none (FR-277 Inputs). `evaluate` takes `ScalarLimits` alone: its input is already admitted, so no supplied-value phase applies. |
+| `CallLimits` | `session: SessionLimits`, the live-occurrence bound of one application. The `PreparedCall` separately carries the caller's live `Meter` and cumulative `SuppliedRun` (FR-277), which retain accounting and helper spend across calls. `evaluate` takes the existing meter alone: its input is already admitted, so no supplied-value phase applies. |
 | `PrepareLimits` | `compile_work_units: u64` and `code_bytes: u64`: the translation work and the generated code size one `prepare` may use. Published defaults 16777216 units and 67108864 bytes; setting names `prepare.compile_work_units` and `prepare.code_bytes` (FR-277). The interpreter translates nothing and charges neither. The counters and charge points are in "Prepare charges" below. |
 | `PrepareFailure` | `Limit(LimitExceeded)`, naming the `PrepareLimits` field, its configured value and the counter reached; `Cancelled(CancelCause)`; `Fault(InternalFault)`. It fails the whole `prepare` and has no per-entry variant. |
 | `UnsupportedEntry` | `backend: ExecutionBackendChoice` (FR-296), the backend that did not run the entry, and `cause: UnsupportedCause`. |
@@ -156,6 +155,9 @@ As the trait signatures state.
   that field and its configured value.
 - Each backend's `prepare` and each `PreparedEntries` method shall honour
   `&Cancel` as FR-276 states.
+- Every backend explicitly implements `PreparedEntries::evaluate_expression`.
+  An expression it cannot execute returns the typed `UnsupportedEntry`; the
+  seam supplies no default internal fault for an unimplemented entry route.
 - The `replay` facade shall evaluate through S6a for every request.
 
 ## Acceptance Criteria
@@ -169,21 +171,18 @@ As the trait signatures state.
 | FR-294-AC-5 | `PrepareLimits::default()` has `compile_work_units` 16777216 and `code_bytes` 67108864. A test backend that charges one compile work unit per entry, prepared over three entries with `compile_work_units` 2, returns `PrepareFailure::Limit` naming `prepare.compile_work_units`, configured value 2 and counter 3; with the default it returns `Ok`. The interpreter prepared over the same entries with both fields 0 returns `Ok`. | Test (TC-778) |
 | FR-294-AC-6 | A test backend that follows "Prepare charges", prepared over FR-262-AC-1's `count` alone, records one `compile_work_units` charge per checked body node it translates, each before that node, and one `code_bytes` charge per generated block equal to its byte length, each before the block is kept; with `compile_work_units` one below the body's node count it returns `PrepareFailure::Limit` naming `prepare.compile_work_units` with that bound and the node count as the counter, and with `code_bytes` one below the generated byte total it names `prepare.code_bytes` with the total as the counter; at exactly each count it returns `Ok`. Cancelled with `Requested` from a second thread after the observer has seen 3 charges, it returns `PrepareFailure::Cancelled(Requested)`, no prepared value, and at most one charge after the cancellation. | Test (TC-778) |
 | FR-294-AC-7 | A test backend standing in for `jit` that does not translate `let`, has no representation for `Decimal` and does not implement one checked operation, prepared over three entries whose first untranslatable constructs are, in clause-node order, a `let`, a `Decimal` parameter and an application of that operation, lists them as `Untranslatable { construct: ExpressionForm("let"), location }`, `Untranslatable { construct: ValueType(Decimal), location }` and `Untranslatable { construct: Operation(k), location }`, `k` the operation's node key and each `location` that construct's; an entry with a `let` after the operation application names the operation. | Test (TC-778) |
+| FR-294-AC-8 | Interpreter and every linked execution backend run the same `backend_conformance` cases: required fixed scalar and state-clause results; an object read with its fixed answer or the backend's typed Untranslatable form and location; cancellation before preparation and call; zero and nested session bounds and work exhaustion; typed unsupported selection without fallback. A deliberately faulty backend fails the required scalar case. The suite identifies the actual backend beside each successful evaluation. | Test |
 
-## Dependencies
-
-### Shared backend contract conformance
+## Shared backend contract conformance
 
 The test-support module `backend_conformance` is run by every existing execution
-backend. It verifies fixed common scalar results, a state clause reading an
-admitted object, cancellation before preparation and call, work and live-session
+backend. It verifies fixed common scalar and state-clause results, an object read
+over an admitted object (or its typed unsupported form), cancellation before preparation and call, work and live-session
 bound exhaustion, and unsupported selection as a typed outcome. The suite
 rejects a backend that faults or declines all required common cases. These
 contract cases do not replace FR-563's qualification gate.
 
-| ID | Criteria | Verification |
-| --- | --- | --- |
-| FR-294-AC-8 | Interpreter and every linked execution backend run the same `backend_conformance` cases: required fixed scalar and model/object results; cancellation before preparation and call; zero and nested session bounds and work exhaustion; typed unsupported selection without fallback. A deliberately faulty backend fails the required scalar case. The suite identifies the actual backend beside each successful evaluation. | Test |
+## Dependencies
 
 - ADR-029 EB-1 to EB-3: the seam, checked-only input and the reference.
 - ADR-011 §4, E5, FB-07: construction, the IR reader and replay.

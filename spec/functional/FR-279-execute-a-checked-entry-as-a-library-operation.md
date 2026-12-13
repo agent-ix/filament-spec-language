@@ -75,8 +75,15 @@ pub fn execute(
     request: &ExecuteRequest,
     backends: &SuppliedBackends<'_>,
     limits: &ExecuteLimits,
+    meter: &mut Meter,
+    run: &mut SuppliedRun,
     cancel: &Cancel,
-) -> Result<Evaluation<Value>, CallFailure>;
+) -> Result<Executed, CallFailure>;
+
+pub struct Executed {
+    pub backend: ExecutionBackendChoice,
+    pub evaluation: Evaluation,
+}
 
 pub struct ExecuteRequest {
     pub selection: ExecuteSelection,
@@ -101,9 +108,8 @@ pub enum ExecuteSelection {
 }
 
 pub struct ExecuteLimits {
-    pub accounting: ScalarLimits,
-    pub supplied: SuppliedLimits,
     pub prepare: PrepareLimits,
+    pub session: SessionLimits,
 }
 ```
 
@@ -122,13 +128,12 @@ pub struct ExecuteLimits {
     expression selection.
 - The execution backend the caller chose, `ExecutionBackendChoice`, and the
   backends the caller supplies, `SuppliedBackends` (FR-296).
-- The limits: the accounting limits (`filament_exact::ScalarLimits`), the
-  supplied-value limits (`SuppliedLimits`, FR-277) and the `PrepareLimits`
-  (FR-294). `ScalarLimits` has every member required and no `Default`, so
-  `ExecuteLimits` has no `Default` and the caller supplies `accounting`
-  explicitly (FR-277 Inputs), for example from FR-255's shared accounting
-  table; `SuppliedLimits::default()` and `PrepareLimits::default()` give the
-  other two fields' published defaults.
+- The preparation and evaluator-session bounds in `ExecuteLimits`. It has no
+  `Default`; the caller states both `prepare` and `session` explicitly.
+- The caller's existing live `Meter`, already constructed under the accounting
+  `ScalarLimits`, and cumulative supplied-value `SuppliedRun` (FR-277).
+  `execute` neither replaces nor resets them. `CallLimits` projects the
+  evaluator-session bound into the prepared call.
 - `&Cancel`.
 
 ## Outputs
@@ -152,14 +157,14 @@ chosen backend is not supplied or did not prepare the entry.
   chosen execution backend under `limits.prepare`, the one `PrepareLimits`
   that applies to whichever backend is chosen.
 - For a function selection, the `execute` operation shall call the prepared
-  entry through `PreparedEntries::call` with the arguments, the environment
-  and `CallLimits { accounting: limits.accounting, supplied:
-  limits.supplied }`.
+  entry through `PreparedEntries::call` with a `PreparedCall` holding the
+  arguments, environment, `CallLimits { session: limits.session }`, existing
+  meter, cumulative supplied-value run and caller's cancellation handle.
 - For a clause selection, the `execute` operation shall evaluate the
   prepared clause through `PreparedEntries::evaluate` with the admitted
-  observations and `limits.accounting`; `limits.supplied` bounds supplied-value
-  admission of function arguments only and is not read for a clause, whose
-  input FR-106 has already admitted.
+  observations and existing meter. The supplied-value run bounds admission of
+  function arguments only and is not read for a clause, whose input FR-106 has
+  already admitted.
 - For an expression selection, the `execute` operation shall prepare that
   checked expression, then evaluate it through
   `PreparedEntries::evaluate_expression` with its parameter values, object
@@ -183,13 +188,16 @@ chosen backend is not supplied or did not prepare the entry.
   payload.
 - When the chosen backend is the interpreter, the `execute` operation shall
   return, for a function, what `CheckedPackageEvaluation::call_supplied`
-  returns under a supplied-value run built from `limits.supplied` and the
-  caller's `Cancel` (`CheckedPackage::call` at the default `SuppliedLimits`),
+  returns under the caller's cumulative supplied-value run and live meter,
   and for a clause, the `evaluation` member of what
   `CheckedPackageEvaluation::evaluate_clause` returns for the same clause,
   observations and accounting limits, or its `CallFailure`.
 
 ## Acceptance Criteria
+
+Successful-result comparisons below concern `Executed.evaluation`; the backend
+metadata is checked separately by AC-7. Accounting bounds are those of the
+caller's live meter.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
@@ -197,7 +205,7 @@ chosen backend is not supplied or did not prepare the entry.
 | FR-279-AC-2 | Over FR-109's ConfigVersion unit, for the FR-109-AC-1 healthy-parent and violating-parent requests, `execute` with the interpreter and a clause selection naming `ParentOrder`, with the `AdmittedObservations` FR-106 admits for it from the request's snapshot, returns `Ok` with the `evaluation` member of `CheckedPackageEvaluation::evaluate_clause` for the same clause, observations and accounting limits; FR-100's outcome mapping of that `Evaluation` is `Completed(Boolean(true))` and `Completed(Boolean(false))` respectively, equal to the `Evaluate` disposition `fsl_replay::spine::run_clause` reports for the same request. | Test (TC-760) |
 | FR-279-AC-3 | For each FR-100-AC-1, AC-4 and AC-6 request, the `outcome` member of FR-100's `spine-run-result/1` document equals the rendering of `execute`'s result for the same source, function, arguments and accounting limits. | Test (TC-760) |
 | FR-279-AC-4 | `execute` choosing a supplied test backend standing in for `aot` whose `prepare` returns `PrepareFailure::Limit` naming `prepare.code_bytes` with configured value 1 and counter 2 returns `CallFailure::Limit(PrepareLimitReached { setting: PrepareSetting::CodeBytes, bound: 1, actual: 2 })`, whose `setting.name()` is `prepare.code_bytes`, whose category is incomplete (exit 22) and which is built at the path `filament_eval::PrepareLimitReached`; with one whose `prepare` returns `PrepareFailure::Fault`, `CallFailure::Fault` with the same `InternalFault`. Through `fsl_replay::spine::run` with `RunRequest::execution` with a `Call` choosing `jit` and a supplied test `jit`, a `prepare` parameter whose `code_bytes` is below the entry's generated size returns the incomplete outcome naming `prepare.code_bytes`, and the same call with a `prepare` parameter above it completes, so the parameter reaches the supplied backend. | Test (TC-760) |
-| FR-279-AC-5 | A `compile_fail` doctest that builds `ExecuteLimits` with `..Default::default()` and no `accounting` fails to compile, and a control that states `accounting` explicitly with `SuppliedLimits::default()` and `PrepareLimits::default()` compiles. Over FR-100-AC-4's unit, `execute` with the interpreter for `id(4)` under `supplied.admission_work_units` 0 returns the same `CallFailure::Supplied` that `CheckedPackageEvaluation::call_supplied` returns under a supplied-value run with those `SuppliedLimits`, while the same request under `SuppliedLimits::default()` returns the `Evaluation` of AC-1. | Test (TC-760) |
+| FR-279-AC-5 | A `compile_fail` doctest that builds `ExecuteLimits` with `..Default::default()` or without `session` fails to compile, and a control that states `session` and `prepare` explicitly compiles. Over FR-100-AC-4's unit, `execute` with the interpreter for `id(4)` under a caller-supplied run with `supplied.admission_work_units` 0 returns the same `CallFailure::Supplied` that `CheckedPackageEvaluation::call_supplied` returns under that run, while the same request under a run with `SuppliedLimits::default()` returns the evaluation of AC-1. | Test (TC-760) |
 | FR-279-AC-6 | `execute` accepts a checked expression selection, prepares its checked root as `EntrySelection::Expression` when the graph has a root key, and calls `PreparedEntries::evaluate_expression` with the expression's arguments, environment, accounting and session limits. The interpreter returns the same result as `CheckedPackageEvaluation::evaluate_with_session_limits` for expressions from both `check_expression` and `check_postcondition_expression`; a standalone `pre(...)` returns the FR-403-AC-13 outside-value-family fault. | Test (TC-1121) |
 | FR-279-AC-7 | A successful `execute` on Interpreter and a supplied JIT returns `Executed` naming the selected backend beside the evaluation. The evaluation's FR-286 outcome document remains byte-equal for equal evaluations across backends. A missing JIT returns typed Unsupported without an Executed result or an interpreter run. | Test |
 
