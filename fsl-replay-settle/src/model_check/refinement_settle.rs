@@ -231,6 +231,7 @@ pub fn settle_refinement(
     RefinementRecord,
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
+    admit_transfer_context(certified, output_owner)?;
     let (safety, safety_replay) = settle_refinement_safety_retaining(
         outcome.safety,
         limits,
@@ -281,6 +282,7 @@ pub fn settle_refinement_with_assumption_replay(
     RefinementRecord,
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
+    admit_transfer_context(certified, output_owner)?;
     let (safety, safety_replay) = settle_refinement_safety_with_assumption_replay_retaining(
         outcome.safety,
         limits,
@@ -304,6 +306,37 @@ pub fn settle_refinement_with_assumption_replay(
     let mut settled = refinement_record(safety, liveness, liveness_replay.or(safety_replay));
     retain_transfer_context(&mut settled, certified);
     Ok(settled)
+}
+
+#[implements("FR-1030-AC-13")]
+fn admit_transfer_context(
+    request: &SimulationCertificateRequest<'_>,
+    owner: &mut OutputAdmission,
+) -> Result<(), fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+    use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
+    let SubjectPackage::Source { package, .. } = request.concrete.package else {
+        return Ok(());
+    };
+    if !request.concrete.binding.universes.is_empty() || !request.concrete.proof_bounds.is_empty() {
+        return Ok(());
+    }
+    let graph = package.checker_record();
+    if let Some((_, facts)) = graph
+        .refinements_with_facts()
+        .find(|(refinement, _)| refinement.name() == request.refinement)
+    {
+        if let Some(claim) = facts.requirement_occurrence() {
+            let abstract_initial = match &request.abstract_initial {
+                fsl_replay_base::refinement::vocabulary::AbstractInitial::Snapshots(initial) => {
+                    Some(initial.as_slice())
+                }
+                fsl_replay_base::refinement::vocabulary::AbstractInitial::Mapped => None,
+            };
+            crate::settling::admit_transfer_context(package, claim, &request.concrete.binding.initial, abstract_initial, owner)
+                .map_err(|failure| fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError::RunEndAdmission { failure })?;
+        }
+    }
+    Ok(())
 }
 
 #[implements("FR-1030-AC-13")]

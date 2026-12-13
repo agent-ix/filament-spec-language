@@ -15,6 +15,29 @@ pub struct Authority(());
 pub(crate) type TransferContext =
     fsl_replay_base::proof_result::transfer_context::TransferContext<Authority>;
 
+/// Fund the new context owner and its copied source labels before settlement
+/// consumes the original outcome. Node identities clone admitted shared handles.
+#[implements("FR-1030-AC-13", "FSpec-FR-331-AC-87")]
+pub(crate) fn admit_transfer_context(
+    package: &fsl_package::CheckedPackage,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    initial: &[fsl_semantics::model::observation::DocumentRef],
+    abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<(), fsl_foundation::budget::OutputAdmissionFailure> {
+    let mut bytes = std::mem::size_of::<TransferContext>()
+        .saturating_add(2 * std::mem::size_of::<usize>())
+        .saturating_add(package.checked().package_name().len())
+        .saturating_add(claim.origin().role().as_str().len());
+    for document in initial.iter().chain(abstract_initial.into_iter().flatten()) {
+        bytes = bytes
+            .saturating_add(std::mem::size_of_val(document))
+            .saturating_add(document.authority.len())
+            .saturating_add(document.identity.len());
+    }
+    owner.admit_output_materialization(bytes)
+}
+
 #[implements("FR-1030-AC-13")]
 pub(crate) fn transfer_context(
     package: &fsl_package::CheckedPackage,

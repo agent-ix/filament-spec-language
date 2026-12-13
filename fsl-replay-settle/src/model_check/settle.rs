@@ -697,6 +697,9 @@ fn settle_model_check_product(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<SettlementProduct<ModelTransition>, Box<(ModelCheckOutcome, ModelCheckSettlementError)>>
 {
+    if let Err(failure) = admit_temporal_transfer_context(certificate, output_owner) {
+        return Err(Box::new((outcome, failure)));
+    }
     let mut settled = settle_with_source(
         outcome,
         limits,
@@ -727,6 +730,30 @@ fn settle_model_check_product(
     )?;
     retain_temporal_transfer_context(&mut settled.record, certificate, false);
     Ok(settled)
+}
+
+#[implements("FR-1030-AC-13")]
+fn admit_temporal_transfer_context(
+    request: &CertificateRequest<'_>,
+    owner: &mut OutputAdmission,
+) -> Result<(), ModelCheckSettlementError> {
+    use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
+    use fsl_replay_base::model_check::item::CheckItem;
+    if request.subject.binding.universes.is_empty() && request.subject.proof_bounds.is_empty() {
+        if let (SubjectPackage::Source { package, .. }, CheckItem::Clause { claim }) =
+            (request.subject.package, request.item)
+        {
+            crate::settling::admit_transfer_context(
+                package,
+                claim,
+                &request.subject.binding.initial,
+                None,
+                owner,
+            )
+            .map_err(|failure| ModelCheckSettlementError::RunEndAdmission { failure })?;
+        }
+    }
+    Ok(())
 }
 
 #[implements("FR-1030-AC-13")]
@@ -941,6 +968,7 @@ pub fn settle_model_check_over_stutter_closure(
         &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
+    admit_temporal_transfer_context(certificate, output_owner)?;
     let mut record = settle(
         outcome,
         limits,
