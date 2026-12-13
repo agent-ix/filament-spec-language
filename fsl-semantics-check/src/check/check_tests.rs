@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use filament_exact::{Origin, Role};

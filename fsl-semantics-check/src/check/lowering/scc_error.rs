@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 fn lowering_scc_error(error: super::scc::Error<SemanticCheckRefusal>) -> SemanticCheckRefusal {
     use super::scc::Error;
     match error {

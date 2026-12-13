@@ -1,5 +1,5 @@
-#![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg_attr(not(feature = "test-support"), allow(unreachable_pub))]
 //! Reader-owned protocol expression nodes projected from admitted I2 terms
 //! (FR-390 "Composed roots from the reader").
 //!

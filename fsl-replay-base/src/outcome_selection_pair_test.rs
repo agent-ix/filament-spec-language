@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /// FR-286-AC-40: only the `missing_import`/`missing-selection` pair carries
 /// a `selection`; any other diagnostic is left as built.
 #[trace("TC-3203", "FR-286-AC-40")]

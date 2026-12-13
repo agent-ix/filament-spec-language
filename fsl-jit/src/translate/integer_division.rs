@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use ix_trace_rs::implements;
 /// The quotient is monotone in each operand while the divisor keeps one sign,

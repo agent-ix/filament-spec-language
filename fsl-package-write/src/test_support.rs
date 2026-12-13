@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use filament_contract_model::{CheckedSemanticNodeV2, CheckedSourceMapEntry};
 
 /// Materialize the selected source-enum rows for an integration-test

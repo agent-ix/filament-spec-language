@@ -16,9 +16,21 @@ use crate::error::{Error, Result};
 
 mod driver;
 mod facade;
+mod owners;
 mod roots;
 
-use roots::{ANALYZE_IT_ROOTS, COMMAND_IT_ROOTS, EVAL_IT_ROOTS, ROOT_IT_ROOTS, SEMANTICS_IT_ROOTS};
+use owners::RULES;
+
+use roots::{
+    add_exact_integration, add_integration, ANALYZE_IT_ROOTS, COMMAND_IT_ROOTS, EVAL_IT_ROOTS,
+    ROOT_IT_ROOTS, SEMANTICS_IT_ROOTS,
+};
+
+#[cfg(test)]
+use roots::{
+    fixture_manifest_dir, integration_targets_for_exact_filter, integration_targets_for_filter,
+    seed_fixture_targets, seed_targets,
+};
 
 const LARGE_EMIT_FILTER: &str =
     "emit::tests::protocol_locations::a_function_body_100000_deep_projects_on_a_small_stack";
@@ -58,6 +70,7 @@ struct TestSelector {
     exact: bool,
     skip: Vec<String>,
     timed: bool,
+    include_ignored: bool,
     threads: Option<usize>,
     no_match_is_note: bool,
     features: Vec<String>,
@@ -104,6 +117,7 @@ struct LargeInput {
     package: &'static str,
     filter: &'static str,
     exact: bool,
+    include_ignored: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -377,7 +391,7 @@ const FOUNDATION_CONSUMERS: &[ItFilter] = &[
         rule: ItRule::Fixed("model_identity_contracts"),
     },
     ItFilter {
-        package: "fsl-package",
+        package: "filament-spec-language",
         rule: ItRule::Fixed("source_object_identity_rows_public"),
     },
     ItFilter {
@@ -413,7 +427,7 @@ const CST_CONSUMERS: &[ItFilter] = &[
         rule: ItRule::Fixed("source_grammar_vectors"),
     },
     ItFilter {
-        package: "fsl-package",
+        package: "filament-spec-language",
         rule: ItRule::Fixed("checked_ir_surface"),
     },
     ItFilter {
@@ -519,726 +533,75 @@ const COMMAND_IT_MODULES: &[ItFilter] = &[ItFilter {
 }];
 const LARGE_INPUTS: &[LargeInput] = &[
     LargeInput {
-        package: "fsl-package",
+        package: "fsl-package-write",
         filter: LARGE_EMIT_FILTER,
         exact: true,
+        include_ignored: false,
     },
     LargeInput {
-        package: "fsl-package",
+        package: "fsl-package-write",
         filter: LARGE_FAMILIES_FILTER,
         exact: true,
+        include_ignored: true,
     },
     LargeInput {
-        package: "fsl-package",
+        package: "fsl-package-write",
         filter: "emit::tests::deep_bodies::a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack",
         exact: true,
+        include_ignored: false,
     },
     LargeInput {
-        package: "fsl-package",
+        package: "fsl-package-write",
         filter: "emit::tests::deep_bodies::every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels",
         exact: true,
+        include_ignored: false,
     },
     LargeInput {
-        package: "fsl-package",
+        package: "fsl-package-write",
         filter: "emit::tests::large_cycle::a_100000_node_cycle_emits_and_reads_back_under_supplied_limits",
         exact: true,
+        include_ignored: false,
     },
     LargeInput {
-        package: "fsl-package",
+        package: "fsl-package-write",
         filter: "emit::tests::protocol_recursion::a_100000_member_function_protocol_cycle_is_budgeted_and_order_invariant",
         exact: true,
+        include_ignored: false,
     },
     LargeInput {
-        package: "fsl-package",
+        package: "fsl-package-write",
         filter: "emit::tests::protocol_recursion::a_100000_member_function_protocol_cycle_reads_back_at_i2",
         exact: true,
+        include_ignored: false,
     },
     LargeInput {
-        package: "fsl-replay",
+        package: "fsl-replay-engine",
         filter: "tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict",
         exact: false,
+        include_ignored: false,
     },
     LargeInput {
-        package: "fsl-replay",
+        package: "fsl-replay-engine",
         filter: "tc_736_a_100000_long_list_replays_under_the_raised_input_bound",
         exact: false,
+        include_ignored: false,
     },
     LargeInput {
-        package: "fsl-replay",
+        package: "fsl-replay-base",
         filter: "tc_736_a_100000_long_list_decodes_and_walks_on_a_small_stack",
         exact: false,
+        include_ignored: false,
     },
 ];
 const PROJECTION_LARGE_INPUTS: &[LargeInput] = &[LargeInput {
-    package: "fsl-package",
+    package: "fsl-package-write",
     filter: LARGE_EMIT_FILTER,
     exact: true,
+    include_ignored: false,
 }];
 
-const fn replay_module(
-    prefix: &'static str,
-    package: &'static str,
-    it_filters: &'static [ItFilter],
-) -> Rule {
-    Rule {
-        prefix,
-        package: Some(package),
-        lib: Some(LibRule::SourceModule),
-        it_filters,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    }
-}
-
-const RULES: &[Rule] = &[
-    Rule {
-        prefix: "fsl-package/src/emit.rs",
-        package: Some("fsl-package"),
-        lib: Some(LibRule::Fixed("emit")),
-        it_filters: EMIT_CONSUMERS,
-        large_input: LARGE_INPUTS,
-        note: None,
-        skips: &EMIT_SKIP,
-        threads: Some(1),
-    },
-    Rule {
-        prefix: "fsl-package/src/emit/",
-        package: Some("fsl-package"),
-        lib: Some(LibRule::Fixed("emit")),
-        it_filters: EMIT_CONSUMERS,
-        large_input: LARGE_INPUTS,
-        note: None,
-        skips: &EMIT_SKIP,
-        threads: Some(1),
-    },
-    Rule {
-        prefix: "fsl-package/src/reader_protocol_projection.rs",
-        package: Some("fsl-package"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: PACKAGE_CONSUMERS,
-        large_input: PROJECTION_LARGE_INPUTS,
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-package/src/checked_v2.rs",
-        package: Some("fsl-package"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: PACKAGE_CONSUMERS,
-        large_input: PROJECTION_LARGE_INPUTS,
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-forms/src/spans.rs",
-        package: Some("fsl-forms"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: FORMS_CONSUMERS,
-        large_input: PROJECTION_LARGE_INPUTS,
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/src/analyze/exact.rs",
-        package: Some("fsl-analyze"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: EXACT_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/src/analyze/exact/",
-        package: Some("fsl-analyze"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: EXACT_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/src/monitor/",
-        package: Some("fsl-analyze"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: &[ItFilter {
-            package: "fsl-analyze",
-            rule: ItRule::Fixed("monitor_"),
-        }],
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/src/zone_check/",
-        package: Some("fsl-analyze"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: TIMED_CONSUMER,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/src/model_check/hyper/",
-        package: Some("fsl-analyze"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: &[ItFilter {
-            package: "fsl-analyze",
-            rule: ItRule::Fixed("hyper"),
-        }],
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/src/probabilistic/",
-        package: Some("fsl-analyze"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: &[ItFilter {
-            package: "fsl-analyze",
-            rule: ItRule::Fixed("probabilistic"),
-        }],
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/src/analyze/request.rs",
-        package: Some("fsl-analyze"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: ROUTE_PARITY_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/src/analyze.rs",
-        package: Some("fsl-analyze"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: ROUTE_PARITY_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/src/analyze/document",
-        package: Some("fsl-analyze"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: ROUTE_PARITY_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/src/",
-        package: Some("fsl-analyze"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: &[
-            ItFilter {
-                package: "fsl-analyze",
-                rule: ItRule::Fixed("monitor_"),
-            },
-            ItFilter {
-                package: "fsl-analyze",
-                rule: ItRule::Fixed("timed_"),
-            },
-            ItFilter {
-                package: "fsl-analyze",
-                rule: ItRule::Fixed("hyper"),
-            },
-            ItFilter {
-                package: "fsl-analyze",
-                rule: ItRule::Fixed("probabilistic"),
-            },
-        ],
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/tests/it/main.rs",
-        package: Some("fsl-analyze"),
-        lib: None,
-        it_filters: ANALYZE_IT_MODULES,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-analyze/tests/it/",
-        package: Some("fsl-analyze"),
-        lib: None,
-        it_filters: &[ItFilter {
-            package: "fsl-analyze",
-            rule: ItRule::ChangedModule,
-        }],
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    replay_module(
-        "fsl-replay-certificate-check/src/",
-        "fsl-replay-certificate-check",
-        REPLAY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay-certificate-check/src/certificate",
-        "fsl-replay-certificate-check",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay-certificate-check/src/probability_certificate",
-        "fsl-replay-certificate-check",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay-certificate-check/src/request",
-        "fsl-replay-certificate-check",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module("fsl-replay/src/", "fsl-replay", REPLAY_CONSUMERS),
-    replay_module(
-        "fsl-replay/src/certificate",
-        "fsl-replay",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay/src/probability_certificate",
-        "fsl-replay",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay-base/src/exact_probabilistic",
-        "fsl-replay-base",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay/src/spine",
-        "fsl-replay",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay-spine/src/spine",
-        "fsl-replay-spine",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay-base/src/product_action.rs",
-        "fsl-replay-base",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay-base/src/identity.rs",
-        "fsl-replay-base",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay-base/src/limits.rs",
-        "fsl-replay-base",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay/src/proof_result",
-        "fsl-replay",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay/src/outcome",
-        "fsl-replay",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay/src/request",
-        "fsl-replay",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay-base/src/request",
-        "fsl-replay-base",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay/src/statistical",
-        "fsl-replay",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    replay_module(
-        "fsl-replay-base/src/model_check/limits",
-        "fsl-replay-base",
-        REPLAY_PROBABILITY_CONSUMERS,
-    ),
-    Rule {
-        prefix: "fsl-engine-probabilistic/src/exact_probabilistic",
-        package: Some("fsl-engine-probabilistic"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: EXACT_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-semantics-check/src/check/probabilistic",
-        package: Some("fsl-semantics-check"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: SEMANTICS_PROBABILITY_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-semantics-check/src/check/mod.rs",
-        package: Some("fsl-semantics-check"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: SEMANTICS_PROBABILITY_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-inspect/src/",
-        package: Some("fsl-inspect"),
-        lib: Some(LibRule::Fixed("render::tests::")),
-        it_filters: INSPECT_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/package_run.rs",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_PACKAGE_CONSUMERS,
-        large_input: &[],
-        note: Some(
-            "driver pin move: also run driver targets frontend_cli, binary_process, cli_contract",
-        ),
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/requirements.rs",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_REQUIREMENT_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/items.rs",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_REQUIREMENT_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/dependency_manifest.rs",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_DEPENDENCY_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/replay.rs",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: &[
-            ItFilter {
-                package: "fsl-command",
-                rule: ItRule::Fixed("dependency_handoff"),
-            },
-            ItFilter {
-                package: "fsl-command",
-                rule: ItRule::Fixed("run_text_witness"),
-            },
-        ],
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/monitor.rs",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_CLI_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/analyze.rs",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_CLI_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/clause.rs",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_CLI_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/export.rs",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_CLI_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/output",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_TEXT_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/command/settle.rs",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_TEXT_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/src/",
-        package: Some("fsl-command"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: COMMAND_ALL_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/tests/it/main.rs",
-        package: Some("fsl-command"),
-        lib: None,
-        it_filters: COMMAND_IT_MODULES,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-command/tests/it/",
-        package: Some("fsl-command"),
-        lib: None,
-        it_filters: &[ItFilter {
-            package: "fsl-command",
-            rule: ItRule::ChangedModule,
-        }],
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "tests/it/main.rs",
-        package: Some("filament-spec-language"),
-        lib: None,
-        it_filters: ROOT_IT_MODULES,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "tests/it/",
-        package: Some("filament-spec-language"),
-        lib: None,
-        it_filters: &[ItFilter {
-            package: "filament-spec-language",
-            rule: ItRule::ChangedModule,
-        }],
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-eval/src/value/expression/bare.rs",
-        package: Some("fsl-eval"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: BARE_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-semantics-check/src/check/abstraction.rs",
-        package: Some("fsl-semantics-check"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: ABSTRACTION_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-replay/src/lib.rs",
-        package: Some("fsl-replay"),
-        lib: None,
-        it_filters: &[ItFilter {
-            package: "arch-lint",
-            rule: ItRule::LibraryExact(
-                "canonical_types::tests::replay_origin_reexport_names_exact_owner_path",
-            ),
-        }],
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-eval/src/simulation/",
-        package: Some("fsl-eval"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: PROTOCOL_STATE_KEY_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-eval/src/simulation/model.rs",
-        package: Some("fsl-eval"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: MODEL_STATE_KEY_GUARD,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-eval/src/",
-        package: Some("fsl-eval"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: TIMED_CONSUMER,
-        large_input: &[],
-        note: Some("unknown fsl-eval source path: add a consumer route after reviewing its tests"),
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-semantics-check/src/",
-        package: Some("fsl-semantics-check"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: TIMED_CONSUMER,
-        large_input: &[],
-        note: Some("unknown fsl-semantics-check source path: add a consumer route"),
-        skips: &[],
-        threads: None,
-    },
-    facade::RULE,
-    Rule {
-        prefix: "xtask/",
-        package: Some("xtask"),
-        lib: Some(LibRule::NamedModules),
-        it_filters: &[],
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-foundation/src/",
-        package: Some("fsl-foundation"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: FOUNDATION_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-source/src/",
-        package: Some("fsl-source"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: SOURCE_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-cst/src/",
-        package: Some("fsl-cst"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: CST_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-forms/src/",
-        package: Some("fsl-forms"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: FORMS_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-    Rule {
-        prefix: "fsl-package/src/",
-        package: Some("fsl-package"),
-        lib: Some(LibRule::SourceModule),
-        it_filters: PACKAGE_CONSUMERS,
-        large_input: &[],
-        note: None,
-        skips: &[],
-        threads: None,
-    },
-];
-
 impl TestSelector {
+    #[implements("NFR-142-AC-9")]
     #[ix_trace_rs::string_edge]
     fn command(&self, list_only: bool) -> Vec<String> {
         let mut arguments = vec![
@@ -1270,8 +633,16 @@ impl TestSelector {
         if let Some(filter) = &self.filter {
             arguments.push("--".to_owned());
             arguments.push(filter.clone());
-        } else if self.exact || !self.skip.is_empty() || self.threads.is_some() || list_only {
+        } else if self.exact
+            || self.include_ignored
+            || !self.skip.is_empty()
+            || self.threads.is_some()
+            || list_only
+        {
             arguments.push("--".to_owned());
+        }
+        if self.include_ignored {
+            arguments.push("--include-ignored".to_owned());
         }
         if self.exact {
             arguments.push("--exact".to_owned());
@@ -1304,6 +675,9 @@ impl TestSelector {
         }
         if let Some(threads) = self.threads {
             arguments.push(OsString::from(format!("--test-threads={threads}")));
+        }
+        if self.include_ignored && !ignored {
+            arguments.push(OsString::from("--include-ignored"));
         }
         if ignored {
             arguments.push(OsString::from("--ignored"));
@@ -1362,8 +736,8 @@ impl CommandRunner for SystemCommandRunner {
 ///
 /// By default this only prints the recipe. With `--preflight`, each package's
 /// test binaries are built once, then each filter is checked with normal and
-/// ignored `--list` invocations. A filter that selects no non-ignored tests
-/// fails closed.
+/// ignored `--list` invocations. A filter with no runnable tests fails closed;
+/// ignored tests count only for selectors that explicitly include them.
 /// `--run` executes the recipe through bounded ix-build leases and resumes
 /// successful results for this head. `--affected` retains commands in the
 /// PR's dependency and trace closure; `--requirement-tests` narrows test
@@ -1808,6 +1182,15 @@ fn plan_paths(workspace_root: &Path, paths: &[String]) -> Result<Recipe> {
             recipe.notes.insert(format!(
                 "changed path {path} is absent; using crate fallback"
             ));
+            // Keep a specific deleted source's controls alongside the broad fallback.
+            if let Some(rule) = matching_rule(path).filter(|rule| {
+                rule.lib.is_some()
+                    && !rule.prefix.ends_with("/src/")
+                    && (!matches!(rule.lib, Some(LibRule::SourceModule))
+                        || source_module_filter(path).is_ok())
+            }) {
+                apply_rule(workspace_root, path, rule, &mut recipe)?;
+            }
             apply_crate_fallback(path, workspace_root, &mut recipe)?;
             continue;
         }
@@ -2070,6 +1453,7 @@ fn plan_test_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Res
                     exact: false,
                     skip: Vec::new(),
                     timed: false,
+                    include_ignored: false,
                     threads: Some(2),
                     no_match_is_note: false,
                     features: Vec::new(),
@@ -2087,6 +1471,7 @@ fn plan_test_path(workspace_root: &Path, path: &str, recipe: &mut Recipe) -> Res
                     exact: true,
                     skip: Vec::new(),
                     timed: false,
+                    include_ignored: false,
                     threads: None,
                     no_match_is_note: false,
                     features: Vec::new(),
@@ -2207,6 +1592,7 @@ fn apply_rule(workspace_root: &Path, path: &str, rule: &Rule, recipe: &mut Recip
                     exact: false,
                     skip: rule.skips.iter().map(|skip| (*skip).to_owned()).collect(),
                     timed: false,
+                    include_ignored: false,
                     threads: rule.threads,
                     no_match_is_note: false,
                     features: Vec::new(),
@@ -2216,7 +1602,10 @@ fn apply_rule(workspace_root: &Path, path: &str, rule: &Rule, recipe: &mut Recip
         }
     }
     apply_it_filters(workspace_root, rule.it_filters, Some(path), recipe)?;
-    if path.starts_with("fsl-package/src/") {
+    if matches!(
+        crate_name(path),
+        Some("fsl-package" | "fsl-package-base" | "fsl-package-read" | "fsl-package-write")
+    ) {
         apply_it_filters(workspace_root, PACKAGE_CONSUMERS, None, recipe)?;
         add_package_replay_controls(recipe);
     }
@@ -3132,6 +2521,7 @@ fn add_unfiltered_target(recipe: &mut Recipe, package: &str, target: &str) {
             exact: false,
             skip: Vec::new(),
             timed: false,
+            include_ignored: false,
             threads: None,
             no_match_is_note: false,
             features: Vec::new(),
@@ -3149,6 +2539,7 @@ fn add_all_library_tests(recipe: &mut Recipe, package: &str) {
             exact: false,
             skip: Vec::new(),
             timed: false,
+            include_ignored: false,
             threads: None,
             no_match_is_note: false,
             features: Vec::new(),
@@ -3257,6 +2648,9 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
         package,
         "fsl-analyze"
             | "fsl-package"
+            | "fsl-package-base"
+            | "fsl-package-read"
+            | "fsl-package-write"
             | "fsl-replay"
             | "fsl-replay-certificate-check"
             | "fsl-semantics-check"
@@ -3268,11 +2662,11 @@ fn apply_crate_fallback(path: &str, workspace_root: &Path, recipe: &mut Recipe) 
                     apply_rule(workspace_root, "fsl-analyze/src/fallback.rs", rule, recipe)?;
                 }
             }
-            "fsl-package" => {
-                if let Some(rule) = matching_rule("fsl-package/src/emit/fallback.rs") {
+            "fsl-package" | "fsl-package-base" | "fsl-package-read" | "fsl-package-write" => {
+                if let Some(rule) = matching_rule("fsl-package-write/src/emit/fallback.rs") {
                     apply_rule(
                         workspace_root,
-                        "fsl-package/src/emit/fallback.rs",
+                        "fsl-package-write/src/emit/fallback.rs",
                         rule,
                         recipe,
                     )?;
@@ -3350,6 +2744,7 @@ fn add_library(recipe: &mut Recipe, package: &str, filter: String, no_match_is_n
             exact: false,
             skip: Vec::new(),
             timed: false,
+            include_ignored: false,
             threads: None,
             no_match_is_note,
             features: Vec::new(),
@@ -3380,6 +2775,7 @@ fn add_library_exact(
             exact: true,
             skip: Vec::new(),
             timed: false,
+            include_ignored: false,
             threads: Some(4),
             no_match_is_note: false,
             features: Vec::new(),
@@ -3392,7 +2788,7 @@ fn add_package_replay_controls(recipe: &mut Recipe) {
     add_target_filter(
         recipe,
         TestSelector {
-            package: "fsl-replay".to_owned(),
+            package: "fsl-replay-engine".to_owned(),
             target: TestTarget::Library,
             filter: Some(
                 "tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict".to_owned(),
@@ -3400,8 +2796,9 @@ fn add_package_replay_controls(recipe: &mut Recipe) {
             exact: false,
             skip: Vec::new(),
             timed: false,
+            include_ignored: false,
             threads: None,
-            no_match_is_note: true,
+            no_match_is_note: false,
             features: Vec::new(),
         },
     );
@@ -3458,102 +2855,6 @@ fn add_named_library_modules(
     Ok(())
 }
 
-fn add_integration(
-    workspace_root: &Path,
-    recipe: &mut Recipe,
-    package: &str,
-    filter: impl Into<String>,
-) -> Result<()> {
-    let filter = filter.into();
-    let targets = integration_targets_for_filter(workspace_root, package, &filter)?;
-    for target in targets {
-        add_integration_target(recipe, package, &target, filter.clone());
-    }
-    Ok(())
-}
-
-fn add_exact_integration(
-    workspace_root: &Path,
-    recipe: &mut Recipe,
-    package: &str,
-    filter: &str,
-) -> Result<()> {
-    let targets = integration_targets_for_exact_filter(workspace_root, package, filter)?;
-    for target in targets {
-        add_target_filter(
-            recipe,
-            TestSelector {
-                package: package.to_owned(),
-                target: TestTarget::Integration(target),
-                filter: Some(filter.to_owned()),
-                exact: true,
-                skip: Vec::new(),
-                timed: false,
-                threads: Some(4),
-                no_match_is_note: false,
-                features: Vec::new(),
-            },
-        );
-    }
-    Ok(())
-}
-
-#[implements("FR-356-AC-10")]
-fn integration_targets_for_filter(
-    workspace_root: &Path,
-    package: &str,
-    filter: &str,
-) -> Result<Vec<String>> {
-    let mut targets = BTreeSet::new();
-    for (target, root) in integration_roots(package) {
-        if !workspace_root.join(&root).is_file() {
-            continue;
-        }
-        let root_tests_match = root_walk(workspace_root, &root)?
-            .tests
-            .iter()
-            .any(|test| !test.contains("::") && test.contains(filter));
-        if root_tests_match
-            || modules_in_root(workspace_root, package, &target, &root)?
-                .into_iter()
-                .any(|(_, tests)| tests.iter().any(|test| test.contains(filter)))
-        {
-            targets.insert(target);
-        }
-    }
-    if targets.is_empty() {
-        return Err(Error::MergeGateRecipe(format!(
-            "test filter {filter:?} matches no test in any {package} integration target; refusing to print a recipe that would run nothing"
-        )));
-    }
-    Ok(targets.into_iter().collect())
-}
-
-fn integration_targets_for_exact_filter(
-    workspace_root: &Path,
-    package: &str,
-    filter: &str,
-) -> Result<Vec<String>> {
-    let mut targets = BTreeSet::new();
-    for (target, root) in integration_roots(package) {
-        if !workspace_root.join(&root).is_file() {
-            continue;
-        }
-        if modules_in_root(workspace_root, package, &target, &root)?
-            .into_iter()
-            .any(|(_, tests)| tests.iter().any(|test| test == filter))
-        {
-            targets.insert(target);
-        }
-    }
-    if targets.is_empty() {
-        return Err(Error::MergeGateRecipe(format!(
-            "exact test filter {filter:?} matches no test in any {package} integration target; refusing to print a recipe that would run nothing"
-        )));
-    }
-    Ok(targets.into_iter().collect())
-}
-
 fn add_integration_target(
     recipe: &mut Recipe,
     package: &str,
@@ -3569,6 +2870,7 @@ fn add_integration_target(
             exact: false,
             skip: Vec::new(),
             timed: false,
+            include_ignored: false,
             threads: None,
             no_match_is_note: false,
             features: Vec::new(),
@@ -3586,6 +2888,7 @@ fn add_large_input(recipe: &mut Recipe, input: &LargeInput) {
             exact: input.exact,
             skip: Vec::new(),
             timed: true,
+            include_ignored: input.include_ignored,
             threads: Some(1),
             no_match_is_note: false,
             features: Vec::new(),
@@ -4314,7 +3617,11 @@ fn preflight(
     );
     let selected = listed_test_names(&output.stdout);
     let ignored = listed_test_names(&ignored.stdout);
-    Ok(selected.difference(&ignored).count())
+    Ok(if selector.include_ignored {
+        selected.len()
+    } else {
+        selected.difference(&ignored).count()
+    })
 }
 
 fn listed_test_names(output: &[u8]) -> BTreeSet<String> {

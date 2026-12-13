@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
 mod tests {
     use crate::value::composite::{construction_fault_identifier, ConstructionSite};

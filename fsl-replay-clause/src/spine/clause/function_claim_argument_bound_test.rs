@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 /// FSpec FR-154 "Unit bounds": a function claim's composite argument that
 /// violates a bound refuses before the call; the bound itself evaluates.
 #[test]

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
 mod refusal_tests {
     use super::{require_refusal, ModelBasedTestError, ModelBasedTestResult};
