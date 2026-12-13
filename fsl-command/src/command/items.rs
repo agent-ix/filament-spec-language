@@ -68,6 +68,7 @@ pub(super) fn run_bytes(
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     settle: &super::settle::Settle<'_>,
+    execution_backend: Option<filament_eval::ExecutionBackendChoice>,
 ) -> Result<Option<RunResult>> {
     let mut request: Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
     let Some(body) = request.get_mut("request").and_then(Value::as_object_mut) else {
@@ -76,6 +77,7 @@ pub(super) fn run_bytes(
     let Some(items) = body.remove("items") else {
         return Ok(None);
     };
+    super::require_interpreter(execution_backend)?;
     if body.contains_key("call") || body.contains_key("clause") {
         return Err(refused(
             "items",

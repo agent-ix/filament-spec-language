@@ -3068,9 +3068,14 @@ fn run_configured(
                     plan_fault,
                 )? {
                     Ok((Some(result), engines))
-                } else if let Some(result) =
-                    items::run_bytes(directory, bytes, limits, overrides, &settle)?
-                {
+                } else if let Some(result) = items::run_bytes(
+                    directory,
+                    bytes,
+                    limits,
+                    overrides,
+                    &settle,
+                    execution_backend,
+                )? {
                     Ok((Some(result), engines))
                 } else {
                     #[cfg(feature = "filament-extraction")]
@@ -3079,6 +3084,7 @@ fn run_configured(
                         bytes,
                         limits.dependent_bytes,
                         overrides,
+                        execution_backend,
                     )? {
                         return Ok((Some(result), engines));
                     }
@@ -3106,6 +3112,7 @@ fn run_extracted_clause_bytes(
     bytes: &[u8],
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
+    execution_backend: Option<fsl_replay::ExecutionBackendChoice>,
 ) -> Result<Option<RunResult>> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
     if !value
@@ -3116,6 +3123,7 @@ fn run_extracted_clause_bytes(
     }
     let request =
         read_clause_run_request_bytes(directory, bytes, Some(dependent_bytes), overrides)?;
+    require_interpreter(execution_backend)?;
     let (extraction, map) = extraction_record(&request.source, &value)?;
     let selection = request.selection.clone();
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
@@ -6697,6 +6705,21 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
     })
 }
 
+/// Admit only the backend this command route can execute.
+fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -> Result<()> {
+    if let Some(backend) = backend
+        .filter(|backend| *backend != filament_eval::ExecutionBackendChoice::Interpreter)
+    {
+        return Err(RunCause::SpineRun(Box::new(
+            fsl_replay::spine::RunRefusal::Unsupported(filament_eval::UnsupportedEntry {
+                backend,
+                cause: filament_eval::UnsupportedCause::NotSupplied,
+            }),
+        )));
+    }
+    Ok(())
+}
+
 #[implements("FR-296-AC-4", "FR-296-AC-5", "FR-100-AC-27")]
 fn execute_prepared(
     prepared: PreparedRun,
@@ -6705,16 +6728,7 @@ fn execute_prepared(
     execution_backends: Option<&fsl_eval::execution::SuppliedBackends<'_>>,
 ) -> Result<RunResult> {
     if matches!(prepared, PreparedRun::Package(_) | PreparedRun::Clause(_)) {
-        if let Some(backend) = execution_backend
-            .filter(|backend| *backend != filament_eval::ExecutionBackendChoice::Interpreter)
-        {
-            return Err(RunCause::SpineRun(Box::new(
-                fsl_replay::spine::RunRefusal::Unsupported(filament_eval::UnsupportedEntry {
-                    backend,
-                    cause: filament_eval::UnsupportedCause::NotSupplied,
-                }),
-            )));
-        }
+        require_interpreter(execution_backend)?;
     }
     let prepared = match prepared {
         PreparedRun::Function(prepared) => prepared,

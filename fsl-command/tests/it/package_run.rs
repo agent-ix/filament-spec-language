@@ -27,7 +27,7 @@ mod backend_conformance {
 
     #[trace("FR-296-AC-5")]
     #[test]
-    fn package_and_source_clause_never_discard_backend_selection() {
+    fn interpreter_only_routes_never_discard_backend_selection() {
         let directory = tempfile::tempdir().unwrap();
         let models = compile_graph(directory.path());
         let path = directory.path().join("backend-contract.json");
@@ -39,6 +39,8 @@ mod backend_conformance {
         for (route, request) in [
             json!({"models":models.clone(), "program":{"source":source("program.fsl")}, "clause":graph_clause("Low", "a")}),
             json!({"models":models.clone(), "package":{"directory":"handoff"}, "call":{"function":"large", "arguments":[{"parameter":"x", "value":{"type":"integer", "value":"7"}}]}}),
+            json!({"models":models.clone(), "program":{"source":source("program.fsl")}, "items":{"selections":[{"call":{"function":"large", "arguments":[{"parameter":"x", "value":{"type":"integer", "value":"7"}}]}}]}}),
+            json!({"models":models.clone(), "package":{"directory":"handoff"}, "items":{"selections":[{"call":{"function":"large", "arguments":[{"parameter":"x", "value":{"type":"integer", "value":"7"}}]}}]}}),
         ].into_iter().enumerate() {
             std::fs::write(
                 &path,
@@ -63,10 +65,10 @@ mod backend_conformance {
                 outcomes.push((route, backend, code, refused));
             }
         }
-        assert_eq!(outcomes.len(), 4);
+        assert_eq!(outcomes.len(), 8);
         assert!(
             outcomes.iter().all(|(_, _, _, refused)| *refused),
-            "route 0=clause, 1=package; actual exit then typed refusal: {outcomes:?}"
+            "route 0=clause, 1=package, 2=source batch, 3=package batch; actual exit then typed refusal: {outcomes:?}"
         );
     }
 }
