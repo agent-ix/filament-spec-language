@@ -24,7 +24,7 @@ Steps 1 to 4 and 6 live in `tests/it/config_version_spine.rs`, with
 in `fsl-replay`'s tests. The spine
 corpus generator (`examples/config-version/spine_corpus.rs`, reached through
 the `config_version_spine` support module) writes, per case, the spine files;
-the native fixtures generator (`examples/config-version/fixtures.rs`) writes
+the native fixtures generator (`fsl-replay-spine/src/spine/call/fixtures.rs`) writes
 the native files and delegates the spine files to the same module: the FR-108 unit, the domain package
 `model.semantic-ir.json`, the FR-106 documents and the `ClauseRunRequest`
 inputs. `cases.rs` gains `BoundaryZero` (root 0, child 1), `BoundaryMax`

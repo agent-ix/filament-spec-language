@@ -172,9 +172,9 @@ outright before the target-kind charge.
   kind only; the effective declaration of a systems record under
   [FR-081](FR-081-preserve-model-correspondence-and-declaration-identity.md)
   is read from the effective view by the qualified-name binder
-  (`fsl-semantics/src/model/qualified.rs`). This is consistent with AD-006's export table, which names no export
+  (`fsl-semantics-model/src/model/qualified.rs`). This is consistent with AD-006's export table, which names no export
   record for the five systems meanings beyond binding to their FR-152 kind.
-- `ComponentRecord::has_part_signature` (`fsl-semantics/src/model/domain_package.rs`) and
+- `ComponentRecord::has_part_signature` (`fsl-semantics-model/src/model/domain_package.rs`) and
   `classify`'s `unsupplied("part-signature", ...)` refusal arm for it shall
   not exist: this requirement's meaning-id classification (the
   "Classification is by declared meaning id and end kind" clause above)

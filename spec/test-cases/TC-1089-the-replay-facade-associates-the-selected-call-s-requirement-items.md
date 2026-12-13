@@ -40,7 +40,7 @@ their owners, and the items `items_from_requirements` writes) is read through
 6. Read each record's owner (the temporal unit below runs in the root crate's integration tests, which hold the ConfigVersion domain package in their test support, `crate::support::config_version_spine::spine::DOMAIN_PACKAGE`, not in `fsl-replay/tests`) in the checked graph for FR-062's RR-1 to RR-17,
    for the unit of the clause `post Q using v on Config::ConfigVersion::attemptUpdate { true }` over the ConfigVersion domain package and for the unit `language "ix:native" edition "1-draft"; profile v = "filament.model.complete/v1"; profile t = "filament.temporal.infinite-trace/v1"; model Config = "example/config-version"; temporal Reaches using t over (c: Config::ConfigVersion) clock "model-steps" on origin { eventually holds(c.versionNumber = 2) }` (the temporal clause `Reaches` of TC-842) (a `temporal-satisfaction` record in `graph().requirements()`, as `tests/it/temporal_negotiation.rs` reads it); the state-graph claim `possible P` is not used.
 7. Call `add` of FR-062 RR-3 with the arguments `x`, `y` and then `y`, `x`.
-8. Call `inc` with `x = 3` over the FR-395-AC-12 unit (`fsl-replay/tests/dispatch_link_compile.rs`).
+8. Call `inc` with `x = 3` over the FR-395-AC-12 unit (`fsl-replay/tests/it/dispatch_link_compile.rs`).
 9. Fault arm: in a `fsl-replay` unit test, build a checked package whose
    record map is altered through the crate-internal test support (the same
    access the checked-graph tests use) to hold a `value-validity` record

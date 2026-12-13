@@ -75,7 +75,7 @@ relationships:
   unbounded extent on a bounded-only candidate when a finite bound is
   available, and `unsupported`/`unbounded-extent` when none is. CG reads that
   availability as `ExtentClassification.finite_bound_available` and computes
-  none of it (CG `src/capability.rs:150-163`): it belongs to #222.
+  none of it (CG `fsl-semantics-check/src/check/capability.rs:150-163`): it belongs to #222.
 - **FSpec, diagnostics** (`filament.native.diagnostics/v1`).
   `stage_limit_exceeded` covers the limits of S1 to S4, the I2 reader, a
   family `check`, `replay` and `route`. `resource_exhausted` is the caller's

@@ -227,7 +227,7 @@ smaller than one frame per level would need (D-6).
 
 - **Redesign.** Already iterative: the lexer's delimiter stack and the
   parser's explicit stack and memo table. The bracket-nesting ceiling
-  (`fsl_cst::Limits::nesting`) is deleted. At any position the bracket depth
+  (the former nesting limit) is deleted. At any position the bracket depth
   is fixed by the input, so the memo table stays bounded by the production
   count per position without it.
 - **Limit.** Source bytes, tokens, syntax nodes and the parser's work budget

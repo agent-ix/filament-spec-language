@@ -70,12 +70,13 @@ at admission).
 
 This is the E6 input ADR-011 §5 says native-run/1 has no spine equivalent for.
 Native `run` reads `native-state-input/1` artifacts typed on IR and native
-model types (`src/runtime/input.rs`), which retire with M-6c (ADR-012 §15.8).
+model types, which retire with M-6c (ADR-012 §15.8).
 The spine has the model-layer admission already (`model::population::
 admit_binding`, `admit_invocation` with its frame check, `ObjectEnvironment`),
 but no document form, no per-observation field values, and a frame check
 that compares only reference-valued fields (`PopulationMember::field_values`,
-`fsl-semantics/src/model/population.rs:466-475`).
+`field_values_equal` and `enforce_frame` in
+`fsl-semantics-model/src/model/population.rs`).
 
 ## Inputs
 

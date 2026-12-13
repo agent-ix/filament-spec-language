@@ -16,7 +16,7 @@ Scope: FR-980-AC-1, FR-980-AC-2.
 
 ## Test Procedure
 
-Parse and build the bodies of FR-980-AC-1 and parse the three malformed lets of FR-980-AC-2. Tests: `fsl-cst/tests/it/annotated_let.rs` `an_annotated_let_parses_with_its_type_on_the_binder`, `a_malformed_let_annotation_refuses_at_the_offending_token`.
+Parse and build the bodies of FR-980-AC-1 and parse the three malformed lets of FR-980-AC-2. Tests: `fsl-cst/tests/it/standard_forms.rs` `an_annotated_let_parses_with_its_type_on_the_binder`, `a_malformed_let_annotation_refuses_at_the_offending_token`.
 
 ## Expected Results
 

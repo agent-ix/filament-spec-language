@@ -19,14 +19,6 @@ pub(crate) mod state;
 pub(crate) mod timed_claim;
 pub mod timed_window;
 pub mod translate;
-
-#[cfg(feature = "test-support")]
-/// Differential test support for checked timed-claim formulas.
-pub use timed_claim::test_support as timed_claim_test_support;
-#[cfg(feature = "test-support")]
-/// Differential test support for checked timed-window formulas.
-pub use timed_window::test_support as timed_window_test_support;
-
 pub use bounded::{
     bounded_shape, closure_shape, BoundedKind, BoundedState, BoundedTranslation, OnEachStep,
 };
@@ -66,3 +58,10 @@ pub use translate::{
     translate_per_activation, translate_position_clause, translate_position_negation, AtomSymmetry,
     AutomatonKind, PropertyAutomaton,
 };
+
+/// Private-walk comparisons exposed only to the evaluator's integration tests.
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    pub use super::timed_claim::{compare_claim_oracle, ClaimOracleOutcome};
+    pub use super::timed_window::{compare_window_oracle, WindowOracleOutcome};
+}

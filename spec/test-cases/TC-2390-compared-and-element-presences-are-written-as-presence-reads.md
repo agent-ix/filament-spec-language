@@ -16,7 +16,7 @@ Scope: FR-230-AC-66.
 
 ## Test Procedure
 
-Emit the post written with `!= absent` and with `present`, and the guard, invariant and urgency that read element presences. Test: `fsl-package/src/emit/tests/timed_clauses.rs` `compared_and_element_presences_are_written`.
+Emit the post written with `!= absent` and with `present`, and the guard, invariant and urgency that read element presences. Test: `fsl-package-write/src/emit/tests/timed_clauses.rs` `compared_and_element_presences_are_written`.
 
 Tag the tests `#[trace("TC-2390", "FR-230-AC-66")]`.
 

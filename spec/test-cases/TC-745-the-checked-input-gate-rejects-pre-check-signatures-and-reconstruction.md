@@ -41,9 +41,9 @@ otherwise.
    generic bound or a `where` bound (one plant each), one that names it.
    In `fsl-replay`'s `spine`: the same parse call.
 3. In `fsl-eval`: `pub fn plant(k: StateClauseKind)`;
-   `pub fn plant(l: fsl_cst::Limits)`; a `#[cfg(test)]`
+   `pub fn plant(l: fsl_cst::SyntaxLimits)`; a `#[cfg(test)]`
    module with `fn t(e: fsl_forms::Expression)`. In `fsl-replay` outside
-   `spine`: a function that builds `fsl_cst::Limits`; one that builds
+   `spine`: a function that builds `fsl_cst::SyntaxLimits`; one that builds
    `fsl_cst::ParserContext::new()`; one that calls `Limits::with_*` and
    `FormatLimits::with_output_bytes`; one that calls an argument-free
    `.parse()`. Then step 1's first

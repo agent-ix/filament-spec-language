@@ -20,6 +20,16 @@ into crate boundaries. Uses the method of ADR-039: ranks, crossing counts, a
 ratchet and one facade. Changes no verdict, code, cause, canonical byte or
 work accounting.
 
+## Implementation status at audit head eefc19b6
+
+Two details remain gaps against the accepted design. `fsl-eval-kernel`
+enables `filament-checked/construct` in dev-dependencies and through its
+`test-support` feature, although the decision keeps `construct` on the check
+crate only. This is an unmet implementation constraint, not an accepted dev
+exception. The diagram's `fsl-semantics-value` to `fsl-forms` arrow is not a
+manifest dependency; the diagram is stale on that edge. No new edge is
+intended.
+
 ## Context
 
 `fsl-semantics` is one crate. ADR-011 orders its modules, but only a module

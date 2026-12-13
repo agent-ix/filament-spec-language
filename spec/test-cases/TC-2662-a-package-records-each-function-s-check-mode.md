@@ -25,7 +25,7 @@ FR-952-AC-1, FR-952-AC-2, FR-952-AC-3, FR-952-AC-4.
 5. Compile a unit holding `Service`'s reward `duration` under `Kernel`; read the reward function's `check_mode`, then read the package with it rewritten to `"kernel"` (FR-952-AC-4).
 
 Test: `fsl-analyze/tests/it/check_mode_record.rs`; replay case in
-`fsl-replay/src/execute/tests/application_claim.rs`
+`fsl-replay-engine/src/execute/tests/application_claim.rs`
 `tc_1784_replay_never_rechecks_a_claim_under_another_mode`.
 
 ## Expected Results

@@ -21,6 +21,33 @@ the `[[crates]]` map of ADR-039 for the replay checkers named in D-4, and
 ADR-039 criterion 3 for this split (D-10). Changes no verdict, code, cause,
 certificate byte or work accounting.
 
+The crate placements below describe the target. The settlement modules listed
+in Context that remain under `fsl-analyze` are unresolved moves, not evidence
+that the target has been met.
+
+The accepted residual cycles in the engine-homes graph remain an open gap.
+The evidence recorded in `spec/architecture/engine-homes.toml` is nine
+modules in cycles; this is residual work, not a revised target or permission
+to retain cycles. The corresponding `eval-split.toml` evidence records 16
+upward references and nine modules in cycles. These counts do not establish
+that the zero-crossing and zero-cycle goals have been met, and this record
+does not add a cycle allowance.
+
+## Implementation status at audit head eefc19b6
+
+The target placements remain unchanged; the following are open implementation
+gaps. Engine-family crates do not depend on `fsl-monitor`, and `fsl-monitor`
+has a normal dependency on the `fsl-replay` facade, contrary to D-2a's stated
+path. The protocol adapter inventory in D-2 omits `project.rs`, `realize.rs`
+and `recording.rs`; the current engine-homes rows classify only the listed
+files and do not make the omission disappear. The settlement move is also
+incomplete: `fsl-analyze` retains settlement files and the recorded 73-line
+allowance. D-9's named `fsl-engine-plan` checker placement is an allowed
+exception, not evidence that the move is complete. D-10's widened-item list
+is absent from `engine-homes.toml`; its facade, visibility and test-support
+goals remain constraints. The test-support fixture gaps below and residual
+cycles are not accepted changes to those goals.
+
 ## Context
 
 An engine has four parts: the search kernel it steps and explores with, the
@@ -361,6 +388,22 @@ This producer test entry grants no test surface or visibility widening to
 `fsl-replay`, `fsl-replay-base` or `fsl-replay-spine`; checker evidence and
 trusted-base construction authority remain unchanged. Unsplittable producer
 algorithms retain their engine home.
+
+The current workspace also defines `fsl-replay-spine`'s `test-support`
+feature, which is off by default and enabled by no production dependency. Its
+Cargo feature also forwards test-support features to the base and package
+crates. Fixture operations run the real spine path and `Prepared` is opaque,
+but the surface does not meet the no-spine-test-surface target: the feature's
+implementation spans `spine.rs` (including the entry at line 1379),
+`source_fixture.rs` and `timed_fixture.rs`, rather than one module. In
+addition, `Prepared::check` accepts unchecked declarations and a caller
+`CheckMode`; the feature enables 19 older visibility widenings, a gated probe
+re-export and `CallableSelection::replace_fixture_key`; and
+`run_spine_with_temporal_selections_and_execution_points<W>` also takes
+caller-selected modes. These are implementation gaps, not a test-support
+exception, a new cap or acceptance of caller-selected authority. This note
+records only these evidenced gaps and does not claim a complete inventory of
+the wider visibility table.
 
 ## Consequences
 

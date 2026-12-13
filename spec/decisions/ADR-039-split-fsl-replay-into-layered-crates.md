@@ -28,6 +28,32 @@ The timed forward-closure checker and its embedded tests live in
 checker from its certificate owner. FR-1051 continues to classify the checker
 file as checker code.
 
+## Implementation status at audit head eefc19b6
+
+The zero-cycle and one-class-per-crate constraints remain targets. They are
+not claims about the current tree: the measured base SCC has 10 modules and
+the engine SCC has 4; upward and sideways references are zero. The base also
+contains 39 checker, 47 settling, 13 out-of-scope and 107 producer-class
+files; the engine contains 8 checker-class files; certificate-check contains
+311 checker, 4 settling and 16 producer-class files. These are implementation
+gaps against the class and cycle targets.
+
+The facade target remains at most 20 `pub use` lines, but its source currently
+has 262. The facade source also contains inline definitions and macros, so
+“re-exports only” is a target description, not the current implementation.
+The rank-2 row's statement that execution, diagnostics and settlement remain
+above it does not describe current file classes: that crate includes producer
+`execute`, `request` and `hybrid` files and settling files. No class rule is
+changed by this note.
+
+The older text below describing an open protocol-engine edge and temporary
+`engine-homes.toml` edges is superseded by the current graph: the edge is
+closed, and those temporary edges are not recorded. The current path table
+for `RefinementWitness`, `RefinementWitnessError` and retired
+`step_view_over` agrees with the consumer audit. ADR-040 D-2 / FR-059's engine
+base consumers remain a cross-record exception to the generic external-crate
+stop rule below; no additional exception is created here.
+
 ## Context
 
 `fsl-replay` holds 59 top-level modules and about 442,000 lines. One cycle of
@@ -35,7 +61,7 @@ file as checker code.
 or reviewed alone, and a change to any module rebuilds all of it. The cycle
 exists because result and envelope types name the engines that fill them, and
 the engines name each other. `spec/architecture/replay-split.toml` maps every
-module to one planned crate and `arch-lint replay-split` counts the references
+module to one planned crate and `arch-lint crate-split` counts the references
 that point upward or sideways across a planned boundary. The current counts
 are the `[ratchet]` table in that file.
 
@@ -64,6 +90,16 @@ checked-package route and the input allowance used for byte measurement.
 Execution checks both after polling cancellation. The facade keeps its
 existing paths and wire-taking frame and state-clause entry points. Spine
 operations consume the individual members they need.
+
+The accepted residual cycles remain a design gap, not a change to the
+zero-cycle target. The QSL-4426 measurement recorded at source `eefc19b6`
+(r15107) found one base-rank SCC containing `certificate`,
+`exact_probabilistic`, `model_check`, `outcome`, `probability_certificate`,
+`proof_result`, `protocol_analysis`, `refinement`, `result` and `statistical`
+(10 modules), and one engine-rank SCC containing `execute`, `model_check`,
+`protocol_analysis` and `spine` (4 modules). The seven other replay roots were
+singletons. Upward and sideways references were both zero. These measured
+residual SCCs remain open decomposition work; no cycle allowance is added.
 
 The checker sits below the engine because the engine calls it: the producer
 hands its run to the checker, which shares nothing with the producer's
@@ -178,14 +214,12 @@ Accepted with these three cuts, taken from ADR-040 and ADR-043:
    and error at the root. The protocol engine uses the step view in
    `fsl-engine-kernel`. Removing the unused second implementation from
    replay leaves no checker-to-engine re-export in `refinement.rs`.
-2. The protocol engine's edge to the replay engine rank stays open. Cut 1
-   places `ReplayRefusal` and `CauseCodecError` at the certificate rank, below
-   the engine; `protocol_analysis` stays at the engine rank. A base item that
-   names `ReplayRefusal` or `CauseCodecError` carries a base-owned payload
-   (criterion 2). The two sources of the edge, `realize.rs` and
-   `refinement_kernel/step_view.rs`, name `protocol_analysis::arena`;
-   `engine-homes.toml` records them as the only temporary edges until the arena
-   items they name move to the base crate or are inverted (criterion 1).
+2. At the audit head, the protocol-engine edge to the replay-engine rank is
+   closed. `realize.rs` and `refinement_kernel/step_view.rs` name the base-owned
+   `protocol_analysis::arena`; no temporary edge for them is recorded in
+   `engine-homes.toml`. The older open-edge sentence is retained here only as
+   the accepted cut history, not as the current graph. The placement rule for
+   `ReplayRefusal`, `CauseCodecError` and base-owned payloads remains unchanged.
 3. The certified item carries the emitted package, so that
    `zone_certificate.rs` stops calling `emit_checked` (QSL-4442, QSL-4425).
 
@@ -248,7 +282,7 @@ path in these three repositories.
 ### Ratchet and stop rule
 
 `[ratchet]` in `replay-split.toml` is the count reached so far and may only
-fall. `arch-lint replay-split` fails when a count rises above the ratchet, when a
+fall. `arch-lint crate-split` fails when a count rises above the ratchet, when a
 crossing item has no class in `replay-split-items.toml`, when a class
 contradicts the item's fields, or when `replay-path-consumers.txt` is wrong. A
 cut series stops, and is reported instead of continued, when two consecutive
@@ -408,6 +442,12 @@ order and rules. No constructor, field or lower callable visibility widens.
 | `ClaimForm::admits` | `StatisticalMethod` | Moved down to `statistical::claim` (base), beside `ClaimForm`. This changes its FR-1051 class from producer code (`statistical.rs`) to out of scope (`statistical/claim.rs`): it is a pure table over two base enums of which method decides which form (FR-189, FR-190), it checks no certificate, and `fsl-engine-statistical` calls it |
 | `ProtocolAnalysisKey` with its bounds, premises, drafts and read refusals; `ProtocolAnalysisEvidence` with the projection counterexample; `ProtocolReplayResult` | data of a proof result, a witness envelope and a replay result | Base (`proof_result::{protocol_key, protocol_evidence}`). `protocol_premises_from_view`, `projection_counterexample_wire` and `realizability_counterexample_wire` are free functions written in the engine rank and exported by `protocol_analysis` |
 | `CertificateRule` and the hybrid `Rule` | an `inconclusive` cause | Base (`proof_result::certificate_rule`). The decision tables `CertificateRule::listed_at` (`proof_result::certificate_locus`) and `Rule::is_proof_rule`, which it calls, are base too: the cause readers call `listed_at`, no checker does, and an extension trait in a higher crate would be out of their reach |
+
+The current definition of `protocol_premises_from_view` is
+`fsl-replay-engine/src/spine/protocol_premises.rs`. Its two production callers
+are `fsl-analyze/src/protocol_analysis/{project,realize}.rs`; the facade
+re-export remains at `fsl-replay/src/lib.rs`. Retirement of that export is
+unresolved while those callers remain.
 
 `CompileRefusal` moves down as classified, so the `OutcomeDiagnostic`
 constructors that take it stay inherent in base.

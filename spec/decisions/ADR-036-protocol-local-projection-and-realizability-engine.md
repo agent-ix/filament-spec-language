@@ -47,7 +47,7 @@ decomposition under "Implementation slicing" writes the FSL requirements and tes
 **What exists.** FSL has vocabulary and routing for the two capability kinds
 and no decision procedure. `local-projection` and `realizability` are
 `Capability` kinds of FR-290 family `protocol`
-(`fsl-semantics/src/check/capability.rs`, `capability_kinds!`), have
+(`fsl-semantics-check/src/check/capability.rs`, `capability_kinds!`), have
 `ClaimKind` and `same_kind` arms in `fsl-replay/src/planner/key.rs` and
 `fsl-route/src/lib.rs`, and are listed among the protocol kinds in
 `fsl-analyze/src/analyze.rs`. A request for either settles

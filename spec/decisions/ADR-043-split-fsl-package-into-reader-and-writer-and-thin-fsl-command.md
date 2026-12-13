@@ -16,6 +16,32 @@ Accepted, 2026-12-08. Refines the layer-4 (`package`) and `command` rows of
 ADR-011 section 6.1. `fsl-package` stays the crate that consumers name; its
 body moves into the crates below it, in the manner of ADR-039.
 
+The facade-size and root-surface rows below are target constraints, not a
+claim that the target is complete. At the recorded workspace head,
+`fsl-package/src/lib.rs` is 290 lines and declares `test_support`, and
+`spec/architecture/package-root-surface.txt` is absent. The facade limit and
+root-surface inventory remain implementation gaps.
+
+`spec/architecture/package-split.toml` remains an active guard input: the
+public-surface checker reads it and its tests require the file. It is not an
+obsolete planning artifact and remains unchanged by this record cleanup.
+
+## Implementation status at audit head eefc19b6
+
+The facade and ratchet statements below are targets, not completed facts.
+`fsl-package/src/lib.rs` is 290 lines and includes `test_support`; the named
+`package-root-surface.txt` inventory is absent. `package-split.toml` remains
+an active input to the public-surface checker and is not removed by this note.
+The package split's ratchet is nonzero (upward 10, SCC modules 21), despite
+the zero target. The layering data still lists `filament-mltl` as a normal
+`fsl-command` edge although its manifest edge is dev-only. The current tree
+also retains `tl.rs`, `transfer.rs`, `plan_synthesis.rs`,
+`hybrid_plan_synthesis.rs` and `export*` in `fsl-command` alongside adapters
+in `fsl-analyze`; the precise request/render ownership of those remaining
+files is unresolved. The apparent overlap between `replay_request.rs` and
+`fsl-replay-certificate-check/src/request/decoder.rs` is likewise unresolved;
+no duplicate ownership or deletion is inferred.
+
 ## Context
 
 Measured on `main` at `b60f2eba5c`. Line counts are production lines: a file
@@ -155,7 +181,7 @@ A crate refers only to crates of lower rank.
 | 0 | `fsl-package-base` | The S4 `CheckedPackage` value and its data-only accessors; the records both sides exchange: the `Emission` record and its row types, `EmissionIdentity`, `AnalysisEmission` and `EmissionGraph`, the refusal records `EmitRefusal` and `V2ReadRefusal`, `SourceObjectMemberFacts`, `SourceObjectOperationFacts`, the timed-model value types, `TemporalClockSelection`; the caller-owned `UseEmissionBudget` carrier retained by `CheckedPackage` (its source check, charge and emission operations stay in the writer); the new `PackageProvision` and `ClosureProvision` (below); the limit types `EmitLimits`, `V2ReadLimits`, `NativeJoinLimits`; `ObligationIdentity` and its wire form; `native_row`, `number`, `term_scan` | 2,700 today, about 6,000 after the moves |
 | 1 | `fsl-package-read` | The I2 reader and admission (`checked_v2`, `package_admission`), the byte-only round-trip reads (`read_import_view`, `read_evaluation_emission`, `supply_closure`, `AdmittedPackages`), the package-route views (`bare*`, `checked_views`, `protocol_view`, `reader_protocol_projection`, `analysis_view`, `evaluation_view`, `composition_*`, `refinement_view`, `occurrence_source`, `protocol_*`), `equality_file`, `source_model_read`, `reference_catalog`, the read half of `verification_plan` | about 53,500 |
 | 2 | `fsl-package-write` | The emitter (`emit.rs`, `emit/`), the emitting half of `analysis_emission`, `source_supply`, `link_with` and `source_emission_operation` as free functions taking `&CheckedPackage` where applicable, the emit half of `verification_plan`, `read_evaluation_package` (emit, then read), and `provide_closure`, which emits the closure libraries a root did not link | about 28,000 |
-| top | `fsl-package` | The facade: re-exports only | under 100 |
+| top | `fsl-package` | Target facade: re-exports only | under 100 |
 
 The one remaining dependency between the writer and the reader points from
 the writer to the reader: `read_evaluation_package` and

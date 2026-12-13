@@ -942,11 +942,10 @@ fn zero() -> Rational {
     Rational::from_integer(Integer::zero())
 }
 
-#[cfg(feature = "test-support")]
-/// Test-support access to checked-formula walk differential assertions.
-pub mod test_support {
+#[cfg(any(test, feature = "test-support"))]
+#[allow(dead_code, reason = "test-support builds use only the oracle hooks")]
+mod tests {
     use super::*;
-    use filament_checked::construct::checked_formula;
     use ix_trace_rs::trace;
 
     const DEPTH: usize = 100_000;
@@ -961,6 +960,7 @@ pub mod test_support {
             .expect("no overflow on a 512 KiB stack");
     }
 
+    /// Deterministic choices for the derived-debug comparison corpus.
     // The recursive bodies the walks replaced, kept as their oracle.
 
     /// A state predicate's value under the position's atom `values`.
@@ -1144,176 +1144,86 @@ pub mod test_support {
         }
     }
 
-    fn rational(value: i64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    /// Result category for a test-support comparison with the recursive window oracle.
+    pub enum WindowOracleOutcome {
+        /// The checked clause builds and reads as a bounded window.
+        Built,
+        /// The checked clause nests temporal windows.
+        NestedWindow,
+        /// The checked clause contains a form the bounded-window automaton refuses.
+        UnsupportedForm,
     }
 
-    /// An interval of each kind `top` tells apart: missing, bounded from 0,
-    /// bounded away from 0, with no upper end, and a step interval.
-    fn interval(rng: &mut Rng) -> Option<CheckedInterval> {
-        let timed = |interval| Some(CheckedInterval::Timed(interval));
-        match rng.below(8) {
-            0 => None,
-            1 | 2 => {
-                timed(TimedInterval::new(rational(0), true, rational(2), true).expect("valid"))
-            }
-            3 | 4 => {
-                timed(TimedInterval::new(rational(1), true, rational(3), false).expect("valid"))
-            }
-            5 => timed(TimedInterval::unbounded(rational(1), false).expect("valid")),
-            6 => Some(CheckedInterval::Steps(
-                filament_semantic_value::bound::TemporalInterval::new(
-                    0,
-                    filament_semantic_value::bound::TemporalUpper::Finite(2),
-                )
-                .expect("valid"),
-            )),
-            _ => timed(TimedInterval::new(rational(0), false, rational(1), true).expect("valid")),
-        }
-    }
+    /// Compare iterative window walks and readers with their recursive oracles.
+    pub fn compare_window_oracle(
+        clause: &filament_checked::model::temporal::CheckedTemporalClause,
+        seed: u64,
+    ) -> WindowOracleOutcome {
+        let formula = clause.formula();
+        let got_state = state(formula, formula.root());
+        let expected_state = state_recursive(formula, formula.root());
+        assert_eq!(format!("{got_state:?}"), format!("{expected_state:?}"));
 
-    /// A random formula of at most `depth` levels in `nodes`, operands
-    /// first; temporal operators mostly near the root, and rarely an
-    /// aggregate or a node outside the arena.
-    fn random_formula(
-        rng: &mut Rng,
-        nodes: &mut Vec<FormulaNode>,
-        depth: usize,
-        temporal: bool,
-    ) -> FormulaNodeId {
-        let id = FormulaNodeId::from_arena_index;
-        let choice = if depth == 0 {
-            rng.below(3)
-        } else {
-            rng.below(9)
-        };
-        let nested = temporal && rng.below(4) != 0;
-        let node = match choice {
-            0 => FormulaNode::Constant(rng.flip()),
-            1 => FormulaNode::Holds,
-            2 => match rng.below(40) {
-                0 => FormulaNode::Aggregate,
-                1 => FormulaNode::Not(id(usize::MAX)),
-                _ => FormulaNode::Holds,
-            },
-            3 => FormulaNode::Not(random_formula(rng, nodes, depth - 1, temporal)),
-            4 => {
-                let left = random_formula(rng, nodes, depth - 1, temporal);
-                FormulaNode::And(left, random_formula(rng, nodes, depth - 1, temporal))
-            }
-            5 => {
-                let left = random_formula(rng, nodes, depth - 1, temporal);
-                FormulaNode::Or(left, random_formula(rng, nodes, depth - 1, temporal))
-            }
-            6 => {
-                let left = random_formula(rng, nodes, depth - 1, temporal);
-                FormulaNode::Implies(left, random_formula(rng, nodes, depth - 1, temporal))
-            }
-            7 => FormulaNode::Unary {
-                operator: [
-                    UnaryTemporal::Eventually,
-                    UnaryTemporal::Always,
-                    UnaryTemporal::Once,
-                    UnaryTemporal::Historically,
-                ][rng.below(4)],
-                interval: interval(rng),
-                operand: random_formula(rng, nodes, depth - 1, !nested),
-            },
-            _ => {
-                let operator = [
-                    BinaryTemporal::Until,
-                    BinaryTemporal::Release,
-                    BinaryTemporal::Since,
-                    BinaryTemporal::Triggered,
-                ][rng.below(4)];
-                let interval = interval(rng);
-                let left = random_formula(rng, nodes, depth - 1, !nested);
-                FormulaNode::Binary {
-                    operator,
-                    interval,
-                    left,
-                    right: random_formula(rng, nodes, depth - 1, !nested),
-                }
-            }
-        };
-        nodes.push(node);
-        id(nodes.len() - 1)
-    }
-
-    /// Run the checked-formula differential corpus against the original
-    /// recursive oracle, retaining the private-expression assertions.
-    pub fn window_walks_match_the_recursive_bodies() {
-        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        let (mut built, mut refused) = (0, 0);
-        for _ in 0..4000 {
-            let mut nodes = Vec::new();
-            let depth = 1 + rng.below(6);
-            let root = random_formula(&mut rng, &mut nodes, depth, true);
-            let formula = checked_formula(nodes, root);
-
-            let got = state(&formula, root);
-            let expected = state_recursive(&formula, root);
-            assert_eq!(format!("{got:?}"), format!("{expected:?}"));
-
-            let mut walked = Vec::new();
-            let mut oracle = Vec::new();
-            let got = top(&formula, root, &mut walked);
-            let expected = top_recursive(&formula, root, &mut oracle);
-            assert_eq!(format!("{got:?}"), format!("{expected:?}"));
-            assert_eq!(format!("{walked:?}"), format!("{oracle:?}"));
-            let Ok(root) = expected else {
-                refused += 1;
-                continue;
-            };
-            built += 1;
-
-            let mut values = BTreeMap::new();
-            for atom in (0..formula.nodes().len()).filter_map(|index| formula.node_id(index)) {
-                if rng.below(4) != 0 {
-                    values.insert(atom, rng.tri());
-                }
-            }
-            let statuses: Vec<Status> = (0..oracle.len() + 1)
-                .map(|_| {
-                    if rng.flip() {
-                        Status::Done(rng.tri())
-                    } else {
-                        Status::Open {
-                            acc: rng.tri(),
-                            held: rng.tri(),
-                        }
-                    }
-                })
-                .collect();
-            assert_eq!(
-                read_root(&root, &statuses),
-                read_root_recursive(&root, &statuses)
-            );
-            assert_eq!(read(&root, &values), read_recursive(&root, &values));
-            for obligation in &oracle {
-                let exprs = match obligation {
-                    Obligation::Until { left, right, .. } => vec![left, right],
-                    Obligation::Origin(expr) => vec![expr],
-                };
-                for expr in exprs {
-                    assert_eq!(read(expr, &values), read_recursive(expr, &values));
-                    assert_eq!(
-                        read_root(expr, &statuses),
-                        read_root_recursive(expr, &statuses)
-                    );
-                }
-            }
-        }
-        assert!(
-            built > 500 && refused > 500,
-            "{built} built, {refused} refused"
+        let mut walked = Vec::new();
+        let mut oracle = Vec::new();
+        let got = top(formula, formula.root(), &mut walked);
+        let expected = top_recursive(formula, formula.root(), &mut oracle);
+        assert_eq!(format!("{got:?}"), format!("{expected:?}"));
+        assert_eq!(
+            format!("{walked:?}"),
+            format!("{oracle:?}"),
+            "obligation order"
         );
+
+        let root = match got {
+            Ok(root) => root,
+            Err(WindowRefusal::NestedWindow) => return WindowOracleOutcome::NestedWindow,
+            Err(WindowRefusal::UnsupportedForm) => return WindowOracleOutcome::UnsupportedForm,
+            Err(error) => panic!("unexpected checker-built window refusal: {error:?}"),
+        };
+        let mut rng = Rng(seed);
+        let mut values = BTreeMap::new();
+        for atom in (0..formula.nodes().len()).filter_map(|node| formula.node_id(node)) {
+            if rng.below(4) != 0 {
+                values.insert(atom, rng.tri());
+            }
+        }
+        let statuses: Vec<Status> = (0..oracle.len() + 1)
+            .map(|_| {
+                if rng.flip() {
+                    Status::Done(rng.tri())
+                } else {
+                    Status::Open {
+                        acc: rng.tri(),
+                        held: rng.tri(),
+                    }
+                }
+            })
+            .collect();
+        assert_eq!(read(&root, &values), read_recursive(&root, &values));
+        assert_eq!(
+            read_root(&root, &statuses),
+            read_root_recursive(&root, &statuses)
+        );
+        for obligation in &oracle {
+            let exprs = match obligation {
+                Obligation::Until { left, right, .. } => vec![left, right],
+                Obligation::Origin(expr) => vec![expr],
+            };
+            for expr in exprs {
+                assert_eq!(read(expr, &values), read_recursive(expr, &values));
+                assert_eq!(
+                    read_root(expr, &statuses),
+                    read_root_recursive(expr, &statuses)
+                );
+            }
+        }
+        WindowOracleOutcome::Built
     }
 
-    /// A 1,000,000-deep expression, through every connective, drops on a
-    /// 512 KiB stack.
     #[trace("FR-356-AC-8", "TC-902")]
-    #[cfg_attr(test, test)]
+    #[test]
     fn a_deep_expression_drops_on_a_small_stack() {
         on_small_stack(|| {
             let mut expr = Expr::Obligation(0);
@@ -1331,7 +1241,7 @@ pub mod test_support {
     /// A 100,000-deep expression is read, read at the root and written on a
     /// 512 KiB stack.
     #[trace("FR-356-AC-11", "TC-902")]
-    #[cfg_attr(test, test)]
+    #[test]
     fn a_deep_expression_is_read_and_written_on_a_small_stack() {
         on_small_stack(|| {
             let atom = FormulaNodeId::from_arena_index(0);
@@ -1417,7 +1327,7 @@ pub mod test_support {
     /// The hand `Debug` writes the derived text in the plain, alternate and
     /// hexadecimal forms on random expressions.
     #[trace("FR-356-AC-11", "TC-902")]
-    #[cfg_attr(test, test)]
+    #[test]
     fn debug_writes_the_derived_form_in_every_form() {
         let mut rng = Rng(0x2545_F491_4F6C_DD1D);
         for _ in 0..500 {
@@ -1429,3 +1339,6 @@ pub mod test_support {
         }
     }
 }
+
+#[cfg(feature = "test-support")]
+pub use tests::{compare_window_oracle, WindowOracleOutcome};

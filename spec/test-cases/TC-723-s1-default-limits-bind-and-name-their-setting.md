@@ -28,7 +28,7 @@ Run every step on a thread spawned with a 512 KiB stack unless the step says oth
    Then, with `s1.nodes` at 200000 and every other S1 limit at its default,
    parse brackets nested to the depth the default token limit admits, and
    then one pair deeper.
-3. Set each `fsl_cst::Limits` field through its builder method.
+3. Set each `fsl_cst::SyntaxLimits` field through its builder method.
 
 Tag the tests `#[trace("TC-723", "FR-256-AC-2")]`, `#[trace("TC-723", "FR-256-AC-3")]`.
 
