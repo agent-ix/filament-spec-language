@@ -566,6 +566,15 @@ pub(super) enum Badness {
         fsl_eval::temporal::UndefinedCause,
         UndefinedLocus,
     ),
+    /// An undefined terminal predicate at uncovered entry valuations.
+    TerminalUndefined {
+        /// The declaration whose predicate has no value.
+        model: fsl_eval::simulation::model::TerminalModel,
+        /// Its original evaluation cause.
+        cause: fsl_eval::temporal::UndefinedCause,
+        /// Reachable entry valuations with no enabled future step.
+        zone: Dbm,
+    },
     /// The node holds deadlocked valuations at entry, within the zone.
     Deadlock(Dbm),
 }
@@ -2476,24 +2485,34 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         for zone in &mut enabling {
             zone.down();
         }
-        if enabling.is_empty() {
-            return Ok(match self.timed.system().terminal_class(&state, false) {
-                Ok(TerminalClass::Deadlocked) => {
-                    Some(Ok(Badness::Deadlock(self.nodes[node].zone.clone())))
-                }
-                Ok(_) => None,
-                Err(stop) => {
-                    return Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
-                        TimedStop::Expansion(stop),
-                    )));
-                }
-            });
-        }
         let zone = self.nodes[node].zone.clone();
         let uncovered = uncovered(&zone, &enabling)?;
         if uncovered.is_empty() {
             return Ok(None);
         }
+        let undefined = match self.timed.system().terminal_class(&state, false) {
+            Ok(TerminalClass::Deadlocked) => None,
+            Ok(TerminalClass::Undefined { model, cause }) => Some((model, cause)),
+            Ok(TerminalClass::Intended | TerminalClass::NotTerminal) => return Ok(None),
+            Ok(TerminalClass::Undecided { model }) => {
+                return Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
+                    TimedStop::Undecided(Box::new(UndecidedReading {
+                        site: fsl_eval::simulation::model::TimedSite::Terminal {
+                            model: model.identity().to_owned(),
+                        },
+                        object: None,
+                        cause: None,
+                        transition: None,
+                        location: self.timed.system().terminal_locus(&model),
+                    })),
+                )));
+            }
+            Err(stop) => {
+                return Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
+                    TimedStop::Expansion(stop),
+                )));
+            }
+        };
         // The node's entry valuations: those its real edge, or the initial
         // zero valuation, gives before time elapses.
         let entry = self.entry_zone(node)?;
@@ -2501,7 +2520,14 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             let mut witness = part.clone();
             intersect(&mut witness, &entry)?;
             if !witness.is_empty() {
-                return Ok(Some(Ok(Badness::Deadlock(witness))));
+                return Ok(Some(Ok(match undefined {
+                    Some((model, cause)) => Badness::TerminalUndefined {
+                        model,
+                        cause,
+                        zone: witness,
+                    },
+                    None => Badness::Deadlock(witness),
+                })));
             }
         }
         Ok(Some(Err(())))
@@ -2839,6 +2865,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 cause,
                 locus,
             ),
+            Badness::TerminalUndefined { model, cause, zone } => Badness::TerminalUndefined {
+                model,
+                cause,
+                zone: self.renamed(&zone, &sigma)?,
+            },
             Badness::Deadlock(zone) => Badness::Deadlock(self.renamed(&zone, &sigma)?),
         };
         self.finite_counterexample((initial, stages, stutters), state, badness, escape, &sigma)
@@ -2865,7 +2896,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         // predecessors of each quiescent state the divergence test reached,
         // in its breadth-first order.
         let targets = match &badness {
-            Badness::Deadlock(zone) => vec![zone.clone()],
+            Badness::Deadlock(zone) | Badness::TerminalUndefined { zone, .. } => vec![zone.clone()],
             Badness::False(_) | Badness::Undefined(..) => {
                 let mut targets = Vec::with_capacity(escape.to_quiescent.len());
                 for path in &escape.to_quiescent {
@@ -2919,6 +2950,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             .filter(|(place, _)| self.timed.live(place, &state))
             .map(|(_, value)| value.clone())
             .collect();
+        let discrete_key = fsl_eval::simulation::StateKey::from_canonical_bytes(discrete_key);
         let (kind, over_binding, fairness) = match badness {
             Badness::False(instance) => (
                 CounterexampleKind::Formula,
@@ -2942,9 +2974,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site: UndefinedSite {
                             position: widen(concrete.prefix.len()),
-                            state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                                discrete_key,
-                            ),
+                            state_key: discrete_key,
                             locus,
                             transition,
                             time: Some(Box::new(TimedPoint {
@@ -2958,6 +2988,23 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                     fairness,
                 )
             }
+            Badness::TerminalUndefined { model, cause, .. } => (
+                CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
+                    site: UndefinedSite {
+                        position: widen(concrete.prefix.len()),
+                        state_key: discrete_key,
+                        locus: UndefinedLocus::Terminal(model),
+                        transition: None,
+                        time: Some(Box::new(TimedPoint {
+                            stamp: concrete.last_stamp.clone(),
+                            clocks: present,
+                        })),
+                    },
+                    cause,
+                }),
+                None,
+                Vec::new(),
+            ),
             Badness::Deadlock(_) => (CounterexampleKind::Deadlock, None, Vec::new()),
         };
         // A violation reached by idle-tail stutters is the terminal

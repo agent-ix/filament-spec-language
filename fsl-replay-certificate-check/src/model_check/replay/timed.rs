@@ -793,7 +793,21 @@ fn timed_undefined(
     let system = timed.system();
     let mut untimed = claimed.clone();
     untimed.site.time = None;
-    let settlement = undefined(system, system, payload, positions, &untimed, reads)?;
+    let settlement = if matches!(reads, ItemReads::Deadlock) {
+        match first_timed_undefined(timed, positions, replayed)? {
+            super::FirstUndefined::Found(found) if found == untimed => {
+                ModelTraceSettlement::Reproduced {
+                    value: ModelTraceValue::Undefined(found),
+                    trace_position: payload.trace_position(),
+                }
+            }
+            super::FirstUndefined::Found(_) => disagrees(Category::Violation),
+            super::FirstUndefined::Settled(settlement) => settlement,
+            super::FirstUndefined::None => disagrees(Category::Success),
+        }
+    } else {
+        undefined(system, system, payload, positions, &untimed, reads)?
+    };
     let ModelTraceSettlement::Reproduced {
         value: ModelTraceValue::Undefined(found),
         trace_position,
@@ -825,6 +839,55 @@ fn timed_undefined(
         value: ModelTraceValue::Undefined(claimed.clone()),
         trace_position,
     })
+}
+
+/// A derived timed item's contracts precede its terminal predicate at each
+/// replayed position. Terminality uses timed enabledness at that valuation.
+fn first_timed_undefined(
+    timed: &TimedSystem<'_, '_>,
+    positions: &[Position],
+    replayed: &[TimedPosition],
+) -> Result<super::FirstUndefined, ReplayRefusal> {
+    use fsl_eval::simulation::model::{TerminalClass, TimedTerminalClass};
+    for (index, (position, at)) in positions.iter().zip(replayed).enumerate() {
+        let site = |locus, transition| super::UndefinedSite {
+            position: position_of(index),
+            state_key: position.state_key.clone(),
+            locus,
+            transition,
+            time: None,
+        };
+        let (expansion, _) = match super::expand_bounded(timed.system(), &position.state)? {
+            Ok(bounded) => bounded,
+            Err(_) => return Ok(super::FirstUndefined::Settled(no_value())),
+        };
+        if let Some((locus, transition, cause)) =
+            super::undefined::first_undefined(&expansion.findings)
+        {
+            return Ok(super::FirstUndefined::Found(UndefinedEvaluation {
+                site: site(locus, transition),
+                cause,
+            }));
+        }
+        match timed.terminal_class(&at.state) {
+            Ok(TimedTerminalClass::Quiescent(TerminalClass::Undefined { model, cause })) => {
+                return Ok(super::FirstUndefined::Found(UndefinedEvaluation {
+                    site: site(super::UndefinedLocus::Terminal(model), None),
+                    cause,
+                }));
+            }
+            Err(fsl_eval::simulation::model::TimedStop::Expansion(stop))
+                if stop.is_internal_failure() =>
+            {
+                return Err(fault("terminal-predicate"));
+            }
+            Ok(TimedTerminalClass::Quiescent(TerminalClass::Undecided { .. })) | Err(_) => {
+                return Ok(super::FirstUndefined::Settled(no_value()));
+            }
+            Ok(_) => {}
+        }
+    }
+    Ok(super::FirstUndefined::None)
 }
 
 /// FR-237 "Arm selection" for `kind: TimeLock`: after the prefix and its
