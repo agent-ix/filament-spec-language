@@ -7303,7 +7303,7 @@ fn qsl4434_checker_rejects_a_bound_one_initial_root_misses() {
         let check = world
             .checker()
             .check_document_as(
-                world.package.graph().probabilistic_model().claims(),
+                world.package.checked().probabilistic_model().claims(),
                 &high,
                 &restated,
                 fsl_replay::CertificateRole::Claim,
