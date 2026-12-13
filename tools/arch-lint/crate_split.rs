@@ -446,7 +446,7 @@ struct Source {
     parsed: Arc<syn::File>,
 }
 
-#[implements("FR-059-AC-25")]
+#[implements("FR-059-AC-19")]
 fn read_sources(src: &Path) -> Result<Vec<Source>> {
     let source_root = fs::canonicalize(src).map_err(|error| Error::io(src, error))?;
     let shared = arch_lint::workspace::shared_paths_under(&source_root);
@@ -2538,7 +2538,7 @@ paths = ["top"]
     }
 
     #[test]
-    #[trace("FR-059-AC-25")]
+    #[trace("FR-059-AC-19")]
     fn an_unowned_module_and_an_empty_tree_fail() {
         let dir = fixture(&[("stray.rs", "")]);
         let data = fs::read_to_string(dir.path().join(DATA)).unwrap();
@@ -2581,7 +2581,7 @@ paths = ["top"]
     }
 
     #[test]
-    #[trace("FR-059-AC-25")]
+    #[trace("FR-059-AC-19")]
     fn a_lib_only_source_root_is_not_an_empty_file_set() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("fsl-package/src/lib.rs");
