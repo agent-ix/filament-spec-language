@@ -8109,27 +8109,28 @@ mod order_tests {
     use filament_exact::PathSegment;
     use ix_trace_rs::trace;
 
-    #[trace("FR-226-AC-13")]
+    #[trace("FR-533-AC-15")]
     #[test]
-    fn route_types_refusal_preserves_source_index_causes() {
+    fn route_types_refusal_keeps_the_package_admission_cause() {
+        let unsupported = UnsupportedView::witness(
+            "pkg",
+            UnsupportedReason::MissingIdentityWitness,
+        );
         assert!(matches!(
-            RouteTypesRefusal::from(PackageRefusal::Unsupported(UnsupportedView::witness(
-                "pkg",
-                UnsupportedReason::MissingIdentityWitness,
-            ))),
-            RouteTypesRefusal::Unsupported(_)
+            RouteTypesRefusal::from(PackageRefusal::Unsupported(unsupported.clone())),
+            RouteTypesRefusal::Unsupported(actual) if actual == unsupported
         ));
+        let internal_fault = fault("test-invariant");
         assert!(matches!(
-            RouteTypesRefusal::from(PackageRefusal::Fault(fault("test-invariant"))),
-            RouteTypesRefusal::Fault(_)
+            RouteTypesRefusal::from(PackageRefusal::Fault(internal_fault.clone())),
+            RouteTypesRefusal::Fault(actual) if actual == internal_fault
         ));
+        let exhausted = fsl_package_base::NativeJoinFailure::UnitDefinitions {
+            setting: fsl_foundation::Setting::I2WorkUnits,
+        };
         assert!(matches!(
-            RouteTypesRefusal::from(PackageRefusal::Exhausted(
-                fsl_package_base::NativeJoinFailure::UnitDefinitions {
-                    setting: fsl_foundation::Setting::I2WorkUnits,
-                }
-            )),
-            RouteTypesRefusal::Exhausted(_)
+            RouteTypesRefusal::from(PackageRefusal::Exhausted(exhausted.clone())),
+            RouteTypesRefusal::Exhausted(actual) if actual == exhausted
         ));
     }
 
