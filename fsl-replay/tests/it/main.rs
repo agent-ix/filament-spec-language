@@ -39,7 +39,9 @@ mod admitted_wire_lookup;
 mod aggregate_dispatch;
 mod altered_clause;
 mod application_live_occurrences;
+#[cfg(feature = "test-support")]
 mod call_replay_context;
+#[cfg(feature = "test-support")]
 mod call_replay_context_root_only;
 mod call_requirements_facade;
 mod call_requirements_root_only;
@@ -66,6 +68,7 @@ mod hyper_identity;
 mod hyper_per_trace_clock;
 mod hyper_query;
 mod hyper_smt_settle;
+#[cfg(feature = "test-support")]
 mod imported_function_replay;
 mod imported_function_site;
 mod indexed_read_stage;
@@ -98,6 +101,7 @@ mod refinement_ring;
 mod refinement_smt;
 mod refinement_step;
 mod refinement_unmapped;
+#[cfg(feature = "test-support")]
 mod replay_accounting_limit;
 mod replay_cancellation_boundary;
 mod replay_result_rows;

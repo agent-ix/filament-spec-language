@@ -959,6 +959,7 @@ exact_normal = [
     "filament-observation",
     "filament-semantic-value",
     "filament-walk",
+    "fsl-eval-kernel",
     "fsl-foundation",
     "fsl-package-base",
     "fsl-package-read",
