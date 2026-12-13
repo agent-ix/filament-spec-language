@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-039 rank 4: settlement from engine and checker outcomes.
+//!
+//! A settled zone decision cannot be overwritten by a consumer.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! use fsl_replay_settle::settle::zone_check::ZoneCheckRecord;
+//! use fsl_replay_base::proof_result::TerminalValue;
+//! #[trace("FR-235-AC-1")]
+//! fn substitute(mut record: ZoneCheckRecord) { record.value = TerminalValue::Refuted; }
+//! ```
 
 #![forbid(unsafe_code)]
 

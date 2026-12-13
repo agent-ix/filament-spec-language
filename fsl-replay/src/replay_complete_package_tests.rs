@@ -321,3 +321,56 @@ fn a_missing_import_package_refusal_writes_the_package_reference_selection() {
         }
     }
 }
+
+#[test]
+#[trace("FR-170-AC-4", "FR-1051-AC-4")]
+fn graph_preflight_refuses_a_second_genuine_compilation_before_reading_the_claim() {
+    use fsl_replay_certificate_check::execute::recompile::{recompile, request_limits};
+    use fsl_replay_certificate_check::model_check::graph_replay::{check_graph, preflight_graph};
+    use fsl_replay_certificate_check::request::{decoder, ReplayRequestRefusal};
+    use fsl_replay_base::model_check::{
+        state_graph::GraphEvidenceEnvelope, subject_identity::SubjectIdentity,
+    };
+
+    let limits = ReplayLimits::default();
+    let cancel = filament_exact::Cancel::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let source = spine(&proved(), &packages);
+    let provision = fsl_package::provide_package(
+        &source.package, &[], fsl_package::EmitLimits::fixture(), &cancel,
+    ).expect("genuine source provision");
+    let subject = crate::ModelTraceSubject {
+        initial: Vec::new(),
+        universes: Vec::new(),
+        expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+        timed: None,
+        stutter_closure: false,
+    };
+    let mut wire = small(3);
+    wire.replay_target = Default::default();
+    wire.invocation = None;
+    wire.observation = None;
+    wire.source_invocation = None;
+    let key = fsl_replay_base::target::test_key();
+    wire.source = crate::ReplaySource::ModelGraph(Box::new(GraphEvidenceEnvelope::new(
+        wire.obligation_identity.clone(),
+        fsl_route::deadlock::ItemObligation {
+            subject: SubjectIdentity::default(),
+            kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(key.clone()),
+            reductions: Default::default(),
+        },
+        key.clone(), key.node().clone(), wire.profile_selections.clone(),
+        wire.accounting_limits, wire.declared_domains.clone(),
+        fsl_foundation::BackendId::new(wire.backend.clone()), Vec::new(),
+    )));
+    let admitted = preflight_graph(wire, &packages, &subject, &provision, limits, &cancel)
+        .expect("graph envelope passes preflight");
+    let second = decoder::decode(small(4), limits).expect("second genuine request");
+    let caller = request_limits(second.stage_limits(), second.accounting_limits(), limits)
+        .expect("second limits");
+    let compiled = recompile::<fsl_package::UseEmissionBudget>(&second, &packages, &caller)
+        .expect("second source recompiles");
+    let result = check_graph(admitted, compiled.checked.package());
+    assert!(matches!(result, Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))),
+        "a different request reached the claim reader: {result:?}");
+}
