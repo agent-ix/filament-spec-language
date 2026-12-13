@@ -471,6 +471,7 @@ impl EnvelopeSource {
     }
 }
 
+#[implements("FR-070-AC-11")]
 pub(crate) fn measured_assignments(assignments: &[CanonicalAssignment]) -> usize {
     assignments
         .iter()
@@ -484,6 +485,7 @@ pub(crate) fn measured_assignments(assignments: &[CanonicalAssignment]) -> usize
         .fold(0, usize::saturating_add)
 }
 
+#[implements("FR-073-AC-3")]
 pub(crate) fn fmt_input_source(
     assignments: &[CanonicalAssignment],
     f: &mut fmt::Formatter<'_>,
