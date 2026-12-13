@@ -397,6 +397,9 @@ carries. FR-286 preserves an incomplete `reasons` array unchanged. Its members a
 - `source`: the program source as native-run-result/1 renders one: its two
   FR-001 labels, and its authored path.
 - `function`: the `function` string of the request.
+- `backend`: the execution backend that actually ran, beside `outcome`,
+  encoded as `interpreter`, `jit` or `aot`. It is absent when evaluation was
+  never entered. This metadata is not part of FR-286's outcome document.
 - `outcome`: exactly one of
   - `{"kind": "completed", "value": V}`, where `V` is the completed value
     in FSpec FR-181's tagged canonical form for the function's declared result type:
@@ -788,6 +791,7 @@ apply to it.
 | FR-100-AC-24 | A correlation incomplete result writes `outcome` `{"kind":"incomplete","reasons":[...]}` with each typed reason's exact code and fields; a missing required relationship field is the canonical slot JSON text, a missing valuation field is the exact record identity text, and a resource-limit incomplete keeps the existing `limit` form without `reasons`. | Test (`fsl-command/tests/it/native_run_relationships.rs::resolver_incomplete_reasons_preserve_typed_payloads`) |
 | FR-100-AC-25 | A run-reading request that selects exactly one of `program` and `package`, carries none of `call`, `clause` and `items` and no member FR-1047 exempts from that group, lacks no other member FR-1047 lists, has no unknown, repeated or wrong-kind member, and meets no refusal FR-1047 puts first, refuses `invalid-request` at stage `request`, exit 20, with no result document, before any program, package, model or library file is read, and the refusal message is exactly `a 1-draft program runs through the spine; the request selects no call`. Its `details` are those of FR-1047-AC-10. | Test |
 | FR-100-AC-26 | A native-run internal fault whose FSL envelope retains a concrete source error renders the unchanged `disposition.internal_fault` object with only `stage` and `invariant`; traversing the in-memory fault with `Error::source` still reaches the original error. | Test |
+| FR-100-AC-27 | An executed function's typed run result and outer run report identify the backend that ran. Interpreter and supplied-JIT runs with equal evaluations have byte-equal FR-286 outcome documents despite differing execution metadata. A pre-evaluation refusal carries no claim that an engine ran. | Test |
 
 The typed-call acceptance criteria supplement all existing scalar oracles;
 FR-100-AC-13 is the QSL-656 accounting-object criterion.

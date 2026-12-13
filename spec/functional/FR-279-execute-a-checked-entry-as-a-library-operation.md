@@ -133,7 +133,11 @@ pub struct ExecuteLimits {
 
 ## Outputs
 
-`Result<Evaluation<Value>, CallFailure>`: the `Evaluation` the backend's
+`Result<Executed, CallFailure>`, where `Executed { backend:
+ExecutionBackendChoice, evaluation: Evaluation }` identifies the backend
+that actually ran beside its evaluation. Identity is execution metadata;
+it is never added to FR-286's outcome document and does not change qualification
+identity. The evaluation is the `Evaluation` the backend's
 `call` or `evaluate` returns, or a `CallFailure`: `Input`, `Fault` or
 `Cancelled` from the call or from `prepare`; `Limit(PrepareLimitReached)`
 (FR-294) when `prepare` reaches a `PrepareLimits` bound; `Unsupported` with the `UnsupportedEntry` when the
@@ -195,6 +199,7 @@ chosen backend is not supplied or did not prepare the entry.
 | FR-279-AC-4 | `execute` choosing a supplied test backend standing in for `aot` whose `prepare` returns `PrepareFailure::Limit` naming `prepare.code_bytes` with configured value 1 and counter 2 returns `CallFailure::Limit(PrepareLimitReached { setting: PrepareSetting::CodeBytes, bound: 1, actual: 2 })`, whose `setting.name()` is `prepare.code_bytes`, whose category is incomplete (exit 22) and which is built at the path `filament_eval::PrepareLimitReached`; with one whose `prepare` returns `PrepareFailure::Fault`, `CallFailure::Fault` with the same `InternalFault`. Through `fsl_replay::spine::run` with `RunRequest::execution` with a `Call` choosing `jit` and a supplied test `jit`, a `prepare` parameter whose `code_bytes` is below the entry's generated size returns the incomplete outcome naming `prepare.code_bytes`, and the same call with a `prepare` parameter above it completes, so the parameter reaches the supplied backend. | Test (TC-760) |
 | FR-279-AC-5 | A `compile_fail` doctest that builds `ExecuteLimits` with `..Default::default()` and no `accounting` fails to compile, and a control that states `accounting` explicitly with `SuppliedLimits::default()` and `PrepareLimits::default()` compiles. Over FR-100-AC-4's unit, `execute` with the interpreter for `id(4)` under `supplied.admission_work_units` 0 returns the same `CallFailure::Supplied` that `CheckedPackageEvaluation::call_supplied` returns under a supplied-value run with those `SuppliedLimits`, while the same request under `SuppliedLimits::default()` returns the `Evaluation` of AC-1. | Test (TC-760) |
 | FR-279-AC-6 | `execute` accepts a checked expression selection, prepares its checked root as `EntrySelection::Expression` when the graph has a root key, and calls `PreparedEntries::evaluate_expression` with the expression's arguments, environment, accounting and session limits. The interpreter returns the same result as `CheckedPackageEvaluation::evaluate_with_session_limits` for expressions from both `check_expression` and `check_postcondition_expression`; a standalone `pre(...)` returns the FR-403-AC-13 outside-value-family fault. | Test (TC-1121) |
+| FR-279-AC-7 | A successful `execute` on Interpreter and a supplied JIT returns `Executed` naming the selected backend beside the evaluation. The evaluation's FR-286 outcome document remains byte-equal for equal evaluations across backends. A missing JIT returns typed Unsupported without an Executed result or an interpreter run. | Test |
 
 ## Dependencies
 
