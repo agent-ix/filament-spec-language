@@ -619,6 +619,7 @@ impl From<DbmError> for Halt {
     "FR-239-AC-14",
     "FR-239-AC-15"
 )]
+#[implements("FR-235-AC-10")]
 pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
     cancel: &Cancel,
@@ -898,6 +899,7 @@ fn zone_end(cause: &ZoneStop) -> End {
 
 /// The item's outcome over its plans' ends, with the run's counts.
 #[implements("FR-239-AC-13")]
+#[implements("FR-235-AC-10")]
 fn settle_plans<S>(
     combined: Combined<PlanEnd>,
     stats: ZoneStats,
@@ -959,6 +961,7 @@ fn settle_plans<S>(
 
 /// Keep a denied evaluation counter's original configured allowance while
 /// the timed member's no-value result remains inconclusive.
+#[implements("FR-235-AC-10")]
 fn evaluation_limit(cause: &ZoneUndecided, meter: &ScalarLimits) -> Option<ReachedLimit> {
     let ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop)) = cause else {
         return None;

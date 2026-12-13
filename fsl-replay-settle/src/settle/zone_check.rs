@@ -124,6 +124,7 @@ impl ZoneCheckRecord {
     }
 
     /// The limit a run, check or inconclusive evaluation reached.
+    #[implements("FR-235-AC-10")]
     pub fn limit_reached(&self) -> Option<ReachedLimit> {
         self.limit_reached
     }
@@ -293,6 +294,7 @@ fn settle_certificate<'a, S: Clone + Eq>(
 /// }
 /// ```
 #[implements("FR-235-AC-1", "FR-235-AC-2", "FR-235-AC-3")]
+#[implements("FR-235-AC-10")]
 pub fn settle_zone_check<'a, S: Clone + Eq>(
     item: ZoneItem<'_, S>,
     output_owner: &mut OutputAdmission,
