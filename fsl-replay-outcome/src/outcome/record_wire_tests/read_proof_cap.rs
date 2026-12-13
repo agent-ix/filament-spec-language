@@ -33,12 +33,7 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
         BackendId::new("cap-fixture"),
         native,
         None,
-    ).expect("proof").with_cross_check(
-        fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun::Ran(fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheck {
-            tool: "z3".to_owned(),
-            verdict: fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckVerdict::Proved,
-        }),
-    ).expect("matching report");
+    ).expect("proof");
     let record = with_stream(record);
     let stream = std::ptr::from_ref(record.load_buffering_diagnostics().unwrap().native());
     let _ = allocation_counter::measure(|| {});
@@ -89,8 +84,25 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     assert_eq!(wire["result"], "proved");
     assert_eq!(wire["category"], "success");
     assert_eq!(wire["certification"], "uncertified");
+    assert!(wire["cross_check"].is_null());
+    // A reduced proof has no SMT check. Exercise the matching-report cap
+    // with the bounded proof the cross-check table actually admits.
+    let bounded = TerminalRecord::proved_by_replay(
+        RequestIndex::new(8),
+        BackendId::new("cap-fixture"),
+        3,
+    )
+    .with_cross_check(
+        fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun::Ran(fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheck {
+            tool: "z3".to_owned(),
+            verdict: fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckVerdict::Proved,
+        }),
+    ).expect("matching report");
+    let bounded = bounded.cap_certification_from_bytes();
+    let checked_wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&bounded, &mut output).unwrap();
+    assert_eq!(checked_wire["certification"], "uncertified");
     assert_eq!(
-        wire["cross_check"],
+        checked_wire["cross_check"],
         serde_json::to_value(fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheck {
             tool: "z3".to_owned(),
             verdict: fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckVerdict::Proved,
