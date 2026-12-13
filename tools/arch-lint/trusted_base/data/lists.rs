@@ -66,10 +66,10 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay_base::limits::AccountingLimits::setting_of",
     "fsl_replay_base::limits::AccountingLimits::setting_name",
     "fsl_replay_base::limits::CallerLimits::from_operands",
-    "fsl_replay_base::model_check::limits::DEFAULT_MAX_AUTOMATON_STATES",
+    "fsl_replay_base::limits::model_check_limits::DEFAULT_MAX_AUTOMATON_STATES",
     "fsl_replay_base::model_check::limits::meter_bound",
     "fsl_replay_base::shared_wire::locus::WireLocus::of",
-    "fsl_replay_base::model_check::limits::ExactProbLimits::default",
+    "fsl_replay_base::limits::model_check_limits::ExactProbLimits::default",
     "fsl_replay_base::request::ByteProvision::admit",
     "fsl_replay_base::request::package::ReplayPackage::read",
     "fsl_replay_certificate_check::request::decoder::decode",
@@ -292,7 +292,7 @@ pub(super) const B13_TYPE_ITEMS: &[&str] = &[
 ];
 
 pub(super) const B14: &[&str] = &[];
-pub(super) const B14_TYPE_ITEMS: &[&str] = &["fsl_eval_kernel::StateKey"];
+pub(super) const B14_TYPE_ITEMS: &[&str] = &["fsl_eval_kernel::key::StateKey"];
 
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).
 pub(super) const LOOP_PROOF_TYPES: &[&str] = &[
@@ -642,10 +642,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_eval_kernel::fairness::graph::Identity::new", "C-2"),
     ("fsl_eval_kernel::fairness::lasso::LoopStep::new", "C-2"),
     ("fsl_replay_certificate_check::hybrid_replay::certificate::wire::HybridCertificate::body", "C-3"),
-    ("fsl_replay_certificate_check::certificate::closed_form::task_set::TaskSet::tasks", "C-3"),
-    ("fsl_replay_certificate_check::certificate::closed_form::task_set::TaskSet::name", "C-3"),
-    ("fsl_replay_certificate_check::certificate::closed_form::task_set::ScheduleSubject::task_set", "C-3"),
-    ("fsl_replay_certificate_check::certificate::closed_form::task_set::ScheduleSubject::claim", "C-3"),
+    ("fsl_replay_base::certificate::closed_form::task_set::vocabulary::TaskSet::tasks", "C-3"),
+    ("fsl_replay_base::certificate::closed_form::task_set::vocabulary::TaskSet::name", "C-3"),
+    ("fsl_replay_base::certificate::closed_form::task_set::vocabulary::ScheduleSubject::task_set", "C-3"),
+    ("fsl_replay_base::certificate::closed_form::task_set::vocabulary::ScheduleSubject::claim", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::source", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::source_key", "C-3"),
     ("fsl_eval::simulation::model::task_automaton::TaskLocation::control", "C-3"),
@@ -758,7 +758,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_certificate_check::probability_certificate::document::measure::assemble_measure_probability_document", "C-2"),
     ("fsl_replay_certificate_check::probability_certificate::document::mdp::assemble_probability_proof_document", "C-2"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::from", "C-4"),
-    ("fsl_replay_base::model_check::limits::ProbabilityDocumentIoLimits::default", "C-4"),
+    ("fsl_replay_base::limits::model_check_limits::ProbabilityDocumentIoLimits::default", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_exact", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_interval", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::interval_scalar_setting", "C-4"),

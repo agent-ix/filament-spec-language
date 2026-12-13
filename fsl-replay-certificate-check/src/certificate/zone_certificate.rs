@@ -557,9 +557,9 @@ fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError) -> Code {
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
         ModelKeyError::Fault(_) => Code::RuntimeInvariant,
         ModelKeyError::Encoding(error) => match error {
-            fsl_eval::simulation::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
-            fsl_eval::simulation::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
-            fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Code::UnknownRequiredFeature,
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
+            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => Code::UnknownRequiredFeature,
         },
         ModelKeyError::Origins(error) => match error {
             OriginError::Denied | OriginError::Allocation { .. } | OriginError::SizeOverflow => {

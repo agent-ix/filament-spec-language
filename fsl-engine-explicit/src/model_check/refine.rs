@@ -591,7 +591,7 @@ fn expansion_end(
 ) -> End {
     if let Some(requested) = stop.allocation_requested {
         return End::Refusal(ModelCheckRefusal::Encoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ));
     }
     match stop.limit {
@@ -2243,7 +2243,7 @@ impl Run<'_, '_> {
         expansion_end(stop, &self.meter, self.max_candidates)
     }
 
-    fn encoding<T>(result: Result<T, fsl_eval::simulation::EncodingRefusal>) -> Result<T, End> {
+    fn encoding<T>(result: Result<T, fsl_foundation::diagnostic::EncodingRefusal>) -> Result<T, End> {
         result.map_err(|_| End::Fault(InternalFault::new("refinement-check", "state-encodes")))
     }
 

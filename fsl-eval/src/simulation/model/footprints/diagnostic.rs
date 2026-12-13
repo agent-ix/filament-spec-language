@@ -84,7 +84,7 @@ impl ModelSystem<'_> {
                 Err(FootprintBuildError::Derivation(FootprintDerivationError::Allocation {
                     requested,
                 })) => Err(ModelKeyError::Encoding(
-                    crate::simulation::EncodingRefusal::Allocation { requested },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                 )
                 .into()),
                 Err(FootprintBuildError::Key(original)) => Err(original),
@@ -599,7 +599,7 @@ fn push<T>(
     let admitted = values.storage(bytes);
     values.required(admitted)?;
     list.try_reserve_exact(1).map_err(|_| {
-        ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation { requested })
+        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
     })?;
     list.push(value);
     Ok(())
@@ -614,7 +614,7 @@ fn bytes(values: &mut Values<'_>, input: &[u8]) -> Result<Vec<u8>, FootprintBuil
     values.required(admitted)?;
     let mut output = Vec::new();
     output.try_reserve_exact(input.len()).map_err(|_| {
-        ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation {
+        ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested: input.len(),
         })
     })?;

@@ -639,7 +639,7 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
                 filament_exact::IntegerDecimalBudgetError::Denied => ModelKeyError::Denied,
                 filament_exact::IntegerDecimalBudgetError::Decimal(
                     filament_exact::IntegerDecimalError::Allocation { requested },
-                ) => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                ) => ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested,
                 }),
                 filament_exact::IntegerDecimalBudgetError::Decimal(_) => {
@@ -854,7 +854,7 @@ impl Scope<'_, '_> {
 
     fn allocation(&mut self, requested: usize) -> ReferenceCodecError {
         self.stopped(ModelKeyError::Encoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ))
     }
 
@@ -2321,7 +2321,7 @@ impl<'a> Admission<'a> {
         }
         result.map_err(|error| match error {
             filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
-            error => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(
+            error => ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::of(
                 &error,
                 filament_semantic_value::identity_limits::IdentityLimits {
                     input_bytes: limits.max_bytes(),
@@ -2362,7 +2362,7 @@ fn integer_reserve_error(error: filament_exact::IntegerReserveError) -> ModelKey
     match error {
         filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
         filament_exact::IntegerReserveError::Allocation { requested } => {
-            ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested })
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
         }
     }
 }
@@ -2430,7 +2430,7 @@ impl filament_canonical::Sink for Output<'_, '_> {
                 .try_reserve_exact(capacity - self.bytes.len())
                 .map_err(|_| {
                     self.admission.denied(ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation {
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                             requested: capacity,
                         },
                     ))

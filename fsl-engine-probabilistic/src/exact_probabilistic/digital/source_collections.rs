@@ -458,7 +458,7 @@ pub(super) fn reserve_source_queue_capacity_with<T, E>(
             .try_reserve_exact(target - values.len())
             .map_err(|_| {
                 failure(ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                 ))
             })?;
     }

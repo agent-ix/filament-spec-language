@@ -51,7 +51,7 @@ pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>
         let mut copy = String::new();
         copy.try_reserve_exact(value.len()).map_err(|_| {
             P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested: value.len(),
                 },
             ))
@@ -96,7 +96,7 @@ pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>
                     filament_exact::ValueFundingError::Policy(error) => error,
                     filament_exact::ValueFundingError::Allocation { requested } => {
                         P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                         ))
                     }
                     filament_exact::ValueFundingError::Capacity { .. } => {
@@ -250,7 +250,7 @@ impl AssessedRoot {
                 let mut text = String::new();
                 text.try_reserve_exact(digits).map_err(|_| {
                     P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: digits },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: digits },
                     ))
                 })?;
                 write!(&mut text, "{position}")

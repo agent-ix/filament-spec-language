@@ -2,13 +2,14 @@
 //! Facade for the source-free state-key types and canonical helpers.
 
 pub(crate) use fsl_eval_kernel::{canonical_bytes, canonical_state_key, plain_digest, state_key};
+use fsl_foundation::diagnostic::EncodingRefusal;
 pub use fsl_eval_kernel::{
-    EncodingRefusal, IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet,
+    IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet,
 };
 
 #[cfg(test)]
 mod model_tests {
-    use super::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     use filament_semantic_value::identity_limits::IdentityLimits;
 
     #[test]

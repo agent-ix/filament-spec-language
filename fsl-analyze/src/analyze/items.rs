@@ -2077,7 +2077,8 @@ pub(crate) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
     use filament_semantic_value::model_transition::TransitionCause;
     use filament_semantic_value::semantic_node::IdentityRefusal;
-    use fsl_eval::simulation::{model::ModelKeyError, EncodingRefusal};
+    use fsl_eval::simulation::{model::ModelKeyError, };
+    use fsl_foundation::diagnostic::EncodingRefusal;
     use fsl_replay::IncompleteCause;
     use fsl_semantics::model::object_environment::ReferenceOriginProjectionError as OriginError;
 
@@ -3069,7 +3070,7 @@ mod tests {
     #[test]
     fn identity_resource_refusals_survive_every_translation_wrapper() {
         use fsl_eval::automaton::{KeyRefusal, TranslationRefusal};
-        use fsl_eval::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::EncodingRefusal;
         for error in [
             EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::IdentityInputBytes,

@@ -1333,7 +1333,7 @@ impl RecordingDocumentDiagnosticStorage {
             let mut owned = String::new();
             owned.try_reserve_exact(text.len()).map_err(|_| {
                 P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                         requested: text.len(),
                     },
                 ))
@@ -1357,7 +1357,7 @@ impl RecordingDocumentDiagnosticStorage {
         let mut pointer = String::new();
         pointer.try_reserve_exact(pointer_capacity).map_err(|_| {
             P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested: pointer_capacity,
                 },
             ))
@@ -1373,7 +1373,7 @@ impl RecordingDocumentDiagnosticStorage {
         let mut values = Vec::new();
         values.try_reserve_exact(1).map_err(|_| {
             P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested: std::mem::size_of::<OutcomeDiagnostic>(),
                 },
             ))
@@ -2334,7 +2334,7 @@ impl RecordingFailureStorage {
             buffer.try_reserve_exact(pointer_capacity).map_err(|_| {
                 NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation {
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                             requested: pointer_capacity,
                         },
                     ),
@@ -2369,7 +2369,7 @@ impl RecordingFailureStorage {
         let mut items = Vec::new();
         items.try_reserve_exact(indices.len()).map_err(|_| {
             Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested: item_bytes,
                 },
             ))
@@ -2396,7 +2396,7 @@ impl RecordingFailureStorage {
         let mut pending = Vec::new();
         pending.try_reserve_exact(indices.len()).map_err(|_| {
             Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested: pending_bytes,
                 },
             ))
@@ -2408,7 +2408,7 @@ impl RecordingFailureStorage {
             let mut values = Vec::new();
             values.try_reserve_exact(fields).map_err(|_| {
                 Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                         requested: header_bytes,
                     },
                 ))
@@ -2428,7 +2428,7 @@ impl RecordingFailureStorage {
                 let mut text = String::new();
                 text.try_reserve_exact(capacity).map_err(|_| {
                     Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation {
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                             requested: capacity,
                         },
                     ))
@@ -2451,7 +2451,7 @@ impl RecordingFailureStorage {
             let mut code = String::new();
             code.try_reserve_exact(code_capacity).map_err(|_| {
                 Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation {
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                         requested: code_capacity,
                     },
                 ))
@@ -2472,7 +2472,7 @@ impl RecordingFailureStorage {
                 .try_reserve_exact(actual_backend.len())
                 .map_err(|_| {
                     Refusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation {
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                             requested: actual_backend.len(),
                         },
                     ))
@@ -3289,7 +3289,7 @@ fn shared_prefix_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
     let mut key = String::new();
     key.try_reserve_exact(name.len()).map_err(|_| {
         NativeProtocolPrefixRefusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation {
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested: name.len(),
             },
         ))
@@ -8056,6 +8056,7 @@ mod tests {
     }
     use fsl_replay_base::proof_result::{ProofRefusalCause, UnavailabilityCause};
     use fsl_replay_base::result::terminal_data::IncompleteCause;
+    use fsl_package::UseEmissionBudget;
     use fsl_replay_base::result::{
         DisagreementCause, EvaluatedValue, InputArmResult, ReplayResultVerdict, WitnessCheck,
     };

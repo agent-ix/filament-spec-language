@@ -2164,7 +2164,7 @@ impl RecordingObservationStorage {
                 let mut owned = String::new();
                 owned.try_reserve_exact(text.len()).map_err(|_| {
                     P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation {
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                             requested: text.len(),
                         },
                     ))

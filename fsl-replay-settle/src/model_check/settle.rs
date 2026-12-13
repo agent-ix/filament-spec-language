@@ -1760,7 +1760,7 @@ pub(super) fn row_of_check(
             ),
         ))) => {
             let mut row = match &error {
-                fsl_eval::simulation::EncodingRefusal::Limit(limit) => row_incomplete(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => row_incomplete(
                     IncompleteCause::LimitReached {
                         limit: ModelCheckLimit::IdentityInputBytes,
                         value: limit.configured_bound(),
@@ -1771,12 +1771,12 @@ pub(super) fn row_of_check(
                         value: limit.configured_bound(),
                     }),
                 ),
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => {
                     return Err(ModelCheckSettlementError::NativeConstruction(
                         ExpansionStop::allocation(*requested),
                     ));
                 }
-                fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => row_failed(),
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => row_failed(),
             };
             row.canonical_refusal = Some(error);
             row
@@ -1988,7 +1988,7 @@ mod family_incomplete_settlement_tests {
     #[test]
     fn checker_identity_resources_never_settle_certified_or_failed() {
         use fsl_eval::automaton::{KeyRefusal, TranslationRefusal};
-        use fsl_eval::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::EncodingRefusal;
         for error in [
             EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::IdentityInputBytes,

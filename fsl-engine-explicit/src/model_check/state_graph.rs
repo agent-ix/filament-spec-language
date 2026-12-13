@@ -621,7 +621,7 @@ pub(super) fn expansion_stop(
     budgets: Budgets,
 ) -> Result<Halt, ModelCheckRefusal> {
     if let Some(requested) = stop.allocation_requested {
-        return Err(fsl_eval::simulation::EncodingRefusal::Allocation { requested }.into());
+        return Err(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into());
     }
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => Ok(stopped(

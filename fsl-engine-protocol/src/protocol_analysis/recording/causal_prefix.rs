@@ -198,7 +198,7 @@ pub(super) fn causal_storage<T>(
         RecordingRefusal::native_prefix_failure(
             fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                 ),
             ),
         )
@@ -390,7 +390,7 @@ pub(crate) fn recording_prefix_bytes_funded<M: fsl_eval::simulation::protocol::M
         RecordingRefusal::native_prefix_failure(
             fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                 ),
             ),
         )
@@ -1291,7 +1291,7 @@ fn prefix_allocation(requested: usize) -> RecordingRefusal {
     RecordingRefusal::native_prefix_failure(
         fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
             ),
         ),
     )

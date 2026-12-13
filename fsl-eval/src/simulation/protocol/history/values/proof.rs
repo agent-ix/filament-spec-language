@@ -12,7 +12,7 @@ use ix_trace_rs::implements;
 
 use super::super::admission::ProjectionStop;
 use crate::simulation::model::{ModelKeyError, NativeMetadataAdmission};
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 pub(super) struct Comparison<'owner> {
     owner: &'owner DiagnosticBudget,

@@ -157,7 +157,7 @@ pub enum TemporalRefusal {
     NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// A source identity read stopped with its original canonical cause.
     #[error(transparent)]
-    Encoding(crate::simulation::EncodingRefusal),
+    Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,
@@ -325,13 +325,13 @@ impl TemporalRefusal {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken")
             }
             Self::Encoding(error) => match error {
-                crate::simulation::EncodingRefusal::Limit(limit) => {
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
                     filament_semantic_value::catalog::CatalogCoded::catalog_code(limit)
                 }
-                crate::simulation::EncodingRefusal::Allocation { .. } => {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
                     CatalogCode::new("resource_exhausted", "allocation-failed")
                 }
-                crate::simulation::EncodingRefusal::NoEncoding(_) => {
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => {
                     CatalogCode::new("invalid_runtime_input", "invalid-value")
                 }
             },

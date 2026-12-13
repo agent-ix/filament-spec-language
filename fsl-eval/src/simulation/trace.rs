@@ -8,7 +8,8 @@ use ix_trace_rs::implements;
 
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
-use crate::simulation::key::{EncodingRefusal, StateKey};
+use crate::simulation::key::{ StateKey};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::NotSimulated;
 use core::convert::Infallible;

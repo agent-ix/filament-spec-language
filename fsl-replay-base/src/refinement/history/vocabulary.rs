@@ -36,12 +36,12 @@ impl HistoryValues {
     ///
     /// # Errors
     ///
-    /// [`fsl_eval::simulation::EncodingRefusal`] when a value has no typed
+    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when a value has no typed
     /// canonical form.
     pub fn key(
         &self,
         system: &ModelSystem<'_>,
-    ) -> Result<Vec<u8>, fsl_eval::simulation::EncodingRefusal> {
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
         let mut bytes = Vec::new();
         for ((object, field), value) in &self.entries {
             for part in [

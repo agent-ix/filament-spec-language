@@ -9,7 +9,7 @@
 
 use filament_canonical::{Encode, Limits};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -431,51 +431,6 @@ impl StateKey {
     }
 }
 
-/// A `TransitionSystem::Key` or `TransitionId` was not encoded under
-/// `filament-canonical`: it has no RFC 8785 encoding (FR-101-AC-11), or its
-/// canonical bytes reached the caller's `identity.input_bytes` limit
-/// (FR-259 B4). `TransitionSystem` is a public trait any downstream crate
-/// implements, so both are caller defects the engine refuses, not internal
-/// invariant breaks: unlike the sampler's own draw preimage (bounded decimal
-/// strings this crate builds itself), a `Key` or `TransitionId` is
-/// implementer-supplied.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum EncodingRefusal {
-    /// No RFC 8785 encoding exists for the value: for example an integer
-    /// outside the exact-double range, a non-finite float, a non-string map
-    /// key, or events written out of order.
-    #[error("no RFC 8785 encoding: {0}")]
-    NoEncoding(String),
-    /// The value's canonical bytes would exceed `identity.input_bytes`.
-    #[error("{0}")]
-    Limit(LimitExceeded),
-    /// A heap reservation for the value's canonical bytes failed (FR-259
-    /// Behavior 6): `resource_exhausted`/`allocation-failed`, with no limit
-    /// and no setting, never a value with no encoding.
-    #[error("resource_exhausted/allocation-failed: {requested} bytes")]
-    Allocation {
-        /// The size in bytes of the reservation that failed.
-        requested: usize,
-    },
-}
-
-impl EncodingRefusal {
-    /// `error` from encoding under `identity`: the refusal of a caller that
-    /// encodes keys itself, as EN-1's retained graph does.
-    pub fn of(error: &filament_canonical::Error, identity: IdentityLimits) -> Self {
-        match error {
-            filament_canonical::Error::Limit(limit) => Self::Limit(LimitExceeded::new(
-                Setting::IdentityInputBytes,
-                identity.input_bytes,
-                u128::from(limit.required),
-            )),
-            filament_canonical::Error::Allocation { requested } => Self::Allocation {
-                requested: *requested,
-            },
-            other => Self::NoEncoding(other.to_string()),
-        }
-    }
-}
 
 /// `value`'s RFC 8785 canonical state-key bytes and full key identity.
 ///

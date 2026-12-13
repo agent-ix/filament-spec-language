@@ -446,7 +446,7 @@ impl Budget<'_> {
         )?;
         let mut live = Vec::new();
         live.try_reserve_exact(len).map_err(|_| {
-            Error::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested: len })
+            Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: len })
         })?;
         for place in timed.places() {
             live.push(self.live(timed, place, state)?);
@@ -535,7 +535,7 @@ impl Age {
             scope.reserve(footprint.bytes)?;
             value.try_clone().map_err(|error| match error {
                 filament_exact::IntegerCopyError::Allocation { requested } => {
-                    ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                    ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                         requested,
                     })
                 }

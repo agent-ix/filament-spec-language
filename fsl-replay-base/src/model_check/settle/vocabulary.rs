@@ -12,7 +12,7 @@ use crate::result::terminal_data::ReachedLimit;
 #[doc(hidden)]
 pub struct Row {
     #[doc(hidden)]
-    pub canonical_refusal: Option<fsl_eval::simulation::EncodingRefusal>,
+    pub canonical_refusal: Option<fsl_foundation::diagnostic::EncodingRefusal>,
     #[doc(hidden)]
     pub value: TerminalValue,
     #[doc(hidden)]

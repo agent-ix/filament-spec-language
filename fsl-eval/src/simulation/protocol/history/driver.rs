@@ -18,7 +18,7 @@ use super::witness;
 use crate::simulation::model::{CandidateCount, ModelKeyError};
 use crate::simulation::protocol::identity::ThreadPath;
 use crate::simulation::protocol::ProtocolRefusal;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Private allocation indices never replace native runtime ordinals.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

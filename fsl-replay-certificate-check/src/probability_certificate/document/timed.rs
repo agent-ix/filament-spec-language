@@ -451,7 +451,7 @@ fn key_fields<const N: usize>(
             }
             filament_canonical::ReadError::Allocation { requested } => {
                 ProbabilityDocumentError::KeyEncoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                 )
             }
             filament_canonical::ReadError::Limit(limit) => {
@@ -504,7 +504,7 @@ fn key_fields<const N: usize>(
                     }
                     filament_canonical::Error::Allocation { requested } => {
                         ProbabilityDocumentError::KeyEncoding(
-                            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                         )
                     }
                     filament_canonical::Error::Limit(limit) => {
@@ -607,7 +607,7 @@ fn fields_admitted<'a, 'b, const N: usize>(
                 .try_reserve_exact(grown - identities.len())
                 .map_err(|_| {
                     ProbabilityDocumentError::KeyEncoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                     )
                 })?;
         }

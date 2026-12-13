@@ -556,7 +556,7 @@ fn settle_closed(
         &std::collections::BTreeSet::new(),
         cancel,
     ) {
-        Err(ClosedStop::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+        Err(ClosedStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested,
         })) => {
             return Err(fsl_eval::simulation::ExpansionStop::allocation(requested).into());

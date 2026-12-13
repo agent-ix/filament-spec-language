@@ -629,7 +629,7 @@ fn mint_source_population(
     session: SessionLimits,
 ) -> Result<NodeKey, native::Stop> {
     use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-    use crate::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     use filament_exact::{InvalidNodeKey, NodeKeyConstructionError};
 
     source_work(owner, 1)?;

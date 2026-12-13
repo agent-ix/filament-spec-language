@@ -115,7 +115,7 @@ impl StateLocusExt for StateLocus {
         let mut decoded = Vec::new();
         decoded.try_reserve_exact(size).map_err(|_| {
             E::from(ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
             ))
         })?;
         decoded.resize(size, 0);
@@ -126,7 +126,7 @@ impl StateLocusExt for StateLocus {
         work(1)?;
         if u64::try_from(written).map_or(true, |written| written > identity.input_bytes) {
             return Err(E::from(ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Limit(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(
                     fsl_foundation::diagnostic::LimitExceeded::new(
                         fsl_foundation::Setting::IdentityInputBytes,
                         identity.input_bytes,

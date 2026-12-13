@@ -259,9 +259,9 @@ fn key_code(error: &ModelKeyError) -> Code {
         ModelKeyError::Cancelled(_) => Code::Cancelled,
         ModelKeyError::Denied | ModelKeyError::SizeOverflow => Code::ResourceExhausted,
         ModelKeyError::Encoding(error) => match error {
-            fsl_eval::simulation::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
-            fsl_eval::simulation::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
-            fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Code::UnknownRequiredFeature,
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
+            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => Code::UnknownRequiredFeature,
         },
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
         ModelKeyError::Fault(_) => Code::RuntimeInvariant,

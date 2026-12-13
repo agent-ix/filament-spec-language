@@ -368,7 +368,7 @@ pub enum TaskProductReplayRefusal {
 pub enum TaskProductStateKeyRefusal {
     /// The source model state has no canonical timed-state key.
     #[error("the timed source state has no canonical key")]
-    Source(#[from] crate::simulation::EncodingRefusal),
+    Source(#[from] fsl_foundation::diagnostic::EncodingRefusal),
     /// A checked task transition identity has no canonical wire value.
     #[error("a checked task transition has no canonical identity")]
     TransitionIdentity,

@@ -15,7 +15,7 @@ use crate::simulation::model::ModelKeyError;
 use crate::simulation::protocol::access::effective_access;
 use fsl_foundation::diagnostic::LoadBufferingWarning;
 type Warning = LoadBufferingWarning<ModelTransition>;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// Private dynamic evidence identities; neither substitutes for a native
 /// thread/parallel/instance ordinal. Reused native ordinals have distinct

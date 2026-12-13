@@ -1287,7 +1287,7 @@ impl ProtocolWireScope<'_> {
             self.admit(bytes)?;
             list.try_reserve_exact(target - list.len()).map_err(|_| {
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                 )
             })?;
         }
@@ -1325,7 +1325,7 @@ impl ProtocolWireScope<'_> {
         result.map_err(|error| match error {
             filament_canonical::Error::Limit(_) | filament_canonical::Error::Allocation { .. } => {
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::of(&error, self.identity),
+                    fsl_foundation::diagnostic::EncodingRefusal::of(&error, self.identity),
                 )
             }
             filament_canonical::Error::ReservationDenied { .. } => {
@@ -1354,12 +1354,12 @@ impl ProtocolWireScope<'_> {
         result.map_err(|error| match error {
             filament_canonical::ReadError::Allocation { requested } => {
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                 )
             }
             filament_canonical::ReadError::Limit(limit) => {
                 fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::of(
+                    fsl_foundation::diagnostic::EncodingRefusal::of(
                         &filament_canonical::Error::Limit(limit),
                         self.identity,
                     ),
@@ -1439,7 +1439,7 @@ impl ProtocolWireScope<'_> {
         let mut written = String::new();
         written.try_reserve_exact(count).map_err(|_| {
             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: count },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: count },
             )
         })?;
         written.extend(digits);

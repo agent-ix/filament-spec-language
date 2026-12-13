@@ -146,7 +146,7 @@ pub fn read_native_protocol_node_key<M: MemoryModel>(
     if u64::try_from(text.len()).map_or(true, |bytes| bytes > original.1.input_bytes) {
         return scope.remember(Err(NativeProtocolPrefixRefusal::Key(
             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Limit(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(
                     fsl_foundation::diagnostic::LimitExceeded::new(
                         fsl_foundation::Setting::IdentityInputBytes,
                         original.1.input_bytes,
@@ -602,7 +602,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
             list.try_reserve_exact(capacity - list.len()).map_err(|_| {
                 NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                     ),
                 )
             })?;
@@ -689,7 +689,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
                 filament_canonical::Error::Allocation { .. }
                 | filament_canonical::Error::Limit(_) => NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_eval::simulation::EncodingRefusal::of(&error, self.original.1),
+                        fsl_foundation::diagnostic::EncodingRefusal::of(&error, self.original.1),
                     ),
                 ),
                 filament_canonical::Error::ReservationDenied { .. } => {
@@ -720,7 +720,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
                 text.try_reserve_exact(bytes).map_err(|_| {
                     NativeProtocolPrefixRefusal::Key(
                         fsl_eval::simulation::model::ModelKeyError::Encoding(
-                            fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                         ),
                     )
                 })?;
@@ -775,7 +775,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
                     filament_canonical::ReadError::Allocation { requested } => {
                         NativeProtocolPrefixRefusal::Key(
                             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                             ),
                         )
                     }

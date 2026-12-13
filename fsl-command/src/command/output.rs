@@ -2792,7 +2792,7 @@ mod tests {
     ) {
         use filament_semantic_value::identity_limits::IdentityLimits;
         use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-        use fsl_eval::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::EncodingRefusal;
         for expansion in [false, true] {
             let canonical = filament_canonical::to_vec(
                 &"original-owned-output",

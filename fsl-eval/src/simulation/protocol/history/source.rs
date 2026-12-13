@@ -20,7 +20,7 @@ use super::bindings::Binding;
 use super::producer::Producers;
 use crate::simulation::model::{ModelEvaluator, ModelKeyError};
 use crate::simulation::protocol::ProtocolRefusal;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 pub(super) enum SourceStop {
     Projection(ProjectionStop),

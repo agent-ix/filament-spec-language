@@ -533,7 +533,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
             )
             .map(ProbabilityProductKey::from_canonical_bytes)
             .map_err(|error| {
-                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(&error, identity))
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity))
             })
         })()
     };
@@ -592,7 +592,7 @@ fn restore_error(
         ModelRestoreError::Malformed(_)
         | ModelRestoreError::Key(ModelKeyError::Unsupported(_))
         | ModelRestoreError::Key(ModelKeyError::Encoding(
-            fsl_eval::simulation::EncodingRefusal::NoEncoding(_),
+            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_),
         )) => ProbabilityDocumentError::MalformedMember("values"),
         ModelRestoreError::Key(error) => admission.refusal(error),
         ModelRestoreError::Accounting(error) => ProbabilityDocumentError::Accounting(error),
@@ -1578,7 +1578,7 @@ pub(super) fn preflight_document(
                 .map_err(|error| match error {
                     filament_canonical::ReadError::Allocation { requested } => {
                         admission.refusal(ModelKeyError::Encoding(
-                            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                         ))
                     }
                     filament_canonical::ReadError::ReservationDenied { .. } => {
@@ -3067,10 +3067,10 @@ fn key_parse_error(
     match error {
         filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
         filament_canonical::ReadError::Allocation { requested } => {
-            ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested })
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
         }
         filament_canonical::ReadError::Limit(limit) => {
-            ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::IdentityInputBytes,
                     identity.input_bytes,
@@ -3078,7 +3078,7 @@ fn key_parse_error(
                 ),
             ))
         }
-        other => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::NoEncoding(
+        other => ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
             other.to_string(),
         )),
     }

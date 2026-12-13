@@ -53,7 +53,8 @@ use ix_trace_rs::implements;
 
 use super::capture_vector::{safety_lanes_enc, CapturedLane};
 use super::key_state::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
-use crate::{Enc, EncodingRefusal};
+use crate::Enc;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The discriminator of a key's octet encoding (not a digest domain).
 pub const AUTOMATON_STATE_KEY_V1: &str = "filament.automaton-state-key/v1";

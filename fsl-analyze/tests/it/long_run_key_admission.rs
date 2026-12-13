@@ -71,7 +71,7 @@ fn reward_admission_preserves_the_identity_limit_separate_from_document_limits()
         IdentityLimits { input_bytes: 0 },
     )
     .unwrap_err();
-    let ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Limit(
+    let ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
         exceeded,
     )) = error
     else {
@@ -99,7 +99,7 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
             &Cancel::new(),
         )
         .unwrap_err();
-    let ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Limit(
+    let ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
         exceeded,
     )) = error
     else {
@@ -165,7 +165,7 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
         let Err(BudgetedProductError::Key(error)) = result else {
             panic!("growing candidate must stop at the owner ceiling: {result:?}")
         };
-        let ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Limit(
+        let ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
             exceeded,
         )) = admission.refusal(error)
         else {

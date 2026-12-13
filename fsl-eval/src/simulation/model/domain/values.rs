@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 pub(crate) mod metadata;
 

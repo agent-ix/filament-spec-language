@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 use super::admission::ProjectionStop;
 use super::retained::LogicalValueRetention;
 use crate::simulation::model::ModelKeyError;
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 #[cfg(test)]
 mod origin_delta_tests;

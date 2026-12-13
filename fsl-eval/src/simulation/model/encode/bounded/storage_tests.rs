@@ -13,6 +13,7 @@ use fsl_foundation::diagnostic::LimitExceeded;
 use ix_trace_rs::trace;
 
 use super::*;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 const LIMITS: ScalarLimits = ScalarLimits {
     integer_bits: 100_000,

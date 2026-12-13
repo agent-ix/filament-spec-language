@@ -16,7 +16,8 @@ use ix_trace_rs::implements;
 use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
-use crate::simulation::key::{EncodingRefusal, StateKey, StateKeySet};
+use crate::simulation::key::{ StateKey, StateKeySet};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{

@@ -129,7 +129,7 @@ pub(super) fn settle_reference_output_error(
     let classified = if let Some(source) = error.cancellation() {
         TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
     } else if let ReferenceOutputError::Codec(ReferenceCodecError::Key {
-        source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)),
+        source: ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)),
         ..
     }) = error.as_ref()
     {
@@ -173,10 +173,10 @@ pub(super) fn settle_reference_output_error(
 pub(super) fn identity_refusal(
     index: RequestIndex,
     backend: BackendId,
-    error: fsl_eval::simulation::EncodingRefusal,
+    error: fsl_foundation::diagnostic::EncodingRefusal,
 ) -> AnalyzeRecord {
     use filament_semantic_value::catalog::CatalogCoded;
-    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     let terminal_record = match error {
         EncodingRefusal::Limit(limit) => {
             let detail = limit

@@ -5,7 +5,8 @@
 
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::explore::TransitionSystem;
-use crate::simulation::key::{EncodingRefusal, StateKey};
+use crate::simulation::key::{ StateKey};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
 

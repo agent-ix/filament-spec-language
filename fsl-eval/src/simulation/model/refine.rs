@@ -621,7 +621,7 @@ impl ModelSystem<'_> {
                     Ok(text) => text,
                     Err(error) => {
                         return Err(InitialStateRefusal::Encoding(
-                            crate::simulation::EncodingRefusal::of(&error, identity),
+                            fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
                         ));
                     }
                 };
@@ -669,7 +669,7 @@ impl ModelSystem<'_> {
                         Ok(bytes) => bytes,
                         Err(error) => {
                             return Err(InitialStateRefusal::Encoding(
-                                crate::simulation::EncodingRefusal::of(&error, identity),
+                                fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
                             ));
                         }
                     };
@@ -822,8 +822,8 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// [`crate::simulation::EncodingRefusal`] when `value` has no encoding.
-    pub fn value_key(&self, value: &Value) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
+    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when `value` has no encoding.
+    pub fn value_key(&self, value: &Value) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
         key::canonical_bytes(&encode::value_enc(value, self.typing()), identity_limits())
     }
 
@@ -888,13 +888,13 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// [`crate::simulation::EncodingRefusal`] when the key has no RFC 8785
+    /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the key has no RFC 8785
     /// encoding.
     #[implements("FR-140-AC-1", "FR-101-AC-2")]
     pub fn state_key_of(
         &self,
         state: &ModelState,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), crate::simulation::EncodingRefusal> {
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal> {
         self.encode_state_key(state, identity_limits())
             .map(|key| (key.as_bytes().to_vec(), key))
     }

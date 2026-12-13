@@ -549,7 +549,7 @@ fn materialize_inner(
     }
     steps.try_reserve_exact(path.steps.len()).map_err(|_| {
         ProbabilityWitnessError::from(ProbabilityDocumentError::KeyEncoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation {
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested: step_bytes,
             },
         ))

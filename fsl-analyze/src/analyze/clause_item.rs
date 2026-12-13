@@ -2298,7 +2298,8 @@ mod tests {
     fn owned_clause_models_keep_effective_item_identity_limits() {
         use filament_semantic_value::checking::CheckMode;
         use filament_semantic_value::identity_limits::IdentityLimits;
-        use fsl_eval::simulation::{EncodingRefusal, TransitionSystem};
+        use fsl_eval::simulation::{ TransitionSystem};
+        use fsl_foundation::diagnostic::EncodingRefusal;
         use fsl_foundation::Setting;
 
         let document = crate::counter::symmetric_document();

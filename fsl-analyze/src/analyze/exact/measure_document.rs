@@ -31,7 +31,7 @@ use fsl_eval::probabilistic::{Accumulator, MeasureComparison, MeasurePayoff, Mon
 use fsl_eval::simulation::model::{
     ModelKeyBudget, ModelKeyError, ModelSystem, ProbabilisticKeyBudgetAdapter,
 };
-use fsl_eval::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
     assemble_measure_probability_document, ExactProbabilityCertificate, MeasureObjective,

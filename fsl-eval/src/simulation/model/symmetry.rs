@@ -33,7 +33,7 @@ use super::{
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::reduction::{Permutation, SymmetryGroup};
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 #[derive(Default)]
 pub(super) struct PreparedPopulations(
@@ -856,7 +856,7 @@ mod tests {
     #[test]
     fn prepared_symmetry_metadata_readmits_the_callers_byte_allowance() {
         use super::{ModelKeyError, ModelKeyExpansionError};
-        use crate::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::EncodingRefusal;
         use filament_semantic_value::identity_limits::IdentityLimits;
 
         let (world, group) = fixture();
@@ -904,7 +904,7 @@ mod tests {
     #[test]
     fn symmetry_canonicalisation_preserves_keys_and_typed_byte_refusals() {
         use super::{ModelKeyError, ModelKeyExpansionError};
-        use crate::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::EncodingRefusal;
         use filament_semantic_value::identity_limits::IdentityLimits;
 
         let (world, group) = fixture();

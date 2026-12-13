@@ -567,7 +567,7 @@ fn checker_past_age_keeps_u64_max_plus_one_as_its_exact_saturation() {
 fn caller_identity_limits_survive_own_context_construction_and_admission() {
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::automaton::TranslationRefusal;
-    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     let zero = IdentityLimits { input_bytes: 0 };
     let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
     let node = declaration(&unit);

@@ -3333,7 +3333,7 @@ fn zero_stamp() -> Rational {
 /// extent that could not be classified.
 pub(super) fn not_simulated(refusal: NotSimulated) -> ZoneCheckRefusal {
     match refusal {
-        NotSimulated::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+        NotSimulated::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested,
         }) => ZoneCheckRefusal::NativeConstruction(ExpansionStop::allocation(requested)),
         NotSimulated::RequiresBound(roots) => ZoneCheckRefusal::RequiresBound(roots),

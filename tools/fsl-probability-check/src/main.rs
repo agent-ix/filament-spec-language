@@ -677,7 +677,7 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::WorkloadFreeDelays(_),
         ) => "unsupported",
         ProbabilitySourceError::Document(
-            Document::KeyEncoding(fsl_eval::simulation::EncodingRefusal::NoEncoding(_))
+            Document::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_))
             | Document::UndefinedPredicate(_)
             | Document::MalformedMember(_)
             | Document::Malformed
@@ -700,8 +700,8 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
         | ProbabilitySourceError::Packages(_) => "refused",
         ProbabilitySourceError::Document(
             Document::KeyEncoding(
-                fsl_eval::simulation::EncodingRefusal::Limit(_)
-                | fsl_eval::simulation::EncodingRefusal::Allocation { .. },
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(_)
+                | fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. },
             )
             | Document::KeySizeOverflow
             | Document::KeyDenied
@@ -719,7 +719,7 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
     };
     let limit = match &error {
         ProbabilitySourceError::Document(Document::KeyEncoding(
-            fsl_eval::simulation::EncodingRefusal::Limit(limit),
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
         )) => Some(
             json!({"setting":limit.setting().name(),"bound":limit.configured_bound(),"actual":limit.actual().to_string()}),
         ),

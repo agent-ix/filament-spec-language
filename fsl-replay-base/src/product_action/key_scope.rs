@@ -103,7 +103,7 @@ impl<'a> ModelKeyScope<'a> {
         self.reserve(bytes)?;
         let mut values = Vec::new();
         values.try_reserve_exact(capacity).map_err(|_| {
-            ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested: bytes,
             })
         })?;
@@ -130,7 +130,7 @@ impl<'a> ModelKeyScope<'a> {
                 Err(error) => error,
                 Ok(()) => ModelKeyError::Denied,
             },
-            other => ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(
+            other => ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::of(
                 &other,
                 self.identity,
             )),
@@ -169,12 +169,12 @@ impl<'a> ModelKeyScope<'a> {
                 Ok(()) => ModelKeyError::Denied,
             },
             filament_canonical::ReadError::Allocation { requested } => {
-                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                     requested,
                 })
             }
             filament_canonical::ReadError::Limit(limit) => {
-                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
                     fsl_foundation::diagnostic::LimitExceeded::new(
                         fsl_foundation::Setting::IdentityInputBytes,
                         self.identity.input_bytes,

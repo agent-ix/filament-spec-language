@@ -11,7 +11,7 @@
 //! whether it is included.
 
 use crate::simulation::model::{ModelKeyBudget, ModelKeyError};
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_exact::Cancel;
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use std::convert::Infallible;

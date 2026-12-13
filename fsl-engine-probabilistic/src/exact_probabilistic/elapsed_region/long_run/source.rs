@@ -1059,7 +1059,7 @@ where
         let mut copied = Vec::new();
         copied.try_reserve_exact(values.len()).map_err(|_| {
             ProbabilityDocumentError::KeyEncoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
             )
         })?;
         for value in values {

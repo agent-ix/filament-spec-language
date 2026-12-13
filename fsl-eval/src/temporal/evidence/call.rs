@@ -2309,7 +2309,7 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
     };
     match refused {
         TemporalRefusal::Encoding(error) => match error {
-            crate::simulation::EncodingRefusal::Limit(limit) => {
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
                 use filament_semantic_value::catalog::CatalogCoded;
                 (
                     "identity-limit",
@@ -2321,11 +2321,11 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
                         .collect(),
                 )
             }
-            crate::simulation::EncodingRefusal::Allocation { requested } => (
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => (
                 "allocation-failed",
                 pair("requested", requested.to_string()),
             ),
-            crate::simulation::EncodingRefusal::NoEncoding(reason) => {
+            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(reason) => {
                 ("no-encoding", pair("reason", reason.clone()))
             }
         },

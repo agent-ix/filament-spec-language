@@ -17,9 +17,10 @@ use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolSystem;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    EncodingRefusal, ExpansionStop, ExplorationLimits, Limit, Outcome, Permutation, Stats,
+     ExpansionStop, ExplorationLimits, Limit, Outcome, Permutation, Stats,
     SymmetryGroup, TransitionSystem,
 };
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 
 use super::fingerprint::{fingerprint, FingerprintOptions};

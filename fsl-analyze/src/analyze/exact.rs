@@ -5724,7 +5724,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             },
             subject,
         ),
-        ProbabilityDocumentError::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Limit(
+        ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
             limit,
         )) => settled(
             ExactProbBuildIssue::Limit {
@@ -5734,7 +5734,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             subject,
         ),
         ProbabilityDocumentError::KeyEncoding(
-            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ) => EngineReport::Refused(Refusal::Allocation {
             requested,
             location: None,
@@ -5743,7 +5743,7 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             EngineReport::Exact(Box::new(ExactReport::ResourceExhausted))
         }
         ProbabilityDocumentError::KeyEncoding(
-            fsl_eval::simulation::EncodingRefusal::NoEncoding(_),
+            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_),
         ) => EngineReport::Refused(Refusal::Declined(
             fsl_replay::ProofRefusalCause::InvalidInput,
             fsl_replay::DeclineCode::Fsl(fsl_foundation::diagnostic::Code::InvalidRuntimeInput),

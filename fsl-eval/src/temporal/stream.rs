@@ -314,7 +314,7 @@ enum Ended {
     FamilyIncomplete(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
-    Encoding(crate::simulation::EncodingRefusal),
+    Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     Fault(filament_semantic_value::catalog::InternalFault),
 }
 

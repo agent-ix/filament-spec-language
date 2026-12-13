@@ -17,6 +17,7 @@ use fsl_semantics::model::observation::AdmissionRecord;
 use ix_trace_rs::implements;
 
 use super::native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use super::progress::ProgressLimitReached;
 use crate::proof_result::SettlementBasis;
 use fsl_foundation::progress::{

@@ -13,8 +13,8 @@ use ix_trace_rs::implements;
 pub(super) fn encoding_error(error: Error) -> fsl_eval::simulation::model::ModelRestoreError {
     use fsl_eval::simulation::{
         model::{ModelKeyError, ModelRestoreError as Stop},
-        EncodingRefusal,
     };
+    use fsl_foundation::diagnostic::EncodingRefusal;
     match error {
         Error::ReservationDenied { .. } => Stop::Key(ModelKeyError::Denied),
         Error::Allocation { requested } => {

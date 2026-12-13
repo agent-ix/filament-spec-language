@@ -2680,7 +2680,7 @@ fn reserve_source_capacity_with<T, E>(
             .try_reserve_exact(target - values.len())
             .map_err(|_| {
                 failure(ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
                 ))
             })?;
     }
@@ -3407,7 +3407,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             let bytes = count.saturating_mul(std::mem::size_of::<T>());
             let mut admission = caller.borrow_mut();
             admission_error(admission.refusal(ModelKeyError::Encoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
             )))
         })?;
         Ok(values)

@@ -88,7 +88,7 @@ impl Context<'_, '_, '_> {
         )?;
         let mut copied = Vec::new();
         copied.try_reserve_exact(values.len()).map_err(|_| {
-            Error::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+            Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested: values.len().saturating_mul(std::mem::size_of::<Rational>()),
             })
         })?;

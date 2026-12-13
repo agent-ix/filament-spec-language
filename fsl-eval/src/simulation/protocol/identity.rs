@@ -1088,10 +1088,10 @@ impl CarriedComponent {
     pub(crate) fn of_with_identity(
         component: &impl Encode,
         identity: IdentityLimits,
-    ) -> Result<Self, crate::simulation::EncodingRefusal> {
+    ) -> Result<Self, fsl_foundation::diagnostic::EncodingRefusal> {
         String::from_utf8(super::steps::jcs_with_identity(component, identity)?)
             .map(Self)
-            .map_err(|_| crate::simulation::EncodingRefusal::NoEncoding("jcs-is-utf-8".to_owned()))
+            .map_err(|_| fsl_foundation::diagnostic::EncodingRefusal::NoEncoding("jcs-is-utf-8".to_owned()))
     }
 
     /// A component given as its canonical text, as a counterexample from
@@ -2323,7 +2323,7 @@ pub struct BlockedThread {
 mod occurrence_identity_tests {
     use super::{BusinessEffectOccurrence, CarriedComponent, MessageOccurrence, ThreadPath};
     use crate::simulation::model::encode::Enc;
-    use crate::simulation::EncodingRefusal;
+    use fsl_foundation::diagnostic::EncodingRefusal;
     use filament_semantic_value::identity_limits::IdentityLimits;
     use ix_trace_rs::trace;
 

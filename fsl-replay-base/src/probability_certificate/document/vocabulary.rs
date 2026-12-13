@@ -334,7 +334,7 @@ pub enum ProbabilityDocumentError {
     Graph(ExactProbabilityGraphError),
     /// Raw or full-product identity encoding retained its actual owner refusal.
     #[error(transparent)]
-    KeyEncoding(fsl_eval::simulation::EncodingRefusal),
+    KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal),
     /// The owner could not represent a requested construction size.
     #[error("resource_exhausted: model key construction size overflow")]
     KeySizeOverflow,

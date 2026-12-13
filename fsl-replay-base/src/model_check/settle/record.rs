@@ -23,7 +23,7 @@ use crate::shared_wire::diagnostic::RecordedDiagnosticStream;
 #[non_exhaustive]
 pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = RecordedDiagnosticStream> {
     /// Structured canonical refusal from the independent certificate checker.
-    pub canonical_refusal: Option<fsl_eval::simulation::EncodingRefusal>,
+    pub canonical_refusal: Option<fsl_foundation::diagnostic::EncodingRefusal>,
     /// The terminal value.
     pub value: TerminalValue,
     /// Its FSpec FR-360 label.
@@ -104,7 +104,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
 )]
 #[doc(hidden)]
 pub fn model_record_from_parts<T: SubjectTransition, D>(
-    canonical_refusal: Option<fsl_eval::simulation::EncodingRefusal>,
+    canonical_refusal: Option<fsl_foundation::diagnostic::EncodingRefusal>,
     value: TerminalValue,
     label: ResultLabel,
     basis: SettlementBasis,

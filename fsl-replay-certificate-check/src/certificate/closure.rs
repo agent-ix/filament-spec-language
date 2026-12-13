@@ -97,9 +97,10 @@ use fsl_eval::simulation::protocol::{
     ResolvedMemory, Sc, StepReads, SubjectMemory,
 };
 use fsl_eval::simulation::{
-    ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
+    ConstraintError, ConstraintValue, Cut,  Expansion, ExpansionStop, NotSimulated,
     SubjectSystem, SubjectTransition, TransitionSystem, BOUND_POSITIONS,
 };
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_semantics::model::observation::AdmissionFailure;

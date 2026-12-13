@@ -1671,7 +1671,7 @@ impl<'a> Run<'_, 'a> {
         stop: ExpansionStop,
     ) -> Result<Ending, ModelCheckRefusal> {
         if let Some(requested) = stop.allocation_requested {
-            return Err(fsl_eval::simulation::EncodingRefusal::Allocation { requested }.into());
+            return Err(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into());
         }
         let reached = |limit, value| {
             Ending::Stopped(

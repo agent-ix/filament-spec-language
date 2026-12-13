@@ -112,7 +112,7 @@ impl ModelSystem<'_> {
                 Err(FootprintDerivationError::Denied) => Err(super::ModelKeyError::Denied.into()),
                 Err(FootprintDerivationError::Allocation { requested }) => {
                     Err(super::ModelKeyError::Encoding(
-                        crate::simulation::EncodingRefusal::Allocation { requested },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                     )
                     .into())
                 }

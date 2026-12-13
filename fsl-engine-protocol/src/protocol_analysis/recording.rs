@@ -861,7 +861,7 @@ impl RecordingRefusal {
         failure: &NativeProtocolPrefixRefusal,
     ) -> (RefusalKind, CatalogCode) {
         use fsl_eval::simulation::model::{ModelKeyError as K, ModelKeyExpansionError as X};
-        use fsl_eval::simulation::EncodingRefusal as E;
+        use fsl_foundation::diagnostic::EncodingRefusal as E;
         use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
         fn key(error: &K) -> (RefusalKind, CatalogCode) {
             match error {
@@ -5833,7 +5833,7 @@ fn recording_value_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
 
 fn recording_value_allocation(requested: usize) -> NativeProtocolPrefixRefusal {
     NativeProtocolPrefixRefusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-        fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
     ))
 }
 

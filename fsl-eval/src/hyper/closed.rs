@@ -30,7 +30,8 @@ use crate::temporal::{
 };
 
 use crate::simulation::model::{guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem};
-use crate::simulation::{EncodingRefusal, ExpansionStop, StateKey, TransitionSystem};
+use crate::simulation::{ ExpansionStop, StateKey, TransitionSystem};
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// One step of a closed execution: the transition taken and its post-state's
 /// state key.

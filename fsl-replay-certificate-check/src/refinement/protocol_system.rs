@@ -13,8 +13,9 @@ use fsl_eval::simulation::protocol::{
     ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
 };
 use fsl_eval::simulation::{
-    Cut, EncodingRefusal, Expansion, ExpansionStop, SubjectSystem, TransitionSystem,
+    Cut,  Expansion, ExpansionStop, SubjectSystem, TransitionSystem,
 };
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;

@@ -6,7 +6,7 @@
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use crate::result::SeparatingWitnessRecord;
 use filament_contract_model::CheckedNodeId;
-use fsl_package::protocol_view::PortRef;
+use fsl_package_read::protocol_view::PortRef;
 
 /// Whether a communication sends or receives.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

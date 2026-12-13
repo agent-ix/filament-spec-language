@@ -18,7 +18,7 @@ use ix_trace_rs::trace;
 use super::text_tests::{CopyAdmission, LIMITS};
 use super::Values;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-use crate::simulation::EncodingRefusal;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 
