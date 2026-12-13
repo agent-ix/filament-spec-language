@@ -20,12 +20,10 @@ serde_json = "1.0.151"
 thiserror = "2.0.20"
 
 [dev-dependencies]
-# Differential test inputs use the checked-term constructor; keep it test-only.
-filament-checked = { workspace = true, features = ["construct"] }
 tempfile = "3.27.0"
 
 [features]
-test-support = ["filament-checked/construct"]
+test-support = []
 
 [lints.rust]
 unsafe_code = "forbid"

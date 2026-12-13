@@ -221,7 +221,7 @@ none of them.
 | `README.md`, `docs/**`, `Makefile`, `.github/**` | Note only; workspace check if combined with code | — |
 | Other crate source or integration modules | Touched library or integration module | No inferred consumers |
 
-Changes to `fsl-package/src/reader_protocol_projection.rs`,
+Changes to `fsl-package-read/src/reader_protocol_projection.rs`,
 `fsl-package/src/checked_v2.rs`, or `fsl-forms/src/spans.rs` also run the
 large-input control below. Emitter changes run it too. Emitter module runs are
 serial because parallel runs exceeded the build queue memory limit. The isolated

@@ -12,7 +12,7 @@ relationships:
 
 ## Description
 
-Verify that the `parse` operation runs S1 under exactly the `fsl_cst::Limits`
+Verify that the `parse` operation runs S1 under exactly the `fsl_cst::SyntaxLimits`
 its caller gives it, that FR-255's settings operation builds those limits
 from `s1.*` operands, and that each outcome's document carries FR-285's exit
 code for its category.

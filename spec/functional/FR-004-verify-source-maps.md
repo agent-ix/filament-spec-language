@@ -36,4 +36,4 @@ The map covers every body byte once and permits only selected layout deletion. L
 ## Dependencies
 
 - [US-002](../usecase/US-002-link-exact-models.md) supplies the user need.
-- [Detailed contract or implementation evidence](../../src/source_map.rs) supplies the scoped context.
+- [Detailed contract or implementation evidence](../../fsl-foundation/src/source_map.rs) supplies the scoped context.

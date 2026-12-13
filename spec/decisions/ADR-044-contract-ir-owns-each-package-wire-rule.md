@@ -34,7 +34,7 @@ refusal) is written today in up to four places:
    `closed_vocabulary!` row with `as_wire` and `from_wire`; the encoder that
    writes canonical bytes is Contract IR's too
    (`encode_checked_package_v2`, called by FSL's emitter).
-3. FSL's emitter (`fsl-package/src/emit.rs` and `emit/`, 27,000 production
+3. FSL's emitter (`fsl-package-write/src/emit.rs` and `emit/`, 27,000 production
    lines). It spells some node tags through Contract IR's `as_wire` (19 sites)
    and some as string literals (for example `"claim".into()`).
 4. FSL's readers. `fsl-package/src/wire_form.rs` (232 lines) repeats 36
@@ -48,7 +48,7 @@ refusal) is written today in up to four places:
 The copies have already drifted. FR-322-AC-659 (FSpec, 2026-12-01) adds
 `map_value` nodes and says body walks visit their entries. Contract IR's
 `is_walk_node` (`v2/body_locations.rs:86`) includes `ValueForm::MapValue`;
-FSL's `is_walk_node` (`fsl-package/src/emit/body_locations.rs:46`), which the
+FSL's `is_walk_node` (`fsl-package-write/src/emit/body_locations.rs:46`), which the
 emitter and `reader_protocol_projection.rs:4033` both call, does not. FSL's
 emitter writes no `map_value` node today, so the difference is latent, but
 FSL's reader already projects `map_value` nodes

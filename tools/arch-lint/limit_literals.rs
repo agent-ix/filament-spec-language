@@ -400,15 +400,27 @@ fn violations(found: &BTreeMap<Key, Vec<usize>>, allowed: &BTreeMap<Key, Row>) -
 /// [`ScanError::Findings`] when the findings differ from the allowlist.
 #[ix_trace_rs::string_edge]
 pub fn check(workspace_root: &Path) -> std::result::Result<(String, bool), ScanError> {
+    check_roots(workspace_root, &crate_roots())
+}
+
+#[implements("FR-255-AC-48")]
+fn check_roots(
+    workspace_root: &Path,
+    roots: &[PathBuf],
+) -> std::result::Result<(String, bool), ScanError> {
     let mut report = String::new();
     let mut count = 0_usize;
     let mut found = BTreeMap::<Key, Vec<usize>>::new();
-    for root in crate_roots() {
+    for root in roots {
         if root.starts_with("tests") {
             continue;
         }
         let mut files = Vec::new();
-        production_files(&workspace_root.join(&root), &mut files)?;
+        let source_root = workspace_root.join(&root);
+        production_files(&source_root, &mut files)?;
+        if let Some(error) = empty_root_error(&source_root, &files) {
+            return Err(error);
+        }
         for path in files {
             let findings = match crate::workspace::shared_syntax_path(&path) {
                 Some(Ok(parsed)) => scan_parsed(&parsed),
@@ -454,6 +466,12 @@ pub fn check(workspace_root: &Path) -> std::result::Result<(String, bool), ScanE
     Ok((problems.join("\n"), false))
 }
 
+fn empty_root_error(root: &Path, files: &[PathBuf]) -> Option<ScanError> {
+    files.is_empty().then(|| ScanError::Findings {
+        summary: format!("no production source files under {}", root.display()),
+    })
+}
+
 /// Run the guard, returning a failure when findings differ from the allowlist.
 pub fn run(workspace_root: &Path) -> std::result::Result<String, ScanError> {
     let (report, passed) = check(workspace_root)?;
@@ -471,6 +489,20 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{allowed, scan_source, violations, Finding};
+
+    #[trace("FR-255-AC-48")]
+    #[test]
+    fn an_empty_production_root_is_not_silently_accepted() {
+        let workspace = tempfile::tempdir().expect("empty workspace");
+        let root = workspace.path().join("fsl-monitor/src");
+        std::fs::create_dir_all(&root).expect("create restored source root");
+        let result = super::check_roots(workspace.path(), &["fsl-monitor/src".into()]);
+        assert!(matches!(
+            result,
+            Err(super::ScanError::Findings { summary })
+                if summary.contains("no production source files")
+        ));
+    }
 
     #[test]
     fn a_literal_limit_is_reported_and_saturating_arithmetic_is_not() {

@@ -28,7 +28,7 @@ symbol FR-068-CON-3 names (`CheckCause`, `SemanticCheckRefusal`, `Obligation`,
 `ProvedInterval`, `CheckedPackage`, `CheckedExpression`,
 `CheckedFunction`, `PackageDeclarations`, `CheckingLimits`,
 `DispatchOperation`, `EnumBinding`, `WrongSnapshotCause` and `CheckMode`) — not only the four checking methods — because a
-renamed leftover (for example a stray `fsl-eval/src/value/expression/typing.rs` still
+renamed leftover (for example a stray `fsl-semantics-check/src/check/check/typing.rs` still
 defining a second `Typer`-adjacent type under a different file name) is not
 by itself a build error, and the four-method-only scan this test originally
 ran would not surface it. Scope: FR-068-AC-1, FR-068-CON-1, FR-068-CON-3.
@@ -68,7 +68,7 @@ ran would not surface it. Scope: FR-068-AC-1, FR-068-CON-1, FR-068-CON-3.
    `value::expression` — for any other item whose shape (fields, variants,
    or signature) matches it structurally, regardless of name. This catches
    a renamed leftover a name-based scan misses — for example a stray
-   `fsl-eval/src/value/expression/typing.rs` still defining a second
+   `fsl-semantics-check/src/check/check/typing.rs` still defining a second
    `Typer`-adjacent type under a different name, structurally identical to
    its counterpart in `check` — which is not by itself a build error and
    would pass steps 4-5 untouched.

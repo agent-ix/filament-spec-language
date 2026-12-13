@@ -22,6 +22,25 @@ ADR-040 (Accepted: engine homes), which keeps stepping and exploration in
 amended), and ADR-041 (Accepted: the `fsl-semantics` split).
 Changes no verdict, code, cause, canonical byte or work accounting.
 
+The zero-crossing and zero-cycle split target remains the goal. At audit head
+eefc19b6, the measured reference counts are zero upward, zero sideways, and
+the largest strongly connected component has seven modules. The open cycle
+gap is distinct from those reference counts.
+
+## Implementation status at audit head eefc19b6
+
+The kernel boundary and zero-ratchet remain targets. Current gaps are:
+`filament-checked/construct` is still enabled in kernel dev-dependencies and
+`test-support`; FR-1051 classifies `fsl-eval-kernel` as Producer, not trusted
+base; the active split ratchets are 16 upward references, 0 sideways
+references, and 9 modules in cycles. The separate measurement at eefc19b6
+found 0 upward references, 0 sideways references, and a largest SCC of 7
+modules (266,942 of 269,014 lines); `#![deny(unused_crate_dependencies)]`
+is absent; and `capture_vector`,
+`policy` and `timed_window` remain in `fsl-eval` despite the automaton move
+target. These facts do not relax D-2, D-5, D-7, D-8 or the K-cut goals. In
+particular, the construct dev-dependency remains a gap, not an exception.
+
 ## Context
 
 `fsl-eval` holds the S6a std reference evaluator (`value`), the model and
@@ -141,14 +160,17 @@ Its normal dependencies are exactly: `filament-exact`, `filament-canonical`,
 `fsl-cst`, `fsl-eval`, `fsl-replay` or `filament-observation`. It uses
 `std` (`std::sync`, `std::thread`; `key.rs` spills keys to a file).
 
-Its dev-dependencies do not enable `filament-checked`'s `construct` either:
-only `fsl-semantics` may (FR-400-AC-1, AC-3), and FR-400 routes test code
-that needs checked terms through the checker. Two inline test modules of
-`automaton` build checked formulas with `filament_checked::construct::checked_formula`
-today (`timed_window.rs` from line 976, 4 tests; `timed_claim.rs` from line
-2,291, 4 tests). They move to `fsl-eval`'s integration tests, which
-already depend on `fsl-semantics`, and build their formulas through the
-checker. The extraction PR moves them; no test is dropped.
+Neither production nor development dependencies enable
+`filament-checked`'s `construct`; only `fsl-semantics` may (FR-400-AC-1,
+AC-3), and FR-400 routes test code that needs checked terms through the
+checker. The earlier `fsl-eval-kernel` manifest enabled `construct` in a
+dev-dependency, which was an implementation gap against this target. In that
+snapshot, two inline test modules of `automaton` built checked formulas with
+`filament_checked::construct::checked_formula` (`timed_window.rs` from
+line 976, 4 tests; `timed_claim.rs` from line 2,291, 4 tests). This PR removes
+that dependency: checker-built inputs feed the kernel's private oracle tests,
+and `fsl-eval` integration tests exercise the checked public boundary. No test
+is dropped.
 
 `fsl-eval` re-exports the moved modules at their current paths
 (`fsl_eval::automaton`, `fsl_eval::fairness`, `fsl_eval::probabilistic`,

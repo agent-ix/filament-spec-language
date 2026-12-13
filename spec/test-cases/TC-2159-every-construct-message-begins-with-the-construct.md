@@ -23,7 +23,7 @@ Scope: FR-763-AC-5.
    Test: `fsl-forms/src/dispatch.rs`
    `an_unrepresented_declaration_construct_carries_its_payload_and_cut_text`.
 2. Render the compile refusal that holds the cause, with and without an owning
-   declaration. Test: `fsl-replay/src/spine/forms_message_tests.rs`
+   declaration. Test: `fsl-replay-spine/src/spine/forms_message_tests.rs`
    `a_declaration_construct_message_begins_with_the_construct_and_names_its_owner`.
 
 Tag the tests `#[trace("FR-763-AC-5")]`.

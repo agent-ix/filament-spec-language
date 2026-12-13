@@ -57,16 +57,9 @@ normal = [
     "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
-    "filament-walk",
-    "fsl-analyze",
-    "fsl-command",
     "fsl-cst",
-    "fsl-engine-kernel",
     "fsl-forms",
     "fsl-foundation",
-    "fsl-hybrid-reference",
-    "fsl-inspect",
-    "fsl-jit",
     "fsl-model-intake",
     "fsl-package",
     "fsl-package-base",
@@ -83,8 +76,11 @@ dev = [
     "filament-eval-corpus",
     "filament-observation",
     "filament-specification-qualification",
+    "fsl-analyze",
     "fsl-bench",
+    "fsl-command",
     "fsl-eval",
+    "fsl-inspect",
     "fsl-route",
     "xtask",
 ]
@@ -102,7 +98,6 @@ normal = [
     "filament-eval",
     "filament-exact",
     "filament-semantic-value",
-    "filament-spec-language",
     "filament-specification-qualification",
     "filament-walk",
     "fsl-analyze",
@@ -124,6 +119,7 @@ normal = [
 dev = [
     "filament-checked",
     "filament-contract-model",
+    "filament-spec-language",
     "filament-specification-qualification",
     "fsl-package-base",
     "fsl-semantics",
@@ -231,7 +227,6 @@ normal = [
     "filament-contract-model",
     "filament-eval",
     "filament-exact",
-    "filament-mltl",
     "filament-semantic-value",
     "filament-walk",
     "fsl-analyze",
@@ -251,6 +246,7 @@ normal = [
 dev = [
     "filament-observation",
     # ADR-011 §6.1 command row: published fixture bytes and private composition assertions.
+    "filament-mltl",
     "filament-specification-qualification",
     "tl-mltl",
     "tl-syntax",
@@ -540,7 +536,7 @@ build = []
 name = "fsl-source"
 layer = "I3"
 core = true
-normal = ["filament-exact", "fsl-foundation", "quire-rs"]
+normal = ["fsl-foundation", "quire-rs"]
 dev = []
 build = []
 
@@ -1129,7 +1125,6 @@ normal = [
     "fsl-semantics",
 ]
 dev = [
-    "filament-specification-qualification",
     "fsl-cst",
     "fsl-forms",
     "fsl-model-intake",
@@ -1426,10 +1421,8 @@ normal = [
     "filament-semantic-value",
     "filament-walk",
     "fsl-foundation",
-    "fsl-package",
     "fsl-replay",
     "fsl-semantics",
-    "filament-canonical",
 ]
 dev = []
 build = []
@@ -1442,12 +1435,10 @@ normal = [
     "filament-eval",
     "filament-exact",
     "filament-semantic-value",
-    "filament-walk",
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
     "fsl-semantics",
-    "filament-canonical",
 ]
 dev = ["fsl-qualification", "fsl-cst", "fsl-forms", "fsl-jit"]
 build = []
@@ -1459,22 +1450,18 @@ core = false
 normal = [
     # ADR-011 layer P row (QSL-4180): CheckedNodeId, CheckedCapability
     "filament-contract-model",
-    "filament-eval",
     "filament-exact",
     "filament-semantic-value",
-    "filament-walk",
     "fsl-analyze",
-    "fsl-cst",
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
     "fsl-package-base",
     "fsl-replay",
-    "fsl-route",
     "fsl-semantics",
     "filament-canonical",
 ]
-dev = ["fsl-forms"]
+dev = ["fsl-cst", "fsl-forms"]
 build = []
 
 [[packages]]

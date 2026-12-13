@@ -45,7 +45,7 @@ forms of a clause, and the expansion `edges`
 (`src/protocol_artifact/native/controls.rs`) over the controls of a `wire`
 package until QSL-838 retires it. Nothing in production derives it from the
 nodes of a `CheckedPackageV2`; FSL's emit tests do
-(`fsl-package/src/emit/tests/protocol_graph.rs`).
+(`fsl-package-write/src/emit/tests/protocol_graph.rs`).
 
 This requirement divides the work. **FSL provides** the derivation as a
 production function and a record-to-node map, so the link layer imports the owner's

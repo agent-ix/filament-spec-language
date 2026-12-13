@@ -30,7 +30,7 @@ This requirement is ADR-013 O-13's Population row (QC-21), authored to
 close an AD-016 kernel-row gap: `ValueType::Population(u64)`
 admits no kernel `Value` variant today, even though `Value::Population` is a
 live runtime value with a real producer
-([`model::population::admit_binding`](../../src/model/population.rs),
+([`model::population::admit_binding`](../../fsl-semantics-model/src/model/population.rs),
 [`admit_invocation`]) and a real consumer (the evaluator,
 [`value::expression::evaluate`](../../fsl-eval/src/value/expression/evaluate.rs)).
 Deleting `Value::Population` would remove that evaluation path; moving

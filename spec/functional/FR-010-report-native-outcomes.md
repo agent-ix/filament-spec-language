@@ -76,4 +76,4 @@ The refusal line's keys are in one fixed order, the field order of the refusal r
 ## Dependencies
 
 - [US-001](../usecase/US-001-author-native-source.md) supplies the user need.
-- [Detailed contract or implementation evidence](../../src/command.rs) supplies the scoped context.
+- [Detailed contract or implementation evidence](../../fsl-command/src/command.rs) supplies the scoped context.

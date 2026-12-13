@@ -28,6 +28,25 @@
 "fsl-semantics-check::src" = 413
 "fsl-source::src" = 0
 "fsl-string-edge::src" = 0
+"fsl-eval-kernel::src" = 27
+"fsl-semantics-model::src" = 225
+"fsl-semantics-value::src" = 7
+"fsl-package-base::src" = 29
+"fsl-package-read::src" = 598
+"fsl-package-write::src" = 69
+"fsl-engine-arms::src" = 4
+"fsl-engine-explicit::src" = 125
+"fsl-engine-kernel::src" = 46
+"fsl-engine-plan::src" = 8
+"fsl-engine-probabilistic::src" = 242
+"fsl-engine-protocol::src" = 55
+"fsl-engine-statistical::src" = 35
+"fsl-engine-zone::src" = 70
+"fsl-monitor::src" = 17
+"fsl-export::src" = 37
+"fsl-replay-base::src" = 157
+"fsl-replay-certificate-check::src" = 938
+"fsl-replay-spine::src" = 80
 "src" = 0
 "tests::fixtures::checked-closure-consumer::src" = 0
 "tests::fixtures::facade-contract-consumer::src" = 0
@@ -37,3 +56,17 @@
 "tools::fsl-probability-check::src" = 1
 "tools::qsl3300-drop-profile::src" = 0
 "xtask::src" = 3
+
+[families.replay]
+crates = [
+  "fsl-replay::src",
+  "fsl-replay-base::src",
+  "fsl-replay-certificate-check::src",
+  "fsl-replay-spine::src",
+  "fsl-replay-engine::src",
+  "fsl-replay-clause::src",
+  "fsl-replay-settle::src",
+  "fsl-replay-outcome::src",
+  "fsl-replay-planner::src",
+]
+limit = 1364

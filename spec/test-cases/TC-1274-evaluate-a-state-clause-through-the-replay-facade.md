@@ -17,11 +17,11 @@ Scope: FR-491-AC-1 to FR-491-AC-8.
 
 ## Test Procedure
 
-Test layer: integration tests `fsl-replay/tests/clause_evaluation_facade.rs`
+Test layer: integration tests `fsl-replay/tests/it/clause_evaluation_facade.rs`
 (calls and result types from the `fsl_replay` root; only its model fixture reads
 `fsl_semantics` for the digest the unit's `model` statement names) and
-`fsl-replay/tests/clause_evaluation_root_only.rs` (root items only,
-FR-491-AC-6), plus unit tests in `src/clause_evaluation.rs`.
+`fsl-replay/tests/it/clause_evaluation_root_only.rs` (root items only,
+FR-491-AC-6), plus unit tests in `fsl-replay-clause/src/clause_evaluation.rs`.
 
 1. Evaluate `ParentOrder` at current snapshots that satisfy and violate it.
 2. Evaluate `ParentPresent` at pre-call snapshots with and without a parent.

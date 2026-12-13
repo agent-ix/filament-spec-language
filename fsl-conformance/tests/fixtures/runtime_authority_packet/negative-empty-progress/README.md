@@ -21,7 +21,7 @@ Exact runtime source SHA256s used only as observation field/API/control-flow evi
 
 ## Input and codec provenance
 
-Original source/model/target/read caps/order cap/source identity/package/clause/locus are grounded in the immutable original RUN006 helpers listed in `../proposal.md`. Rational0/1 and1/500 are hand-reduced exact values; no decimal rounding occurs. `ExactRational`'s existing rational tagged JSON codec is used. Structural NodeId follows `filament-exact` commit `36ac251c28d5f67e2efce4e594fd331b974a6fc1`, `src/node_wire.rs` documented exact package/path/ordinal object, consumed by the public `fsl-foundation::node_wire::NodeId` re-export. The independent selection is only constructor-valid input; no producer-derived structural selection was copied.
+Original source/model/target/read caps/order cap/source identity/package/clause/locus are grounded in the immutable original RUN006 helpers listed in `../proposal.md`. Rational0/1 and1/500 are hand-reduced exact values; no decimal rounding occurs. `ExactRational`'s existing rational tagged JSON codec is used. Structural NodeId follows `filament-exact` commit `36ac251c28d5f67e2efce4e594fd331b974a6fc1`, `fsl-foundation/src/node_wire.rs` documented exact package/path/ordinal object, consumed by the public `fsl-foundation::node_wire::NodeId` re-export. The independent selection is only constructor-valid input; no producer-derived structural selection was copied.
 
 ## Remaining qualification boundary
 

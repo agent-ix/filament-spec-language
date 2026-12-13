@@ -249,13 +249,16 @@ pub fn select_plan_policies<'a>(
     synthesis: &CheckedSynthesis,
     lengths: PlanLengths,
     names: &[String],
-) -> Result<
-    Vec<&'a CheckedTemporalClauseNode>,
-    (usize, String, fsl_foundation::Code, &'static str, String),
-> {
+) -> Result<Vec<&'a CheckedTemporalClauseNode>, PlanExecutionError> {
     let mut policies = Vec::with_capacity(names.len());
     for (position, name) in names.iter().enumerate() {
-        let refuse = |code, cause, reason| (position, name.clone(), code, cause, reason);
+        let refuse = |code, cause, reason| PlanExecutionError::Policy {
+            position,
+            name: name.clone(),
+            code,
+            cause,
+            reason,
+        };
         let node = package
             .checked()
             .temporal_clauses()
@@ -303,7 +306,7 @@ pub fn select_plan_policies<'a>(
 pub fn check_plan_policy_populations(
     system: &ModelSystem<'_>,
     policies: &[&CheckedTemporalClauseNode],
-) -> Result<(), String> {
+) -> Result<(), PlanExecutionError> {
     for policy in policies {
         if let Some(population) = system.unlisted_population_overlapping(&policy.clause().over().1)
         {
@@ -317,7 +320,7 @@ pub fn check_plan_policy_populations(
                     .unwrap_or(&population.key.package);
                 format!("ix://{package}/{}", population.key.node)
             };
-            return Err(identity);
+            return Err(PlanExecutionError::PolicyPopulation(identity));
         }
     }
     Ok(())
@@ -654,20 +657,9 @@ pub fn execute_plan_with<T, E>(
     })?;
     let system =
         admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;
-    let policies = select_plan_policies(package, synthesis, lengths, policy_names).map_err(
-        |(position, name, code, cause, reason)| {
-            PlanRenderFailure::analysis(PlanExecutionError::Policy {
-                position,
-                name,
-                code,
-                cause,
-                reason,
-            })
-        },
-    )?;
-    check_plan_policy_populations(&system, &policies)
-        .map_err(PlanExecutionError::PolicyPopulation)
+    let policies = select_plan_policies(package, synthesis, lengths, policy_names)
         .map_err(PlanRenderFailure::analysis)?;
+    check_plan_policy_populations(&system, &policies).map_err(PlanRenderFailure::analysis)?;
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         subject,
         synthesis,

@@ -103,6 +103,13 @@ and item; `PreparedJit` and its calls.
 - [FR-563](FR-563-run-the-parity-gate-and-fail-on-any-difference-from-the-interpreter.md): the parity gate.
 - [FR-294](FR-294-run-every-execution-backend-behind-one-seam.md): the seam `PreparedJit` implements.
 
+## Implementation status
+
+The required `unsafe-confinement` check is not present in the current
+`arch-lint` command or Makefile targets. `FR-568-AC-1` and its required gate
+coverage remain open; the existing `make arch-lint` checks do not satisfy
+this criterion.
+
 ## References
 
 - QSL-12: the Layer 5 program.

@@ -68,7 +68,7 @@ untrusted data, recorded as found.
 **Implemented and on the spine.**
 
 - Model intake and normalization (I1, S3 `model`). `model::intake::admit`
-  (`fsl-semantics/src/model/intake.rs:564`) and `admit_unit`
+  (`fsl-semantics-model/src/model/intake.rs:564`) and `admit_unit`
   (`model/intake/unit.rs:98`) admit a domain package, and `normalize`
   (`model/normalize.rs:2780`) derives the effective view. `EffectiveId` is
   minted only in `model`: `EffectiveDeclarationPreimage::identity_and_canonical_len`

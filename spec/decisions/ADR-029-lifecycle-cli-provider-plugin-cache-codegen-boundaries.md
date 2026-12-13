@@ -1119,7 +1119,7 @@ except the ADR-011 amendment, which is applied in place.
 - Code consequences this record states: one
   `fsl-foundation` `BackendId` replacing `fsl_route::BackendId` and
   `fsl_replay::identity::Backend` (FR-288); `ProofCategory` folded into `Category` (FR-285); `format` moved
-  from root `src/format.rs` to `fsl_cst::format` (X-12).
+  from root `fsl-cst/src/format.rs` to `fsl_cst::format` (X-12).
 - Team-leader decision reconciling RU-1 with the QSL-366 ruling (an undefined
   claim evaluation settles `refuted` with cause `UndefinedEvaluation{where,
   cause}`), made on 2026-10-01 in answer to SR-1060 FND-002: proof items (`prove`,

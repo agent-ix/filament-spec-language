@@ -120,6 +120,22 @@ fn a_type_past_the_alias_limit_fails_the_scan() {
 }
 
 #[test]
+#[trace("TC-3305", "FR-1066-AC-3")]
+fn a_module_qualified_alias_does_not_expand_itself_forever() {
+    let source = "mod vocabulary { pub struct ZoneCertificate<O, Z = ()>(O, Z); }\n\
+                  type ZoneCertificate<O, Z = ()> = vocabulary::ZoneCertificate<O, Z>;\n\
+                  fn f() -> Result<(), ZoneCertificate<u8>> { todo!() }\n";
+    assert_eq!(findings(source), []);
+}
+
+#[test]
+#[trace("TC-3305", "FR-1066-AC-2")]
+fn nested_generic_alias_substitutions_are_not_mistaken_for_a_cycle() {
+    let source = "type Id<T> = T;\nfn f() -> Result<(), Id<Id<String>>> { todo!() }\n";
+    assert_eq!(findings(source), [("src/lib.rs".to_owned(), 2)]);
+}
+
+#[test]
 #[trace("TC-3305", "FR-1066-AC-2")]
 fn other_uses_of_a_string_are_accepted() {
     for source in [

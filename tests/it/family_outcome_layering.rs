@@ -61,7 +61,9 @@ fn workspace_root() -> PathBuf {
 fn family_outcome_types_are_defined_in_no_fsl_crate() {
     let roots = crate::support::workspace::member_src_roots(&[]);
     assert!(
-        roots.iter().any(|root| root == Path::new("tools/arch-lint")),
+        roots
+            .iter()
+            .any(|root| root == Path::new("tools/arch-lint")),
         "Cargo targets rooted at tools/arch-lint/lib.rs and main.rs must be scanned"
     );
     let directories: Vec<&str> = roots
@@ -630,28 +632,22 @@ fn construct_enablers(packages: &[PackageDependencies]) -> Vec<String> {
     found
 }
 
-/// FR-400-AC-1: only `fsl-semantics-check` enables `construct` in a shipped
-/// dependency; `fsl-eval-kernel` enables it only in its dev-dependencies for
-/// differential test inputs.
+/// FR-400-AC-1: only `fsl-semantics-check` enables `construct`.
 #[trace("FR-400-AC-1", "TC-390")]
 #[test]
-fn only_fsl_semantics_check_ships_the_construct_feature() {
+fn only_fsl_semantics_check_enables_the_construct_feature() {
     let enablers = construct_enablers(&workspace_dependencies());
-    assert_eq!(
-        enablers,
-        [
-            "fsl-eval-kernel in [dev-dependencies]",
-            "fsl-semantics-check in [dependencies]"
-        ]
-    );
+    assert_eq!(enablers, ["fsl-semantics-check in [dependencies]"]);
 }
 
-/// FR-400-AC-1: a fixture manifest in which `fsl-eval` enables `construct`
-/// fails the check, naming the crate and the table.
+/// FR-400-AC-1: another crate is rejected when it enables `construct` through
+/// a normal dependency, a dev-dependency, or a forwarded crate feature.
 #[trace("FR-400-AC-1", "TC-390")]
 #[test]
 fn a_crate_other_than_fsl_semantics_check_enabling_construct_is_named() {
-    let package = |name: &str, construct_tables: Vec<&'static str>| PackageDependencies {
+    let package = |name: &str,
+                   construct_tables: Vec<&'static str>,
+                   features: Vec<(String, Vec<String>)>| PackageDependencies {
         name: name.to_owned(),
         normal: Vec::new(),
         dev: Vec::new(),
@@ -659,17 +655,26 @@ fn a_crate_other_than_fsl_semantics_check_enabling_construct_is_named() {
         shipped_features: Vec::new(),
         construct_tables,
         default_features: Vec::new(),
-        features: Vec::new(),
+        features,
     };
     let fixture = vec![
-        package("fsl-semantics-check", vec!["[dependencies]"]),
-        package("fsl-eval", vec!["[dev-dependencies]"]),
+        package("fsl-semantics-check", vec!["[dependencies]"], Vec::new()),
+        package(
+            "fsl-eval",
+            vec!["[dependencies]", "[dev-dependencies]"],
+            vec![(
+                "test-support".to_owned(),
+                vec!["filament-checked/construct".to_owned()],
+            )],
+        ),
     ];
     assert_eq!(
         construct_enablers(&fixture),
         [
             "fsl-semantics-check in [dependencies]",
-            "fsl-eval in [dev-dependencies]"
+            "fsl-eval in [dependencies]",
+            "fsl-eval in [dev-dependencies]",
+            "fsl-eval through its feature `test-support`"
         ]
     );
 }

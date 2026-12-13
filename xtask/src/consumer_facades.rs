@@ -8,7 +8,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use arch_lint::walk::{self, Entry, ModuleVisitor, UseLeafKind};
+use arch_lint::walk::{self, Entry, ModuleLocation, ModuleVisitor, UseLeafKind};
 use ix_trace_rs::implements;
 use serde_json::Value;
 use syn::{Item, UseTree, Visibility};
@@ -512,7 +512,7 @@ fn scan_module(
         api,
         visited,
     };
-    if let Some((root, items)) = scan.open(file, module) {
+    if let Some((root, items)) = scan.open(ModuleLocation::root(file), module) {
         let ControlFlow::Continue(()) = walk::walk_modules(root, items, &mut scan);
     }
 }
@@ -520,7 +520,7 @@ fn scan_module(
 /// One open module of a crate's public-API scan: the file it is written
 /// in, and its path below the crate ("" for the root).
 struct ApiModule {
-    file: PathBuf,
+    location: ModuleLocation,
     module: String,
 }
 
@@ -534,11 +534,16 @@ struct ApiScan<'a> {
 impl ApiScan<'_> {
     /// Read the module file `file` as module `module`, once; a file that
     /// cannot be found, read or parsed is skipped.
-    fn open(&mut self, file: &Path, module: String) -> Option<(ApiModule, Vec<Item>)> {
-        let file = file.canonicalize().ok()?;
+    fn open(
+        &mut self,
+        mut location: ModuleLocation,
+        module: String,
+    ) -> Option<(ApiModule, Vec<Item>)> {
+        let file = location.source.canonicalize().ok()?;
         if !self.visited.insert(file.clone()) {
             return None;
         }
+        location.source = file.clone();
         let source = fs::read_to_string(&file).ok()?;
         let parsed = syn::parse_file(&source).ok()?;
         let module_path = if module.is_empty() {
@@ -550,7 +555,7 @@ impl ApiScan<'_> {
         if module.is_empty() {
             self.api.paths.insert(module_path);
         }
-        Some((ApiModule { file, module }, parsed.items))
+        Some((ApiModule { location, module }, parsed.items))
     }
 }
 
@@ -579,12 +584,15 @@ impl ModuleVisitor for ApiScan<'_> {
         }
         ControlFlow::Continue(if inline {
             Entry::Inline(ApiModule {
-                file: parent.file.clone(),
+                location: parent.location.inline(item),
                 module: child,
             })
         } else {
-            match module_file(&parent.file, &name, &item.attrs)
-                .and_then(|path| self.open(&path, child))
+            match parent
+                .location
+                .file(item)
+                .ok()
+                .and_then(|location| self.open(location, child))
             {
                 Some((module, items)) => Entry::File(module, items),
                 None => Entry::Skip,
@@ -733,30 +741,6 @@ fn flatten_use(tree: &UseTree, out: &mut Vec<(String, String)>) {
             )),
         }
     }
-}
-
-#[ix_trace_rs::string_edge]
-fn module_file(parent: &Path, name: &str, attributes: &[syn::Attribute]) -> Option<PathBuf> {
-    for attribute in attributes {
-        if attribute.path().is_ident("path") {
-            if let Ok(path) = attribute.parse_args::<syn::LitStr>() {
-                return Some(parent.parent()?.join(path.value()));
-            }
-        }
-    }
-    let directory = parent.parent()?;
-    let parent_name = parent.file_name().and_then(|name| name.to_str())?;
-    let base = if parent_name == "lib.rs" || parent_name == "mod.rs" {
-        directory.to_path_buf()
-    } else {
-        directory.join(parent.file_stem()?)
-    };
-    let file = base.join(format!("{name}.rs"));
-    if file.is_file() {
-        return Some(file);
-    }
-    let nested = base.join(name).join("mod.rs");
-    nested.is_file().then_some(nested)
 }
 
 fn add_path(api: &mut PublicApi, crate_name: &str, item: &str) {
