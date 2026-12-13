@@ -98,8 +98,7 @@ fn check_with_baseline_indexed(
                         &replay_base_origin_aliases,
                     )
                 } else {
-                    extracted_source_package(workspace_root, &key.package)
-                        .is_some_and(|source| source == origin.package)
+                    source_split_replacement_is_planned(workspace_root, key, origin)
                         || engine_homes_replacement_is_planned(workspace_root, key, origin)
                 };
                 if !same_crate && !planned_extraction {
@@ -244,34 +243,104 @@ fn check_with_baseline_indexed(
 /// component. This scopes cross-crate replacement rows to declared cuts.
 #[implements("FR-060-AC-11")]
 fn extracted_source_package(workspace_root: &Path, package: &str) -> Option<String> {
-    for plan_path in [
-        "spec/architecture/package-split.toml",
-        "spec/architecture/replay-split.toml",
-    ] {
-        let Ok(contents) = fs::read_to_string(workspace_root.join(plan_path)) else {
+    source_split_assignments(workspace_root)
+        .into_iter()
+        .find(|assignment| assignment.package == package)
+        .map(|assignment| assignment.source_package)
+}
+
+/// Read destination ownership from the checked-in source split plans.
+/// Short `name` entries are expanded from the source package only when that
+/// names an actual workspace crate directory.
+#[implements("FR-060-AC-11")]
+fn source_split_assignments(workspace_root: &Path) -> Vec<PlannedSourcePaths> {
+    let architecture = workspace_root.join("spec/architecture");
+    let Ok(entries) = fs::read_dir(architecture) else {
+        return Vec::new();
+    };
+    let mut plan_paths = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with("-split.toml"))
+        })
+        .collect::<Vec<_>>();
+    plan_paths.sort();
+
+    let mut assignments = Vec::new();
+    for plan_path in plan_paths {
+        let Ok(contents) = fs::read_to_string(plan_path) else {
             continue;
         };
         let Ok(plan) = contents.parse::<toml::Value>() else {
             continue;
         };
-        let Some(source) = plan.get("source").and_then(toml::Value::as_str) else {
+        let Some(source) = plan
+            .get("source")
+            .and_then(toml::Value::as_str)
+            .and_then(|source| source.strip_suffix("/src"))
+        else {
             continue;
         };
         let Some(crates) = plan.get("crates").and_then(toml::Value::as_array) else {
             continue;
         };
-        let declared = crates.iter().any(|entry| {
-            entry
+        for entry in crates {
+            let Some(name) = entry
                 .get("package")
                 .or_else(|| entry.get("name"))
                 .and_then(toml::Value::as_str)
-                == Some(package)
-        });
-        if declared {
-            return source.strip_suffix("/src").map(str::to_owned);
+            else {
+                continue;
+            };
+            let package = if entry.get("package").is_some()
+                || workspace_root.join(name).join("Cargo.toml").is_file()
+            {
+                name.to_owned()
+            } else {
+                let prefixed = format!("{source}-{name}");
+                if workspace_root.join(&prefixed).join("Cargo.toml").is_file() {
+                    prefixed
+                } else {
+                    name.to_owned()
+                }
+            };
+            let paths = entry
+                .get("paths")
+                .and_then(toml::Value::as_array)
+                .map(|paths| {
+                    paths
+                        .iter()
+                        .filter_map(toml::Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            assignments.push(PlannedSourcePaths {
+                source_package: source.to_owned(),
+                package,
+                paths,
+            });
         }
     }
-    None
+    assignments
+}
+
+/// Accept a cross-crate replacement only when a checked-in source split plan
+/// assigns the moved item's path to that destination package.
+#[implements("FR-060-AC-11")]
+fn source_split_replacement_is_planned(
+    workspace_root: &Path,
+    key: &ApiKey,
+    origin: &ApiKey,
+) -> bool {
+    let assignments = source_split_assignments(workspace_root)
+        .into_iter()
+        .filter(|assignment| assignment.source_package == origin.package)
+        .collect::<Vec<_>>();
+    planned_owner(&key.path, &assignments).is_some_and(|owner| owner.package == key.package)
 }
 
 /// Accept an exact module move only when the engine homes plan assigns that
@@ -2874,9 +2943,9 @@ fn invalid_baseline(line: usize) -> String {
 mod tests {
     use super::{
         check_with_baseline, check_with_origin_and_baseline, engine_homes_replacement_is_planned,
-        has_test_support, planned_owner,
-        replay_base_origin_aliases, replay_replacement_is_planned, replay_split_assignments,
-        same_replacement_item, scan_public_surface, ApiKey, PlannedSourcePaths,
+        has_test_support, planned_owner, replay_base_origin_aliases, replay_replacement_is_planned,
+        replay_split_assignments, same_replacement_item, scan_public_surface,
+        source_split_replacement_is_planned, ApiKey, PlannedSourcePaths,
     };
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
@@ -3120,6 +3189,58 @@ mod tests {
 
         let wrong_type = api("fsl-package", "checked_v2::DifferentLimits::budget");
         assert!(!same_replacement_item(&target, &wrong_type));
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn source_split_replacement_uses_the_declared_destination_path() {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"fsl-semantics\", \"fsl-semantics-check\"]\nresolver = \"2\"\n",
+        );
+        write(
+            "fsl-semantics/Cargo.toml",
+            "[package]\nname = \"fsl-semantics\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write("fsl-semantics/src/lib.rs", "");
+        write(
+            "fsl-semantics-check/Cargo.toml",
+            "[package]\nname = \"fsl-semantics-check\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            "fsl-semantics-check/src/lib.rs",
+            "pub mod check { pub struct Moved; }\n",
+        );
+        write(
+            "spec/architecture/semantics-split.toml",
+            "version = 1\nsource = \"fsl-semantics/src\"\n[[crates]]\nname = \"check\"\nrank = 3\npaths = [\"check\"]\n",
+        );
+
+        let baseline = "origin\tfsl-semantics\tmodule\tcheck\norigin\tfsl-semantics\tstruct\tcheck::Moved\nbaseline\tfsl-semantics-check\tmodule\tcheck\treplaces\tfsl-semantics\tmodule\tcheck\nbaseline\tfsl-semantics-check\tstruct\tcheck::Moved\treplaces\tfsl-semantics\tstruct\tcheck::Moved\n";
+        let (report, passed) = check_with_baseline(root.path(), baseline).expect("check runs");
+        assert!(passed, "{report}");
+
+        let wrong_path = ApiKey {
+            package: "fsl-semantics-check".to_owned(),
+            kind: "struct".to_owned(),
+            path: "unlisted::Moved".to_owned(),
+        };
+        let source = ApiKey {
+            package: "fsl-semantics".to_owned(),
+            kind: "struct".to_owned(),
+            path: "unlisted::Moved".to_owned(),
+        };
+        assert!(!source_split_replacement_is_planned(
+            root.path(),
+            &wrong_path,
+            &source
+        ));
     }
 
     #[test]
