@@ -630,33 +630,38 @@ pub fn shipped_files(workspace_root: &Path, dirs: &[&str]) -> Result<Vec<(String
             break;
         }
     }
-    let mut included_in_shipped = BTreeSet::new();
-    for (file, ast) in &parsed {
-        let path = Path::new(file);
-        if is_test_only(path, &test_only) {
-            continue;
-        }
-        fn shipped_includes(file: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
-            for item in items {
-                match item {
-                    syn::Item::Macro(item)
-                        if item.mac.path.is_ident("include") && !has_cfg_test(&item.attrs) =>
-                    {
-                        if let Ok(path) = syn::parse2::<syn::LitStr>(item.mac.tokens.clone()) {
-                            let parent = file.parent().unwrap_or_else(|| Path::new(""));
-                            out.insert(normalize(&parent.join(path.value())));
-                        }
+    fn shipped_includes(file: &Path, items: &[syn::Item], out: &mut BTreeSet<PathBuf>) {
+        for item in items {
+            match item {
+                syn::Item::Macro(item)
+                    if item.mac.path.is_ident("include") && !has_cfg_test(&item.attrs) =>
+                {
+                    if let Ok(path) = syn::parse2::<syn::LitStr>(item.mac.tokens.clone()) {
+                        let parent = file.parent().unwrap_or_else(|| Path::new(""));
+                        out.insert(normalize(&parent.join(path.value())));
                     }
-                    syn::Item::Mod(item) if !has_cfg_test(&item.attrs) => {
-                        if let Some((_, items)) = &item.content {
-                            shipped_includes(file, items, out);
-                        }
-                    }
-                    _ => {}
                 }
+                syn::Item::Mod(item) if !has_cfg_test(&item.attrs) => {
+                    if let Some((_, items)) = &item.content {
+                        shipped_includes(file, items, out);
+                    }
+                }
+                _ => {}
             }
         }
-        shipped_includes(path, &ast.items, &mut included_in_shipped);
+    }
+    let mut included_in_shipped = BTreeSet::new();
+    loop {
+        let previous_len = included_in_shipped.len();
+        for (file, ast) in &parsed {
+            let path = Path::new(file);
+            if !is_test_only(path, &test_only) || included_in_shipped.contains(path) {
+                shipped_includes(path, &ast.items, &mut included_in_shipped);
+            }
+        }
+        if included_in_shipped.len() == previous_len {
+            break;
+        }
     }
     test_only.retain(|file| !included_in_shipped.contains(file));
     Ok(parsed
@@ -1153,8 +1158,9 @@ mod tests {
     }
 
     /// The scan skips exactly the files a `#[cfg(test)] mod` declares,
-    /// with or without `#[path]`, and the files below them; a file whose
-    /// name only looks like a test module is scanned.
+    /// with or without `#[path]`, and the files below them. A production
+    /// include of one of those files makes its transitive includes shipped.
+    /// A file whose name only looks like a test module is scanned.
     #[trace("FR-356-AC-10")]
     #[test]
     fn scan_skips_test_modules_by_declaration_not_by_file_name() {
@@ -1167,6 +1173,7 @@ mod tests {
                  mod parent;\n\
                  #[cfg(test)] mod tests;\n\
                  #[cfg(test)] mod external_tests;\n\
+                 include!(\"external_tests.rs\");\n\
                  #[cfg(test)] #[path = \"support/fixture.rs\"] mod fixture;\n",
             ),
             (
@@ -1191,6 +1198,7 @@ mod tests {
             names,
             BTreeSet::from([
                 "included_shipped".to_owned(),
+                "nested_included_test".to_owned(),
                 "parent".to_owned(),
                 "shipped".to_owned(),
             ])
