@@ -27,8 +27,27 @@ fn assert_footprints(path: &str, recipe: &Recipe, packages: &[&str]) {
 }
 
 fn assert_package_consumers(recipe: &Recipe) {
-    for filter in ["checked_ir_surface", "source_object_identity_rows_public"] {
-        assert_selects_owner(recipe, "filament-spec-language", filter);
+    for (package, filter) in [
+        ("fsl-eval", "checked_route_owner"),
+        ("fsl-replay", "emit_admit_agreement"),
+        ("fsl-analyze", "analyze_package_selection"),
+        ("fsl-command", "run_requirement_items"),
+        ("fsl-probability-check", "roundtrip"),
+        ("fsl-command", "run_items"),
+    ] {
+        let targets = integration_targets_for_filter(workspace_root(), package, filter)
+            .expect("the original package consumer has registered tests");
+        assert!(
+            !targets.is_empty(),
+            "{package} {filter} must select a target"
+        );
+        for target in targets {
+            let expected = integration_selector(package, &target, filter);
+            assert!(
+                recipe.selectors.contains(&expected),
+                "retain {package} {target} {filter}"
+            );
+        }
     }
     assert!(
         recipe.selectors.iter().any(|selector| {
@@ -184,6 +203,15 @@ fn live_and_deleted_zone_paths_keep_both_exact_horizon_footprints() {
         }
         assert_footprints(path, &recipe, &["fsl-analyze"]);
     }
+    let deleted = "fsl-analyze/src/zone_check/divergence.rs";
+    assert!(
+        !workspace_root().join(deleted).exists(),
+        "exercise the absent-path route"
+    );
+    let recipe = plan(workspace_root(), &[deleted]);
+    assert_selects_owner(&recipe, "fsl-analyze", "monitor_");
+    assert_selects_owner(&recipe, "fsl-analyze", "hyper");
+    assert_selects_owner(&recipe, "fsl-analyze", "probabilistic");
 }
 
 #[test]
