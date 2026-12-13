@@ -909,3 +909,19 @@ pub fn to_wire(
 #[cfg(test)]
 #[path = "decoder_tests.rs"]
 pub(crate) mod tests;
+
+use fsl_replay_base::proof_result::scalar_agreement::{ValueClaimSource, ValueIdentity, ValueClaim};
+impl ValueClaimSource for ReplayRequestWire {
+    fn sent_identity(&self, claim: &ValueClaim) -> ValueIdentity {
+        ValueIdentity {
+            obligation: self.obligation_identity.clone(),
+            package: self.package.clone(),
+            function: self.replay_target.members.function.clone(),
+            occurrence_key: self.replay_target.occurrence_key.clone(),
+            source: self.source.clone(),
+            limits: self.effective_accounting_limits(),
+            supplied: self.supplied_limits.unwrap_or_default(),
+            generated: claim.generated.clone(),
+        }
+    }
+}

@@ -47,6 +47,14 @@ fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
 
 fn agreement() -> ScalarAgreement {
     scalar_agreement(function_claim(Vec::new()), ScalarOutcome::OutOfRange)
+        .expect("the generated and exact outcomes agree")
+}
+
+#[trace("FR-357-AC-10")]
+#[test]
+fn a_different_exact_outcome_cannot_supply_an_agreement() {
+    let exact = ScalarOutcome::OtherRefusal;
+    assert_eq!(scalar_agreement(function_claim(Vec::new()), exact.clone()).unwrap_err(), exact);
 }
 
 /// FR-357-AC-10: a copy of the cause names the claim and the outcome, and
@@ -294,8 +302,8 @@ fn tc_178_refuses_an_oversized_scalar_agreement_cause() {
             };
             DEFAULT_INPUT_BYTES / 40 + 1
         ]),
-        ScalarOutcome::OtherRefusal,
-    );
+        ScalarOutcome::OutOfRange,
+    ).expect("the generated and exact outcomes agree");
     let source = source(vec![TerminalRecord::from_value(
         RequestIndex::new(0),
         TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(oversized)),

@@ -305,16 +305,12 @@ fn settle(
         Evaluated::Incomplete(incomplete) => return Ok(ValueParityResult::Incomplete(incomplete)),
     };
     let charges = consumed(&meter);
-    Ok(if fsl.same_as(&claim.generated) {
-        ValueParityResult::Agrees {
-            agreement: scalar_agreement(ScalarClaim::Function(Box::new(claim.clone())), fsl),
-            charges,
-        }
-    } else {
-        ValueParityResult::Diverged {
+    Ok(match scalar_agreement(ScalarClaim::Function(Box::new(claim.clone())), fsl) {
+        Ok(agreement) => ValueParityResult::Agrees { agreement, charges },
+        Err(fsl) => ValueParityResult::Diverged {
             fsl,
             generated: claim.generated.clone(),
             charges,
-        }
+        },
     })
 }

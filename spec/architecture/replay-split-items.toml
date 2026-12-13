@@ -783,14 +783,6 @@ widened = "fsl-replay-outcome"
 also_called_by = ["fsl-replay"]
 
 [[item]]
-item = "fsl_replay_base::proof_result::scalar_agreement::AgreedScalar"
-widened = "fsl-replay-engine"
-
-[[item]]
-item = "fsl_replay_base::proof_result::scalar_agreement::ScalarAgreementExt"
-widened = "fsl-replay-engine"
-
-[[item]]
 item = "fsl_replay_base::proof_result::settling::SettlementWrite"
 widened = "fsl-replay-settle"
 
@@ -1329,8 +1321,7 @@ widened = "fsl-replay-engine"
 
 [[item]]
 item = "fsl_replay_base::witness::finite_bound_bytes"
-widened = "fsl-replay-engine"
-also_called_by = ["fsl-replay-certificate-check"]
+widened = "fsl-replay-certificate-check"
 
 [[item]]
 item = "fsl_replay_spine::admitted::classify"
@@ -1569,6 +1560,7 @@ also_called_by = ["fsl-replay-certificate-check"]
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::CheckedUnitExt"
 widened = "fsl-replay-settle"
+also_called_by = ["fsl-replay-engine"]
 
 [[item]]
 item = "fsl_replay_spine::spine::lifecycle::EmittedUnitExt"

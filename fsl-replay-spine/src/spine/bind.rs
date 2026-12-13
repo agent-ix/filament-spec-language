@@ -35,7 +35,7 @@ use super::call::{
 use super::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
 use crate::spine::call_site::value_identity::callable_parameter_keys;
 use crate::execute::scalar_site::walk::{applies, in_body};
-use crate::scalar::operator::ScalarOperator;
+use crate::scalar::operator::{CatalogOperator as _, ScalarOperator};
 
 /// The scalar claim's location (FR-357 Inputs, operator level).
 #[derive(Clone, Debug, Eq, PartialEq)]
