@@ -4,8 +4,10 @@
 use super::super::{RequirementResults, RunCause, RunResult};
 use super::{spine_location, spine_locus, types, NativeResult, NativeResultDocument, RunEcho};
 use fsl_replay::spine::NativeRunResultError;
+use ix_trace_rs::implements;
 
 /// Build the outer report without adding execution identity to the lifecycle document.
+#[implements("FR-100-AC-27", "FR-295-AC-4")]
 pub(super) fn spine_run_document(
     echo: RunEcho<'_>,
     function: &str,
