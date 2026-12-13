@@ -340,12 +340,15 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
             let mut simulation = subject.simulation.clone();
             simulation.input = input;
             let systems = clause
-                .identity()
-                .aliases()
+                .quantifiers()
                 .iter()
-                .map(|alias| {
-                    ModelSystem::for_hyper_alias(simulation.clone(), clause, alias.as_str())
-                        .expect("original sibling populations admit")
+                .map(|quantifier| {
+                    ModelSystem::for_hyper_alias(
+                        simulation.clone(),
+                        clause,
+                        quantifier.model_alias(),
+                    )
+                    .expect("original sibling populations admit")
                 })
                 .collect::<Vec<_>>();
             let letters = CheckedHyperLetters::for_evaluator(
