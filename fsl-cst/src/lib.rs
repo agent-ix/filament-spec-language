@@ -310,6 +310,12 @@ impl ParserContext {
         }
     }
 
+    /// Whether the complete-V1 grammar admits the entire spelling as an identifier.
+    #[must_use]
+    pub fn admits_identifier(&self, spelling: &str) -> bool {
+        token::unreserved_identifier(spelling, &self.reserved_words)
+    }
+
     /// Parse bytes with the default complete-V1 grammar.
     #[implements("NFR-141-AC-10")]
     pub fn parse(

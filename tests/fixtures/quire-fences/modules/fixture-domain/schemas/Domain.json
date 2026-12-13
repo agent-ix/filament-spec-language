@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.agent-ix.org/fixture/domain/0.1.0/Domain.json",
+  "type": "object",
+  "properties": {
+    "relations": {
+      "type": "array",
+      "items": {
+        "$ref": "https://schemas.agent-ix.org/semantic-core/0.5.0/RelationDecl.json"
+      }
+    }
+  },
+  "unevaluatedProperties": false
+}

@@ -193,6 +193,9 @@ evaluates it; it is not discarded and it is not shape-checked only.
   and, for `ensures`, `result` bind as FR-104's state contract states. A
   clause in a language other than `filament` is kept verbatim and is not
   parsed or checked.
+- A qualified name in a kept Filament clause SHALL resolve through the
+  namespace of the type that declares the operation (FSpec FR-470). The
+  importing unit's model aliases SHALL NOT bind such names.
 - A kept clause names no `using` profile, so none is selected for it. A
   domain-package invariant written `language: filament` (TC-235 M13 and M14) has
   no profile concept either; FR-366 classifies, checks and evaluates it.
@@ -263,6 +266,7 @@ root, slot, application, visit and relative location, remain equal.
 | FR-103-AC-12 | Over FSpec TC-2054's `test/refunds` unit, `pre NoteBy using v on R::Order::note { present(secondApprover) }` checks; `present(secondApprover) implies deref(value(secondApprover)).badge > 0` checks; an unguarded `value(secondApprover) = firstApprover` refuses `undefined_expression`/`unproved-presence`; `deref(secondApprover).badge > 0` refuses `ill_typed`/`type-mismatch` at `deref(secondApprover)`. A `Desk` invariant calling `deref(self.order).note(self.staff)` checks and lowers to the same `semantic_graph` nodes and `checked_term_data` as `deref(self.order).note(self.staff, absent)`, its `dispatch_call` carrying the `none` literal as the third operand; `deref(self.order).note(self.staff, Some(self.staff))` checks; `deref(self.order).note()` refuses `ill_typed`/`type-mismatch` at the call naming `note` and position 0; the bare argument in `deref(self.order).note(self.staff, self.staff)` refuses `ill_typed`/`type-mismatch` at the second argument; and `deref(self.order).note(self.staff, absent, self.staff)` refuses `ill_typed`/`type-mismatch` at the call naming `note` and position 2 (FSpec FR-151-AC-20, FR-322-AC-476). | Test (TC-3040) |
 | FR-103-AC-13 | For K2's `OrderLifecycle/place`, intake resolves each `pre` and `post` id in `OrderLifecycle.clauses[]`, retaining the referenced clause's `language`, exact `text` and source origin in the corresponding `requires` or `ensures` record and preserving list order and position. The resolved language is copied from the declaration named by the id. A `pre` or `post` id absent from that same `clauses[]` refuses `missing_declaration`/`missing-name` at the exact indexed operation entry (`Operation.pre[i]` or `Operation.post[i]`) and admits no operation record, even when an ancestor or another type declares the same id. An operation with no references keeps empty lists. | Test (TC-993) |
 | FR-103-AC-14 | Public normalization of caller-constructed operation `pre` and `post` lists refuses every invalid language in FR-366-AC-12, both alone and beside a valid `filament` clause, as `invalid_model_binding`/`malformed-declaration` at `Operation.pre[k].language` or `Operation.post[k].language`, retaining the operation identity and the clause's available artifact/span. The admitted foreign languages remain unchanged and are not parsed as Filament. Existing operation checks retain their order and declaration-record charges precede refusal. | Test |
+| FR-103-AC-15 | A kept `requires` or `ensures` clause naming a case through the declaring type's namespace binds the same case under importing aliases `Shop` and `External`. A case named through either import alias refuses `missing_declaration`/`missing-name`, identifying the operation and the clause's position. | Test |
 
 ## Dependencies
 

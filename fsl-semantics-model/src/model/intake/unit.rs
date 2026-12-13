@@ -49,7 +49,7 @@ pub struct SelectedModel {
     /// parsed by the compile driver (FR-103). I1 parses none, so admission
     /// leaves this empty.
     pub operation_clauses: Vec<ParsedOperationClause>,
-    /// Each `Invariant` clause of the package's types, parsed by the
+    /// Each `Invariant` or `Guard` clause of the package's types, parsed by the
     /// compile driver (FR-366). I1 parses none, so admission leaves this
     /// empty.
     pub type_invariants: Vec<ParsedTypeInvariant>,
@@ -319,6 +319,70 @@ impl SelectedModels {
         })
     }
 
+    /// Attach just the authored clause identified by a verified inventory fence.
+    /// The other clauses remain unparsed so a refusal is local to this fence.
+    #[implements("FR-355-AC-6", "FR-355-AC-11")]
+    pub fn with_inventory_clause(
+        mut self,
+        owner: &DeclarationKey,
+        clause_id: &str,
+        expression: Expression,
+    ) -> Option<Self> {
+        let entry = self.entries.iter_mut().find(|entry| {
+            entry.view.domain_package().model_selection.identity == owner.package
+        })?;
+        let clauses = entry
+            .view
+            .domain_package()
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                DomainPackageRecord::Clause(clause) if &clause.owner == owner => Some(clause),
+                _ => None,
+            });
+        let (position, clause) = clauses.enumerate().find(|(_, clause)| {
+            crate::model::intake::member_identity_name(&owner.node, &clause.key.node)
+                == Some(clause_id)
+        })?;
+        match entry.view.type_clause_roles().role(&clause.key)? {
+            ClauseRole::Invariant | ClauseRole::Guard => {
+                entry.type_invariants.push(ParsedTypeInvariant {
+                    clause: clause.key.clone(),
+                    owner: owner.clone(),
+                    position,
+                    expression,
+                });
+            }
+            ClauseRole::Contract => {
+                for record in &entry.view.domain_package().records {
+                    let DomainPackageRecord::OperationMember(operation) = record else {
+                        continue;
+                    };
+                    for (kind, entries) in [
+                        (OperationClauseKind::Requires, &operation.requires),
+                        (OperationClauseKind::Ensures, &operation.ensures),
+                    ] {
+                        entry.operation_clauses.extend(
+                            entries
+                                .iter()
+                                .filter(|entry| entry.clause == clause.key)
+                                .map(|entry| ParsedOperationClause {
+                                    operation: operation.key.clone(),
+                                    kind,
+                                    position: entry.position,
+                                    artifact: entry.artifact.clone(),
+                                    span: entry.span,
+                                    expression: expression.clone(),
+                                }),
+                        );
+                    }
+                }
+            }
+            ClauseRole::Unevaluated => return None,
+        }
+        Some(self)
+    }
+
     /// The work the operation has consumed so far, for one limit kind.
     pub fn consumed(&self, kind: crate::model::accounting::NormalizationLimitKind) -> u64 {
         self.meter.consumed(kind)
@@ -429,8 +493,8 @@ pub struct TypeInvariantFailure<E> {
 
 impl SelectedModel {
     /// FR-366: this model with the text of each type-level clause classified
-    /// `Invariant` parsed by `parse`, the caller's FR-146 expression
-    /// production. A clause in another language, and a guard, is not parsed.
+    /// `Invariant` or `Guard` parsed by `parse`, the caller's FR-146 expression
+    /// production. A clause in another language is carried without parsing.
     /// The first clause `parse` refuses stops the walk, located at
     /// `TypeDefinition.clauses[k]`, `k` the clause's position among its
     /// owner's clauses in the package.
@@ -438,6 +502,7 @@ impl SelectedModel {
     /// Marked `#[string_edge]`: a clause's `language` is the wire identifier
     /// of its authored language.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-366-AC-14", "FSpec-FR-470-AC-10")]
     pub fn with_parsed_type_invariants<E>(
         mut self,
         mut parse: impl FnMut(&str) -> Result<Expression, E>,
@@ -455,7 +520,7 @@ impl SelectedModel {
                 *next += 1;
                 position
             };
-            if roles.role(&clause.key) != Some(ClauseRole::Invariant) {
+            if !matches!(roles.role(&clause.key), Some(ClauseRole::Invariant | ClauseRole::Guard)) {
                 continue;
             }
             let expression = parse(&clause.text).map_err(|cause| TypeInvariantFailure {

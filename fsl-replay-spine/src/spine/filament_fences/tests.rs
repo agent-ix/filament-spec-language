@@ -61,35 +61,34 @@ fn tier() -> Entry {
     }
 }
 
+fn domain(id: &str, title: &str, members: &[&str]) -> Entry {
+    let mut text = format!(
+        "---\nid: {id}\ntitle: {title}\nobject: domain\ntype: domain\n---\n# {title}\n\n## Bounded Context\n\nA domain for the inventory fence tests.\n\n## Relationships\n\n| Name | Verb | Target | Multiplicity |\n|---|---|---|---|\n"
+    );
+    for member in members {
+        text.push_str(&format!("| {member} | contains | {member} | 0..* |\n"));
+    }
+    Entry {
+        path: format!("spec/functional/{id}.md"),
+        bytes: text.into_bytes(),
+    }
+}
+
 fn run(
     entries: &[Entry],
     limits: CheckLimits,
     cancel: &Cancel,
 ) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
-    let artifacts: Vec<_> = entries
-        .iter()
-        .map(|entry| FenceArtifact {
-            path: &entry.path,
-            bytes: &entry.bytes,
-            identity: SourceIdentity::new("test", format!("ix://test/{}", entry.path)),
-        })
-        .collect();
-    let module_roots = [PathBuf::from(MODULE)];
-    let intake_artifacts: Vec<_> = entries
-        .iter()
-        .map(|entry| fsl_model_intake::ArtifactInput {
-            path: &entry.path,
-            bytes: &entry.bytes,
-        })
-        .collect();
-    let admitted = fsl_model_intake::package_input_from_inventory(
-        std::path::Path::new(ROOT),
-        &intake_artifacts,
-        &module_roots,
-        limits.spine.model.intake.input_bytes,
-        cancel,
-    )
-    .map_err(|failure| match failure {
+    run_with_alias(entries, limits, cancel, "Shop")
+}
+
+fn run_with_alias(
+    entries: &[Entry],
+    limits: CheckLimits,
+    cancel: &Cancel,
+    alias: &str,
+) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
+    let admitted = admit(entries, limits, cancel).map_err(|failure| match failure {
         fsl_model_intake::InventoryPackageFailure::InputLimit(limit) => {
             fsl_foundation::diagnostic::StageFailure::Limit(limit)
         }
@@ -99,10 +98,28 @@ fn run(
         failure => {
             fsl_foundation::diagnostic::StageFailure::Refused(FilamentFenceCheckCause::Intake {
                 code: fsl_foundation::Code::InvalidModelBinding,
-                detail: failure.to_string(),
+                detail: format!("{failure:?}"),
             })
         }
     })?;
+    check_admitted_inventory(entries, &admitted, limits, cancel, alias)
+}
+
+fn check_admitted_inventory(
+    entries: &[Entry],
+    admitted: &fsl_model_intake::InventoryPackage,
+    limits: CheckLimits,
+    cancel: &Cancel,
+    alias: &str,
+) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
+    let artifacts: Vec<_> = entries
+        .iter()
+        .map(|entry| FenceArtifact {
+            path: &entry.path,
+            bytes: &entry.bytes,
+            identity: SourceIdentity::new("test", format!("ix://test/{}", entry.path)),
+        })
+        .collect();
     let metadata = admitted
         .artifacts
         .iter()
@@ -119,9 +136,31 @@ fn run(
         inventory: &artifacts,
         package: &admitted.input,
         artifacts: &metadata,
-        alias: "Accounts",
+        alias,
     };
-    check_fences::<fsl_package::UseEmissionBudget>(&request, limits, cancel).map(|staged| staged.into_value())
+    check_fences::<fsl_package::UseEmissionBudget>(&request, limits, cancel)
+        .map(|staged| staged.into_value())
+}
+
+fn admit(
+    entries: &[Entry],
+    limits: CheckLimits,
+    cancel: &Cancel,
+) -> Result<fsl_model_intake::InventoryPackage, fsl_model_intake::InventoryPackageFailure> {
+    let inventory: Vec<_> = entries
+        .iter()
+        .map(|entry| fsl_model_intake::ArtifactInput {
+            path: &entry.path,
+            bytes: &entry.bytes,
+        })
+        .collect();
+    fsl_model_intake::package_input_from_inventory(
+        std::path::Path::new(ROOT),
+        &inventory,
+        &[PathBuf::from(MODULE)],
+        limits.spine.model.intake.input_bytes,
+        cancel,
+    )
 }
 
 fn clauses() -> Vec<(&'static str, &'static str)> {
@@ -249,9 +288,11 @@ fn enumeration_references_are_checked_against_the_bundle() {
         "enum_sequence_query",
         "let tiers: Sequence<Accounts::tier>[1, 1] = sequence[Accounts::tier::Gold] in size(filter(x in tiers: true)) = 1",
     ));
-    source_clauses.push(("unsupported_object_navigation", "deref(self).verified"));
-    let entries = inventory(account(&source_clauses, false), Some(tier()));
-    let report = run(&entries, CheckLimits::default(), &Cancel::new()).expect("inventory intake");
+    source_clauses.push(("object_navigation", "deref(self).verified"));
+    let mut entries = inventory(account(&source_clauses, false), Some(tier()));
+    entries.push(domain("Accounts", "AccountContext", &["account"]));
+    let report = run_with_alias(&entries, CheckLimits::default(), &Cancel::new(), "Shop")
+        .expect("inventory intake");
     assert_eq!(report.fences.len(), 5);
     assert!(
         report.fences[..2]
@@ -265,25 +306,502 @@ fn enumeration_references_are_checked_against_the_bundle() {
     assert_eq!(report.fences[3].category, Category::Success);
     assert!(report.fences[3].diagnostics.is_empty());
 
-    let Some(diagnostic) = report.fences[4].diagnostics.first() else {
-        panic!(
-            "expected unsupported object navigation: {:#?}",
-            report.fences[4]
-        );
-    };
-    let diagnostic = &diagnostic.diagnostic;
     assert_eq!(
-        diagnostic.code(),
-        "unsupported_construct",
+        report.fences[4].category,
+        Category::Success,
         "unexpected object-navigation result: {:#?}",
         report.fences[4]
     );
-    assert_eq!(
-        diagnostic.cause(),
-        Some("expression-form"),
-        "unexpected object-navigation cause: {:#?}",
-        report.fences[4]
+    assert!(report.fences[4].diagnostics.is_empty());
+}
+
+#[test]
+#[trace("FR-355-AC-11", "FR-366-AC-13", "FSpec-FR-470-AC-3")]
+fn owner_namespace_and_refusal_loci_do_not_depend_on_the_inventory_alias() {
+    let mut entries = inventory(
+        account(
+            &[
+                (
+                    "admitted_namespace",
+                    "Accounts::tier::Gold = Accounts::tier::Gold",
+                ),
+                ("first_importer", "Shop::tier::Gold = Accounts::tier::Gold"),
+                (
+                    "second_importer",
+                    "External::tier::Gold = Accounts::tier::Gold",
+                ),
+                (
+                    "display_title",
+                    "AccountContext::tier::Gold = Accounts::tier::Gold",
+                ),
+                (
+                    "foreign_owner",
+                    "Billing::tier::Gold = Accounts::tier::Gold",
+                ),
+                (
+                    "typed_binding",
+                    "let tiers: Sequence<Shop::tier>[1, 1] = sequence[Accounts::tier::Gold] in size(tiers) = 1",
+                ),
+                (
+                    "reference_literal",
+                    "Shop::account#\"123\" = Accounts::account#\"123\"",
+                ),
+            ],
+            true,
+        ),
+        Some(tier()),
     );
+    entries.extend([
+        domain("Accounts", "AccountContext", &["account"]),
+        domain("Billing", "BillingContext", &["tier"]),
+    ]);
+    let limits = CheckLimits::default();
+    let cancel = Cancel::new();
+    let shop = run_with_alias(&entries, limits, &cancel, "Shop").expect("inventory as Shop");
+    let external =
+        run_with_alias(&entries, limits, &cancel, "External").expect("inventory as External");
+    assert_eq!(shop, external);
+    assert_eq!(shop.fences.len(), 7);
+    assert_eq!(shop.fences[0].category, Category::Success);
+    for (fence, (qualifier, column)) in shop.fences[1..].iter().zip([
+        ("Shop", 1),
+        ("External", 1),
+        ("AccountContext", 1),
+        ("Billing", 1),
+        ("Shop", "let tiers: Sequence<".len() + 1),
+        ("Shop", 1),
+    ]) {
+        let [diagnostic] = fence.diagnostics.as_slice() else {
+            panic!("one unresolved qualifier for {fence:#?}");
+        };
+        assert_eq!(diagnostic.diagnostic.code(), "missing_declaration");
+        assert_eq!(diagnostic.diagnostic.cause(), Some("missing-name"));
+        assert!(
+            diagnostic
+                .diagnostic
+                .message()
+                .contains(&format!("`{qualifier}`")),
+            "unresolved qualifier missing from the refusal: {diagnostic:#?}"
+        );
+        assert!(
+            matches!(
+                diagnostic.diagnostic.locus(),
+                Some(crate::OutcomeLocus::Located { file, span })
+                    if file == &entries[1].path && span.start.line == fence.first_line
+                        && span.start.column == column && span.end.column == qualifier.len() + column
+            ),
+            "{qualifier} was not located at its authored token: {diagnostic:#?}"
+        );
+    }
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-12")]
+fn model_alias_is_one_identifier_admitted_by_the_native_grammar() {
+    let entries = inventory(account(&[("Check", "true")], false), None);
+    let limits = CheckLimits::default();
+    let cancel = Cancel::new();
+    let admitted = admit(&entries, limits, &cancel).expect("inventory package");
+    let report = check_admitted_inventory(&entries, &admitted, limits, &cancel, "_Shop2")
+        .expect("ordinary identifier");
+    assert_eq!(report.fences[0].category, Category::Success);
+    for alias in ["", " Shop", "Shop::Other", "Shop; Other", "model"] {
+        let error = check_admitted_inventory(&entries, &admitted, limits, &cancel, alias)
+            .expect_err("alias must be exactly one allowed identifier");
+        assert!(matches!(
+            error,
+            fsl_foundation::diagnostic::StageFailure::Refused(FilamentFenceCheckCause::Intake {
+                code: fsl_foundation::Code::InvalidModelBinding,
+                ..
+            })
+        ));
+    }
+}
+
+fn check_carried(
+    entries: &[Entry],
+    alias: &str,
+) -> Result<
+    fsl_foundation::diagnostic::Staged<crate::spine::CheckedUnit>,
+    crate::spine::FrontEndFailure,
+> {
+    let limits = CheckLimits::default();
+    let cancel = Cancel::new();
+    let admitted = admit(entries, limits, &cancel).expect("package of authored clauses");
+    check_carried_package(&admitted.input, alias, limits, &cancel)
+}
+
+fn check_carried_package(
+    input: &fsl_semantics::model::intake::ModelPackageInput,
+    alias: &str,
+    limits: CheckLimits,
+    cancel: &Cancel,
+) -> Result<
+    fsl_foundation::diagnostic::Staged<crate::spine::CheckedUnit>,
+    crate::spine::FrontEndFailure,
+> {
+    use crate::spine::{check, parse, select, DependencyInput, ParseRequest, UnitCheckOptions};
+    let unit = format!(
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel {alias} = \"fixture/domain\";\n"
+    );
+    let identity = SourceIdentity::new("test", "carried");
+    let parsed = parse(
+        &ParseRequest {
+            source: &identity,
+            path: "carried.native",
+            bytes: unit.as_bytes(),
+        },
+        limits.spine.source,
+        cancel,
+    )?
+    .into_value();
+    let models = select(&parsed, input, limits.spine.model, cancel)?.into_value();
+    check::<fsl_package::UseEmissionBudget>(
+        &parsed,
+        UnitCheckOptions::new(
+            "carried".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits.spine,
+            cancel,
+        ),
+    )
+}
+
+#[test]
+#[trace("TC-901", "FR-355-AC-11", "FR-366-AC-13", "FSpec-FR-470-AC-3")]
+fn package_owned_unit_and_type_argument_keep_their_meaning_under_importer_aliases() {
+    use serde_json::json;
+
+    let limits = CheckLimits::default();
+    let cancel = Cancel::new();
+    let mut entries = inventory(
+        account(
+            &[
+                ("Measure", "3 Accounts::s = 3 Accounts::s"),
+                (
+                    "FoldMeasure",
+                    "fold<Accounts::MeasureType>(acc, x in (let xs: Sequence<Boolean>[1, 1] = sequence[true] in xs): acc, identity: 0 Accounts::s) = 0 Accounts::s",
+                ),
+            ],
+            false,
+        ),
+        None,
+    );
+    entries.push(domain("Accounts", "AccountContext", &["account"]));
+    let mut admitted = admit(&entries, limits, &cancel).expect("authored package");
+    let mut document = admitted
+        .input
+        .iter()
+        .next()
+        .expect("neutral package")
+        .1
+        .tree()
+        .clone();
+    let origin = document["types"][0]["origin"].clone();
+    let time = "ix://fixture/domain/dimension/Time";
+    let second = "ix://fixture/domain/unit/s";
+    let measure = "ix://fixture/domain/MeasureType";
+    document["dimensions"] = json!([{
+        "identity": time, "name": "Time", "base": true, "terms": [], "origin": origin,
+    }]);
+    document["units"] = json!([{
+        "identity": second, "name": "s", "dimension": time, "scale": "1", "offset": "0",
+        "origin": origin,
+    }]);
+    document["types"].as_array_mut().expect("types").push(json!({
+        "identity": measure, "displayName": "MeasureType", "kind": "alias", "roles": [],
+        "origin": origin, "constraints": [], "extensions": [], "unknownPolicy": "reject",
+        "target": "ix://filament/unit/s",
+    }));
+    let bytes = serde_json::to_vec(&document).expect("neutral bytes");
+    admitted.input = fsl_model_intake::package_input([bytes.as_slice()]).expect("neutral intake");
+
+    for alias in ["Accounts", "Shop", "External"] {
+        let checked = check_carried_package(&admitted.input, alias, limits, &cancel)
+            .expect("carried clauses");
+        let graph = checked.value().package().checker_record();
+        let invariant = graph
+            .checked()
+            .type_invariants()
+            .iter()
+            .find(|invariant| invariant.clause().node.ends_with("/FoldMeasure"))
+            .expect("fold invariant");
+        let [fold, _] = invariant.body().children()[..] else {
+            panic!("the fold is the left operand of equality");
+        };
+        let ty = graph
+            .source_facts()
+            .type_argument(fold)
+            .expect("the fold retains its named type argument");
+        assert_eq!(ty.node, measure);
+        assert_eq!(ty.package, "fixture/domain");
+    }
+
+    entries[1].bytes = String::from_utf8(entries[1].bytes.clone())
+        .expect("authored fence")
+        .replace("3 Accounts::s", "3 Shop::s")
+        .into_bytes();
+    for alias in ["Shop", "External"] {
+        let report = check_admitted_inventory(&entries, &admitted, limits, &cancel, alias)
+            .expect("each fence has an outcome");
+        let refused = &report.fences[0];
+        let [diagnostic] = refused.diagnostics.as_slice() else {
+            panic!("expected a single refused unit name: {refused:#?}");
+        };
+        assert_eq!(diagnostic.diagnostic.code(), "missing_declaration");
+        assert!(matches!(
+            diagnostic.diagnostic.locus(),
+            Some(crate::OutcomeLocus::Located { file, span })
+                if file == &entries[1].path && span.start.line == refused.first_line
+                    && span.start.column == 3 && span.end.column == 7
+        ));
+        assert_eq!(report.fences[1].category, Category::Success);
+    }
+}
+
+#[test]
+#[trace("FR-366-AC-13", "FSpec-FR-470-AC-1", "FSpec-FR-470-AC-3")]
+fn native_selection_carries_the_same_case_keys_under_both_aliases() {
+    use filament_checked::node::{CheckedLiteral, NodeKind};
+    use filament_exact::Value;
+
+    let assert_case = |case_qualifier: &str, alias: &str| {
+        let body = format!("{case_qualifier}::tier::Gold = {case_qualifier}::tier::Gold");
+        let mut entries = inventory(account(&[("GoldCase", &body)], false), Some(tier()));
+        entries.push(domain("Accounts", "AccountContext", &["account"]));
+        entries.push(domain("Billing", "BillingContext", &["tier"]));
+        check_carried(&entries, alias)
+    };
+    let mut prior = None;
+    for alias in ["Shop", "External"] {
+        let checked = assert_case("Accounts", alias).expect("owner namespace checks");
+        let invariants = checked
+            .value()
+            .package()
+            .checker_record()
+            .checked()
+            .type_invariants();
+        let [invariant] = invariants else {
+            panic!("one carried invariant: {invariants:?}");
+        };
+        assert_eq!(
+            invariant.clause().node,
+            "ix://fixture/domain/account/GoldCase"
+        );
+        let keys: Vec<_> = invariant
+            .body()
+            .children()
+            .into_iter()
+            .filter_map(|node| match node.kind() {
+                NodeKind::Literal(CheckedLiteral(Value::Enum(value))) => {
+                    Some(value.variant().clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0], keys[1]);
+        let graph = checked.value().package().checker_record().semantic_graph();
+        assert!(graph.selected_model_enum_members().any(|(_, member)| {
+            member.selected_document.as_ref() == "fixture/domain"
+                && member.member_original_identity.as_ref()
+                    == "ix://fixture/domain/variant/tier-Gold"
+                && member.variant == keys[0]
+        }));
+        if let Some(prior) = prior.replace(keys.clone()) {
+            assert_eq!(keys, prior);
+        }
+        for wrong in ["Shop", "External", "AccountContext", "Billing"] {
+            let error = assert_case(wrong, alias).expect_err("foreign qualifier refuses");
+            let fsl_foundation::diagnostic::StageFailure::Refused(refusal) = error else {
+                panic!("expected a typed refusal, got {error:?}");
+            };
+            let super::CompileRefusal::Check { refusals } = refusal.as_ref() else {
+                panic!("expected an S3 refusal, got {refusal:?}");
+            };
+            assert_eq!(refusals.len(), 1);
+            let refusal = &refusals[0];
+            assert_eq!(
+                refusal.type_invariant_clause().unwrap().node,
+                "ix://fixture/domain/account/GoldCase"
+            );
+            assert!(
+                matches!(
+                    refusal.type_invariant_cause(),
+                    Some(fsl_semantics::check::CheckCause::MissingName(segment)) if segment == wrong
+                ),
+                "{refusal:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[trace(
+    "FR-355-AC-11",
+    "FR-103-AC-15",
+    "FR-366-AC-14",
+    "FSpec-FR-470-AC-9",
+    "FSpec-FR-470-AC-10"
+)]
+fn inventory_checks_record_and_machine_invariants_guards_and_contracts() {
+    let mut entries = inventory(account(&clauses(), false), Some(tier()));
+    entries.push(domain(
+        "Accounts",
+        "AccountContext",
+        &["account", "credit", "lifecycle"],
+    ));
+    entries.push(Entry {
+        path: "spec/functional/credit.md".to_owned(),
+        bytes: br#"---
+id: credit
+title: Credit
+object: value_object
+type: value_object
+---
+# Credit
+
+## Properties
+
+| Field | Type | Multiplicity | Constraints |
+|-------|------|--------------|-------------|
+| amount | Integer | 1 | |
+
+## Invariants
+
+### PositiveAmount
+
+```filament
+self.amount >= 0 and Accounts::tier::Gold = Accounts::tier::Gold
+```
+"#
+        .to_vec(),
+    });
+    entries.push(Entry {
+        path: "spec/functional/lifecycle.md".to_owned(),
+        bytes: br#"---
+id: lifecycle
+title: Lifecycle
+object: state_machine
+type: state_machine
+---
+# Lifecycle
+
+## Properties
+
+| Field | Type | Multiplicity | Constraints |
+|-------|------|--------------|-------------|
+| ready | Boolean | 1 | |
+
+## Invariants
+
+### Ready
+
+```filament
+self.ready implies Accounts::tier::Gold = Accounts::tier::Gold
+```
+
+### FinishGuard
+
+```filament
+self.ready and Accounts::tier::Gold = Accounts::tier::Gold
+```
+
+### Finished
+
+```filament
+pre(self.ready) implies Accounts::tier::Gold = Accounts::tier::Gold
+```
+
+## Operations
+
+### finish
+
+Finish the lifecycle.
+
+Post: Finished
+
+## States
+
+| State | Description |
+|-------|-------------|
+| Open | Open |
+| Closed | Closed |
+
+## Transitions
+
+| From | To | Trigger | Guard | Emits |
+|------|----|---------|-------|-------|
+| Open | Closed | finish | FinishGuard | |
+"#
+        .to_vec(),
+    });
+    let limits = CheckLimits::default();
+    let cancel = Cancel::new();
+    let first = run_with_alias(&entries, limits, &cancel, "Shop").expect("four authored roles");
+    let second = run_with_alias(&entries, limits, &cancel, "External").expect("second alias");
+    assert_eq!(first, second);
+    assert_eq!(
+        first
+            .fences
+            .iter()
+            .map(|fence| fence.clause.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "first_order_requires_verification",
+            "suspension_has_timestamp",
+            "PositiveAmount",
+            "Ready",
+            "FinishGuard",
+            "Finished",
+        ],
+    );
+    assert!(
+        first
+            .fences
+            .iter()
+            .all(|fence| fence.category == Category::Success && fence.diagnostics.is_empty()),
+        "{first:#?}"
+    );
+    for alias in ["Shop", "External"] {
+        let checked = check_carried(&entries, alias).expect("native guard checks");
+        let invariants = checked.value().package().checked().type_invariants();
+        assert!(invariants
+            .iter()
+            .any(|clause| clause.clause().node.ends_with("/Ready")));
+        assert!(
+            invariants
+                .iter()
+                .all(|clause| !clause.clause().node.ends_with("/FinishGuard")),
+            "transition guard must not be retained as a runtime invariant"
+        );
+    }
+
+    let machine = entries.last_mut().expect("authored machine");
+    let text = String::from_utf8(machine.bytes.clone()).expect("UTF-8 machine artifact");
+    machine.bytes = text
+        .replace("self.ready and Accounts::tier", "self.ready and Shop::tier")
+        .into_bytes();
+    for alias in ["Shop", "External"] {
+        let failure =
+            check_carried(&entries, alias).expect_err("importer's alias cannot bind a guard name");
+        let fsl_foundation::diagnostic::StageFailure::Refused(refusal) = failure else {
+            panic!("expected a typed guard refusal, got {failure:?}");
+        };
+        let super::CompileRefusal::Check { refusals } = refusal.as_ref() else {
+            panic!("expected an S3 refusal, got {refusal:?}");
+        };
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(
+            refusals[0].type_invariant_clause().unwrap().node,
+            "ix://fixture/domain/lifecycle/FinishGuard"
+        );
+        assert!(matches!(
+            refusals[0].type_invariant_cause(),
+            Some(fsl_semantics::check::CheckCause::MissingName(segment)) if segment == "Shop"
+        ));
+    }
 }
 
 #[test]

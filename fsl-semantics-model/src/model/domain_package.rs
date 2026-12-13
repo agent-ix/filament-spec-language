@@ -648,8 +648,8 @@ pub struct ParsedOperationClause {
     pub expression: Expression,
 }
 
-/// One type-level clause classified `Invariant` (FR-366), parsed by the
-/// compile driver.
+/// One type-level clause classified `Invariant` or `Guard` (FR-366),
+/// parsed by the compile driver.
 #[derive(Clone, Debug)]
 pub struct ParsedTypeInvariant {
     /// The clause's declaration key.

@@ -42,6 +42,8 @@ pub struct TypeInvariantDeclaration {
     /// Every type the clause is an effective invariant of: its owner and
     /// each descendant of the owner that does not make it a guard.
     pub applies_to: Vec<TypeSlot>,
+    /// A transition guard is typed for its owner and discarded after S3.
+    pub(crate) is_guard: bool,
     /// Whether the shared checked-package carrier holds this clause: a clause
     /// of a persistence interface is not one of its eligible owners.
     pub carried: bool,
@@ -55,6 +57,7 @@ impl TypeInvariantDeclaration {
     pub(crate) fn view(&self) -> ClauseView<'_> {
         ClauseView {
             source_owner: None,
+            domain_owner: Some(&self.invariant.owner),
             kind: StateClauseKind::Invariant,
             complete_value: false,
             context: Some(self.context.clone()),

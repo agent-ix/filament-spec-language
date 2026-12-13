@@ -150,18 +150,12 @@ pub fn package_input_from_inventory(
     check_inventory_cancel(cancel)?;
     let resolutions = resolve(&lowering_bundle, &extractions);
     check_inventory_cancel(cancel)?;
-    let mut lowered = lower_bundle(&lowering_bundle, &extractions, &resolutions, &limits);
+    let lowered = lower_bundle(&lowering_bundle, &extractions, &resolutions, &limits);
     check_inventory_cancel(cancel)?;
     let mut diagnostics = extractions.diagnostics;
     diagnostics.extend(lowered.diagnostics);
     if is_blocked(&diagnostics) {
         return Err(InventoryPackageFailure::Lowering(diagnostics));
-    }
-    // The Quire fence operation checks each extracted body independently.
-    // Keeping FCD's artifact-level clauses here would make each synthetic
-    // invariant selection parse unrelated original clause bodies first.
-    for definition in &mut lowered.types {
-        definition.clauses = None;
     }
     let manifests: Vec<_> = lowering_bundle
         .semantic_modules()
@@ -170,8 +164,13 @@ pub fn package_input_from_inventory(
         .collect();
     check_inventory_cancel(cancel)?;
     let envelope = Envelope::new(&lowering_bundle, &manifests);
-    let document = assemble(&envelope, &lowered.types, &lowered.constructs)
-        .map_err(InventoryPackageFailure::Assemble)?;
+    let document = assemble(
+        &envelope,
+        &lowered.types,
+        &lowered.populations,
+        &lowered.constructs,
+    )
+    .map_err(InventoryPackageFailure::Assemble)?;
     check_inventory_cancel(cancel)?;
     let document = validate(document).map_err(InventoryPackageFailure::Validation)?;
     check_inventory_cancel(cancel)?;

@@ -4899,6 +4899,7 @@ fn state_view<'v>(
 ) -> ClauseView<'v> {
     ClauseView {
         source_owner,
+        domain_owner: None,
         kind: StateClauseKind::Invariant,
         complete_value,
         context: Some(draft.context.clone()),
@@ -5013,6 +5014,7 @@ impl Fold for PartCheck<'_, '_, '_> {
             Some(form) => {
                 let view = ClauseView {
                     source_owner: clause.source_owner.as_ref(),
+                    domain_owner: None,
                     kind: StateClauseKind::Precondition,
                     complete_value: super::state_clause::is_complete_value(&clause.selection),
                     context: Some(clause.context.clone()),
@@ -5247,6 +5249,7 @@ fn check_resets(
                                 element_type(checking, &written.context, &path, reset.span)?;
                             let binders = [(name.clone(), element)];
                             let view = ClauseView {
+                                domain_owner: None,
                                 source_owner: checking
                                     .state_clauses
                                     .get(written.index)
@@ -5983,6 +5986,7 @@ mod tests {
             Some(form) => {
                 let view = ClauseView {
                     source_owner: clause.source_owner.as_ref(),
+                    domain_owner: None,
                     kind: StateClauseKind::Precondition,
                     complete_value: crate::check::state_clause::is_complete_value(
                         &clause.selection,

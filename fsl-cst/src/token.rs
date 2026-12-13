@@ -407,3 +407,10 @@ pub(crate) fn identifier_spelling(spelling: &str) -> bool {
         .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
         && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
 }
+
+pub(crate) fn unreserved_identifier(
+    spelling: &str,
+    reserved_words: &std::collections::BTreeSet<&str>,
+) -> bool {
+    identifier_spelling(spelling) && !reserved_words.contains(spelling)
+}

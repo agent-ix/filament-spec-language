@@ -23,6 +23,7 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use ix_trace_rs::implements;
 
 use super::lowering::AdmittedModel;
+use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 
 /// What one package-owned type name `M::T` names.
@@ -87,10 +88,13 @@ struct Package {
     names: PackageNames,
     /// The package's units by member name, as the unit graph holds them.
     units: BTreeMap<String, filament_exact::UnitId>,
+    aliases: BTreeMap<String, crate::value::member::TypeArgumentAlias>,
     /// The member names of the package's Rational value types with no
     /// constraints: the unbounded `Rational`, which has no checked type
     /// (FR-505-AC-6) and no canonical-key row (FSpec FR-144-AC-33).
     unbounded_rationals: BTreeSet<String>,
+    /// The namespace artifact ID for each original clause owner.
+    owners: BTreeMap<DeclarationKey, String>,
 }
 
 /// Each selected package's type names and each source unit's model aliases.
@@ -110,6 +114,7 @@ pub(crate) struct ModelSpellings {
     model_aliases: BTreeSet<String>,
     /// Each selected package.
     packages: Vec<Package>,
+    package_positions: BTreeMap<String, usize>,
 }
 
 impl ModelSpellings {
@@ -130,13 +135,106 @@ impl ModelSpellings {
     /// Add the selected package `selection` with no names yet, returning
     /// its position.
     pub(crate) fn add_package(&mut self, selection: DomainPackageRef) -> usize {
+        self.package_positions
+            .insert(selection.identity.clone(), self.packages.len());
         self.packages.push(Package {
             selection,
             names: PackageNames::new(),
             units: BTreeMap::new(),
+            aliases: BTreeMap::new(),
             unbounded_rationals: BTreeSet::new(),
+            owners: BTreeMap::new(),
         });
         self.packages.len() - 1
+    }
+
+    /// Add each namespace's original artifact ID for the owners it lists.
+    pub(crate) fn set_domain_namespaces(
+        &mut self,
+        package: usize,
+        domain: &crate::model::domain_package::DomainPackage,
+    ) {
+        use crate::model::{domain_package::DomainPackageRecord, intake::type_identity_segment};
+        let Some(slot) = self.packages.get_mut(package) else {
+            return;
+        };
+        for record in &domain.records {
+            let key = record.key();
+            let Some(artifact) = type_identity_segment(&key.package, &key.node) else {
+                continue;
+            };
+            match record {
+                DomainPackageRecord::Namespace(namespace) => {
+                    for member in &namespace.members {
+                        slot.owners.insert(member.clone(), artifact.to_owned());
+                    }
+                }
+                DomainPackageRecord::AliasType(_) => {
+                    slot.aliases.insert(
+                        artifact.to_owned(),
+                        crate::value::member::TypeArgumentAlias {
+                            package: key.package.clone(),
+                            node: key.node.clone(),
+                        },
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether the package gives this owner the qualifier as its self alias.
+    pub(crate) fn names_owner_namespace(&self, owner: &DeclarationKey, qualifier: &str) -> bool {
+        self.owner_namespace(owner)
+            .is_some_and(|(_, alias)| alias == qualifier)
+    }
+
+    fn owner_namespace(&self, owner: &DeclarationKey) -> Option<(&Package, &str)> {
+        let package = self
+            .packages
+            .get(*self.package_positions.get(&owner.package)?)?;
+        Some((package, package.owners.get(owner)?))
+    }
+
+    /// The one package and member reachable through an owner's self alias.
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-103-AC-15", "FR-366-AC-13", "FSpec-FR-470-AC-3")]
+    fn domain_member<'p, 'n>(
+        &'p self,
+        owner: &DeclarationKey,
+        name: &'n str,
+    ) -> Option<(&'p Package, &'n str)> {
+        let (qualifier, member) = name.split_once("::")?;
+        let (package, alias) = self.owner_namespace(owner)?;
+        (alias == qualifier).then_some((package, member))
+    }
+
+    pub(crate) fn domain_type(&self, owner: &DeclarationKey, name: &str) -> Option<&ModelName> {
+        let (package, member) = self.domain_member(owner, name)?;
+        package.names.get(member)
+    }
+
+    pub(crate) fn domain_unit(
+        &self,
+        owner: &DeclarationKey,
+        name: &str,
+    ) -> Option<filament_exact::UnitId> {
+        let (package, member) = self.domain_member(owner, name)?;
+        package.units.get(member).cloned()
+    }
+
+    pub(crate) fn domain_unbounded_rational(&self, owner: &DeclarationKey, name: &str) -> bool {
+        self.domain_member(owner, name)
+            .is_some_and(|(package, member)| package.unbounded_rationals.contains(member))
+    }
+
+    pub(crate) fn domain_alias(
+        &self,
+        owner: &DeclarationKey,
+        name: &str,
+    ) -> Option<crate::value::member::TypeArgumentAlias> {
+        let (package, member) = self.domain_member(owner, name)?;
+        package.aliases.get(member).cloned()
     }
 
     /// Give the package at `package` its type names.
