@@ -1136,7 +1136,8 @@ fn no_function_filter_by_single_segment_name_remains_outside_the_shared_definiti
     // selects through `value_function` and never reaches it.
     found.retain(|path| !path.ends_with("fsl-package/src/reader_protocol_projection.rs"));
     assert!(found.is_empty(), "a second function name table: {found:?}");
-    let replay = std::fs::read_to_string(root.join("fsl-replay/src/value_check.rs")).unwrap();
+    let replay =
+        std::fs::read_to_string(root.join("fsl-replay-engine/src/value_check.rs")).unwrap();
     let signature = replay
         .split("pub fn select_package(")
         .nth(1)

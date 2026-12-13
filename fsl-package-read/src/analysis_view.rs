@@ -45,8 +45,9 @@ mod sealed {
 /// implementors.
 ///
 /// ```compile_fail,E0277
+/// use fsl_package_read::analysis_view::AnalysisView;
 /// struct Local;
-/// impl fsl_package::AnalysisView for Local {
+/// impl AnalysisView for Local {
 ///     fn package(&self) -> &filament_contract_model::CheckedPackageV2 {
 ///         unreachable!()
 ///     }
@@ -59,8 +60,10 @@ mod sealed {
 /// A checked package is not a view.
 ///
 /// ```compile_fail,E0277
-/// fn takes(_: &dyn fsl_package::AnalysisView) {}
-/// fn pass(package: &fsl_package::CheckedPackage) {
+/// use fsl_package_base::CheckedPackage;
+/// use fsl_package_read::analysis_view::AnalysisView;
+/// fn takes(_: &dyn AnalysisView) {}
+/// fn pass(package: &CheckedPackage) {
 ///     takes(package);
 /// }
 /// ```

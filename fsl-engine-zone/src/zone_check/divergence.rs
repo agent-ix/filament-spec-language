@@ -464,10 +464,15 @@ mod component_tests {
                 "Spent { states: 7, edges: 8, bytes: 852 }"
             )
         );
-        // Seven polls of the divergence graph's construction, then the
-        // kernel's `6V + 3E`; nothing polls after the decomposition.
+        // Seven polls build the divergence graph. The SCC kernel calls its
+        // work hook `6V + 3E` times; the ensuing budget sweep polls `2V + E`
+        // times as it accounts for every retained node and edge.
         let (nodes, edges) = (5, 7);
-        assert_eq!(during, 7 + 6 * nodes + 3 * edges);
+        let graph_polls = 7;
+        let kernel_polls = 6 * nodes + 3 * edges;
+        let budget_sweep_polls = 2 * nodes + edges;
+        assert_eq!(during, graph_polls + kernel_polls + budget_sweep_polls);
+        assert_eq!(during - graph_polls - kernel_polls, budget_sweep_polls);
         for at in before..before + during {
             let (ended, _, made, _) = run(at);
             let Err(Halt::Outcome(outcome)) = ended else {

@@ -273,7 +273,7 @@ impl<'package> AdmittedEvaluationView<'package> {
 /// Its only constructor is the view's validated protocol-slot selector.
 ///
 /// ```compile_fail,E0451
-/// use fsl_package::{AdmittedEvaluationView, TermHandle};
+/// use fsl_package_read::evaluation_view::{AdmittedEvaluationView, TermHandle};
 /// use filament_exact::NodeKey;
 /// fn forge<'a>(view: &'a AdmittedEvaluationView<'a>, node: NodeKey) -> TermHandle<'a, 'a> {
 ///     TermHandle { view, node, body: todo!() }
@@ -281,47 +281,47 @@ impl<'package> AdmittedEvaluationView<'package> {
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// use filament_exact::NodeKey;
 /// fn from_node(node: NodeKey) { let _: TermHandle<'_, '_> = node.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// use filament_checked::CheckedNode;
 /// fn from_checked(node: &CheckedNode<'_>) { let _: TermHandle<'_, '_> = node.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// use filament_checked::CheckedBody;
 /// fn from_term(body: &CheckedBody) { let _: TermHandle<'_, '_> = body.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// use filament_contract_model::CheckedPackageV2;
 /// fn from_graph(graph: &CheckedPackageV2) { let _: TermHandle<'_, '_> = graph.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// use fsl_semantics::library::ImportView;
 /// fn from_import(view: &ImportView) { let _: TermHandle<'_, '_> = view.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// fn from_bytes(bytes: &[u8]) { let _: TermHandle<'_, '_> = bytes.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::TermHandle;
+/// use fsl_package_read::evaluation_view::TermHandle;
 /// fn from_integer(value: usize) { let _: TermHandle<'_, '_> = value.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::{AdmittedEvaluationView, TermHandle};
+/// use fsl_package_read::evaluation_view::{AdmittedEvaluationView, TermHandle};
 /// fn from_view(view: &AdmittedEvaluationView<'_>) { let _: TermHandle<'_, '_> = view.into(); }
 /// ```
 #[derive(Clone)]
@@ -449,7 +449,7 @@ pub enum ViewFailure {
 /// A caller cannot construct it from a plain observation:
 ///
 /// ```compile_fail,E0277
-/// use fsl_package::AdmittedProtocolObservation;
+/// use fsl_package_read::evaluation_view::AdmittedProtocolObservation;
 /// use fsl_semantics::model::observation::Observation;
 /// fn forge(observation: Observation) -> AdmittedProtocolObservation<'static> {
 ///     observation.into()
@@ -459,7 +459,7 @@ pub enum ViewFailure {
 /// Its environment is read-only through the public accessors:
 ///
 /// ```compile_fail,E0596
-/// # use fsl_package::AdmittedProtocolObservation;
+/// # use fsl_package_read::evaluation_view::AdmittedProtocolObservation;
 /// fn mutate(authority: &AdmittedProtocolObservation<'_>) {
 ///     authority.environment().set_place_presence(Default::default());
 /// }
