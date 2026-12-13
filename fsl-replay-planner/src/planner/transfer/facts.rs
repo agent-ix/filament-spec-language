@@ -22,7 +22,7 @@ impl TransferFacts {
     /// # Errors
     /// Refuses a refinement or clause absent from the package, including an
     /// ambiguous structural clause node selected without its occurrence.
-    #[implements("FR-1030-AC-1", "FR-1030-AC-2", "FR-1030-AC-11")]
+    #[implements("FR-1030-AC-1", "FR-1030-AC-2", "FR-1030-AC-11", "FR-1030-AC-13")]
     pub(crate) fn from_package(
         package: &CheckedPackage,
         refinement: &NodeKey,
