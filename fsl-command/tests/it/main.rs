@@ -11,6 +11,11 @@ mod compile_limits;
 pub mod config_version_spine;
 mod dependency_handoff;
 mod effect_decision;
+mod emit_checked_v2;
+#[path = "../support/mod.rs"]
+pub(crate) mod support;
+#[path = "../../../tests/support/package_inputs_helpers.rs"]
+mod package_inputs_helpers;
 #[cfg(feature = "test-support")]
 mod emit_memory;
 mod export_selection;
