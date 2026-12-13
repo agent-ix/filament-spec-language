@@ -195,6 +195,7 @@ pub(super) fn check(
             },
             document: Some(bytes.into()),
             bound: Some(super::super::SubsystemBoundKind::Lower),
+            bound_settlement: None,
             policy: Vec::new(),
         },
     ))

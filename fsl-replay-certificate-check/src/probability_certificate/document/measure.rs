@@ -2304,6 +2304,7 @@ pub(super) fn acceptance(
     ExactProbabilityCertificateCheck::Accepted(ExactProbabilityAcceptance {
         initial_values: None,
         bound: None,
+        bound_settlement: None,
         policy: Vec::new(),
         value,
         side,

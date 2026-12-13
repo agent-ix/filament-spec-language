@@ -521,6 +521,7 @@ fn verify(
             },
             document: Some(bytes.into()),
             bound: Some(super::super::super::SubsystemBoundKind::Lower),
+            bound_settlement: None,
             policy: Vec::new(),
         }),
         initial,

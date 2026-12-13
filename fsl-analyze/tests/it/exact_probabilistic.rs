@@ -4997,137 +4997,161 @@ fn exact_expected_reward_checks_every_product_initial_root() {
 fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
     let claim = "probabilistic Lower using inf on M over (p: M::Proc) under every scheduler on origin { expected accumulate cost until holds(p.done) >= rational(0, 1) }";
     let model = prob_world::process_coin2(claim);
-    let world = World::with_object_initials(
-        &model,
-        &["p"],
-        &[
-            serde_json::json!({"done": {"boolean": true}, "stuck": {"boolean": false}}),
-            serde_json::json!({"done": {"boolean": false}, "stuck": {"boolean": true}}),
-        ],
-    );
-    let record = {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        fsl_analyze::analyze::analyze_items(
-            &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
-            vec![fsl_analyze::analyze::exact_probabilistic_item(
-                fsl_foundation::RequestIndex::new(0),
-                world.request("Lower", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
-    .remove(0);
-    let terminal = record.terminal().unwrap_or_else(|| {
-        panic!(
-            "the mixed-root claim did not settle: {:?}",
+    let finite = serde_json::json!({"done": {"boolean": true}, "stuck": {"boolean": false}});
+    let infinite = serde_json::json!({"done": {"boolean": false}, "stuck": {"boolean": true}});
+    for (initials, finite_index) in [
+        ([finite.clone(), infinite.clone()], 0),
+        ([infinite, finite], 1),
+    ] {
+        let world = World::with_object_initials(&model, &["p"], &initials);
+        let record = {
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            fsl_analyze::analyze::analyze_items(
+                &fsl_analyze::analyze::Engines::fsl().expect("the FSL engine registers"),
+                vec![fsl_analyze::analyze::exact_probabilistic_item(
+                    fsl_foundation::RequestIndex::new(0),
+                    world.request("Lower", ModelCheckLimits::default()),
+                )],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        }
+        .remove(0);
+        let terminal = record.terminal().unwrap_or_else(|| {
+            panic!(
+                "the mixed-root claim did not settle: {:?}",
+                record.settlement
+            )
+        });
+        assert!(
+            matches!(terminal.value(), fsl_replay::TerminalValue::Proved { .. }),
+            "unexpected result: {:?}; settlement: {:?}",
+            terminal.value(),
             record.settlement
+        );
+        let bytes = terminal
+            .exact_certificate_document()
+            .expect("the mixed-root proof retains its independently checked document");
+        let document = fsl_replay::read_probability_proof_document(
+            bytes,
+            fsl_replay::ProbabilityDocumentLimits::for_exact(
+                &ExactProbLimits::default(),
+                fsl_replay::AccountingLimits::default().0,
+            ),
+            &Cancel::new(),
         )
-    });
-    assert!(
-        matches!(terminal.value(), fsl_replay::TerminalValue::Proved { .. }),
-        "unexpected result: {:?}; settlement: {:?}",
-        terminal.value(),
-        record.settlement
-    );
-    let bytes = terminal
-        .exact_certificate_document()
-        .expect("the mixed-root proof retains its independently checked document");
-    let document = fsl_replay::read_probability_proof_document(
-        bytes,
-        fsl_replay::ProbabilityDocumentLimits::for_exact(
+        .expect("the mixed-root document remains independently readable");
+        let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+        let claim = world.claim("Lower");
+        let over = claim.over().expect("the claim binds over an object");
+        let instance = system
+            .claim_instances(&over.1)
+            .expect("the binding is admitted");
+        let reference = system
+            .written_reference(
+                match &over.1 {
+                    filament_exact::ValueType::Reference(object) => object.clone(),
+                    _ => panic!("the binding names an object type"),
+                },
+                &instance.as_slice()[0],
+            )
+            .expect("the admitted instance has a reference");
+        let TerminalValue::Proved {
+            basis: ProofBasis::ExactValue { value, entries, .. },
+            ..
+        } = terminal.value()
+        else {
+            panic!(
+                "the finite extremum has an exact basis: {:?}",
+                terminal.value()
+            );
+        };
+        assert_eq!(value.value(), &ratio(0, 1));
+        assert_eq!(
+            entries.len(),
+            1,
+            "only the genuine finite root has a numeric entry"
+        );
+        assert_eq!(entries[0].initial, finite_index);
+        assert_eq!(entries[0].binding.as_ref(), Some(&reference));
+        assert!(entries[0].instance.is_none());
+        assert!(
+            matches!(&entries[0].value, fsl_replay::ExactOrBounds::Exact { value } if value.value() == &ratio(0, 1))
+        );
+        let mut roots = Vec::new();
+        for initial in system.try_initial().expect("the initial states construct") {
+            let model_key = system
+                .state_key(&initial, Default::default())
+                .expect("the initial state has a canonical key")
+                .0;
+            let root = fsl_replay::model_state_product_key(Some(&reference), &model_key)
+                .expect("the checker root key admits");
+            roots.push(root);
+        }
+        assert_eq!(roots.len(), 2);
+        let finite_roots = roots
+            .iter()
+            .filter(|root| {
+                document
+                    .document()
+                    .values
+                    .iter()
+                    .any(|row| &row.state == *root)
+            })
+            .collect::<Vec<_>>();
+        let infinite_roots = roots
+            .iter()
+            .filter(|root| document.positive_infinity_values().contains(*root))
+            .collect::<Vec<_>>();
+        assert_eq!(finite_roots.len(), 1);
+        assert_eq!(infinite_roots.len(), 1);
+
+        let subject = world.checker();
+        let identity = claim_identity(world.claim("Lower")).expect("claim identity");
+        let claim_rows = world.package.checked().probabilistic_model().claims();
+        let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
             &ExactProbLimits::default(),
             fsl_replay::AccountingLimits::default().0,
-        ),
-        &Cancel::new(),
-    )
-    .expect("the mixed-root document remains independently readable");
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
-    let claim = world.claim("Lower");
-    let over = claim.over().expect("the claim binds over an object");
-    let instance = system
-        .claim_instances(&over.1)
-        .expect("the binding is admitted");
-    let reference = system
-        .written_reference(
-            match &over.1 {
-                filament_exact::ValueType::Reference(object) => object.clone(),
-                _ => panic!("the binding names an object type"),
-            },
-            &instance.as_slice()[0],
-        )
-        .expect("the admitted instance has a reference");
-    let mut roots = Vec::new();
-    for initial in system.try_initial().expect("the initial states construct") {
-        let model_key = system
-            .state_key(&initial, Default::default())
-            .expect("the initial state has a canonical key")
-            .0;
-        let root = fsl_replay::model_state_product_key(Some(&reference), &model_key)
-            .expect("the checker root key admits");
-        roots.push(root);
+        );
+        let mut omitted = document.clone();
+        omitted = omitted.with_positive_infinity_values(Vec::new());
+        let omitted =
+            fsl_replay::write_probability_proof_document(&omitted, limits, &Cancel::new())
+                .expect("the omitted-marker document has a valid wire shape");
+        assert!(matches!(
+            subject.check_document_as(
+                claim_rows,
+                &identity,
+                &omitted,
+                fsl_replay::CertificateRole::Claim,
+                limits,
+                &Cancel::new(),
+            ),
+            Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(_))
+        ));
+
+        let injected = document.with_positive_infinity_values(vec![(*finite_roots[0]).clone()]);
+        let injected =
+            fsl_replay::write_probability_proof_document(&injected, limits, &Cancel::new())
+                .expect("the injected-marker document has a valid wire shape");
+        assert!(matches!(
+            subject.check_document_as(
+                claim_rows,
+                &identity,
+                &injected,
+                fsl_replay::CertificateRole::Claim,
+                limits,
+                &Cancel::new(),
+            ),
+            Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(_))
+        ));
     }
-    assert_eq!(roots.len(), 2);
-    let finite_roots = roots
-        .iter()
-        .filter(|root| {
-            document
-                .document()
-                .values
-                .iter()
-                .any(|row| &row.state == *root)
-        })
-        .collect::<Vec<_>>();
-    let infinite_roots = roots
-        .iter()
-        .filter(|root| document.positive_infinity_values().contains(*root))
-        .collect::<Vec<_>>();
-    assert_eq!(finite_roots.len(), 1);
-    assert_eq!(infinite_roots.len(), 1);
-
-    let subject = world.checker();
-    let identity = claim_identity(world.claim("Lower")).expect("claim identity");
-    let claim_rows = world.package.checked().probabilistic_model().claims();
-    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
-        &ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
-    );
-    let mut omitted = document.clone();
-    omitted = omitted.with_positive_infinity_values(Vec::new());
-    let omitted = fsl_replay::write_probability_proof_document(&omitted, limits, &Cancel::new())
-        .expect("the omitted-marker document has a valid wire shape");
-    assert!(matches!(
-        subject.check_document_as(
-            claim_rows,
-            &identity,
-            &omitted,
-            fsl_replay::CertificateRole::Claim,
-            limits,
-            &Cancel::new(),
-        ),
-        Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(_))
-    ));
-
-    let injected = document.with_positive_infinity_values(vec![(*finite_roots[0]).clone()]);
-    let injected = fsl_replay::write_probability_proof_document(&injected, limits, &Cancel::new())
-        .expect("the injected-marker document has a valid wire shape");
-    assert!(matches!(
-        subject.check_document_as(
-            claim_rows,
-            &identity,
-            &injected,
-            fsl_replay::CertificateRole::Claim,
-            limits,
-            &Cancel::new(),
-        ),
-        Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(_))
-    ));
 }
 
 /// FR-203-AC-25: each admitted product root receives its exact long-run value,

@@ -2239,7 +2239,7 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-30")]
-#[implements("FR-1042-AC-36")]
+#[implements("FR-1042-AC-36", "FR-1042-AC-37")]
 fn check_document_with_control(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2284,6 +2284,16 @@ fn check_document_with_control(
         }
     }
     check = super::initial_roots::retain(check, system, claims, item, limits, cancel, work)?;
+    if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
+        if offer.side.is_some() {
+            let roots = super::initial_roots::model_roots(system, claims, item, limits, cancel, work)?;
+            accepted.bound_settlement = Some(super::CheckedBoundSettlement {
+                role,
+                identity: item.clone(),
+                roots: roots.into_iter().map(|root| root.key).collect(),
+            });
+        }
+    }
     Ok(check)
 }
 
@@ -2331,6 +2341,7 @@ impl Offer<'_> {
 #[implements("FR-201-AC-36", "FR-201-AC-38", "FR-201-AC-91")]
 #[implements("FR-196-AC-9")]
 #[implements("FR-201-AC-21", "FR-201-AC-22")]
+#[implements("FR-203-AC-24")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2595,7 +2606,7 @@ fn check_document_bytes(
         && matches!(claim.form(), ProbForm::ExpectedReward { .. })
         && (document.cyclic_dtmc || graph.initial_states.len() != 1)
     {
-        return check_dtmc_expected_reward_exact(
+        let check = check_dtmc_expected_reward_exact(
             &graph,
             objective,
             &bound,
@@ -2608,7 +2619,13 @@ fn check_document_bytes(
             cancel,
             &mut meter,
             control,
-        );
+        )?;
+        return if matches!(check, ExactProbabilityCertificateCheck::Accepted(_)) {
+            let roots = super::initial_roots::model_roots(system, claims, item, limits, cancel, work)?;
+            super::initial_roots::retain_checked(check, roots, &positive_infinity_values)
+        } else {
+            Ok(check)
+        };
     }
     if !timed::formula_keys_admitted(
         &graph,
@@ -3332,6 +3349,7 @@ pub(super) fn check_threshold_at(
         ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
+            bound_settlement: None,
             policy: Vec::new(),
             certificate: ExactProbabilityCertificate {
                 values: values

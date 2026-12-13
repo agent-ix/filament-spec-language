@@ -25,14 +25,14 @@ impl InitialCoverage for ExactProbabilityAcceptance {
             .map(|coverage| coverage.bindings.as_slice())
     }
 
-    #[implements("FR-203-AC-12", "FR-203-AC-24")]
+    #[implements("FR-203-AC-12", "FR-203-AC-24", "FR-203-AC-25")]
     fn initial_instances(&self) -> Option<&[Option<ObjectReference>]> {
         self.initial_values
             .as_ref()
             .and_then(|coverage| coverage.instances.as_deref())
     }
 
-    #[implements("FR-203-AC-12", "FR-203-AC-24")]
+    #[implements("FR-203-AC-12", "FR-203-AC-24", "FR-203-AC-25")]
     fn initial_entries_match(&self, entries: &[crate::ExactEntry]) -> bool {
         let Some(coverage) = &self.initial_values else {
             return true;

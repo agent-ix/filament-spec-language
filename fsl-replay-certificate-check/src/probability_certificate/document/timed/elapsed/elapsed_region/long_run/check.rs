@@ -482,6 +482,7 @@ pub(in crate::probability_certificate) fn check(
             },
             document: Some(bytes.into()),
             bound: None,
+            bound_settlement: None,
             policy: Vec::new(),
         },
     ))

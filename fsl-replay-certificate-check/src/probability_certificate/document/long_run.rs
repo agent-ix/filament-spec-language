@@ -2045,6 +2045,7 @@ fn check_graph(
         ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
+            bound_settlement: None,
             policy: Vec::new(),
             certificate: ExactProbabilityCertificate {
                 values: document.values.clone(),
@@ -2760,6 +2761,7 @@ fn check_mdp(
         ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
+            bound_settlement: None,
             certificate: ExactProbabilityCertificate {
                 values: document.values.clone(),
             },

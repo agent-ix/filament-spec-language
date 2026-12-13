@@ -138,6 +138,14 @@ pub(crate) fn chained_costs(scheduler: &str, initials: &[i64]) -> World {
 /// A long-run fraction of phase 1 on each side of 3/5.
 const FRACTIONS: &[(&str, &str)] = &[
     (
+        "Floor",
+        "long_run_fraction holds(x.phase = 1) >= rational(1,4)",
+    ),
+    (
+        "Ceiling",
+        "long_run_fraction holds(x.phase = 1) <= rational(1,1)",
+    ),
+    (
         "High",
         "long_run_fraction holds(x.phase = 1) >= rational(3,5)",
     ),
@@ -218,7 +226,7 @@ fn qsl4498_a_workload_expected_reward_proves_over_two_initial_states() {
 }
 
 /// A long-run fraction split over two initial states, in both orders.
-#[trace("FR-203-AC-24", "FR-202-AC-49")]
+#[trace("FR-203-AC-25", "FR-202-AC-49")]
 #[test]
 fn qsl4498_a_split_long_run_fraction_is_refuted_from_the_violating_initial_state() {
     let mut wrong = Vec::new();
@@ -382,18 +390,17 @@ fn assert_entries(basis: &ProofBasis, values: &[Rational], claim_value: &Rationa
 #[test]
 fn qsl4498_reachability_is_read_at_the_least_favourable_initial_state() {
     for exact in [true, false] {
-        let mut loci = Vec::new();
         for (order, values) in [
             ([0, 2], [ratio(1, 2), ratio(3, 4)]),
             ([2, 0], [ratio(3, 4), ratio(1, 2)]),
         ] {
             let world = reachability(&order);
+            let roots = super::probability_settlement_identity::known_roots(&world, "Low");
             let bits = |limits: &mut fsl_analyze::exact_probabilistic::ExactProbLimits| {
                 if !exact {
                     limits.max_rational_bits = 1;
                 }
             };
-            let mut at = Vec::new();
             for (truth, falsity, claim_value) in
                 [("Low", "High", ratio(1, 2)), ("Wide", "Tight", ratio(3, 4))]
             {
@@ -404,11 +411,14 @@ fn qsl4498_reachability_is_read_at_the_least_favourable_initial_state() {
                     check(&world, truth, &document),
                     Ok(ExactProbabilityCertificateCheck::Accepted(_))
                 ));
-                at.push(missed_at(
-                    &world,
-                    falsity,
-                    &for_claim(&world, falsity, &document),
-                ));
+                let at = missed_at(&world, falsity, &for_claim(&world, falsity, &document));
+                let offending = if falsity == "High" { 0 } else { 2 };
+                let index = order
+                    .iter()
+                    .position(|phase| *phase == offending)
+                    .expect("the known phase is initial");
+                assert_eq!(at, ProbabilityCertificateLocus::ProductState(roots[index].clone()),
+                    "exact {exact}, {order:?}, {falsity}: the independently keyed phase-{offending} root");
                 let record = run(&world, falsity, bits);
                 assert!(
                     !matches!(
@@ -418,20 +428,14 @@ fn qsl4498_reachability_is_read_at_the_least_favourable_initial_state() {
                     "{order:?} {falsity}: {record:#?}"
                 );
             }
-            loci.push(at);
         }
-        assert_eq!(
-            loci[0], loci[1],
-            "exact {exact}: the same state in both orders"
-        );
-        assert_ne!(loci[0][0], loci[0][1]);
     }
 }
 
 /// One initial state equal to the threshold never separates from it, so the
 /// interval stops at the precision limit with the claim's own ends: the least
 /// under `>=` and the greatest under `<=`.
-#[trace("FR-203-AC-23", "FR-198-AC-4")]
+#[trace("FR-203-AC-23", "FR-198-AC-8")]
 #[test]
 fn qsl4498_a_reachability_precision_budget_reports_the_claim_ends() {
     for order in [[0, 2], [2, 0]] {
@@ -453,6 +457,39 @@ fn qsl4498_a_reachability_precision_budget_reports_the_claim_ends() {
                 *lower <= value && value <= *upper && upper.sub(lower) <= ratio(1, 8),
                 "{order:?} {name}: {lower:?} {value:?} {upper:?}"
             );
+            let other_root = if name == "AtLeast" {
+                ratio(3, 4)
+            } else {
+                ratio(1, 2)
+            };
+            assert!(
+                other_root < *lower || *upper < other_root,
+                "{order:?} {name}: the aggregate encloses only the least-favourable root's value"
+            );
+        }
+    }
+}
+
+/// Successful fraction proofs retain each root rather than the aggregate alone.
+#[trace("FR-203-AC-25")]
+#[test]
+fn qsl4498_long_run_exact_entries_keep_both_roots_in_both_modes() {
+    for scheduler in ["Even", "every scheduler"] {
+        for (order, values) in [
+            ([0, 2], [ratio(1, 2), ratio(3, 4)]),
+            ([2, 0], [ratio(3, 4), ratio(1, 2)]),
+        ] {
+            let world = fractions(scheduler, &order);
+            for (name, aggregate) in [("Floor", ratio(1, 2)), ("Ceiling", ratio(3, 4))] {
+                let record = run(&world, name, |_| {});
+                let (basis, _) = proved(&record);
+                assert_entries(basis, &values, &aggregate, true);
+                for (phase, value) in order.iter().zip(&values) {
+                    let alone = fractions(scheduler, &[*phase]);
+                    let record = run(&alone, name, |_| {});
+                    assert_entries(proved(&record).0, &[value.clone()], value, true);
+                }
+            }
         }
     }
 }

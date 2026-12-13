@@ -545,6 +545,7 @@ pub struct ExactProbabilityAcceptance {
     document: Option<Box<[u8]>>,
     // The FR-1042 side this acceptance certified; absent for an exact value.
     bound: Option<SubsystemBoundKind>,
+    bound_settlement: Option<CheckedBoundSettlement>,
     // The action the checker selected at each existential state of a bound
     // document, in key order; empty where no existential choice was checked.
     policy: Vec<(ProbabilityProductKey, crate::ProductAction)>,
@@ -562,6 +563,14 @@ struct CheckedInitialValues {
     instances: Option<Vec<Option<ObjectReference>>>,
 }
 
+/// Pairing facts established by the checker, never by a settlement caller.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CheckedBoundSettlement {
+    role: CertificateRole,
+    identity: ObligationIdentity,
+    roots: Vec<ProbabilityProductKey>,
+}
+
 impl ExactProbabilityAcceptance {
     /// Canonical document bytes when this token was produced by the document checker.
     pub fn document(&self) -> Option<&[u8]> {
@@ -571,6 +580,29 @@ impl ExactProbabilityAcceptance {
     /// for an exact value.
     pub fn bound(&self) -> Option<SubsystemBoundKind> {
         self.bound
+    }
+    /// This bound was checked against the claim's inclusive threshold.
+    #[implements("FR-1042-AC-16", "FR-1042-AC-37")]
+    pub fn is_claim_bound(&self) -> bool {
+        self.bound.is_some()
+            && self
+                .bound_settlement
+                .as_ref()
+                .is_some_and(|checked| checked.role == CertificateRole::Claim)
+    }
+
+    /// This bound was checked as the counterpart of the same obligation and
+    /// ordered initial states as `claim`.
+    #[implements("FR-1042-AC-37")]
+    pub fn is_counterpart_of(&self, claim: &Self) -> bool {
+        let (Some(counterpart), Some(claim)) = (&self.bound_settlement, &claim.bound_settlement)
+        else {
+            return false;
+        };
+        counterpart.role == CertificateRole::Counterpart
+            && claim.role == CertificateRole::Claim
+            && counterpart.identity == claim.identity
+            && counterpart.roots == claim.roots
     }
     /// FR-1042: the action the checker selected at each existential state of a
     /// bound document, hinted or the first satisfying one in canonical
@@ -2232,6 +2264,7 @@ fn check_reachability_values(
         ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
+            bound_settlement: None,
             policy: Vec::new(),
             document: None,
             value: initial.clone(),
@@ -2413,6 +2446,7 @@ fn check_exact_terminal_rewards(
             ExactProbabilityAcceptance {
                 initial_values: None,
                 bound: None,
+                bound_settlement: None,
                 policy: Vec::new(),
                 document: None,
                 value: value.clone(),

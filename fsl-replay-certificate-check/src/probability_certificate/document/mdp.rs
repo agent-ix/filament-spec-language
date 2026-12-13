@@ -1724,6 +1724,7 @@ pub(super) fn check_with_value_bound_control<'a, 'control>(
 #[implements("FR-1042-AC-19")]
 #[implements("FR-201-AC-3")]
 #[implements("FSpec-FR-412-AC-5", "FR-201-AC-67")]
+#[implements("FR-203-AC-24")]
 fn check_with_context(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1851,7 +1852,7 @@ fn check_with_context(
         let Some(reward) = reward.as_ref() else {
             return Err(ProbabilityDocumentError::ObjectiveMismatch);
         };
-        return check_expected_reward_exact(ExpectedRewardInput {
+        let check = check_expected_reward_exact(ExpectedRewardInput {
             graph: &graph,
             objective,
             bound: &bound,
@@ -1861,7 +1862,13 @@ fn check_with_context(
             ranking_rows: &document.ranking,
             bytes,
             cx: &mut cx,
-        });
+        })?;
+        return if matches!(check, ExactProbabilityCertificateCheck::Accepted(_)) {
+            let roots = super::super::initial_roots::model_roots(system, claims, item, limits, cancel, cx.work)?;
+            super::super::initial_roots::retain_checked(check, roots, &positive_infinity_values)
+        } else {
+            Ok(check)
+        };
     }
     if let (Some(side), Some(captured)) = (offer.side, captured) {
         // FR-1042 value bounds currently cover cyclic reward only on a

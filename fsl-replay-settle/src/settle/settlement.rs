@@ -157,7 +157,7 @@ pub trait TerminalRecordSettlement: Sized {
 }
 
 impl ProofBasisSettlement for ProofBasis {
-    #[implements("FR-203-AC-8", "FR-125-AC-9")]
+    #[implements("FR-203-AC-8", "FR-125-AC-9", "FR-1042-AC-37", "FR-203-AC-24", "FR-203-AC-25")]
     fn from_exact_probability(
         check: &ExactProbabilityCertificateCheck,
         extremum: Option<Extremum>,
@@ -173,14 +173,21 @@ impl ProofBasisSettlement for ProofBasis {
         let ExactProbabilityCertificateCheck::Accepted(accepted) = check else {
             return None;
         };
+        if accepted.bound().is_some() {
+            return None;
+        }
         let value = ExactRational::new(accepted.value().clone());
         let entries = match accepted.initial_values() {
             Some(coverage) => {
                 if coverage.is_empty()
-                    || coverage.first().map(|(initial, _)| *initial) != Some(0)
-                    || coverage
-                        .windows(2)
-                        .any(|pair| pair[1].0 != pair[0].0 && pair[1].0 != pair[0].0 + 1)
+                    || (accepted.initial_instances().is_some()
+                        && coverage.first().map(|(initial, _)| *initial) != Some(0))
+                    || coverage.windows(2).any(|pair| {
+                        pair[1].0 < pair[0].0
+                            || (accepted.initial_instances().is_some()
+                                && pair[1].0 != pair[0].0
+                                && pair[1].0 != pair[0].0 + 1)
+                    })
                 {
                     return None;
                 }
@@ -231,7 +238,7 @@ impl ProofBasisSettlement for ProofBasis {
             reductions: Vec::new(),
         })
     }
-    #[implements("FR-1042-AC-11", "FR-125-AC-9", "FR-1042-AC-36")]
+    #[implements("FR-1042-AC-11", "FR-125-AC-9", "FR-1042-AC-36", "FR-1042-AC-37")]
     fn from_probability_bounds(
         claim: &ExactProbabilityCertificateCheck,
         counterpart: &ExactProbabilityCertificateCheck,
@@ -244,6 +251,9 @@ impl ProofBasisSettlement for ProofBasis {
         let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
             return None;
         };
+        if !claim.is_claim_bound() || !counterpart.is_counterpart_of(claim) {
+            return None;
+        }
         let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
             (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
             (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
@@ -270,7 +280,7 @@ impl ProofBasisSettlement for ProofBasis {
             reductions: Vec::new(),
         })
     }
-    #[implements("FR-1042-AC-11", "FR-125-AC-9", "FR-1042-AC-36")]
+    #[implements("FR-1042-AC-11", "FR-125-AC-9", "FR-1042-AC-36", "FR-1042-AC-37")]
     fn from_partial_probability_bounds(
         claim: &ExactProbabilityCertificateCheck,
         upper: ExactBound,
@@ -283,7 +293,7 @@ impl ProofBasisSettlement for ProofBasis {
         let Accepted(claim) = claim else {
             return None;
         };
-        if claim.bound()? != SubsystemBoundKind::Lower {
+        if !claim.is_claim_bound() || claim.bound()? != SubsystemBoundKind::Lower {
             return None;
         }
         if let ExactBound::Finite(upper) = &upper {
