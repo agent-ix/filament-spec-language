@@ -293,8 +293,9 @@ checked package (FR-810).
 
 ### Library API
 
-- `fsl_semantics::model::intake::compile_model_unit(parsed: &fsl_cst::ParsedSource,
-  limits: ModelNormalizationLimits) -> Result<CompiledModelUnit, Vec<fsl_foundation::diagnostic::Diagnostic>>`
+- `fsl_model_intake::compile_model_unit(parsed: &fsl_forms::cst::FormsSource,
+  limits: fsl_semantics::model::accounting::ModelNormalizationLimits) ->
+  Result<fsl_model_intake::CompiledModelUnit, Vec<fsl_foundation::diagnostic::Diagnostic>>`
   SHALL compile one admitted model unit under this requirement.
   `CompiledModelUnit` exposes `identity()`, the `domain` string, and
   `bytes()`, the RFC 8785 document bytes; the refusals are the located
