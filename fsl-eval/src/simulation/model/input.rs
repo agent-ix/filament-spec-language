@@ -26,16 +26,16 @@ use filament_checked::model::operation::OperationTable;
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
-use filament_contract_model::CheckedNodeId;
 use filament_eval::{CallFailure, Evaluation};
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::provenance::OccurrenceKey;
+use filament_contract_model::CheckedNodeId;
 use fsl_package_base::CheckedPackage;
+use fsl_package_read::{BarePackage, ClauseBinder};
 use fsl_package_read::model_input_form::UnreadModelForm;
 use fsl_package_read::source_read::{PackageTerminalDeclaration, TerminalResolveRefusal};
-use fsl_package_read::{BarePackage, ClauseBinder};
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::footprint::{
     derive_atom_reads, derive_attempt_footprint_fallback_with_reference_literals,
@@ -747,8 +747,7 @@ impl ProbabilisticParts {
             package.world()
         }
         .map_err(PendingPackageForm::World)?;
-        let model_selections =
-            fsl_package_read::analysis_view::AnalysisView::model_selections(package);
+        let model_selections = fsl_package_read::analysis_view::AnalysisView::model_selections(package);
         let source = if source_objects {
             package
                 .source_model()
@@ -807,11 +806,9 @@ impl ProbabilisticParts {
         let operations = world
             .read_state_object_types(&mut model, &unit_names, cancel, native_budget)
             .map_err(|failure| match failure {
-                fsl_package_read::BareStateObjectFailure::Native(failure) => {
-                    PendingPackageForm::World(fsl_package_read::BareSelectionFailure::NativeJoin(
-                        failure,
-                    ))
-                }
+                fsl_package_read::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
+                    fsl_package_read::BareSelectionFailure::NativeJoin(failure),
+                ),
                 fsl_package_read::BareStateObjectFailure::Admission(failure) => {
                     PendingPackageForm::Model(failure)
                 }
@@ -1114,11 +1111,9 @@ impl<'p> PackageModelInput<'p> {
                 fsl_package_read::BareStateObjectFailure::Assembly(refusal) => {
                     PendingPackageForm::Operations(refusal)
                 }
-                fsl_package_read::BareStateObjectFailure::Native(failure) => {
-                    PendingPackageForm::World(fsl_package_read::BareSelectionFailure::NativeJoin(
-                        failure,
-                    ))
-                }
+                fsl_package_read::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
+                    fsl_package_read::BareSelectionFailure::NativeJoin(failure),
+                ),
             })?;
         Ok(input)
     }
@@ -1175,11 +1170,9 @@ impl<'p> PackageModelInput<'p> {
                 fsl_package_read::BareStateObjectFailure::Assembly(refusal) => {
                     PendingPackageForm::Operations(refusal)
                 }
-                fsl_package_read::BareStateObjectFailure::Native(failure) => {
-                    PendingPackageForm::World(fsl_package_read::BareSelectionFailure::NativeJoin(
-                        failure,
-                    ))
-                }
+                fsl_package_read::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
+                    fsl_package_read::BareSelectionFailure::NativeJoin(failure),
+                ),
             })?;
         Ok(input)
     }
@@ -1360,11 +1353,9 @@ impl<'p> PackageModelInput<'p> {
                 continue;
             }
             let node = package.node_key(&row.declaration).ok_or_else(|| {
-                PendingPackageForm::ProbabilisticNodes(
-                    fsl_package_read::probabilistic_read::ProbabilisticReadFault(
-                        "claim-node-has-a-structural-key",
-                    ),
-                )
+                PendingPackageForm::ProbabilisticNodes(fsl_package_read::probabilistic_read::ProbabilisticReadFault(
+                    "claim-node-has-a-structural-key",
+                ))
             })?;
             let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
                 node,
@@ -1390,20 +1381,16 @@ impl<'p> PackageModelInput<'p> {
             package
                 .direct_dense_tables(&model)
                 .map_err(|failure| match failure {
-                    fsl_package_read::BareTimedModelFailure::Unread(node) => {
-                        PendingPackageForm::Form {
-                            form: UnreadModelForm::TimedModel,
-                            node,
-                        }
+                    fsl_package_read::BareTimedModelFailure::Unread(node) => PendingPackageForm::Form {
+                        form: UnreadModelForm::TimedModel,
+                        node,
+                    },
+                    fsl_package_read::BareTimedModelFailure::MultiplePreconditions { node, count } => {
+                        PendingPackageForm::MultipleTimedPreconditions { node, count }
                     }
-                    fsl_package_read::BareTimedModelFailure::MultiplePreconditions {
-                        node,
-                        count,
-                    } => PendingPackageForm::MultipleTimedPreconditions { node, count },
-                    fsl_package_read::BareTimedModelFailure::MultiplePostconditions {
-                        node,
-                        count,
-                    } => PendingPackageForm::MultipleTimedPostconditions { node, count },
+                    fsl_package_read::BareTimedModelFailure::MultiplePostconditions { node, count } => {
+                        PendingPackageForm::MultipleTimedPostconditions { node, count }
+                    }
                 })
                 .map(|(tables, sources)| {
                     (
@@ -1889,9 +1876,7 @@ impl<'p> PackageModelInput<'p> {
                     .with_ordinal(terminal.ordinal),
                     node: terminal.node.clone(),
                     declaration: match &terminal.declaration {
-                        fsl_package_read::BareTerminalDeclaration::Any => {
-                            ModelTerminalDeclaration::Any
-                        }
+                        fsl_package_read::BareTerminalDeclaration::Any => ModelTerminalDeclaration::Any,
                         fsl_package_read::BareTerminalDeclaration::When(predicate) => {
                             ModelTerminalDeclaration::When(TerminalWhen::Package(predicate))
                         }
@@ -2065,10 +2050,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         objects: &ObjectEnvironment,
         reference_bindings: &super::ReferenceBindings,
         meter: &mut Meter,
-        consuming: Option<(
-            &OccurrenceKey,
-            &mut filament_contract_model::NativeJoinBudget,
-        )>,
+        consuming: Option<(&OccurrenceKey, &mut filament_contract_model::NativeJoinBudget)>,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         let _ = (
             clause,
@@ -2750,10 +2732,12 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _slot: &ProtocolSlot,
         _over: Option<&NodeKey>,
     ) -> Result<BodyReads, ProtocolNodeReadError> {
-        Err(fsl_package_read::BareSelectionFailure::Slot(
-            fsl_package_read::SlotSelectionFailure::Fault(PACKAGE_FORM),
+        Err(
+            fsl_package_read::BareSelectionFailure::Slot(fsl_package_read::SlotSelectionFailure::Fault(
+                PACKAGE_FORM,
+            ))
+            .into(),
         )
-        .into())
     }
 
     /// Derive package protocol-node reads with the original diagnostic
@@ -4595,9 +4579,9 @@ impl ModelEvaluator for BarePackage<'_> {
         kind: fsl_package_read::ProtocolProofKind,
     ) -> Result<fsl_package_read::BareProtocolProof, fsl_package_read::BareSelectionFailure> {
         let key = self.node_key(repeat).ok_or_else(|| {
-            fsl_package_read::BareSelectionFailure::Slot(
-                fsl_package_read::SlotSelectionFailure::Fault(PACKAGE_FORM),
-            )
+            fsl_package_read::BareSelectionFailure::Slot(fsl_package_read::SlotSelectionFailure::Fault(
+                PACKAGE_FORM,
+            ))
         })?;
         self.select_protocol_proof(&key, kind)
     }
@@ -4701,12 +4685,11 @@ impl ModelEvaluator for BarePackage<'_> {
         slot: &ProtocolSlot,
         over: Option<&NodeKey>,
     ) -> Result<BodyReads, ProtocolNodeReadError> {
-        let selected =
-            self.select_protocol_slot(&fsl_package_read::ProtocolSlotDescriptor::new(
-                slot.node.clone(),
-                slot.member.clone(),
-                slot.index,
-            ))?;
+        let selected = self.select_protocol_slot(&fsl_package_read::ProtocolSlotDescriptor::new(
+            slot.node.clone(),
+            slot.member.clone(),
+            slot.index,
+        ))?;
         let projection = self.project_protocol_slot(&selected)?;
         let parameters = selected
             .sources()
@@ -4817,12 +4800,11 @@ impl ModelEvaluator for BarePackage<'_> {
         name: &str,
         slot: &ProtocolSlot,
     ) -> Result<BodyReads, ProtocolNodeReadError> {
-        let selected =
-            self.select_protocol_slot(&fsl_package_read::ProtocolSlotDescriptor::new(
-                slot.node.clone(),
-                slot.member.clone(),
-                slot.index,
-            ))?;
+        let selected = self.select_protocol_slot(&fsl_package_read::ProtocolSlotDescriptor::new(
+            slot.node.clone(),
+            slot.member.clone(),
+            slot.index,
+        ))?;
         let projection = self.project_protocol_slot(&selected)?;
         let parameters = selected
             .sources()
@@ -4967,10 +4949,7 @@ impl ModelEvaluator for BarePackage<'_> {
         objects: &ObjectEnvironment,
         reference_bindings: &super::ReferenceBindings,
         meter: &mut Meter,
-        consuming: Option<(
-            &OccurrenceKey,
-            &mut filament_contract_model::NativeJoinBudget,
-        )>,
+        consuming: Option<(&OccurrenceKey, &mut filament_contract_model::NativeJoinBudget)>,
     ) -> Result<Evaluation, crate::value::TemporalUseFailure> {
         crate::value::evaluate_bare_model_capture(
             self,
@@ -5124,17 +5103,12 @@ fn unresolved_package(what: &'static str) -> FootprintRefusal {
 /// The refusal of a package node that does not project: a form with no
 /// footprint rule is unsupported as the source route reports it; any other
 /// selection failure leaves the node unresolved.
-fn selection_refusal(
-    clause: &str,
-    failure: fsl_package_read::BareSelectionFailure,
-) -> FootprintRefusal {
+fn selection_refusal(clause: &str, failure: fsl_package_read::BareSelectionFailure) -> FootprintRefusal {
     match failure {
-        fsl_package_read::BareSelectionFailure::Unsupported(_) => {
-            FootprintRefusal::UnsupportedForm {
-                clause: clause.to_owned(),
-                form: "package expression form",
-            }
-        }
+        fsl_package_read::BareSelectionFailure::Unsupported(_) => FootprintRefusal::UnsupportedForm {
+            clause: clause.to_owned(),
+            form: "package expression form",
+        },
         _ => unresolved_package("package node"),
     }
 }
