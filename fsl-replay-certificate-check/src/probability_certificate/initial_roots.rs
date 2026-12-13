@@ -122,10 +122,9 @@ pub(super) fn retain(
                 })
                 .map_err(|error| admission.refusal(error))?;
             let rows = &accepted.certificate.values;
-            let Some(row) = rows
+            let Ok(Some(row)) = rows
                 .binary_search_by(|row| row.state.cmp(&key))
-                .ok()
-                .and_then(|position| rows.get(position))
+                .map(|position| rows.get(position))
             else {
                 return if accepted.bound.is_some() {
                     Ok(ExactProbabilityCertificateCheck::Rejected(
