@@ -40,11 +40,10 @@
 //! when two configuration types share the method name and the receiver is a
 //! parameter declared with one of them, only that type's method is named. A qualified-self path (`<PackageDeclarations>::check`) names its
 //! self type as the owner. A method call named like an S3 entry point
-//! (`.check(..)`, `.check_with_protocol_results(..)`) is a finding when its
-//! receiver type is unknown: it can come from a `pub` function that returns
+//! (`.check(..)`, `.check_with_protocol_results(..)`) is a finding regardless
+//! of receiver type, because it can come from a `pub` function that returns
 //! the S3 input (`checked_dispatch_operation(..)?.check(..)`) without its
-//! type being named. A stable parameter known to be the unrelated `Native`
-//! runtime context is not treated as an S3 receiver. Paths inside a macro are read when the macro's tokens parse as
+//! type being named. Paths inside a macro are read when the macro's tokens parse as
 //! comma-separated expressions (`vec![...]`, `format!(...)`).
 //!
 //! **Resolution.** A path's first segment is resolved through the `use`
@@ -116,9 +115,6 @@ const ADDRESSING_TYPES: [&str; 10] = [
     "CheckedPackageEvidence",
     "CheckedPackageReadLimits",
 ];
-
-const NATIVE_RUNTIME_DRIVER: &str = "fsl-eval/src/simulation/protocol/history/driver.rs";
-const NATIVE_RUNTIME_TYPE: &str = "super::native::Native";
 
 /// The stage-entry crates: layer 5 `fsl-eval`, layer R `fsl-route` and the
 /// layer-6 `replay` facade `fsl-replay` (minus [`SPINE`]).
@@ -1017,24 +1013,6 @@ impl StageScanner<'_, '_> {
         visit(self);
         (self.function, self.receivers) = previous;
     }
-
-    fn is_native_runtime_receiver(&self, receiver: &syn::Expr) -> bool {
-        if self.file != NATIVE_RUNTIME_DRIVER || self.function.as_deref() != Some("run_into") {
-            return false;
-        }
-        let syn::Expr::Path(receiver) = receiver else {
-            return false;
-        };
-        let Some(name) = receiver.path.get_ident().map(ToString::to_string) else {
-            return false;
-        };
-        name == "native"
-            && self.receivers.get(&name).is_some_and(|paths| {
-                paths
-                    .iter()
-                    .any(|path| path.join("::") == NATIVE_RUNTIME_TYPE)
-            })
-    }
 }
 
 impl<'ast> Visit<'ast> for StageScanner<'_, '_> {
@@ -1147,10 +1125,7 @@ impl<'ast> Visit<'ast> for StageScanner<'_, '_> {
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
         if let Some(function) = &self.function {
             let method = node.method.to_string();
-            if S3_ENTRY_NAMES.contains(&method.as_str())
-                && !(method == S3_CONSTRUCTOR.name
-                    && self.is_native_runtime_receiver(&node.receiver))
-            {
+            if S3_ENTRY_NAMES.contains(&method.as_str()) {
                 self.findings.insert(Finding {
                     file: self.file.to_owned(),
                     line: node.method.span().start().line,
@@ -1395,7 +1370,14 @@ mod tests {
         scan(planted_copy(plants).path())
             .expect("planted scan runs")
             .into_iter()
-            .filter(|finding| !baseline.contains(finding))
+            .filter(|finding| {
+                !baseline.iter().any(|known| {
+                    known.file == finding.file
+                        && known.rule == finding.rule
+                        && known.function == finding.function
+                        && known.named == finding.named
+                })
+            })
             .collect()
     }
 
@@ -1613,9 +1595,8 @@ mod tests {
         );
     }
 
-    /// TC-745 step 2 (CK-4): both forms parser call spellings and an unrelated
-    /// similarly named runtime method are findings. Only the actual fsl-eval
-    /// history Native::check call is excluded by the workspace test below.
+    /// TC-745 step 2 (CK-4): parser calls and `.check(..)` are findings even
+    /// when the receiver has an unrelated runtime type.
     #[test]
     #[trace("TC-745", "FR-270-AC-2")]
     fn tc_745_forms_context_and_unrelated_runtime_method_are_distinguished() {
@@ -1865,9 +1846,9 @@ mod tests {
         );
     }
 
-    /// TC-745 step 4: the workspace as it is passes, and the gate's command
-    /// retains the known decoded-dependency boundary and fails with a finding
-    /// exit code once a new signature is planted in `fsl-eval`.
+    /// TC-745 step 4: a clean source tree passes, the real known
+    /// `decoded_dependency` boundary remains independently visible, and a
+    /// newly planted signature fails the gate.
     #[test]
     #[trace("TC-745", "FR-270-AC-4")]
     fn tc_745_the_workspace_passes_and_a_plant_fails_the_command() {
@@ -1880,20 +1861,56 @@ mod tests {
             }),
             "the actual decoded_dependency boundary remains visible"
         );
+
+        let clean = planted_copy(&[]);
+        fs::write(
+            clean.path().join("fsl-replay-base/src/request.rs"),
+            "pub struct Request;\npub fn decoded_dependency(_: Request) {}\n",
+        )
+        .expect("write clean boundary fixture");
+        for fixture in [
+            "fsl-eval/src/value/expression/bare_tests/qualified_function_refusal.rs",
+            "fsl-eval/src/value/expression/bare_tests/population_collection_package.rs",
+        ] {
+            fs::write(clean.path().join(fixture), "")
+                .expect("remove planted source fixture from clean copy");
+        }
+        let clean_result = run(clean.path());
         assert!(
-            !findings.iter().any(|finding| {
-                finding.file == "fsl-eval/src/simulation/protocol/history/driver.rs"
-                    && finding.function == "run_into"
-                    && finding.named == "PackageDeclarations::check"
-            }),
-            "Native::check is not the package checker"
+            clean_result.is_ok(),
+            "clean workspace fixture passes: {}",
+            clean_result
+                .err()
+                .map_or_else(String::new, |error| error.to_string())
         );
+
         let copy = planted_copy(&[(EVAL_PLANT, "pub fn plant(e: &fsl_forms::Expression) {}\n")]);
         let error = run(copy.path()).expect_err("the planted signature must fail the gate");
         assert_eq!(error.code, Code::CheckedInput);
         assert!(error
             .to_string()
             .contains("fsl-eval/src/plant.rs:1: signature"));
+    }
+
+    /// TC-745 keeps the live `decoded_dependency` signature visible, and the
+    /// same path is detected when isolated as a planted control.
+    #[test]
+    #[trace("TC-745", "FR-270-AC-1")]
+    fn tc_745_decoded_dependency_is_a_separate_signature_control() {
+        let copy = planted_copy(&[]);
+        fs::write(
+            copy.path().join("fsl-replay-base/src/request.rs"),
+            "pub fn decoded_dependency(\n    _: filament_contract_model::CheckedRefinementInternal,\n) {}\n",
+        )
+        .expect("write planted decoded dependency boundary");
+
+        let findings = scan(copy.path()).expect("planted source scan runs");
+        assert!(findings.iter().any(|finding| {
+            finding.file == "fsl-replay-base/src/request.rs"
+                && finding.function == "decoded_dependency"
+                && finding.rule == Rule::Signature
+                && finding.named == "filament_contract_model::CheckedRefinementInternal"
+        }));
     }
 }
 

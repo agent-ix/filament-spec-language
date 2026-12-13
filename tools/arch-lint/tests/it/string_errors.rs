@@ -130,6 +130,13 @@ fn a_module_qualified_alias_does_not_expand_itself_forever() {
 
 #[test]
 #[trace("TC-3305", "FR-1066-AC-2")]
+fn nested_generic_alias_substitutions_are_not_mistaken_for_a_cycle() {
+    let source = "type Id<T> = T;\nfn f() -> Result<(), Id<Id<String>>> { todo!() }\n";
+    assert_eq!(findings(source), [("src/lib.rs".to_owned(), 2)]);
+}
+
+#[test]
+#[trace("TC-3305", "FR-1066-AC-2")]
 fn other_uses_of_a_string_are_accepted() {
     for source in [
         "fn f() -> Result<String, Refusal> {}",

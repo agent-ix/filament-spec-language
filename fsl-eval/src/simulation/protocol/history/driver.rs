@@ -459,7 +459,9 @@ pub(super) fn run_into<'program>(
                                 // Diagnostic endpoints remain structural. A genuine
                                 // native false check does not invent a binder or
                                 // turn this into the verdict's terminal prefix.
-                                native.check(&current, thread, node, producers, candidates)?;
+                                super::native::Native::check(
+                                    native, &current, thread, node, producers, candidates,
+                                )?;
                                 current.threads[index].control.after_producer(node);
                                 push(&mut frontier, current, owner)?;
                             }

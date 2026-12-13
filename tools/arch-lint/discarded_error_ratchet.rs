@@ -7,6 +7,7 @@ use std::{
     path::Path,
 };
 
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use syn::visit::Visit;
 use syn::{Expr, ItemFn, Pat};
@@ -202,24 +203,120 @@ fn collect(workspace_root: &Path) -> Result<BTreeMap<String, usize>, String> {
             let mut tree = SourceTree::default();
             walk::read_source_tree_including_test_support(&workspace_root, target, &mut tree)
                 .map_err(|error| format!("{name}: {error:?}"))?;
-            let countable = tree
-                .files
-                .iter()
-                .enumerate()
-                .filter(|(_, file)| seen_files.insert(file.name.clone()))
-                .map(|(index, _)| index)
-                .collect::<BTreeSet<_>>();
-            for (source, item) in &tree.items {
-                if countable.contains(source) {
-                    let mut counter = Counter::default();
-                    counter.visit_item(item);
-                    count = count.saturating_add(counter.discarded);
-                }
-            }
+            count = count.saturating_add(count_tree_with_includes(
+                &workspace_root,
+                &tree,
+                &mut seen_files,
+            )?);
         }
         counts.insert(name, count);
     }
     Ok(counts)
+}
+
+#[implements("FR-090-AC-28")]
+fn count_tree_with_includes(
+    workspace_root: &Path,
+    tree: &SourceTree,
+    seen_files: &mut BTreeSet<String>,
+) -> Result<usize, String> {
+    let countable = tree
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(_, file)| seen_files.insert(file.name.clone()))
+        .map(|(index, _)| index)
+        .collect::<BTreeSet<_>>();
+    let mut count = 0_usize;
+    let mut pending = Vec::new();
+    for (source, item) in &tree.items {
+        if countable.contains(source) {
+            let mut counter = Counter::default();
+            counter.visit_item(item);
+            count = count.saturating_add(counter.discarded);
+
+            let file = workspace_root.join(&tree.files[*source].name);
+            let mut includes = IncludePaths::new(file.parent().unwrap_or_else(|| Path::new(".")));
+            includes.visit_item(item);
+            pending.extend(includes.paths);
+        }
+    }
+
+    while let Some(path) = pending.pop() {
+        let canonical = path
+            .canonicalize()
+            .map_err(|error| format!("cannot read included source {}: {error}", path.display()))?;
+        let relative = canonical
+            .strip_prefix(workspace_root)
+            .map_err(|_| {
+                format!(
+                    "included source is outside workspace: {}",
+                    canonical.display()
+                )
+            })?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !seen_files.insert(relative) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&canonical).map_err(|error| {
+            format!(
+                "cannot read included source {}: {error}",
+                canonical.display()
+            )
+        })?;
+        let file = syn::parse_file(&text).map_err(|error| {
+            format!(
+                "cannot parse included source {}: {error}",
+                canonical.display()
+            )
+        })?;
+        let mut counter = Counter::default();
+        counter.visit_file(&file);
+        count = count.saturating_add(counter.discarded);
+
+        let mut includes = IncludePaths::new(canonical.parent().unwrap_or_else(|| Path::new(".")));
+        includes.visit_file(&file);
+        pending.extend(includes.paths);
+    }
+    Ok(count)
+}
+
+struct IncludePaths<'a> {
+    parent: &'a Path,
+    paths: Vec<std::path::PathBuf>,
+}
+
+impl<'a> IncludePaths<'a> {
+    fn new(parent: &'a Path) -> Self {
+        Self {
+            parent,
+            paths: Vec::new(),
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for IncludePaths<'_> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if !walk::item_attributes(item).is_some_and(is_test_code) {
+            syn::visit::visit_item(self, item);
+        }
+    }
+
+    fn visit_expr(&mut self, expression: &'ast syn::Expr) {
+        if !is_test_code(expression_attributes(expression)) {
+            syn::visit::visit_expr(self, expression);
+        }
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if mac.path.is_ident("include") {
+            if let Ok(path) = syn::parse2::<syn::LitStr>(mac.tokens.clone()) {
+                self.paths.push(self.parent.join(path.value()));
+            }
+        }
+        syn::visit::visit_macro(self, mac);
+    }
 }
 
 /// Scan production source files and check each crate's discarded-error count.
@@ -320,6 +417,7 @@ fn family_total(observed: &BTreeMap<String, usize>, family: &Family) -> Option<u
 mod tests {
     use super::{is_test_code, Counter};
     use ix_trace_rs::trace;
+    use std::collections::BTreeSet;
     use syn::visit::Visit;
     use tempfile::tempdir;
 
@@ -449,5 +547,51 @@ mod tests {
             .files
             .iter()
             .any(|file| file.name.ends_with("/tests.rs")));
+    }
+
+    #[trace("FR-090-AC-28")]
+    #[test]
+    fn moved_owner_root_counts_discarded_errors_through_nested_includes() {
+        let root = tempdir().expect("fixture root");
+        let source = root.path().join("fsl-engine-protocol/src/lib.rs");
+        std::fs::create_dir_all(source.parent().expect("source parent")).expect("source dir");
+        std::fs::write(
+            &source,
+            "include!(\"ops.rs\");\n#[cfg(test)] mod tests { include!(\"tests.rs\"); }\n",
+        )
+        .expect("write crate root");
+        std::fs::write(
+            source.parent().expect("source parent").join("ops.rs"),
+            "include!(\"nested.rs\");\n",
+        )
+        .expect("write first include");
+        std::fs::write(
+            source.parent().expect("source parent").join("nested.rs"),
+            "fn production() { result.map_err(|_| fault()); }\n",
+        )
+        .expect("write nested include");
+
+        let mut tree = crate::walk::SourceTree::default();
+        crate::walk::read_source_tree_including_test_support(root.path(), &source, &mut tree)
+            .expect("walk moved crate root");
+        let measured = super::count_tree_with_includes(root.path(), &tree, &mut BTreeSet::new())
+            .expect("count included production sources");
+        assert_eq!(measured, 1);
+
+        let old_owner = root.path().join("fsl-replay/src/lib.rs");
+        std::fs::create_dir_all(old_owner.parent().expect("old owner parent"))
+            .expect("old owner dir");
+        std::fs::write(&old_owner, "pub fn old_owner() {}\n").expect("write old owner root");
+        let mut old_tree = crate::walk::SourceTree::default();
+        crate::walk::read_source_tree_including_test_support(
+            root.path(),
+            &old_owner,
+            &mut old_tree,
+        )
+        .expect("walk old owner root");
+        let old_count =
+            super::count_tree_with_includes(root.path(), &old_tree, &mut BTreeSet::new())
+                .expect("count old owner sources");
+        assert_eq!(old_count, 0);
     }
 }

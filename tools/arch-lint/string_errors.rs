@@ -27,6 +27,7 @@ use std::{
 
 use filament_walk::{walk, Children, Walk};
 use ix_trace_rs::implements;
+use quote::ToTokens;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
@@ -128,6 +129,64 @@ impl Bindings {
         }
         Rc::new(Self(bound))
     }
+}
+
+type AliasKey = (usize, String);
+
+#[implements("FR-1066-AC-3")]
+fn binding_key(bindings: &Rc<Bindings>) -> String {
+    bindings
+        .0
+        .iter()
+        .map(|(name, (ty, outer))| format!("{name}={}", type_key(ty, outer, 0)))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+#[implements("FR-1066-AC-3")]
+fn type_key(ty: &syn::Type, bindings: &Rc<Bindings>, depth: usize) -> String {
+    if depth > ALIAS_STEPS * 2 {
+        return ty.to_token_stream().to_string();
+    }
+    let syn::Type::Path(path) = ty else {
+        return ty.to_token_stream().to_string();
+    };
+    let Some(last) = path.path.segments.last() else {
+        return ty.to_token_stream().to_string();
+    };
+    if path.path.segments.len() == 1 && matches!(last.arguments, syn::PathArguments::None) {
+        if let Some((bound, outer)) = bindings.0.get(&last.ident.to_string()) {
+            return type_key(bound, outer, depth + 1);
+        }
+    }
+    path.path
+        .segments
+        .iter()
+        .map(|segment| {
+            let arguments = match &segment.arguments {
+                syn::PathArguments::None => String::new(),
+                syn::PathArguments::AngleBracketed(arguments) => format!(
+                    "<{}>",
+                    arguments
+                        .args
+                        .iter()
+                        .map(|argument| match argument {
+                            syn::GenericArgument::Type(ty) => {
+                                type_key(ty, bindings, depth + 1)
+                            }
+                            argument => argument.to_token_stream().to_string(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+                syn::PathArguments::Parenthesized(arguments) => {
+                    arguments.to_token_stream().to_string()
+                }
+            };
+            format!("{}{arguments}", segment.ident)
+        })
+        .collect::<Vec<_>>()
+        .join("::")
 }
 
 fn type_arguments(segment: &syn::PathSegment) -> Vec<syn::Type> {
@@ -241,12 +300,12 @@ enum Ending {
 struct Types<'r, 'a> {
     resolver: &'r Resolver<'a>,
     steps: usize,
-    active_aliases: BTreeSet<usize>,
+    active_aliases: BTreeSet<AliasKey>,
 }
 
 impl Walk for Types<'_, '_> {
     type Node = (syn::Type, Rc<Bindings>, Option<usize>);
-    type Frame = Option<usize>;
+    type Frame = Option<AliasKey>;
     type Stop = Ending;
 
     fn enter(
@@ -254,12 +313,13 @@ impl Walk for Types<'_, '_> {
         (ty, bindings, alias): Self::Node,
         children: &mut Children<'_, Self::Node>,
     ) -> ControlFlow<Ending, Self::Frame> {
-        if let Some(alias) = alias {
-            if !self.active_aliases.insert(alias) {
+        let alias_key = alias.map(|alias| (alias, binding_key(&bindings)));
+        if let Some(key) = &alias_key {
+            if !self.active_aliases.insert(key.clone()) {
                 return ControlFlow::Continue(None);
             }
         }
-        let frame = alias;
+        let frame = alias_key;
         match ty {
             syn::Type::Reference(inner) => children.push((*inner.elem, bindings, None)),
             syn::Type::Paren(inner) => children.push((*inner.elem, bindings, None)),
@@ -324,12 +384,12 @@ impl Walk for Types<'_, '_> {
 struct Results<'r, 'a> {
     resolver: &'r Resolver<'a>,
     steps: usize,
-    active_aliases: BTreeSet<usize>,
+    active_aliases: BTreeSet<AliasKey>,
 }
 
 impl Walk for Results<'_, '_> {
     type Node = (syn::Path, syn::PathSegment, Rc<Bindings>, Option<usize>);
-    type Frame = Option<usize>;
+    type Frame = Option<AliasKey>;
     type Stop = Ending;
 
     fn enter(
@@ -337,12 +397,13 @@ impl Walk for Results<'_, '_> {
         (path, segment, bindings, alias): Self::Node,
         children: &mut Children<'_, Self::Node>,
     ) -> ControlFlow<Ending, Self::Frame> {
-        if let Some(alias) = alias {
-            if !self.active_aliases.insert(alias) {
+        let alias_key = alias.map(|alias| (alias, binding_key(&bindings)));
+        if let Some(key) = &alias_key {
+            if !self.active_aliases.insert(key.clone()) {
                 return ControlFlow::Continue(None);
             }
         }
-        let frame = alias;
+        let frame = alias_key;
         let name = self.resolver.name(&segment);
         let arguments = type_arguments(&segment);
         if let ("Result", [_, error]) = (name.as_str(), arguments.as_slice()) {
