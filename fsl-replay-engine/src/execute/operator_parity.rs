@@ -191,17 +191,9 @@ fn compare(claim: &OperatorIdentity) -> Result<OperatorParityResult, InternalFau
             return Ok(OperatorParityResult::Incomplete(incomplete))
         }
     };
-    Ok(if !exact.same_as(&generated) {
-        OperatorParityResult::Diverged {
-            exact,
-            generated,
-            charges,
-        }
-    } else {
-        OperatorParityResult::Agrees {
-            agreement: scalar_agreement(ScalarClaim::Operator(Box::new(claim.clone())), exact),
-            charges,
-        }
+    Ok(match scalar_agreement(ScalarClaim::Operator(Box::new(claim.clone())), exact) {
+        Ok(agreement) => OperatorParityResult::Agrees { agreement, charges },
+        Err(exact) => OperatorParityResult::Diverged { exact, generated, charges },
     })
 }
 

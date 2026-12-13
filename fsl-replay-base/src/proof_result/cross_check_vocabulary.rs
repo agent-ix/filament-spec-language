@@ -75,11 +75,11 @@ pub struct CrossCheck {
 /// record it was offered beside, unchanged.
 #[derive(Debug, thiserror::Error)]
 #[error("{refusal}")]
-pub struct CrossCheckRefused {
+pub struct CrossCheckRefused<A = std::convert::Infallible> {
     /// Why the cross-check could not be settled.
     pub refusal: CrossCheckRefusal,
     /// The record as it was before the refusal.
-    pub record: TerminalRecord,
+    pub record: super::TerminalStorage<A>,
 }
 
 /// What the SMT backend reports about its cross-check.
@@ -140,7 +140,7 @@ impl InconclusiveCause {
     }
 }
 
-impl TerminalRecord {
+impl<A> super::TerminalStorage<A> {
     /// The independent solver's result a `proved` record holds.
     pub fn cross_check(&self) -> Option<&CrossCheck> {
         match &self.cross_check {

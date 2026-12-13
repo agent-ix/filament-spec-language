@@ -86,11 +86,6 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
     let outcome = crate::spine::run_compiled(
         &compiled.checked,
         &compiled.models,
-        crate::spine::CallSources {
-            package_name: checked.checked().package_name(),
-            packages: &packages,
-            model_limits: limits.model,
-        },
         &call,
         &compiled.emitted_unit,
         &objects,

@@ -27,7 +27,6 @@ use crate::hybrid_replay::{
     HybridTrace, ProofCoverage, ReplayRecord,
 };
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_replay_base::proof_result::settling::{settled_record, trusted_proof, SettledEvidence};
 use crate::proof_result::{
     Certification, InconclusiveCause, PluginResultRefusal, ProofBasis,
     SettlementBasis, SharedCertificateLocus, TerminalRecord, TerminalValue, UnavailabilityCause,
@@ -105,6 +104,31 @@ pub(crate) fn covers(coverage: &SolverCoverage, claim: &ClaimHorizon) -> bool {
     }
 }
 
+/// A coverage decision with the original request and provider.
+#[derive(Debug)]
+pub struct HybridProofRecord {
+    index: RequestIndex,
+    plugin: BackendId,
+    value: TerminalValue,
+}
+
+impl HybridProofRecord {
+    /// Consume the decision at settlement.
+    pub fn into_parts(self) -> (RequestIndex, BackendId, TerminalValue) {
+        (self.index, self.plugin, self.value)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn value(&self) -> &TerminalValue {
+        &self.value
+    }
+
+    #[cfg(test)]
+    pub(crate) fn backend(&self) -> Option<&BackendId> {
+        Some(&self.plugin)
+    }
+}
+
 /// A trusted plugin proof over a hybrid claim. A bounded solver basis
 /// settles `proved` only if it covers every state the claim reads;
 /// otherwise its bounds settle `insufficient-horizon` (FR-250-AC-7).
@@ -115,7 +139,7 @@ pub fn hybrid_plugin_proof_record(
     plugin: BackendId,
     basis: ProofBasis,
     claim: &CheckedHybridClaim,
-) -> Result<TerminalRecord, PluginResultRefusal> {
+) -> Result<HybridProofRecord, PluginResultRefusal> {
     let claim = ClaimHorizon::of(claim);
     if let ProofBasis::BoundedSolver {
         horizon,
@@ -131,19 +155,23 @@ pub fn hybrid_plugin_proof_record(
         };
         if !covers(&coverage, &claim) {
             // The core derives this cause from coverage; the plugin did not claim it.
-            return Ok(settled_record(
-                request_index,
+            return Ok(HybridProofRecord {
+                index: request_index,
                 plugin,
-                TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon {
+                value: TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon {
                     horizon: horizon.clone(),
                     jumps: *jumps,
                     exhaustive: exhaustive.clone(),
                 }),
-                SettledEvidence::default(),
-            ));
+            });
         }
     }
-    trusted_proof(request_index, plugin, basis)
+    let value = if matches!(basis, ProofBasis::BoundedSolver { .. }) {
+        TerminalValue::Proved { basis, certification: Certification::Trusted }
+    } else {
+        TerminalRecord::from_plugin_proof(request_index, plugin.clone(), basis)?.into_value()
+    };
+    Ok(HybridProofRecord { index: request_index, plugin, value })
 }
 
 /// A provider's result (FR-250 Inputs).

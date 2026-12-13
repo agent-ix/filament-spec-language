@@ -4,6 +4,7 @@
 use crate::settle::cross_check::TerminalRecordCrossCheck;
 use fsl_replay_base::proof_result::diagnostic_transport_tests::grant;
 use fsl_replay_base::proof_result::*;
+use crate::TerminalRecord;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use filament_exact::CancelCause;
 use fsl_foundation::{BackendId, RequestIndex};

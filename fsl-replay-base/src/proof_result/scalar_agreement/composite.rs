@@ -7,7 +7,7 @@ use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::Code;
 use fsl_package_base::ObligationIdentity;
 
-use fsl_replay_base::witness::WitnessValue;
+use crate::witness::WitnessValue;
 
 /// One equality evaluation's outcome: the verdict under the claimed
 /// operator and the occurrence-pair count, counted with no early exit after
@@ -193,7 +193,7 @@ impl CompositeIdentity {
             + self
                 .harness_bounds
                 .iter()
-                .map(|bound| fsl_replay_base::witness::finite_bound_bytes(bound.bound()))
+                .map(|bound| crate::witness::finite_bound_bytes(bound.bound()))
                 .sum::<usize>()
             + match &self.evidence {
                 CompositeEvidence::Falsified(falsified) => falsified

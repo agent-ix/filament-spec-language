@@ -230,7 +230,7 @@ fn a_disposition_an_engine_refused_names_the_engine() {
     }
 }
 
-pub fn source(items: Vec<TerminalRecord>) -> BackendProviderSource {
+pub fn source<A>(items: Vec<TerminalStorage<A>>) -> BackendProviderSource<A> {
     BackendProviderSource {
         backend_identity: "kani-backend-1".to_owned(),
         items,
@@ -1269,7 +1269,7 @@ fn tc_178_refuses_an_oversized_replay_parity_cause() {
 #[test]
 fn to_source_refuses_an_empty_envelope_set() {
     assert_eq!(
-        ProofResultEnvelope::to_source(&[]).unwrap_err(),
+        ProofResultEnvelope::<std::convert::Infallible>::to_source(&[]).unwrap_err(),
         EnvelopeSourceRefusal::Empty
     );
 }

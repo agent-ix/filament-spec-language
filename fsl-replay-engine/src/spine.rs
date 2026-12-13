@@ -4,6 +4,7 @@
 pub mod protocol_premises;
 pub mod protocol_structure;
 
+use ix_trace_rs::implements;
 use filament_contract_model::CheckedPackageEvidence;
 use filament_exact::Cancel;
 #[cfg(feature = "filament-extraction")]
@@ -33,6 +34,37 @@ pub fn check<'a>(
     options: UnitCheckOptions<'_>,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
     spine::check::<UseEmissionBudget>(subject, options)
+}
+
+/// Map the selected semantic occurrence with the same producer as emission.
+#[implements("FR-367-AC-5")]
+pub fn bind_scalar_operands(
+    admitted: &filament_contract_model::CheckedPackageV2,
+    models: &AdmittedModels,
+    checked: &CheckedUnit,
+    call: &spine::Call,
+    occurrence: &spine::ScalarOccurrence,
+    environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+    cancel: &Cancel,
+) -> Result<spine::BindOutcome, Box<RunRefusal>> {
+    spine::bind_scalar_operands::<UseEmissionBudget>(
+        admitted, models, checked, call, occurrence, environment, cancel,
+    )
+}
+
+/// Compile the clause with its recorded function modes under the ordinary check policy.
+#[implements("FR-098-AC-34")]
+pub fn check_clause(
+    subject: CheckSubject<'_>,
+    options: UnitCheckOptions<'_>,
+    function_modes: Option<&std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
+) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+    use spine::lifecycle::{check_controlled, CheckControls};
+    check_controlled::<UseEmissionBudget>(
+        subject,
+        options,
+        CheckControls { function_modes, ..CheckControls::default() },
+    )
 }
 
 /// Run [`spine::check_with_profile_catalog`] with the package writer.
@@ -169,4 +201,12 @@ pub fn check_native_fences(
     cancel: &Cancel,
 ) -> Result<Staged<NativeFenceReport>, StageFailure<FenceCheckCause>> {
     spine::check_native_fences::<UseEmissionBudget>(request, limits, cancel)
+}
+
+/// Read the replay context from the same fixed-writer operation as the call.
+pub fn run_reading<T>(
+    request: RunRequest<'_>,
+    read: impl FnOnce(&CheckedUnit, &EmittedUnit, &AdmittedModels) -> Result<T, Box<RunRefusal>>,
+) -> Result<(CallOutcome, T), Box<RunRefusal>> {
+    spine::call::run_reading::<UseEmissionBudget, _>(request, read)
 }

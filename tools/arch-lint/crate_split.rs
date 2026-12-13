@@ -135,6 +135,8 @@ struct Classified {
     #[serde(default)]
     widened: Option<String>,
     #[serde(default)]
+    also_called_by: Vec<String>,
+    #[serde(default)]
     test_support: Option<arch_lint::test_support_items::TestSupport>,
     #[serde(default)]
     preexisting_public: Option<widened_items::PreexistingPublic>,
@@ -1702,6 +1704,7 @@ fn widened_problems(root: &Path, policy: &Policy, table: &Table) -> Result<Vec<S
             Some(WidenedRow {
                 item: entry.item.clone(),
                 caller: entry.widened.clone()?,
+                also_called_by: entry.also_called_by.clone(),
             })
         })
         .collect();

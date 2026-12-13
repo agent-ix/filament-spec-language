@@ -1374,8 +1374,7 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-192-AC-4")]
     fn proof_status_preserves_zero_success_through_shared_certification_views() {
-        use std::sync::Arc;
-
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
         use fsl_replay::{Certification, ProofBasis};
 
         // The shared proofs are authored inputs. The consuming cap preserves
@@ -1397,9 +1396,8 @@ mod tests {
                 Some(Certification::Certified)
             );
 
-            let (parts, value) = inline.into_parts();
-            let source = Arc::new(value);
-            let shared = parts.with_value(TerminalValue::Shared(Arc::clone(&source)));
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits { work_units: 1024, output_bytes: 65_536 });
+            let (shared, source) = inline.try_share_value(&mut owner).expect("share the original proof");
             assert_eq!(status(&shared), expected);
             assert_eq!(
                 shared.value().certification(),

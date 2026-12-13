@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! A closed source operation. Only the producer selects the package binding.
+
+use ix_trace_rs::implements;
+use std::collections::BTreeMap;
+
+use filament_exact::Cancel;
+use fsl_package_base::internal::source::ProtocolProvision;
+use fsl_package_base::{
+    CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
+};
+use fsl_semantics::check::{
+    SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal,
+};
+use fsl_semantics::library::LibraryName;
+
+pub(super) mod private {
+    pub trait Bound {
+        fn checked_occurrence(
+            origin: &filament_exact::Origin,
+        ) -> Option<filament_contract_model::CheckedOccurrence>;
+    }
+}
+
+/// A source producer whose closure evidence is consumed by the strict reader.
+/// A foreign implementation cannot be selected for a source compilation.
+///
+/// ```compile_fail,E0277
+/// # use ix_trace_rs::trace;
+/// # use std::collections::BTreeMap;
+/// # use filament_exact::Cancel;
+/// # use fsl_semantics::check::{SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal};
+/// # use fsl_semantics::library::LibraryName;
+/// # use fsl_package_base::{CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection};
+/// # use fsl_package_base::internal::source::ProtocolProvision;
+/// # use fsl_replay_spine::spine::SourceWriter;
+/// struct Foreign;
+/// impl SourceWriter for Foreign {
+///
+///     fn begin(limits: EmitLimits, cancel: &Cancel) -> Self { unreachable!() }
+///
+///     fn prepare(
+///         &mut self,
+///         request: SourcePreparation<'_>,
+///     ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>> { unreachable!() }
+///
+///     fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal { unreachable!() }
+///
+///     fn link(
+///         self,
+///         graph: SourceCheckedGraph,
+///         imports: Vec<Import>,
+///         limits: EmitLimits,
+///     ) -> Result<CheckedPackage, LinkRefusal> { unreachable!() }
+///
+///     fn selection(
+///         source: fsl_foundation::source::provenance::RawSourceRef,
+///         span: fsl_foundation::Span,
+///         clock: filament_contract_model::ClockConfiguration,
+///     ) -> TemporalClockSelection { unreachable!() }
+///
+///     fn dependency(
+///         package: &CheckedPackage,
+///         selections: &[TemporalClockSelection],
+///         limits: EmitLimits,
+///         cancel: &Cancel,
+///     ) -> Result<Emission, EmitRefusal> { unreachable!() }
+///
+///     fn protocols<'a>(
+///         &'a mut self,
+///         package: &'a CheckedPackage,
+///         selections: &[TemporalClockSelection],
+///         limits: EmitLimits,
+///         cancel: &Cancel,
+///         output: &std::sync::OnceLock<(
+///             fsl_semantics::check::SourceUseIdentity,
+///             fsl_package_base::EmittedPackage,
+///         )>,
+///     ) -> Result<ProtocolProvision<'a>, EmitRefusal> { unreachable!() }
+///
+///     fn dependencies(
+///         package: &CheckedPackage,
+///         limits: EmitLimits,
+///         admitted: Option<&fsl_package_read::AdmittedPackages>,
+///     ) -> Result<BTreeMap<LibraryName, Emission>, fsl_package_read::ImportViewRefusal> { unreachable!() }
+/// }
+/// #[trace("FR-1051-AC-4")]
+/// fn caller() {
+///     fn requires_writer<W: fsl_replay_spine::spine::SourceWriter>() {}
+///     requires_writer::<Foreign>();
+/// }
+/// ```
+///
+/// Producer operations needed during source compilation. One value owns the
+/// original source-use allowance from preparation through linking. The caller
+/// supplies the model inputs, evaluator, checking mode, bounds and cancellation.
+pub trait SourceWriter: Sized + private::Bound {
+    /// Start one operation with the specified allowance.
+    fn begin(limits: EmitLimits, cancel: &Cancel) -> Self;
+
+    /// Prepare the declarations under this operation's budget.
+    fn prepare(
+        &mut self,
+        request: SourcePreparation<'_>,
+    ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>>;
+
+    /// Preserve the original cause of a refused capture.
+    fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal;
+
+    /// Consume the owner when linking its checked graph and imports.
+    fn link(
+        self,
+        graph: SourceCheckedGraph,
+        imports: Vec<Import>,
+        limits: EmitLimits,
+    ) -> Result<CheckedPackage, LinkRefusal>;
+
+    /// Configure one source declaration under the producer's clock profile.
+    fn selection(
+        source: fsl_foundation::source::provenance::RawSourceRef,
+        span: fsl_foundation::Span,
+        clock: filament_contract_model::ClockConfiguration,
+    ) -> TemporalClockSelection;
+
+    /// Continue a dependency's original prepared operation.
+    fn dependency(
+        package: &CheckedPackage,
+        selections: &[TemporalClockSelection],
+        limits: EmitLimits,
+        cancel: &Cancel,
+    ) -> Result<Emission, EmitRefusal>;
+
+    /// Emit protocol evidence under an independent caller allowance.
+    fn protocols<'a>(
+        &'a mut self,
+        package: &'a CheckedPackage,
+        selections: &[TemporalClockSelection],
+        limits: EmitLimits,
+        cancel: &Cancel,
+        output: &std::sync::OnceLock<(
+            fsl_semantics::check::SourceUseIdentity,
+            fsl_package_base::EmittedPackage,
+        )>,
+    ) -> Result<ProtocolProvision<'a>, EmitRefusal>;
+
+    /// Supply the missing dependency emissions for an independent reader.
+    fn dependencies(
+        package: &CheckedPackage,
+        limits: EmitLimits,
+        admitted: Option<&fsl_package_read::AdmittedPackages>,
+    ) -> Result<BTreeMap<LibraryName, Emission>, fsl_package_read::ImportViewRefusal>;
+}
+
+#[cfg(any(test, feature = "fsl-package"))]
+impl private::Bound for fsl_package::UseEmissionBudget {
+    #[implements("FR-367-AC-5")]
+    fn checked_occurrence(
+        origin: &filament_exact::Origin,
+    ) -> Option<filament_contract_model::CheckedOccurrence> {
+        fsl_package::checked_occurrence(origin)
+    }
+}
+
+#[cfg(any(test, feature = "fsl-package"))]
+impl SourceWriter for fsl_package::UseEmissionBudget {
+    fn begin(limits: EmitLimits, cancel: &Cancel) -> Self {
+        Self::new(limits, cancel)
+    }
+
+    fn prepare(
+        &mut self,
+        request: SourcePreparation<'_>,
+    ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>> {
+        self.prepare(request)
+    }
+
+    fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
+        Self::source_refusal(refusal)
+    }
+
+    fn link(
+        self,
+        graph: SourceCheckedGraph,
+        imports: Vec<Import>,
+        limits: EmitLimits,
+    ) -> Result<CheckedPackage, LinkRefusal> {
+        self.link(graph, imports, limits)
+    }
+
+    fn selection(
+        source: fsl_foundation::source::provenance::RawSourceRef,
+        span: fsl_foundation::Span,
+        clock: filament_contract_model::ClockConfiguration,
+    ) -> TemporalClockSelection {
+        Self::selection(source, span, clock)
+    }
+
+    fn dependency(
+        package: &CheckedPackage,
+        selections: &[TemporalClockSelection],
+        limits: EmitLimits,
+        cancel: &Cancel,
+    ) -> Result<Emission, EmitRefusal> {
+        Self::dependency(package, selections, limits, cancel)
+    }
+
+    fn protocols<'a>(
+        &'a mut self,
+        package: &'a CheckedPackage,
+        selections: &[TemporalClockSelection],
+        limits: EmitLimits,
+        cancel: &Cancel,
+        output: &std::sync::OnceLock<(
+            fsl_semantics::check::SourceUseIdentity,
+            fsl_package_base::EmittedPackage,
+        )>,
+    ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
+        self.protocols(package, selections, limits, cancel, output)
+    }
+
+    fn dependencies(
+        package: &CheckedPackage,
+        limits: EmitLimits,
+        admitted: Option<&fsl_package_read::AdmittedPackages>,
+    ) -> Result<BTreeMap<LibraryName, Emission>, fsl_package_read::ImportViewRefusal> {
+        Self::dependencies(package, limits, admitted)
+    }
+}

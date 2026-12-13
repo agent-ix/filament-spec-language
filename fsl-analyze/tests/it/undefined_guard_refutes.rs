@@ -212,7 +212,7 @@ fn zone_refutation_settles_refuted_after_replay() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Refuted
     ));
 }

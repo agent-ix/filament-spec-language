@@ -46,22 +46,8 @@ pub use fsl_package_base::{
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
-/// A source producer whose closure evidence is consumed by the strict reader.
-pub trait SourceWriter:
-    fsl_package_base::internal::source::SourceWriter<
-        Admitted = fsl_package_read::AdmittedPackages,
-        ClosureError = fsl_package_read::ImportViewRefusal,
-    >
-{
-}
-
-impl<W> SourceWriter for W where
-    W: fsl_package_base::internal::source::SourceWriter<
-        Admitted = fsl_package_read::AdmittedPackages,
-        ClosureError = fsl_package_read::ImportViewRefusal,
-    >
-{
-}
+mod writer;
+pub use writer::SourceWriter;
 
 pub mod call_requirements;
 pub mod call_site;
@@ -121,7 +107,6 @@ pub use relationships::{
     unknown_snapshot_relationship, RelationshipSelection,
 };
 mod subject;
-pub(crate) use crate::limits::spine_limits::ExternalPackageBytes;
 pub use crate::outcome::front_end_values::ParseReport;
 pub use fsl_replay_base::spine::protocol_structure::vocabulary::StructureError;
 #[cfg(feature = "test-support")]
@@ -276,7 +261,7 @@ pub use call::{
     WireArgument, DEFAULT_LIVE_OCCURRENCES,
 };
 #[cfg(test)]
-pub(crate) use call::{run_compiled, CallSources};
+pub(crate) use call::run_compiled;
 pub(crate) use call::{run_reading, run_reading_with_policy, CallEmissionPolicy};
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{

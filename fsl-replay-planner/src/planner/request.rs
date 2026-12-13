@@ -36,7 +36,8 @@ use super::result_pair::retain_original;
 use super::settle::Budget;
 use fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES;
 use fsl_replay_base::outcome::label::ItemLabel;
-use fsl_replay_base::proof_result::{child, Certification, TerminalRecord, TerminalValue};
+use fsl_replay_settle::TerminalRecord;
+use fsl_replay_base::proof_result::{child, Certification, TerminalValue};
 
 /// The request format.
 pub const FORMAT: &str = "filament.planner-settlement/v1";

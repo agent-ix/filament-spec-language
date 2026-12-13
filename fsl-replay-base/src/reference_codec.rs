@@ -469,8 +469,11 @@ impl ReferenceScope<'_, '_, '_, '_> {
 /// Internal operations on [`ReferenceScope`] used by higher replay layers.
 #[doc(hidden)]
 pub trait ReferenceScopeExt: Sized {
-    /// Retain a complete carrier already charged by the zone writer.
-    fn retain_charged_value(&mut self, value: Value) -> Result<ReferenceOutput, ReferenceCodecError>;
+    /// Complete one outer canonical admission before retaining the carrier.
+    fn retain_carrier<E: From<ReferenceCodecError>>(
+        &mut self,
+        build: impl FnOnce(&mut Self) -> Result<Value, E>,
+    ) -> Result<ReferenceOutput, E>;
     fn resource_work(&mut self, units: usize) -> Result<(), ReferenceCodecError>;
     fn resource_reserve(&mut self, bytes: usize) -> Result<(), ReferenceCodecError>;
     fn resource_text(&mut self, text: &str) -> Result<String, ReferenceCodecError>;
@@ -529,8 +532,15 @@ pub trait ReferenceScopeExt: Sized {
 
 impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
     #[implements("FR-277-AC-14")]
-    fn retain_charged_value(&mut self, value: Value) -> Result<ReferenceOutput, ReferenceCodecError> {
-        self.retain_value(value)
+    fn retain_carrier<E: From<ReferenceCodecError>>(
+        &mut self,
+        build: impl FnOnce(&mut Self) -> Result<Value, E>,
+    ) -> Result<ReferenceOutput, E> {
+        // Even a nested writer must pay for a separately retained carrier.
+        let depth = std::mem::take(&mut self.carrier_depth);
+        let value = self.carrier(build);
+        self.carrier_depth = depth;
+        self.retain_value(value?).map_err(Into::into)
     }
 
     fn resource_work(&mut self, units: usize) -> Result<(), ReferenceCodecError> {

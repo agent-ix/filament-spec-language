@@ -496,7 +496,7 @@ fn settled_non_zeno(
         },
     )
     .expect("the fixture native construction succeeds");
-    record.non_zeno
+    record.non_zeno()
 }
 
 /// FR-235-AC-7: every record EN-6 settles on its liveness product states

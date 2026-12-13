@@ -14,7 +14,7 @@ bench-counters = []
 
 [dependencies]
 fsl-replay-base = { workspace = true }
-fsl-replay-spine = { workspace = true }
+fsl-replay-spine = { workspace = true, features = ["fsl-package"] }
 fsl-replay-certificate-check = { workspace = true }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 filament-exact = { workspace = true }

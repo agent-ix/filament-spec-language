@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Capture native item accounting from original reports before output projection.
 
-use fsl_foundation::budget::OutputAdmission;
-use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 
@@ -16,44 +15,6 @@ pub fn update(
             *accounting = Err(error);
         }
     }
-}
-
-#[implements("FR-621-AC-37")]
-/// Copy a model-check record's depth, limits, warnings, and selected method.
-pub fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
-    accounting: &mut ItemAccounting,
-    model: &fsl_replay_base::model_check::settle::record::ModelCheckRecord<T, D>,
-    method: AccountingMethod,
-    output_owner: &mut OutputAdmission,
-) -> Result<(), AccountingError> {
-    accounting.set_method(method, model.depth)?;
-    if let Some(reached) = model.limit_reached {
-        if !matches!(
-            reached.limit,
-            ModelCheckLimit::EvaluationMeter { .. }
-        ) {
-            accounting.mark_reached(reached.limit.as_str())?;
-        }
-    }
-    if let Some(memory) = model.memory_bound {
-        accounting.set_limit(memory.bound.member.as_str(), memory.bound.value)?;
-        if memory.reached {
-            accounting.mark_reached(memory.bound.member.as_str())?;
-        }
-    }
-    if let Some(instances) = model.instance_bound {
-        accounting.set_limit(fsl_replay_base::proof_result::InstanceBound::MEMBER, instances.bound.value)?;
-        if instances.reached {
-            accounting.mark_reached(fsl_replay_base::proof_result::InstanceBound::MEMBER)?;
-        }
-    }
-    for hint in &model.hints {
-        accounting.push_warning_once(
-            fsl_replay_base::proof_result::RecordedWarning::StrongFairnessWouldExclude(hint.clone()),
-            output_owner,
-        )?;
-    }
-    Ok(())
 }
 
 #[implements("FR-621-AC-37")]

@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
 
+//! A consumed record cannot be reassembled with a different verdict.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! use fsl_foundation::{BackendId, RequestIndex};
+//! use fsl_replay::{TerminalRecord, TerminalValue};
+//! #[trace("FR-289-AC-3")]
+//! fn replace_verdict() {
+//!     let _: TerminalRecord = TerminalRecord::failed(RequestIndex::new(0), BackendId::new("engine"))
+//!         .into_parts().0.with_value(TerminalValue::Refuted);
+//! }
+//! ```
+//!
 //! `fsl-replay`: the ADR-011 §6.1 layer **6** crate (ADR-011 §7.3
 //! X-10) -- the CG-facing replay facade (ADR-011 §6.1, ADR-013 O-24 to
 //! O-27, C-13). It depends on layers 1 to 5, F and K, as §6.1 allows.
@@ -589,7 +602,7 @@ pub use reference_budget::NormalizationReferenceBudget;
 #[path = "../../examples/config-version/spine_unit.rs"]
 mod reference_fixture;
 #[cfg(not(test))]
-use fsl_replay_spine::application;
+use fsl_replay_engine::application;
 pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
 pub use outcome::{
@@ -730,7 +743,7 @@ pub use fsl_replay_spine::source_inventory;
 /// Source operations and higher replay operations at the public facade.
 pub mod spine {
     pub use fsl_replay_engine::spine::{
-        admission_evidence, check, check_units, check_with_profile_catalog, package,
+        admission_evidence, bind_scalar_operands, check, check_units, check_with_profile_catalog, package,
         package_with_temporal_selections, request_available_package_selections,
         request_check_selections, request_model_selections, request_package_selections, run,
     };
@@ -740,7 +753,7 @@ pub mod spine {
     pub use fsl_replay_spine::spine::package_with_temporal_selections_and_probe;
     pub use fsl_replay_spine::spine::{
         admit_canonical_value_form, admit_parsed_unit_list,
-        bind_scalar_operands, canonical_function_arguments,
+        canonical_function_arguments,
         classify_clause_run, classify_compile, classify_refusal,
         core_vocabulary, default_accounting, effective_form, extension_forms,
         from_source_diagnostic, invalid_snapshot_relationship_identity, item_run_disposition_value,
@@ -874,7 +887,7 @@ pub mod spine {
     #[cfg(test)]
     mod lifecycle {
         #[cfg(test)]
-        use fsl_replay_base::limits::spine_limits::{ExternalPackageBytes, PackageEmissionLimits};
+        use fsl_replay_base::limits::spine_limits::PackageEmissionLimits;
         pub(super) use fsl_replay_spine::spine::lifecycle::*;
         #[cfg(test)]
         use fsl_semantics::library::extension::HeldExtensions;
@@ -929,13 +942,12 @@ pub mod spine {
     #[cfg(test)]
     pub(crate) use crate::composition_fixture::{compose, compose_in_mode, composed_declaration, ComposeModes, ComposedUnit};
     pub(crate) use fsl_replay_base::{
-        limits::spine_limits::ExternalPackageBytes,
         outcome::label::kernel_undefined_reason,
         result::wire::temporal::{replay_locus_wire, replay_outcome_wire, ReasonWire},
         result::wire::fairness::fairness_wire,
     };
     pub(crate) use fsl_replay_spine::spine::{
-        call::{convert_outcome, run_reading},
+        call::convert_outcome,
         lifecycle::{
             check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
         },
@@ -944,7 +956,7 @@ pub mod spine {
     };
     #[cfg(test)]
     pub(crate) use fsl_replay_spine::spine::{
-        call::{run_compiled, CallSources},
+        call::run_compiled,
     };
 }
 use fsl_replay_spine::spine_eval_api;
@@ -1088,7 +1100,7 @@ pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
-pub use fsl_replay_spine::application::{
+pub use fsl_replay_engine::application::{
     ApplicationBeginRefusal, ApplicationEnvironment, ApplicationRegistry, CallableLookupRefusal,
     CallableSelection, CheckedApplicationProgress, CheckedApplicationSession,
     CheckedClosureCompilation, CheckedClosureHandle, ClosureOwnerRefusal, NestedCallOccurrence,
@@ -1156,9 +1168,10 @@ pub use fsl_foundation::{InvalidQualifiedName, QualifiedName};
 pub use fsl_replay_spine::spine::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
+pub use fsl_replay_settle::hybrid_plugin_proof_record;
 pub use hybrid::{
     check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
-    hybrid_plugin_proof_record, settle_hybrid_candidates, AdmittedHybridProcessItem,
+    settle_hybrid_candidates, AdmittedHybridProcessItem,
     AdmittedHybridProcessRequest, BudgetRefusal, CertificateRecord, CertificateStatus,
     HybridAnswer, HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule,
     HybridPlanSolveRequest, HybridPlanVerdict, HybridProcessDependency,
@@ -1303,7 +1316,7 @@ pub use model_check::replay::{
     ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
     ProtocolTraceSubject, StrongFairnessHint,
 };
-pub use fsl_replay_base::model_check::settle::record::ModelCheckRecord;
+pub use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
 pub use model_check::settle::{
     cancelled_model_terminal, model_terminal, model_terminal_with_owner,
     move_model_diagnostics_to_terminal, retain_model_terminal, settle_model_check,
@@ -1407,7 +1420,7 @@ pub use crate::proof_result::cross_check_vocabulary::CrossCheckRefusal;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckRun;
 pub use crate::proof_result::cross_check_vocabulary::CrossCheckVerdict;
 pub use crate::proof_result::cross_check_vocabulary::SmtCrossCheckTool;
-pub use exact_probabilistic::{
+pub use crate::probability_certificate::witness::{
     ProbabilisticCounterexample, ProbabilitySubsystemCertificate, ProbabilityUndefinedWitness,
     ProbabilityWitnessPath, ProbabilityWitnessStep,
 };

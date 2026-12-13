@@ -44,7 +44,7 @@ fn capture(
         model_parameters(&mut accounting, protocol, output_owner)?;
     }
     if let Some(zone) = record.zone_check.as_deref() {
-        super::super::accounting::reached(&mut accounting, zone.limit_reached)?;
+        super::super::accounting::reached(&mut accounting, zone.limit_reached())?;
     }
     if let Some(terminal) = terminal {
         record_fingerprint_collision(&mut accounting, terminal)?;
@@ -185,7 +185,7 @@ pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
     } else {
         exploration_method(&model.value)
     };
-    super::super::accounting::model_metadata(accounting, model, method, output_owner)
+    model_metadata(accounting, model, method, output_owner)
 }
 
 /// Account for a graph result with its adapter-side terminal-value reading.
@@ -291,6 +291,44 @@ pub(crate) fn zone_limits(
         ("max_zone_bytes", limits.max_zone_bytes),
     ] {
         accounting.set_limit(name, value)?;
+    }
+    Ok(())
+}
+
+#[implements("FR-621-AC-37")]
+/// Copy a model-check record's depth, limits, warnings, and selected method.
+pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
+    accounting: &mut ItemAccounting,
+    model: &fsl_replay::ModelCheckRecord<T, D>,
+    method: AccountingMethod,
+    output_owner: &mut OutputAdmission,
+) -> Result<(), AccountingError> {
+    accounting.set_method(method, model.depth)?;
+    if let Some(reached) = model.limit_reached {
+        if !matches!(
+            reached.limit,
+            fsl_replay::ModelCheckLimit::EvaluationMeter { .. }
+        ) {
+            accounting.mark_reached(reached.limit.as_str())?;
+        }
+    }
+    if let Some(memory) = model.memory_bound {
+        accounting.set_limit(memory.bound.member.as_str(), memory.bound.value)?;
+        if memory.reached {
+            accounting.mark_reached(memory.bound.member.as_str())?;
+        }
+    }
+    if let Some(instances) = model.instance_bound {
+        accounting.set_limit(fsl_replay::InstanceBound::MEMBER, instances.bound.value)?;
+        if instances.reached {
+            accounting.mark_reached(fsl_replay::InstanceBound::MEMBER)?;
+        }
+    }
+    for hint in &model.hints {
+        accounting.push_warning_once(
+            fsl_replay::RecordedWarning::StrongFairnessWouldExclude(hint.clone()),
+            output_owner,
+        )?;
     }
     Ok(())
 }

@@ -33,8 +33,6 @@ pub enum NativeConstructionFailure {
 pub trait NativeConstructionFailureExt: Sized {
     /// Read the evaluator's outcome into this record.
     fn from_outcome(outcome: crate::spine_eval_api::ClauseOutcome) -> Self;
-    /// The hollow value left where a failure was moved out; never emitted.
-    fn hollow() -> Self;
 }
 
 impl NativeConstructionFailureExt for NativeConstructionFailure {
@@ -49,9 +47,6 @@ impl NativeConstructionFailureExt for NativeConstructionFailure {
             },
             other => Self::Other(format!("{other:?}")),
         }
-    }
-    fn hollow() -> Self {
-        Self::Other(String::new())
     }
 }
 

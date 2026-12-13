@@ -22,9 +22,10 @@ use fsl_replay_base::statistical::vocabulary::{
 };
 use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_replay_base::proof_result::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{
-    InconclusiveCause, StatisticalRequestRefusal, TerminalRecord, TerminalValue,
+    InconclusiveCause, StatisticalRequestRefusal, TerminalValue,
     UnavailabilityCause,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;

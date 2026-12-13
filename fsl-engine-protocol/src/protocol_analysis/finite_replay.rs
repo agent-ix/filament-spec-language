@@ -32,7 +32,6 @@ use fsl_replay_base::model_check::counterexample::{
 use fsl_replay_base::model_check::item::ModelCheckItem;
 use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
 use fsl_replay_base::model_check::replay::vocabulary::ProtocolTraceSubject;
-use fsl_replay_base::model_check::settle::record::ModelCheckRecord;
 use fsl_replay_base::outcome::counterexample::ProtocolWire;
 use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
 use fsl_replay_base::target::{ReplayTargetMembers, RequestTargetWire};
@@ -904,24 +903,24 @@ impl<'a> ReplaySubject<'a, '_> {
 /// A refuted `finite-replay` claim settled as an EN-1 record over the
 /// protocol subject: the record carries the counterexample and its replay.
 #[derive(Debug)]
-pub struct RefutedClaim {
-    pub record: Box<ModelCheckRecord<ProtocolTransition>>,
+pub struct RefutedClaim<R> {
+    pub record: Box<R>,
     pub subject: Option<ProtocolWire>,
 }
 
 /// FR-941's reading of a formula claim, beside the terminal record its kind
 /// settles.
 #[derive(Debug)]
-pub struct ClaimReport {
+pub struct ClaimReport<R> {
     /// The number of steps replayed.
     pub steps: u64,
     /// The deciding clause's reading: `holds`, or the evaluator's result.
     pub evaluation: Result<TemporalOutcome, TemporalRefusal>,
     /// The refutation, for a violated or undefined reading.
-    pub refuted: Option<RefutedClaim>,
+    pub refuted: Option<RefutedClaim<R>>,
 }
 
-impl ClaimReport {
+impl<R> ClaimReport<R> {
     /// The original replayed step count.
     pub fn steps(&self) -> u64 {
         self.steps
@@ -931,7 +930,7 @@ impl ClaimReport {
         &self.evaluation
     }
     /// Borrow the original native refutation, when present.
-    pub fn refuted_record(&self) -> Option<&ModelCheckRecord<ProtocolTransition>> {
+    pub fn refuted_record(&self) -> Option<&R> {
         self.refuted.as_ref().map(|refuted| refuted.record.as_ref())
     }
     /// Borrow the original protocol subject of a native refutation.
@@ -943,7 +942,7 @@ impl ClaimReport {
 }
 
 /// What a `finite-replay` item reports.
-pub enum FiniteReplayReport {
+pub enum FiniteReplayReport<R> {
     /// Every step replayed: the number of steps.
     Replayed(u64),
     /// The trace is declined `invalid-input` with the `invalid_runtime_input`
@@ -960,12 +959,12 @@ pub enum FiniteReplayReport {
     },
     /// A required clause was read over the replayed behaviour (FR-941
     /// "Formula claims").
-    Claim(Box<ClaimReport>),
+    Claim(Box<ClaimReport<R>>),
     /// A protocol expression was undefined at a replayed state (FR-941
     /// "Undefined steps"): the refutation, and where the expression is.
     UndefinedStep {
         /// The refutation.
-        refuted: Box<RefutedClaim>,
+        refuted: Box<RefutedClaim<R>>,
         /// `{position, state_key, locus, node}` of the undefined expression.
         at: Value,
     },
@@ -1003,6 +1002,10 @@ pub struct FiniteReplayMaterializationResult<R> {
 /// Analyzer-owned document work injected at the finite-replay boundary.
 /// Requests and results contain only protocol/replay domain types.
 pub trait FiniteReplayMaterializer {
+    /// A settlement owned by the calling adapter.
+    type Record;
+    /// The replayed counterexample retained by the settlement, if present.
+    fn counterexample(record: &Self::Record) -> Option<&TemporalCounterexample<ProtocolTransition>>;
     /// The higher owner's unprojected native temporal evaluation.
     type Evaluation;
     /// The complete native replay value passed unchanged to settlement.
@@ -1046,7 +1049,7 @@ pub trait FiniteReplayMaterializer {
             &TemporalCounterexample<ProtocolTransition>,
             &mut fsl_foundation::budget::OutputAdmission,
         ) -> Self::Replay,
-    ) -> Result<ModelCheckRecord<ProtocolTransition>, Self::SettlementError>;
+    ) -> Result<Self::Record, Self::SettlementError>;
 
     fn materialize(
         &mut self,
@@ -1106,7 +1109,7 @@ impl Run<'_, '_> {
         ) -> Option<
             fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
         >,
-    ) -> Result<RefutedClaim, ReplayFault<A::SettlementError>> {
+    ) -> Result<RefutedClaim<A::Record>, ReplayFault<A::SettlementError>> {
         let subject = self.subject.subject::<A::SettlementError>(over.clone())?;
         let roles: Vec<(String, String)> = subject
             .roles
@@ -1234,7 +1237,7 @@ impl Run<'_, '_> {
         }
         let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
         let on_each = self.protocol_activates_on_each();
-        let wire = record.counterexample.as_ref().and_then(|_| {
+        let wire = A::counterexample(&record).and_then(|_| {
             over_reference(self.subject.simulation(), self.protocol.name(), &over).map(|over| {
                 ProtocolWire {
                     protocol: self.protocol.name().to_owned(),
@@ -1256,11 +1259,11 @@ impl Run<'_, '_> {
     }
 }
 
-fn replay_declined(
+fn replay_declined<R>(
     cause: &'static str,
     position: Option<usize>,
     path: Option<String>,
-) -> FiniteReplayReport {
+) -> FiniteReplayReport<R> {
     FiniteReplayReport::Declined {
         cause,
         position,
@@ -1281,7 +1284,7 @@ pub fn replay_trace<A: FiniteReplayMaterializer>(
     ) -> Option<
         fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
     >,
-) -> Result<FiniteReplayReport, ReplayFault<A::SettlementError>> {
+) -> Result<FiniteReplayReport<A::Record>, ReplayFault<A::SettlementError>> {
     let subject = run.subject;
     Ok(match subject.replay::<A>(trace)? {
         ReplayVerdict::Replayed(steps) => {
@@ -1445,7 +1448,7 @@ impl<'a> PackageFiniteReplay<'a> {
         ) -> Option<
             fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
         >,
-    ) -> Result<RefutedClaim, ReplayFault<A::SettlementError>> {
+    ) -> Result<RefutedClaim<A::Record>, ReplayFault<A::SettlementError>> {
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
         let clause = match required {
@@ -1605,9 +1608,7 @@ impl<'a> PackageFiniteReplay<'a> {
             .into());
         }
         let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
-        let wire = record
-            .counterexample
-            .as_ref()
+        let wire = A::counterexample(&record)
             .and_then(|_| over_reference(self.simulation(), &trace.protocol, &trace.over))
             .map(|over| ProtocolWire {
                 protocol: trace.protocol,
@@ -1642,7 +1643,7 @@ pub fn package_replay_trace<'a, A: FiniteReplayMaterializer>(
     ) -> Option<
         fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
     >,
-) -> Result<FiniteReplayReport, ReplayFault<A::SettlementError>> {
+) -> Result<FiniteReplayReport<A::Record>, ReplayFault<A::SettlementError>> {
     let input = run.package.input();
     let binding = &run.binding;
     let limits = &run.limits;

@@ -18,7 +18,7 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::TerminalValue::{Incomplete, IncompleteShared};
 use fsl_replay::{
-    closed_form_analysis, task_set_refusal_cause, task_set_refusal_code, ClosedFormAnalysis,
+    task_set_refusal_cause, task_set_refusal_code, ClosedFormAnalysis,
     ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, DeclineCode, MissEvidence,
     ProofRefusalCause, QualifiedName, ScheduleSubject, TaskSetRefusal, TerminalValue,
 };
@@ -202,7 +202,7 @@ pub(super) fn settle_analyzed(
                 Category::Success,
                 TerminalValue::Proved {
                     basis: ProofBasis::ClosedForm {
-                        analysis: closed_form_analysis(subject),
+                        analysis: admission::analysis(subject),
                     },
                     certification: Certification::Certified,
                 },

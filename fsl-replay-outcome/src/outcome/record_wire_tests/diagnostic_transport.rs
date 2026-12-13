@@ -5,6 +5,7 @@ use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_settle::settle::cross_check::TerminalRecordCrossCheck;
 use fsl_replay_base::proof_result::diagnostic_transport_tests::{grant, source, with_stop};
 use fsl_replay_base::proof_result::*;
+use fsl_replay_settle::TerminalRecord;
 use filament_exact::CancelCause;
 use fsl_foundation::budget::VerdictCancellation;
 use fsl_foundation::budget::{DiagnosticCause, DiagnosticStop, DiagnosticWarningStream};
@@ -224,7 +225,7 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
 fn cross_check_reconstruction_keeps_stream_and_genuine_verdict_phase_authority() {
     let cancel = filament_exact::Cancel::new();
     let snapshot = VerdictCancellation::capture(&cancel);
-    let record = with_stop(DiagnosticStop::Budget(
+    let record: TerminalRecord = with_stop(DiagnosticStop::Budget(
         fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline),
     ))
     .with_verdict_cancellation(snapshot);

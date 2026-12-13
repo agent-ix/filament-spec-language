@@ -31,7 +31,8 @@ use fsl_replay_spine::spine::call_requirements::{
     associate, package_name_of, CallRequirement, CallRequirements,
 };
 use fsl_replay_spine::spine::compile::CompileUnit;
-use fsl_replay_spine::spine::call::{run_reading, Call, CallOutcome, RunRefusal, RunRequest};
+use fsl_replay_engine::spine::run_reading;
+use fsl_replay_spine::spine::call::{Call, CallOutcome, RunRefusal, RunRequest};
 use fsl_replay_spine::spine::DependencyInput;
 use fsl_replay_base::witness::CanonicalAssignment;
 
@@ -294,7 +295,7 @@ fn run_with_replay_context_using_allocator(
     let run_token = allocator
         .next()
         .ok_or_else(|| Box::new(RunRefusal::RunTokenExhausted))?;
-    let (outcome, (members, context, package_id)) = run_reading::<fsl_package::UseEmissionBudget, _>(
+    let (outcome, (members, context, package_id)) = run_reading(
         RunRequest::new(
             unit,
             packages,
@@ -355,7 +356,8 @@ mod tests {
     use fsl_replay_spine::spine::{self, default_accounting, ParseRequest};
     use fsl_replay_base::witness::WitnessValue;
     use fsl_replay_base::bounds::ReplayLimits;
-    use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue};
+    use crate::TerminalRecord;
+    use fsl_replay_base::proof_result::{TerminalValue};
     use fsl_foundation::SettingLimits;
     use ix_trace_rs::trace;
 
@@ -445,11 +447,6 @@ mod tests {
         let outcome = fsl_replay_spine::spine::call::run_compiled(
             checked,
             models,
-            fsl_replay_spine::spine::call::CallSources {
-                package_name: "fixture",
-                packages: &packages,
-                model_limits: limits.spine.model,
-            },
             call,
             emitted,
             &ObjectEnvironment::default(),

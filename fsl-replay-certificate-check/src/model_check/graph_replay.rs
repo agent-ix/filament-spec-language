@@ -127,7 +127,7 @@ pub fn preflight_graph<'a>(
 /// fn replace_graph<'a>(
 ///     mut input: GraphInput<'a>,
 ///     other: GraphInput<'a>,
-///     package: &CheckedPackage,
+///     package: &fsl_replay_certificate_check::execute::recompile::Recompiled,
 /// ) {
 ///     input.compilation = other.compilation;
 ///     let _ = check_graph(input, package);
@@ -137,8 +137,9 @@ pub fn preflight_graph<'a>(
 #[implements("FR-1051-AC-4", "FR-1051-AC-20")]
 pub fn check_graph(
     input: GraphInput<'_>,
-    package: &fsl_package_base::CheckedPackage,
+    compiled: &crate::execute::recompile::Recompiled,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    let package = compiled.package_for(&input.compilation.0)?;
     let GraphInput {
         subject,
         provision,

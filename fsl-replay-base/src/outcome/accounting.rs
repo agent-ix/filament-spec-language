@@ -873,8 +873,8 @@ impl ItemAccounting {
     /// # Errors
     /// Returns an exact-index or applicability violation.
     #[implements("FR-621-AC-37")]
-    pub fn from_terminal(
-        record: &crate::proof_result::TerminalRecord,
+    pub fn from_terminal<A>(
+        record: &crate::proof_result::TerminalStorage<A>,
     ) -> Result<Self, AccountingError> {
         if retained_warning_count(record) != 0 {
             return Err(AccountingError::OutputOwnerRequired);
@@ -887,8 +887,8 @@ impl ItemAccounting {
     /// # Errors
     /// Preserves the original output denial or accounting identity refusal.
     #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
-    pub fn from_terminal_using(
-        record: &crate::proof_result::TerminalRecord,
+    pub fn from_terminal_using<A>(
+        record: &crate::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, AccountingError> {
         Self::admit_warning_views(record, owner)?;
@@ -900,19 +900,19 @@ impl ItemAccounting {
 /// Internal operations on [`ItemAccounting`] used by higher replay layers.
 #[doc(hidden)]
 pub trait ItemAccountingExt: Sized {
-    fn admit_warning_views(
-        record: &crate::proof_result::TerminalRecord,
+    fn admit_warning_views<A>(
+        record: &crate::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(), AccountingError>;
-    fn from_admitted_terminal(
-        record: &crate::proof_result::TerminalRecord,
+    fn from_admitted_terminal<A>(
+        record: &crate::proof_result::TerminalStorage<A>,
     ) -> Result<Self, AccountingError>;
 }
 
 impl ItemAccountingExt for ItemAccounting {
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
-    fn admit_warning_views(
-        record: &crate::proof_result::TerminalRecord,
+    fn admit_warning_views<A>(
+        record: &crate::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(), AccountingError> {
         let count = retained_warning_count(record);
@@ -932,8 +932,8 @@ impl ItemAccountingExt for ItemAccounting {
         Ok(())
     }
     #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
-    fn from_admitted_terminal(
-        record: &crate::proof_result::TerminalRecord,
+    fn from_admitted_terminal<A>(
+        record: &crate::proof_result::TerminalStorage<A>,
     ) -> Result<Self, AccountingError> {
         let settlement = if record.settled_by_disposition() {
             AccountingSettlement::Disposition

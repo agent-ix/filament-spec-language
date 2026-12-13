@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod certificate;
+pub mod application;
 pub mod compile_entry;
 pub mod composite;
 pub mod execute;

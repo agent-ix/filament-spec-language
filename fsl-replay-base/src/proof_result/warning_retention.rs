@@ -114,9 +114,9 @@ impl RecordWarnings {
     /// Move an owned legacy warning list, or forward its already admitted source.
     /// No retained native transition is copied by the shared route.
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
-    pub(crate) fn attach_to_terminal(self, terminal: TerminalRecord) -> TerminalRecord {
+    pub(super) fn into_terminal_warnings(self) -> TerminalWarnings {
         match self.0 {
-            Storage::Owned(warnings) => terminal.with_warnings(
+            Storage::Owned(warnings) => TerminalWarnings::Owned(
                 warnings
                     .into_iter()
                     .map(|warning| {
@@ -128,7 +128,7 @@ impl RecordWarnings {
                     })
                     .collect(),
             ),
-            Storage::Shared(source) => terminal.with_retained_warnings(source),
+            Storage::Shared(source) => TerminalWarnings::Retained(source),
         }
     }
 }

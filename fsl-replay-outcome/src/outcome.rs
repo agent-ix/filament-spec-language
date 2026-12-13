@@ -151,10 +151,11 @@ use fsl_replay_base::outcome::spine_stage::SpineStage;
 use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_base::proof_result::settling::{proof_source, take_load_buffering_diagnostics};
 use fsl_replay_base::proof_result::verdict_label::ResultLabel;
+use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, CrossCheck, CrossCheckVerdict, DeclineCode, InconclusiveCause, InstanceBound,
     ProofBasis, ReportedInconclusiveCause, SettlementBasis, StaleIdentity, SymmetryBrokenCause,
-    TerminalRecord, TerminalValue, UnavailabilityCause, WeakAccessFailure,
+    TerminalValue, UnavailabilityCause, WeakAccessFailure,
     PROOF_NOT_CERTIFIED_KIND,
 };
 use fsl_replay_base::result::wire::temporal::ReasonWire;
