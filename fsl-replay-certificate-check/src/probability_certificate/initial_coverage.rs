@@ -8,8 +8,6 @@ pub trait InitialCoverage {
     fn initial_values(&self) -> Option<&[(u32, Option<Rational>)]>;
     fn initial_bindings(&self) -> Option<&[Option<ObjectReference>]>;
     fn initial_instances(&self) -> Option<&[Option<ObjectReference>]>;
-    /// Whether the checker retained one value for every unconditional initial root.
-    fn covers_every_root(&self) -> bool;
     fn initial_entries_match(&self, entries: &[crate::ExactEntry]) -> bool;
 }
 
@@ -31,13 +29,6 @@ impl InitialCoverage for ExactProbabilityAcceptance {
         self.initial_values
             .as_ref()
             .and_then(|coverage| coverage.instances.as_deref())
-    }
-
-    #[implements("FR-1042-AC-36", "FR-203-AC-24")]
-    fn covers_every_root(&self) -> bool {
-        self.initial_values
-            .as_ref()
-            .is_some_and(|coverage| coverage.instances.is_none())
     }
 
     #[implements("FR-203-AC-12", "FR-203-AC-24")]

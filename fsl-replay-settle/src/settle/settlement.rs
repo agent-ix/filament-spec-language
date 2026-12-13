@@ -328,13 +328,13 @@ fn interval_entries(
         }]);
     };
     let bindings = lower.initial_bindings()?;
-    if !lower.covers_every_root() || bindings.len() != lower_values.len() {
+    if lower.initial_instances().is_some() || bindings.len() != lower_values.len() {
         return None;
     }
     let upper_values = match upper {
         Some(upper) => {
             let values = upper.initial_values()?;
-            if !upper.covers_every_root()
+            if upper.initial_instances().is_some()
                 || upper.initial_bindings() != Some(bindings)
                 || values.len() != lower_values.len()
             {
