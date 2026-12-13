@@ -159,7 +159,7 @@ fn a_later_named_clock_refusal_preserves_the_kept_state_clause() {
     let clean = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.model.complete/v1\";\n\
         profile t = \"filament.temporal.timed/v1\";\n\
-        dimension Time; unit ms : Time = rational(1, 1000);\n\
+        dimension Time; unit ms : Time = rational(1, 1);\n\
         record Reading { level: Int[0, 9]; }\n\
         object State { level: Int[0, 9]; }\n\
         temporal Due using t over (r: Reading) clock \"plant\" on origin { eventually[0,2] holds(true) }\n";
