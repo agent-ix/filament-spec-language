@@ -302,7 +302,7 @@ impl ParsedUnit {
         &self.forms
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn tc2090_reversed_punctual_subtrees(&self) -> Option<Self> {
         let mut unit = self.clone();
         let mut replaced = false;

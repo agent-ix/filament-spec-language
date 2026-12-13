@@ -5,13 +5,14 @@ description: A small FCD module for FR-355 Check tests.
 semantic:
   contract_version: 1.0.0
   package: fixture/domain
-  exports: [entity, enumeration]
+  exports: [entity, enumeration, domain, value_object, state_machine]
   imports: {}
   targets: [json-schema]
-  mappings: [typed-table, presence]
+  mappings: [typed-table, presence, relationships, located-relationships]
   compatibility_posture: strict
   legacy_forms: warning
-edge_types: {}
+edge_types:
+  contains: {description: "Composition; the source owns the target's lifecycle.", category: structural, inverse: contained_in, composite: true}
 roles: {}
 archetypes: []
 grammars: []
@@ -74,4 +75,92 @@ object_types:
             required: true
             assert:
               columns: [Value, Description]
+              min_rows: 1
+  - name: domain
+    construct:
+      identity: none
+      shape: namespace
+      members: {members: required, vocabulary: required, fields: forbidden, operations: forbidden}
+      rules: [no_fields, no_operations, exclusive_membership, members_not_namespace]
+      meaning: filament.meaning.model.namespace/v1
+    allowed_links:
+      contains: [entity, enumeration, value_object, state_machine]
+    data_schema:
+      schema: schemas/Domain.json
+    body_extraction:
+      yield_pattern:
+        match:
+          id: *id
+          title: *title
+          type: *type
+          bounded_context:
+            from: section_body
+            after_heading: Bounded Context
+            required: true
+          relationships:
+            from: table_row
+            under_section: Relationships
+            required: false
+            assert:
+              columns: [Name, Verb, Target, Multiplicity, Source Multiplicity]
+              optional_columns: [Source Multiplicity]
+  - name: value_object
+    construct:
+      identity: value
+      shape: record
+      members: {fields: required}
+      rules: [identity_field_forbidden]
+      meaning: filament.meaning.model.record-value-type/v1
+    allowed_links: {}
+    data_schema:
+      schema: schemas/ValueObject.json
+    body_extraction:
+      yield_pattern:
+        match:
+          id: *id
+          title: *title
+          type: *type
+          invariants: &invariants
+            from: section_body
+            after_heading: Invariants
+            required: false
+          properties: &properties
+            from: section_body
+            after_heading: Properties
+            required: true
+  - name: state_machine
+    construct:
+      identity: none
+      shape: state_machine
+      members: {operations: required, states: required, transitions: required}
+      rules: [min_operations]
+      meaning: filament.meaning.model.state-machine/v1
+    allowed_links: {}
+    data_schema:
+      schema: schemas/StateMachine.json
+    body_extraction:
+      yield_pattern:
+        match:
+          id: *id
+          title: *title
+          type: *type
+          invariants: *invariants
+          properties: *properties
+          operations:
+            from: section_body
+            after_heading: Operations
+            required: true
+          states:
+            from: table_row
+            under_section: States
+            required: true
+            assert:
+              columns: [State, Description]
+              min_rows: 1
+          transitions:
+            from: table_row
+            under_section: Transitions
+            required: true
+            assert:
+              columns: [From, To, Trigger, Guard, Emits]
               min_rows: 1

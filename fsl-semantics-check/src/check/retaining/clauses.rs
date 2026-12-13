@@ -10,6 +10,7 @@ use super::{Budget, CheckRun};
 use crate::check::timed_model::{TimedDrafts, TimedModelDraft};
 use filament_checked::model::operation_clause::CheckedOperationClause;
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 /// What the clauses typed to.
 pub(in crate::check) struct Clauses {
@@ -399,6 +400,7 @@ fn type_operation_clauses(
 /// The checked type invariants, and the `carried` of each.
 type TypeInvariants = (Vec<type_invariant::TypeInvariantDraft>, Vec<bool>);
 
+#[implements("FR-366-AC-14")]
 fn type_type_invariants(
     typing: &mut Typing<'_, '_>,
     forms: &[TypeInvariantDeclaration],
@@ -460,8 +462,10 @@ fn type_type_invariants(
         ) {
             Ok((checked, used)) => {
                 budget.nodes_used = used;
-                type_invariants.push(checked);
-                type_invariant_carried.push(invariant.carried);
+                if !invariant.is_guard {
+                    type_invariants.push(checked);
+                    type_invariant_carried.push(invariant.carried);
+                }
             }
             Err(refusal) => {
                 let exhausted = matches!(

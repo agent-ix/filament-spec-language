@@ -3024,8 +3024,7 @@ impl<'a> Engine<'a> {
                     | Terminal::Literal(value)
                     | Terminal::ContextualWord(value) => token.spelling.as_ref() == *value,
                     Terminal::Identifier => {
-                        crate::token::identifier_spelling(&token.spelling)
-                            && !self.reserved_words.contains(token.spelling.as_ref())
+                        crate::token::unreserved_identifier(&token.spelling, self.reserved_words)
                     }
                     Terminal::CallableName(allowed) => {
                         token.names()

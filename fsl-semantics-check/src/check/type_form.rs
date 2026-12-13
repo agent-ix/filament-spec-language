@@ -101,11 +101,11 @@ pub(crate) trait TypeNames {
 
 impl TypeNames for SourceScope<'_> {
     fn named_types(&self, name: &str) -> &[ValueType] {
-        self.scope.named_types(self.source, name)
+        SourceScope::named_types(self, name)
     }
 
     fn object_type_named(&self, name: &str) -> Option<EffectiveId> {
-        self.scope.object_type_named(self.source, name)
+        SourceScope::object_type_named(self, name)
     }
 
     fn unit_value(&self, id: UnitId) -> Option<filament_semantic_value::quantity::QuantityUnit> {

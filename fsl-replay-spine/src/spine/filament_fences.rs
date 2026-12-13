@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-355: check Filament fences as state invariants over an explicit artifact inventory.
+//! FR-355: check each Filament fence against its declaration in the domain package.
 
 use std::collections::BTreeMap;
 
+use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
+use fsl_forms::{ClauseTextRefusal, CLAUSE_TEXT_OFFSET};
 use fsl_foundation::diagnostic::Diagnostic;
 use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
 use fsl_foundation::{Code, Source, SourceIdentity, Span};
@@ -12,7 +14,9 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use serde::Serializer;
 
-use super::{check_category_and_diagnostics, CheckLimits, DependencyInput, ParseRequest};
+use super::{
+    check_category_and_diagnostics, CheckLimits, CompileRefusal, DependencyInput, ParseRequest,
+};
 use crate::{OutcomeDiagnostic, OutcomeLocus};
 
 /// One explicit source artifact and its FR-001 identity.
@@ -33,7 +37,7 @@ pub struct FenceCheckRequest<'a> {
     pub package: &'a ModelPackageInput,
     /// Neutral artifact metadata, keyed by path.
     pub artifacts: &'a BTreeMap<String, FenceArtifactMetadata>,
-    /// Alias used by invariant bodies to name declarations in the admitted package.
+    /// Alias by which the inventory command selects the package for checking.
     pub alias: &'a str,
 }
 
@@ -44,7 +48,7 @@ pub struct FenceArtifactMetadata {
     pub id: String,
 }
 
-/// Original source coordinates for one synthetic invariant diagnostic.
+/// Original source coordinates for one fence diagnostic.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct FenceDiagnostic {
     /// The compiler diagnostic with its body-relative locus.
@@ -119,8 +123,8 @@ impl FilamentFenceCheckCause {
     }
 }
 
-/// Check every Filament fence as an invariant over the package built from the same
-/// explicit inventory. One refused body does not stop later fences.
+/// Check every Filament fence against its owner in the admitted inventory.
+/// One refused body does not stop later fences.
 #[implements(
     "FR-355-AC-1",
     "FR-355-AC-2",
@@ -131,7 +135,9 @@ impl FilamentFenceCheckCause {
     "FR-355-AC-7",
     "FR-355-AC-8",
     "FR-355-AC-9",
-    "FR-355-AC-10"
+    "FR-355-AC-10",
+    "FR-355-AC-11",
+    "FR-355-AC-12"
 )]
 pub fn check_fences<W: super::SourceWriter>(
     request: &FenceCheckRequest<'_>,
@@ -161,6 +167,17 @@ pub fn check_fences<W: super::SourceWriter>(
         }));
     }
     let package_identity = package_identity.as_str();
+    let parser = fsl_cst::ParserContext::new();
+    if !parser.admits_identifier(request.alias) {
+        return Err(StageFailure::Refused(FilamentFenceCheckCause::Intake {
+            code: Code::InvalidModelBinding,
+            detail: "inventory model alias must be one FSL identifier".to_owned(),
+        }));
+    }
+    let unit = format!(
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel {} = {package_identity:?};\n",
+        request.alias,
+    );
     let mut report = FenceReport { fences: Vec::new() };
     let mut work = StageWork::default();
     for artifact in request.inventory {
@@ -194,31 +211,18 @@ pub fn check_fences<W: super::SourceWriter>(
                         return Err(StageFailure::Cancelled(cause));
                     }
                 }
-                let body = fence.map.body();
                 let metadata = request.artifacts.get(artifact.path);
-                let object_type = metadata
-                    .filter(|metadata| {
-                        package_has_object_type(request.package, package_identity, &metadata.id)
-                    })
-                    .map(|metadata| metadata.id.as_str());
-                let Some(object_type) = object_type else {
-                    report.fences.push(missing_object_result(
+                let Some(metadata) = metadata else {
+                    report.fences.push(missing_owner_result(
                         report.fences.len(),
                         artifact.path,
-                        metadata.map_or_else(|| artifact.path, |metadata| metadata.id.as_str()),
+                        artifact.path,
                         &fence.clause,
                         fence.first_line,
                         &fence.map,
                     ));
                     continue;
                 };
-                let (unit, body_offset) = synthetic_invariant(
-                    request.alias,
-                    package_identity,
-                    object_type,
-                    index,
-                    body.text(),
-                );
                 let identity = SourceIdentity::new(
                     artifact.identity.authority.clone(),
                     format!("{}#filament-{}", artifact.identity.identity, index + 1),
@@ -247,35 +251,106 @@ pub fn check_fences<W: super::SourceWriter>(
                             &fence.clause,
                             fence.first_line,
                             &fence.map,
-                            body_offset,
+                            &[],
                             &checked,
                         ));
                         continue;
                     }
                 };
-                let models =
-                    match super::select(&parsed, request.package, limits.spine.model, cancel) {
-                        Ok(models) => {
-                            add_work(&mut work, models.work());
-                            models.into_value()
+                let body = fence.map.body();
+                let parsed_clause = super::lifecycle::parse_inventory_clause(
+                    &parser,
+                    body.text(),
+                    limits.spine.source,
+                    cancel,
+                );
+                let parsed_clause = match parsed_clause {
+                    Ok(parsed) => {
+                        add_work(&mut work, parsed.work());
+                        parsed.into_value()
+                    }
+                    Err(failure) => {
+                        if let Some(terminal) = whole_failure_ref(&failure) {
+                            return Err(terminal);
                         }
-                        Err(failure) => {
-                            if let Some(terminal) = whole_failure_ref(&failure) {
-                                return Err(terminal);
-                            }
-                            let checked = Err(failure);
-                            report.fences.push(result_for_failure(
+                        report.fences.push(result_for_failure(
+                            report.fences.len(),
+                            artifact.path,
+                            &fence.clause,
+                            fence.first_line,
+                            &fence.map,
+                            &[],
+                            &Err(failure),
+                        ));
+                        continue;
+                    }
+                };
+                let clause = match parsed_clause {
+                    Ok(clause) => clause,
+                    Err(refusal) => {
+                        let (category, diagnostic, span) = malformed_clause(refusal);
+                        report.fences.push(FenceResult {
+                            request_index: report.fences.len(),
+                            result: "checked",
+                            path: artifact.path.to_owned(),
+                            clause: fence.clause,
+                            first_line: fence.first_line,
+                            category,
+                            diagnostics: vec![map_diagnostic(
+                                &fence.map,
+                                artifact.path,
+                                diagnostic,
+                                span,
+                            )],
+                        });
+                        continue;
+                    }
+                };
+                let owner = DeclarationKey {
+                    package: package_identity.to_owned(),
+                    node: format!("ix://{package_identity}/{}", metadata.id),
+                };
+                let models = match super::lifecycle::select_inventory_clause(
+                    &parsed,
+                    request.package,
+                    limits.spine.model,
+                    cancel,
+                    &owner,
+                    &fence.clause,
+                    clause.body,
+                ) {
+                    Ok(models) => {
+                        add_work(&mut work, models.work());
+                        let Some(models) = models.into_value() else {
+                            report.fences.push(missing_owner_result(
                                 report.fences.len(),
                                 artifact.path,
+                                &metadata.id,
                                 &fence.clause,
                                 fence.first_line,
                                 &fence.map,
-                                body_offset,
-                                &checked,
                             ));
                             continue;
+                        };
+                        models
+                    }
+                    Err(failure) => {
+                        if let Some(terminal) = whole_failure_ref(&failure) {
+                            return Err(terminal);
                         }
-                    };
+                        let checked = Err(failure);
+                        report.fences.push(result_for_failure(
+                            report.fences.len(),
+                            artifact.path,
+                            &fence.clause,
+                            fence.first_line,
+                            &fence.map,
+                            &[],
+                            &checked,
+                        ));
+                        continue;
+                    }
+                };
                 let checked = super::check::<W>(
                     &parsed,
                     crate::spine::UnitCheckOptions::new(
@@ -294,13 +369,57 @@ pub fn check_fences<W: super::SourceWriter>(
                         return Err(terminal);
                     }
                 }
+                let refusal = match &checked {
+                    Err(StageFailure::Refused(refusal)) => Some(refusal.as_ref()),
+                    Err(StageFailure::RefusedWithPayload(refusal, _)) => {
+                        Some(refusal.as_ref().as_ref())
+                    }
+                    _ => None,
+                };
+                let diagnostic_spans = match refusal {
+                    Some(refusal) => match refusal {
+                        CompileRefusal::Check { refusals } => refusals
+                            .iter()
+                            .map(|refusal| {
+                                let cause = refusal
+                                    .type_invariant_cause()
+                                    .unwrap_or_else(|| refusal.cause.as_ref());
+                                if let fsl_semantics::check::CheckCause::MissingQualifiedName(
+                                    name,
+                                ) = cause
+                                {
+                                    if name.span.start >= CLAUSE_TEXT_OFFSET {
+                                        return Some(name.span);
+                                    }
+                                }
+                                let mut span = clause.spans.body.span_at(&refusal.location)?;
+                                if let fsl_semantics::check::CheckCause::MissingName(name) = cause {
+                                    let start = span.start.checked_sub(CLAUSE_TEXT_OFFSET)?;
+                                    let end = span.end.checked_sub(CLAUSE_TEXT_OFFSET)?;
+                                    if body
+                                        .text()
+                                        .get(start..end)
+                                        .and_then(|text| text.strip_prefix(name))
+                                        .is_some_and(|rest| rest.trim_start().starts_with("::"))
+                                    {
+                                        span.end =
+                                            span.start.checked_add(name.len()).unwrap_or(span.end);
+                                    }
+                                }
+                                Some(span)
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    },
+                    None => Vec::new(),
+                };
                 report.fences.push(result_for_failure(
                     report.fences.len(),
                     artifact.path,
                     &fence.clause,
                     fence.first_line,
                     &fence.map,
-                    body_offset,
+                    &diagnostic_spans,
                     &checked,
                 ));
             }
@@ -308,40 +427,6 @@ pub fn check_fences<W: super::SourceWriter>(
         })?;
     }
     Ok(Staged::new(report).with_work(work))
-}
-
-#[implements("FR-355-AC-1", "FR-355-AC-5")]
-fn package_has_object_type(packages: &ModelPackageInput, package_identity: &str, id: &str) -> bool {
-    let Some(document) = packages.get(package_identity) else {
-        return false;
-    };
-    let expected = format!("ix://{package_identity}/{id}");
-    document
-        .tree()
-        .get("types")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|types| {
-            types.iter().any(|definition| {
-                definition
-                    .get("identity")
-                    .and_then(serde_json::Value::as_str)
-                    == Some(expected.as_str())
-                    && document
-                        .tree()
-                        .get("constructs")
-                        .and_then(serde_json::Value::as_array)
-                        .is_some_and(|constructs| {
-                            constructs.iter().any(|construct| {
-                                construct.get("kind") == definition.get("kind")
-                                    && construct
-                                        .get("construct")
-                                        .and_then(|construct| construct.get("meaning"))
-                                        .and_then(serde_json::Value::as_str)
-                                        == Some(fsl_semantics::model::intake::meaning::OBJECT_TYPE)
-                            })
-                        })
-            })
-        })
 }
 
 /// Run offset translation only after extraction returned verified fence maps.
@@ -361,28 +446,8 @@ where
     serializer.serialize_str(category.as_str())
 }
 
-#[implements("FR-355-AC-1", "FR-355-AC-2", "FR-355-AC-3", "FR-355-AC-4")]
-fn synthetic_invariant(
-    alias: &str,
-    package: &str,
-    object_type: &str,
-    index: usize,
-    body: &str,
-) -> (String, usize) {
-    let mut unit = format!(
-        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel {alias} = {package:?};\n"
-    );
-    unit.push_str(&format!(
-        "invariant FilamentFence{index} using v on {alias}::{object_type} at current {{\n"
-    ));
-    let body_offset = unit.len();
-    unit.push_str(body);
-    unit.push_str("\n}\n");
-    (unit, body_offset)
-}
-
 #[implements("FR-355-AC-5")]
-fn missing_object_result(
+fn missing_owner_result(
     request_index: usize,
     path: &str,
     id: &str,
@@ -425,7 +490,7 @@ fn missing_object_result(
                 Some("missing-name"),
                 Code::MissingDeclaration.as_str(),
                 Some(locus),
-                format!("artifact {id:?} declares no object type in the admitted package"),
+                format!("artifact {id:?} declares no owner for clause {clause:?} in the admitted package"),
             ),
             original_regions,
         }],
@@ -439,7 +504,7 @@ fn result_for_failure(
     clause: &str,
     first_line: usize,
     map: &fsl_foundation::source_map::SourceMap,
-    body_offset: usize,
+    diagnostic_spans: &[Option<Span>],
     checked: &Result<Staged<super::CheckedUnit>, super::FrontEndFailure>,
 ) -> FenceResult {
     // `fsl_source::extract_filament_fences` returns only after `body_map` has
@@ -447,58 +512,11 @@ fn result_for_failure(
     // is deliberately downstream of that verified boundary.
     let (category, reported) = check_category_and_diagnostics(checked);
     let diagnostics = reported
-        .iter()
-        .map(|diagnostic| {
-            let original_regions: Vec<OutcomeLocus> = match diagnostic.locus() {
-                Some(OutcomeLocus::Region { start, end, .. }) => usize::try_from(*start)
-                    .ok()
-                    .zip(usize::try_from(*end).ok())
-                    .and_then(|(start, end)| {
-                        let body = map.body();
-                        let start = start.checked_sub(body_offset)?;
-                        let end = end.checked_sub(body_offset)?;
-                        let body_len = body.text().len();
-                        let (start, end) = if end > body_len {
-                            // A refusal at the generated closing brace is the
-                            // authored body's end, not a location in the
-                            // synthetic invariant unit. Point it after the
-                            // final non-whitespace body byte so the diagnostic
-                            // remains on the fence's last authored line.
-                            let body_end = body.text().trim_end().len();
-                            (body_end, body_end)
-                        } else {
-                            (start, end)
-                        };
-                        map.map_regions(body, Span { start, end })
-                    })
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|region| {
-                        map.original()
-                            .render(&region)
-                            .map(|span| OutcomeLocus::Located {
-                                file: path.to_owned(),
-                                span,
-                            })
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            };
-            let diagnostic = original_regions.first().map_or_else(
-                || diagnostic.clone(),
-                |locus| {
-                    OutcomeDiagnostic::new(
-                        diagnostic.cause(),
-                        diagnostic.code(),
-                        Some(locus.clone()),
-                        diagnostic.message(),
-                    )
-                },
-            );
-            FenceDiagnostic {
-                diagnostic,
-                original_regions,
-            }
+        .into_iter()
+        .enumerate()
+        .map(|(index, diagnostic)| {
+            let span = diagnostic_spans.get(index).copied().flatten();
+            map_diagnostic(map, path, diagnostic, span)
         })
         .collect();
     FenceResult {
@@ -509,6 +527,86 @@ fn result_for_failure(
         first_line,
         category,
         diagnostics,
+    }
+}
+
+#[implements("FR-355-AC-2", "FR-355-AC-4")]
+fn malformed_clause(refusal: ClauseTextRefusal) -> (Category, OutcomeDiagnostic, Option<Span>) {
+    let (refusal, span) = match refusal {
+        ClauseTextRefusal::Source(diagnostic) => {
+            let span = diagnostic.byte_span();
+            (CompileRefusal::Source(diagnostic), span)
+        }
+        ClauseTextRefusal::Forms(failure) => {
+            let span = failure.span;
+            (
+                CompileRefusal::Forms {
+                    failure: *failure,
+                    region: None,
+                },
+                span,
+            )
+        }
+        ClauseTextRefusal::NotOneExpression => {
+            return (
+                Category::Refusal,
+                OutcomeDiagnostic::new(
+                    Some("unexpected-token"),
+                    Code::InvalidSyntax.as_str(),
+                    None,
+                    "a Filament clause must contain exactly one expression",
+                ),
+                Some(Span {
+                    start: CLAUSE_TEXT_OFFSET,
+                    end: CLAUSE_TEXT_OFFSET,
+                }),
+            );
+        }
+    };
+    (
+        refusal.code().category(),
+        OutcomeDiagnostic::from_compile_refusal(&refusal),
+        span,
+    )
+}
+
+#[implements("FR-355-AC-4", "FR-355-AC-8", "FR-355-AC-11")]
+fn map_diagnostic(
+    map: &fsl_foundation::source_map::SourceMap,
+    path: &str,
+    diagnostic: OutcomeDiagnostic,
+    span: Option<Span>,
+) -> FenceDiagnostic {
+    let body = map.body();
+    let original_regions: Vec<_> = span
+        .and_then(|span| {
+            let start = span.start.checked_sub(CLAUSE_TEXT_OFFSET)?;
+            let end = span.end.checked_sub(CLAUSE_TEXT_OFFSET)?;
+            let body_span = if end > body.text().len() {
+                let end = body.text().trim_end().len();
+                Span { start: end, end }
+            } else {
+                Span { start, end }
+            };
+            map.map_regions(body, body_span)
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|region| {
+            let span = map.original().render(&region)?;
+            Some(OutcomeLocus::Located {
+                file: path.to_owned(),
+                span,
+            })
+        })
+        .collect();
+    let diagnostic = match original_regions.first() {
+        Some(locus) => diagnostic.with_locus(Some(locus.clone())),
+        None => diagnostic,
+    };
+    FenceDiagnostic {
+        diagnostic,
+        original_regions,
     }
 }
 

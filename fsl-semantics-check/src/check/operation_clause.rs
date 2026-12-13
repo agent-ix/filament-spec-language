@@ -36,6 +36,8 @@ use filament_checked::model::operation_clause::CheckedOperationClause;
 pub struct OperationClauseDeclaration {
     /// The clause as the driver parsed it.
     pub clause: ParsedOperationClause,
+    /// The original type declaration whose namespace scopes this clause.
+    pub(crate) owner: filament_checked::key::DeclarationKey,
     /// The object type that owns the operation, and so binds `self`.
     pub context: EffectiveId,
     /// The operation, resolved in its owner's own declarations.
@@ -62,6 +64,7 @@ impl OperationClauseDeclaration {
     pub(crate) fn view(&self) -> ClauseView<'_> {
         ClauseView {
             source_owner: None,
+            domain_owner: Some(&self.owner),
             kind: match self.clause.kind {
                 OperationClauseKind::Requires => StateClauseKind::Precondition,
                 OperationClauseKind::Ensures => StateClauseKind::Postcondition,
