@@ -7933,15 +7933,15 @@ pub fn route_types_of(
     emission: &fsl_package_base::Emission,
     identities: filament_contract_model::SelectedExactIdentities,
     id: &CheckedNodeId,
-) -> RouteTypes {
+) -> Result<RouteTypes, RouteTypesRefusal> {
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
     let index = source_index(admitted, emission, identities, &mut budget)
-        .unwrap_or_else(|_| panic!("the projection index builds"));
-    RouteTypes {
+        .map_err(RouteTypesRefusal::from)?;
+    Ok(RouteTypes {
         node: node_value_type(&index.types(), id).ok(),
         declared: declared_value_type(&index.types(), id).ok(),
         literal: project_literal_type_using(id, &index.types()),
-    }
+    })
 }
 
 /// What [`route_types_of`] read.
@@ -7950,6 +7950,26 @@ pub struct RouteTypes {
     pub node: Option<ValueType>,
     pub declared: Option<ValueType>,
     pub literal: Option<ValueType>,
+}
+
+/// Typed refusal exposed by the test-support comparison helper.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug)]
+pub enum RouteTypesRefusal {
+    Unsupported(UnsupportedView),
+    Fault(InternalFault),
+    Exhausted(fsl_package_base::NativeJoinFailure),
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl From<PackageRefusal> for RouteTypesRefusal {
+    fn from(refusal: PackageRefusal) -> Self {
+        match refusal {
+            PackageRefusal::Unsupported(view) => Self::Unsupported(view),
+            PackageRefusal::Fault(fault) => Self::Fault(fault),
+            PackageRefusal::Exhausted(failure) => Self::Exhausted(failure),
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -8101,6 +8121,31 @@ mod order_tests {
     use crate::bare::IdentityWitnessRefusal;
     use filament_exact::PathSegment;
     use ix_trace_rs::trace;
+
+    #[trace("FR-533-AC-15")]
+    #[test]
+    fn route_types_refusal_keeps_the_package_admission_cause() {
+        let unsupported = UnsupportedView::witness(
+            "pkg",
+            UnsupportedReason::MissingIdentityWitness,
+        );
+        assert!(matches!(
+            RouteTypesRefusal::from(PackageRefusal::Unsupported(unsupported.clone())),
+            RouteTypesRefusal::Unsupported(actual) if actual == unsupported
+        ));
+        let internal_fault = fault("test-invariant");
+        assert!(matches!(
+            RouteTypesRefusal::from(PackageRefusal::Fault(internal_fault.clone())),
+            RouteTypesRefusal::Fault(actual) if actual == internal_fault
+        ));
+        let exhausted = fsl_package_base::NativeJoinFailure::UnitDefinitions {
+            setting: fsl_foundation::Setting::I2WorkUnits,
+        };
+        assert!(matches!(
+            RouteTypesRefusal::from(PackageRefusal::Exhausted(exhausted.clone())),
+            RouteTypesRefusal::Exhausted(actual) if actual == exhausted
+        ));
+    }
 
     fn key(name: &str) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
