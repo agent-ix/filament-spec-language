@@ -1543,6 +1543,7 @@ impl AdmittedModel {
     /// Inline relationships use their declared source-end role; root exports,
     /// including systems connections, use their artifact identifier.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-056-AC-5", "FR-218-AC-49")]
     pub(crate) fn export_candidates(&self, name: &str) -> Vec<&DomainPackageRecord> {
         // The declaration map already deduplicates and orders canonical keys.
         self.declarations

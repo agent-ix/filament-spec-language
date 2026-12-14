@@ -16,6 +16,7 @@ use crate::check::Scope;
 use crate::value::layer::HeaderLayer;
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_foundation::selection::AuthoredProfileSelection;
+use ix_trace_rs::implements;
 
 /// Whether this checker covers a static node of `kind`: every node kind of
 /// the `run` tree is checked (`graph`, `protocol_controls`, `protocol_slots`,
@@ -89,6 +90,7 @@ fn covered_construct(kind: ProtocolConstructKind) -> bool {
 /// event's and commit's `by`, and each `choice`'s and `repeat`'s owner,
 /// names a declared role; and each binder's declared type resolves against
 /// the package `scope`. Refusals are in source position order.
+#[implements("FR-218-AC-24")]
 pub(crate) fn content(
     protocol: &ProtocolDeclarationForm,
     alias_names: &BTreeMap<String, AliasKind>,

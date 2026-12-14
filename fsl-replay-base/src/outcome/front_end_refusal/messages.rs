@@ -957,6 +957,7 @@ fn check_message_protocol_anchor(message: String, cause: &CheckCause) -> String 
 
 /// Stage 3, continued: key, slot, await, role-population, relationship and
 /// requirement anchors.
+#[implements("FR-218-AC-49")]
 fn check_message_protocol_obligation(message: String, cause: &ProtocolAnchorCause) -> String {
     match cause {
         ProtocolAnchorCause::KeyClause { channel, cause, .. } => format!(
