@@ -20,6 +20,7 @@ use crate::request::ReplayRequestRefusal;
 /// Project the package reader's existing input, storage and malformed categories.
 /// Plain package reads admit no reservation callback; an admission denial or a
 /// different canonical stage limit here has no request owner to reinterpret.
+#[implements("FR-1051-AC-43")]
 fn package_wire_read_catalog(error: &filament_canonical::ReadError) -> (Code, Option<&'static str>) {
     use filament_canonical::{LimitKind, ReadError};
     match error {

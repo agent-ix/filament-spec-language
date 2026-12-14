@@ -7087,6 +7087,7 @@ fn replay_row_output_failure(row_position: usize, error: &CauseCodecError) -> Ou
         .with_diagnostics(vec![diagnostic])
 }
 
+#[implements("FR-286-AC-21")]
 fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
     match refusal {
         ReplayRefusal::WitnessCodec(error) => match error.catalog().0 {
