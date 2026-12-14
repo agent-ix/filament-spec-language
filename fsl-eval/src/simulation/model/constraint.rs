@@ -73,6 +73,7 @@ impl ModelSystem<'_> {
     /// # Errors
     /// Preserves [`Self::constraint_value`]'s native evaluation stops; an
     /// unknown clause identity is the same native invariant failure.
+    #[implements("FR-1051-AC-44", "FR-158-AC-1")]
     pub fn constraint_value_at(
         &self,
         state: &ModelSimState,
@@ -88,6 +89,7 @@ impl ModelSystem<'_> {
     }
 
     /// One evaluation relation for name and identity selection.
+    #[implements("FR-158-AC-1")]
     fn constraint_clause_value(
         &self,
         state: &ModelSimState,
