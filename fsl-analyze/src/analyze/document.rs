@@ -6730,6 +6730,17 @@ fn unavailable_graph_record(
     if matches!(cause, super::GraphUnavailable::EmitRefused(refusal) if refusal.cause().is_none()) {
         return Err(HeldIdentityError::NoGraph(cause.clone()).into());
     }
+    Ok(unavailable_graph_terminal(index, cause))
+}
+
+/// The unavailable-graph disposition of the item at `index`: the stop's own
+/// code decides its category, and its diagnostic keeps the stop's typed
+/// cause and reason.
+#[implements("FR-621-AC-30", "FR-621-AC-31")]
+pub(super) fn unavailable_graph_terminal(
+    index: RequestIndex,
+    cause: &super::GraphUnavailable,
+) -> TerminalRecord {
     let reason = match cause {
         super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
         super::GraphUnavailable::NotEmitted => {
@@ -6737,7 +6748,7 @@ fn unavailable_graph_record(
         }
         super::GraphUnavailable::Unreadable(reason) => reason.clone(),
     };
-    Ok(TerminalRecord::disposition_unavailable_graph(
+    TerminalRecord::disposition_unavailable_graph(
         index,
         cause.code(),
         CatalogCode::new(
@@ -6745,7 +6756,7 @@ fn unavailable_graph_record(
             cause.cause().unwrap_or("invalid-value"),
         ),
         Map::from_iter([("reason".to_owned(), json!(reason))]),
-    ))
+    )
 }
 
 #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
