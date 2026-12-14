@@ -286,6 +286,7 @@ mod tests {
     fn source_dependency_pass_allocation_per_dependency_stays_bounded_with_depth() {
         let (small, small_edges) = dependency_pass_allocations(256);
         let (large, large_edges) = dependency_pass_allocations(512);
+        eprintln!("whole dependency pass: depth256 bytes={} allocations={} edges={}; depth512 bytes={} allocations={} edges={}", small.bytes_total, small.count_total, small_edges, large.bytes_total, large.count_total, large_edges);
         assert!(
             small.bytes_total > 0 && small.count_total > 0,
             "the whole real pass allocated"
@@ -308,7 +309,6 @@ mod tests {
             large.count_total,
             large_edges
         );
-        eprintln!("whole dependency pass: depth256 bytes={} allocations={} edges={}; depth512 bytes={} allocations={} edges={}", small.bytes_total, small.count_total, small_edges, large.bytes_total, large.count_total, large_edges);
     }
 
     #[trace("FSpec-FR-322-AC-120", "FR-093-CON-2")]
