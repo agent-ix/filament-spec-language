@@ -277,20 +277,19 @@ pub(super) fn run(
     let model = ModelSimulationRequest {
         input: ModelCheckInput::source(package),
         packages: binding.packages,
-        normalization: effective.spine.model,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: effective.observation,
-        // Source search, replay and certificate re-derivation use the
-        // accounted native cursor exclusively. A legacy eager expansion
-        // is denied rather than borrowing a planner work counter.
-        expansion: ExpansionLimits { max_candidates: 0 },
-        meter: limits,
-        emit: fsl_package_base::EmitLimits::new(emit_output_bytes).with_use_location_limits(
-            effective.spine.package.use_location_work_units,
-            effective.spine.package.use_location_storage,
-        ),
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: effective.spine.model,
+            observation: effective.observation,
+            expansion: ExpansionLimits { max_candidates: 0 },
+            meter: limits,
+            emit: fsl_package_base::EmitLimits::new(emit_output_bytes).with_use_location_limits(
+                effective.spine.package.use_location_work_units,
+                effective.spine.package.use_location_storage,
+            ),
+        },
     };
     let cancel = Cancel::new();
     let deadline = request

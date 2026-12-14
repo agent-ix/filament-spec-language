@@ -1067,9 +1067,8 @@ pub use certificate::smt::{
 };
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
-    checked_subject, subject_binding, subject_run_limits, CheckedProductSubject, CheckedSubject,
-    ModelTraceSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
-    TimedReplay,
+    checked_subject, subject_binding, CheckedProductSubject, CheckedSubject, ModelTraceSubject,
+    ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits, TimedReplay,
 };
 pub use fsl_replay_base::proof_result::subject_universes::{
     bind_universes, check_universes, unique_source_population, AmbiguousUniversePopulation,

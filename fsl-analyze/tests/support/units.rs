@@ -231,10 +231,8 @@ impl World {
     pub(crate) fn subject(&self, meter: ScalarLimits) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
-                emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
                 packages: &self.documents.packages,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes: vec![PopulationUniverse {
@@ -246,11 +244,15 @@ impl World {
                         .map(|key| (*key).to_owned())
                         .collect(),
                 }],
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    meter: meter,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter,
             },
             proof_bounds: Vec::new(),
         }

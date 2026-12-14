@@ -101,14 +101,16 @@ pub fn protocol_subject(
         simulation: ModelSimulationRequest {
             input: package.input,
             packages: package.packages,
-            normalization,
             snapshots: package.snapshots,
             initial,
             universes,
-            observation,
-            expansion,
-            meter,
-            emit,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: normalization,
+                observation: observation,
+                expansion: expansion,
+                meter: meter,
+                emit: emit,
+            },
         },
         proof_bounds: Vec::new(),
     };

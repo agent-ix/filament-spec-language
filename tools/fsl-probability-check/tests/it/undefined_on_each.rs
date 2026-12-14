@@ -48,7 +48,6 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
     let simulation = ModelSimulationRequest {
         input: ModelCheckInput::source(checked.package()),
         packages: &packages,
-        normalization: limits.model,
         snapshots: &snapshots,
         initial: vec![document],
         universes: vec![PopulationUniverse {
@@ -64,17 +63,20 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
                 .unwrap()
                 .to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.model,
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100_000,
+            },
+            meter: fsl_replay::AccountingLimits::default().0,
+            emit: limits.package.emit(),
         },
-        meter: fsl_replay::AccountingLimits::default().0,
-        emit: limits.package.emit(),
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: simulation.meter.work_units,
-            output_bytes: simulation.meter.projection_bytes,
+            work_units: simulation.limits.meter.work_units,
+            output_bytes: simulation.limits.meter.projection_bytes,
         },
     );
     let record = analyze_items(

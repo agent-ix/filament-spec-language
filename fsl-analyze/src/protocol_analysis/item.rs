@@ -33,15 +33,12 @@ use crate::analyze::{
 
 /// Select the finite replay engine's domain limits from the wider analyze
 /// request at the adapter boundary.
+#[implements("FR-255-AC-63")]
 pub(crate) fn finite_replay_limits(
     limits: AnalyzeLimits,
 ) -> super::finite_replay::FiniteReplayLimits {
     super::finite_replay::FiniteReplayLimits {
-        accounting: limits.accounting,
-        observation: limits.observation,
-        normalization: limits.normalization,
-        expansion: limits.expansion,
-        emit: limits.emit,
+        subject: limits.subject,
         replay: limits.replay,
         derived_target: crate::analyze::derived_target(),
     }
@@ -970,4 +967,32 @@ fn invariant_report() -> crate::analyze::EngineReport {
             "established-invariant-broken",
         ),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::finite_replay_limits;
+    use crate::analyze::{AnalyzeLimits, DeadlineSupply};
+    use fsl_eval::simulation::model::ExpansionLimits;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-255-AC-63")]
+    #[test]
+    fn a_supplied_trace_replay_runs_under_the_callers_five_subject_limits() {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.subject.meter.work_units = 7;
+        limits.subject.observation.document_bytes = 11;
+        limits.subject.normalization.declaration_records = 13;
+        limits.subject.expansion = ExpansionLimits { max_candidates: 17 };
+        limits.subject.emit = fsl_package_base::EmitLimits::new(19).with_read(limits.read);
+
+        let selected = finite_replay_limits(limits).subject;
+
+        assert_eq!(selected.meter.work_units, 7);
+        assert_eq!(selected.observation.document_bytes, 11);
+        assert_eq!(selected.normalization.declaration_records, 13);
+        assert_eq!(selected.expansion.max_candidates, 17);
+        assert_eq!(selected.emit.output_bytes, 19);
+        assert_eq!(selected, limits.subject);
+    }
 }

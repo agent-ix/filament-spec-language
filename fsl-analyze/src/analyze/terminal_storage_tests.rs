@@ -27,8 +27,8 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: output_limits.accounting.work_units,
-            output_bytes: output_limits.emit.output_bytes,
+            work_units: output_limits.subject.meter.work_units,
+            output_bytes: output_limits.subject.emit.output_bytes,
         },
     );
     let expected_wire = OutcomeItem::wire_from_terminal_using(&terminal, &mut output_owner)

@@ -3149,7 +3149,7 @@ fn run_extracted_clause_bytes(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: request.accounting.work_units,
             output_bytes: fsl_package_base::internal::emit_limit_values(
-                &overrides::item_limits(overrides).emit,
+                &overrides::item_limits(overrides).subject.emit,
             )
             .0,
         },
@@ -3409,11 +3409,13 @@ fn check_argv(
                 "requires --root and --alias and cannot be combined with --markdown or --extensions",
             ));
         };
-        return check_fences(directory, root, alias, &module_roots, &positionals).map(|mut result| {
-            // Keep the argument document on the native-run wire result path.
-            result.outcome = None;
-            Some(result)
-        });
+        return check_fences(directory, root, alias, &module_roots, &positionals).map(
+            |mut result| {
+                // Keep the argument document on the native-run wire result path.
+                result.outcome = None;
+                Some(result)
+            },
+        );
     }
     if inventory_root.is_some() || fence_alias.is_some() || !module_roots.is_empty() {
         return Err(check_option_refusal(
@@ -6318,7 +6320,7 @@ fn prepare_lowering(
         source: text,
         sources,
         emit_output_bytes: fsl_package_base::internal::emit_limit_values(
-            &overrides::item_limits(overrides).emit,
+            &overrides::item_limits(overrides).subject.emit,
         )
         .0,
     })))
@@ -6445,7 +6447,7 @@ fn prepare_complete_run(
         return Ok(PreparedRun::Clause(Box::new(PreparedClauseRun {
             work_units: request.accounting.work_units,
             emit_output_bytes: fsl_package_base::internal::emit_limit_values(
-                &overrides::item_limits(overrides).emit,
+                &overrides::item_limits(overrides).subject.emit,
             )
             .0,
             request: Box::new(request),
@@ -7619,7 +7621,10 @@ mod filament_fence_route_tests {
         let authored = fs::read_to_string(&account)
             .expect("authored artifact")
             .replace("## Notes", "## Invariants")
-            .replace("```text\nplain explanatory text", "```filament\nself.account_id > 0");
+            .replace(
+                "```text\nplain explanatory text",
+                "```filament\nself.account_id > 0",
+            );
         fs::write(&account, authored).expect("positive Filament clause");
         let result = check_argv(
             root,
@@ -7628,7 +7633,10 @@ mod filament_fence_route_tests {
         )
         .expect("fence command parses")
         .expect("the named artifact's Filament clause checks");
-        assert!(result.outcome.is_none(), "argv uses its existing wire-result carrier");
+        assert!(
+            result.outcome.is_none(),
+            "argv uses its existing wire-result carrier"
+        );
         let document = serde_json::to_value(result.value).expect("outcome JSON");
         let items = document["items"].as_array().expect("fence report items");
         let [item] = items.as_slice() else {
@@ -7640,12 +7648,17 @@ mod filament_fence_route_tests {
         let direct = check_fences(root, &root_arg, "Accounts", &[MODULE], &artifacts)
             .expect("same inventory through the direct entry");
         let outcome = direct.outcome.as_ref().expect("typed Check outcome");
-        assert_eq!(crate::outcome_format::outcome_document_value(outcome).unwrap(), document);
+        assert_eq!(
+            crate::outcome_format::outcome_document_value(outcome).unwrap(),
+            document
+        );
         assert_eq!(serde_json::to_value(direct.value).unwrap(), document);
         for (modules, paths) in [(&[MODULE][..], &[][..]), (&[][..], &artifacts[..])] {
             let failure = check_fences(root, &root_arg, "Accounts", modules, paths)
                 .expect_err("an empty inventory argument is refused");
-            assert!(matches!(failure, RunCause::ClauseRequest { member, .. } if member == "--fences"));
+            assert!(
+                matches!(failure, RunCause::ClauseRequest { member, .. } if member == "--fences")
+            );
         }
         let invalid = fs::read_to_string(&account)
             .expect("authored artifact")
@@ -7654,7 +7667,10 @@ mod filament_fence_route_tests {
         let refused = check_fences(root, &root_arg, "Accounts", &[MODULE], &artifacts)
             .expect("inventory refusal is a check outcome");
         let outcome = refused.outcome.as_ref().expect("typed inventory refusal");
-        assert_eq!(outcome.category(), filament_semantic_value::catalog::Category::Refusal);
+        assert_eq!(
+            outcome.category(),
+            filament_semantic_value::catalog::Category::Refusal
+        );
         assert_eq!(
             crate::outcome_format::outcome_document_value(outcome).unwrap(),
             serde_json::to_value(refused.value).unwrap()

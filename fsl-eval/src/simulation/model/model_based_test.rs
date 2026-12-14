@@ -29,7 +29,7 @@ use crate::simulation::order::Expanded;
 use crate::simulation::{
     expansion::{ExpansionLimit, ExpansionStop},
     trace::{SimulationTraceStep, StopReason, Trace},
-     ExplorationLimits,
+    ExplorationLimits,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
 
@@ -809,14 +809,16 @@ fn run_selected_clause(
     let simulation = ModelSimulationRequest {
         input: ModelCheckInput::source(package),
         packages: subject.packages,
-        normalization: request.normalization,
         snapshots: subject.snapshots,
         initial: subject.initial.clone(),
         universes: subject.universes.clone(),
-        observation: request.observation,
-        expansion: request.expansion,
-        meter: request.accounting,
-        emit: request.emit,
+        limits: crate::simulation::model::SubjectRunLimits {
+            normalization: request.normalization,
+            observation: request.observation,
+            expansion: request.expansion,
+            meter: request.accounting,
+            emit: request.emit,
+        },
     };
     let system = if subject.initial.is_empty() {
         ModelSystem::new_for_initial_domain(simulation)

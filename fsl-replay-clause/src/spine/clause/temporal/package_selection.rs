@@ -11,9 +11,9 @@
 //! are built as [`super::run_temporal`] builds them. A package holds no
 //! source text, so a refused condition names no region.
 
+use fsl_replay_base::result::TemporalDecisiveExt as _;
 use fsl_replay_spine::replay_model_input::PackageModelCheckInputExt as _;
 use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
-use fsl_replay_base::result::TemporalDecisiveExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::CheckedTemporalClause;
@@ -42,9 +42,9 @@ use super::{
     complete_population_over_failure_from_resolution, refused, resolve_over_in,
     with_counterexample, OverObject, TraceInput,
 };
+use fsl_replay_base::shared_wire::LocatedReason;
 use fsl_replay_certificate_check::model_check::replay::{ModelTraceEnd, ModelTraceRun};
 use fsl_replay_engine::model_check::trace_engine::evaluate_model_trace;
-use fsl_replay_base::shared_wire::LocatedReason;
 
 /// A run the package route reads no verdict for, and why.
 #[derive(Debug)]
@@ -518,7 +518,9 @@ fn ledger_progress_refusal(
 fn finished(
     disposition: ClauseDisposition,
     (meter, admitted): (&Meter, AdmissionUsage),
-    counterexample: Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
+    counterexample: Option<
+        fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample,
+    >,
     refused_at: Option<u64>,
 ) -> ClauseRunReport {
     let mut finished = report(disposition, ClauseRunUsage::from_meter(meter, admitted));
@@ -629,16 +631,18 @@ fn run_model(
     let system = match ModelSystem::new(ModelSimulationRequest {
         input: input.clone(),
         packages,
-        normalization: model_limits,
         snapshots,
         initial: vec![initial.clone()],
         universes,
-        observation: observation_limits,
-        expansion: ExpansionLimits {
-            max_candidates: *max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: model_limits,
+            observation: observation_limits,
+            expansion: ExpansionLimits {
+                max_candidates: *max_candidates,
+            },
+            meter: accounting,
+            emit: emit,
         },
-        meter: accounting,
-        emit,
     }) {
         Ok(system) => system,
         Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
@@ -856,8 +860,11 @@ pub(super) fn decisive_over(
         }
     }
     let term = context.project_holds(atom.atom.index())?;
-    let stop = fsl_replay_engine::model_check::derivation::decisive_package_stop(term.projection(), &evaluation)
-        .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
+    let stop = fsl_replay_engine::model_check::derivation::decisive_package_stop(
+        term.projection(),
+        &evaluation,
+    )
+    .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
     let decisive = match stop {
         Some(report) => fsl_replay_base::result::TemporalDecisive::from_stop(report),
         None => fsl_replay_base::result::TemporalDecisive::undecided(

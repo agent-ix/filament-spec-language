@@ -97,16 +97,18 @@ impl<'a> PackageHyperSubject<'a> {
             let simulation = ModelSimulationRequest {
                 input: self.input.clone(),
                 packages: self.binding.packages,
-                normalization: limits.normalization,
                 snapshots: self.binding.snapshots,
                 initial: self.binding.initial.clone(),
                 universes: self.binding.universes.clone(),
-                observation: limits.observation,
-                expansion: ExpansionLimits {
-                    max_candidates: form.max_candidates,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: limits.subject.normalization,
+                    observation: limits.subject.observation,
+                    expansion: ExpansionLimits {
+                        max_candidates: form.max_candidates,
+                    },
+                    meter: limits.subject.meter,
+                    emit: limits.subject.emit,
                 },
-                meter: limits.accounting,
-                emit: limits.emit,
             };
             let subjects: Vec<_> = self
                 .source_clause
@@ -130,7 +132,7 @@ impl<'a> PackageHyperSubject<'a> {
                     claim: occurrence.clone(),
                     position_limit: crate::plan::MODEL_BASED_POSITIONS,
                 },
-                meter: limits.accounting,
+                meter: limits.subject.meter,
             };
             let source_clause = &self.source_clause;
             let evaluator_clause = self.source_clause.clone();
@@ -196,7 +198,7 @@ impl<'a> PackageHyperSubject<'a> {
                 Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             };
             let matcher = CheckedStepMatch::for_evaluator(self.input.evaluator, &evaluator_clause);
-            let retained = limits.engines.item_budget(limits.accounting, cancel);
+            let retained = limits.engines.item_budget(limits.subject.meter, cancel);
             search_parameters(
                 &mut accounting,
                 &simulation,
@@ -223,7 +225,7 @@ impl<'a> PackageHyperSubject<'a> {
                     matcher: &matcher,
                     limits: form.limits,
                     max_depth: form.max_depth,
-                    meter: limits.accounting,
+                    meter: limits.subject.meter,
                     reductions: form.reductions.clone(),
                     retained: Some(&retained),
                 },
@@ -250,7 +252,7 @@ impl<'a> PackageHyperSubject<'a> {
                                 position_limit: crate::plan::MODEL_BASED_POSITIONS,
                             },
                             instance: payload.instance.clone(),
-                            meter: limits.accounting,
+                            meter: limits.subject.meter,
                             max_witness_set: form.limits.max_witness_set,
                             identity: form.limits.identity,
                             max_states: u64::try_from(form.limits.limits.max_states)
@@ -361,7 +363,7 @@ impl<'a> PackageHyperSubject<'a> {
                 limits: budgets,
                 max_depth: form.max_depth,
                 seed: form.seed,
-                meter: limits.accounting,
+                meter: limits.subject.meter,
             },
             output_owner,
             cancel,

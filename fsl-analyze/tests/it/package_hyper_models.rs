@@ -164,16 +164,18 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     let simulation = ModelSimulationRequest {
         input: input.input(),
         packages: &packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: binding.initial,
         universes: binding.universes,
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: UNLIMITED,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: UNLIMITED,
-        emit: fsl_package::EmitLimits::fixture(),
     };
     let mut source_simulation = simulation.clone();
     source_simulation.input = ModelCheckInput::source(source);

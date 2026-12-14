@@ -200,14 +200,15 @@ fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
         let mut subject = sc.subject(selection);
         // The default 1M I2 budget refused this fixture at 1,000,005 units.
         // Keep that admission issue separate from the memory-model oracle.
-        subject.model.simulation.emit =
+        subject.model.simulation.limits.emit =
             subject
                 .model
                 .simulation
+                .limits
                 .emit
                 .with_read(fsl_package::V2ReadLimits {
                     work: 2_000_000,
-                    ..subject.model.simulation.emit.read_limits()
+                    ..subject.model.simulation.limits.emit.read_limits()
                 });
         check_protocol(
             ProtocolCheckRequest {

@@ -9,14 +9,10 @@ impl World {
         let request = self.request();
         fsl_replay::ProbabilitySubjectInput {
             packages: request.packages,
-            normalization: request.normalization,
             snapshots: request.snapshots,
             initial: request.initial,
             universes: request.universes,
-            observation: request.observation,
-            expansion: request.expansion,
-            meter: request.meter,
-            emit: request.emit,
+            limits: request.limits,
         }
     }
 

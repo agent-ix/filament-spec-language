@@ -81,7 +81,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
     let cancel = Cancel::new();
     for work in [100_000_000, 0] {
-        let mut limits = world.request().meter;
+        let mut limits = world.request().limits.meter;
         limits.work_units = work;
         let mut meter = Meter::new(limits).with_cancel(cancel.clone());
         let result = readmit_task_counterexample(
@@ -126,7 +126,7 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
     let system = world.system();
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
     let cancel = Cancel::new();
-    let mut meter = Meter::new(world.request().meter).with_cancel(cancel.clone());
+    let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
     let original = readmit_task_counterexample(
         &product,
         &subject,

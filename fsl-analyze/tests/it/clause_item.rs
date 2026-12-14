@@ -980,10 +980,8 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
     let world = world();
     let node = &world.package.checked().temporal_clauses()[0];
     let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
-    let limits = AnalyzeLimits {
-        emit: fsl_package::EmitLimits::new(1),
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-    };
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    limits.subject.emit = fsl_package::EmitLimits::new(1);
     let subject = ClauseSubject::new(
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
@@ -1111,12 +1109,10 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
     );
     let settled = run(published, false).expect("a settled run");
     crate::analyze_cli_support::assert_no_nested_node_ids(&settled.document);
-    let limited = fsl_analyze::analyze::AnalyzeLimits {
-        emit: fsl_package::EmitLimits::new(1),
-        ..fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        )
-    };
+    let mut limited = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    limited.subject.emit = fsl_package::EmitLimits::new(1);
     assert_eq!(
         run(limited, true).expect("graph-free limited run").document,
         run(published, true)
@@ -1153,8 +1149,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         "the sibling's refusal contributes its severity"
     );
     crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
-    let bytes = fsl_foundation::canonical_json::encode(&limited.document)
-        .expect("outcome bytes");
+    let bytes = fsl_foundation::canonical_json::encode(&limited.document).expect("outcome bytes");
     fsl_replay::read_outcome_document(&bytes)
         .expect("item-local graph stops retain the strict outcome shape");
 }
@@ -1310,19 +1305,23 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
         fsl_eval::simulation::model::ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
             packages: binding.packages,
-            normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
             snapshots: binding.snapshots,
             initial: binding.initial.clone(),
             universes: binding.universes.clone(),
-            observation: fsl_semantics::model::observation::ObservationLimits::default(),
-            expansion: fsl_eval::simulation::model::ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(
+                ),
+                observation: fsl_semantics::model::observation::ObservationLimits::default(),
+                expansion: fsl_eval::simulation::model::ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: fsl_analyze::analyze::AnalyzeLimits::published(
+                    fsl_analyze::analyze::DeadlineSupply::Unbounded,
+                )
+                .subject
+                .meter,
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            meter: fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            )
-            .accounting,
-            emit: fsl_package::EmitLimits::fixture(),
         },
     )
     .expect("the subject admits");
@@ -1832,10 +1831,8 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         .expect("a genuine model counterexample");
     let node = &world.package.checked().temporal_clauses()[0];
     let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
-    let source_limits = AnalyzeLimits {
-        emit: fsl_package::EmitLimits::new(0),
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-    };
+    let mut source_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    source_limits.subject.emit = fsl_package::EmitLimits::new(0);
     let source = ClauseSubject::new(
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),

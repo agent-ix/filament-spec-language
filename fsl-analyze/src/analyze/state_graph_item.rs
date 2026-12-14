@@ -199,16 +199,18 @@ impl<'a> Run<'_, 'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: ExpansionLimits {
-                max_candidates: self.form.max_candidates,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.subject.normalization,
+                observation: self.limits.subject.observation,
+                expansion: ExpansionLimits {
+                    max_candidates: self.form.max_candidates,
+                },
+                meter: self.limits.subject.meter,
+                emit: self.limits.subject.emit,
             },
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
         }
     }
 }
@@ -254,7 +256,7 @@ fn run_with_accounting(
     let retained = read
         .limits
         .engines
-        .item_budget(read.limits.accounting, cancel);
+        .item_budget(read.limits.subject.meter, cancel);
     let request = StateGraphRequest {
         fingerprint: read.limits.model_check_search.fingerprint,
         spill_memory_ceiling_bytes: read.limits.model_check_search.spill_memory_ceiling_bytes,
@@ -2046,7 +2048,7 @@ fn replay_instance(
                 package,
                 &[],
                 cancel,
-                read.limits.emit,
+                read.limits.subject.emit,
             )
             .map_err(|_| fault("package-emission"))?;
             let fsl_package_base::AnalysisEmission::Complete(emission) =
@@ -2094,7 +2096,7 @@ fn replay_instance(
         occurrence,
         node,
         Vec::<ProfileSelection>::new(),
-        read.limits.accounting,
+        read.limits.subject.meter,
         Vec::new(),
         fsl_foundation::BackendId::new(en1::BACKEND_ID),
         document,
@@ -2115,7 +2117,7 @@ fn replay_instance(
         obligation_identity: obligation,
         backend: en1::BACKEND_ID.to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-        accounting_limits: read.limits.accounting,
+        accounting_limits: read.limits.subject.meter,
         stage_limits: read
             .limits
             .replay_stage_limits_with_zone_certificate(certificate.is_some()),

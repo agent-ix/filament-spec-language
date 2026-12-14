@@ -153,7 +153,7 @@ fn settle_with_work(
     work_units: u64,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
     let mut request = world.request(claim, ModelCheckLimits::default());
-    request.subject.simulation.meter.work_units = work_units;
+    request.subject.simulation.limits.meter.work_units = work_units;
     {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -553,7 +553,7 @@ fn witness_replay_spends_the_remainder_after_production() {
             &mut join_budget,
         )
         .expect("the package's owner supply joins");
-    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
+    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.limits.normalization)
         .expect("the package owner admits");
     let package_subject = fsl_replay::ProbabilityCheckSubject::from_package(
         &owner,
@@ -1768,8 +1768,8 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
     for budget in ["work", "expansion", "storage", "paths"] {
         let mut request = world.request("Dropped", ModelCheckLimits::default());
         match budget {
-            "work" => request.subject.simulation.meter.work_units = 0,
-            "expansion" => request.subject.simulation.expansion.max_candidates = 0,
+            "work" => request.subject.simulation.limits.meter.work_units = 0,
+            "expansion" => request.subject.simulation.limits.expansion.max_candidates = 0,
             "storage" => request.limits.document.storage_bytes = 0,
             "paths" => request.limits.max_witness_paths = 0,
             _ => unreachable!(),
@@ -1803,12 +1803,12 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
     for budget in ["work", "expansion"] {
         let mut input = world.subject_input();
         match budget {
-            "work" => input.meter.work_units = 0,
-            "expansion" => input.expansion.max_candidates = 0,
+            "work" => input.limits.meter.work_units = 0,
+            "expansion" => input.limits.expansion.max_candidates = 0,
             _ => unreachable!(),
         }
-        let meter = input.meter;
-        let expansion = input.expansion;
+        let meter = input.limits.meter;
+        let expansion = input.limits.expansion;
         let replay_subject = fsl_replay::ProbabilityCheckSubject::from_checked(
             &world.package,
             input,

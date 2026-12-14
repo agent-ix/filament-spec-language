@@ -450,14 +450,16 @@ fn check_document(
         checked.package(),
         ProbabilitySubjectInput {
             packages: request.packages,
-            normalization: limits.spine.model,
             snapshots: &snapshots,
             initial: request.initial,
             universes: request.universes,
-            observation: limits.observation,
-            expansion: limits.expansion,
-            meter: limits.scalar,
-            emit: limits.spine.package.emit(),
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: limits.spine.model,
+                observation: limits.observation,
+                expansion: limits.expansion,
+                meter: limits.scalar,
+                emit: limits.spine.package.emit(),
+            },
         },
         cancel,
     );

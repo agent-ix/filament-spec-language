@@ -1361,7 +1361,7 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
         &["c"],
         UNLIMITED,
     );
-    candidate_subject.simulation.expansion.max_candidates = 1;
+    candidate_subject.simulation.limits.expansion.max_candidates = 1;
     let candidate_stop = check_model(
         ModelCheckRequest {
             fingerprint: None,
@@ -1475,7 +1475,7 @@ fn raising_the_reached_bound_lets_the_run_continue() {
             &["c"],
             UNLIMITED,
         );
-        candidate_subject.simulation.expansion.max_candidates = max_candidates;
+        candidate_subject.simulation.limits.expansion.max_candidates = max_candidates;
         check_model(
             ModelCheckRequest {
                 fingerprint: None,

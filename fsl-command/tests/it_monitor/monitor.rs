@@ -8,11 +8,11 @@ use crate::shared_world::ModelDocuments;
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use fsl_foundation::diagnostic::StageFailure;
 use fsl_analyze::monitor::{
     monitor, monitor_with_evaluator, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
+use fsl_foundation::diagnostic::StageFailure;
 use fsl_replay::spine::{
     run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
     DependencyInput, OverObject, PackageTemporalRequest, SpineLimits, TemporalTraceRefusal,
@@ -178,10 +178,13 @@ impl World {
             temporal_selections: &[],
         };
         let limits = MonitorLimits {
-            observation: ObservationLimits::default(),
-            normalization: ModelNormalizationLimits::default(),
-            accounting,
-            max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+            clause: fsl_replay::spine::CarriedClauseLimits {
+                observation: ObservationLimits::default(),
+                model: ModelNormalizationLimits::default(),
+                accounting,
+                max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+                covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+            },
             retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
             retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
         };
@@ -506,14 +509,17 @@ fn a_defective_trace_document_is_refused_at_its_first_defect() {
         .to_string()
         .into_bytes();
     let mut limits = MonitorLimits {
-        observation: ObservationLimits::default(),
-        normalization: ModelNormalizationLimits::default(),
-        accounting: UNLIMITED,
-        max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+        clause: fsl_replay::spine::CarriedClauseLimits {
+            observation: ObservationLimits::default(),
+            model: ModelNormalizationLimits::default(),
+            accounting: UNLIMITED,
+            max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+            covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+        },
         retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
     };
-    limits.observation.document_bytes = u64::try_from(bytes.len()).expect("small") - 1;
+    limits.clause.observation.document_bytes = u64::try_from(bytes.len()).expect("small") - 1;
     let request = MonitorRequest {
         clauses: vec![],
         trace: MonitorTrace::Document(&bytes),

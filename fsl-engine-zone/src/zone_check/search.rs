@@ -104,62 +104,7 @@ use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::Reductions;
 use ix_trace_rs::implements;
 
-/// FR-239's budgets.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ZoneCheckLimits {
-    /// Stored symbolic states.
-    pub max_symbolic_states: u64,
-    /// Retained symbolic edges, real and covering.
-    pub max_symbolic_transitions: u64,
-    /// Claim-automaton states.
-    pub max_automaton_states: u64,
-    /// Bytes of stored zones.
-    pub max_zone_bytes: u64,
-}
-
-impl Default for ZoneCheckLimits {
-    fn default() -> Self {
-        let default = |setting: Setting| setting.default_bound().unwrap_or(0);
-        Self {
-            max_symbolic_states: default(Setting::ZoneCheckMaxSymbolicStates),
-            max_symbolic_transitions: default(Setting::ZoneCheckMaxSymbolicTransitions),
-            max_automaton_states: default(Setting::ZoneCheckMaxAutomatonStates),
-            max_zone_bytes: default(Setting::ZoneCheckMaxZoneBytes),
-        }
-    }
-}
-
-impl SettingLimits for ZoneCheckLimits {
-    fn bounds(&self) -> Vec<(Setting, u64)> {
-        vec![
-            (
-                Setting::ZoneCheckMaxSymbolicStates,
-                self.max_symbolic_states,
-            ),
-            (
-                Setting::ZoneCheckMaxSymbolicTransitions,
-                self.max_symbolic_transitions,
-            ),
-            (
-                Setting::ZoneCheckMaxAutomatonStates,
-                self.max_automaton_states,
-            ),
-            (Setting::ZoneCheckMaxZoneBytes, self.max_zone_bytes),
-        ]
-    }
-
-    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        let slot = match setting {
-            Setting::ZoneCheckMaxSymbolicStates => &mut self.max_symbolic_states,
-            Setting::ZoneCheckMaxSymbolicTransitions => &mut self.max_symbolic_transitions,
-            Setting::ZoneCheckMaxAutomatonStates => &mut self.max_automaton_states,
-            Setting::ZoneCheckMaxZoneBytes => &mut self.max_zone_bytes,
-            _ => return false,
-        };
-        *slot = bound;
-        true
-    }
-}
+pub use fsl_replay_base::limits::ZoneCheckLimits;
 
 /// The item EN-6 decides.
 #[derive(Clone, Copy)]

@@ -79,16 +79,18 @@ pub(super) fn refinement_item<'a>(
     let concrete = ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits {
-            max_candidates: form.max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits {
+                max_candidates: form.max_candidates,
+            },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
-        meter: limits.accounting,
-        emit: limits.emit,
     };
     // FR-630 "Request item": the item's `abstract_subject` names the
     // abstract initial snapshots; absent, they are the states the mapping
@@ -162,10 +164,10 @@ fn run(
         universe_selectors,
     } = target;
     let search = limits.model_check_search;
-    let retained = limits.engines.item_budget(limits.accounting, cancel);
+    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     super::accounting::update(&mut accounting, |core| {
-        core.set_limit("max_candidates", concrete.expansion.max_candidates)?;
+        core.set_limit("max_candidates", concrete.limits.expansion.max_candidates)?;
         core.set_limit(
             "max_states",
             u64::try_from(form.limits.limits.max_states)
@@ -502,16 +504,18 @@ impl<'a> PackageRefinementSubject<'a> {
                 let concrete = ModelSimulationRequest {
                     input: self.input.input(),
                     packages: self.binding.packages,
-                    normalization: self.limits.normalization,
                     snapshots: self.binding.snapshots,
                     initial: self.binding.initial.clone(),
                     universes: self.binding.universes.clone(),
-                    observation: self.limits.observation,
-                    expansion: ExpansionLimits {
-                        max_candidates: self.form.max_candidates,
+                    limits: fsl_eval::simulation::model::SubjectRunLimits {
+                        normalization: self.limits.subject.normalization,
+                        observation: self.limits.subject.observation,
+                        expansion: ExpansionLimits {
+                            max_candidates: self.form.max_candidates,
+                        },
+                        meter: self.limits.subject.meter,
+                        emit: self.limits.subject.emit,
                     },
-                    meter: self.limits.accounting,
-                    emit: self.limits.emit,
                 };
                 run(
                     index,
