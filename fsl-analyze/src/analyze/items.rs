@@ -2494,6 +2494,9 @@ pub(super) fn product_settlement_refusal(
     if let fsl_replay::ProductClosureRefusal::OutputAdmission { rejection, failure } = original {
         return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });
     }
+    if let fsl_replay::ProductClosureRefusal::Identity(error) = original {
+        return Ok(Refusal::Identity(error));
+    }
     if original.allocation_requested().is_some() {
         return Ok(Refusal::NativeProduct(original));
     }

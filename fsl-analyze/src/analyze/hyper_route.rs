@@ -293,6 +293,16 @@ pub(super) fn hyper_item<'a>(
                                 failure,
                             });
                         }
+                        Err(fsl_replay::HyperSettleRefusal::Certificate(original))
+                            if matches!(
+                                *original,
+                                fsl_replay::ProductClosureRefusal::Identity(_)
+                            ) =>
+                        {
+                            EngineReport::Refused(super::items::product_settlement_refusal(
+                                *original,
+                            )?)
+                        }
                         Err(refusal) => match refusal.allocation_requested() {
                             Some(requested) => {
                                 EngineReport::Refused(super::items::native_construction(
@@ -922,6 +932,11 @@ fn run_relation(
                     rejection: *rejection,
                     failure,
                 });
+            }
+            Err(fsl_replay::HyperSettleRefusal::Certificate(original))
+                if matches!(*original, fsl_replay::ProductClosureRefusal::Identity(_)) =>
+            {
+                EngineReport::Refused(super::items::product_settlement_refusal(*original)?)
             }
             Err(_refusal) => EngineReport::Refused(Refusal::Failed(BROKEN)),
         })

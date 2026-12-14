@@ -268,6 +268,10 @@ pub enum ProductClosureRefusal {
         /// The original typed owner denial.
         failure: OutputAdmissionFailure,
     },
+    /// A canonical encoding the recomputation needs reached `identity.input_bytes`
+    /// or failed to allocate: a limit of the request, not a checker fault.
+    #[error("canonical encoding refused during recomputation: {0}")]
+    Identity(fsl_foundation::diagnostic::EncodingRefusal),
     /// The product could not be constructed or expanded.
     #[error("hyper certificate recomputation failed: {0}")]
     Recompute(&'static str),
@@ -281,7 +285,11 @@ impl ProductClosureRefusal {
             Self::NativeConstruction(stop) => stop.allocation_requested,
             Self::Admission(failure) => failure.allocation_requested(),
             Self::Settlement(error) => error.native_allocation_requested(),
-            Self::Stopped(_)
+            Self::Identity(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested,
+            }) => Some(*requested),
+            Self::Identity(_)
+            | Self::Stopped(_)
             | Self::FamilyIncomplete(_)
             | Self::Input(_)
             | Self::OutputAdmission { .. }
@@ -313,7 +321,11 @@ pub fn product_state_key(
 ) -> Result<ProductStateKey, ProductClosureRefusal> {
     let bytes =
         filament_canonical::to_vec(key, filament_canonical::Limits::new(identity.input_bytes))
-            .map_err(|_| ProductClosureRefusal::Recompute("product-key"))?;
+            .map_err(|error| {
+                ProductClosureRefusal::Identity(fsl_foundation::diagnostic::EncodingRefusal::of(
+                    &error, identity,
+                ))
+            })?;
     Ok(ProductStateKey(StateKey::from_canonical_bytes(bytes)))
 }
 
@@ -680,7 +692,7 @@ fn check(
     let mut pending = VecDeque::new();
     let mut seen = IdentityMap::default();
     for state in product.initial() {
-        let state = canonical(&product, state, group.as_ref())?;
+        let state = canonical(&product, state, group.as_ref(), request, limits)?;
         let key = product_state_key(&product.key(&state), limits.identity)?;
         if !members.contains(&key) {
             return Ok(rejected(CertificateRule::InitialMissing, key));
@@ -743,7 +755,7 @@ fn check(
                         .map_err(|_| ProductClosureRefusal::Input("max-transitions"))?,
                 ));
             }
-            let next = canonical(&product, next, group.as_ref())?;
+            let next = canonical(&product, next, group.as_ref(), request, limits)?;
             let target_key = product_state_key(&product.key(&next), limits.identity)?;
             if !members.contains(&target_key) {
                 return Ok(rejected(CertificateRule::SuccessorMissing, target_key));
@@ -797,10 +809,12 @@ fn canonical(
     product: &Product<'_, '_>,
     state: HyperState,
     group: Option<&SymmetryGroup>,
+    request: &HyperOriginals<'_, '_>,
+    limits: &ModelCheckLimits,
 ) -> Result<HyperState, ProductClosureRefusal> {
     match group.and_then(|group| product.canonical(&state, group)) {
         Some(Ok((state, _))) => Ok(state),
-        Some(Err(_)) => Err(ProductClosureRefusal::Recompute("canonicalization")),
+        Some(Err(_)) => Err(product_stop(product, request, limits)?),
         None => Ok(state),
     }
 }
@@ -972,6 +986,7 @@ fn product_stop(
             ) => ProductClosureRefusal::NativeConstruction(
                 fsl_eval::simulation::ExpansionStop::allocation(requested),
             ),
+            HyperProductHalt::Encoding(refusal) => ProductClosureRefusal::Identity(refusal),
             HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(outcome)) => {
                 match *outcome {
                     fsl_eval::simulation::model::ClauseOutcome::Allocation {
@@ -1038,7 +1053,6 @@ fn product_stop(
             }
             HyperProductHalt::AutomatonKey(_)
             | HyperProductHalt::Atom(_)
-            | HyperProductHalt::Encoding(_)
             | HyperProductHalt::Fault(_) => ProductClosureRefusal::Recompute("product-halt"),
         },
     )

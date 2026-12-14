@@ -1171,3 +1171,32 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
         Err(fsl_replay::ProductClosureRefusal::Input("execution-edges"))
     ));
 }
+
+/// FR-255-AC-1: the HP-1 relation checker under an `identity.input_bytes`
+/// bound below its state-key or transition-key need refuses with the typed
+/// identity limit (never `Recompute`), and accepts once the bound fits.
+#[trace("FR-255-AC-1")]
+#[test]
+fn hp1_check_below_the_identity_bound_refuses_with_the_typed_limit() {
+    let fixture = Fixture::new(Vault::Secure, DETERMINISTIC);
+    let proof = fixture.proof(ModelCheckLimits::default());
+    let mut refused = 0;
+    let mut bound = 0_u64;
+    loop {
+        let mut limits = ModelCheckLimits::default();
+        limits.identity.input_bytes = bound;
+        match fixture.check(&proof, limits) {
+            Err(fsl_replay::ProductClosureRefusal::Identity(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
+            )) => {
+                assert_eq!(exceeded.configured_bound(), bound);
+                refused += 1;
+            }
+            Ok(ProductClosureCheck::Accepted) => break,
+            other => panic!("bound {bound}: expected the typed identity limit, got {other:?}"),
+        }
+        bound = bound.max(1) * 2;
+        assert!(bound < 1 << 20, "the check never fit");
+    }
+    assert!(refused > 0, "a zero-byte bound must refuse");
+}

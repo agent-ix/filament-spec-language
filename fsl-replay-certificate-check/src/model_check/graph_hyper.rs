@@ -1039,8 +1039,10 @@ fn product_halt_result(
         HyperProductHalt::AutomatonKey(error) => {
             return Err(refused(ModelTraceRefusal::Automaton(error)));
         }
-        HyperProductHalt::Encoding(_)
-        | HyperProductHalt::Fault(_)
+        HyperProductHalt::Encoding(error) => {
+            return Err(refused(ModelTraceRefusal::Identity(error)));
+        }
+        HyperProductHalt::Fault(_)
         | HyperProductHalt::Atom(_)
         | HyperProductHalt::WitnessSet(_)
         | HyperProductHalt::ConstraintUndefined(_) => {

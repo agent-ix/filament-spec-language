@@ -2048,9 +2048,18 @@ fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_f
             })
             .unwrap_or_else(|| panic!("no CanReachThree item: {document}"));
         assert_eq!(item["record"]["result"], "incomplete", "{item}");
-        let cause = &item["record"]["cause"];
-        assert_eq!(cause["kind"], "limit-reached", "{item}");
-        assert_eq!(cause["setting"], "identity.input_bytes", "{item}");
-        assert_eq!(cause["value"], bound, "{item}");
+        // The wire cause is the typed limit the generated deadlock-freedom
+        // item of the same request already settles with: kind, limit, setting
+        // and bound. The bound-and-actual catalog fields are asserted at the
+        // refusal in the checker tests.
+        let expected = json!({
+            "kind": "limit-reached", "limit": "input_bytes",
+            "setting": "identity.input_bytes", "value": bound
+        });
+        assert_eq!(item["record"]["cause"], expected, "{item}");
+        for other in document["items"].as_array().into_iter().flatten() {
+            assert_ne!(other["category"], "internal-failure", "{other}");
+            assert_eq!(other["record"]["cause"], expected, "{other}");
+        }
     }
 }

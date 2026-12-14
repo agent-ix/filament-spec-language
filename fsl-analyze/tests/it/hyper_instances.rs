@@ -2027,3 +2027,62 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
     assert_eq!(certificates[0].instance.as_ptr(), original_instance);
     assert!(certificates[0].components.is_none());
 }
+
+/// FR-255-AC-1: the independent product checker run under an
+/// `identity.input_bytes` bound below its canonical-key need refuses with the
+/// typed identity limit (not a `Recompute` fault) at every such bound, and
+/// accepts once the bound fits.
+#[trace("FR-255-AC-1")]
+#[test]
+fn product_closure_check_below_the_identity_bound_refuses_with_the_typed_limit() {
+    let held = Pets::LAMP.initial();
+    let package = checked(&held, &universal("Thing", &always(GUARD)));
+    let listed: &[(&str, &[&str])] = &[("pets", &["l", "m"])];
+    let outcome = run_universal(&held, &package, listed).expect("the run is not refused");
+    let HyperOutcome::Holds { certificates, .. } = outcome else {
+        panic!("the guard holds of the admitted key: {outcome:?}");
+    };
+    let [clause] = package.checked().hyper_clauses() else {
+        panic!("one hyper clause");
+    };
+    let subjects = [held.subject(&package, universes(listed))];
+    let request = ProductClosureRequest {
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: clause
+                .occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
+        meter: UNLIMITED,
+    };
+    let mut refused = 0;
+    let mut bound = 0_u64;
+    loop {
+        let mut limits = ModelCheckLimits::default();
+        limits.identity.input_bytes = bound;
+        match fsl_replay::check_product_closure(&request, &certificates[0], &limits, &Cancel::new())
+        {
+            Err(ProductClosureRefusal::Identity(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
+            )) => {
+                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(exceeded.configured_bound(), bound);
+                assert!(exceeded.actual() > u128::from(bound));
+                refused += 1;
+            }
+            Ok(ProductClosureCheck::Accepted) => break,
+            other => panic!("bound {bound}: expected the typed identity limit, got {other:?}"),
+        }
+        bound = bound.max(1) * 2;
+        assert!(bound < 1 << 20, "the check never fit");
+    }
+    assert!(refused > 0, "a zero-byte bound must refuse");
+}

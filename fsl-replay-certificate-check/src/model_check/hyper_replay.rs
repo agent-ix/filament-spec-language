@@ -1223,11 +1223,8 @@ fn halted(
             },
             count: Some(count),
         }),
-        Some(
-            HyperProductHalt::Fault(_)
-            | HyperProductHalt::Encoding(_)
-            | HyperProductHalt::Atom(AtomStop::Fault(_)),
-        ) => Err(fault("the-witness-product-expands")),
+        Some(HyperProductHalt::Encoding(error)) => Err(refused(ModelTraceRefusal::Identity(error))),
+        Some(HyperProductHalt::Fault(_) | HyperProductHalt::Atom(AtomStop::Fault(_))) => Err(fault("the-witness-product-expands")),
         Some(_) => Ok(no_value()),
         None => Err(fault("a-halted-product-recorded-its-halt")),
     }

@@ -298,6 +298,11 @@ impl<'a> PackageHyperSubject<'a> {
                         failure,
                     });
                 }
+                Err(fsl_replay::HyperSettleRefusal::Certificate(original))
+                    if matches!(*original, fsl_replay::ProductClosureRefusal::Identity(_)) =>
+                {
+                    EngineReport::Refused(super::items::product_settlement_refusal(*original)?)
+                }
                 Err(refusal) => match refusal.allocation_requested() {
                     Some(requested) => EngineReport::Refused(super::items::native_construction(
                         fsl_eval::simulation::ExpansionStop::allocation(requested),

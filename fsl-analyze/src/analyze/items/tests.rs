@@ -626,3 +626,65 @@ fn identity_resource_refusals_survive_every_translation_wrapper() {
         }
     }
 }
+
+/// FR-255-AC-1: a canonical-encoding refusal inside the independent product
+/// checker keeps its type through settlement; only a genuine recompute fault
+/// settles `failed` as a broken invariant.
+#[trace("FR-255-AC-1")]
+#[test]
+fn product_closure_identity_refusals_settle_by_kind_and_recompute_stays_a_fault() {
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    use fsl_replay::{ModelCheckLimit, ProductClosureRefusal};
+
+    let settle = |error: EncodingRefusal| {
+        let Ok(Refusal::Identity(error)) =
+            product_settlement_refusal(ProductClosureRefusal::Identity(error))
+        else {
+            panic!("an identity refusal stays an identity refusal");
+        };
+        crate::analyze::settle_frames::identity_refusal(
+            RequestIndex::new(0),
+            fsl_replay::BackendId::new("en-1"),
+            error,
+        )
+    };
+
+    let limit = LimitExceeded::new(fsl_foundation::Setting::IdentityInputBytes, 1, 9);
+    let record = settle(EncodingRefusal::Limit(limit));
+    assert!(matches!(
+        record
+            .terminal()
+            .expect("a terminal record")
+            .value()
+            .native_value(),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::IdentityInputBytes,
+            value: 1,
+            ..
+        })
+    ));
+
+    let allocation = ProductClosureRefusal::Identity(EncodingRefusal::Allocation { requested: 64 });
+    assert_eq!(allocation.allocation_requested(), Some(64));
+    assert!(matches!(
+        product_settlement_refusal(allocation),
+        Ok(Refusal::Identity(EncodingRefusal::Allocation {
+            requested: 64
+        }))
+    ));
+
+    let record = settle(EncodingRefusal::NoEncoding("x".to_owned()));
+    assert!(matches!(
+        record
+            .terminal()
+            .expect("a terminal record")
+            .value()
+            .native_value(),
+        TerminalValue::Failed
+    ));
+
+    assert!(matches!(
+        product_settlement_refusal(ProductClosureRefusal::Recompute("product-key")),
+        Ok(Refusal::Failed(code)) if code == BROKEN
+    ));
+}

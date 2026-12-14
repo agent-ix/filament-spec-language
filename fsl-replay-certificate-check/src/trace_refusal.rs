@@ -420,6 +420,10 @@ pub enum ModelTraceRefusal {
     /// it to a generic canonical-serialization refusal.
     #[error("the product automaton state key failed: {0}")]
     Automaton(#[from] fsl_eval::automaton::AutomatonError),
+    /// A canonical encoding the replayed product needs reached
+    /// `identity.input_bytes`: a limit of the request, not a replay fault.
+    #[error("resource_exhausted/insufficient-next-charge: {0}")]
+    Identity(fsl_foundation::diagnostic::EncodingRefusal),
     /// FR-237-AC-15: the trace re-established over the native subject, written
     /// as the native subject writes it, differs from the supplied document;
     /// `pointer` is the first member that differs.
@@ -452,6 +456,7 @@ impl ModelTraceRefusal {
             Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
                 Code::ResourceExhausted
             }
+            Self::Identity(_) => Code::ResourceExhausted,
             Self::Automaton(fsl_eval::automaton::AutomatonError::UnknownState { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::AtomOutOfRange { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::NotSafetyAutomaton { .. })
@@ -524,6 +529,7 @@ impl ModelTraceRefusal {
             Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
                 "insufficient-next-charge"
             }
+            Self::Identity(_) => "insufficient-next-charge",
             Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
                 "caller-cancelled"
             }

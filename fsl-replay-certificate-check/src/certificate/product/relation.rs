@@ -124,7 +124,7 @@ fn reconstruct(
     {
         let (_, key) = system
             .state_key(&state, limits.identity)
-            .map_err(|_| ProductClosureRefusal::Recompute("state-key"))?;
+            .map_err(ProductClosureRefusal::Identity)?;
         if !initials.contains_key(&key) {
             initials.insert(key, state);
         }
@@ -179,12 +179,17 @@ fn reconstruct(
             poll(cancel)?;
             let (_, target) = system
                 .state_key(&next, limits.identity)
-                .map_err(|_| ProductClosureRefusal::Recompute("successor-key"))?;
+                .map_err(ProductClosureRefusal::Identity)?;
             let order = filament_canonical::to_vec(
                 &labelled,
                 filament_canonical::Limits::new(limits.identity.input_bytes),
             )
-            .map_err(|_| ProductClosureRefusal::Recompute("transition-key"))?;
+            .map_err(|error| {
+                ProductClosureRefusal::Identity(fsl_foundation::diagnostic::EncodingRefusal::of(
+                    &error,
+                    limits.identity,
+                ))
+            })?;
             ordered.push((order, target, labelled, next));
         }
         ordered.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
