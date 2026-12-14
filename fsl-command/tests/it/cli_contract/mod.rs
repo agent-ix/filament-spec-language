@@ -30,6 +30,7 @@ use serde_json::Value;
 mod analyze;
 pub(crate) mod compile;
 mod export;
+mod internal_failure_routes;
 mod machine_output;
 mod monitor;
 mod prove;
