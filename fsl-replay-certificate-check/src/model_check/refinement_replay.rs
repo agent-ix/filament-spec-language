@@ -70,6 +70,7 @@ use crate::refinement::{
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 mod subject;
+mod initial_hypotheses;
 use crate::result::DisagreementCause;
 pub use subject::RefinementReplayRequest;
 use subject::{
@@ -837,6 +838,7 @@ pub fn replay_initial_refinement_query(
     initial: usize,
     payload: &TemporalCounterexample,
     cancel: &filament_exact::Cancel,
+    output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     super::replay::poll_cancel(cancel)?;
     if initial != payload.initial_state
@@ -896,6 +898,11 @@ pub fn replay_initial_refinement_query(
                 count: states.len(),
             })
         })?;
+        if let Some(reading) = initial_hypotheses::check(
+            request.package, declaration, &concrete, state, cancel, output,
+        )? {
+            return Ok(reading);
+        }
         let verdict = check_initial(
             &refinement,
             &concrete,
@@ -903,8 +910,11 @@ pub fn replay_initial_refinement_query(
             initial,
             state.state(),
         );
-        super::replay::poll_cancel(cancel)?;
-        initial_verdict(verdict, initial, concrete.meter())
+        let reading = initial_verdict(verdict, initial, concrete.meter())?;
+        if !matches!(reading, RefinementTraceSettlement::Stopped(_)) {
+            super::replay::poll_cancel(cancel)?;
+        }
+        Ok(reading)
     })
 }
 

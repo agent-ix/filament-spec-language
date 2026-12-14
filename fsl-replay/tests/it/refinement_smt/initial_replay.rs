@@ -88,8 +88,11 @@ fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
     with_request(&world, |request| {
         let selected = smt_request(request);
         let cancel = Cancel::new();
+        let mut owner = output_owner();
+        owner.admit_work(3).unwrap();
+        owner.admit_output_materialization(17).unwrap();
         let checked = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
-            &selected, payload.initial_state, &payload, &cancel,
+            &selected, payload.initial_state, &payload, &cancel, &mut owner,
         );
         assert!(
             matches!(
@@ -98,9 +101,6 @@ fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
             ),
             "{checked:?}"
         );
-        let mut owner = output_owner();
-        owner.admit_work(3).unwrap();
-        owner.admit_output_materialization(17).unwrap();
         let original_limit = owner.output_limit();
         let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
         assert!(
@@ -115,13 +115,8 @@ fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
             SettlementBasis::DecisiveCounterexample
         );
         assert_eq!(settled.output_owner.output_limit(), original_limit);
-        assert_eq!(
-            (
-                settled.output_owner.work_units(),
-                settled.output_owner.output_bytes()
-            ),
-            (3, 17)
-        );
+        assert!(settled.output_owner.work_units() > 3);
+        assert!(settled.output_owner.output_bytes() >= 17);
     });
 }
 
@@ -164,14 +159,20 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
         let mut absent_initial = payload.clone();
         absent_initial.initial_state = 1;
         absent_initial.refinement = Some(RefinementFailure::InitialNotAbstract { initial: 1 });
+        let mut owner = output_owner();
         let checked = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
-            &selected, 1, &absent_initial, &cancel,
+            &selected, 1, &absent_initial, &cancel, &mut owner,
         );
         assert!(
             matches!(checked, Err(fsl_replay::ReplayRefusal::ModelTrace(ref native))
             if matches!(native.as_ref(), fsl_replay::ModelTraceRefusal::InitialState { index: 1, count: 1 })),
             "{checked:?}"
         );
+        let settled = settle(&selected, &cancel, Some(candidate(&absent_initial)), owner);
+        assert!(!matches!(
+            settled.safety().value.native_value(),
+            TerminalValue::Refuted
+        ));
         let mut later = payload.clone();
         later.refinement = Some(RefinementFailure::NoAbstractMatch { position: 1 });
         let mut lasso = payload.clone();
@@ -190,14 +191,7 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
             )
             .unwrap(),
         );
-        for evidence in [
-            &mismatched_index,
-            &absent_initial,
-            &later,
-            &lasso,
-            &other_kind,
-            &delayed,
-        ] {
+        for evidence in [&mismatched_index, &later, &lasso, &other_kind, &delayed] {
             let settled = settle(
                 &selected,
                 &cancel,
@@ -239,8 +233,9 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
         );
         let mut foreign = smt_request(request);
         foreign.concrete.initial = vec![world.abstract_initial()];
+        let mut owner = output_owner();
         let checked = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
-            &foreign, payload.initial_state, &payload, &cancel,
+            &foreign, payload.initial_state, &payload, &cancel, &mut owner,
         );
         assert!(
             matches!(checked, Err(fsl_replay::ReplayRefusal::Admission(_))),
@@ -248,12 +243,7 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
         );
         let selected = smt_request(request);
         cancel.cancel(filament_exact::CancelCause::Requested);
-        let settled = settle(
-            &selected,
-            &cancel,
-            Some(candidate(&payload)),
-            output_owner(),
-        );
+        let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
         assert!(
             matches!(
                 settled.safety().value.incomplete_cause(),
@@ -294,5 +284,152 @@ fn an_initial_query_retains_its_native_scalar_ceiling() {
             ),
             "{settled:?}"
         );
+    });
+}
+
+fn with_hypothesis(body: &str) -> World {
+    World::with(
+        Variant {
+            concrete_value: 1,
+            ..Variant::CAS
+        },
+        &format!(
+            "{}\ninvariant Hypothesis using v on Impl::Counter at current {{ {body} }}\n",
+            cas_refines_counter()
+        ),
+    )
+}
+
+#[trace("FR-1051-AC-43", "FR-1051-AC-44", "FR-146-AC-8")]
+#[test]
+fn an_initial_candidate_requires_its_defined_true_concrete_hypotheses() {
+    for (body, expected) in [
+        ("self.value = 1", true),
+        ("self.value = 0", false),
+        ("1 / 0 = 0", false),
+    ] {
+        let world = with_hypothesis(body);
+        let payload = initial_failure(&world);
+        with_request(&world, |request| {
+            let selected = smt_request(request);
+            let cancel = Cancel::new();
+            let mut owner = output_owner();
+            owner.admit_work(7).unwrap();
+            owner.admit_output_materialization(19).unwrap();
+            let original_limit = owner.output_limit();
+            let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
+            assert_eq!(
+                matches!(
+                    settled.safety().value.native_value(),
+                    TerminalValue::Refuted
+                ),
+                expected,
+                "{body}: {settled:?}"
+            );
+            if !expected {
+                assert!(
+                    matches!(
+                        settled.safety().value.native_value(),
+                        TerminalValue::Inconclusive(_)
+                    ),
+                    "{body}: {settled:?}"
+                );
+            }
+            assert_eq!(settled.output_owner.output_limit(), original_limit);
+            assert!(settled.output_owner.work_units() > 7);
+            assert!(settled.output_owner.output_bytes() > 19);
+        });
+    }
+}
+
+#[trace("FR-1051-AC-43", "FR-1051-AC-44", "FR-146-AC-8")]
+#[test]
+fn initial_hypothesis_preparation_uses_the_same_work_and_byte_owner() {
+    use fsl_foundation::budget::OutputAdmissionFailure;
+    let world = with_hypothesis("true");
+    let payload = initial_failure(&world);
+    with_request(&world, |request| {
+        let selected = smt_request(request);
+        let cancel = Cancel::new();
+        for work in [true, false] {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: if work { 7 } else { 100_000 },
+                output_bytes: if work { 1_000_000 } else { 0 },
+            });
+            owner.admit_work(7).unwrap();
+            let certification = certify_step_records(
+                &selected,
+                None,
+                7,
+                &CertificateCheckLimits::default(),
+                &cancel,
+                owner,
+            )
+            .unwrap();
+            let mut verdicts = holding_verdicts(8);
+            verdicts[0] = StepRecordVerdict::Counterexample;
+            let error =
+                settle_step_records(verdicts, certification, &[], Some(candidate(&payload)))
+                    .expect_err("the original owner refuses before a Base refutation exists");
+            match error.admission_failure().copied() {
+                Some(OutputAdmissionFailure::Work {
+                    limit: 7,
+                    consumed: 7,
+                    requested,
+                }) if work && requested > 0 => {}
+                Some(OutputAdmissionFailure::OutputBytes {
+                    limit: 0,
+                    consumed: 0,
+                    requested,
+                }) if !work && requested > 0 => {}
+                other => panic!("the first original owner denial survives: {other:?}, {error:?}"),
+            }
+        }
+    });
+}
+
+#[trace("FR-1051-AC-43", "FR-1051-AC-44", "FR-146-AC-8")]
+#[test]
+fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
+    let world = with_hypothesis("self.value = 1");
+    let payload = initial_failure(&world);
+    with_request(&world, |request| {
+        let mut selected = smt_request(request);
+        selected.concrete_limits.meter.work_units = 0;
+        let cancel = Cancel::new();
+        let mut owner = output_owner();
+        owner.admit_work(7).unwrap();
+        let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
+        assert!(
+            matches!(
+                settled.safety().value.incomplete_cause(),
+                Some(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: filament_exact::LimitKind::WorkUnits
+                    },
+                    value: 0,
+                    required: None,
+                })
+            ),
+            "{settled:?}"
+        );
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 7,
+            output_bytes: 0,
+        });
+        owner.admit_work(7).unwrap();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
+        assert!(
+            matches!(
+                settled.safety().value.incomplete_cause(),
+                Some(IncompleteCause::Cancelled {
+                    source: filament_exact::CancelCause::Requested
+                })
+            ),
+            "{settled:?}"
+        );
+        assert_eq!(settled.output_owner.work_units(), 7);
+        assert_eq!(settled.output_owner.output_bytes(), 0);
     });
 }

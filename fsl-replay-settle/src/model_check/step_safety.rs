@@ -488,7 +488,7 @@ impl StepRecordsSettlement {
 #[implements("FR-1051-AC-42", "FR-1051-AC-44")]
 pub fn settle_step_records(
     verdicts: Vec<StepRecordVerdict>,
-    certification: StepCertification,
+    mut certification: StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: Option<InitialRefinementReplay<'_>>,
 ) -> Result<
@@ -520,7 +520,7 @@ pub fn settle_step_records(
     let safety = safety_of(
         &records,
         &counterexamples,
-        &certification,
+        &mut certification,
         hypotheses,
         replay_initial,
     )?;
@@ -584,7 +584,7 @@ fn settled(row: Row) -> StepSimulationSettlement {
 fn safety_of(
     records: &[StepSimulationSettlement],
     counterexamples: &[bool],
-    certification: &StepCertification,
+    certification: &mut StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: Option<InitialRefinementReplay<'_>>,
 ) -> Result<
@@ -619,7 +619,7 @@ fn safety_of(
 fn decisive_row(
     records: &[StepSimulationSettlement],
     counterexamples: &[bool],
-    certification: &StepCertification,
+    certification: &mut StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: Option<InitialRefinementReplay<'_>>,
 ) -> Result<
@@ -631,7 +631,7 @@ fn decisive_row(
             (Some(request), Some(cancel), Some(candidate))
                 if candidate.record == 0 && matches!(candidate.query, QueryPart::Base)
                     && records.first().is_some() => {
-                fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(request, candidate.initial, candidate.payload, cancel)
+                fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(request, candidate.initial, candidate.payload, cancel, &mut certification.output_owner)
             }
             _ => Ok(RefinementTraceSettlement::Inconclusive(
                 initial_no_value_cause(),
