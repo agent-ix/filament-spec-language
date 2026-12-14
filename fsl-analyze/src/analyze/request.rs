@@ -326,6 +326,7 @@ pub struct FiniteHyperItem {
 }
 
 impl From<fsl_semantics::check::CheckedFiniteHyperClause> for FiniteHyperItem {
+    #[implements("FSpec-FR-520-AC-15")]
     fn from(clause: fsl_semantics::check::CheckedFiniteHyperClause) -> Self {
         Self {
             clause,

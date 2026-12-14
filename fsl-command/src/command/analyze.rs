@@ -1018,6 +1018,7 @@ mod package_intake_tests {
 #[implements("FR-636-AC-10")]
 #[implements("FR-636-AC-11")]
 #[implements("FR-964-AC-5", "FR-964-AC-6")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 fn read<'d>(
     directory: &'d Path,
     bytes: &[u8],
@@ -1908,6 +1909,7 @@ mod engine_selection_tests {
 )]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 #[implements("FR-964-AC-5")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 fn run_input_with<R>(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -2683,6 +2685,7 @@ fn source_protocol_control_ordinals(
 #[implements("FR-620-AC-22")]
 #[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-940-AC-65")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -3219,6 +3222,7 @@ struct RunMembers {
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
@@ -3402,6 +3406,7 @@ type PopulationPaths = std::collections::BTreeMap<DocumentRef, std::sync::Arc<st
 /// their four-label identity in the bytes while the document provision uses
 /// its authority/identity key.
 #[implements("FR-620-AC-17", "FR-071-AC-33")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 pub(super) fn read_documents(
     intake: &mut super::Intake<'_>,
     selections: &[wire::DocumentFileSelection],

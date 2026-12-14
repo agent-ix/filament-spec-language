@@ -35,6 +35,7 @@ impl PartialEq for FiniteRecord {
 #[implements("FR-898-AC-3", "FR-898-AC-4", "FR-898-AC-6")]
 #[implements("FR-898-AC-8")]
 #[implements("FSpec-FR-191-AC-7")]
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 pub(super) fn item<'a>(
     analysis: &'a RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -579,6 +580,7 @@ fn invalid_population_code() -> CatalogCode {
 }
 
 /// The FR-898 invalid population refusal, naming `trace` when one is at fault.
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 fn invalid_population(
     reference: Option<&fsl_semantics::model::observation::DocumentRef>,
     path: Option<&str>,
