@@ -51,6 +51,25 @@ pub(crate) fn decoded_state(post_state: &Value) -> Value {
 }
 
 impl Run {
+    /// Render the original typed command result after a caller inspects it.
+    pub(crate) fn from_analyze_result(
+        result: Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>>,
+    ) -> Self {
+        match result {
+            Ok(result) => Self {
+                exit: i32::from(result.exit_code),
+                stdout: result.value.to_string().into_bytes(),
+            },
+            Err(error) => Self {
+                exit: i32::from(error.category().exit_code()),
+                stdout: fsl_command::outcome_format::outcome_document_bytes(
+                    &error.outcome_document(fsl_replay::Operation::Analyze),
+                )
+                .expect("the edge writer serializes the outcome document"),
+            },
+        }
+    }
+
     /// The machine-mode outcome document.
     pub(crate) fn document(&self) -> Value {
         let document: Value = serde_json::from_slice(&self.stdout).unwrap_or_else(|error| {
@@ -287,25 +306,13 @@ pub(crate) fn analyze_with_providers_under(
     providers: Vec<fsl_analyze::analyze::Engine>,
     options: &fsl_analyze::provider::ProviderOptions,
 ) -> Run {
-    match fsl_command::command::analyze_with_providers(
+    Run::from_analyze_result(fsl_command::command::analyze_with_providers(
         request,
         &Fr290,
         providers,
         options,
         &filament_exact::Cancel::new(),
-    ) {
-        Ok(result) => Run {
-            exit: i32::from(result.exit_code),
-            stdout: result.value.to_string().into_bytes(),
-        },
-        Err(error) => Run {
-            exit: i32::from(error.category().exit_code()),
-            stdout: fsl_command::outcome_format::outcome_document_bytes(
-                &error.outcome_document(fsl_replay::Operation::Analyze),
-            )
-            .expect("the edge writer serializes the outcome document"),
-        },
-    }
+    ))
 }
 
 /// An initialization snapshot `start` of the Counter fixture's counters.
