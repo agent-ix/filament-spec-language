@@ -1181,3 +1181,43 @@ fn two_aliases_with_disjoint_universes_encode_per_component() {
     assert_eq!(refusal.code(), Some("instance-binding"));
     assert!(refusal.to_string().contains("`e`"), "{refusal}");
 }
+
+/// FR-315-AC-63: the vault's `widen(n: Int[0, 70000])` has more argument
+/// values than FR-120 enumerates, so `encode_hyper_query` refuses
+/// `parameter-domain` for it instead of leaving it out of the product, even
+/// where `max_applications` admits the operation.
+#[trace("TC-900", "FR-315-AC-63")]
+#[test]
+fn a_hyper_query_over_a_too_large_parameter_domain_is_refused() {
+    let world = World::build(
+        &["v"],
+        false,
+        &non_interference(EQUAL_INPUTS, ""),
+        &Build {
+            wide: true,
+            ..SECURE
+        },
+    );
+    for max_applications in [SmtEncodingLimits::default().max_applications, 1 << 20] {
+        let mut meter = Meter::new(UNLIMITED);
+        let refused = query(
+            &world,
+            "v",
+            SmtQueryKind::InductionBase { depth: 1 },
+            &mut meter,
+            SmtEncodingLimits {
+                max_applications,
+                ..SmtEncodingLimits::default()
+            },
+        );
+        assert!(
+            matches!(
+                &refused,
+                Err(SmtEncodingRefusal::Refused(Refusal::ParameterDomain { operation, parameter }))
+                    if operation == "widen" && parameter == "n"
+            ),
+            "{:?}",
+            refused.err()
+        );
+    }
+}

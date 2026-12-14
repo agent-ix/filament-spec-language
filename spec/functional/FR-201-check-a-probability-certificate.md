@@ -1486,13 +1486,15 @@ not from that set, values, component rows or a producer's graph.
   admission and verdicts. No upstream budget API is claimed delivered by
   this specification.
 
-### Closed weighted DTMC long-run document profile
+### Closed weighted long-run document profile
 
 For a checked `long-run fraction holds(P) weighted by R` claim under an
-authored workload in the untimed infinite-trace profile, the codec SHALL admit the separate objective profile
+authored workload or over every scheduler with no fairness in the untimed
+infinite-trace profile, the codec SHALL admit the separate objective profile
 `"filament.probability-objective/dtmc-weighted-long-run/v1"`. Its objective
 SHALL have exactly `profile`, `predicate_states`, `weight`, `unit`,
-`optimization` and `fairness`. `optimization` SHALL be `"workload"` and
+`optimization` and `fairness`. `optimization` SHALL be `"workload"` for a
+workload, `"minimum"` for Every AtLeast or `"maximum"` for Every AtMost, and
 `fairness` SHALL be empty. `predicate_states` retains the unweighted
 profile's independently rederived complete original-graph key set.
 `weight` SHALL be FR-196's actual `[model_node,identifier]` for checked R;
@@ -1501,12 +1503,21 @@ The checker SHALL resolve both under the checked model and compare them
 with the objective before accepting evidence. A display-name alias or
 another same-dimension UnitId SHALL NOT substitute for that identity.
 
-- This profile SHALL retain the unweighted profile's untimed, finite,
-  one-initial/at-most-one-binding DTMC admission, fully resolving workload,
-  complete original graph, positive-support BSCC partition, canonical
-  component ordering, bias normalization, strict transport and independent
-  threshold checks. Predicate-true states SHALL NOT absorb their outgoing
-  transitions. General MDP/every-scheduler, fairness, timed, multi-post
+Ordinary source-transition policy choices SHALL use FR-181's closed typed
+`TransitionIdentity` object, including the complete operation URI and the
+shared typed reference encoding. The checker SHALL restore that URI against
+the checked subject before comparing an enabled scheduled identity; an
+unknown or ambiguous checked-subject URI SHALL NOT name a choice. An FR-725
+native `Identity` action array SHALL NOT be accepted as a second encoding
+for an ordinary source-transition row. FR-725's separately owned general
+and reset document codecs retain their native action bodies.
+
+- This profile SHALL retain the untimed finite one-initial/at-most-one-binding
+  admission, complete original graph, canonical component ordering, strict
+  transport and independent threshold checks. Workloads fully resolve their
+  action distribution and use positive-support BSCCs. Every-scheduler claims
+  preserve all actions and independently derive MECs. Predicate-true states
+  SHALL NOT absorb their outgoing transitions. Fairness, timed, multi-post
   and interval proof documents, including shared FR-413 wire, remain
   outside this profile. Long-run refutations use FR-202's separate
   subsystem counterexample role without widening this proof profile.
@@ -1537,14 +1548,16 @@ another same-dimension UnitId SHALL NOT substitute for that identity.
   neither `[P(to(e))]` nor an unweighted indicator. Implicit terminal
   stutter retains the original key and P label, contributes named reward
   zero and invents no reward-bearing operation.
-- Before checking component evidence, the checker SHALL establish that
-  every independently rederived reachable BSCC has at least one state
-  with `w(s) > 0`. For a finite positive-support irreducible chain with
-  nonnegative weights this is exactly positive stationary denominator;
-  every state has positive stationary mass. A BSCC with all w zero takes its
-  unweighted fraction (FR-199, FSpec FR-411): the document SHALL carry for
-  it the unweighted gain–bias pair, and the checker SHALL verify that pair
-  by the unweighted equations and that every weight of the component is 0.
+- Under a workload, before checking component evidence the checker SHALL
+  classify every independently rederived reachable BSCC as positive (at
+  least one state with `w(s) > 0`) or all-zero (every `w(s) = 0`). The
+  positive-denominator premise applies to the positive branch only: for a
+  finite positive-support irreducible chain with nonnegative weights it is
+  exactly positive stationary denominator, and every state has positive
+  stationary mass. An all-zero BSCC takes its unweighted fraction (FR-199,
+  FSpec FR-411): the document SHALL carry for it the unweighted gain–bias
+  pair, and the checker SHALL verify that pair by the unweighted equations
+  and that every weight of the component is 0.
   This includes a reachable terminal stutter, whose value is 1 when P holds
   there and 0 otherwise, and any reachable zero-weight BSCC alongside a
   positive-weight one. No component is discarded, assigned value zero
@@ -1552,8 +1565,39 @@ another same-dimension UnitId SHALL NOT substitute for that identity.
   equations.
   Zero-weight transient states alone SHALL NOT trigger this outcome.
 - The document SHALL retain exactly `identity`, `objective`, `kind`,
-  `values` and `components`, with kind `"long-run"` and unchanged
-  `{value,gain,bias}` component and `{state,value}` bias-row shapes. Values
+  `values` and `components`, with kind `"long-run"` and `{state,value}`
+  bias rows. The three-field `{value,gain,bias}` component and the
+  convention `gain = value` apply only to the workload and native
+  unweighted cases. A weighted every-scheduler component carries
+  `{value,gain,bias,policy}` and, for a mixed MEC, the scalar
+  `zero_weight` pair `{value,gain,bias,policy}` below; it is read only
+  under a weighted every-scheduler objective, never under a workload or an
+  unweighted one. Its gain is the centered gain zero, including for an
+  all-zero weighted MEC, whose pair is then the unweighted fraction as
+  `value`, gain zero and bias solving the unweighted equations centered at
+  that value. For a
+  weighted every-scheduler MEC with positive internal weight, every primary
+  inequality keeps the actual action weight, including zero. The primary
+  pair carries the positive-denominator optimum rho_plus and gain zero.
+  Its selected policy attains equality at every state, including transient
+  states, and has a bottom class with a positive-weight selected action.
+  The component carries one scalar `zero_weight` class pair exactly when
+  zero-action end components exist. Its value rho_zero bounds every
+  independently derived maximal zero-action end component; its gain is zero
+  and its ordered bias rows cover exactly their union. Its required policy
+  covers exactly one witness component and uses only zero-weight actions
+  staying there. The unweighted inequalities hold on every zero component,
+  with equality for the witness policy. The checker computes the component
+  result as min(rho_plus,rho_zero) or max(rho_plus,rho_zero). Incorrect bias
+  coverage is malformed at components, and the presence or absence of the
+  pair and its bias coverage are decided for every component before any
+  equation of any component; incorrect witness coverage is malformed at
+  policy. A refutation that names one scheduled witness checks no such pair,
+  so a `zero_weight` member on it is malformed at components. This member is absent for workloads, unweighted
+  objectives, positive-only and all-zero MECs. All-zero MECs retain their
+  unweighted pair. Weighted every-scheduler bias offsets are unrestricted.
+  The following workload equations retain their existing gain convention.
+  Values
   and component values SHALL be exact rationals in [0,1]. Transported
   `gain_C` SHALL equal `rho_C`, FR-199's weighted-ratio result, not the
   numerator payoff `pi_C(R*[P])` or the centered reward's zero mean.
@@ -1885,6 +1929,7 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-89 | The clock-reading expected-elapsed observation-aware profile admits only digital `lower` documents. A structurally valid `exact` or `upper` document for that clock-reading item returns unsupported, never an accepted value. Existing complete non-clock expected-elapsed profiles retain their admission and checking rules. | Test |
 | FR-201-AC-90 | When the source-backed checker returns an original-subject admission failure, `fsl-probability-check` reports `refused` for native `Refused`, and `stopped` for native `Incomplete` or `Fault`, preserving the original diagnostic in `reason`. It emits no accepted evidence, invented numeric limit or certificate locus for that failure. | Test |
 | FR-201-AC-91 | An exact DTMC expected-reward document covering both finite and independently established positive-infinite roots retains FSpec FR-412-AC-45's acceptance and all-row value checks. A no-workload every-scheduler subject is admitted by producer and checker only after each independently checks at most one actual distribution per original state; a genuinely nondeterministic original state retains `Unsupported` for this profile. Its finite-valued non-target rows still need positive properness ranks with a positive-probability edge to a smaller finite rank, including zero-valued rows; changing such a rank to zero rejects `RankBroken` at that row. Missing or extra ranking rows reject `Malformed` at `ranking`; wrong infinity markers retain `InequalityFails`. An original Requested/Deadline stop in the actual finite-region `Progress` phase yields no acceptance, preserving the same meter and cancellation cause. | Test |
+| FR-201-AC-92 | A false weighted lower 1/2 on s0 not-P with weight-1 and weight-0 actions to s1 P, and weight-0 s1 to s0, with complete scalar zero evidence, centered gain zero and primary biases (0,1/2), rejects InequalityFails at s1; its mirrored upper rejects there too. A valid MEC where A P offers zero-weight A to B and weight-1 A to C, B not-P returns to A at weight zero, and C not-P goes to B at weight one, proves both directions at 1/2 with primary biases (0,0,-1/2) and a separate zero-cycle potential (0,-1/2), up to canonical normalization. Producer, writer, fresh reader and independent checker agree. Missing/duplicated scalar zero-pair membership, an incorrect auxiliary potential, cancellation and resource stops yield typed nonacceptance; all-zero and all-positive controls retain their existing results. | Test |
 
 ## Dependencies
 

@@ -52,6 +52,18 @@ unsound, and the checker rejects a certificate that states it.
 
 ## Behavior
 
+The producer and checker SHALL restrict ordinary expected-elapsed chain and
+mean-policy refutations to subjects whose every delay is free. Their chosen rational
+delays are scheduler choices, not samples from a declared delay law. Given
+and mixed delay laws remain admitted by their numerical and law-preserving
+certificate routes; this restriction applies to these two evidence roles.
+
+The checker's own expected-elapsed graph SHALL fire a Given operation at a
+delay drawn from its declared `discrete` law, conditioned on the delay keeping
+every time invariant and the operation enabled, and charge that delay as the
+edge cost; it SHALL NOT treat the Given operation as a free scheduler choice.
+Edges that reach one product key keep their own costs, merging only equal key, cost and goal. A subject it cannot represent this way (several racing operations, a quiescent state, an operation without a `discrete` law, or a state where no atom fires, whose continuation after a unit delay is not rebuilt) yields the typed unsupported outcome, never a failed one.
+
 - Except for the proved reset-position projection below, the region MDP's
   states SHALL be FR-920's region keys. A delay move SHALL
   go from a region to its time successor and be admissible when the time
@@ -211,6 +223,8 @@ a qualified old-coordinate source or reset cannot be invented as zero.
 | FR-922-AC-12 | In FR-204-AC-41, A delays tending to 1 from above and B=1 realize the long-run lower value 1/2 under the reset-epsilon recipe; A=3,B=1 realize maximum 3/4 under fixed/v1. The accepted bound is not classified unattained solely because a stationary A=1 is excluded. | Test |
 | FR-922-AC-13 | In the region 0<x<y<1, the unit primitive maps corner (0,0) to (1,1), rejects (0,1) as a unit source, and preserves the actual region label. The zero primitive from (1,1) reaches only 0<x<1,y=1, never x=y=1. For a mixed saturated/open region only the open coordinate advances; saturated-only and empty-live regions retain unit self-loops. Invalid corners, mismatched dimensions and arithmetic overflow cannot create a primitive. Producer and independent checker satisfy the hand-computed cases. | Test |
 | FR-922-AC-14 | A simultaneous swap of two open coordinates preserves their opposite order and swaps their corner coordinates; deleting a fraction class renumbers the survivor to class1. A reset overrides a carry and a freshly live reset coordinate has fraction0. Copying a saturated source to a smaller-cap destination uses that destination's cap-1 corner; copying it to a larger-cap destination, an uninitialized live coordinate, an invalid source corner or a mismatched map refuses. Producer and independent checker derive these post images separately. | Test |
+| FR-922-AC-15 | Ordinary expected-elapsed chosen-delay chain and mean-policy refutations are admitted only for free-delay subjects. A Given 2 ms delay with a stated 0 ms chain, and a nonuniform Given law with one selected supported atom, yield no refutation token. Free-delay refuting chains still replay, and the Given numerical and law-preserving certificate routes retain their actual expectations. | Test |
+| FR-922-AC-16 | A Given-delay subject whose discrete state enables one operation with a declared `discrete` law has its expected elapsed time certified over the checker's own graph: with `delay M::Call::step ~ discrete { 2 ms: 1 }` and `expected elapsed until holds(c.late) >= 2 ms` the claim settles `proved` with value 2, and with `{ 1 ms: 1, 3 ms: 3 }` and `>= 2.5 ms` it settles `proved` with value 5/2. One altered certificate value is rejected with `InequalityFails`, and a bound the value does not meet (`>= 3 ms`) settles with no proof. Two atoms that reach one post key at different costs (a reset) keep both costs and prove 5/2, and an atom the time invariant excludes is conditioned away and the rest renormalize. A subject the checker cannot rebuild (several racing operations, a quiescent state, a state where no atom fires) yields the typed unsupported outcome, for a finite document and a value-free one alike, and a tight storage or edge ceiling stops with a typed limit. | Test |
 
 ## Dependencies
 

@@ -31,6 +31,83 @@ use crate::model_settle_support::{envelope_at, request};
 const FORMULA: &str = "always eventually holds(c.value = 3)";
 const ZERO: &str = "always eventually holds(c.value = 0)";
 
+#[test]
+#[trace("FSpec-FR-362-AC-3", "FSpec-FR-362-AC-9")]
+fn alternating_enabled_identities_are_weak_each_fair_but_not_weak_whole_fair() {
+    // TC-291's phase is `value`, Toggle is `inc`, and Op(x) is `setTo(n)`.
+    let domain = document_with_ranged_parameter();
+    let body = "pre Phase using v on M::Counter::inc { self.value = 1 or self.value = 2 }\n\
+        post Toggle using v on M::Counter::inc { (pre(self.value) = 1 and self.value = 2) or (pre(self.value) = 2 and self.value = 1) }\n\
+        pre Enabled using v on M::Counter::setTo { self.value = n }\n\
+        post Op using v on M::Counter::setTo { self.value = pre(self.value) }\n";
+    for (fairness, accepts_starvation) in [
+        ("fair weak each M::Counter::setTo;", true),
+        ("fair weak whole M::Counter::setTo;", false),
+        ("fair strong each M::Counter::setTo;", false),
+        ("fair strong whole M::Counter::setTo;", false),
+    ] {
+        let fixture =
+            crate::liveness_support::fixture(domain.clone(), body, fairness, FORMULA, &[("c", 1)]);
+        for taking_both in [false, true] {
+            let moves: &[(&str, i64)] = if taking_both {
+                &[("setTo", 1), ("inc", 2), ("setTo", 2), ("inc", 1)]
+            } else {
+                &[("inc", 2), ("inc", 1)]
+            };
+            let (prefix, _) = walk(&fixture, moves);
+            let payload = TemporalCounterexample {
+                initial_state: 0,
+                prefix,
+                over_binding: Some(ModelInstance {
+                    population: crate::counter::key("counters"),
+                    key: "c".to_owned(),
+                }),
+                fairness: fixture.clauses[0].fairness().to_vec(),
+                kind: CounterexampleKind::Formula,
+                lasso: Some(Lasso {
+                    entry: 0,
+                    terminal_stutter: false,
+                    terminal_stutter_delay: None,
+                }),
+                blocked: Vec::new(),
+                refinement: None,
+                final_delay: None,
+                closure_stutters: Vec::new(),
+            };
+            assert_eq!(
+                fixture.values(&payload, "c"),
+                if taking_both {
+                    vec![1, 1, 2, 2, 1]
+                } else {
+                    vec![1, 2, 1]
+                }
+            );
+            let replayed = replay_entry(&fixture, payload, false);
+            if taking_both || accepts_starvation {
+                assert!(
+                    matches!(
+                        replayed,
+                        Ok(ModelTraceReplayResult {
+                            settlement: ModelTraceSettlement::Reproduced {
+                                value: ModelTraceValue::Truth(false),
+                                ..
+                            },
+                            ..
+                        })
+                    ),
+                    "{fairness}, taking_both={taking_both}: {replayed:?}"
+                );
+            } else {
+                assert!(
+                    matches!(replayed, Err(ReplayRefusal::UnfairLasso { ref constraint })
+                    if *constraint == fixture.clauses[0].fairness()[0]),
+                    "{fairness}: {replayed:?}"
+                );
+            }
+        }
+    }
+}
+
 fn system(fixture: &Fixture) -> ModelSystem<'_> {
     ModelSystem::new(
         subject(

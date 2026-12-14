@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent gain–bias checking of the closed DTMC long-run profiles.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 use filament_canonical::{Encode, Error, Sink, Writer};
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 
@@ -36,20 +36,43 @@ pub enum LongRunProbabilityPhase {
 
 const PROFILE: &str = "filament.probability-objective/dtmc-long-run/v1";
 const WEIGHTED_PROFILE: &str = "filament.probability-objective/dtmc-weighted-long-run/v1";
+mod ordinary_choice;
+mod zero_weight;
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum PolicyWire {
+    Native,
+    Weighted,
+}
 
 /// Candidate evidence for one complete recurrent component.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LongRunProbabilityComponent {
-    /// Long-run fraction of the checked indicator in this component.
+    /// Long-run fraction, or the positive-denominator optimum in a mixed weighted MEC.
     pub value: Rational,
-    /// Selected long-run ratio marker, equal to `value`.
+    /// Centered gain zero for weighted every-scheduler evidence; otherwise `value`.
     pub gain: Rational,
-    /// Signed biases in strictly ascending complete-key order, first bias zero.
+    /// Signed biases in strictly ascending complete-key order. Unweighted and
+    /// workload evidence normalizes the first bias to zero.
     pub bias: Vec<ExactProbabilityValue>,
     /// The component's policy: present exactly under `minimum` or `maximum`,
     /// with one row per state of the component in ascending key order (FR-412
     /// "Long-run certificate wire shape and witnesses").
     pub policy: Option<Vec<LongRunPolicyRow>>,
+    /// Independent unweighted bound and one attaining zero subcomponent.
+    pub zero_weight: Option<LongRunClassPair>,
+}
+
+/// Scalar evidence over the independently rebuilt zero-weight subcomponents.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LongRunClassPair {
+    /// The extremal unweighted fraction of the zero subcomponents.
+    pub value: Rational,
+    /// Gain of the centered reward, exactly zero.
+    pub gain: Rational,
+    /// One signed row per state in their exact union, in complete-key order.
+    pub bias: Vec<ExactProbabilityValue>,
+    /// An attaining policy covering exactly one zero subcomponent.
+    pub policy: Vec<LongRunPolicyRow>,
 }
 
 /// One state's action in a component's policy.
@@ -167,6 +190,18 @@ pub(super) struct Component {
     pub(super) bias: Vec<WireValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) policy: Option<Vec<WirePolicy>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) zero_weight: Option<WireClassPair>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WireClassPair {
+    value: WireRational,
+    gain: WireRational,
+    bias: Vec<WireValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    policy: Option<Vec<WirePolicy>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -228,6 +263,7 @@ pub fn read_weighted_long_run_probability_certificate(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-201-AC-92")]
 fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocumentError> {
     #[cfg(feature = "test-support")]
     cx.phase(LongRunProbabilityPhase::Admission)?;
@@ -248,6 +284,11 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
             .map(|p| p.node()),
         Some(filament_canonical::Node::String(WEIGHTED_PROFILE))
     );
+    cx.policy_wire = if weighted {
+        PolicyWire::Weighted
+    } else {
+        PolicyWire::Native
+    };
     drop(parsed);
     let (wire, weight) = if weighted {
         let wire: Document<WeightedObjective> =
@@ -315,6 +356,9 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
     let mut total = 0usize;
     for component in &wire.components {
         total = total.saturating_add(component.bias.len());
+        if let Some(pair) = &component.zero_weight {
+            total = total.saturating_add(pair.bias.len());
+        }
     }
     cx.rows(total)?;
     let node = fsl_foundation::node_wire::node_key_from_text(wire.identity.node_id.get())
@@ -378,11 +422,21 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
                 Some(policy)
             }
         };
+        let zero_weight = component
+            .zero_weight
+            .map(|pair| zero_weight::read_pair(pair, cx))
+            .transpose()?;
+        if zero_weight.is_some()
+            && (weight.is_none() || optimization == LongRunOptimization::Workload)
+        {
+            return Err(ProbabilityDocumentError::MalformedMember("components"));
+        }
         components.push(LongRunProbabilityComponent {
             value,
             gain,
             bias,
             policy,
+            zero_weight,
         });
     }
     Ok(Decoded {
@@ -399,6 +453,7 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
 }
 
 // Keep structural rejection loci separate from JSON and scalar syntax errors.
+#[implements("FR-201-AC-92")]
 fn admit_members(
     root: filament_canonical::NodeRef<'_>,
     cx: &mut Context<'_>,
@@ -432,6 +487,24 @@ fn admit_members(
             return Err(ProbabilityDocumentError::MalformedMember("components"));
         }
         rows(component.get("bias"), "components", cx)?;
+        if let Some(pair) = component.get("zero_weight") {
+            if pair.get("value").is_none() || pair.get("gain").is_none() {
+                return Err(ProbabilityDocumentError::MalformedMember("components"));
+            }
+            rows(pair.get("bias"), "components", cx)?;
+            let Some(policy) = pair.get("policy") else {
+                return Err(ProbabilityDocumentError::MalformedMember("policy"));
+            };
+            let filament_canonical::Node::Array(policy) = policy.node() else {
+                return Err(ProbabilityDocumentError::MalformedMember("policy"));
+            };
+            for row in policy {
+                cx.work(1)?;
+                if row.get("state").is_none() || row.get("choice").is_none() {
+                    return Err(ProbabilityDocumentError::MalformedMember("policy"));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -473,21 +546,23 @@ fn parse_long_run_policy_choice(
     bytes: &str,
     cx: &mut Context<'_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
-    Ok(
-        match read_scheduler_choice(
+    let choice = match cx.policy_wire {
+        PolicyWire::Weighted => ordinary_choice::read(bytes.as_bytes(), cx)?,
+        PolicyWire::Native => read_scheduler_choice(
             bytes.as_bytes(),
             cx.limits,
             cx.cancel,
             (&mut cx.meter, &mut cx.storage),
-        )? {
-            super::super::ProbabilisticSchedulerChoice::Deterministic(action) => {
-                LongRunPolicyChoice::Deterministic(action)
-            }
-            super::super::ProbabilisticSchedulerChoice::Randomized(distribution) => {
-                LongRunPolicyChoice::Randomized(distribution)
-            }
-        },
-    )
+        )?,
+    };
+    Ok(match choice {
+        super::super::ProbabilisticSchedulerChoice::Deterministic(action) => {
+            LongRunPolicyChoice::Deterministic(action)
+        }
+        super::super::ProbabilisticSchedulerChoice::Randomized(distribution) => {
+            LongRunPolicyChoice::Randomized(distribution)
+        }
+    })
 }
 
 struct Events<'a> {
@@ -502,13 +577,19 @@ struct Events<'a> {
 #[implements("FSpec-FR-412-AC-29", "FSpec-FR-412-AC-30")]
 fn policy_choices(
     document: &LongRunProbabilityDocument,
+    policy_wire: PolicyWire,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<Vec<filament_canonical::Document>>, ProbabilityDocumentError> {
     let mut all = Vec::new();
     for component in &document.components {
         let mut rows = Vec::new();
-        for row in component.policy.iter().flatten() {
+        for row in component
+            .policy
+            .iter()
+            .flatten()
+            .chain(component.zero_weight.iter().flat_map(|pair| &pair.policy))
+        {
             let choice = match &row.choice {
                 LongRunPolicyChoice::Deterministic(action) => {
                     super::super::ProbabilisticSchedulerChoice::Deterministic(action.clone())
@@ -517,7 +598,10 @@ fn policy_choices(
                     super::super::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
                 }
             };
-            let bytes = write_scheduler_choice(&choice, limits, cancel)?;
+            let bytes = match policy_wire {
+                PolicyWire::Weighted => ordinary_choice::write(&choice, limits, cancel)?,
+                PolicyWire::Native => write_scheduler_choice(&choice, limits, cancel)?,
+            };
             rows.push(
                 filament_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
@@ -559,6 +643,7 @@ impl Events<'_> {
     }
 }
 impl Encode for Events<'_> {
+    #[implements("FR-201-AC-92")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
         // Members are written in RFC 8785 order: the writer is in-order.
@@ -587,6 +672,34 @@ impl Encode for Events<'_> {
             }
             writer.name("value")?;
             self.ratio(&component.value, writer)?;
+            if let Some(pair) = &component.zero_weight {
+                writer.name("zero_weight")?;
+                writer.begin_object()?;
+                writer.name("bias")?;
+                self.rows(&pair.bias, writer)?;
+                writer.name("gain")?;
+                self.ratio(&pair.gain, writer)?;
+                writer.name("policy")?;
+                writer.begin_array()?;
+                let offset = component.policy.as_ref().map_or(0, Vec::len);
+                for (row, choice) in pair
+                    .policy
+                    .iter()
+                    .zip(self.choices[index].iter().skip(offset))
+                {
+                    self.text.poll()?;
+                    writer.begin_object()?;
+                    writer.name("choice")?;
+                    choice.root().encode_into(writer)?;
+                    writer.name("state")?;
+                    self.text.key(&row.state, writer, false)?;
+                    writer.end_object()?;
+                }
+                writer.end_array()?;
+                writer.name("value")?;
+                self.ratio(&pair.value, writer)?;
+                writer.end_object()?;
+            }
             writer.end_object()?;
         }
         writer.end_array()?;
@@ -661,7 +774,7 @@ pub fn write_long_run_probability_certificate(
         document,
         weight: None,
         text: writer::Text::new(limits, cancel),
-        choices: policy_choices(document, limits, cancel)?,
+        choices: policy_choices(document, PolicyWire::Native, limits, cancel)?,
     };
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
     let result = writer::encode_reserved(&events, limits.bytes, &admission);
@@ -691,7 +804,7 @@ pub fn write_weighted_long_run_probability_certificate(
         document: &document.certificate,
         weight: Some(&document.weight),
         text: writer::Text::new(limits, cancel),
-        choices: policy_choices(&document.certificate, limits, cancel)?,
+        choices: policy_choices(&document.certificate, PolicyWire::Weighted, limits, cancel)?,
     };
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
     let result = writer::encode_reserved(&events, limits.bytes, &admission);
@@ -718,6 +831,8 @@ struct Subject {
 }
 
 struct Context<'a> {
+    policy_wire: PolicyWire,
+    ordinary_operations: Option<crate::written_operation::OperationIdentities>,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
     meter: filament_exact::Meter,
@@ -736,6 +851,8 @@ struct Context<'a> {
 impl<'a> Context<'a> {
     fn new(limits: ProbabilityDocumentLimits, cancel: &'a Cancel) -> Self {
         Self {
+            policy_wire: PolicyWire::Native,
+            ordinary_operations: None,
             limits,
             cancel,
             meter: limits.accounting_meter(cancel),
@@ -1319,7 +1436,12 @@ fn check_with_context(
         LongRunRefutation::Checked(check) => {
             if matches!(&*check, ExactProbabilityCertificateCheck::Accepted(_)) {
                 let roots = super::super::initial_roots::model_roots(
-                    system, claims, item, cx.limits, cx.cancel, cx.work_scope,
+                    system,
+                    claims,
+                    item,
+                    cx.limits,
+                    cx.cancel,
+                    cx.work_scope,
                 )?;
                 super::super::initial_roots::retain_checked(*check, roots, &[])
             } else {
@@ -1333,6 +1455,7 @@ fn check_with_context(
 /// The chain `rows` induce from the initial state: only the reached states,
 /// each keeping its one scheduled choice. `None` when the rows are not exactly
 /// one enabled action for every reached choice state.
+#[implements("FSpec-FR-412-AC-27", "FSpec-FR-412-AC-29")]
 fn induced_graph(
     system: &ModelSystem<'_>,
     graph: CheckerGraph,
@@ -1345,16 +1468,13 @@ fn induced_graph(
     let distributions = rows
         .iter()
         .map(|(key, choice)| {
-            let distribution = match choice {
-                LongRunPolicyChoice::Deterministic(action) => vec![(action.clone(), rational(1))],
-                LongRunPolicyChoice::Randomized(distribution) => distribution.clone(),
+            let distribution = match ordinary_choice::restore(choice, system, cx)? {
+                LongRunPolicyChoice::Deterministic(action) => vec![(action, rational(1))],
+                LongRunPolicyChoice::Randomized(distribution) => distribution,
             };
-            Some((key.clone(), distribution))
+            Ok((key.clone(), distribution))
         })
-        .collect::<Option<Vec<_>>>();
-    let Some(distributions) = distributions else {
-        return Ok(None);
-    };
+        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
     let Some(chosen) = super::refutation::randomized_scheduled_choices(
         system,
         super::refutation::ScheduleEvidence {
@@ -1629,6 +1749,14 @@ fn check_scheduled(
         // Under a workload no choice exists to name.
         return Ok(checked(malformed_member("policy")));
     }
+    if !workload
+        && cx.witness_root.is_some()
+        && document.components.iter().any(|c| c.zero_weight.is_some())
+    {
+        // The scheduled-witness route checks no zero-weight pair, so an extra
+        // pair would be accepted unchecked: it is malformed evidence here.
+        return Ok(checked(malformed_member("components")));
+    }
     if workload && !scheduler.is_empty() {
         // A workload has no scheduler to rebuild a chain from.
         return Ok(LongRunRefutation::SchedulerRefused);
@@ -1650,7 +1778,7 @@ fn check_scheduled(
             checked(check)
         });
     }
-    if !workload && !policy_matches_scheduler(&document, scheduler) {
+    if !workload && !policy_matches_scheduler(&document, scheduler, system, cx)? {
         return Ok(checked(malformed_member("policy")));
     }
     if let Some(root) = &cx.witness_root {
@@ -2197,7 +2325,7 @@ pub(super) fn reconstructed_end_components(
 /// over the components. The checker rebuilds the components, every action and
 /// its schedule itself, and reads the supplied policy rows only as hints it
 /// verifies.
-#[implements("FR-199-AC-6")]
+#[implements("FR-199-AC-6", "FR-201-AC-92")]
 fn check_mdp(
     system: &ModelSystem<'_>,
     document: &LongRunProbabilityDocument,
@@ -2325,75 +2453,14 @@ fn check_mdp(
             mec_of[state] = Some(index);
         }
     }
-    // A supplied policy can leave a zero-weight recurrent alternative
-    // transient. Check every zero-weight action that stays inside a zero-only
-    // end component, whether or not the policy selected it.
-    let mut zero_weight_recurrent_actions = actions
-        .iter()
-        .map(|per_state| vec![false; per_state.len()])
-        .collect::<Vec<_>>();
-    if constraints.is_empty() {
-        if let Some(weights) = action_weights {
-            for (mec_index, mec) in mecs.iter().enumerate() {
-                let local_of = mec
-                    .iter()
-                    .enumerate()
-                    .map(|(local, state)| (*state, local))
-                    .collect::<BTreeMap<_, _>>();
-                let mut zero_shape = vec![Vec::new(); mec.len()];
-                for (local, &state) in mec.iter().enumerate() {
-                    let per_action = weights
-                        .get(keys[state])
-                        .ok_or(ProbabilityDocumentError::Malformed)?;
-                    for (action, successors) in actions[state].iter().enumerate() {
-                        cx.work(1)?;
-                        let stays = successors
-                            .iter()
-                            .all(|(next, _)| mec_of[*next] == Some(mec_index));
-                        let zero_weight = per_action.get(action).is_some_and(Rational::is_zero)
-                            || graph.states[keys[state]].choices.is_empty()
-                                && per_action.get(action).is_none();
-                        if stays && zero_weight {
-                            zero_shape[local].push(
-                                successors
-                                    .iter()
-                                    .map(|(next, _)| {
-                                        local_of
-                                            .get(next)
-                                            .copied()
-                                            .ok_or(ProbabilityDocumentError::Malformed)
-                                    })
-                                    .collect::<Result<Vec<_>, _>>()?,
-                            );
-                        }
-                    }
-                }
-                let zero_mecs = maximal_end_components(&zero_shape, cx)?;
-                for zero_mec in zero_mecs {
-                    for &local in &zero_mec {
-                        let state = mec[local];
-                        let per_action = weights
-                            .get(keys[state])
-                            .ok_or(ProbabilityDocumentError::Malformed)?;
-                        for (action, successors) in actions[state].iter().enumerate() {
-                            cx.work(1)?;
-                            let stays = successors.iter().all(|(next, _)| {
-                                local_of
-                                    .get(next)
-                                    .is_some_and(|next| zero_mec.contains(next))
-                            });
-                            let zero_weight = per_action.get(action).is_some_and(Rational::is_zero)
-                                || graph.states[keys[state]].choices.is_empty()
-                                    && per_action.get(action).is_none();
-                            if stays && zero_weight {
-                                zero_weight_recurrent_actions[state][action] = true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let zero_components = zero_weight::components(
+        &keys,
+        &actions,
+        &mecs,
+        action_weights,
+        &zero_weight_component,
+        cx,
+    )?;
     // One entry per component; a missing or an extra one is malformed.
     let mut entry_of = vec![None; mecs.len()];
     for (index, component) in document.components.iter().enumerate() {
@@ -2441,6 +2508,15 @@ fn check_mdp(
         return Ok(malformed_member("values"));
     }
     let values = values.into_iter().flatten().collect::<Vec<_>>();
+    // FR-412: malformed component coverage is decided for every component
+    // before any equation of any component.
+    for (mec, entry) in entry_of.iter().enumerate() {
+        let component = &document.components[entry.ok_or(ProbabilityDocumentError::Malformed)?];
+        if let Some(rejection) = zero_weight::coverage(component, &zero_components[mec], &keys, cx)?
+        {
+            return Ok(rejection);
+        }
+    }
     // Each component, in ascending order of its least state.
     for (mec, entry) in entry_of.iter().enumerate() {
         let component = &document.components[entry.ok_or(ProbabilityDocumentError::Malformed)?];
@@ -2462,7 +2538,11 @@ fn check_mdp(
             if mec_of[state] != Some(mec) {
                 return Ok(malformed_member("policy"));
             }
-            let selected = match (&row.choice, schedules.get(keys[state])) {
+            let restored = match ordinary_choice::restore(&row.choice, system, cx) {
+                Ok(choice) => choice,
+                Err(error) => return super::document_admission_error(error),
+            };
+            let selected = match (&restored, schedules.get(keys[state])) {
                 (
                     LongRunPolicyChoice::Deterministic(crate::ProductAction::TerminalStutter),
                     None,
@@ -2502,7 +2582,23 @@ fn check_mdp(
                 return Ok(malformed_member("policy"));
             }
         }
-        let policy_zero_weight_states = if let Some(weights) = action_weights {
+        if let Some(rejection) = zero_weight::check(
+            zero_weight::Evidence {
+                component,
+                system,
+                graph,
+                parts: &zero_components[mec],
+                keys: &keys,
+                actions: &actions,
+                weights: action_weights,
+                schedules: &schedules,
+                minimum,
+            },
+            cx,
+        )? {
+            return Ok(rejection);
+        }
+        let policy_has_positive = if let Some(weights) = action_weights {
             let local_of = mecs[mec]
                 .iter()
                 .enumerate()
@@ -2540,24 +2636,20 @@ fn check_mdp(
                 super::super::bottom_components(&policy_edges, &policy_reverse, &mut |_| {
                     cx.work(1)
                 })?;
-            let mut zero_weight_states = vec![false; mecs[mec].len()];
-            for (class, is_bottom) in bottom.iter().enumerate() {
-                if *is_bottom && classes[class].iter().all(|state| state_zero_weight[*state]) {
-                    for &state in &classes[class] {
-                        zero_weight_states[state] = true;
-                    }
-                }
-            }
-            zero_weight_states
+            bottom.iter().enumerate().any(|(class, is_bottom)| {
+                *is_bottom
+                    && classes[class]
+                        .iter()
+                        .any(|state| !state_zero_weight[*state])
+            })
         } else {
-            vec![false; mecs[mec].len()]
+            false
         };
-        let local_of = mecs[mec]
-            .iter()
-            .enumerate()
-            .map(|(local, state)| (*state, local))
-            .collect::<BTreeMap<_, _>>();
-        if component.gain != component.value || first.value != rational(0) {
+        if (action_weights.is_some()
+            && (!component.gain.is_zero() || (!zero_weight_component[mec] && !policy_has_positive)))
+            || (action_weights.is_none()
+                && (component.gain != component.value || !first.value.is_zero()))
+        {
             return Ok(rejected(
                 ProbabilityCertificateRule::InequalityFails,
                 first.state.clone(),
@@ -2589,16 +2681,7 @@ fn check_mdp(
                 {
                     continue;
                 }
-                let selected_policy_action = policy
-                    .get(&state)
-                    .is_some_and(|selected| selected.contains(&index));
-                let policy_zero_weight = local_of
-                    .get(&state)
-                    .is_some_and(|local| policy_zero_weight_states[*local]);
-                let action_weight = if zero_weight_component[mec]
-                    || policy_zero_weight && selected_policy_action
-                    || zero_weight_recurrent_actions[state][index]
-                {
+                let action_weight = if zero_weight_component[mec] {
                     rational(1)
                 } else if let Some(weights) = action_weights {
                     match weights.get(keys[state]).and_then(|rows| rows.get(index)) {
@@ -2645,7 +2728,8 @@ fn check_mdp(
         let component = &document.components[entry.ok_or(ProbabilityDocumentError::Malformed)?];
         let first = mecs[mec][0];
         let shared = values[first];
-        let mut attained = *shared == component.value;
+        let rho = zero_weight::combined(component, minimum);
+        let mut attained = *shared == rho;
         let on_side = |sum: &Rational| {
             if minimum {
                 shared <= sum
@@ -2653,7 +2737,7 @@ fn check_mdp(
                 shared >= sum
             }
         };
-        if !on_side(&component.value) {
+        if !on_side(&rho) {
             return Ok(rejected(
                 ProbabilityCertificateRule::InequalityFails,
                 keys[first].clone(),
@@ -2790,31 +2874,40 @@ fn check_mdp(
 /// FR-412-AC-27: a refutation document's component policy rows are the
 /// witness scheduler's rows (and a terminal stutter at a state with none), one
 /// per state of the component.
+#[implements("FSpec-FR-412-AC-27", "FR-201-AC-92")]
 fn policy_matches_scheduler(
     document: &LongRunProbabilityDocument,
     scheduler: &[(ProbabilityProductKey, LongRunPolicyChoice)],
-) -> bool {
+    system: &ModelSystem<'_>,
+    cx: &mut Context<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
     let rows = scheduler
         .iter()
         .map(|(key, action)| (key, action))
         .collect::<BTreeMap<_, _>>();
-    document.components.iter().all(|component| {
-        component.policy.as_ref().is_some_and(|policy| {
-            policy.len() == component.bias.len()
-                && policy.iter().zip(&component.bias).all(|(row, bias)| {
-                    row.state == bias.state
-                        && match rows.get(&row.state) {
-                            Some(choice) => *choice == &row.choice,
-                            None => matches!(
-                                &row.choice,
-                                LongRunPolicyChoice::Deterministic(
-                                    crate::ProductAction::TerminalStutter
-                                )
-                            ),
-                        }
-                })
-        })
-    })
+    for component in &document.components {
+        let Some(policy) = &component.policy else {
+            return Ok(false);
+        };
+        if policy.len() != component.bias.len() {
+            return Ok(false);
+        }
+        for (row, bias) in policy.iter().zip(&component.bias) {
+            let restored = ordinary_choice::restore(&row.choice, system, cx)?;
+            if row.state != bias.state
+                || match rows.get(&row.state) {
+                    Some(choice) => *choice != &restored,
+                    None => !matches!(
+                        restored,
+                        LongRunPolicyChoice::Deterministic(crate::ProductAction::TerminalStutter)
+                    ),
+                }
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Builds an exact probability-certificate malformed-member rejection.
@@ -2859,6 +2952,7 @@ mod wire_round_trip_tests {
                     value: Rational::new(Integer::from(0_i64), Integer::from(1_i64)).unwrap(),
                 }],
                 policy: None,
+                zero_weight: None,
             }],
         }
     }

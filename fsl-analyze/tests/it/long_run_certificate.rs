@@ -1221,6 +1221,7 @@ fn forged(
             let mut rows = claimed.rows;
             rows.sort_by(|a, b| a.0.cmp(&b.0));
             fsl_replay::LongRunProbabilityComponent {
+                zero_weight: None,
                 value: claimed.rho.clone(),
                 gain: claimed.rho,
                 bias: rows

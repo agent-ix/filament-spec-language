@@ -230,7 +230,9 @@ that leads back to a positive state is ranked through its exit.
   ranking, while an upper vector needs the properness ranking, because a
   closed non-target class of cost 0 has the finite pre-fixed point 0
   although its value is `+∞` (FR-201's cyclic reward profiles use the same
-  ranks).
+  ranks). A non-target terminal has no continuation to a target and SHALL
+  reject a finite expected-reward `upper` with `RankBroken` at that key,
+  before a vacuous progress check or a zero boundary value can accept it.
 - A `Lower` vector from interval iteration from below, or from dyadic
   backward induction rounded down, satisfies its inequalities, and its rank
   is the first iteration or position at which a state's value becomes
