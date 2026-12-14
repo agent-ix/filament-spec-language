@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 
 use crate::support::{
     braking, braking_with, claim, engine_at, engine_of, interval, limits, outcome, point_trace,
-    process_engine, rational, refuted, run, run_with_cancel, run_with_library, Workspace, BACKEND,
-    PROVIDER,
+    process_engine, rational, refuted, run, run_required, run_with_cancel, run_with_library,
+    Workspace, BACKEND, PROVIDER,
 };
 
 fn named(claim: &str) -> Value {
@@ -733,9 +733,7 @@ fn a_hybrid_process_proof_carries_the_label_of_the_providers_party() {
         assert_eq!(item["record"]["certification"], label, "{party:?}: {item}");
 
         let (ws, provider) = engine(&format!("{label}-required"), &proof(label));
-        let mut required = named("Bounded");
-        required["require_certified"] = json!(true);
-        let item = run(&ws, &unit, required, vec![provider], limits());
+        let item = run_required(&ws, &unit, named("Bounded"), vec![provider], limits());
         assert_eq!(
             item["record"]["result"], "inconclusive",
             "{party:?}: {item}"
