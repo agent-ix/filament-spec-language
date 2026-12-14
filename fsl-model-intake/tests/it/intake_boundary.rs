@@ -654,9 +654,9 @@ fn model_intake_boundary_orders_relationship_refusals_by_fr_154_kind() {
 /// operation whose second parameter repeats both the first one's identity
 /// and its name refuses once, `invalid_model_binding`/`conflicting-binding`,
 /// at intake (the summary) and first in the retained refusal list. A field
-/// that repeats an earlier field's identity, where the earlier field's name
-/// is malformed, also refuses `conflicting-binding`: a repeated identity is
-/// checked first and suppresses the name check of both colliding members.
+/// that repeats an earlier field's identity while its name is schema-invalid
+/// remains `malformed-declaration`: FCD's schema layer preempts identity
+/// diagnostics, and FR-154-AC-14's name exception is specific to parameters.
 #[trace("FR-056-AC-73", "FR-056-AC-19", "FSpec-FR-154-AC-14")]
 #[test]
 fn model_intake_boundary_reports_a_repeated_member_identity_before_its_name() {
@@ -696,10 +696,10 @@ fn model_intake_boundary_reports_a_repeated_member_identity_before_its_name() {
     let refusal = summary_and_first_cause(&repeated_field);
     assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
     assert!(
-        matches!(&refusal.cause, ModelRefusalCause::ConflictingBinding { key, .. }
-            if key.node == field["identity"].as_str().expect("identity")),
+        matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration { .. }),
         "{refusal:?}"
     );
+    assert!(refusal.detail.contains("SCHEMA_VIOLATION"), "{refusal:?}");
 }
 
 #[trace("FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-208-AC-12")]
