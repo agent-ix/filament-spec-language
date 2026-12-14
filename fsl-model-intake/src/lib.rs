@@ -514,8 +514,11 @@ fn grouped_reader_refusals(
             .and_then(|parameter| parameter.get("identity"))
             .and_then(agent_ix_semantic_ir::json::Json::as_str)
     };
+    // AC-14 suppresses the schema's malformed-name check for a repeated
+    // identity. Keep semantic diagnostics at the same pointer (such as
+    // DUPLICATE_PARAM) so the colliding entry retains its complete detail.
     let suppress_repeated_name = |diagnostic: &agent_ix_semantic_ir::diag::Located| {
-        diagnostic.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
+        diagnostic.code == agent_ix_semantic_ir::schema::SCHEMA_VIOLATION
             && diagnostic.pointer.ends_with("/name")
             && (repeated_identities.contains(diagnostic.owner.as_str())
                 || repeated_identity_name(diagnostic)
@@ -572,8 +575,9 @@ fn grouped_reader_refusals(
 /// reference naming no node (`missing-name`), that before two nodes sharing
 /// one identity (`conflicting-binding`), and that before a multiplicity with
 /// `lower > upper` (`unpreserved-model-meaning`, the table's last row). A
-/// repeated identity suppresses name diagnostics for every member that carries
-/// that identity, as FR-154-AC-14 requires.
+/// repeated identity suppresses schema name diagnostics for every member that
+/// carries that identity, as FR-154-AC-14 requires; other reader diagnostics
+/// on that name path remain attached to the conflicting-binding entry.
 /// FR-154-AC-10 states this order for a relationship declaration: malformed
 /// declaration, unresolved end type, duplicate identity, reversed
 /// multiplicity. [`fcd_refusal`] maps every reader diagnostic to one of these
