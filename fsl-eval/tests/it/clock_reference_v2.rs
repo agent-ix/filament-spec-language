@@ -466,21 +466,23 @@ fn clock_reference_values_restore_from_state_key_with_equality() {
     let snapshots = clock_set_snapshot();
     let population = key(CLOCKS, "calls");
     let system = ModelSystem::new(ModelSimulationRequest {
-        emit: EmitLimits::fixture(),
         input: ModelCheckInput::source(&package),
         packages: &checked.packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![identity()],
         universes: vec![PopulationUniverse {
             population: population.clone(),
             keys: vec!["c1".to_owned(), "c2".to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000,
+            },
+            meter: LIMITS,
+            emit: EmitLimits::fixture(),
         },
-        meter: LIMITS,
     })
     .expect("the Source ModelSystem admits ordinary owners");
     let original = &system
@@ -1014,14 +1016,15 @@ fn external_clock_reference_supply_without_declared_membership_is_typed_dangling
     let model = filament_checked::model::domain_package::DomainPackageRef {
         identity: CLOCKS.to_owned(),
     };
-    let source_observation = fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
-        &model,
-        &checked.packages,
-        ModelNormalizationLimits::default(),
-        &snapshots,
-        &identity(),
-        ObservationLimits::default(),
-    );
+    let source_observation = fsl_package::evaluation_view::evaluation_view(&package)
+        .admit_protocol_observation(
+            &model,
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+            &snapshots,
+            &identity(),
+            ObservationLimits::default(),
+        );
     let bare_observation = bare.admit_protocol_observation(
         &model,
         &checked.packages,
@@ -1878,14 +1881,15 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
         let selected = filament_checked::model::domain_package::DomainPackageRef {
             identity: CLOCKS.to_owned(),
         };
-        let source = fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
-            &selected,
-            &checked.packages,
-            ModelNormalizationLimits::default(),
-            &snapshots,
-            &identity(),
-            ObservationLimits::default(),
-        );
+        let source = fsl_package::evaluation_view::evaluation_view(&package)
+            .admit_protocol_observation(
+                &selected,
+                &checked.packages,
+                ModelNormalizationLimits::default(),
+                &snapshots,
+                &identity(),
+                ObservationLimits::default(),
+            );
         let refusal = if target == expected_place("c1", "x") {
             assert!(
                 matches!(source, ObservationAdmission::Admitted(_)),
@@ -2325,21 +2329,23 @@ fn clock_reference_set_aggregators_use_the_canonical_member_order() {
     let initial = identity();
     let population = key(CLOCKS, "calls");
     let system = ModelSystem::new(ModelSimulationRequest {
-        emit: EmitLimits::fixture(),
         input: ModelCheckInput::source(&package),
         packages: &checked.packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![initial.clone()],
         universes: vec![PopulationUniverse {
             population: population.clone(),
             keys: vec!["c1".to_owned(), "c2".to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000,
+            },
+            meter: LIMITS,
+            emit: EmitLimits::fixture(),
         },
-        meter: LIMITS,
     })
     .expect("the Source ModelSystem admits ordinary owners");
     let initial_state = &system

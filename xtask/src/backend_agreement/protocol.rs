@@ -107,14 +107,16 @@ pub(super) fn recheck_protocol(
     let simulation = ModelSimulationRequest {
         input: ModelCheckInput::source(package),
         packages: item.packages,
-        normalization: limits.spine.model,
         snapshots: item.documents,
         initial: subject.initial.clone(),
         universes: subject.universes.clone(),
-        observation: limits.observation,
-        expansion: subject.expansion,
-        meter: limits.accounting.0,
-        emit: limits.spine.package.emit(),
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.spine.model,
+            observation: limits.observation,
+            expansion: subject.expansion,
+            meter: limits.accounting.0,
+            emit: limits.spine.package.emit(),
+        },
     };
     let system = match ModelSystem::new(simulation.clone()) {
         Ok(system) => system,

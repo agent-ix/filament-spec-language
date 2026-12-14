@@ -242,10 +242,8 @@ fn run_protocol(
     let initial = document_reference(&snapshot).expect("snapshot has identity");
     let snapshots: DocumentProvision = BTreeMap::from([(initial.clone(), snapshot)]);
     let request = ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&package),
         packages: &packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![initial],
         universes: vec![
@@ -258,11 +256,15 @@ fn run_protocol(
                 keys: other_nodes.iter().map(|key| (*key).to_owned()).collect(),
             },
         ],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100_000,
+            },
+            meter: METER,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: METER,
     };
     let model = ModelSystem::new(request.clone()).expect("model subject built");
     let checked = package
@@ -413,10 +415,8 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
     let initial = document_reference(&snapshot).expect("snapshot has identity");
     let snapshots: DocumentProvision = BTreeMap::from([(initial.clone(), snapshot)]);
     let request = ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&package),
         packages: &packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![initial],
         universes: vec![
@@ -429,11 +429,15 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
                 keys: Vec::new(),
             },
         ],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100_000,
+            },
+            meter: METER,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: METER,
     };
     let model = ModelSystem::new(request).expect("model subject built");
     let over = ModelInstance {

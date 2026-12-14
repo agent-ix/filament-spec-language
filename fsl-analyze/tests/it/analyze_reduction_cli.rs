@@ -443,3 +443,104 @@ fn a_malformed_reduction_is_settled_by_disposition() {
     assert_eq!(record["settled_by"], "disposition", "{record}");
     assert!(record.get("backend").is_none(), "{record}");
 }
+
+/// The Counter from `value = 0` with TC-324 case 5's two arms, `Reaches`
+/// (`eventually holds(c.value = 3)`, no fairness) and `Bounded`
+/// (`always holds(c.value <= 3)`), and two state constraints: `Wide`
+/// (`self.value <= 3`), which no reachable state violates, and `Low`
+/// (`self.value <= 1`), which cuts the reachable states at `value = 2`.
+fn constrained_counter(name: &str, items: Value) -> crate::analyze_cli_support::Run {
+    let ws = Workspace::new(name);
+    let body = format!(
+        "constraint Wide using v on M::Counter at current {{ self.value <= 3 }}\n\
+         constraint Low using v on M::Counter at current {{ self.value <= 1 }}\n{}{}",
+        clause("Reaches", "", "eventually holds(c.value = 3)"),
+        clause("Bounded", "", "always holds(c.value <= 3)"),
+    );
+    analyze(&counter_request_with(
+        &ws,
+        &body,
+        request_members(Some(items)),
+    ))
+}
+
+/// The item's accounting records the selected constraint `Wide` by the
+/// canonical node key of its `constraint` state clause: the key the checked
+/// request admitted for the name, and not `Low`'s.
+fn assert_records_wide(item: &Value) {
+    let recorded = &item["accounting"]["constraint"];
+    let admitted = &item["request"]["reductions"]["constraint"];
+    assert_eq!(recorded, admitted, "{item}");
+    assert_eq!(recorded["package"], "analyze-unit", "{item}");
+    assert_eq!(
+        recorded["path"].as_array().and_then(|path| path.get(..3)),
+        Some(&[json!("state"), json!("state_clause"), json!("constraint")][..]),
+        "{item}"
+    );
+    let low = constrained_counter(
+        "red-constraint-low-key",
+        json!([{"claim": "Bounded", "reductions": {"constraint": "Low"}}]),
+    )
+    .item(0);
+    assert_ne!(
+        recorded, &low["request"]["reductions"]["constraint"],
+        "{item} {low}"
+    );
+}
+
+/// FR-623-AC-6: a liveness proof under a constraint that cuts nothing is
+/// `exhaustive` and `certified`, because the core's component checker
+/// accepted its certificate over the unconstrained transition relation; the
+/// accounting still records the constraint.
+#[trace("TC-1583", "FR-623-AC-6")]
+#[test]
+fn state_constraint_proof_certification_matches_fr623() {
+    let run = constrained_counter(
+        "red-constraint-liveness-certified",
+        json!([{"claim": "Reaches", "reductions": {"constraint": "Wide"}}]),
+    );
+    let item = run.item(0);
+    assert_eq!(label(&item), "proved", "{item}");
+    assert_eq!(item["record"]["basis"]["type"], "exhaustive", "{item}");
+    assert_eq!(item["record"]["certification"], "certified", "{item}");
+    assert_eq!(item["certificate"]["checker"], "scc-ranking", "{item}");
+    assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    assert_eq!(run.exit, 0, "{item}");
+    assert_records_wide(&item);
+}
+
+/// FR-623-AC-6: the same liveness claim under a constraint that cuts a
+/// reachable state settles `constraint-reached`, never a proof.
+#[trace("TC-1583", "FR-623-AC-6")]
+#[test]
+fn a_cutting_constraint_settles_constraint_reached_not_a_proof() {
+    let run = constrained_counter(
+        "red-constraint-liveness-cut",
+        json!([{"claim": "Reaches", "reductions": {"constraint": "Low"}}]),
+    );
+    let item = run.item(0);
+    assert_eq!(label(&item), "inconclusive", "{item}");
+    assert_eq!(
+        item["record"]["cause"]["kind"], "constraint-reached",
+        "{item}"
+    );
+    assert!(item["record"].get("certification").is_none(), "{item}");
+    assert_eq!(run.exit, 22, "{item}");
+}
+
+/// FR-623-AC-6: a safety proof under the constraint that cuts nothing is
+/// `exhaustive` and `uncertified`: its route produces no certificate.
+#[trace("TC-1583", "FR-623-AC-6")]
+#[test]
+fn a_constraint_only_safety_proof_stays_uncertified() {
+    let run = constrained_counter(
+        "red-constraint-safety-uncertified",
+        json!([{"claim": "Bounded", "reductions": {"constraint": "Wide"}}]),
+    );
+    let item = run.item(0);
+    assert_eq!(label(&item), "proved", "{item}");
+    assert_eq!(item["record"]["basis"]["type"], "exhaustive", "{item}");
+    assert_eq!(item["record"]["certification"], "uncertified", "{item}");
+    assert_eq!(run.exit, 0, "{item}");
+    assert_records_wide(&item);
+}

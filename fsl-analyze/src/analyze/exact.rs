@@ -1354,9 +1354,9 @@ fn run_timed(
         return not_yet(NOT_YET);
     };
     let limits = request.limits;
-    let meter = simulation.meter;
+    let meter = simulation.limits.meter;
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
+        expansion: simulation.limits.expansion,
         meter: &meter,
     };
     let window = crate::exact_probabilistic::is_window_claim(claim);
@@ -2567,10 +2567,10 @@ fn run_timed_mean(
     };
     let claims = source_probabilistic.claims();
     let limits = request.limits;
-    let meter = simulation.meter;
+    let meter = simulation.limits.meter;
     let policy_budget = Budget::from_settings(&limits, meter, cancel);
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
+        expansion: simulation.limits.expansion,
         meter: &meter,
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
@@ -3090,9 +3090,9 @@ fn region_not_built(
         return Ok(None);
     }
     let simulation = request.subject.simulation.clone();
-    let meter = simulation.meter;
+    let meter = simulation.limits.meter;
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
+        expansion: simulation.limits.expansion,
         meter: &meter,
     };
     let Ok(system) = ModelSystem::new_with_cancel(simulation, cancel) else {
@@ -3434,17 +3434,17 @@ fn run_product(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
-    let work = WorkScope::new(request.subject.simulation.meter);
+    let work = WorkScope::new(request.subject.simulation.limits.meter);
     let simulation = request.subject.simulation.clone();
     let Some(source_probabilistic) = simulation.input.source_probabilistic else {
         return broken();
     };
-    let policy_budget = Budget::from_settings(&request.limits, simulation.meter, cancel);
+    let policy_budget = Budget::from_settings(&request.limits, simulation.limits.meter, cancel);
     let cx = ProductCx {
         claim: request.claim,
         claims: source_probabilistic.claims(),
         limits: request.limits,
-        meter: simulation.meter,
+        meter: simulation.limits.meter,
         simulation,
         work,
         policy_budget,
@@ -3562,7 +3562,7 @@ impl ProductCx<'_> {
     /// build and each cyclic-subject check spend.
     fn subject(&self) -> SubjectLimits<'_> {
         SubjectLimits {
-            expansion: self.simulation.expansion,
+            expansion: self.simulation.limits.expansion,
             meter: &self.meter,
         }
     }
@@ -7507,14 +7507,10 @@ pub(super) fn check_subject<'p>(
 ) -> Option<Result<ProbabilityCheckSubject<'p>, AdmissionFailure>> {
     let input = ProbabilitySubjectInput {
         packages: simulation.packages,
-        normalization: simulation.normalization,
         snapshots: simulation.snapshots,
         initial: simulation.initial.clone(),
         universes: simulation.universes.clone(),
-        observation: simulation.observation,
-        expansion: simulation.expansion,
-        meter: simulation.meter,
-        emit: simulation.emit,
+        limits: simulation.limits,
     };
     if let Some(package) = simulation.source_package() {
         return Some(ProbabilityCheckSubject::from_checked(

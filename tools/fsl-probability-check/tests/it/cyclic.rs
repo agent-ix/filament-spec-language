@@ -450,7 +450,6 @@ fn native_acyclicity_probe_uses_native_counts_and_working_storage_without_transp
         let system = ModelSystem::new(ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
             packages: &packages,
-            normalization: spine.model,
             snapshots: &snapshots,
             initial: vec![initial],
             universes: vec![PopulationUniverse {
@@ -460,12 +459,15 @@ fn native_acyclicity_probe_uses_native_counts_and_working_storage_without_transp
                 },
                 keys: vec!["m".to_owned()],
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 100_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: spine.model,
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 100_000,
+                },
+                meter: fsl_replay::AccountingLimits::default().0,
+                emit: spine.package.emit(),
             },
-            meter: fsl_replay::AccountingLimits::default().0,
-            emit: spine.package.emit(),
         })
         .unwrap();
         fsl_analyze::analyze::acyclic_model_graph(&system, &exact, cancel)

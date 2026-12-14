@@ -564,7 +564,7 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
             .expect("the selected subject admits its full multi-model snapshot");
         let worker = original
             .scoped_probability_worker(
-                filament_exact::WorkScope::new(subject.simulation.meter),
+                filament_exact::WorkScope::new(subject.simulation.limits.meter),
                 &Cancel::new(),
             )
             .expect("the scoped worker preserves authenticated other-model snapshot handling");

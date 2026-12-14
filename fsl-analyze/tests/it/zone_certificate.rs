@@ -134,7 +134,7 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                world.request().emit,
+                world.request().limits.emit,
             ))),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
@@ -330,7 +330,7 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &refused.package,
-                refused.request().emit,
+                refused.request().limits.emit,
             ))),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
@@ -477,7 +477,7 @@ fn identity_and_budgets_are_checked_first() {
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                world.request().emit,
+                world.request().limits.emit,
             ))),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
@@ -712,11 +712,15 @@ fn a_missing_zone_successor_cannot_be_certified_by_the_caller() {
         &Cancel::new(),
         || crate::zone_search::proof_inputs(&world, CertificateCheckLimits::default()),
         |_, _| Err(fault()),
-    ).expect("settlement");
-    assert!(matches!(
-        record.value().native_value(),
-        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
-    ), "{record:?}");
+    )
+    .expect("settlement");
+    assert!(
+        matches!(
+            record.value().native_value(),
+            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+        ),
+        "{record:?}"
+    );
 }
 
 /// Part of FR-235-AC-2 (TC-690): `NoLateReply` over `Rpc` with `T = 4 ms`,
@@ -1212,7 +1216,7 @@ fn an_identity_mismatch_names_both_identities() {
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                world.request().emit,
+                world.request().limits.emit,
             ))),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
@@ -1272,13 +1276,16 @@ fn a_refused_certificate_check_settles_stale_or_failed() {
             certificate: Box::new(certificate.obligation.clone()),
             item: Box::new(certificate.obligation.clone()),
         }))
-        .value().native_value(),
+        .value()
+        .native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
             fsl_foundation::diagnostic::Code::StaleDependency
         ))
     ));
     assert!(matches!(
-        (settle(fsl_replay::ZoneCertificateRefusal::UnsupportedItem)).value().native_value(),
+        (settle(fsl_replay::ZoneCertificateRefusal::UnsupportedItem))
+            .value()
+            .native_value(),
         TerminalValue::Failed
     ));
 }

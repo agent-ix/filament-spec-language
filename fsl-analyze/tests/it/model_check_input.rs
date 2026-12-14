@@ -716,7 +716,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
-            request.meter,
+            request.limits.meter,
             Vec::new(),
             fsl_foundation::BackendId::new("en-1"),
             crate::fixture_ids::evidence_document(
@@ -742,7 +742,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         );
         wire.obligation_identity = obligation;
         wire.backend = "en-1".to_owned();
-        wire.accounting_limits = request.meter;
+        wire.accounting_limits = request.limits.meter;
         wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
         if let Some(bytes) = bytes {
             wire.stage_limits.insert(
@@ -764,7 +764,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                 }),
                 initial: request.initial.clone(),
                 universes: request.universes.clone(),
-                expansion: request.expansion,
+                expansion: request.limits.expansion,
                 stutter_closure: false,
             },
             fsl_replay::ReplayLimits::default(),
@@ -788,7 +788,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
                     .expect("the zone subject names its package"),
                 package_provision: Ok(Some(crate::timed_world::package_provision(
                     &world.package,
-                    request.emit,
+                    request.limits.emit,
                 ))),
                 model: "M",
                 max_clocks: DEFAULT_MAX_CLOCKS,
@@ -2121,7 +2121,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
             occurrence.clone(),
             occurrence.node().clone(),
             Vec::new(),
-            request.meter,
+            request.limits.meter,
             Vec::new(),
             fsl_foundation::BackendId::new("en-1"),
             crate::fixture_ids::evidence_document(
@@ -2146,7 +2146,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
         );
         wire.obligation_identity = obligation;
         wire.backend = "en-1".to_owned();
-        wire.accounting_limits = request.meter;
+        wire.accounting_limits = request.limits.meter;
         wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
         let replayed = crate::model_intake_support::replay_model_graph(
             wire,
@@ -2160,7 +2160,7 @@ fn digital_replay_refuses_always_possible_and_unique_path() {
                 }),
                 initial: request.initial.clone(),
                 universes: request.universes.clone(),
-                expansion: request.expansion,
+                expansion: request.limits.expansion,
                 stutter_closure: false,
             },
             fsl_replay::ReplayLimits::default(),

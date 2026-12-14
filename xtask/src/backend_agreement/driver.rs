@@ -1087,16 +1087,18 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
         let simulation = fsl_eval::simulation::model::ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
             packages: &packages,
-            normalization: limits.spine.model,
             snapshots: &documents,
             initial: binding.initial.clone(),
             universes: binding.universes.clone(),
-            observation: limits.observation,
-            expansion: fsl_eval::simulation::model::ExpansionLimits {
-                max_candidates: form.max_candidates,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: limits.spine.model,
+                observation: limits.observation,
+                expansion: fsl_eval::simulation::model::ExpansionLimits {
+                    max_candidates: form.max_candidates,
+                },
+                meter: limits.accounting.0,
+                emit: limits.spine.package.emit(),
             },
-            meter: limits.accounting.0,
-            emit: limits.spine.package.emit(),
         };
         let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
         let clause = checked

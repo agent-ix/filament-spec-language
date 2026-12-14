@@ -214,7 +214,7 @@ pub enum Error {
         detail: String,
     },
     /// A file label cannot name a file inside the directory.
-    #[error("{label:?} cannot name a file inside the handoff directory")]
+    #[error("`{label}` cannot name a file inside the handoff directory")]
     Label {
         /// The label.
         label: String,
@@ -518,11 +518,11 @@ pub(super) fn admit(read: CheckedPackageDispatchResult) -> Result<Box<CheckedPac
         CheckedPackageDispatchResult::Refused(refusal) => {
             Err(Error::ReaderRefused(Box::new(refusal)))
         }
-        CheckedPackageDispatchResult::Incomplete(incomplete) => {
-            Err(Error::ReaderIncomplete(format!("{incomplete:?}")))
-        }
+        CheckedPackageDispatchResult::Incomplete(incomplete) => Err(Error::ReaderIncomplete(
+            fsl_package::refusal_text::checked_package_incomplete_text(&incomplete),
+        )),
         CheckedPackageDispatchResult::CatalogUnavailable(unavailable) => {
-            Err(Error::ReaderCatalogUnavailable(format!("{unavailable:?}")))
+            Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
         CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
             Err(Error::ReaderHostAllocationFailed(failure))
@@ -688,13 +688,17 @@ fn read_catalog_bound(
     ) {
         Read::AdmittedV2(package) => Ok(package),
         Read::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
-        Read::BudgetIncomplete(incomplete) => {
-            Err(Error::ReaderIncomplete(format!("{incomplete:?}")))
-        }
-        Read::Exhausted(exhausted) => Err(Error::ReaderIncomplete(format!("{exhausted:?}"))),
-        Read::Incomplete(incomplete) => Err(Error::ReaderIncomplete(format!("{incomplete:?}"))),
+        Read::BudgetIncomplete(incomplete) => Err(Error::ReaderIncomplete(
+            fsl_package::refusal_text::checked_package_budget_incomplete_text(&incomplete),
+        )),
+        Read::Exhausted(exhausted) => Err(Error::ReaderIncomplete(
+            fsl_package::refusal_text::checked_package_read_exhausted_text(&exhausted),
+        )),
+        Read::Incomplete(incomplete) => Err(Error::ReaderIncomplete(
+            fsl_package::refusal_text::checked_package_incomplete_text(&incomplete),
+        )),
         Read::CatalogUnavailable(unavailable) => {
-            Err(Error::ReaderCatalogUnavailable(format!("{unavailable:?}")))
+            Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
         Read::HostAllocationFailed(failure) => Err(Error::ReaderHostAllocationFailed(failure)),
     }
@@ -825,7 +829,10 @@ fn acquire_evidence(
         compiled.models.iter().map(Vec::as_slice),
     )
     .map_err(|refused| Error::Unnameable {
-        what: format!("domain package documents: {refused:?}"),
+        what: format!(
+            "domain package documents: {} ({}): {}",
+            refused.code, refused.cause, refused.detail
+        ),
     })?;
     let mut evidence = compiled.emitted.evidence().clone();
     supply_documents(&mut evidence, &documents, &original_bytes, "the unit")?;
@@ -871,7 +878,7 @@ fn insert_direct_dependencies(
             .insert_dependency_package(identity.as_str(), Arc::clone(&artifact.package))
             .map_err(|conflict| Error::Dependency {
                 identity: identity.as_str().to_owned(),
-                detail: format!("{conflict:?}"),
+                detail: conflict.to_string(),
             })?;
     }
     Ok(())
@@ -893,7 +900,7 @@ fn supply_documents(
             .insert_domain_package_document(identity.as_str(), bytes)
             .map_err(|conflict| Error::Dependency {
                 identity: owner.to_owned(),
-                detail: format!("{conflict:?}"),
+                detail: conflict.to_string(),
             })?;
     }
     Ok(())

@@ -620,8 +620,12 @@ fn with_package_settlement<R>(
         .then(|| default_selections(package, &binding, &subject, &limits))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
-    let source_object_probability =
-        source_object_probability_route(package, binding.packages, limits.normalization, items)?;
+    let source_object_probability = source_object_probability_route(
+        package,
+        binding.packages,
+        limits.subject.normalization,
+        items,
+    )?;
     let named = if let Some((function, call_items)) = call {
         if call_items.len() != items.len() {
             return Err(AnalyzeDocumentError::Fault.into());
@@ -700,14 +704,14 @@ fn with_package_settlement<R>(
                     PackageModelInput::of_source_objects_with_native_budget(
                         package,
                         binding.packages,
-                        limits.normalization,
+                        limits.subject.normalization,
                         &mut budget,
                     )
                 } else {
                     PackageModelInput::of_source_objects(
                         package,
                         binding.packages,
-                        limits.normalization,
+                        limits.subject.normalization,
                     )
                 }
             } else if !protocol_refinements.is_empty() {
@@ -715,7 +719,7 @@ fn with_package_settlement<R>(
                     package,
                     &protocol_refinements,
                     binding.packages,
-                    limits.normalization,
+                    limits.subject.normalization,
                     cancel,
                     &mut budget,
                 )
@@ -723,11 +727,11 @@ fn with_package_settlement<R>(
                 PackageModelInput::of_with_native_budget(
                     package,
                     binding.packages,
-                    limits.normalization,
+                    limits.subject.normalization,
                     &mut budget,
                 )
             } else {
-                PackageModelInput::of(package, binding.packages, limits.normalization)
+                PackageModelInput::of(package, binding.packages, limits.subject.normalization)
             }
         })
         .transpose()
@@ -768,11 +772,15 @@ fn with_package_settlement<R>(
             PackageModelInput::of_with_native_budget(
                 component.package,
                 binding.packages,
-                limits.normalization,
+                limits.subject.normalization,
                 &mut budget,
             )
         } else {
-            PackageModelInput::of(component.package, binding.packages, limits.normalization)
+            PackageModelInput::of(
+                component.package,
+                binding.packages,
+                limits.subject.normalization,
+            )
         }
         .map_err(input_refusal)?
         .with_reference_budget(reference_budget.clone(), reference_identity);
@@ -1276,6 +1284,7 @@ fn with_package_settlement<R>(
             engines: limits.engines,
         },
     )?;
+    let echoes = super::composition_native::bind_policies(echoes, certification);
     if let Some(model) = model_input.as_ref() {
         // FR-624: the shared subject binding is admitted before any item
         // runs, as on the source route.
@@ -1371,8 +1380,8 @@ fn with_package_settlement<R>(
         }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );
         let mut records = super::super::analyze_items_with_diagnostics(
@@ -4481,7 +4490,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                 family,
                                 packages: self.binding.packages,
                                 routed,
-                                emit: self.limits.emit,
+                                emit: self.limits.subject.emit,
                                 read: self.limits.read,
                                 target: crate::provider::CompositionTarget::new(
                                     item.claim.clone(),
@@ -4781,7 +4790,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     record,
                 } = *value;
                 let target =
-                    target.with_limits(fsl_replay::AccountingLimits(self.limits.accounting));
+                    target.with_limits(fsl_replay::AccountingLimits(self.limits.subject.meter));
                 let backend = negotiated.disposition.target().filter(|backend| {
                     self.engines
                         .get(backend.id())
@@ -4811,7 +4820,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             family,
                             packages: self.binding.packages,
                             routed,
-                            emit: self.limits.emit,
+                            emit: self.limits.subject.emit,
                             read: self.limits.read,
                             target,
                         },
@@ -5034,6 +5043,14 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
                 })
             }
         }
+    }
+
+    #[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
+    fn documents(&self) -> Vec<fsl_replay::planner::DocumentDigest> {
+        let first = self.components.first();
+        first.map_or_else(Vec::new, |(_, reads)| {
+            super::composition_item::subject_documents(reads.binding)
+        })
     }
 }
 
@@ -5276,7 +5293,8 @@ fn package_non_atomic_access(
     use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, SubjectMemory};
 
     let classify = || {
-        let input = PackageModelInput::of(view, binding.packages, limits.normalization).ok()?;
+        let input =
+            PackageModelInput::of(view, binding.packages, limits.subject.normalization).ok()?;
         let protocol = protocol_binding(subject, &input).ok()??;
         if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
             return Some(false);

@@ -450,10 +450,23 @@ impl CapabilityId {
 
     /// Closed complete-V1 inventory in normative family and ordinal order.
     pub fn complete_inventory() -> Vec<Self> {
+        Self::complete_families()
+            .into_iter()
+            .flat_map(|(_, members)| members)
+            .collect()
+    }
+
+    /// Closed complete-V1 families in normative order, each with its
+    /// capability ids in ordinal order. The one family table behind
+    /// [`Self::complete_inventory`].
+    pub fn complete_families() -> Vec<(&'static str, Vec<Self>)> {
         COMPLETE_CAPABILITY_FAMILIES
             .into_iter()
-            .flat_map(|(family, count)| {
-                (1..=count).map(move |ordinal| Self(format!("V1-{family}-{ordinal:03}")))
+            .map(|(family, count)| {
+                let members = (1..=count)
+                    .map(|ordinal| Self(format!("V1-{family}-{ordinal:03}")))
+                    .collect();
+                (family, members)
             })
             .collect()
     }

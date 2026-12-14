@@ -237,6 +237,9 @@ pub struct SlotOutcome {
     /// The declaration member that produced the slot (FSpec FR-322 source
     /// map).
     pub source: Option<SourceRegion>,
+    /// The used set `U(G)` a `component-guarantee` slot was filled under
+    /// (FSpec FR-176 "Filling a slot by weakening").
+    pub assumptions_used: Option<Vec<u64>>,
 }
 
 /// The extent of a proved guarantee (FSpec FR-488 "Conclusion record").
@@ -297,6 +300,11 @@ pub struct PlannerResult {
     /// A `refuted` composition's declared interface mismatch, with no cause,
     /// certification or conclusion.
     pub mismatch: Option<InterfaceMismatch>,
+    /// A `refuted` composition's deciding component refutation: the FR-331
+    /// `counterexamples` entry of the lowest `component-guarantee` slot whose
+    /// result carries a real counterexample (FSpec FR-176 "Failed component
+    /// check"), with no cause, certification, conclusion or mismatch.
+    pub counterexamples: Option<Value>,
 }
 
 /// The value, cause and certification of a planner result under `policy`: a
@@ -437,6 +445,7 @@ pub(crate) fn settle_declared(
             conclusion: None,
             discharge: None,
             mismatch: None,
+            counterexamples: None,
         });
     }
 
@@ -458,6 +467,7 @@ pub(crate) fn settle_declared(
                 conclusion: None,
                 discharge: None,
                 mismatch: None,
+                counterexamples: None,
             });
         }
         slots.push(slot_outcome(
@@ -484,6 +494,7 @@ pub(crate) fn settle_declared(
         conclusion,
         discharge: None,
         mismatch: None,
+        counterexamples: None,
     })
 }
 
@@ -571,6 +582,7 @@ fn slot_outcome(
         bounds: Vec::new(),
         cause,
         source: derived.source.clone(),
+        assumptions_used: None,
     };
     Ok(match (&derived.backing, fill) {
         (SlotBacking::Item, SlotFill::Result(result)) => {
@@ -695,6 +707,7 @@ pub(super) fn item_outcome(
         bounds: result.item.bounds.clone(),
         cause,
         source: derived.source.clone(),
+        assumptions_used: None,
     }
 }
 
@@ -933,6 +946,9 @@ impl SlotOutcome {
         if let Some(source) = &self.source {
             slot.insert("source".to_owned(), region_value(source));
         }
+        if let Some(used) = &self.assumptions_used {
+            slot.insert("assumptions_used".to_owned(), serde_json::json!(used));
+        }
         Ok(Value::Object(slot))
     }
 }
@@ -988,7 +1004,7 @@ impl Conclusion {
     }
 }
 
-fn record_value(record: &EnvironmentRecord) -> Result<Value, KeyWireError> {
+pub(super) fn record_value(record: &EnvironmentRecord) -> Result<Value, KeyWireError> {
     let supplies = match &record.supplies {
         RecordSupplies::Fairness {
             kind,
@@ -1048,9 +1064,15 @@ impl PlannerResult {
         }
         if let Some(discharge) = &self.discharge {
             result.insert("discharge".to_owned(), discharge.to_wire()?);
+            if let Some(conditional) = discharge.conditional_on() {
+                result.insert("conditional_on".to_owned(), conditional);
+            }
         }
         if let Some(mismatch) = &self.mismatch {
             result.insert("mismatch".to_owned(), mismatch.to_members()?);
+        }
+        if let Some(counterexamples) = &self.counterexamples {
+            result.insert("counterexamples".to_owned(), counterexamples.clone());
         }
         Ok(Value::Object(result))
     }

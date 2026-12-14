@@ -6717,7 +6717,7 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
         let mut limits = ModelCheckLimits::default();
         edit(&mut limits);
         let mut request = world.request(claim, limits);
-        request.subject.simulation.meter.work_units = work;
+        request.subject.simulation.limits.meter.work_units = work;
         {
             let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
                 fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -6739,6 +6739,7 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
         .request("Unused", ModelCheckLimits::default())
         .subject
         .simulation
+        .limits
         .meter
         .work_units;
     let unlimited = |_: &mut ModelCheckLimits| {};
@@ -6832,7 +6833,7 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
 
     // Arithmetic.
     let mut request = world.request("Unused", ModelCheckLimits::default());
-    request.subject.simulation.meter.integer_bits = 0;
+    request.subject.simulation.limits.meter.integer_bits = 0;
     let record = {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,

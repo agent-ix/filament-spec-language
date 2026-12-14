@@ -18,22 +18,22 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use filament_contract_model::CheckedPackageV2;
 use filament_exact::NodeKey;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
-use filament_contract_model::CheckedPackageV2;
 use fsl_package_base::{
     AnalysisEmission, CheckedPackage, EmissionIdentityKind, EmitRefusal, PackageProvision,
     TemporalClockSelection,
 };
+use fsl_package_base::{EmissionGraph, EmissionIdentity};
+use fsl_package_read::source_read::{resolve_clause_root, AdmittedPackageRead};
 use fsl_package_read::{
     resolve_hyper_root, resolve_state_graph_root, AdmittedPackages, ClauseRootUnresolved,
     ImportViewRefusal,
 };
-use fsl_package_read::source_read::{resolve_clause_root, AdmittedPackageRead};
-use fsl_package_base::{EmissionGraph, EmissionIdentity};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -172,7 +172,9 @@ impl ClauseIdentity {
         read: &AdmittedPackageRead<'_>,
         clause: &CheckedTemporalClause,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, &[], || Ok(IdentityRead::Held(read.admitted())))
+        Self::resolve_reading(package, clause, &[], || {
+            Ok(IdentityRead::Held(read.admitted()))
+        })
     }
 
     /// The identity for a run over `simulation`: [`Self::resolve_in`] over the
@@ -192,7 +194,13 @@ impl ClauseIdentity {
         cancel: &Cancel,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(package, clause, temporal_clock_selections, || {
-            read_for_run(provide, simulation, package, temporal_clock_selections, cancel)
+            read_for_run(
+                provide,
+                simulation,
+                package,
+                temporal_clock_selections,
+                cancel,
+            )
         })
     }
 
@@ -320,7 +328,7 @@ fn read_for_run<'a>(
             package,
             simulation.packages,
             temporal_clock_selections,
-            simulation.emit,
+            simulation.limits.emit,
         )
     });
     let Some(held) = held else {
@@ -330,7 +338,7 @@ fn read_for_run<'a>(
             simulation.packages,
             temporal_clock_selections,
             cancel,
-            simulation.emit,
+            simulation.limits.emit,
         );
     };
     match cancel.poll().then(|| cancel.cause()).flatten() {
@@ -350,8 +358,8 @@ fn read_back<'a>(
     emit: fsl_package_base::EmitLimits,
 ) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
     // Only request emission after the declaration and held-read checks.
-    let provision = provide(package, temporal_clock_selections, emit, cancel)
-        .map_err(import_refusal)?;
+    let provision =
+        provide(package, temporal_clock_selections, emit, cancel).map_err(import_refusal)?;
     let emission = match provision.emission {
         AnalysisEmission::Complete(emission) => emission,
         AnalysisEmission::GraphOnly { graph, .. } => {
@@ -486,7 +494,13 @@ impl StateGraphIdentity {
         cancel: &Cancel,
     ) -> Result<Self, ClauseRootRefusal> {
         Self::resolve_reading(claim, || {
-            read_for_run(provide, simulation, package, temporal_clock_selections, cancel)
+            read_for_run(
+                provide,
+                simulation,
+                package,
+                temporal_clock_selections,
+                cancel,
+            )
         })
     }
 
@@ -741,8 +755,8 @@ pub enum PackageProvisionBindingRefusal {
     ArtifactIdentity,
 }
 
-use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::key::DeclarationKey;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Internal operations on `SubjectIdentity` used by higher replay layers.
 #[doc(hidden)]

@@ -1571,21 +1571,23 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
         .append(documents.packages.clone())
         .expect("the package provisions have unique identities");
     let concrete_request = fsl_eval::simulation::model::ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&checked),
         packages: &package_provision,
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![world.concrete_initial()],
         universes: vec![fsl_eval::simulation::model::PopulationUniverse {
             population: key(CAS, "counters"),
             keys: world.object_keys().to_vec(),
         }],
-        observation: fsl_semantics::model::observation::ObservationLimits::default(),
-        expansion: fsl_eval::simulation::model::ExpansionLimits {
-            max_candidates: 1_000_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            observation: fsl_semantics::model::observation::ObservationLimits::default(),
+            expansion: fsl_eval::simulation::model::ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: UNLIMITED,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: UNLIMITED,
     };
     let abstract_initial = vec![documents.initial.clone()];
     let abstract_over = fsl_eval::model_subject::ModelInstance {
@@ -2178,7 +2180,9 @@ fn an_item_retained_allowance_bounds_the_check_and_the_counterexample_replay() {
             assert!(engines.set(Setting::AnalysisRetainedBytes, bound));
         }
         engines.item_budget(
-            AnalyzeLimits::published(DeadlineSupply::Unbounded).accounting,
+            AnalyzeLimits::published(DeadlineSupply::Unbounded)
+                .subject
+                .meter,
             &Cancel::new(),
         )
     };

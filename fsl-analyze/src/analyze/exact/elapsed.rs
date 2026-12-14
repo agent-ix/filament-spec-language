@@ -304,11 +304,11 @@ pub(super) fn run(
         return broken();
     };
     let claims = source_probabilistic.claims();
-    let work = WorkScope::new(simulation.meter);
+    let work = WorkScope::new(simulation.limits.meter);
     let limits = request.limits;
-    let meter = simulation.meter;
+    let meter = simulation.limits.meter;
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
+        expansion: simulation.limits.expansion,
         meter: &meter,
     };
     let document_limits = ProbabilityDocumentLimits {

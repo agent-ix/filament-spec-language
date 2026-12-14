@@ -323,7 +323,7 @@ const EXPORT_EVIDENCE: &[Entry] = &[
 /// package this build re-derives from the example's program.
 #[implements("FR-1047-AC-7")]
 fn evidence_member() -> serde_json::Value {
-    let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
+    let application = fsl_replay::Application::BUILD;
     serde_json::json!({
         "artifact": "bounded.cfg",
         "obligation": "Bounded",

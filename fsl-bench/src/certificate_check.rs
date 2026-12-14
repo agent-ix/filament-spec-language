@@ -48,9 +48,9 @@ fn scalar_limits() -> ScalarLimits {
 
 fn simulation(world: &World) -> ModelSimulationRequest<'_> {
     let mut request = world.simulation();
-    request.expansion.max_candidates = 64;
-    request.meter = scalar_limits();
-    request.emit = fsl_package::EmitLimits::new(PACKAGE_BYTES);
+    request.limits.expansion.max_candidates = 64;
+    request.limits.meter = scalar_limits();
+    request.limits.emit = fsl_package::EmitLimits::new(PACKAGE_BYTES);
     request
 }
 
@@ -58,7 +58,7 @@ fn package_provision(world: &World) -> fsl_package_base::PackageProvision {
     let simulation = simulation(world);
     let emission = fsl_package::emit(
         &world.package,
-        &fsl_package::EmitRequest::new(simulation.emit).analysis(),
+        &fsl_package::EmitRequest::new(simulation.limits.emit).analysis(),
     );
     fsl_package_base::PackageProvision::new(emission, fsl_package_base::ClosureProvision::default())
 }
@@ -354,14 +354,10 @@ fn probability(mutation: u8, index: usize, byte: u8) {
         &world.package,
         ProbabilitySubjectInput {
             packages: simulation.packages,
-            normalization: simulation.normalization,
             snapshots: simulation.snapshots,
             initial: simulation.initial,
             universes: simulation.universes,
-            observation: simulation.observation,
-            expansion: simulation.expansion,
-            meter: simulation.meter,
-            emit: simulation.emit,
+            limits: simulation.limits,
         },
         &Cancel::new(),
     )

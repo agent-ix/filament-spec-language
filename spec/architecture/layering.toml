@@ -527,7 +527,7 @@ exact_normal = [
     "fsl-foundation", "fsl-package", "fsl-package-base", "fsl-replay-base",
     "fsl-replay-certificate-check", "fsl-replay-outcome", "fsl-replay-settle", "fsl-semantics",
     "ix-trace-rs", "num-bigint", "num-integer", "num-traits",
-    "serde", "serde_json", "thiserror",
+    "serde", "serde_json", "sha2", "thiserror",
 ]
 dev = ["fsl-cst", "fsl-forms", "fsl-model-intake"]
 build = []

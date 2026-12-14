@@ -2989,14 +2989,8 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     }
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     limits.read = fsl_bench::package::read_limits();
-    limits.emit = limits.emit.with_read(limits.read);
-    let subject_limits = fsl_replay::SubjectRunLimits {
-        normalization: limits.normalization,
-        observation: limits.observation,
-        expansion: limits.expansion,
-        meter: limits.accounting,
-        emit: limits.emit,
-    };
+    limits.subject.emit = limits.subject.emit.with_read(limits.read);
+    let subject_limits = limits.subject;
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         package,
         refinement.identity().unwrap(),
@@ -4563,13 +4557,7 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
         checked.package(),
         refinement,
         [&concrete_binding, &abstract_binding],
-        fsl_replay::SubjectRunLimits {
-            normalization: limits.normalization,
-            observation: limits.observation,
-            expansion: limits.expansion,
-            meter: limits.accounting,
-            emit: limits.emit,
-        },
+        limits.subject,
     )
     .unwrap();
     let refused = settle_transfer(

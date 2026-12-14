@@ -98,7 +98,8 @@ fn unique_source_population(
     declarations: impl IntoIterator<Item = DeclarationKey>,
 ) -> Result<Option<DeclarationKey>, AmbiguousSourcePopulation> {
     fsl_replay::unique_source_population(population, declarations).map_err(|refusal| {
-        let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
+        let (population, declarations) =
+            fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
         AmbiguousSourcePopulation {
             population: PopulationName::decode(population),
             declarations,
@@ -489,15 +490,21 @@ impl SubjectSelection {
     #[implements("FR-620-AC-10", "FR-1030-AC-13")]
     pub fn check_universes(&self, documents: &DocumentProvision) -> Result<(), UniverseRefusal> {
         use fsl_replay::{check_universes, SubjectDocuments, UniverseSelectionRefusal};
-        check_universes(self.universes.iter().map(DocumentSelection::reference), SubjectDocuments::from_provision(documents))
-            .map_err(|refusal| match refusal {
-                UniverseSelectionRefusal::Unprovisioned { position, entry } => UniverseRefusal::Unprovisioned {
-                    position, entry: DocumentSelection::of(&entry),
-                },
-                UniverseSelectionRefusal::Incomplete { population } => UniverseRefusal::Incomplete {
-                    population: PopulationKey::decode(population),
-                },
-            })
+        check_universes(
+            self.universes.iter().map(DocumentSelection::reference),
+            SubjectDocuments::from_provision(documents),
+        )
+        .map_err(|refusal| match refusal {
+            UniverseSelectionRefusal::Unprovisioned { position, entry } => {
+                UniverseRefusal::Unprovisioned {
+                    position,
+                    entry: DocumentSelection::of(&entry),
+                }
+            }
+            UniverseSelectionRefusal::Incomplete { population } => UniverseRefusal::Incomplete {
+                population: PopulationKey::decode(population),
+            },
+        })
     }
 
     /// The binding `analyze` takes over this subject: the initial states,
@@ -537,8 +544,12 @@ impl SubjectSelection {
             source_packages,
         )
         .map_err(|refusal| {
-            let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
-            AmbiguousSourcePopulation { population: PopulationName::decode(population), declarations }
+            let (population, declarations) =
+                fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
+            AmbiguousSourcePopulation {
+                population: PopulationName::decode(population),
+                declarations,
+            }
         })?;
         Ok(SubjectBinding {
             universe_selectors: self
@@ -2448,6 +2459,7 @@ fn generated_operation_contract_occurrences(
 }
 
 mod composition_item;
+mod composition_native;
 mod held_identity;
 mod package_run;
 #[cfg(feature = "test-support")]
@@ -5069,7 +5081,7 @@ fn with_settlement<'a, R>(
     let source_read = crate::provider::read_package_with_graph(
         package,
         binding.packages,
-        limits.emit,
+        limits.subject.emit,
         limits.read,
         &super::clause_item::clock_selections(package, &provision),
     );
@@ -5100,7 +5112,7 @@ fn with_settlement<'a, R>(
         .with_reference_budget(reference_budget.0.clone(), reference_budget.1);
     analysis
         .model
-        .prepare_normalized_models(binding.packages, limits.normalization)
+        .prepare_normalized_models(binding.packages, limits.subject.normalization)
         .map_err(|failure| AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)))?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
@@ -5165,6 +5177,7 @@ fn with_settlement<'a, R>(
             engines: limits.engines,
         },
     )?;
+    let echoes = composition_native::bind_policies(echoes, certification);
     let mut indexed_evidence = BTreeMap::new();
     for evidence in evidence {
         let index = evidence.request_index();
@@ -5995,7 +6008,7 @@ fn negotiate_items(
     let mut components = BTreeMap::new();
     let mut gates = BTreeMap::new();
     for resolved in items {
-        let (claim, owner, before, required, named) = match resolved {
+        let (claim, owner, before, required, named, native) = match resolved {
             ResolvedItem::Simulation(item) => {
                 simulations.push(*item);
                 continue;
@@ -6004,7 +6017,7 @@ fn negotiate_items(
                 settled.insert(record.request_index(), (claim_name, *record));
                 continue;
             }
-            ResolvedItem::Claim(claim) => (*claim, None, None, Vec::new(), Default::default()),
+            ResolvedItem::Claim(claim) => (*claim, None, None, Vec::new(), Default::default(), None),
             ResolvedItem::Composition(derived) => {
                 let CompositionClaim {
                     claim,
@@ -6012,8 +6025,9 @@ fn negotiate_items(
                     settled,
                     required,
                     components: named,
+                    native,
                 } = *derived;
-                (claim, owner, settled, required, named)
+                (claim, owner, settled, required, named, native)
             }
         };
         let ResolvedClaim {
@@ -6046,6 +6060,16 @@ fn negotiate_items(
             .map(|model| fsl_replay::certificate_identity_wire(&item.claim, &model))
             .transpose()
             .map_err(|_| AnalyzeDocumentError::Fault)?;
+        let native = native.map(|mut plan| {
+            // FR-1044: the native backend is no candidate, so the item has no
+            // `candidates` member, and its premise items are bound here.
+            if let Some(members) = echo.as_object_mut() {
+                members.remove("candidates");
+            }
+            plan.bind_premises(required.clone());
+            plan
+        });
+        let settles_natively = native.is_some();
         echoes.insert(
             item.request_index,
             Echo {
@@ -6057,8 +6081,16 @@ fn negotiate_items(
                 scoped: has_activation_scope(item.kind),
                 dependency: owner.as_ref().map(|owner| owner.identity.clone()),
                 components: named,
+                native,
             },
         );
+        if settles_natively {
+            settled.insert(
+                item.request_index,
+                (None, composition_native::placeholder(item.request_index)),
+            );
+            continue;
+        }
         if let Some(record) = before {
             // FR-1044: settled before negotiation, with its echo.
             settled.insert(item.request_index, (None, *record));
@@ -6274,6 +6306,8 @@ fn write_run(
         records.push(record);
     }
     records.sort_by_key(TerminalRecord::request_index);
+    let native =
+        composition_native::settle_natives(&mut records, &mut outcome.counterexamples, echoes)?;
     // The base FR-621 writer turns an unlisted certificate-rejection pair
     // into an internal-failure document. Do not then overlay the original
     // inconclusive item or derive its exit code and aggregate from that stale
@@ -6470,8 +6504,10 @@ fn write_run(
                 .iter()
                 .find(|found| found.request_index == index)
                 .and_then(|found| {
-                    claim_name
-                        .as_deref()
+                    native
+                        .get(&index)
+                        .and_then(|native| native.replay.as_deref())
+                        .or(claim_name.as_deref())
                         .and_then(|name| replay_target(found, name))
                 })
         })
@@ -6507,6 +6543,9 @@ fn write_run(
             },
             Some(&mut output_admission),
         )?;
+        if let Some(native) = native.get(&index) {
+            native.write(&mut item);
+        }
         if let Err(error) = hold_item(&mut item, &outcome.graphs, echo) {
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
@@ -6554,6 +6593,7 @@ fn write_run(
     }
     records.sort_by_key(TerminalRecord::request_index);
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
+    composition_native::bind_certificates(&mut items, &native)?;
     if operation == fsl_replay::Operation::Prove {
         project_prove_results(&mut items)?;
     }
@@ -6909,6 +6949,9 @@ struct Echo {
     /// For a composition item, the package of each `components` entry by
     /// name (FSpec FR-322 "Scope"); empty for every other item.
     components: fsl_semantics::check::ComponentPackages,
+    /// For a native `assume-guarantee` composition, what its settlement
+    /// after the run reads (FR-1044); `None` for every other item.
+    native: Option<Box<composition_native::NativePlan>>,
 }
 
 /// The FR-621 members [`item_document`] adds to an FR-286 item.

@@ -953,18 +953,20 @@ fn invalid_handoff_members_refuse_before_writing() {
     }
 }
 
-/// `version` with `arguments`, through [`driver`].
-fn driver_version(arguments: &[&str]) -> Output {
-    let directory = tempfile::tempdir().unwrap();
-    let argv: Vec<&str> = std::iter::once("version")
-        .chain(arguments.iter().copied())
-        .collect();
-    driver(directory.path(), &argv)
+/// The `version` operation over FSL's own linked registry, written as
+/// `format` and one `kind`.
+fn version_bytes(format: &str, kind: Option<&str>) -> Vec<u8> {
+    let request = fsl_command::command::VersionRequest::from_wire(Some(format), kind)
+        .expect("a format and a list name");
+    fsl_command::command::version(&request, &fsl_command::linked_registry().expect("linked"))
+        .expect("version writes")
+        .bytes
 }
 
 /// FR-661 / FSpec FR-560-AC-1, AC-3 (TC-1742, FSpec-TC-1240): `version`
 /// writes a `filament.build-inventory/v1` document holding the five lists,
-/// and `--kind` selects one of them.
+/// `--kind` selects one of them, and an unknown list is refused naming the
+/// value and the five names.
 #[test]
 #[trace("TC-1742", "FR-661-AC-1", "TC-1742", "FR-661-AC-3")]
 #[trace(
@@ -973,12 +975,10 @@ fn driver_version(arguments: &[&str]) -> Output {
     "FSpec-TC-1240",
     "FSpec-FR-560-AC-3"
 )]
-#[trace("FSpec-TC-1244", "FSpec-FR-301-AC-5")]
 fn version_emits_the_build_inventory_and_kind_selects_one_list() {
     let lists = ["editions", "profiles", "families", "features", "consumers"];
-    let output = driver_version(&["--format", "json"]);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let document: Value = serde_json::from_slice(&output.stdout).expect("one JSON document");
+    let bytes = version_bytes("json", None);
+    let document: Value = serde_json::from_slice(&bytes).expect("one JSON document");
     assert_eq!(
         document["application"]["version"],
         filament_spec_language::VERSION
@@ -999,28 +999,42 @@ fn version_emits_the_build_inventory_and_kind_selects_one_list() {
         .map(|id| id.as_str().to_owned())
         .collect();
     assert_eq!(document["features"], json!(features));
-    assert_eq!(driver_version(&["--format", "json"]).stdout, output.stdout);
+    assert_eq!(version_bytes("json", None), bytes);
 
-    let selected = driver_version(&["--format", "json", "--kind", "profiles"]);
-    assert_eq!(selected.status.code(), Some(0), "{selected:?}");
-    let selected: Value = serde_json::from_slice(&selected.stdout).unwrap();
-    let mut members: Vec<&str> = selected
+    let selected: Value =
+        serde_json::from_slice(&version_bytes("json", Some("profiles"))).expect("one document");
+    let members: Vec<&str> = selected
         .as_object()
         .unwrap()
         .keys()
         .map(String::as_str)
         .collect();
-    members.sort_unstable();
     assert_eq!(members, ["application", "format", "profiles"]);
     assert_eq!(selected["application"], document["application"]);
 
-    let refused = driver_version(&["--kind", "widgets"]);
-    assert_eq!(refused.status.code(), Some(20), "{refused:?}");
-    assert!(refused.stdout.is_empty());
-    let message = String::from_utf8_lossy(&refused.stderr);
+    let refused = fsl_command::command::VersionRequest::from_wire(None, Some("widgets"))
+        .expect_err("widgets is no list")
+        .to_string();
     for name in std::iter::once("widgets").chain(lists) {
-        assert!(message.contains(name), "{name}: {message}");
+        assert!(refused.contains(name), "{name}: {refused}");
     }
+}
+
+/// FR-661-AC-5, FSpec FR-560-AC-1 (TC-1742): with no `--format`, `version`
+/// writes the text form.
+#[test]
+#[trace("TC-1742", "FR-661-AC-5", "FSpec-TC-1240", "FSpec-FR-560-AC-1")]
+fn version_writes_text_by_default() {
+    let request = fsl_command::command::VersionRequest::from_wire(None, None).unwrap();
+    let output =
+        fsl_command::command::version(&request, &fsl_command::linked_registry().expect("linked"))
+            .expect("version writes");
+    let text = String::from_utf8(output.bytes).expect("text");
+    assert!(
+        text.starts_with("application filament-spec-language "),
+        "{text}"
+    );
+    assert!(text.contains("\nen-1 "), "{text}");
 }
 
 /// One CLI invocation, in process. The FSL workspace builds no binary and
@@ -1092,6 +1106,24 @@ fn an_extension_document_is_charged_against_dependent_bytes() {
     assert_eq!(result.exit_code, 0, "{}", result.value);
 }
 
+/// Compile a `1-draft` unit whose header holds `lines`, and return the
+/// refusal's value, or `None` when it compiled.
+fn compile_header(directory: &Path, name: &str, lines: &str) -> Option<Value> {
+    let header = format!("language \"ix:native\" edition \"1-draft\";\n{lines}");
+    let unit = format!("{name}.native");
+    std::fs::write(directory.join(&unit), header).unwrap();
+    let request = json!({"format": "native-compile/1", "request": {"models": [],
+        "program": {"source": {"file": unit, "authority": "agent-ix",
+            "identity": format!("test:{name}"), "document": "P",
+            "formal_revision": 1}}}});
+    let path = directory.join(format!("{name}.json"));
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .err()
+        .map(|error| error.value().unwrap().clone())
+}
+
 /// FR-661-AC-2, FSpec FR-560-AC-2 (TC-1742, FSpec-TC-1240): every profile
 /// `version` lists compiles when a header selects it with its `requires`
 /// profiles, and none is spelled `quire.*`.
@@ -1099,17 +1131,14 @@ fn an_extension_document_is_charged_against_dependent_bytes() {
 #[trace("TC-1742", "FR-661-AC-2", "FSpec-TC-1240", "FSpec-FR-560-AC-2")]
 fn every_listed_profile_is_accepted_by_a_header() {
     let directory = tempfile::tempdir().unwrap();
-    let inventory = stdout_json(&driver(
-        directory.path(),
-        &["version", "--format", "json", "--kind", "profiles"],
-    ));
-    assert!(inventory["profiles"].is_array(), "{inventory}");
+    let inventory: Value =
+        serde_json::from_slice(&version_bytes("json", Some("profiles"))).expect("one document");
     let profiles = inventory["profiles"].as_array().unwrap();
     assert!(!profiles.is_empty());
     for (index, profile) in profiles.iter().enumerate() {
         let identity = profile["identity"].as_str().unwrap();
         assert!(!identity.starts_with("quire."), "{identity}");
-        let mut header = String::from("language \"ix:native\" edition \"1-draft\";\n");
+        let mut header = String::new();
         for (alias, required) in profile["requires"].as_array().unwrap().iter().enumerate() {
             header.push_str(&format!(
                 "profile r{alias} = \"{}\";\n",
@@ -1117,68 +1146,30 @@ fn every_listed_profile_is_accepted_by_a_header() {
             ));
         }
         header.push_str(&format!("profile p = \"{identity}\";\n"));
-        let unit = format!("unit{index}.native");
-        std::fs::write(directory.path().join(&unit), header).unwrap();
-        let request = json!({"format": "native-compile/1", "request": {"models": [],
-            "program": {"source": {"file": unit, "authority": "agent-ix",
-                "identity": format!("test:profile-{index}"), "document": "P",
-                "formal_revision": 1}}}});
-        let path = directory.path().join(format!("compile{index}.json"));
-        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-        if let Err(error) =
-            fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
-                .map(|outcome| outcome.package_bytes().to_vec())
-        {
-            let value = error.value().unwrap();
+        if let Some(value) = compile_header(directory.path(), &format!("unit{index}"), &header) {
             assert_ne!(value["code"], "unknown_profile", "{identity}: {value}");
         }
     }
 }
 
-/// FR-661-AC-3: a registry provider appears in `consumers` without changing
-/// the compiler-owned lists.
+/// FR-661-AC-9, FSpec FR-301-AC-3 (TC-1742): a header selecting a profile the
+/// inventory does not list is refused `unknown_profile` before execution at
+/// the header's profile locus.
 #[test]
-#[trace("TC-1742", "FR-661-AC-3")]
-fn version_includes_provider_backed_registry_consumers() {
-    use fsl_foundation::bound::DomainKind;
-    use fsl_foundation::BackendId;
-    use fsl_route::{Candidate, ManifestMembers, ProviderOrigin, Registry};
-
-    let base = Registry::new();
-    let before = fsl_replay::build_inventory(&base);
-    let mut with_provider = Registry::new();
-    let descriptor = fsl_route::descriptor_from_manifest(
-        Candidate::new(BackendId::new("inventory-provider")),
-        ProviderOrigin::Linked,
-        fsl_route::ProviderParty::FirstParty,
-        [(Some("value-validity"), Some("unbounded"))],
-        ManifestMembers {
-            domains: Some(&[DomainKind::Integer.to_wire()]),
-            ..ManifestMembers::default()
-        },
+#[trace("TC-1742", "FR-661-AC-9", "FSpec-TC-1244", "FSpec-FR-301-AC-3")]
+fn a_profile_absent_from_the_inventory_is_refused_at_its_locus() {
+    let absent = "filament.nope/v1";
+    let inventory = String::from_utf8(version_bytes("json", Some("profiles"))).unwrap();
+    assert!(!inventory.contains(absent), "{inventory}");
+    let directory = tempfile::tempdir().unwrap();
+    let refusal = compile_header(
+        directory.path(),
+        "absent",
+        &format!("profile p = \"{absent}\";\n"),
     )
-    .expect("the provider descriptor is valid");
-    with_provider
-        .register(descriptor)
-        .expect("the provider registers");
-
-    let after = fsl_replay::build_inventory(&with_provider);
-    assert_eq!(before.editions, after.editions);
-    assert_eq!(before.profiles, after.profiles);
-    assert_eq!(before.families, after.families);
-    assert_eq!(before.features, after.features);
-    assert_eq!(after.consumers.len(), 1);
-    assert_eq!(after.consumers[0].identity, "inventory-provider");
-    assert_eq!(after.consumers[0].origin, "linked");
-    assert_eq!(after.consumers[0].advertises.len(), 1);
-    assert_eq!(after.consumers[0].advertises[0].kind, "value-validity");
-    assert_eq!(after.consumers[0].advertises[0].mode, "unbounded");
-    assert_eq!(
-        before.to_bytes().expect("inventory writes"),
-        fsl_replay::build_inventory(&base)
-            .to_bytes()
-            .expect("inventory writes")
-    );
+    .expect("an unlisted profile is refused");
+    assert_eq!(refusal["code"], "unknown_profile", "{refusal}");
+    assert!(refusal.to_string().contains(absent), "{refusal}");
 }
 
 const SPINE_FIXTURE: &str = "tests/fixtures/spine-compile.native";

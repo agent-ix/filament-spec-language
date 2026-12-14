@@ -55,14 +55,18 @@ fn routes(
     let mut budget = limits.native_join_limits().budget();
     let supply = fsl_package::source_supply(&read, &mut budget).expect("original source witnesses");
     let bare = supply.bare(&read, &mut budget).expect("witnesses join");
-    let owner = PackageModelInput::of(&bare, &documents.packages, source.simulation.normalization)
-        .expect("package model input")
-        .with_reference_budget(
-            std::sync::Arc::new(std::sync::Mutex::new(budget)),
-            filament_semantic_value::identity_limits::IdentityLimits {
-                input_bytes: 1 << 24,
-            },
-        );
+    let owner = PackageModelInput::of(
+        &bare,
+        &documents.packages,
+        source.simulation.limits.normalization,
+    )
+    .expect("package model input")
+    .with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits {
+            input_bytes: 1 << 24,
+        },
+    );
     let (clause, _) = owner
         .temporal_clause_with_source(&claim, 10_000)
         .expect("package clause");

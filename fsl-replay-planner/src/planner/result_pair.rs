@@ -347,19 +347,29 @@ fn validate_outcome_shape(result: &Value, value: &str) -> Result<(), PlannerResu
             return Err(PlannerResultPairError::Invalid("/result/diagnostic"));
         }
     }
-    if value == "refuted" {
+    // FSpec FR-492 "Planner result": a `refuted` composition carries either
+    // the declared interface `mismatch` or the deciding component
+    // refutation's `counterexamples` entry, never both.
+    if value == "refuted" && !has("counterexamples") {
         validate_mismatch(
             result
                 .get("mismatch")
                 .ok_or(PlannerResultPairError::Invalid("/result/mismatch"))?,
         )?;
     }
+    if has("counterexamples")
+        && (value != "refuted"
+            || has("mismatch")
+            || !result.get("counterexamples").is_some_and(Value::is_object))
+    {
+        return Err(PlannerResultPairError::Invalid("/result/counterexamples"));
+    }
     if value != "proved" && (has("certification") || has("conclusion")) {
         return Err(PlannerResultPairError::Invalid("/result"));
     }
     let valid = match value {
         "proved" => !has("cause") && !has("diagnostic") && !has("mismatch"),
-        "refuted" => has("mismatch") && !has("cause") && !has("diagnostic"),
+        "refuted" => !has("cause") && !has("diagnostic"),
         "incomplete" => has("cause") && !has("diagnostic") && !has("mismatch"),
         "unsupported" => (has("cause") ^ has("diagnostic")) && !has("mismatch"),
         "inconclusive" => has("cause") && !has("diagnostic") && !has("mismatch"),
@@ -1014,7 +1024,12 @@ fn validate_guarantee_links(request: &Value, result: &Value) -> Result<(), Plann
         };
         let by = object(by, pointer)?;
         if let Some(guarantee) = by.get("guarantee") {
-            exact_members(by, &["guarantee"], pointer)?;
+            // AG-1 names the peer slot whose own result the entry is.
+            if by.contains_key("slot") {
+                exact_members(by, &["guarantee", "slot"], pointer)?;
+            } else {
+                exact_members(by, &["guarantee"], pointer)?;
+            }
             let guarantee = guarantee
                 .as_u64()
                 .and_then(|value| usize::try_from(value).ok())

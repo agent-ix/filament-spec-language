@@ -6,14 +6,14 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
-use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
-use fsl_foundation::source::provenance::SourceRegion;
-use fsl_foundation::{Source, SourceIdentity};
 use fsl_analyze::monitor::{
     monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal, MonitorRequest,
     MonitorTrace, MonitorVerdict,
 };
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
+use fsl_foundation::source::provenance::SourceRegion;
+use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::ClockConfiguration;
 use fsl_replay::spine::{
     self, ClauseDisposition, DependencyInput, ParseRequest, SpineLimits,
@@ -262,10 +262,13 @@ fn monitor_samples(
             temporal_selections: &[],
         },
         &MonitorLimits {
-            observation: ObservationLimits::default(),
-            normalization: ModelNormalizationLimits::default(),
-            accounting: UNLIMITED,
-            max_window_values: 1 << 20,
+            clause: fsl_replay::spine::CarriedClauseLimits {
+                observation: ObservationLimits::default(),
+                model: ModelNormalizationLimits::default(),
+                accounting: UNLIMITED,
+                max_window_values: 1 << 20,
+                covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+            },
             retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
             retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
         },

@@ -202,7 +202,10 @@ fn check<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Value, String
         .map_err(|error| error.to_string())?;
     let item = ObligationIdentity::new(
         node,
-        request.item.model.map(fsl_package_base::obligation_identity::ModelIdentity::new),
+        request
+            .item
+            .model
+            .map(fsl_package_base::obligation_identity::ModelIdentity::new),
         request.item.ordinal,
     );
     let operands = request
@@ -447,7 +450,10 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
         .map_err(|error| error.to_string())?;
     let item = ObligationIdentity::new(
         node,
-        request.item.model.map(fsl_package_base::obligation_identity::ModelIdentity::new),
+        request
+            .item
+            .model
+            .map(fsl_package_base::obligation_identity::ModelIdentity::new),
         request.item.ordinal,
     );
     let initial: Vec<DocumentRef> = request
@@ -480,29 +486,33 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
     let simulation = ModelSimulationRequest {
         input: ModelCheckInput::source(checked.package()),
         packages: &packages,
-        normalization: spine_limits.model,
         snapshots: &snapshots,
         initial: initial.clone(),
         universes: universes.clone(),
-        observation: caller.observation,
-        expansion: ExpansionLimits {
-            max_candidates: request.limits.expansion,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: spine_limits.model,
+            observation: caller.observation,
+            expansion: ExpansionLimits {
+                max_candidates: request.limits.expansion,
+            },
+            meter: scalar,
+            emit: spine_limits.package.emit(),
         },
-        meter: scalar,
-        emit: spine_limits.package.emit(),
     };
     let checker_input = ProbabilitySubjectInput {
         packages: &packages,
-        normalization: spine_limits.model,
         snapshots: &snapshots,
         initial: initial.clone(),
         universes: universes.clone(),
-        observation: caller.observation,
-        expansion: ExpansionLimits {
-            max_candidates: request.limits.expansion,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: spine_limits.model,
+            observation: caller.observation,
+            expansion: ExpansionLimits {
+                max_candidates: request.limits.expansion,
+            },
+            meter: scalar,
+            emit: spine_limits.package.emit(),
         },
-        meter: scalar,
-        emit: spine_limits.package.emit(),
     };
     let checker = ProbabilityCheckSubject::from_checked(checked.package(), checker_input, cancel)
         .map_err(|error| format!("probability checker subject refused: {error:?}"))?;
@@ -904,7 +914,11 @@ impl<C: Compiler> Command<C> {
 
 impl<C: Compiler> Termination for Command<C> {
     fn report(self) -> ExitCode {
-        self.execute(std::env::args().skip(1), std::io::stdin(), std::io::stdout().lock())
+        self.execute(
+            std::env::args().skip(1),
+            std::io::stdin(),
+            std::io::stdout().lock(),
+        )
     }
 }
 

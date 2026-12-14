@@ -1843,3 +1843,168 @@ fn the_empty_engine_set_refuses_duplicate_provider_ids() {
     };
     assert_eq!(member, "providers");
 }
+
+/// FR-661-AC-8, FR-964-AC-3: an item whose (kind, mode) pair no consumer of
+/// the registry advertises settles `unsupported`, and the inventory over that
+/// registry lists no consumer advertising the pair; over the linked registry
+/// the item is proved and a listed consumer advertises the pair.
+#[test]
+#[trace("TC-1742", "FR-661-AC-8", "FR-964-AC-3")]
+fn the_inventory_lists_no_consumer_for_an_unsupported_pair() {
+    let advertising = |registry: &fsl_route::Registry| -> Vec<String> {
+        let inventory = fsl_replay::build_inventory(registry);
+        inventory
+            .consumers
+            .iter()
+            .filter(|consumer| {
+                consumer
+                    .capabilities
+                    .iter()
+                    .any(|pair| pair.kind == "temporal-satisfaction")
+            })
+            .map(|consumer| consumer.backend.clone())
+            .collect()
+    };
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let outcome = analyze_under(&path, RunLimits::default(), &empty_set(), &Cancel::new());
+    assert_eq!(results(&outcome.document), ["unsupported"]);
+    assert_eq!(
+        outcome.document["items"][0]["record"]["diagnostic"]["detail"]["kind"],
+        "temporal-satisfaction"
+    );
+    assert!(advertising(&fsl_route::Registry::new()).is_empty());
+
+    let linked = analyze(&path);
+    assert_eq!(results(&linked.document), ["proved"]);
+    let backend = linked.document["items"][0]["record"]["backend"]
+        .as_str()
+        .expect("a backend")
+        .to_owned();
+    let registry = fsl_command::linked_registry().expect("the linked registry builds");
+    assert!(advertising(&registry).contains(&backend), "{backend}");
+}
+
+/// FR-297-AC-1, FSpec FR-304-AC-2: the package view of a unit that selects a
+/// model and holds claim requirement records lists both, and the node view
+/// selected by a claim's `NodeKey` keeps its requirement record, each region
+/// key naming a node of the package.
+#[test]
+#[trace("TC-782", "FR-297-AC-1", "FSpec-FR-304-AC-2")]
+fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
+    use fsl_inspect::query::{query_view, ViewDocument};
+    use fsl_inspect::{InspectLimits, RenderSources};
+    use fsl_replay::spine::{self, ParseRequest, SpineLimits};
+
+    let identity = fsl_foundation::SourceIdentity::new("contracts", "queue-workflow");
+    let limits = SpineLimits::default();
+    let cancel = Cancel::new();
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &identity,
+            path: "workflow.fsl",
+            bytes: SOURCE.as_bytes(),
+        },
+        limits.source,
+        &cancel,
+    )
+    .expect("the workflow parses")
+    .into_value();
+    let models = fsl_model_intake::package_input([MODEL]).expect("the counter model reads");
+    let admitted = spine::select(&parsed, &models, limits.model, &cancel)
+        .expect("the model selection admits")
+        .into_value();
+    let checked = spine::check(
+        &parsed,
+        spine::UnitCheckOptions::new(
+            "workflow".to_owned(),
+            &admitted,
+            &spine::DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
+    )
+    .expect("the workflow checks")
+    .into_value();
+    let emitted = spine::package(&checked, limits.package, &cancel)
+        .expect("the package emits")
+        .into_value();
+    let sources = RenderSources::from_sources(emitted.sources().iter().cloned());
+    let package = checked.package();
+    let query = |view: &str, subject: &str| {
+        let request = serde_json::json!({
+            "format": "view-request/1",
+            "package": "workflow",
+            "view": view,
+            "subject": subject,
+            "traversal": null,
+            "filter": null,
+            "projection": null,
+            "bound": 1_000,
+            "renderer": {"form": "json", "profile": "filament.inspect-view/v1"},
+        });
+        let bound = ViewDocument::from_bytes(request.to_string().as_bytes())
+            .expect("the request reads")
+            .bind("workflow", package, emitted.emission())
+            .expect("the request binds");
+        query_view(
+            bound.subject,
+            &bound.options,
+            &sources,
+            InspectLimits::default(),
+            fsl_replay::RenderLimits::default(),
+            &cancel,
+        )
+        .expect("the query succeeds")
+        .into_value()
+    };
+
+    let result = query("package", "workflow");
+    assert!(result.complete);
+    let rendered = result.rendered.as_str();
+    assert!(rendered.contains("test/counter"), "{rendered}");
+    let data = |rendered: &str| -> serde_json::Value {
+        let document: serde_json::Value = serde_json::from_str(rendered).expect("rendered JSON");
+        document["view"]["data"].clone()
+    };
+    let package_data = data(rendered);
+    let requirements = package.checker_record().requirements();
+    assert!(
+        !requirements.is_empty(),
+        "the claims are requirement records"
+    );
+    let listed = |data: &serde_json::Value, member: &str| {
+        data[member].as_array().map_or(0, std::vec::Vec::len)
+    };
+    assert_eq!(listed(&package_data, "requirements"), requirements.len());
+    let selections = package.checked().model_selections();
+    assert!(!selections.is_empty(), "the unit selects a model");
+    assert_eq!(listed(&package_data, "model_selections"), selections.len());
+    for selection in selections {
+        assert!(
+            package_data["model_selections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|listed| listed == selection.identity.as_str()),
+            "{package_data}"
+        );
+    }
+
+    let (key, _) = requirements.iter().next().expect("a requirement");
+    let node = key.node().clone();
+    let result = query("node", &node.to_string());
+    assert!(
+        result.regions.contains_key(&node),
+        "regions are keyed by the node"
+    );
+    let held = requirements
+        .iter()
+        .filter(|(requirement, _)| requirement.node() == &node)
+        .count();
+    let node_data = data(result.rendered.as_str());
+    assert!(held > 0, "the claim's node holds a requirement record");
+    assert_eq!(listed(&node_data, "requirements"), held, "{node_data}");
+}

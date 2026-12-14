@@ -62,7 +62,6 @@ fn model_system<'a>(
     ModelSystem::new(ModelSimulationRequest {
         input: ModelCheckInput::source(package),
         packages: &request.packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &request.snapshots,
         initial: vec![initial],
         universes: vec![PopulationUniverse {
@@ -76,12 +75,15 @@ fn model_system<'a>(
                 vec!["a".to_owned()]
             },
         }],
-        observation: request.observation_limits,
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: request.observation_limits,
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: request.accounting,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: request.accounting,
-        emit: fsl_package::EmitLimits::fixture(),
     })
     .expect("the independent model simulator admits the source package")
 }

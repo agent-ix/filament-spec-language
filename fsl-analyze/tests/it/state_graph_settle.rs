@@ -557,9 +557,15 @@ fn read_proof_cap_shared_selects_the_trusted_premise() {
     };
     let (native, sibling) = certified.try_split_for_retention(&mut output).unwrap();
     let record = |index, value| {
-        TerminalRecord::of_model_settlement::<filament_semantic_value::model_transition::ModelTransition>(
-            RequestIndex::new(index), BackendId::new("cap-fixture"), value, None,
-        ).expect("a proof needs no counterexample")
+        TerminalRecord::of_model_settlement::<
+            filament_semantic_value::model_transition::ModelTransition,
+        >(
+            RequestIndex::new(index),
+            BackendId::new("cap-fixture"),
+            value,
+            None,
+        )
+        .expect("a proof needs no counterexample")
     };
     let capped = record(7, native).cap_certification_from_bytes();
     let TerminalValue::ProofView(view) = capped.value() else {
@@ -573,14 +579,17 @@ fn read_proof_cap_shared_selects_the_trusted_premise() {
     assert!(std::ptr::eq(view.original_value(), sibling.native_value()));
     let capped = capped.cap_certification_from_bytes();
     let original_record = record(8, sibling);
-    let trusted = record(9, TerminalValue::Proved {
-        basis: ProofBasis::Reduced {
-            reductions: vec![AppliedReduction::CopySwap {
-                classes: vec![vec!["original-a".to_owned(), "original-b".to_owned()]],
-            }],
+    let trusted = record(
+        9,
+        TerminalValue::Proved {
+            basis: ProofBasis::Reduced {
+                reductions: vec![AppliedReduction::CopySwap {
+                    classes: vec![vec!["original-a".to_owned(), "original-b".to_owned()]],
+                }],
+            },
+            certification: Certification::Trusted,
         },
-        certification: Certification::Trusted,
-    });
+    );
     assert_eq!(
         combine_instance_records(&[capped, original_record, trusted]),
         2,
@@ -902,11 +911,27 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     );
     assert_eq!(
         StateGraphIdentity::resolve_in(&read, claim),
-        StateGraphIdentity::resolve(fsl_package::provide_package, package, world.packages(), claim, &selections, &cancel, emit,)
+        StateGraphIdentity::resolve(
+            fsl_package::provide_package,
+            package,
+            world.packages(),
+            claim,
+            &selections,
+            &cancel,
+            emit,
+        )
     );
     assert_eq!(
         ClauseHyperIdentity::resolve_in(package, &read, hyper),
-        ClauseHyperIdentity::resolve(fsl_package::provide_package, package, world.packages(), hyper, &selections, &cancel, emit,)
+        ClauseHyperIdentity::resolve(
+            fsl_package::provide_package,
+            package,
+            world.packages(),
+            hyper,
+            &selections,
+            &cancel,
+            emit,
+        )
     );
 
     let packages = world.packages();
@@ -927,9 +952,16 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
     let mut subject = world.subject(&["a"], UNLIMITED);
     subject.simulation.input.source_read = Some(held);
     let resolve = |simulation: &_, cancel: &Cancel| {
-        ClauseIdentity::resolve_for_run(fsl_package::provide_package, simulation, package, temporal, &selections, cancel)
+        ClauseIdentity::resolve_for_run(
+            fsl_package::provide_package,
+            simulation,
+            package,
+            temporal,
+            &selections,
+            cancel,
+        )
     };
-    subject.simulation.emit = emit;
+    subject.simulation.limits.emit = emit;
     let reads = fsl_package::test_support::strict_read_count();
     assert_eq!(resolve(&subject.simulation, &cancel), Ok(clause_read_back));
     assert_eq!(fsl_package::test_support::strict_read_count(), reads);
@@ -939,7 +971,7 @@ fn a_held_strict_read_resolves_the_same_identities_as_a_read_back() {
         resolve(&subject.simulation, &cancelled),
         Err(ClauseRootRefusal::Cancelled(_))
     ));
-    subject.simulation.emit = under;
+    subject.simulation.limits.emit = under;
     assert!(matches!(
         resolve(&subject.simulation, &cancel),
         Err(ClauseRootRefusal::Limit(limit))
@@ -3215,10 +3247,11 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
     .len();
     let mut settle_under = |bound: usize| {
         let mut subject = world.subject(AB, UNLIMITED);
-        subject.simulation.emit = EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
-            artifact_bytes: bound,
-            ..fsl_package::V2ReadLimits::bounded(0)
-        });
+        subject.simulation.limits.emit =
+            EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
+                artifact_bytes: bound,
+                ..fsl_package::V2ReadLimits::bounded(0)
+            });
         transact(&mut instance, |native| {
             settle_state_graph(
                 native,

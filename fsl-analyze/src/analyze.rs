@@ -80,7 +80,7 @@ use filament_exact::{Cancel, ObjectReference, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::model::ExpansionLimits;
+use fsl_eval::simulation::model::{ExpansionLimits, SubjectRunLimits};
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::budget::{Budget, DiagnosticBudget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
@@ -767,7 +767,7 @@ pub use fsl_replay::SubjectBinding;
 
 /// The run-side builders of a checked subject: one mapping from a run's
 /// simulation request to the checker's plain-data subject (QSL-3501).
-pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
+pub use fsl_replay::{checked_subject, subject_binding};
 
 /// [`checked_subject`] of a producer's model subject, with its proof bounds.
 pub fn checked_model_subject<'a>(
@@ -1487,14 +1487,12 @@ pub struct AnalyzeLimits {
     /// Explicit request-wide diagnostic policy, separate from semantic budgets.
     /// Absence supplies no diagnostic allowance and establishes no completion.
     pub diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
-    /// The scalar evaluation budget.
-    pub accounting: ScalarLimits,
-    /// The snapshot observation budgets.
-    pub observation: ObservationLimits,
-    /// The model normalization budgets.
-    pub normalization: ModelNormalizationLimits,
-    /// The work of each model expansion (`expansion.max_candidates`).
-    pub expansion: ExpansionLimits,
+    /// The model-subject limits: the scalar evaluation budget (`meter`), the
+    /// snapshot observation and model normalization budgets, the work of each
+    /// model expansion (`expansion.max_candidates`) and the ceiling on the
+    /// canonical bytes of each package emission the analysis makes
+    /// (`emit.output_bytes`, FR-264 Behavior 5).
+    pub subject: SubjectRunLimits,
     /// The state exploration and trace length of a `model_based_test` plan
     /// step; an `analyze` item's own `simulation` member keeps its settings.
     pub simulation: SimulationLimits,
@@ -1503,9 +1501,6 @@ pub struct AnalyzeLimits {
     pub position_limit: u64,
     /// The operation deadline in milliseconds, if one was supplied.
     pub deadline: DeadlineSupply,
-    /// The ceiling on the canonical bytes of each package emission the
-    /// analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
-    pub emit: fsl_package_base::EmitLimits,
     /// The strict reader's ceilings on each package the analysis reads back
     /// (`i2.*`, FR-255 "Lifecycle caller-limit coverage").
     pub read: fsl_package_base::V2ReadLimits,
@@ -1570,7 +1565,7 @@ impl AnalyzeLimits {
 
     /// Semantic budgets at their published defaults and the caller's deadline.
     /// Diagnostic work has no default grant.
-    #[implements("FR-281-AC-26")]
+    #[implements("FR-281-AC-26", "FR-255-AC-63")]
     #[implements("FR-226-AC-13")]
     #[must_use]
     pub fn published(deadline: DeadlineSupply) -> Self {
@@ -1579,25 +1574,28 @@ impl AnalyzeLimits {
         );
         Self {
             diagnostics: None,
-            accounting: fsl_replay::spine::default_accounting(
-                fsl_replay::spine::DEFAULT_WORK_UNITS,
-            ),
-            observation: ObservationLimits::default(),
-            normalization: ModelNormalizationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: const {
-                    Setting::ExpansionMaxCandidates
-                        .default_bound()
-                        .expect("FR-255 tabulates a default")
+            subject: SubjectRunLimits {
+                meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
+                observation: ObservationLimits::default(),
+                normalization: ModelNormalizationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: const {
+                        Setting::ExpansionMaxCandidates
+                            .default_bound()
+                            .expect("FR-255 tabulates a default")
+                    },
                 },
+                // One source for the I2 read limits: `read` states them and
+                // `emit` carries them to the model-check read-back
+                // (FR-255-AC-24).
+                emit: fsl_package_base::EmitLimits::new(
+                    fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+                )
+                .with_read(read),
             },
             simulation: SimulationLimits::default(),
             position_limit: crate::plan::MODEL_BASED_POSITIONS,
             deadline,
-            // One source for the I2 read limits: `read` states them and `emit`
-            // carries them to the model-check read-back (FR-255-AC-24).
-            emit: fsl_package_base::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT)
-                .with_read(read),
             read,
             replay: fsl_replay::ReplayLimits::default(),
             engines: EngineBounds::default(),
@@ -7008,8 +7006,8 @@ mod proof_value_tests {
                 .unwrap()
                 .as_ptr();
             let mut admitted = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: declared.accounting.work_units,
-                output_bytes: declared.emit.output_bytes,
+                work_units: declared.subject.meter.work_units,
+                output_bytes: declared.subject.emit.output_bytes,
             });
             let (retained, value) = original
                 .into_settlement(&outcome(!checked), &mut admitted)
@@ -7143,8 +7141,8 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         for closed in [true, false] {
@@ -7167,8 +7165,8 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         for closed in [true, false] {
@@ -7220,8 +7218,8 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         let causes: [fn() -> IncompleteCause; 2] = [limit, || IncompleteCause::Cancelled {
@@ -7282,8 +7280,8 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         for closed in [true, false] {

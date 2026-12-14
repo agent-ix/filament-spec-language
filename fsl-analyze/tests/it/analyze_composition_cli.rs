@@ -7,10 +7,12 @@
 //! The components are the checked packages `test/part-a` and `test/part-b`,
 //! supplied as request libraries, and the unit `test/system` imports them
 //! over the Counter domain package. The registry is `Engines::fsl()`, which
-//! registers no composition backend, so a composition settles `unsupported`
-//! (FSpec FR-348-AC-4); a registered provider that advertises `composition`
-//! is sent the item with its derived premises (FSpec FR-348-AC-3). FSpec
-//! FR-348-AC-1 and AC-2 are not delivered here.
+//! registers no composition backend, so a composition under a routed rule
+//! settles `unsupported` (FSpec FR-348-AC-4); a registered provider that
+//! advertises `composition` is sent the item with its derived premises (FSpec
+//! FR-348-AC-3). An `assume-guarantee` composition is settled by FSL's native
+//! `fsl-composition` backend from its premise items and is never sent to a
+//! provider. FSpec FR-348-AC-1 and AC-2 are not delivered here.
 //!
 //! The outcome document names a stage for the document only (`last_stage`),
 //! so a per-item stage is asserted only through a request whose sole item
@@ -98,18 +100,18 @@ fn system() -> String {
         // absent.
         "compose SysAbsent rule assume-guarantee { component PA from A using M; \
          component PB from B using M; guarantee PB::Capped; rely PB::Capped on PA::Bounded; }\n",
+        // `SysAbsent`'s body under `interface`, a provider's to settle.
+        "compose SysAbsentIf rule interface { component PA from A using M; \
+         component PB from B using M; guarantee PB::Capped; rely PB::Capped on PA::Bounded; }\n",
         // `Fenced` (slot 3) needs fairness nothing supplies, so it is `weaker`;
         // `Pings` (slot 4) is no declared guarantee, so it is `absent`, and
         // the reason-major order names it though it is the higher slot.
-        "compose SysMixed rule assume-guarantee { component PA from A using M; \
+        "compose SysMixed rule interface { component PA from A using M; \
          component PB from B using M; guarantee PB::Done; guarantee PA::Bounded; \
          guarantee PA::Fenced; rely PB::Done on PA::Fenced; depends PB::Done on PA::Pings; }\n",
         // The peer interfaces of `SysMixed`, as premises whose keys name them.
         "compose SysPeers rule interface { component PA from A using M; \
          component PB from B using M; guarantee PA::Fenced; guarantee PA::Pings; }\n",
-        // No component guarantee: a composition with no premise to name.
-        "compose SysNone rule interface { component PA from A using M; \
-         component PB from B using M; }\n",
     )
 }
 
@@ -493,46 +495,36 @@ fn a_provider_proof_is_refused_over_a_refuted_component_guarantee() {
     assert_eq!(label(&document["items"][2]), "refuted", "{document}");
 }
 
-/// FR-1044 "Behavior" (the provider proof gate): a provider's `proved` for a composition whose component
-/// guarantee is checked under peer guarantees, which settles `unsupported` by
-/// disposition before any engine runs, is not accepted.
-#[test]
-fn a_provider_proof_is_refused_over_an_unsupported_component_guarantee() {
-    let (run, _) = through_provider(
-        "compose-provider-unsupported",
-        BOUNDED,
-        json!([provided("SysAGRely")]),
-        fsl_analyze::provider::ProviderVerdict::Proved,
-    );
-    let document = run.document();
-    assert_proof_not_accepted(&document["items"][0], 1);
-    assert_eq!(label(&document["items"][1]), "proved", "{document}");
-    assert_eq!(label(&document["items"][2]), "unsupported", "{document}");
-}
-
-/// FR-1044 "Behavior" (the provider proof gate): two compositions of one request whose `Capped` guarantees
-/// are equal on the wire and differ in assumptions each read their own item.
-/// `Sys`'s proved `Capped` never discharges `SysAGRely`'s assumed one.
-#[trace("TC-3154", "FR-621-AC-17")]
+/// FR-1044-AC-8, FR-621-AC-17: `Sys` through the provider and the native
+/// `SysAGRely` share one `Capped` item, run under the empty assumption set;
+/// `SysAGRely`'s assumed slot is filled by it with no assumption used, and
+/// the provider is sent `Sys` alone.
+#[trace("TC-3154", "FR-621-AC-17", "FR-1044-AC-8", "TC-3307")]
 #[test]
 fn an_unassumed_proof_does_not_discharge_an_assumed_guarantee() {
     let (run, sent) = through_provider(
         "compose-provider-peers",
         BOUNDED,
-        json!([provided("Sys"), provided("SysAGRely")]),
-        fsl_analyze::provider::ProviderVerdict::Proved,
+        json!([provided("Sys"), composition("SysAGRely")]),
+        ProviderVerdict::Proved,
     );
     let document = run.document();
     let items = document["items"].as_array().expect("items");
-    assert_eq!(items.len(), 5, "{document}");
-    let sent_items: usize = sent
-        .iter()
-        .map(|request| request["items"].as_array().map_or(0, Vec::len))
-        .sum();
-    assert_eq!(sent_items, 2, "both compositions reach the provider");
+    assert_eq!(items.len(), 4, "one shared premise item each: {document}");
+    assert_eq!(
+        sent_items(&sent).len(),
+        1,
+        "only `Sys` reaches the provider"
+    );
     assert_eq!(label(&items[0]), "proved", "{document}");
-    assert_proof_not_accepted(&items[1], 1);
+    assert_eq!(items[0]["record"]["backend"], PROVIDER, "{document}");
+    assert_native_proved(&items[1]);
     assert_eq!(items[3]["claim_name"], "Capped", "{document}");
+    assert_eq!(label(&items[3]), "proved", "{document}");
+    let capped = discharge_entry(&items[1], 1);
+    assert_eq!(capped["premise"]["request_index"], 3, "{document}");
+    assert_eq!(capped["assumptions"], json!([0]), "{document}");
+    assert_eq!(capped["assumptions_used"], json!([]), "{document}");
     // FR-621-AC-17: a premise item over a dependency names it in `package`
     // and holds its node ids against that dependency's graph; the composition
     // items over the request's own package carry no such member.
@@ -541,13 +533,8 @@ fn an_unassumed_proof_does_not_discharge_an_assumed_guarantee() {
     assert_no_nested_node_ids(&items[2]);
     assert_no_nested_node_ids(&items[3]);
     assert!(items[0].get("package").is_none(), "{document}");
-    assert_eq!(label(&items[3]), "proved", "{document}");
-    assert_eq!(items[4]["claim_name"], "Capped", "{document}");
-    assert_eq!(label(&items[4]), "unsupported", "{document}");
-    assert_eq!(
-        items[3]["request"]["claim"], items[4]["request"]["claim"],
-        "the two guarantees are equal on the wire"
-    );
+    assert!(items[1].get("package").is_none(), "{document}");
+    assert_eq!(run.exit, 0, "{document}");
 }
 
 /// FSpec FR-290 "Replay context": a provider's `refuted` for a composition,
@@ -571,33 +558,77 @@ fn a_provider_refutation_of_a_composition_is_not_replayable() {
     );
 }
 
-/// FR-1044-AC-2: the other routed rules, `assume-guarantee` included, write
-/// AC-1's items: each has a `request` member and is not settled by a
-/// planner-local disposition.
-#[trace("FR-1044-AC-2")]
+/// The discharge entry of `item` for `slot`.
+fn discharge_entry(item: &Value, slot: usize) -> &Value {
+    item["discharge"]["discharges"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a discharge in {item}"))
+        .iter()
+        .find(|entry| entry["slot"] == slot)
+        .unwrap_or_else(|| panic!("a discharge entry for slot {slot} in {item}"))
+}
+
+/// Asserts `item` is a composition the native backend proved: `settled_by`
+/// `result`, backend `fsl-composition`, `uncertified`, no proof basis and
+/// no candidates, with a `discharge` member.
+fn assert_native_proved(item: &Value) {
+    assert_eq!(label(item), "proved", "{item}");
+    assert_eq!(item["record"]["settled_by"], "result", "{item}");
+    assert_eq!(item["record"]["backend"], "fsl-composition", "{item}");
+    assert_eq!(item["record"]["certification"], "uncertified", "{item}");
+    assert!(item["record"].get("basis").is_none(), "{item}");
+    assert!(item["record"].get("discharge").is_none(), "{item}");
+    assert!(item["request"].get("candidates").is_none(), "{item}");
+    assert_eq!(item["discharge"]["rule"], "assume-guarantee", "{item}");
+    assert!(item.get("conditional_on").is_none(), "{item}");
+}
+
+/// FR-1044-AC-2: `SysPR` and `SysRT` write AC-1's routed items; `SysAG` is
+/// settled by the native backend `proved` after both premise items, each run
+/// by EN-1.
+#[trace("FR-1044-AC-2", "TC-3307")]
 #[test]
 fn every_rule_settles_as_one_routed_item() {
     let ws = Workspace::new("compose-ac2");
     for name in ["SysPR", "SysRT", "SysAG"] {
         let run = analyze(&request(&ws, &system(), json!([composition(name)])));
         let document = run.document();
-        assert_routed(&document["items"][0]);
-        assert_eq!(document["items"][0]["claim_name"], name, "{document}");
-        assert_eq!(document["items"][0]["request"]["kind"], "composition");
+        let items = document["items"].as_array().expect("items");
+        assert_eq!(items.len(), 3, "{document}");
+        assert_eq!(items[0]["claim_name"], name, "{document}");
+        assert_eq!(items[0]["request"]["kind"], "composition");
         assert_eq!(
-            document["items"][0]["request"]["assumptions"],
+            items[0]["request"]["assumptions"],
             json!([[], []]),
             "{document}"
         );
-        let items = document["items"].as_array().expect("items");
-        assert_eq!(items.len(), 3, "{document}");
         for (index, premise) in [(1, "Bounded"), (2, "Capped")] {
             assert_eq!(items[index]["claim_name"], premise, "{document}");
             assert_eq!(label(&items[index]), "proved", "{document}");
             assert_eq!(items[index]["record"]["backend"], "en-1", "{document}");
         }
-        assert_eq!(run.exit, 21, "{document}");
+        if name == "SysAG" {
+            assert_native_proved(&items[0]);
+            assert_eq!(document["last_stage"], "S6c", "{document}");
+            assert_eq!(run.exit, 0, "{document}");
+        } else {
+            assert_routed(&items[0]);
+            assert_eq!(run.exit, 21, "{document}");
+        }
     }
+}
+
+/// `items` without each native item's `discharge.run`, the digest of the
+/// request document a run read, which differs between two requests that
+/// state the same items differently.
+fn without_run(items: &Value) -> Value {
+    let mut items = items.clone();
+    for item in items.as_array_mut().expect("items") {
+        if let Some(discharge) = item.get_mut("discharge").and_then(Value::as_object_mut) {
+            assert!(discharge.remove("run").is_some(), "a run digest");
+        }
+    }
+    items
 }
 
 /// FR-1044-AC-3: each selector settles by its own rule, and the request's
@@ -728,7 +759,11 @@ fn a_caller_may_only_restate_the_derived_premise_keys() {
             .contains(&raw));
         let run = analyze(&path);
         let (plain, run) = (plain.document(), run.document());
-        assert_eq!(plain["items"], run["items"], "{name}");
+        assert_eq!(
+            without_run(&plain["items"]),
+            without_run(&run["items"]),
+            "{name}"
+        );
     }
     // (b) a slot removed, two swapped or one relabelled refuses that item,
     // before any premise item, and the sibling still runs.
@@ -875,8 +910,9 @@ fn an_interface_composition_derives_no_assumption_set() {
 }
 
 /// FR-1044-AC-5: under `assume-guarantee`, a guarantee checked under peer
-/// guarantees is not run as the clause alone.
-#[trace("FR-1044-AC-5")]
+/// guarantees is run under the empty assumption set as the clause alone, and
+/// AG-1 fills its slot by weakening: no assumption is used.
+#[trace("FR-1044-AC-5", "TC-3307")]
 #[test]
 fn a_premise_under_assumptions_is_not_run_as_the_clause_alone() {
     let ws = Workspace::new("compose-ac5");
@@ -893,38 +929,19 @@ fn a_premise_under_assumptions_is_not_run_as_the_clause_alone() {
     assert_eq!(label(&items[1]), "proved", "{document}");
     let assumed = &items[2];
     assert_eq!(assumed["claim_name"], "Capped", "{document}");
-    assert_eq!(label(assumed), "unsupported", "{document}");
-    assert_eq!(assumed["record"]["settled_by"], "disposition", "{document}");
-    assert_eq!(
-        assumed["record"]["diagnostic"]["code"], "unsupported_projection",
-        "{document}"
-    );
-    assert_eq!(
-        cause(assumed),
-        "unsupported-requested-capability",
-        "{document}"
-    );
-    assert_eq!(
-        assumed["record"]["diagnostic"]["detail"]["kind"], "temporal-satisfaction",
-        "{document}"
-    );
-    // No engine ran: no backend produced the record, and the item has no
-    // candidate an engine could have been negotiated from.
-    assert!(assumed["record"]["backend"].is_null(), "{document}");
-    assert_eq!(
-        assumed["request"]["candidates"],
-        json!({"type": "set", "backends": []}),
-        "{document}"
-    );
-    assert_unsupported_composition(&items[0]);
-    assert_eq!(run.exit, 21, "{document}");
+    assert_eq!(label(assumed), "proved", "{document}");
+    assert_eq!(assumed["record"]["backend"], "en-1", "{document}");
+    assert_native_proved(&items[0]);
+    let capped = discharge_entry(&items[0], 1);
+    assert_eq!(capped["assumptions"], json!([0]), "{document}");
+    assert_eq!(capped["assumptions_used"], json!([]), "{document}");
+    assert_eq!(capped["premise"]["request_index"], 2, "{document}");
+    assert_eq!(discharge_entry(&items[0], 2)["by"]["slot"], 0, "{document}");
+    assert_eq!(run.exit, 0, "{document}");
     // Its request is the clause as `test/part-b` declares it: the item the
-    // clause settles to alone, but for the candidates.
+    // clause settles to alone.
     let alone = analyze(&request(&ws, &system(), json!([composition("Sys")])));
-    let mut clause = alone.item(2)["request"].clone();
-    clause["candidates"] = assumed["request"]["candidates"].clone();
-    assert_eq!(assumed["request"], clause, "{document}");
-    assert_eq!(label(&alone.item(2)), "proved");
+    assert_eq!(assumed["request"], alone.item(2)["request"], "{document}");
 }
 
 /// The record every cyclic composition settles with, under any rule: no
@@ -1024,9 +1041,10 @@ fn a_cycle_is_never_sent_to_a_registered_provider() {
 }
 
 /// FR-1044-AC-8: premise items are written once however many selections
-/// derive them, and a guarantee under another assumption set is another
-/// item with an equal request.
-#[trace("FR-1044-AC-8")]
+/// derive them; `SysAGRely`'s assumed `Capped` slot is filled by the shared
+/// `Capped` item, run under the empty assumption set, with no assumption
+/// used.
+#[trace("FR-1044-AC-8", "TC-3307")]
 #[test]
 fn a_shared_premise_is_written_once() {
     let ws = Workspace::new("compose-ac8");
@@ -1051,22 +1069,24 @@ fn a_shared_premise_is_written_once() {
     ));
     let document = run.document();
     let items = document["items"].as_array().expect("items");
-    assert_eq!(items.len(), 6, "{document}");
-    for item in &items[..3] {
+    assert_eq!(items.len(), 5, "{document}");
+    for item in &items[..2] {
         assert_unsupported_composition(item);
     }
+    assert_native_proved(&items[2]);
     assert_eq!(items[3]["claim_name"], "Bounded", "{document}");
+    assert_eq!(items[4]["claim_name"], "Capped", "{document}");
     assert_eq!(label(&items[4]), "proved", "{document}");
-    assert_eq!(label(&items[5]), "unsupported", "{document}");
-    let mut equal = items[4]["request"].clone();
-    equal["request_index"] = json!(5);
-    equal["candidates"] = items[5]["request"]["candidates"].clone();
-    assert_eq!(items[5]["request"], equal, "{document}");
+    let capped = discharge_entry(&items[2], 1);
+    assert_eq!(capped["premise"]["request_index"], 4, "{document}");
+    assert_eq!(capped["assumptions"], json!([0]), "{document}");
+    assert_eq!(capped["assumptions_used"], json!([]), "{document}");
 }
 
 /// FR-1044-AC-9: a refuted component guarantee keeps its own record, and the
-/// composition is neither `proved` nor `refuted`.
-#[trace("FR-1044-AC-9")]
+/// routed composition is neither `proved` nor `refuted`; `SysAG` is
+/// refuted by the native backend on the real counterexample.
+#[trace("FR-1044-AC-9", "TC-3307")]
 #[test]
 fn a_refuted_premise_keeps_its_own_record() {
     let ws = Workspace::new("compose-ac9");
@@ -1117,6 +1137,34 @@ fn a_refuted_premise_keeps_its_own_record() {
         "the final state holds value = 3: {capped}"
     );
     assert_eq!(run.exit, 21, "{document}");
+    // `SysAG` over the same unit is refuted by the native backend with
+    // `Capped`'s counterexample, a reachable state of the shared subject.
+    let run = analyze(&request_for(
+        &ws,
+        &system(),
+        "always holds(c.value <= 2)",
+        Some(json!([composition("SysAG")])),
+    ));
+    let document = run.document();
+    let item = &document["items"][0];
+    assert_eq!(label(item), "refuted", "{document}");
+    assert_eq!(item["record"]["backend"], "fsl-composition", "{document}");
+    assert_eq!(
+        item["replay"]["target"]["state_clause"], "Capped",
+        "{document}"
+    );
+    assert_eq!(item["replay"]["reproduced"], true, "{document}");
+    for member in ["prefix", "loop"] {
+        assert_eq!(
+            item["counterexample"][member], document["items"][2]["counterexample"][member],
+            "{document}"
+        );
+    }
+    assert!(item["counterexample"]["loop"].is_array(), "{document}");
+    assert!(item.get("mismatch").is_none(), "{document}");
+    assert!(item["discharge"].is_object(), "{document}");
+    assert_eq!(document["last_stage"], "S8", "{document}");
+    assert_eq!(run.exit, 10, "{document}");
 }
 
 /// FR-1044-AC-10: with no `items`, the composition is a default item in
@@ -1153,56 +1201,64 @@ fn sent_items(sent: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-/// FR-1044-AC-11: `Sys`, `SysAG` and `SysAGRely` each reach the provider as
-/// one `composition` item with the derived `premises` and `assumptions`, no
-/// premise result and no component proof; two compositions equal except in a
-/// valid `assumptions` are different requests.
-#[trace("FR-1044-AC-11")]
+/// FR-1044-AC-11: `Sys` and `SysRely` each reach the provider as one
+/// `composition` item with the derived `premises` and `assumptions`, no
+/// premise result and no component proof; `SysAG` and `SysAGRely` never
+/// reach it and settle by the native backend, and their `request` members,
+/// equal but in `assumptions`, are different requests.
+#[trace("FR-1044-AC-11", "TC-3307")]
 #[test]
 fn a_provider_is_sent_the_derived_premises_and_assumptions() {
     let (run, sent) = through_provider(
         "compose-ac11",
         BOUNDED,
-        json!([provided("Sys"), provided("SysAG"), provided("SysAGRely")]),
+        json!([
+            provided("Sys"),
+            provided("SysRely"),
+            composition("SysAG"),
+            composition("SysAGRely")
+        ]),
         ProviderVerdict::Unknown,
     );
     let document = run.document();
     let items = sent_items(&sent);
-    assert_eq!(items.len(), 3, "{document}");
-    for (item, assumptions) in
-        items
-            .iter()
-            .zip([json!([[], []]), json!([[], []]), json!([[], [0]])])
-    {
+    assert_eq!(items.len(), 2, "only the routed rules: {document}");
+    for (index, item) in items.iter().enumerate() {
         assert_eq!(item["kind"], "composition", "{item}");
-        assert_eq!(item["assumptions"], assumptions, "{item}");
+        assert_eq!(item["request_index"], index, "{item}");
+        assert_eq!(item["assumptions"], json!([[], []]), "{item}");
         assert!(item["premises"].is_array(), "{item}");
         for premise in item["premises"].as_array().expect("premises") {
             assert!(premise.get("result").is_none(), "no premise result: {item}");
         }
         assert_eq!(item["options"], json!({"profile": "p1"}), "{item}");
-    }
-    // The echo carries the same derived members the provider read.
-    for (index, item) in items.iter().enumerate() {
+        // The echo carries the same derived members the provider read.
         let echoed = &document["items"][index]["request"];
         assert_eq!(echoed["assumptions"], item["assumptions"], "{document}");
         assert_eq!(echoed["premises"], item["premises"], "{document}");
     }
-    // `SysAG` and `SysAGRely` differ in their premises (the `rely` slot) and
-    // in their assumptions, so neither request stands for the other.
-    assert_ne!(items[1]["assumptions"], items[2]["assumptions"]);
+    let (ag, rely) = (&document["items"][2], &document["items"][3]);
+    assert_native_proved(ag);
+    assert_native_proved(rely);
+    assert_eq!(ag["request"]["assumptions"], json!([[], []]), "{document}");
+    assert_eq!(
+        rely["request"]["assumptions"],
+        json!([[], [0]]),
+        "{document}"
+    );
+    assert_ne!(ag["request"]["assumptions"], rely["request"]["assumptions"]);
 }
 
-/// FR-1044-AC-12: a provider's `proved` for `SysAG` stands over proved
+/// FR-1044-AC-12: a provider's `proved` for `Sys` stands over proved
 /// components with the certification of the provider's origin, and is
 /// unconfirmed, naming premise 1, over a refuted `Capped`.
-#[trace("FR-1044-AC-12")]
+#[trace("FR-1044-AC-12", "TC-3307")]
 #[test]
 fn an_assume_guarantee_proof_stands_only_over_proved_components() {
     let (run, _) = through_provider(
         "compose-ac12-stands",
         BOUNDED,
-        json!([provided("SysAG")]),
+        json!([provided("Sys")]),
         ProviderVerdict::Proved,
     );
     let document = run.document();
@@ -1214,7 +1270,7 @@ fn an_assume_guarantee_proof_stands_only_over_proved_components() {
     assert_eq!(run.exit, 0, "{document}");
     // A linked provider's proof stands `uncertified`, never `trusted`.
     let ws = Workspace::new("compose-ac12-linked");
-    let path = request_for(&ws, &system(), BOUNDED, Some(json!([provided("SysAG")])));
+    let path = request_for(&ws, &system(), BOUNDED, Some(json!([provided("Sys")])));
     let seen = Seen::default();
     let run = analyze_with_providers(
         &path,
@@ -1234,7 +1290,7 @@ fn an_assume_guarantee_proof_stands_only_over_proved_components() {
     let (run, _) = through_provider(
         "compose-ac12-refuted",
         "always holds(c.value <= 2)",
-        json!([provided("SysAG")]),
+        json!([provided("Sys")]),
         ProviderVerdict::Proved,
     );
     let document = run.document();
@@ -1242,55 +1298,30 @@ fn an_assume_guarantee_proof_stands_only_over_proved_components() {
     assert_eq!(label(&document["items"][2]), "refuted", "{document}");
 }
 
-/// FR-1044-AC-12 (AC-8's request): the two `Sys` compositions stand, and
-/// `SysAGRely` is unconfirmed with premise 1: its `Capped` (index 5) has a
-/// `request` member equal to item 4's `proved` one but another typed context,
-/// and is `unsupported`.
+/// FR-1044-AC-12 (AC-8's request): the two `Sys` compositions stand over the
+/// shared premise items, and `SysAGRely` never reaches the provider.
 #[trace("FR-1044-AC-12")]
 #[test]
 fn an_equal_wire_guarantee_under_another_context_does_not_confirm_a_proof() {
-    let (run, _) = through_provider(
+    let (run, sent) = through_provider(
         "compose-ac12-context",
         BOUNDED,
-        json!([provided("Sys"), provided("Sys"), provided("SysAGRely")]),
+        json!([provided("Sys"), provided("Sys"), composition("SysAGRely")]),
         ProviderVerdict::Proved,
     );
     let document = run.document();
     let items = document["items"].as_array().expect("items");
-    assert_eq!(items.len(), 6, "{document}");
+    assert_eq!(items.len(), 5, "{document}");
+    assert_eq!(sent_items(&sent).len(), 2, "{document}");
     assert_eq!(label(&items[0]), "proved", "{document}");
     assert_eq!(label(&items[1]), "proved", "{document}");
-    assert_proof_not_accepted(&items[2], 1);
+    assert_native_proved(&items[2]);
     assert_eq!(label(&items[4]), "proved", "{document}");
-    assert_eq!(label(&items[5]), "unsupported", "{document}");
-    let mut equal = items[4]["request"].clone();
-    equal["request_index"] = json!(5);
-    equal["candidates"] = items[5]["request"]["candidates"].clone();
-    assert_eq!(items[5]["request"], equal, "{document}");
 }
 
-/// FR-1044-AC-12 (zero-guarantee seam): a composition with no
-/// `component-guarantee` entry has no premise to name, so a provider's
-/// `proved` stands.
-#[trace("FR-1044-AC-12")]
-#[test]
-fn a_proof_with_no_component_guarantee_to_confirm_stands() {
-    let (run, _) = through_provider(
-        "compose-ac12-none",
-        BOUNDED,
-        json!([provided("SysNone")]),
-        ProviderVerdict::Proved,
-    );
-    let document = run.document();
-    let items = document["items"].as_array().expect("items");
-    assert_eq!(items.len(), 1, "no premise item: {document}");
-    assert_eq!(label(&items[0]), "proved", "{document}");
-    assert_eq!(items[0]["record"]["certification"], "trusted", "{document}");
-}
-
-/// The mismatch `SysAbsent` declares, built from the node `Sys`'s first
+/// The mismatch `SysAbsentIf` declares, built from the node `Sys`'s first
 /// premise names (`PA::Bounded`), which is the peer interface no guarantee of
-/// `SysAbsent` declares; `change` rewrites it.
+/// `SysAbsentIf` declares; `change` rewrites it.
 fn mismatch_answer(change: fn(InterfaceMismatch) -> InterfaceMismatch) -> Answer {
     Answer(Box::new(move |request| {
         let node = |item: usize| {
@@ -1325,7 +1356,7 @@ fn a_declared_interface_mismatch_the_provider_names_refutes_the_composition() {
     let (run, _) = through_answer(
         "compose-ac14",
         BOUNDED,
-        json!([provided("SysAbsent"), provided("Sys")]),
+        json!([provided("SysAbsentIf"), provided("Sys")]),
         mismatch_answer(|found| found),
     );
     let document = run.document();
@@ -1340,7 +1371,7 @@ fn a_declared_interface_mismatch_the_provider_names_refutes_the_composition() {
     assert_eq!(counterexample["premise"], 1, "{document}");
     assert_eq!(counterexample["reason"], "absent", "{document}");
     assert_eq!(item["category"], "violation", "{document}");
-    // `SysAbsent`'s one premise is `Capped` with no assumption (the absent
+    // `SysAbsentIf`'s one premise is `Capped` with no assumption (the absent
     // `Bounded` has no index), so it runs as its clause and proves; `Sys`'s
     // premises prove beside it.
     let items = document["items"].as_array().expect("items");
@@ -1361,7 +1392,7 @@ fn a_package_provider_mismatch_matches_the_source_route() {
         &ws,
         &system(),
         BOUNDED,
-        Some(json!([provided("SysAbsent"), provided("Sys")])),
+        Some(json!([provided("SysAbsentIf"), provided("Sys")])),
     );
     let handoff = package_handoff(&ws, &path);
 
@@ -1477,7 +1508,7 @@ fn the_provider_witness_is_admitted_in_reason_major_order() {
 fn a_well_formed_mismatch_that_differs_from_the_declaration_is_refused() {
     // The peer interface is the node `Sys`'s first premise names; the
     // `interface` variant names its second premise's node instead, a clause
-    // that is no peer interface of `SysAbsent`.
+    // that is no peer interface of `SysAbsentIf`.
     let wrong_interface = |slot: usize| {
         Answer(Box::new(move |request| {
             let ProviderTarget::Composition(target) = &request.targets()[1] else {
@@ -1528,7 +1559,7 @@ fn a_well_formed_mismatch_that_differs_from_the_declaration_is_refused() {
         let (run, _) = through_answer(
             &format!("compose-ac14-{name}"),
             BOUNDED,
-            json!([provided("SysAbsent"), provided("Sys")]),
+            json!([provided("SysAbsentIf"), provided("Sys")]),
             answer,
         );
         let document = run.document();
@@ -1549,14 +1580,14 @@ fn a_well_formed_mismatch_that_differs_from_the_declaration_is_refused() {
 
 /// FR-1044-AC-14: a witness answered for a declaration that holds no mismatch
 /// (`Sys`), and a `proved` answer over a refuted `Capped`, are never
-/// `refuted`; with no provider registered `SysAbsent` is `unsupported`.
+/// `refuted`; with no provider registered `SysAbsentIf` is `unsupported`.
 #[trace("FR-1044-AC-14")]
 #[test]
 fn a_mismatch_without_a_declared_mismatch_is_never_a_refutation() {
     let (run, _) = through_answer(
         "compose-ac14-none",
         BOUNDED,
-        json!([provided("Sys"), provided("SysAbsent")]),
+        json!([provided("Sys"), provided("SysAbsentIf")]),
         Answer(Box::new(|request| {
             let ProviderTarget::Composition(target) = &request.targets()[0] else {
                 panic!("a composition target");
@@ -1593,9 +1624,47 @@ fn a_mismatch_without_a_declared_mismatch_is_never_a_refutation() {
     let document = run.document();
     assert_proof_not_accepted(&document["items"][0], 1);
     let ws = Workspace::new("compose-ac14-unregistered");
-    let run = analyze(&request(&ws, &system(), json!([composition("SysAbsent")])));
+    let run = analyze(&request(
+        &ws,
+        &system(),
+        json!([composition("SysAbsentIf")]),
+    ));
     let document = run.document();
     assert_unsupported_composition(&document["items"][0]);
+}
+
+/// FR-1044-AC-14: `SysAbsent` (`assume-guarantee`), with or without the
+/// provider fixture, is refuted by the native backend with the `absent`
+/// witness built at `S7`, and the fixture receives no request for it.
+#[trace("FR-1044-AC-14", "TC-3307")]
+#[test]
+fn an_assume_guarantee_mismatch_is_refuted_natively() {
+    let ws = Workspace::new("compose-ac14-native");
+    let alone = analyze(&request(&ws, &system(), json!([composition("SysAbsent")])));
+    let (with_provider, sent) = through_provider(
+        "compose-ac14-native-provider",
+        BOUNDED,
+        json!([provided("SysAbsent")]),
+        ProviderVerdict::Proved,
+    );
+    assert!(sent.is_empty(), "the provider is sent nothing");
+    for run in [alone, with_provider] {
+        let document = run.document();
+        let item = &document["items"][0];
+        assert_eq!(label(item), "refuted", "{document}");
+        assert_eq!(item["record"]["backend"], "fsl-composition", "{document}");
+        assert!(item["record"].get("basis").is_none(), "{document}");
+        assert!(item["record"]["certification"].is_null(), "{document}");
+        assert!(item.get("replay").is_none(), "{document}");
+        assert!(item.get("discharge").is_none(), "{document}");
+        let counterexample = &item["counterexample"]["counterexample"];
+        assert_eq!(counterexample["type"], "interface-mismatch", "{document}");
+        assert_eq!(counterexample["component"], "PA", "{document}");
+        assert_eq!(counterexample["premise"], 1, "{document}");
+        assert_eq!(counterexample["reason"], "absent", "{document}");
+        assert_eq!(document["last_stage"], "S7", "{document}");
+        assert_eq!(run.exit, 10, "{document}");
+    }
 }
 
 /// The package handoff of the source request at `path`.
@@ -2126,7 +2195,10 @@ fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
         &system(),
         json!([with_premises("SysAGRely", &listed)]),
     ));
-    assert_eq!(restated.document()["items"], plain.document()["items"]);
+    assert_eq!(
+        without_run(&restated.document()["items"]),
+        without_run(&plain.document()["items"])
+    );
     for forged in [
         json!([1]),
         json!([100_000]),
@@ -2236,4 +2308,317 @@ fn package_composition_over_non_composition_routes_matches_the_source() {
     for item in items {
         assert_eq!(cause(item), "inapplicable-kind", "{item}");
     }
+}
+
+/// The `test/system-scope` unit: `SysAGSubj` over components whose subjects
+/// have other effective contracts, `SysAGWindow` over a guarantee of another
+/// item kind, and `SysAGLive` over a liveness guarantee with no fairness.
+const SYSTEM_SCOPE: &str = "compose SysAGSubj rule assume-guarantee { \
+     component PA from A using M; component PC from C using M; \
+     guarantee PA::Bounded; guarantee PC::Capped; rely PC::Capped on PA::Bounded; }\n\
+     compose SysAGWindow rule assume-guarantee { \
+     component PA from A using M; component PW from W using M; \
+     guarantee PA::Bounded; guarantee PW::Window; }\n\
+     compose SysAGLive rule assume-guarantee { \
+     component PA from A using M; component PG from G using M; \
+     guarantee PA::Bounded; guarantee PG::Grows; }\n";
+
+/// A request over `test/system-scope` selecting `items`.
+fn scope_request(ws: &Workspace, items: Value) -> PathBuf {
+    ws.write("part-a.fsl", library(BOUNDED, "Bounded").as_bytes());
+    ws.write(
+        "part-c.fsl",
+        crate::counter::unit_text(&format!(
+            "{}pre CanInc using v on M::Counter::inc {{ self.value < 3 }}\n",
+            clause_text("Capped", "", BOUNDED)
+        ))
+        .as_bytes(),
+    );
+    ws.write(
+        "part-w.fsl",
+        crate::counter::unit_text_with_profiles(
+            crate::counter::PACKAGE,
+            "profile w0 = \"filament.temporal.event-position.false-extension/v1\";\n",
+            "temporal Window using w0 over (c: M::Counter) clock \"model-steps\" \
+             on origin { always[0,4] holds(c.value <= 3) }\n",
+        )
+        .as_bytes(),
+    );
+    ws.write(
+        "part-g.fsl",
+        crate::counter::unit_text(
+            "temporal Grows using t0 over (c: M::Counter) clock \"model-steps\" \
+             on origin { eventually holds(c.value = 3) }\n",
+        )
+        .as_bytes(),
+    );
+    let body = format!("{}{SYSTEM_SCOPE}", clause_text("Local", "", BOUNDED));
+    let program = program(&body).replace(
+        "import \"test/part-b\" as B;\n",
+        "import \"test/part-c\" as C;\nimport \"test/part-w\" as W;\nimport \"test/part-g\" as G;\n",
+    );
+    ws.write("program.fsl", program.as_bytes());
+    ws.write("model.json", &document(false));
+    ws.write("start.json", &counter_snapshot(&[("a", 0)]));
+    let mut request = request_members(Some(items));
+    request["invocation"] = caller_invocation();
+    let member = |identity: &str, file: &str| {
+        json!({"identity": identity, "source": {"file": file, "authority": "test",
+            "identity": file, "document": "Component", "formal_revision": 1}})
+    };
+    request["libraries"] = json!([
+        member("test/part-a", "part-a.fsl"),
+        member("test/part-c", "part-c.fsl"),
+        member("test/part-w", "part-w.fsl"),
+        member("test/part-g", "part-g.fsl"),
+    ]);
+    let document = json!({"format": "native-analyze/1", "request": request});
+    ws.write("analyze.json", document.to_string().as_bytes())
+}
+
+/// Asserts `item` is AG-1's scope answer for `reason`: `unsupported` by
+/// disposition, no backend, naming kind `composition` and form
+/// `assume-guarantee`.
+fn assert_scope_answer(item: &Value, reason: &str) {
+    assert_unsupported_composition(item);
+    let detail = &item["record"]["diagnostic"]["detail"];
+    assert_eq!(detail["form"], "assume-guarantee", "{item}");
+    assert_eq!(detail["reason"], reason, "{item}");
+}
+
+/// FR-1044-AC-17: a shared-subject edge between subjects of other effective
+/// contracts, and a guarantee of another item kind, are outside AG-1's
+/// scope: each settles `unsupported` at `S4` with no premise item. The
+/// `package` handoff of each request settles the same item.
+#[trace("FR-1044-AC-17", "TC-3307")]
+#[test]
+fn a_composition_outside_the_rule_scope_settles_unsupported_before_its_premises() {
+    for (name, reason) in [("SysAGSubj", "subject"), ("SysAGWindow", "item-kind")] {
+        let ws = Workspace::new(&format!("compose-ac17-{reason}"));
+        let path = scope_request(&ws, json!([composition(name)]));
+        let run = analyze(&path);
+        let document = run.document();
+        let items = document["items"].as_array().expect("items");
+        assert_eq!(items.len(), 1, "no premise item: {document}");
+        assert_scope_answer(&items[0], reason);
+        let detail = &items[0]["record"]["diagnostic"]["detail"];
+        if name == "SysAGSubj" {
+            assert_eq!(
+                detail["edge"],
+                json!(["PC::Capped", "PA::Bounded"]),
+                "{document}"
+            );
+        } else {
+            assert_eq!(detail["guarantee"], "PW::Window", "{document}");
+        }
+        assert_eq!(document["last_stage"], "S4", "{document}");
+        assert_eq!(run.exit, 21, "{document}");
+        let by_package = analyze(&package_handoff(&ws, &path));
+        assert_eq!(by_package.document()["items"], document["items"]);
+        assert_eq!(by_package.exit, run.exit);
+    }
+}
+
+/// FR-1044-AC-19: EN-1 refutes `Grows` by a lasso that repeats `inc` at
+/// `value = 0`, which has no closure stutter step and misses no conclusion
+/// fairness, so it is real and `SysAGLive` is refuted with it. The
+/// refutation is certified by replay, not by its producer: analyze settles
+/// EN-1's `Grows` refuted only after the certificate-check replay
+/// reproduces the lasso it wrote, and the native item carries that
+/// reproduced lasso and replay, with no certification of its own.
+#[trace("FR-1044-AC-19", "TC-3307")]
+#[test]
+fn a_real_liveness_refutation_refutes_the_composition() {
+    let ws = Workspace::new("compose-ac19-live");
+    let run = analyze(&scope_request(&ws, json!([composition("SysAGLive")])));
+    let document = run.document();
+    let items = document["items"].as_array().expect("items");
+    assert_eq!(items.len(), 3, "{document}");
+    assert_eq!(items[2]["claim_name"], "Grows", "{document}");
+    assert_eq!(label(&items[2]), "refuted", "{document}");
+    assert_eq!(items[2]["record"]["backend"], "en-1", "{document}");
+    let replayed = json!({"target": {"state_clause": "Grows"}, "reproduced": true});
+    assert_eq!(items[2]["replay"], replayed, "{document}");
+    let item = &items[0];
+    assert_eq!(label(item), "refuted", "{document}");
+    assert_eq!(item["record"]["backend"], "fsl-composition", "{document}");
+    assert_eq!(item["replay"], replayed, "{document}");
+    assert!(item["record"].get("certification").is_none(), "{document}");
+    assert!(item["certificate"].is_null(), "{document}");
+    assert_eq!(
+        item["counterexample"], items[2]["counterexample"],
+        "{document}"
+    );
+    let lasso = item["counterexample"]["loop"].as_array().expect("a lasso");
+    assert!(
+        lasso
+            .iter()
+            .all(|step| step["transition"]["type"] != "closure-stutter"),
+        "{document}"
+    );
+    assert!(item["discharge"].is_object(), "{document}");
+    assert_eq!(run.exit, 10, "{document}");
+}
+
+/// FR-1044-AC-18: the native item's `discharge` carries the run's request
+/// member, AG-1's order, empty fairness and environment, and per component
+/// entry its premise item, subject documents and certificate.
+#[trace("FR-1044-AC-18", "FR-1044-AC-19", "TC-3307")]
+#[test]
+fn the_discharge_names_the_run_premises_and_documents() {
+    let ws = Workspace::new("compose-ac18");
+    let run = analyze(&request(&ws, &system(), json!([composition("SysAGRely")])));
+    let document = run.document();
+    let item = &document["items"][0];
+    assert_native_proved(item);
+    let discharge = &item["discharge"];
+    assert_eq!(discharge["order"], json!([0, 1]), "{document}");
+    assert_eq!(discharge["fairness"], json!([]), "{document}");
+    assert_eq!(discharge["environment"], json!([]), "{document}");
+    let start = std::fs::read(ws.path("start.json")).expect("the snapshot reads");
+    for (slot, premise) in [(0, 1), (1, 2)] {
+        let entry = discharge_entry(item, slot);
+        assert_eq!(entry["premise"]["request_index"], premise, "{document}");
+        assert_eq!(
+            entry["premise"]["key"], item["request"]["premises"][slot]["key"],
+            "{document}"
+        );
+        let documents = entry["documents"].as_array().expect("documents");
+        assert_eq!(documents.len(), 1, "{document}");
+        assert_eq!(
+            documents[0]["digest"],
+            fsl_replay::planner::content_digest(&start),
+            "{document}"
+        );
+        // The digest of the certificate EN-1's proved premise item carries,
+        // where the planner's FR-492 entry is `null`: that route's premise
+        // result carries no certificate bytes.
+        let certificate = &document["items"][premise]["certificate"];
+        assert!(certificate.is_object(), "{document}");
+        assert_eq!(
+            entry["certificate"],
+            json!(fsl_replay::planner::canonical_digest(certificate)
+                .expect("a canonical certificate")),
+            "{document}"
+        );
+    }
+}
+
+/// The content digest of the canonical RFC 8785 bytes of the request
+/// document at `path`.
+fn request_digest(path: &std::path::Path) -> String {
+    let document: Value =
+        serde_json::from_slice(&std::fs::read(path).expect("the request reads")).expect("JSON");
+    fsl_replay::planner::canonical_digest(&document).expect("a canonical request")
+}
+
+/// FR-1044-AC-18: through the CLI, on the source route and on the `package`
+/// handoff, the native item's `discharge.run` is the content digest of the
+/// canonical bytes of the request document that run read.
+#[trace("FR-1044-AC-18", "TC-3307")]
+#[test]
+fn the_discharge_run_is_the_digest_of_the_request_read() {
+    let ws = Workspace::new("compose-ac18-run");
+    let path = request(&ws, &system(), json!([composition("SysAGRely")]));
+    let handoff = package_handoff(&ws, &path);
+    for (route, request) in [("source", &path), ("package", &handoff)] {
+        let run = analyze(request);
+        let document = run.document();
+        let item = &document["items"][0];
+        assert_native_proved(item);
+        assert_eq!(
+            item["discharge"]["run"],
+            json!({"digest": request_digest(request)}),
+            "{route}: {document}"
+        );
+    }
+    assert_ne!(request_digest(&path), request_digest(&handoff));
+}
+
+/// FR-1044-AC-14: a `package` handoff of `SysAGRely` settles its native
+/// composition under the request's selected certification policy, as the
+/// source route does, and each discharge entry names the subject documents
+/// its premise ran over.
+#[trace("FR-1044-AC-14", "FR-1052-AC-12", "TC-3307")]
+#[test]
+fn the_package_route_settles_under_the_selected_certification_policy() {
+    let ws = Workspace::new("compose-ac14-policy");
+    let path = request(&ws, &system(), json!([composition("SysAGRely")]));
+    let mut source: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the request reads")).expect("JSON");
+    source["request"]["require_certified"] = json!(true);
+    let path = ws.write("analyze.json", source.to_string().as_bytes());
+    let handoff = package_handoff(&ws, &path);
+    let mut package: Value =
+        serde_json::from_slice(&std::fs::read(&handoff).expect("the handoff reads")).expect("JSON");
+    assert_eq!(package["request"]["require_certified"], true, "{package}");
+    package["request"]["require_certified"] = json!(false);
+    let admitting = ws.write("analyze-package-admit.json", package.to_string().as_bytes());
+    let by_source = analyze(&path);
+    let by_package = analyze(&handoff);
+    let source_item = &by_source.document()["items"][0];
+    let package_item = &by_package.document()["items"][0];
+    assert_eq!(label(package_item), "inconclusive", "{package_item}");
+    assert_eq!(
+        package_item["record"]["cause"]["kind"], "proof-not-certified",
+        "{package_item}"
+    );
+    assert_eq!(
+        package_item["record"], source_item["record"],
+        "{package_item}"
+    );
+    assert_eq!(by_package.exit, by_source.exit);
+    let start = std::fs::read(ws.path("start.json")).expect("the snapshot reads");
+    for slot in [0, 1] {
+        let documents = discharge_entry(package_item, slot)["documents"]
+            .as_array()
+            .expect("documents");
+        assert_eq!(documents.len(), 1, "{package_item}");
+        assert_eq!(
+            documents[0]["digest"],
+            fsl_replay::planner::content_digest(&start),
+            "{package_item}"
+        );
+    }
+    // The same handoff that does not require certification proves it.
+    assert_native_proved(&analyze(&admitting).document()["items"][0]);
+}
+
+/// FR-1044-AC-20: `SysCycleAG` with the guarantee-powerset profile selected
+/// and held settles as AC-6 states: the cycle's answer, no premise item and
+/// no provider request.
+#[trace("FR-1044-AC-20", "TC-3307")]
+#[test]
+fn a_cycle_under_a_selected_composition_profile_settles_as_any_cycle() {
+    let ws = Workspace::new("compose-ac20");
+    let body = format!(
+        "{}compose SysCycleAGP rule assume-guarantee using P {{ {COMPONENTS}{MUTUAL} }}\n",
+        clause_text("Local", "", BOUNDED)
+    );
+    let path = request_for(&ws, &body, BOUNDED, Some(json!([provided("SysCycleAGP")])));
+    let program = std::fs::read_to_string(ws.path("program.fsl")).expect("the unit reads");
+    ws.write(
+        "program.fsl",
+        program
+            .replace(
+                "profile t0 = \"filament.temporal.infinite-trace/v1\";\n",
+                "profile t0 = \"filament.temporal.infinite-trace/v1\";\n\
+                 profile P = \"filament.composition.guarantee-powerset/v1\";\n",
+            )
+            .as_bytes(),
+    );
+    let seen = Seen::default();
+    let run = analyze_with_providers(
+        &path,
+        vec![composition_provider(&seen, fixed(ProviderVerdict::Proved))],
+    );
+    let document = run.document();
+    let items = document["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "no premise item: {document}");
+    assert_cycle_answer(&items[0], "SysCycleAGP");
+    assert!(
+        seen.lock().expect("the record lock").is_empty(),
+        "{document}"
+    );
+    assert_eq!(run.exit, 21, "{document}");
 }

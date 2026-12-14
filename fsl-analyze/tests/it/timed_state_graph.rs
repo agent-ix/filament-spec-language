@@ -997,10 +997,7 @@ fn a_state_graph_certificate_over_a_zeno_only_graph_needs_no_divergence_witness(
 /// both types cannot name one of them as its time source, and the `analyze`
 /// request reader names no population of a unit's own, so the binding is
 /// given directly. The selected domain package holds no object.
-fn settle_over_base(
-    claim: &str,
-    item: fsl_analyze::analyze::document::ItemSelection,
-) -> Value {
+fn settle_over_base(claim: &str, item: fsl_analyze::analyze::document::ItemSelection) -> Value {
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1017,7 +1014,9 @@ fn settle_over_base_with(
     stated: bool,
 ) -> Result<(Value, u8), fsl_analyze::analyze::document::AnalyzeDocumentError> {
     use crate::timed_world::{world_over, DENSE};
-    use fsl_analyze::analyze::document::{analyze_document, resolve_items, AnalyzeRun, SubjectSelection};
+    use fsl_analyze::analyze::document::{
+        analyze_document, resolve_items, AnalyzeRun, SubjectSelection,
+    };
     use fsl_analyze::analyze::{Engines, SourceProvision, SubjectBinding};
     use fsl_eval::simulation::model::PopulationUniverse;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
@@ -1787,7 +1786,7 @@ fn decide_listing(
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                world.request().emit,
+                world.request().limits.emit,
             ))),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
@@ -3068,7 +3067,7 @@ fn fr852_gap_digital_clocks_declines_with_invalid_input_for_all_sources() {
 fn a_stopped_terminal_reading_refuses_the_graph() {
     use filament_exact::{Cancel, ScalarLimits};
     use fsl_analyze::zone_check::{explore_timed_state_graph, ZoneCheckLimits, ZoneCheckRefusal};
-    use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, TimedSystem};
+    use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
 
     // Every conjunct is true, so the whole predicate is read at each
     // terminal state, at far more work than any guard or invariant.
@@ -3085,14 +3084,12 @@ fn a_stopped_terminal_reading_refuses_the_graph() {
             crate::zone_search::TIMED,
             body,
         );
-        let system = ModelSystem::new(ModelSimulationRequest {
-            meter: ScalarLimits {
-                work_units,
-                ..crate::timed_world::METER
-            },
-            ..world.request()
-        })
-        .expect("the system admits");
+        let mut request = world.request();
+        request.limits.meter = ScalarLimits {
+            work_units,
+            ..crate::timed_world::METER
+        };
+        let system = ModelSystem::new(request).expect("the system admits");
         let timed = TimedSystem::new(&system, "M").expect("timed subject");
         explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
             .map(|graph| graph.nodes.len())

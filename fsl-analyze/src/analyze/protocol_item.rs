@@ -133,14 +133,16 @@ fn simulation<'a>(
     ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits { max_candidates },
-        meter: limits.accounting,
-        emit: limits.emit,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits { max_candidates },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
+        },
     }
 }
 
@@ -166,11 +168,11 @@ pub(crate) fn subject_of<'a>(
             memory: protocol.memory.clone(),
             initial: binding.initial.clone(),
             universes: binding.universes.clone(),
-            normalization: limits.normalization,
-            observation: limits.observation,
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
             expansion: ExpansionLimits { max_candidates },
-            meter: limits.accounting,
-            emit: limits.emit,
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
     )
 }
@@ -499,7 +501,7 @@ fn replay_emission(
     crate::provider::emit_selected(
         inputs.package,
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
-        inputs.limits.emit,
+        inputs.limits.subject.emit,
     )
     .map_err(|refusal| {
         if matches!(
