@@ -173,6 +173,7 @@ fn retained_text(scope: &Scope<'_>, value: &str) -> Result<String, ModelKeyError
 }
 
 impl Bounded<'_, '_> {
+    #[implements("FR-120-AC-42")]
     fn finish_preordered_bytes_using(
         &self,
         purpose: OutputPurpose,
@@ -249,6 +250,7 @@ impl Bounded<'_, '_> {
 }
 
 impl Scope<'_> {
+    #[implements("FR-120-AC-42")]
     fn canonical_preordered_using(
         &self,
         purpose: OutputPurpose,
