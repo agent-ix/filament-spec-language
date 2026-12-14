@@ -2513,7 +2513,7 @@ impl AnalyzeRefusal {
                     _ => {}
                 }
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string()).with_detail(detail)])
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string()).with_details(Some(detail))])
             }
             Self::TaskCounterexampleWire(error) => {
                 let code = fsl_foundation::Code::InvalidRuntimeInput;

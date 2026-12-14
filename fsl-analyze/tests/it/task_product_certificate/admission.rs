@@ -7,6 +7,7 @@ fn selected_world(mixed: bool, alias: bool, mode: bool) -> World {
     let document = document(&[], &[("fire_a", &["phase"]), ("fire_b", &["phase"])]);
     let foreign = crate::timed_world::renamed_package(&document, "test/foreign");
     let imported = if alias { "test/timed" } else { "test/foreign" };
+    let time_n = if alias { "" } else { "time N dense unit ms;\n" };
     let second = if mixed {
         "release S.b on N::Call::fire_b;"
     } else {
@@ -24,7 +25,7 @@ fn selected_world(mixed: bool, alias: bool, mode: bool) -> World {
         TIMED,
         &format!(
             "model N = \"{imported}\";\n{DENSE}\
-         time N dense unit ms;\n\
+         {time_n}\
          taskset S {{ task a periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo;\
          task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 2 lo; }}\n\
          schedulable SFp on S under fixed_priority;\n\
