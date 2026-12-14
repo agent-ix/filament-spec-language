@@ -835,7 +835,7 @@ fn terminal_stutter_replay_advances_once_from_a_quiescent_product_terminal() {
 
 /// FR-419-AC-14/FR-364-AC-21: a checked mode operation grants only a live
 /// HI job's budget, and replay derives the same phase and source identity.
-#[trace("TC-704", "FR-249-AC-14", "FR-237-AC-9")]
+#[trace("TC-704", "FR-249-AC-14", "FR-237-AC-9", "FR-237-AC-16")]
 #[test]
 fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
     let world = world_with_hi_mode_switch("reply");
@@ -974,6 +974,7 @@ fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
         replayed.jobs()[1].allowance_phase,
         fsl_eval::simulation::model::AllowancePhase::Hi
     );
+    replay_admission::replay_finite(&world, &product, &trace);
 }
 
 /// FR-249-AC-14: reversing release declaration order does not change the

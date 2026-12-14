@@ -6066,7 +6066,9 @@ fn negotiate_items(
                 );
                 continue;
             }
-            ResolvedItem::Claim(claim) => (*claim, None, None, Vec::new(), Default::default(), None),
+            ResolvedItem::Claim(claim) => {
+                (*claim, None, None, Vec::new(), Default::default(), None)
+            }
             ResolvedItem::Composition(derived) => {
                 let CompositionClaim {
                     claim,
@@ -6319,6 +6321,8 @@ fn replay_was_published(
 #[implements("FR-621-AC-18")]
 #[implements("FR-622-AC-5")]
 #[implements("FR-621-AC-42")]
+#[implements("FR-237-AC-16")]
+#[implements("FR-621-AC-11")]
 fn write_run(
     mut outcome: SettledParts,
     settled: BTreeMap<RequestIndex, SettledItem>,
@@ -6469,6 +6473,9 @@ fn write_run(
                 record,
                 &outcome.counterexamples,
                 routes.get(&record.request_index()).copied(),
+                details
+                    .get(&record.request_index())
+                    .is_some_and(|detail| detail.readmission_entered),
             )
         })
         .max_by_key(|stage| super::stage_rank(*stage))
@@ -6480,6 +6487,7 @@ fn write_run(
         BTreeMap::new(),
         &outcome.shared_recording_outputs,
         &outcome.item_diagnostics,
+        |index| details.get(&index),
         &mut output_admission,
     )
     .map_err(outcome_item_document_error)?
