@@ -3660,7 +3660,6 @@ baseline	fsl-engine-probabilistic	enum	exact_probabilistic::reset_long_run::Buil
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::reset_long_run::expand::EndpointSide
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::reset_long_run::expand::Stage
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::reward_interval::ExpectedRewardOutcome
-baseline	fsl-engine-probabilistic	enum	exact_probabilistic::unbounded::ExtRational
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::unbounded::UnboundedError
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::unbounded::UnboundedObjective
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::unbounded::UnboundedOutcome
@@ -3811,11 +3810,6 @@ baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::GainBias
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::GainBias::gain
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::Graph::choices
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::Graph::product
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::LongRunResult::component_policy
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::LongRunResult::components
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::LongRunResult::gain_bias
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::LongRunResult::policy
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::LongRunResult::values
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::SolveControl::cancel
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::SolveControl::limits
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::UnboundedResult::policy
@@ -3985,7 +3979,6 @@ baseline	fsl-engine-probabilistic	struct	exact_probabilistic::Pending
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProbEdge
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProbKey
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProbProduct
-baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProbStateId
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProductConstructionCounts
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProductRequest
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::TimedActivationRoot
@@ -4016,10 +4009,7 @@ baseline	fsl-engine-probabilistic	struct	exact_probabilistic::reset_long_run::ex
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::reset_long_run::expand::Expanded
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::residual::ConcreteRun
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::Choice
-baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::ComponentValue
-baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::GainBias
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::Graph
-baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::LongRunResult
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::SolveControl
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::UnboundedResult
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::witness::PartialRejectingWitnessInput
@@ -13691,9 +13681,6 @@ baseline	fsl-replay-base	variant	product_action::ProductAction::Reset
 baseline	fsl-replay-base	variant	product_action::ProductAction::TerminalStutter
 baseline	fsl-replay-base	variant	product_action::ProductAction::UnitDelay
 baseline	fsl-replay-base	variant	product_action::ProductAction::WorkloadResolve
-baseline	fsl-replay-base	variant	product_action::ProductActionError::Canonical
-baseline	fsl-replay-base	variant	product_action::ProductActionError::Schedule
-baseline	fsl-replay-base	variant	product_action::ProductActionError::Stopped
 baseline	fsl-replay-base	variant	product_action::ProductActionRefusal::Delay
 baseline	fsl-replay-base	variant	product_action::ProductActionRefusal::Disabled
 baseline	fsl-replay-base	variant	product_action::ProductActionRefusal::FreeIdentities
@@ -14038,10 +14025,6 @@ baseline	fsl-replay-certificate-check	field	probability_certificate::document::i
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::instances::OnEachWindowRoot::reset
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::long_run::LongRunPolicyRow::choice
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::long_run::LongRunPolicyRow::state
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::long_run::LongRunProbabilityComponent::bias
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::long_run::LongRunProbabilityComponent::gain
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::long_run::LongRunProbabilityComponent::policy
-baseline	fsl-replay-certificate-check	field	probability_certificate::document::long_run::LongRunProbabilityComponent::value
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::long_run::LongRunProbabilityDocument::components
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::long_run::LongRunProbabilityDocument::fairness
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::long_run::LongRunProbabilityDocument::identity
@@ -14352,7 +14335,6 @@ baseline	fsl-replay-certificate-check	method	trace_refusal::ModelTraceRefusal::c
 baseline	fsl-replay-certificate-check	method	trace_refusal::ModelTraceRefusal::code
 baseline	fsl-replay-certificate-check	module	contract_check::state_read
 baseline	fsl-replay-certificate-check	module	model_check::hyper_replay::subject
-baseline	fsl-replay-certificate-check	module	probability_certificate::document
 baseline	fsl-replay-certificate-check	module	probability_certificate::document::key
 baseline	fsl-replay-certificate-check	module	probability_certificate::witness
 baseline	fsl-replay-certificate-check	module	refinement::failure

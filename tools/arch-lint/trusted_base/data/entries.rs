@@ -114,10 +114,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay_base::product_action::ProductAction::to_bytes",
     ),
     shared("S-12", "fsl_replay_base::product_action::Schedule::of"),
-    shared(
-        "S-12",
-        "fsl_replay_base::product_action::Schedule::read_transition",
-    ),
     call("P-11", "fsl_replay_base::hybrid_replay::trace::admit"),
     call(
         "P-11",
