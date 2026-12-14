@@ -411,10 +411,19 @@ A relationship member `relationship r = M::R;` declares the protocol-local name
 `related by r (a, b)` clause on an event node requires the supplied instance of
 that relationship with those two typed ends (FSpec FR-051).
 
-- S3 SHALL resolve `M::R` in the unit's own declaration scope. A name that
-  resolves to no export of the package SHALL refuse with `missing_declaration`/
-  `missing-name` at the name. A name that resolves to an export that is not a
-  relationship SHALL refuse with `invalid_model_binding`/`wrong-export` at the
+- S3 SHALL resolve `M::R` in the protocol's own unit's declaration scope and
+  only in the package selected by `M` there. Root declarations contribute
+  their artifact identifiers; inline relationships contribute their declared
+  source-end role names (FR-056), retaining their canonical declaration keys.
+  A target's candidates SHALL be distinct by canonical declaration key and
+  ordered by that key. The canonical relationship identity suffix, the target
+  end's role and display names SHALL NOT supply additional source spellings.
+  A name that resolves to no export of the package SHALL refuse with
+  `missing_declaration`/`missing-name` at the name. Multiple distinct candidates
+  SHALL refuse with `ambiguous_declaration`/`ambiguous-name` at the whole
+  `M::R` target in the protocol's declaring source, retaining every candidate
+  key in key order, before filtering candidates by kind. Exactly one candidate
+  that is not a relationship SHALL refuse with `invalid_model_binding`/`wrong-export` at the
   name, retaining the required kind `relationship`, the actual kind and the
   export's declaration key, as FR-086 refuses a wrong kind. The relationship
   member being checked has no declaration key at S3, so the export's key is
@@ -793,6 +802,7 @@ one protocol declared in the same unit. It carries no package selector.
 | FR-218-AC-46 | Inside `observe sequence Review`, each of `attempt Tried by R on M::Actor::op ...`, an `effect` of an attempt outside `Review`, a `send`, a `commit` and an `event ... for` a compensation refuses `ill_typed`/`operator-ineligible` whose refusal region's text is exactly that action's declaration, retaining `action` (`attempt`, `effect`, `send`, `commit`, `event-for`) and `boundary` `Review`; the same action outside `Review` checks. Under `observe role R`, `attempt Tried by R ...` refuses with `boundary` `R`, and a compensation template `by R` refuses with `action` `compensate` at the template. A nested `choice` in `Review` holding the attempt in one case refuses at the attempt. Two offending actions give two refusals in source order and none whose region is the role or the `Review` header. | Test (TC-2989) |
 | FR-218-AC-47 | A `recommend` over an unknown operation refuses as an `attempt` over it does; a `recommend` whose `contracts` names a clause of another operation refuses as for an attempt; a `while` guard or `visible` entry reading the recommend binder `r` refuses `ill_typed`/`type-mismatch` at the read with `expected` no result. | Test (TC-2989) |
 | FR-218-AC-48 | Over TC-1057's `Refunds` with `profile S = "filament.state.graph/v1";`, a second role `role Clerk on M::Node;`, and at the end of `run sequence Main` the two decisions `choice ByService by Service visible () { case pos when { order >= 0 } check A using S { true }; case neg when { not (order >= 0) } check B using S { true }; }` and `choice ByClerk by Clerk visible () { case pos when { order >= 0 } check C using S { true }; case neg when { not (order >= 0) } check D using S { true }; }`: the unit checks, each guard reading the protocol capture `order` at a decision of each role with an empty `visible` list and no `wrong_snapshot`/`wrong-observation` refusal. With `ByService`'s `pos` guard changed to `view.total >= 0`, it refuses `ill_typed`/`operator-ineligible` with span `view.total`, naming `ByService` and slot `guard`. With `ByClerk`'s `pos` guard changed to `opened.ready`, it refuses `wrong_snapshot`/`wrong-observation` with span `opened.ready`, `node` `ByClerk`, `owner` `Clerk`, `read` `opened.ready` and `reason` `ineligible-kind`. With the protocol capture changed to `capture order: M::Total = later;` followed by `capture later: M::Total = view.total;`, it refuses `missing_declaration`/`missing-name` with span `later` in `order`'s initializer, `stage` `protocol-capture` and `read` `forward`. | Test (TC-3038) |
+| FR-218-AC-49 | An admitted relationship with canonical key `ix://test/relationship-export/relationship/Cell-owns-Cell` and declared source-end role `owns` binds through `M::owns`, retaining its canonical key and ordered end types, through both a model document and `native-model-unit/1`. `M::nothing` retains AC-14's missing-name refusal. Distinct owners' relationships named `owns` refuse once with `ambiguous_declaration`/`ambiguous-name`, retaining exactly their distinct canonical keys in key order regardless of declaration order. A root nonrelationship export named `owns` alongside the relationship likewise refuses ambiguity before kind filtering; the root export alone retains AC-14's wrong-export refusal. A protocol in a secondary source resolves its own `M` selection even when the primary source binds `M` to another package, and its ambiguity names that secondary source and exactly the whole target's range. A root systems connection without a source-end role remains selectable by its artifact identifier; a relationship's target role is not its source name. | Test |
 
 ## Dependencies
 
