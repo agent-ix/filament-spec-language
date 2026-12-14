@@ -64,8 +64,6 @@ pub enum RunRoute {
     PackageExport,
     /// An `export_evidence` run.
     ExportEvidence,
-    /// A `version` run.
-    Version,
     /// A `check` run.
     Check,
 }
@@ -95,7 +93,6 @@ impl fmt::Display for RunRoute {
             Self::Export => "export",
             Self::PackageExport => "package export",
             Self::ExportEvidence => "export_evidence",
-            Self::Version => "version",
             Self::Check => "check",
         })
     }
@@ -270,7 +267,7 @@ impl RunRoute {
                 settings: compiling!(Export, Evidence),
                 ..NOTHING
             },
-            Self::Version | Self::Check => NOTHING,
+            Self::Check => NOTHING,
         }
     }
 }

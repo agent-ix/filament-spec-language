@@ -58,10 +58,11 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 counters = ["fsl-replay/bench-counters"]
 engine-probe = ["fsl-analyze/engine-probe", "dep:fsl-engine-explicit", "fsl-engine-explicit/engine-probe"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
-grammar-generator = ["fsl-cst/grammar-generator"]
-# Fuzz-only harnesses (`src/protocol_source.rs`), for the `fuzz/` targets and
-# `fsl-replay`'s protocol round-trip tests; never a production feature.
-test-support = []
+# Test and fuzz-only harnesses: the grammar generator (`src/grammar_generator.rs`)
+# and the protocol-source fuzz harness (`src/protocol_source.rs`), for the
+# `fuzz/` targets, `fsl-replay`'s protocol round-trip tests and this crate's own
+# integration tests; never a production feature.
+test-support = ["fsl-cst/test-support"]
 
 [dev-dependencies]
 # Grammar derivations are consumed only by the property-generator acceptance
@@ -130,6 +131,11 @@ missing_docs = "warn"
 
 [lints.clippy]
 all = "deny"
+
+[[test]]
+name = "grammar_generator"
+path = "tests/grammar_generator.rs"
+required-features = ["test-support"]
 
 [[test]]
 name = "property_generators"

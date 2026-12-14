@@ -1789,6 +1789,18 @@ origin	fsl-command	enum	command::plan::outcome::Decision
 origin	fsl-command	enum	command::plan::outcome::StepStatus
 origin	fsl-command	enum	command::plan::request::Route
 origin	fsl-command	enum	command::plan_request::PlanRequestCause
+# QSL-4484, coordinator ruling eec2616a: consumed by filament-driver fsl version
+origin	fsl-command	enum	command::version_op::VersionRefusal
+origin	fsl-command	field	command::version_op::VersionOutput::bytes
+origin	fsl-command	function	command::version_op::version
+origin	fsl-command	function	linked::linked_registry
+origin	fsl-command	method	command::version_op::VersionRequest::from_wire
+origin	fsl-command	reexport	linked_registry
+origin	fsl-command	struct	command::version_op::VersionOutput
+origin	fsl-command	struct	command::version_op::VersionRequest
+origin	fsl-command	variant	command::version_op::VersionRefusal::UnknownFormat
+origin	fsl-command	variant	command::version_op::VersionRefusal::UnknownList
+origin	fsl-command	variant	command::version_op::VersionRefusal::Write
 origin	fsl-command	enum	command::wire::model_based_test_result::AssignmentsTag
 origin	fsl-command	enum	command::wire::model_based_test_result::Cause
 origin	fsl-command	enum	command::wire::model_based_test_result::Counterexample
@@ -16714,6 +16726,27 @@ origin	fsl-replay-settle	variant	settle::plugin_replay::PluginReplayRefusal::Not
 origin	fsl-replay-settle	variant	settle::plugin_replay::PluginReplayRefusal::PackageRead
 origin	fsl-replay-settle	variant	settle::plugin_replay::PluginReplayRefusal::UnknownOccurrence
 origin	fsl-replay-settle	variant	settle::zone_check::ZoneItem::Unsupported
+# QSL-4484, coordinator ruling eec2616a: consumed by filament-driver fsl version
+origin	fsl-replay-spine	const	build_inventory::FORMAT
+origin	fsl-replay-spine	enum	build_inventory::InventoryList
+origin	fsl-replay-spine	field	build_inventory::Consumer::backend
+origin	fsl-replay-spine	field	build_inventory::Consumer::capabilities
+origin	fsl-replay-spine	field	build_inventory::Family::family
+origin	fsl-replay-spine	field	build_inventory::UnknownInventoryList::given
+origin	fsl-replay-spine	method	build_inventory::BuildInventory::full
+origin	fsl-replay-spine	method	build_inventory::BuildInventory::select
+origin	fsl-replay-spine	method	build_inventory::BuildInventory::to_text
+origin	fsl-replay-spine	method	build_inventory::InventoryList::as_wire
+origin	fsl-replay-spine	method	build_inventory::InventoryList::from_wire
+origin	fsl-replay-spine	method	build_inventory::InventorySelection::to_bytes
+origin	fsl-replay-spine	method	build_inventory::InventorySelection::to_text
+origin	fsl-replay-spine	struct	build_inventory::InventorySelection
+origin	fsl-replay-spine	struct	build_inventory::UnknownInventoryList
+origin	fsl-replay-spine	variant	build_inventory::InventoryList::Consumers
+origin	fsl-replay-spine	variant	build_inventory::InventoryList::Editions
+origin	fsl-replay-spine	variant	build_inventory::InventoryList::Families
+origin	fsl-replay-spine	variant	build_inventory::InventoryList::Features
+origin	fsl-replay-spine	variant	build_inventory::InventoryList::Profiles
 origin	fsl-replay-spine	field	build_inventory::Advertisement::kind
 origin	fsl-replay-spine	field	build_inventory::Advertisement::mode
 origin	fsl-replay-spine	field	build_inventory::Application::name

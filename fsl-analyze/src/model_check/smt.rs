@@ -4,10 +4,11 @@
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay::replay::SubjectIdentity;
 pub use fsl_replay::SolverStatus;
 use fsl_replay::{
     CertificateCheckLimits, CertificateRequest, CheckedSubject, CrossCheckRun, SmtProofOutcome,
-    SmtProofSettlement, SubjectIdentity, SubjectPackage,
+    SmtProofSettlement, SubjectPackage,
 };
 
 use ix_trace_rs::implements;

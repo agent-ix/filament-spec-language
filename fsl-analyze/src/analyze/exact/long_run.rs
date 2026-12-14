@@ -1499,6 +1499,22 @@ fn components(
                 Some(rows)
             }
         };
+        let mut zero_weight = None;
+        for pair in &solution.zero_weight {
+            let pair: &ZeroWeightResult = pair;
+            if pair.component == component.states {
+                zero_weight = Some(zero_weight_pair(
+                    product,
+                    binding,
+                    pair,
+                    source_policy
+                        .map(|(system, _)| system)
+                        .ok_or(ProbabilityDocumentError::Malformed)?,
+                    budget,
+                )?);
+                break;
+            }
+        }
         components.push(LongRunProbabilityComponent {
             value: evidence.gain.clone(),
             gain: if centered_weight.is_some() {
@@ -1508,22 +1524,7 @@ fn components(
             },
             bias,
             policy,
-            zero_weight: solution
-                .zero_weight
-                .iter()
-                .find(|pair| pair.component == component.states)
-                .map(|pair| {
-                    zero_weight_pair(
-                        product,
-                        binding,
-                        pair,
-                        source_policy
-                            .map(|(system, _)| system)
-                            .ok_or(ProbabilityDocumentError::Malformed)?,
-                        budget,
-                    )
-                })
-                .transpose()?,
+            zero_weight,
         });
     }
     sort(

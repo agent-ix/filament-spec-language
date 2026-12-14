@@ -1971,7 +1971,7 @@ pub(super) fn apply_certification_override(
 #[implements("FR-964-AC-4")]
 pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) -> Result<Engines> {
     let linked = match options.engine_set {
-        EngineSet::Linked => Engines::fsl().map_err(|_| RunCause::AnalyzeFault)?,
+        EngineSet::Linked => crate::linked::linked_engines().map_err(|_| RunCause::AnalyzeFault)?,
         EngineSet::Empty => Engines::default(),
     };
     let mut engines = linked.under(*options);
