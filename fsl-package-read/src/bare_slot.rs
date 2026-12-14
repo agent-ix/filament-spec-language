@@ -1547,7 +1547,7 @@ impl<'p> BarePackage<'p> {
         world: &crate::BareWorld,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
         if !world.belongs_to(self) {
-            return Err(fault("value-function-world-belongs-to-selected-package"));
+            return Err(BareSelectionFailure::Slot(fault("value-function-world-belongs-to-selected-package")));
         }
         let Some(key) = self.node_key(&function.node) else { return Ok(None) };
         self.project_selected_function_with_source_objects(
