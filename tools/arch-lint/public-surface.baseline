@@ -11767,6 +11767,8 @@ baseline	fsl-replay-certificate-check	field	probability_certificate::document::m
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureObjective::window
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::identity
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::payoff
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::ranking
+baseline	fsl-replay-certificate-check	field	probability_certificate::document::measure::MeasureProbabilityDocument::values
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunAnchor::anchor
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunAnchor::choice
 baseline	fsl-replay-certificate-check	field	probability_certificate::document::reset_long_run::ResetLongRunAnchor::scope
@@ -14453,6 +14455,7 @@ baseline	fsl-semantics-check	method	check::check::PackageDeclarations::with_exte
 baseline	fsl-semantics-check	method	check::check::PackageDeclarations::with_refinement_internals
 baseline	fsl-semantics-check	method	check::check::PackageDeclarations::with_refinement_support
 baseline	fsl-semantics-check	method	check::check::PackageDeclarations::with_unwritten_protocols
+baseline	fsl-semantics-check	method	check::check::PackageDeclarations::with_unwritten_refinements
 baseline	fsl-semantics-check	method	check::check::Scope::dispatch_operations
 baseline	fsl-semantics-check	method	check::check::Scope::enum_member_index
 baseline	fsl-semantics-check	method	check::check::Scope::enums
