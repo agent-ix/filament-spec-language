@@ -180,6 +180,7 @@ mod protocol_terminal;
 mod protocol_view;
 mod reachability;
 mod receiver_frames;
+mod imported_operation_clauses;
 mod reference_sets;
 mod refinement_rows;
 mod refused_package;

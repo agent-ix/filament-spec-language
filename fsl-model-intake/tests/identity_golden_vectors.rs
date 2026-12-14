@@ -50,7 +50,7 @@ fn producer_validation_preserves_the_first_member_origin_and_all_diagnostics() {
     assert_eq!(node, "ix://acme/orders/Widget/code");
     assert_eq!(artifact.as_deref(), Some("ix://acme/orders/spec"));
     let span = span.as_ref().expect("the actual source locus is retained");
-    assert_eq!((span.start.line, span.start.column), (23, 7));
+    assert_eq!((span.start.line.get(), span.start.column.get()), (23, 7));
     assert_eq!(
         member.to_string(),
         "TypeDefinition.fields[0].multiplicity.lower"

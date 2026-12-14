@@ -81,6 +81,16 @@ violation: category `violation`, `truth: false`, exit 10, naming the clause.
   its position `k` and its kept source identity (artifact id and span), the
   `ModelOperationClause` origin of FR-103, located at `Operation.pre[k]` or
   `Operation.post[k]`.
+- The existing native result `operation_contract.span` SHALL carry one
+  byte-free coordinate shape for sourced and imported clauses:
+  `{start:{line,column},end:{line,column}}`, with positive authored line and
+  column values. It SHALL preserve the original clause artifact separately
+  from its clause-text source identity. A generated origin has no artifact or
+  coordinate span. The strict reader SHALL refuse a `byte` member in either
+  endpoint; it SHALL NOT accept the earlier byte-bearing shape. A missing
+  complete authored end repeats the start. Clause-text rendering of a
+  record-bearing refusal uses the retained decoded text and its real byte
+  region, preserving the original refusal code and fields.
 - A clause whose evaluation is undefined or incomplete SHALL give that
   outcome, located the same way, and never `truth: false`.
 - The run reports success, `truth: true`, only when the frame and every

@@ -587,6 +587,12 @@ identity and declared `name`, with its `sourceSpan` as the export locus.
 If a relationship member has no declared name or no source span, then the
 compiler SHALL refuse it with `invalid_model_binding`/`malformed-declaration`.
 
+A model source span here means the original line/column position metadata.
+Required-position checks SHALL inspect those original fields; they do not
+require unavailable original-artifact bytes. The original declaration retains
+that metadata. An API whose `LocatedSpan` requires byte offsets SHALL leave it
+absent when the model supplies only line/column, never invent byte zero.
+
 When a construct's meaning id is one of the five `filament.meaning.systems.*`
 values, the compiler SHALL bind the IR node to its FR-152 kind (Interface, Part,
 Port, Connection or Allocation) and SHALL apply FR-152's kind mapping,
@@ -712,9 +718,12 @@ member type that names no declaration stays `missing_declaration`/`missing-name`
 
 Every `malformed-declaration` refusal on a node, at intake and at normalization
 alike, retains that node's FCD `origin` as FR-154 requires: the refusal's
-artifact is the origin's source artifact and its span the origin's source
-position. Both are absent only when the node has no source origin: a `generated`
-origin, or a package built without the reader. The refusal keeps the origin of
+artifact is the origin's source artifact. Its returned span retains original
+line/column as byte-free `SourceCoordinates`; a missing complete end repeats
+the start. No `LocatedSpan` or invented byte offset substitutes for those
+coordinates. Both artifact and coordinates are absent when the node
+has no source origin: a `generated` origin, or a package built without the
+reader. The refusal keeps the origin of
 the node it names, so an operation an event type declares is located at the
 operation and a scalar type's bad `constraints` at the scalar type. Two
 refusals carry no declaration origin by design, because no IR node exists to
