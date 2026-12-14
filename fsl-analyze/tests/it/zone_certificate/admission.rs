@@ -62,7 +62,7 @@ fn ping_witness(certificate: &Certificate) -> (DivergenceWitness, usize) {
     )
 }
 
-#[trace("FR-245-AC-2", "FR-245-AC-7", "FR-245-AC-18")]
+#[trace("FR-245-AC-2", "FR-245-AC-7")]
 #[test]
 fn a_bounded_total_time_cycle_is_not_an_admitted_divergent_witness() {
     for expires in [false, true] {
@@ -86,7 +86,7 @@ fn a_bounded_total_time_cycle_is_not_an_admitted_divergent_witness() {
     }
 }
 
-#[trace("FR-245-AC-2", "FR-245-AC-18", "FSpec-FR-418-AC-5")]
+#[trace("FR-245-AC-2", "FSpec-FR-418-AC-5")]
 #[test]
 fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
     let world = bounded_ping(false);
@@ -113,9 +113,33 @@ fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
         .expect("a valid subject")
     };
     assert_verdict(&check(&certificate), &ZoneCertificateVerdict::Accepted);
-    let (mut witness, reporting) = ping_witness(&certificate);
+    let (mut witness, endpoint) = ping_witness(&certificate);
+    let reporting = certificate
+        .nodes
+        .iter()
+        .enumerate()
+        .find_map(|(node, _)| (node != endpoint).then_some(node))
+        .expect("another reporting node");
+    let mut paths = std::collections::BTreeMap::from([(reporting, Vec::new())]);
+    let mut queue = std::collections::VecDeque::from([reporting]);
+    while let Some(node) = queue.pop_front() {
+        for (index, edge) in certificate.edges.iter().enumerate() {
+            if edge.from == node && !paths.contains_key(&edge.to) {
+                let mut path = paths[&node].clone();
+                path.push(index);
+                paths.insert(edge.to, path);
+                queue.push_back(edge.to);
+            }
+        }
+    }
     witness.start = reporting;
-    witness.path.clear();
+    witness.path = paths
+        .remove(&endpoint)
+        .expect("reporting node reaches ping");
+    assert_ne!(
+        reporting, endpoint,
+        "the failure is at the reporting node, not the path endpoint"
+    );
     certificate.divergence.as_mut().expect("node witnesses")[reporting] = witness;
     assert_verdict(
         &check(&certificate),
@@ -128,7 +152,7 @@ fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
     );
 }
 
-#[trace("FR-245-AC-2", "FR-245-AC-18")]
+#[trace("FR-245-AC-2")]
 #[test]
 fn several_short_whole_laps_can_accumulate_recurrent_progress() {
     let world = quiet(

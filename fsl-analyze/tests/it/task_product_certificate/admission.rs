@@ -12,7 +12,7 @@ fn selected_world(mixed: bool, alias: bool, mode: bool) -> World {
     } else {
         ""
     };
-    let release_model = if mixed { "M" } else { "N" };
+    let release_model = if mixed || mode { "M" } else { "N" };
     let switch = if mode {
         "mode S hi on N::Call::fire_b;"
     } else {
