@@ -1508,7 +1508,7 @@ fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
                 "program": {"source": {"file": "unit.native", "authority": "test",
                     "identity": format!("hybrid-plan-scope-{name}"),
                     "document": "HybridPlan", "formal_revision": 1}},
-                "synthesis": {"declaration": "Reach", "dwell_grid": {
+                "synthesis": {"declaration": "Reach", "limits": {"max_work": 16}, "dwell_grid": {
                     "type": "rational", "numerator": "1", "denominator": "1"}}
             }})
             .to_string()
