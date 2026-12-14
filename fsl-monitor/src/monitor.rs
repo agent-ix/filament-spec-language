@@ -560,6 +560,7 @@ pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>) -> ClauseRunRe
 /// routes supplied by the caller; [`monitor`] passes `run_package_temporal`.
 /// FR-283-AC-13 names a test trace evaluator that returns
 /// `TemporalRefusal::Fault`.
+#[implements("FR-255-AC-62")]
 pub fn monitor_with_evaluator(
     evaluator: TraceEvaluator,
     package: &CheckedPackage,
@@ -745,6 +746,7 @@ impl Runs<'_> {
     /// admitted, in position order, before any clause is evaluated, so an
     /// earlier clause's verdict never hides an admission failure.
     #[implements("FR-641-AC-9")]
+    #[implements("FR-255-AC-61")]
     fn admit_positions(&self, input: &TraceInput) -> Result<(), Failure> {
         let graph = self.package.checker_record();
         for clause in &self.request.clauses {
@@ -816,6 +818,7 @@ impl Runs<'_> {
 
     /// One clause over a `Document` or `Typed` trace.
     #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-641-AC-9")]
+    #[implements("FR-255-AC-62")]
     fn trace_run(
         &self,
         clause: &MonitorClause,
@@ -864,6 +867,7 @@ impl Runs<'_> {
     }
 
     /// One clause over a `Samples` trace.
+    #[implements("FR-255-AC-61")]
     fn samples_run(&self, clause: &MonitorClause) -> Result<ClauseRunReport, Failure> {
         let MonitorTrace::Samples { subject, samples } = &self.request.trace else {
             return Err(StageFailure::Fault(InternalFault::new(

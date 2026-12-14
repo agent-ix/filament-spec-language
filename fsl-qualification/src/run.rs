@@ -820,6 +820,7 @@ fn run_analyze(
     Ok(Report::Document(Box::new(document)))
 }
 
+#[implements("FR-255-AC-61")]
 fn run_monitor(
     input: &MonitorInput,
     parameters: &RequestParameters,

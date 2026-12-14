@@ -369,6 +369,7 @@ impl CommandLimits {
     /// Whether the operation exposes the stage `setting`.
     #[must_use]
     #[implements("FR-255-AC-24")]
+    #[implements("FR-255-AC-62")]
     pub fn exposes(&self, setting: Setting) -> bool {
         COMMON.contains(&setting)
             || match self.operation {
@@ -539,6 +540,7 @@ impl CommandLimits {
 
     /// The monitor run's limits: the published defaults with each set
     /// setting.
+    #[implements("FR-255-AC-62")]
     pub(super) fn monitor_limits(&self) -> MonitorLimits {
         let caller = self.resolved();
         let bound = |setting, default| self.stage.get(&setting).copied().unwrap_or(default);

@@ -706,6 +706,7 @@ impl<'a> MonitorSession<'a> {
     }
 
     /// The opening request of `clause`'s carried state (FR-820).
+    #[implements("FR-255-AC-62")]
     fn clause_open(&self, clause: &MonitorClause) -> ClauseOpen<'a> {
         ClauseOpen {
             kind: self.request.kind.clause_kind(),
@@ -1067,6 +1068,7 @@ impl<'a> MonitorSession<'a> {
     /// [`Self::advance`]'s pass over the slots, recording each slot's prior
     /// members in `priors` before it changes the slot.
     #[implements("FR-643-AC-10", "FR-643-AC-11", "FR-350-AC-35")]
+    #[implements("FR-255-AC-62")]
     fn advance_slots<F>(
         &mut self,
         (seen, assertion, retain_ledger): (u64, Option<ProgressAssertion>, bool),
