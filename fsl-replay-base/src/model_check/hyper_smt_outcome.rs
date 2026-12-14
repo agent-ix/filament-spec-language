@@ -2,7 +2,7 @@
 //! FR-182 (ADR-023 HC-6, HC-7) and FR-315 "Product identity": the request
 //! and identity of an HP-2 product, and what an EN-2 unrolling or EN-3
 //! k-induction run over an HP-2 item returns, which
-//! [`settle_hyper_smt`](crate::settle_hyper_smt) settles.
+//! `settle_hyper_smt` settles.
 //!
 //! CG runs FR-315's base and step queries and constructs a
 //! [`HyperSmtOutcome`] from the pair of answers. The identity it carries is

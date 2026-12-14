@@ -797,6 +797,11 @@ pub(crate) const FSL: Policy = Policy {
     check_entries: lists::CHECK_ENTRIES,
     settlement_entries: &["fsl_replay_planner::planner::transfer::settle_transfer"],
     route_rules: rules::RULES,
+    settlement_decisions: &[
+        "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with",
+        "fsl_replay_settle::settle::contract_check::settle_contract_outcome",
+        "fsl_replay_settle::model_check::existential_settle::settle_closed",
+    ],
     codec: lists::CODEC,
     codec_classes: &["C-1", "C-2", "C-3", "C-4"],
     entries: entries::ENTRIES,

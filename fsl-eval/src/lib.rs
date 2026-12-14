@@ -5,19 +5,17 @@
 //! [`value::CheckedPackageEvaluation`], the S6a seam and its
 //! `ReferenceEvaluation` hook, the family evaluators, and the layer-5
 //! prototype v2 function-package codec -- the finite exploration engine
-//! [`simulation`], and the property-automaton kernels [`automaton`] and
-//! fairness kernels [`fairness`] that the model checker and the certificate
-//! checkers share, and the self-composition product [`hyper`] they explore.
+//! [`simulation`], the property-automaton and fairness paths [`automaton`] and
+//! [`fairness`] over the source-free kernels in `fsl-eval-kernel`, and the
+//! self-composition product [`hyper`] the model checker explores.
 //!
 
 #![cfg_attr(kani, feature(proc_macro_hygiene, stmt_expr_attributes))]
 
-//! This crate depends on layer 4 (`fsl-package`), layer 3 (`fsl-semantics`),
-//! F (`fsl-foundation`) and K (`filament-exact`). It never names the root crate
-//! or a SEAM module (the old `state` and `temporal` evaluators stay in the
-//! root crate until M-6c deletes them): Cargo refuses the first, and the root
-//! crate is the only home of the second. Every later layer depends on this
-//! crate, never the other way.
+//! This crate depends on layer 4 (`fsl-package-base` and `fsl-package-read`),
+//! layer 3 (`fsl-semantics`), `fsl-eval-kernel`, F (`fsl-foundation`) and K
+//! (`filament-exact`). It never names the root crate. Every later layer depends
+//! on this crate, never the other way.
 //!
 //! # Where the evaluation interface lives (FR-401-AC-3)
 //!

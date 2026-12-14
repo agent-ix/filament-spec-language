@@ -2,8 +2,8 @@
 //! The producer's own reading of a long-run claim's subject (FR-1051 P-3,
 //! FR-199): its admission, its `over` binding, its workload, its weight's
 //! objective and its fairness records, derived without the checker's long-run
-//! `subject()`. The long-run writers read it once they move into
-//! `fsl-analyze`; the checker keeps its own `subject()` for its check.
+//! `subject()`. The long-run document writer (`long_run_document`) reads it;
+//! the checker keeps its own `subject()` for its check.
 
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;

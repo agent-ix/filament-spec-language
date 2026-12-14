@@ -84,6 +84,12 @@ A source unit and the lifecycle operations `parse`, `check` and `compile`
   The `package` stage stays all or nothing for the unit (FR-105): no package is
   produced, though the retained results hold the nodes of the protocols that
   emitted.
+- **Retained refusals.** When protocol continuation keeps a state-clause refusal
+  and a later checking stage refuses, the checker SHALL report the kept refusals
+  first, exactly once, followed by that stage's refusals. Both `check` and
+  `compile` SHALL preserve that order. A later clock-selection refusal SHALL
+  NOT replace the earlier refusal; the emit-specific clock diagnostic applies
+  when the clock-selection refusal is first.
 - A failure that is not about any protocol declaration (a non-protocol
   declaration's refusal, an unattributable error) SHALL carry the
   `protocol_results` of the declarations that cleared the stages reached, each
@@ -100,6 +106,7 @@ A source unit and the lifecycle operations `parse`, `check` and `compile`
 | FR-503-AC-5 | The `check` operation over a unit with **X** refused at S3 returns `protocol_results` [W `Cleared{S3}`, X `Refused`], and its category and exit equal those of **X**'s cause alone; the `Limit` failure of an exhausted `s3.work_units` budget carries the FR-383-AC-30 results and exits 22. | Test (TC-1298) |
 | FR-503-AC-6 | A refusal of a non-protocol declaration (a state clause) in a unit holding **W** gives, through `check`, `protocol_results` [W `Cleared{S3}`] and, through `compile`, [W `Emitted`]; W is never `Refused`. | Test (TC-1298) |
 | FR-503-AC-7 | A graph checked with per-protocol results over a unit in which **X** is refused at S3 and declared ahead of clean protocols **W** and **Z** gives **W** and **Z** the access records (attempt, class, ordering) each has in a unit without **X**, and the step position of a clean protocol names its declaration index, **X** counted. | Test (TC-1298) |
+| FR-503-AC-8 | For one unit containing a refused state clause and a later checking defect, the strict and protocol-results policies retain their existing stopping points; the continuation policy returns the state-clause refusals first, exactly once, then the later refusals, including when a work limit or graph-assembly check stops it. The public `check` and `compile` operations both report the state-clause refusal first and retain the later causes of the stages each reaches. With a later missing or mismatched named clock, the state-clause refusal remains first; the corresponding clock-only unit retains its emit-specific clock diagnostic. | Test |
 
 ## Dependencies
 

@@ -5,7 +5,7 @@
 //! are everything it needs.
 //!
 //! The run is FR-142's safety half and FR-143's liveness half over the
-//! explicit-state product ([`check_refinement`]); FR-144's rows settle it.
+//! explicit-state product ([`check_refinement`](crate::model_check::check_refinement)); FR-144's rows settle it.
 //! A holding safety half settles `proved` only once FR-149's core checker
 //! accepts its simulation certificate, and a violated half settles `refuted`
 //! only once FR-145's replay reproduces its counterexample over the same

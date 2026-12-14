@@ -14,6 +14,8 @@ relationships:
 
 ## Status
 
+Accepted; the split is carried out. The current crate map is the README `## Crates` section; the open gaps are listed under "Implementation status" below.
+
 Accepted, 2026-12-08. Turns the module order of ADR-011 section 6.1 layer 3
 (`semantic_value < model < library < check core < family checker modules`)
 into crate boundaries. Uses the method of ADR-039: ranks, crossing counts, a

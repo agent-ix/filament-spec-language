@@ -286,6 +286,21 @@ pub type ReferenceBudget = (
 );
 
 impl<'a> ModelCheckInput<'a> {
+    /// Resolve an authored model alias on the source route or an admitted
+    /// model identity on either route. Package hyper aliases are resolved by
+    /// their clause's authenticated subject mapping before this lookup.
+    #[implements("FR-173-AC-6")]
+    pub(super) fn model_identity(&self, model: &str) -> Option<&str> {
+        self.source
+            .and_then(|package| package.checked().model_package_identity(model))
+            .or_else(|| {
+                self.model_selections
+                    .iter()
+                    .find(|selection| selection.identity == model)
+                    .map(|selection| selection.identity.as_str())
+            })
+    }
+
     /// The original checked identity of a selectable current-state constraint.
     pub fn constraint_node(&self, name: &str) -> Option<NodeKey> {
         self.state_clauses
@@ -1479,7 +1494,7 @@ impl<'p> PackageModelInput<'p> {
     /// step interval read) with the
     /// population domains of the supplied domain packages, and rebuilt as S3
     /// builds it within S3's domain `position_limit`; timed profiles use
-    /// [`filament_checked::model::temporal::CheckedTemporalClause::of_package_model_time_form`].
+    /// `filament_checked::model::temporal::CheckedTemporalClause::of_package_model_time_form`.
     ///
     /// # Errors
     ///
@@ -1633,7 +1648,7 @@ impl<'p> PackageModelInput<'p> {
     /// read from the package's nodes ([`BarePackage::hyper_clause_form`]) with
     /// the populations of the supplied domain packages that overlap each
     /// object parameter's type, and rebuilt as S3 builds it
-    /// ([`filament_checked::model::hyper::CheckedHyperClause::of_package_form`]) within S3's domain
+    /// (`filament_checked::model::hyper::CheckedHyperClause::of_package_form`) within S3's domain
     /// `position_limit`.
     ///
     /// # Errors

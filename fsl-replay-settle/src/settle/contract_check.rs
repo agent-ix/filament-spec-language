@@ -11,6 +11,7 @@ use fsl_replay_base::proof_result::{InconclusiveCause, };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::{BackendId, RequestIndex};
+use ix_trace_rs::implements;
 
 type ContractWire = Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>;
 type ContractOutcomeInput = ContractOutcome<
@@ -34,6 +35,7 @@ fn refuted_by_contract(
 }
 
 /// Settle one operation-contract outcome as its FR-331 terminal record.
+#[implements("FR-1051-AC-37", "FSpec-FR-483-AC-2")]
 pub(super) fn settle_contract_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
@@ -64,8 +66,10 @@ pub(super) fn settle_contract_outcome(
             ),
             None,
         ),
-        // A zero-check proof is the vacuity cause `kani_vacuous_proof`.
-        ContractOutcome::Vacuous => (TerminalRecord::proved(index, backend, 0), None),
+        ContractOutcome::Vacuous => (
+            TerminalRecord::inconclusive(index, backend, InconclusiveCause::KaniVacuousProof),
+            None,
+        ),
         ContractOutcome::Undecided => (
             TerminalRecord::inconclusive(
                 index,
@@ -116,5 +120,32 @@ pub(super) fn settle_contract_outcome(
             ),
             None,
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-1051-AC-37", "FSpec-FR-483-AC-2")]
+    #[test]
+    fn a_vacuous_contract_is_native_inconclusive_without_certification() {
+        let (record, counterexample) = settle_contract_outcome(
+            RequestIndex::new(0),
+            BackendId::new("operation-contract"),
+            ContractOutcome::Vacuous,
+        );
+        assert!(
+            matches!(
+                record.value(),
+                fsl_replay_base::proof_result::TerminalValue::Inconclusive(
+                    InconclusiveCause::KaniVacuousProof
+                )
+            ),
+            "{:?}",
+            record.value()
+        );
+        assert!(counterexample.is_none());
     }
 }

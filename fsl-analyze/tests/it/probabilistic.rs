@@ -54,6 +54,7 @@ mod probabilistic_request_support;
 mod probability_forgery_support;
 mod probability_from_source;
 mod probability_identity_guard;
+mod probability_settlement_identity;
 mod probability_subject_api;
 mod probability_value_guard;
 mod producer_fairness_records;
@@ -64,6 +65,7 @@ mod provider_schema_support;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 mod reward_evaluator_port;
+mod several_initial_bounds;
 mod source_value_support;
 mod stack_safe_exact;
 mod state_probabilistic_replay;

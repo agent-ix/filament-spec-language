@@ -78,7 +78,7 @@ impl<'a> ExistentialCheckSubject<'a> {
             .ok_or(ProductClosureRefusal::Input("HP-5-subject"))?;
         let simulation = crate::certificate::subject::subject_simulation(subject);
         let max_candidates = simulation.expansion.max_candidates;
-        let system = ModelSystem::for_alias(simulation, alias.as_str())
+        let system = ModelSystem::for_hyper_alias(simulation, &clause, alias.as_str())
             .map_err(|_| ProductClosureRefusal::Input("HP-5-subject"))?;
         let package = match subject.package {
             SubjectPackage::Source { package, .. } => Some(package),

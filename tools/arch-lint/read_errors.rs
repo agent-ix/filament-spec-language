@@ -3,13 +3,13 @@
 //! only a location and a reason uses the shared `LocatedReason`, and that a
 //! `match` over a read error names every variant.
 //!
-//! **Rule 1, shape.** In the packages of [`SHAPE_PACKAGES`], a struct or an
+//! **Rule 1, shape.** In the packages of `SHAPE_PACKAGES`, a struct or an
 //! enum variant with named fields that are exactly one location (`member`,
 //! `path`, `pointer` or `at`) and one reason (`reason` or `message`), each a
 //! string, is a finding. No site is allowed.
 //!
 //! **Rule 2, no catch-all.** In every production package, a `match` with an
-//! arm whose pattern names a type of [`READ_ERRORS`] has no arm that
+//! arm whose pattern names a type of `READ_ERRORS` has no arm that
 //! matches everything: `_`, a binding, or `Err(_)` / `Err(binding)`. A
 //! binding arm that only hands the value on (`other => other`,
 //! `error => Wrapper::Variant(error)`) maps no variant and is accepted. The

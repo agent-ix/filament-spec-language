@@ -152,7 +152,7 @@ impl<A> super::TerminalStorage<A> {
     /// reports, the certification `trusted` and `plugin`'s identity
     /// (ADR-029 PL-7, RU-4). The Kani check-count basis is refused, and so
     /// is a `bounded-solver` basis, which only a hybrid claim's coverage can
-    /// admit ([`crate::hybrid_plugin_proof_record`], FR-250): it is
+    /// admit (`hybrid_plugin_proof_record`, FR-250): it is
     /// `Malformed` at `/basis/type`.
     pub fn from_plugin_proof(
         request_index: RequestIndex,
@@ -197,7 +197,7 @@ impl<A> super::TerminalStorage<A> {
     /// A plugin's `inconclusive` result with the typed cause the driver read
     /// from the wire. `replay-parity` and `replay-refused` are FSL's own and
     /// are refused (the cause `kani_vacuous_proof` has no
-    /// [`InconclusiveCause`] value; [`crate::read_plugin_cause_kind`] refuses its
+    /// [`InconclusiveCause`] value; `read_plugin_cause_kind` refuses its
     /// spelling).
     /// A refusal retains the complete original typed cause.
     #[implements("FR-289-AC-12", "FR-1052-AC-4", "FSpec-FR-331-AC-87")]

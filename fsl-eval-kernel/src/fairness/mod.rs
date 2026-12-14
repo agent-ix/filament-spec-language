@@ -2,7 +2,7 @@
 //! The fairness kernels (ADR-018 §4, ADR-019 §3; ADR-011 §6.1 layer 5): what
 //! the model checker's second phase, the scheduler-fairness filter, the
 //! possible family's lasso search and the certificate checkers share, so
-//! none of them depends on `fsl-analyze`.
+//! none of them depends on an engine crate (`fsl-engine-*`, `fsl-analyze`).
 //!
 //! The kernels work on a [`Graph`] the caller builds: vertices in the order
 //! the caller discovered them, edges in canonical successor order, each edge

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-059/FR-060 (ADR-011 §7.1 T-12, #215 scope amendment):
-//! architecture-conformance checks over the FSL/IR/RT/CG ecosystem.
+//! Static architecture checks over this workspace and its IR, RT and CG
+//! consumers.
+//!
+//! Each subcommand reads its rule data from `spec/architecture/` or from files
+//! beside its source; run `arch-lint` with no arguments for the full list.
+//! `arch-lint guards` and `arch-lint guards-slow` split the required checks
+//! into a fast set and a slow set; each runs its set in one process.
 //!
 //! `arch-lint direction` is FR-059 (backend direction, FB-05/FB-11).
 //! `arch-lint api-surface` is FR-060 (the reusable API-surface check).

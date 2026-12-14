@@ -107,6 +107,14 @@ without claiming a certificate route:
 |---|---|
 | `fsl_replay_planner::planner::transfer::settle_transfer` | FR-1030 checked declarations and original terminal-record custody. |
 
+### Native settlement decisions
+
+The separate native settlement-decision inventory in FR-1051-AC-39 checks
+existence and settling class for `settle_hyper_check_with`,
+`settle_contract_outcome` and `settle_closed` at their declared replay-settle
+paths. Those decisions may be private; their inventory does not grant a
+public checked-input boundary or apply the producer-object input contract.
+
 ### Classes of code
 
 Every non-test Rust source file of the workspace SHALL be in exactly one
@@ -159,12 +167,21 @@ inherits its containing producer file's class.
   (never a producer-built value), and it belongs to at least one route. The
   methods of a checker subject are check entries, and producer code may name
   a subject constructor and its methods as it names a check entry.
-- These six paths settle a proof as `proved`, `Uncertified` with no FR-282
+- These paths settle a proof as `proved`, `Uncertified` with no FR-282
   checker: protocol analysis (`protocol_analysis/settle.rs`), the execute
   bounded shadow (`VerifiedShadowResult::Proved`),
   the operation-contract arm (from its case enumeration), an SMT outcome
   without a certificate (`model_check/settle.rs`), a held state-graph item
-  (`state_graph_item.rs`) and a hybrid claim (`hybrid.rs`). The require-certified policy (QSL-3503) is what keeps these
+  (`state_graph_item.rs`), a hybrid claim (`hybrid.rs`) and closed
+  event-position universal hyper outcomes (`HoldsClosed` and
+  `HoldsReduced{ClosedExecutions}`). A vacuous operation-contract outcome
+  settles `Inconclusive(KaniVacuousProof)`, never a native certified proof.
+  Closed existential witness recomputation accepts only a complete list
+  containing exactly one path for each initial state, in initial-state order;
+  the path count and initial-state identities are checked before any path is
+  judged. A closed trap's initial index SHALL name an admitted initial state;
+  an out-of-range index or empty initial scope SHALL NOT settle a refutation
+  by inspecting no execution. The require-certified policy (QSL-3503) is what keeps these
   from a caller who asks for certified results; this requirement adds no
   checker for them.
 
@@ -1173,6 +1190,11 @@ answer, so that an empty or mislabelled export cannot agree by accident.
 | FR-1051-AC-33 | For each TChecker row of "Named cases", the test holds the hand answer with its derivation, and analysis settles the claim of the case as that answer requires. A test fails, naming the route, when a TChecker row has no case. | Test |
 | FR-1051-AC-34 | For each TChecker row of "Named cases", `tck-reach` on the exported system answers reachability of the target label as the hand answer. | Test (external: `make external-oracle`; record the configured source revision with the wording "oracle source revision as configured; local binary identity not verified") |
 | FR-1051-AC-35 | `make external-oracle` runs the cross-check target and `cargo test --workspace` does not run it; the target fails, naming the route, when a row of "Named cases" has no case. | Test (external: `make external-oracle`; record the configured source revision with the wording "oracle source revision as configured; local binary identity not verified") |
+| FR-1051-AC-36 | A closed event-position universal hyper outcome, including a forged `HoldsClosed` or `HoldsReduced{ClosedExecutions}` for a refuted clause, settles `Uncertified`, never `Certified`. Genuine closed proofs keep their proof basis and reductions. With `require_certified`, the source item settles inconclusive `ProofNotCertified`. | Test |
+| FR-1051-AC-37 | A vacuous operation-contract outcome settles native `Inconclusive(KaniVacuousProof)`, with no proof certification or counterexample; the source route retains the same vacuity cause. | Test |
+| FR-1051-AC-38 | Closed existential witness settlement checks that there is an initial state, the path count and that each path's initial index equals its position before judging paths. No initial states, or missing, duplicate, out-of-order or out-of-range initial indices, never settle `Proved`; complete true witnesses still settle `Proved` after recomputation. | Test |
+| FR-1051-AC-39 | `arch-lint trusted-base` inventories the closed hyper, operation-contract and closed existential settlement entries, reports their paths and rejects a missing entry or one outside the settling class. | Test |
+| FR-1051-AC-40 | For the true event-position existential claim with body `true`, a forged `Trapped` outcome whose initial index is outside the admitted initial list is refused, including index zero when that list is empty; it never settles `Refuted`. A genuine trap for an admitted initial state still settles refuted after the closed execution judgement finds no witness there. | Test |
 
 ## Status
 

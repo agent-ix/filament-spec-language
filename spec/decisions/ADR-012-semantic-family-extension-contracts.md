@@ -354,9 +354,6 @@ family as follows.
   provenance. The S3 typer reaches a migrated form only through a thin
   dispatch seam (§4.3) and holds no second checker for it (FR-065-CON-2).
 
-[docs/family-migration-recipe.md](../../docs/family-migration-recipe.md) is
-the procedure a family migration follows to meet these rules.
-
 ## 3. Family-owned responsibilities
 
 Each family owns the following. The shared layer owns none of it.

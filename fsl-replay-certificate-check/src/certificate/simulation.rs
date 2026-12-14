@@ -6,7 +6,7 @@
 //! The checker reads nothing from the engine but the certificate. It
 //! re-opens the refinement's two `ModelSystem`s with [`open_systems`], runs
 //! [`check_initial`] on every concrete initial state, recomputes the concrete
-//! successors of every position and runs [`check_step`] on every one of them.
+//! successors of every position and runs `check_step` on every one of them.
 //! It applies its rules in this order and rejects at the first failing
 //! position in index order:
 //!

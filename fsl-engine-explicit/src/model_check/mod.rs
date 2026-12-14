@@ -4,7 +4,7 @@
 //! [`check_model`] decides a reachable invariant (TP-1) or the
 //! deadlock-freedom item over every behaviour of a model subject (FR-126's
 //! first phase) and a liveness clause (TP-4) under weak fairness (its second
-//! phase, in `liveness`); `fsl-replay` settles its outcome (FR-127). A
+//! phase, in `liveness`); `fsl-replay-settle` settles its outcome (FR-127). A
 //! universal hyperproperty (HP-2, FR-176) is decided over the self-composition
 //! product by [`check_hyper`], and a single-existential one (HP-5, FR-181)
 //! through the possible family by [`check_single_existential`]. The retained graph, the generic product and

@@ -4,9 +4,9 @@
 //! implementation-guarantee item, admit it, and settle the item from the
 //! premise results it carries.
 //!
-//! The module is layer 6 `fsl-replay` (ADR-011 section 6.1), because it reads
-//! FR-331 result entries into [`TerminalRecord`](fsl_replay_settle::TerminalRecord)s,
-//! which this crate owns (ADR-013 O-24). It reads the checked package for the
+//! The module is in layer 6, the replay crates (ADR-011 section 6.1), because it
+//! reads FR-331 result entries into [`TerminalRecord`](fsl_replay_settle::TerminalRecord)s,
+//! which `fsl-replay-settle` defines (ADR-013 O-24). It reads the checked package for the
 //! package identity and the declaration a request names. The transfer entry
 //! derives its rule facts from the owning checked refinement and clause nodes.
 //!

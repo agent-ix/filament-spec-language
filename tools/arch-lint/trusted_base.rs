@@ -193,6 +193,8 @@ pub(crate) struct Policy {
     pub(crate) named_from: &'static [NamedFrom],
     /// Canonical owners of rules served through split source/package entries.
     pub(crate) route_rules: &'static [RouteRule],
+    /// Settlement functions whose existence and class must remain visible.
+    pub(crate) settlement_decisions: &'static [&'static str],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -208,6 +210,8 @@ enum Class {
 /// What the check found.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Outcome {
+    /// Settlement entries checked by the inventory.
+    pub(crate) settlement_entries: Vec<String>,
     /// Sharings no entry covers.
     pub(crate) findings: Vec<String>,
     /// Wrong data and wrongly classed code.
@@ -221,8 +225,12 @@ impl Outcome {
         self.findings.is_empty() && self.errors.is_empty()
     }
 
+    #[implements("FR-1051-AC-39")]
     pub(crate) fn report(&self) -> String {
         let mut report = String::from("FR-1051 certificate checker trusted base\n");
+        for path in &self.settlement_entries {
+            report.push_str(&format!("  settlement entry {path}\n"));
+        }
         for line in self.errors.iter().chain(&self.findings) {
             let _ = writeln!(report, "  {line}");
         }
@@ -850,11 +858,26 @@ impl Check<'_> {
         "FR-1051-AC-23"
     )]
     #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    #[implements("FR-1051-AC-39")]
     fn run(&self) -> Outcome {
         let mut outcome = Outcome {
             errors: self.class_errors(),
             ..Outcome::default()
         };
+        for path in self.policy.settlement_decisions {
+            let entries: Vec<_> = self
+                .index
+                .values
+                .iter()
+                .filter(|value| value.item.path == *path && value.signature.is_some())
+                .collect();
+            if entries.len() != 1 || self.item_class(&entries[0].item) != Some(Class::Settling) {
+                outcome.errors.push(format!(
+                    "settlement entry {path} must name one settling function"
+                ));
+            }
+            outcome.settlement_entries.push((*path).to_owned());
+        }
         outcome.errors.extend(self.data_errors());
         let (rule_findings, rule_errors) = self.route_rule_results();
         outcome.findings.extend(rule_findings);

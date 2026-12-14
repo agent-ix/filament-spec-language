@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! ADR-018 EN-1: the one iterative SCC decomposition of `fsl-analyze`.
+//! ADR-018 EN-1: the one iterative SCC decomposition the engine crates and `fsl-analyze` share.
 
 use ix_trace_rs::implements;
 
