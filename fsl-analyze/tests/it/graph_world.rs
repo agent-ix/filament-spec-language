@@ -569,11 +569,20 @@ impl World {
             },
         )
         .unwrap_or_else(|error| panic!("the original checked graph package emits: {error:?}"));
-        let package_provision = fsl_package_base::PackageProvision::new(
-            fsl_package_base::AnalysisEmission::Complete(emission.clone()),
-            fsl_package::provide_closure(&self.package, fsl_package::EmitLimits::fixture())
-                .expect("the fixture dependency closure emits"),
-        );
+        let package_provision = fsl_package::provide_package(
+            &self.package,
+            &temporal_clock_selections,
+            fsl_package::EmitLimits::fixture(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the fixture package provision emits under its clock selections");
+        match &package_provision.emission {
+            fsl_package_base::AnalysisEmission::Complete(_) => {}
+            fsl_package_base::AnalysisEmission::GraphOnly { refusal, .. }
+            | fsl_package_base::AnalysisEmission::Refused(refusal) => {
+                panic!("the fixture root package emits completely: {refusal:?}")
+            }
+        }
         let wire = ReplayRequestWire {
             certificate: None,
             package: fsl_replay::ReplayPackage::read(
