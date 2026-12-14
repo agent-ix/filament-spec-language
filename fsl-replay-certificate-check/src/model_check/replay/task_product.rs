@@ -23,18 +23,20 @@ use crate::{
 /// Retains the sequence replay's native claim, admission, step-member,
 /// clock, state-key and loop refusals.
 #[implements("FR-1051-AC-16", "FR-249-AC-9", "FR-249-AC-11")]
+#[implements("FR-237-AC-16")]
 pub fn replay_task_product_counterexample(
     subject: &CheckedSubject<'_>,
     claim: &OccurrenceKey,
     max_clocks: NonZeroU64,
     payload: &TemporalCounterexample<TaskProductTransition>,
+    resources: &mut crate::certificate::zone_certificate::TaskReplayResources<'_>,
 ) -> Result<ModelTraceSettlement, TaskProductTraceReplayRefusal> {
+    replay_task_product_trace(subject, claim, max_clocks, payload, resources)?;
     let Some(miss) = decisive_miss(payload) else {
         return Ok(ModelTraceSettlement::new(ModelTraceObservation::Inconclusive(disagreement(
             Category::Success,
         ))));
     };
-    replay_task_product_trace(subject, claim, max_clocks, payload)?;
     Ok(ModelTraceSettlement::new(ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Truth(false),
         trace_position: u64::try_from(miss).ok(),

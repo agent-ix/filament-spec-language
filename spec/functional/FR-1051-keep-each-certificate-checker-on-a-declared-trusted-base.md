@@ -581,6 +581,10 @@ and payloads, not category derivation, constraint evaluation or loop-proof
 validation. Finite false tuples retain only supplied trace identities and position;
 they admit no quantification or replay operation.
 The exact C-4 function `fsl_replay_base::fault::contract` only builds a stable fault identity from the invariant name the caller supplies; it decides no acceptance and derives no member. The C-4 functions `fsl_replay_base::fault::identity` and `fsl_replay_certificate_check::refinement::step::refinement_step` build a stable fault identity or a refinement-step fault from the stage and invariant name the caller supplies and decide nothing. The C-1 functions `fsl_replay_base::outcome::counterexample::temporal_wire`, `protocol_temporal_wire` and `binding_wire` and `fsl_replay_base::shared_wire::transition::protocol_transition_wire` and `protocol_send_record_wire` only place members in canonical wire form: each is copied from the counterexample, transition, send record or reference passed in, and the members a document derives (`trace_position`, the written position of an undefined evaluation, the state a terminal stutter repeats) are supplied by the caller. The checker derives them itself from the payload it holds in `model_check::replay::native_wire`, and compares the document it writes with the supplied one; the writers derive nothing and decide no judgement. The C-1 function `fsl_replay_base::hybrid_replay::counterexample::HybridCounterexample::from_wire` reads a formula-kind hybrid counterexample wire value to its typed members, applying the FR-193 `admit` well-formedness refusals (inverted intervals, a loop before the last position, the initial mode); it resolves no locus and decides no judgement. The C-4 function `fsl_replay_base::outcome::accounting::AccountingCount::new` only admits a counter at or below the RFC 8785 exact-integer bound, its C-3 `get` returns the stored count and its C-1 `deserialize` reads a canonical integer through `new`. The C-2 function `fsl_replay_base::shared_wire::transition::TransitionIdentity::borrowed` wraps a supplied transition for writing and its C-3 `into_model` returns the held transition. The C-1 function `fsl_replay_base::result::wire::fairness::fairness_wire` writes a supplied fairness constraint to its canonical member bytes. None derives a fairness constraint, a transition identity or a judgement.
+The exact C-4 function
+`fsl_replay_certificate_check::certificate::task_product::replay::TaskProductTraceReplayRefusal::code`
+maps an existing native refusal to its catalog code. It derives no certificate
+member or verdict.
 The exact C-1 functions
 `fsl_replay_base::shared_wire::transition::protocol_transition_wire_with_budget`,
 `fsl_replay_base::shared_wire::transition::protocol_send_record_wire_with_budget`
@@ -926,6 +930,17 @@ route; a route it does not yet cover is tracked by QSL-3500.
 | R-62 | Operation-contract counterexample | not yet (contract claims) |
 | R-63 | EN-5 `on-each-timed-window/v1` (kind `timed-windows`): per-instance time-window documents of an `on each` time-window claim under a workload, digital route | covered |
 | R-64 | FR-650 plan certificate checker: potential certificates for optimal plans and closure certificates for infeasible plans over checked syntheses | `fsl_replay_certificate_check::certificate::plan` reads the checked package and validates the producer's data-only plan-certificate transport |
+
+The R-13 check entries
+`fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_claim_bound`
+and
+`fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_counterpart_of`
+compute settlement verdicts from the role, obligation identity and ordered
+roots held in checker-issued acceptance evidence. They are check entries,
+not C-3 accessors. The `ExactProbabilityAcceptance` subject, including both
+`self` and the `claim` parameter, SHALL satisfy all four checker-subject guards
+in "No producer objects"; its construction and held provenance remain private
+to checker code.
 
 Checker code owns fairness constraint assembly, lasso judgment, component
 traversal and fair-cycle refinement. The native fairness records are B-12 data

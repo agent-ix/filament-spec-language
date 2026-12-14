@@ -27,6 +27,8 @@ use ix_trace_rs::trace;
 use crate::timed_world::{document, world, World, DENSE};
 use crate::zone_search::TIMED;
 
+mod admission;
+
 /// A source of one guard-free state: each task is released by its own
 /// operation, which changes nothing, so the product's size is the
 /// scheduler's.

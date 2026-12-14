@@ -157,6 +157,7 @@ pub fn run(input: &GeneratedProgram) -> Result<CallOutcome, Box<fsl_replay::spin
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
     ))
+    .map(|execution| execution.outcome)
 }
 
 #[cfg(test)]

@@ -86,18 +86,26 @@ pub(crate) const RESULT_OFFSET: i32 = std::mem::offset_of!(EntryFrame<'static>, 
 
 impl<'a> EntryFrame<'a> {
     /// A frame with nothing failed, metering into `meter`.
+    #[implements("NFR-130-AC-5")]
     pub(crate) fn new(
         meter: &'a mut Meter,
         ops: &'a [Op],
         graph: &'a SourceCheckedGraph,
         environment: Option<&'a ObjectEnvironment>,
         initial_live_occurrences: u64,
+        live_occurrence_limit: u64,
     ) -> Self {
         Self {
             failed: 0,
             arguments: std::ptr::null(),
             result: 0,
-            state: KernelState::new(meter, graph, environment, initial_live_occurrences),
+            state: KernelState::new(
+                meter,
+                graph,
+                environment,
+                initial_live_occurrences,
+                live_occurrence_limit,
+            ),
             ops,
             halt: None,
             exit_frame_depth: 0,

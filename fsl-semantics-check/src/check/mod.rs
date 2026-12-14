@@ -1199,6 +1199,9 @@ pub struct SourceCheckedGraph {
     operation_bodies: Option<Vec<CheckedOperationBody>>,
     /// FSpec FR-322: the `model_root` key of each selection, in the same order.
     model_roots: Vec<filament_exact::NodeKey>,
+    /// Correspondence keys assigned by checking, in model-root order.
+    /// Formation refusals remain deferred until the writer reaches the node.
+    model_correspondence_keys: Vec<Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey>>,
     /// The selected model declaration location that owns each `model_root`.
     model_root_locations: Vec<Location>,
     /// FR-110: the header-selectable layers the unit's header profiles
@@ -1220,6 +1223,8 @@ pub struct SourceCheckedGraph {
     extension_definitions: crate::library::extension::SelectedDefinitions,
     /// FR-230: checked time sources, in source declaration order.
     time_sources: Vec<ModelTimeSource>,
+    /// Final declared timed-root keys, in time-source order.
+    time_source_root_keys: Vec<Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey>>,
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
     time_units: time_units::TimeUnits,
     /// The FSL facts of each state clause, by its identity and claim.
@@ -1380,6 +1385,7 @@ impl DebugWith for SourceCheckedGraph {
             operation_effects,
             operation_bodies,
             model_roots,
+            model_correspondence_keys: _,
             model_root_locations,
             header_layers,
             assurance_profile_selected,
@@ -1388,6 +1394,7 @@ impl DebugWith for SourceCheckedGraph {
             extension_selections,
             extension_definitions,
             time_sources,
+            time_source_root_keys: _,
             time_units,
             state_clause_facts: _,
             operation_clause_facts: _,
@@ -3015,6 +3022,16 @@ impl SourceCheckedGraph {
         &self.time_sources
     }
 
+    /// The declared root key assigned to the indexed checked time source.
+    /// A retained formation refusal is reported when emission reaches that root.
+    #[implements("FR-093-CON-2")]
+    pub fn time_source_root_key(
+        &self,
+        index: usize,
+    ) -> Option<Result<&filament_exact::NodeKey, &filament_exact::InvalidNodeKey>> {
+        self.time_source_root_keys.get(index).map(Result::as_ref)
+    }
+
     /// FR-251: the exact scale of a checked time unit to seconds, or the
     /// checked reason the name is not a linear time unit.
     pub fn time_unit_scale(&self, unit: &str) -> Result<&filament_exact::Rational, TimeUnitCause> {
@@ -3230,6 +3247,18 @@ impl SourceCheckedGraph {
     /// same order as [`Self::model_roots`].
     pub fn model_root_locations(&self) -> &[filament_semantic_value::location::ExpressionLocation] {
         &self.model_root_locations
+    }
+
+    /// The correspondence key assigned to the indexed selected model root.
+    /// A retained formation refusal is reported when emission reaches that node.
+    #[implements("FR-093-CON-2")]
+    pub fn model_correspondence_key(
+        &self,
+        index: usize,
+    ) -> Option<Result<&filament_exact::NodeKey, &filament_exact::InvalidNodeKey>> {
+        self.model_correspondence_keys
+            .get(index)
+            .map(Result::as_ref)
     }
 
     /// FR-110: the header-selectable layers the unit's header profiles

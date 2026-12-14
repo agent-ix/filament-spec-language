@@ -5,7 +5,7 @@ use filament_exact::{IllTyped, IllTypedCause};
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 use super::{CheckCause, KeyFault, SemanticCheckRefusal};
-use crate::fault::internal;
+use crate::check::fault::internal;
 
 impl SemanticCheckRefusal {
     pub(crate) fn from_type_check(
