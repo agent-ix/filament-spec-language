@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 #[trace("FR-056-AC-33", "FR-105-AC-21")]
 fn source_locus_diagnostic_never_invents_original_artifact_byte_zero() {
     let mut document: Value = serde_json::from_slice(include_bytes!(
-        "../../tests/fixtures/spine-model.semantic-ir.json"
+        "../../../tests/fixtures/spine-model.semantic-ir.json"
     ))
     .unwrap();
     let node = document["types"][0]["identity"]
