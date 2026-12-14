@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-owned object declarations and their FR-995/996 identity keys.
 
+mod retained_bytes;
+
 use super::*;
 use dispatch::order_candidates;
 use filament_contract_model::{
