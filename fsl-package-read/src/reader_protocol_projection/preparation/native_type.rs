@@ -19,6 +19,20 @@ use crate::wire_id::{WireGraph, WireGraphPreparationError};
 /// Primitive funding of the original type interpretation. No evaluator or
 /// diagnostic custody capability is implied by this native input capability.
 pub(crate) trait NativeTypeProvision {
+    fn node<'p>(
+        &self,
+        package: &'p CheckedPackageV2,
+        id: &CheckedNodeId,
+    ) -> Result<Option<&'p filament_contract_model::CheckedSemanticNodeV2>, TypeError> {
+        for node in &package.resolved_graph().nodes {
+            self.work(1)?;
+            if self.compare_ids(&node.node_id, id)?.is_eq() {
+                return Ok(Some(node));
+            }
+        }
+        Ok(None)
+    }
+
     fn work(&self, units: usize) -> Result<(), TypeError>;
     fn storage(&self, units: usize, bytes: usize) -> Result<(), TypeError>;
     fn permit(&self, bytes: usize) -> Result<(), TypeError>;
@@ -53,9 +67,36 @@ pub(crate) trait NativeTypeProvision {
 /// Only a loan of the original invocation and its first typed failure.
 /// Logical ownership follows the existing native row-copy policy, which is
 /// separate from diagnostic retained-backing custody.
+pub(crate) trait InputLoan {
+    fn run(
+        &self,
+        visit: &mut dyn FnMut(&mut InputPreparation<'_>) -> Result<(), InputPreparationFailure>,
+    ) -> Result<(), InputPreparationFailure>;
+}
+
+enum NativeInput<'a> {
+    Owned(RefCell<InputPreparation<'a>>),
+    Borrowed(&'a dyn InputLoan),
+}
+
+enum NativeFailure<'a> {
+    Owned(RefCell<Option<InputPreparationFailure>>),
+    Borrowed(&'a RefCell<Option<InputPreparationFailure>>),
+}
+
+impl std::ops::Deref for NativeFailure<'_> {
+    type Target = RefCell<Option<InputPreparationFailure>>;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(failure) => failure,
+            Self::Borrowed(failure) => failure,
+        }
+    }
+}
+
 pub(crate) struct NativeTypePreparation<'a> {
-    input: RefCell<InputPreparation<'a>>,
-    failure: RefCell<Option<InputPreparationFailure>>,
+    input: NativeInput<'a>,
+    failure: NativeFailure<'a>,
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -70,8 +111,18 @@ impl<'a> NativeTypePreparation<'a> {
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     pub(crate) fn new(input: InputPreparation<'a>) -> Self {
         Self {
-            input: RefCell::new(input),
-            failure: RefCell::new(None),
+            input: NativeInput::Owned(RefCell::new(input)),
+            failure: NativeFailure::Owned(RefCell::new(None)),
+        }
+    }
+
+    pub(crate) fn borrowed(
+        input: &'a dyn InputLoan,
+        failure: &'a RefCell<Option<InputPreparationFailure>>,
+    ) -> Self {
+        Self {
+            input: NativeInput::Borrowed(input),
+            failure: NativeFailure::Borrowed(failure),
         }
     }
 
@@ -258,7 +309,24 @@ impl<'a> NativeTypePreparation<'a> {
         if self.failure.borrow().is_some() {
             return Err(TypeError::Preparation);
         }
-        match run(&mut self.input.borrow_mut()) {
+        let result = match &self.input {
+            NativeInput::Owned(input) => run(&mut input.borrow_mut()),
+            NativeInput::Borrowed(input) => {
+                let mut operation = Some(run);
+                let mut result = None;
+                let admitted = input.run(&mut |preparation| {
+                    if let Some(operation) = operation.take() {
+                        result = Some(operation(preparation)?);
+                    }
+                    Ok(())
+                });
+                match admitted {
+                    Ok(()) => return result.ok_or(TypeError::Preparation),
+                    Err(original) => Err(original),
+                }
+            }
+        };
+        match result {
             Ok(value) => Ok(value),
             Err(original) => {
                 *self.failure.borrow_mut() = Some(original);

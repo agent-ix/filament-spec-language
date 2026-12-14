@@ -31,37 +31,6 @@ fn reserve(
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-39")]
-pub(super) fn node(
-    nodes: &BTreeMap<&CheckedNodeId, &CheckedSemanticNodeV2>,
-    id: &CheckedNodeId,
-    preparation: &mut InputPreparation<'_>,
-) -> Result<(), InputPreparationFailure> {
-    // BTreeMap's native insertion is indivisible. The complete original key
-    // comparisons bound its search, before any comparison/copy/insertion.
-    for candidate in nodes.keys() {
-        crate::wire_id::compare_node_ids_native(candidate, id, preparation)?;
-        crate::wire_id::compare_node_ids_native(candidate, id, preparation)?;
-    }
-    preparation.storage(2, 0)?;
-    reserve(preparation, 256 + 2 * std::mem::size_of::<usize>())?;
-    preparation.work(0)?;
-    Ok(())
-}
-
-#[implements("FR-940-AC-67", "FR-940-AC-39")]
-pub(super) fn identity(
-    ids: &std::collections::HashMap<NodeKey, &CheckedNodeId>,
-    key: &NodeKey,
-    preparation: &mut InputPreparation<'_>,
-) -> Result<(), InputPreparationFailure> {
-    crate::wire_id::admit_node_key_comparisons_native(key, ids.len(), preparation)?;
-    preparation.work(1 + ids.len() as u128)?;
-    preparation.storage(2, 0)?;
-    reserve(preparation, 256 + 2 * std::mem::size_of::<usize>())?;
-    Ok(())
-}
-
-#[implements("FR-940-AC-67", "FR-940-AC-39")]
 pub(super) fn room<T>(
     values: &mut Vec<T>,
     preparation: &mut InputPreparation<'_>,
@@ -83,3 +52,294 @@ pub(super) fn room<T>(
     }
     Ok(())
 }
+
+use super::preparation::native_type::{InputLoan, NativeTypePreparation, NativeTypeProvision};
+use std::cell::RefCell;
+
+pub(crate) trait NativeLookup: NativeTypeProvision {
+    fn entries<'p>(
+        &self,
+        admitted: &'p CheckedPackageV2,
+        graph: &WireGraph,
+    ) -> Result<Vec<(NodeKey, &'p CheckedNodeId)>, InputPreparationFailure>;
+    fn graph(&self, admitted: &CheckedPackageV2) -> Result<WireGraph, InputPreparationFailure>;
+    fn dependency_room<'p>(
+        &self,
+        dependencies: &mut Vec<WireIndex<'p>>,
+    ) -> Result<(), InputPreparationFailure>;
+    fn lookup_node<'p>(
+        &self,
+        admitted: &'p CheckedPackageV2,
+        id: &CheckedNodeId,
+    ) -> Option<&'p CheckedSemanticNodeV2>;
+    fn id<'p>(
+        &self,
+        entries: &[(NodeKey, &'p CheckedNodeId)],
+        key: &NodeKey,
+    ) -> Option<&'p CheckedNodeId>;
+    fn function_named<'p>(
+        &self,
+        admitted: &'p CheckedPackageV2,
+        name: &str,
+    ) -> Option<&'p CheckedSemanticNodeV2>;
+}
+
+/// A synchronous loan of the existing invocation, including its first failure.
+/// It owns no index, allowance, semantic result or retained-backing ledger.
+pub(crate) struct LookupPreparation<'ctx, 'input, 'budget> {
+    preparation: &'ctx RefCell<&'input mut InputPreparation<'budget>>,
+    failure: RefCell<Option<InputPreparationFailure>>,
+}
+
+impl<'ctx, 'input, 'budget> LookupPreparation<'ctx, 'input, 'budget> {
+    pub(crate) fn new(preparation: &'ctx RefCell<&'input mut InputPreparation<'budget>>) -> Self {
+        Self {
+            preparation,
+            failure: RefCell::new(None),
+        }
+    }
+
+    pub(crate) fn take_failure(&self) -> Option<InputPreparationFailure> {
+        self.failure.borrow_mut().take()
+    }
+
+    fn types(&self) -> NativeTypePreparation<'_> {
+        NativeTypePreparation::borrowed(self, &self.failure)
+    }
+}
+
+impl InputLoan for LookupPreparation<'_, '_, '_> {
+    fn run(
+        &self,
+        visit: &mut dyn FnMut(&mut InputPreparation<'_>) -> Result<(), InputPreparationFailure>,
+    ) -> Result<(), InputPreparationFailure> {
+        visit(&mut self.preparation.borrow_mut())
+    }
+}
+
+impl NativeLookup for LookupPreparation<'_, '_, '_> {
+    fn entries<'p>(
+        &self,
+        admitted: &'p CheckedPackageV2,
+        graph: &WireGraph,
+    ) -> Result<Vec<(NodeKey, &'p CheckedNodeId)>, InputPreparationFailure> {
+        // Keep each original raw-ID association and validate every original
+        // scoped key as before. A linear index needs no duplicate hash table
+        // or speculative all-entry comparisons during insertion.
+        let mut preparation = self.preparation.borrow_mut();
+        let mut entries = Vec::new();
+        for node in &admitted.resolved_graph().nodes {
+            preparation.work(1)?;
+            let key = graph.try_key_native(&node.node_id, &mut **preparation)?;
+            room(&mut entries, &mut preparation)?;
+            preparation.storage(1, 0)?;
+            entries.push((key, &node.node_id));
+        }
+        Ok(entries)
+    }
+
+    fn graph(&self, admitted: &CheckedPackageV2) -> Result<WireGraph, InputPreparationFailure> {
+        let original = admitted.resolved_graph();
+        WireGraph::try_with_operand_rows_native(
+            original.nodes.iter().map(|node| &node.node_id),
+            &original.operand_rows,
+            &mut **self.preparation.borrow_mut(),
+        )
+        .map_err(Into::into)
+    }
+
+    fn dependency_room<'p>(
+        &self,
+        dependencies: &mut Vec<WireIndex<'p>>,
+    ) -> Result<(), InputPreparationFailure> {
+        room(dependencies, &mut self.preparation.borrow_mut())
+    }
+
+    fn lookup_node<'p>(
+        &self,
+        admitted: &'p CheckedPackageV2,
+        id: &CheckedNodeId,
+    ) -> Option<&'p CheckedSemanticNodeV2> {
+        self.types()
+            .apply(|preparation| {
+                let mut selected = None;
+                // The old raw-ID map kept the last original row for a duplicate.
+                // Canonical equivalence alone never establishes raw membership.
+                for node in &admitted.resolved_graph().nodes {
+                    preparation.work(1)?;
+                    if crate::wire_id::compare_node_ids_native(&node.node_id, id, preparation)?
+                        .is_eq()
+                    {
+                        selected = Some(node);
+                    }
+                }
+                if selected.is_some() {
+                    preparation.storage(1, 0)?;
+                }
+                Ok(selected)
+            })
+            .ok()
+            .flatten()
+    }
+
+    fn id<'p>(
+        &self,
+        entries: &[(NodeKey, &'p CheckedNodeId)],
+        key: &NodeKey,
+    ) -> Option<&'p CheckedNodeId> {
+        self.types()
+            .apply(|preparation| {
+                // Original insertion order and reverse search preserve the old
+                // inverse map's last-row choice, including equal canonical keys.
+                for (original, id) in entries.iter().rev() {
+                    preparation.work(1)?;
+                    crate::wire_id::admit_node_key_comparisons_native(original, 1, preparation)?;
+                    crate::wire_id::admit_node_key_comparisons_native(key, 1, preparation)?;
+                    preparation.work(0)?;
+                    let same = original == key;
+                    preparation.work(0)?;
+                    if same {
+                        preparation.storage(1, 0)?;
+                        return Ok(Some(*id));
+                    }
+                }
+                Ok(None)
+            })
+            .ok()
+            .flatten()
+    }
+
+    fn function_named<'p>(
+        &self,
+        admitted: &'p CheckedPackageV2,
+        name: &str,
+    ) -> Option<&'p CheckedSemanticNodeV2> {
+        self.types()
+            .apply(|preparation| {
+                let mut selected: Option<&CheckedSemanticNodeV2> = None;
+                for node in &admitted.resolved_graph().nodes {
+                    preparation.work(1)?;
+                    let Some(declaration) = &node.declaration else {
+                        continue;
+                    };
+                    if declaration.qualified_name.len() != 1 {
+                        continue;
+                    }
+                    preparation
+                        .work(name.len() as u128 + declaration.qualified_name[0].len() as u128)?;
+                    if declaration.qualified_name[0].as_ref() == name
+                        && admitted.node_kind_with_budget(
+                            &node.node_id,
+                            preparation,
+                            NativeJoinLocus {
+                                source: NativeJoinLocusSource::Package,
+                                form: "probability-expression-index",
+                            },
+                        )? == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
+                    {
+                        let earlier = match selected {
+                            Some(original) => crate::wire_id::compare_node_ids_native(
+                                &node.node_id,
+                                &original.node_id,
+                                preparation,
+                            )?
+                            .is_gt(),
+                            None => false,
+                        };
+                        if !earlier {
+                            selected = Some(node);
+                        }
+                    }
+                }
+                if selected.is_some() {
+                    preparation.storage(1, 0)?;
+                }
+                Ok(selected)
+            })
+            .ok()
+            .flatten()
+    }
+}
+
+impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
+    fn node<'p>(
+        &self,
+        package: &'p CheckedPackageV2,
+        id: &CheckedNodeId,
+    ) -> Result<Option<&'p CheckedSemanticNodeV2>, TypeError> {
+        let node = self.lookup_node(package, id);
+        if self.failure.borrow().is_some() {
+            Err(TypeError::Preparation)
+        } else {
+            Ok(node)
+        }
+    }
+    fn work(&self, units: usize) -> Result<(), TypeError> {
+        self.types().work(units)
+    }
+    fn storage(&self, units: usize, bytes: usize) -> Result<(), TypeError> {
+        self.types().storage(units, bytes)
+    }
+    fn permit(&self, bytes: usize) -> Result<(), TypeError> {
+        self.types().permit(bytes)
+    }
+    fn allocation(
+        &self,
+        result: Result<(), std::collections::TryReserveError>,
+    ) -> Result<(), TypeError> {
+        self.types().allocation(result)
+    }
+    fn overflow(&self) {
+        self.types().overflow();
+    }
+    fn compare_ids(
+        &self,
+        left: &CheckedNodeId,
+        right: &CheckedNodeId,
+    ) -> Result<std::cmp::Ordering, TypeError> {
+        self.types().compare_ids(left, right)
+    }
+    fn key(&self, graph: &WireGraph, id: &CheckedNodeId) -> Result<NodeKey, TypeError> {
+        self.types().key(graph, id)
+    }
+    fn literal_read<'a>(
+        &self,
+        term: &'a CheckedTerm,
+    ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, TypeError> {
+        self.types().literal_read(term)
+    }
+    fn kind(
+        &self,
+        package: &CheckedPackageV2,
+        id: &CheckedNodeId,
+    ) -> Result<Option<CheckedNodeKind>, TypeError> {
+        self.types().kind(package, id)
+    }
+    fn copy_type(&self, value: &ValueType) -> Result<ValueType, TypeError> {
+        self.types().copy_type(value)
+    }
+    fn copy_effective(
+        &self,
+        value: &filament_exact::EffectiveId,
+    ) -> Result<filament_exact::EffectiveId, TypeError> {
+        self.types().copy_effective(value)
+    }
+    fn copy_unit(
+        &self,
+        value: &filament_exact::UnitId,
+    ) -> Result<filament_exact::UnitId, TypeError> {
+        self.types().copy_unit(value)
+    }
+    fn copy_node(&self, value: &NodeKey) -> Result<NodeKey, TypeError> {
+        self.types().copy_node(value)
+    }
+    fn growth(&self, length: usize, capacity: usize, width: usize) -> Result<usize, TypeError> {
+        self.types().growth(length, capacity, width)
+    }
+    fn parse_integer(&self, text: &str) -> Result<Option<filament_exact::Integer>, TypeError> {
+        self.types().parse_integer(text)
+    }
+}
+
+#[cfg(test)]
+mod tests;

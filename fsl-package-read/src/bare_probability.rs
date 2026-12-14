@@ -947,6 +947,9 @@ impl BarePackage<'_> {
             keys.push(key);
         }
         let (_, identities) = self.witness()?;
+        let lookup = context.map(|context| {
+            crate::reader_protocol_projection::LookupPreparation::new(&context.preparation)
+        });
         let walker = match context {
             Some(context) => BareWalker::new_with_retained_graph(
                 self.package(),
@@ -955,7 +958,9 @@ impl BarePackage<'_> {
                 self.exact_type_projections(),
                 self.dependency_views(),
                 context.keys,
-                &mut **context.preparation.borrow_mut(),
+                lookup
+                    .as_ref()
+                    .expect("the native context retains its lookup loan"),
             )
             .map_err(ProbabilityReadFailure::Preparation)?,
             None => BareWalker::new(
@@ -968,15 +973,17 @@ impl BarePackage<'_> {
             .map_err(|error| BareSelectionFailure::from(SlotSelectionFailure::Fault(error)))?,
         }
         .with_populations(self);
-        let projection = walker
-            .project_term(
-                predicate,
-                &keys,
-                filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
-                    name: format!("probabilistic {declaration_index} expression 0"),
-                },
-            )
-            .map_err(walk_failure)?;
+        let projection = walker.project_term(
+            predicate,
+            &keys,
+            filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
+                name: format!("probabilistic {declaration_index} expression 0"),
+            },
+        );
+        if let Some(original) = lookup.as_ref().and_then(|lookup| lookup.take_failure()) {
+            return Err(ProbabilityReadFailure::Preparation(original));
+        }
+        let projection = projection.map_err(walk_failure)?;
         let world = self.world()?;
         if projection.has_unrepresented_types(world.types()) {
             return Err(BareSelectionFailure::Unsupported(Box::new(
