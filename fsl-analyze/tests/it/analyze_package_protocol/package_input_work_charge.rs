@@ -64,15 +64,7 @@ impl CheckedTraversalBudget for Recording<'_> {
     }
 }
 
-fn run(
-    package: &CheckedPackageV2,
-    original: &mut NativeJoinBudget,
-    cancel: &Cancel,
-) -> (
-    Result<WireGraph, NativeWireGraphError<CheckedTraversalBudgetError>>,
-    Option<Boundary>,
-    Option<Boundary>,
-) {
+fn prior(original: &mut NativeJoinBudget) {
     original
         .accounted_charge(
             NativeJoinChargeKind::Work,
@@ -83,6 +75,17 @@ fn run(
             },
         )
         .expect("the original prior sibling is funded");
+}
+
+fn run(
+    package: &CheckedPackageV2,
+    original: &mut NativeJoinBudget,
+    cancel: &Cancel,
+) -> (
+    Result<WireGraph, NativeWireGraphError<CheckedTraversalBudgetError>>,
+    Option<Boundary>,
+    Option<Boundary>,
+) {
     let mut recording = Recording {
         original: CheckedNativeTraversalBudget::new(original, cancel),
         last_work: None,
@@ -102,6 +105,7 @@ fn run(
 fn small_protocol_input_graph_keeps_its_exact_original_native_charge() {
     with_protocol(|package| {
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        prior(&mut original);
         let (result, work, storage) = run(package, &mut original, &Cancel::new());
         let graph = result.expect("the complete original graph is funded");
         let need = original.consumed();
@@ -112,6 +116,7 @@ fn small_protocol_input_graph_keeps_its_exact_original_native_charge() {
             need.storage
         );
         let mut exact = NativeJoinBudget::new(need.work, need.storage);
+        prior(&mut exact);
         let (result, _, _) = run(package, &mut exact, &Cancel::new());
         assert_eq!(result.unwrap().keys(), graph.keys());
         assert_eq!(exact.consumed(), need);
@@ -124,6 +129,7 @@ fn small_protocol_input_graph_keeps_its_exact_original_native_charge() {
                 NativeJoinChargeKind::Storage => (need.work, need.storage - 1),
             };
             let mut short = NativeJoinBudget::new(work, storage);
+            prior(&mut short);
             let (result, _, _) = run(package, &mut short, &Cancel::new());
             let Err(NativeWireGraphError::Funding(CheckedTraversalBudgetError::Exhausted {
                 denied,
@@ -143,8 +149,8 @@ fn small_protocol_input_graph_keeps_its_exact_original_native_charge() {
                     NativeJoinChargeKind::Storage => storage,
                 }
             );
-            let failure = fsl_package_read::input_preparation::InputPreparationFailure::Stop(
-                fsl_package_read::input_preparation::InputPreparationStop::Native(
+            let failure = fsl_package::input_preparation::InputPreparationFailure::Stop(
+                fsl_package::input_preparation::InputPreparationStop::Native(
                     CheckedTraversalBudgetError::Exhausted {
                         denied,
                         bound,
@@ -169,8 +175,9 @@ fn small_protocol_input_graph_keeps_its_exact_original_native_charge() {
 fn small_protocol_input_graph_preserves_original_cancellation_before_work() {
     with_protocol(|package| {
         let cancel = Cancel::new();
-        cancel.cancel(CancelCause::Deadline);
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        prior(&mut original);
+        cancel.cancel(CancelCause::Deadline);
         let (result, _, _) = run(package, &mut original, &cancel);
         assert!(
             matches!(result, Err(NativeWireGraphError::Funding(
