@@ -3074,7 +3074,7 @@ impl<'a> ModelSystem<'a> {
         identity: &str,
     ) -> Result<Self, AdmissionFailure> {
         if request.input.model_selections.len() > 1 {
-            Self::over_model_of(request, identity, true)
+            Self::over_model_of(request, identity, true, None)
         } else {
             Self::new(request)
         }
@@ -3093,7 +3093,20 @@ impl<'a> ModelSystem<'a> {
         request: ModelSimulationRequest<'a>,
         model: &str,
     ) -> Result<Self, AdmissionFailure> {
-        Self::over_model_of(request, model, false)
+        Self::over_model_of(request, model, false, None)
+    }
+
+    /// [`Self::over_model`] with the original caller cancellation supplied to
+    /// native admission and reward evaluation, as in [`Self::new_with_cancel`].
+    ///
+    /// # Errors
+    /// Preserves the selected model's native admission failures and cancellation.
+    pub fn over_model_with_cancel(
+        request: ModelSimulationRequest<'a>,
+        model: &str,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::over_model_of(request, model, false, Some(cancel))
     }
 
     /// [`Self::over_model`], skipping each universe of a population that
@@ -3106,6 +3119,7 @@ impl<'a> ModelSystem<'a> {
         mut request: ModelSimulationRequest<'a>,
         model: &str,
         skip_other_models: bool,
+        cancel: Option<&filament_exact::Cancel>,
     ) -> Result<Self, AdmissionFailure> {
         let selected: Vec<_> = request
             .input
@@ -3140,7 +3154,7 @@ impl<'a> ModelSystem<'a> {
         Self::over(
             request,
             fsl_semantics::model::observation::ModelSelections::new(&selected, sources),
-            None,
+            cancel,
             others.as_ref(),
         )
     }

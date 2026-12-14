@@ -219,6 +219,15 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
             ),
             "{settled:?}"
         );
+        let mut foreign = smt_request(request);
+        foreign.concrete.initial = vec![world.abstract_initial()];
+        let checked = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
+            &foreign, payload.initial_state, &payload, &cancel,
+        );
+        assert!(
+            matches!(checked, Err(fsl_replay::ReplayRefusal::Admission(_))),
+            "{checked:?}"
+        );
         let selected = smt_request(request);
         cancel.cancel(filament_exact::CancelCause::Requested);
         let settled = settle(

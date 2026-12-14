@@ -871,13 +871,15 @@ pub fn replay_initial_refinement_query(
     }
     let refinement = fsl_semantics::source::SourceRefinement::new(declaration, facts);
     request.with_certificate_request(|selected| {
-        let concrete = fsl_eval::simulation::model::ModelSystem::new_with_cancel(
+        let concrete = fsl_eval::simulation::model::ModelSystem::over_model_with_cancel(
             selected.concrete.simulation.clone(),
+            &facts.concrete_model_selection().identity,
             cancel,
         )
         .map_err(ReplayRefusal::Admission)?;
-        let abstract_system = fsl_eval::simulation::model::ModelSystem::new_with_cancel(
+        let abstract_system = fsl_eval::simulation::model::ModelSystem::over_model_with_cancel(
             selected.abstract_.simulation.clone(),
+            &facts.abstract_model_selection().identity,
             cancel,
         )
         .map_err(ReplayRefusal::Admission)?;
