@@ -64,6 +64,9 @@ pub mod parse;
 pub mod parse_bytes;
 #[cfg(feature = "property-generators")]
 pub mod prop;
+// Fuzz-only harness: the `protocol_source` fuzz target and `fsl-replay`'s
+// protocol round-trip tests enable it through `test-support`.
+#[cfg(any(feature = "test-support", test))]
 pub mod protocol_source;
 pub mod recursion;
 pub mod request_intake;

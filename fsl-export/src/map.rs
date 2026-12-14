@@ -23,6 +23,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod hybrid;
 
+/// The construct marker of a hyperproperty obligation. No mapper lowers a
+/// hyperproperty yet, so a requested one stops the export with the typed
+/// capability refusal at its node (FSpec FR-811 "Decision").
+pub(crate) const HYPERPROPERTY: &str = "claim/hyperproperty";
+
 /// One authored clause of the program an obligation name may resolve to.
 pub struct ClauseFact {
     /// Authored clause name.
@@ -58,6 +63,12 @@ impl ClauseFact {
             population_bounds,
         }
     }
+
+    /// Whether the clause is a hyperproperty obligation.
+    #[ix_trace_rs::string_edge]
+    pub(crate) fn is_hyperproperty(&self) -> bool {
+        self.construct == HYPERPROPERTY
+    }
 }
 
 /// One authored population bound selected by an obligation.
@@ -92,6 +103,7 @@ impl PopulationBound {
 
 /// Resolve export obligations from the admitted V2 package's name rows.
 /// No source program is read or compiled on this route.
+#[implements("FSpec-FR-121-AC-1")]
 pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
     let nodes = &package.resolved_graph().nodes;
     let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id))
@@ -124,7 +136,7 @@ pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
             }
             Some(filament_contract_model::CheckedNodeKind::Claim(
                 filament_contract_model::ClaimForm::Hyperproperty,
-            )) => (Some(key), "temporal/temporal_clause"),
+            )) => (Some(key), HYPERPROPERTY),
             _ => (None, "claim"),
         };
         clauses.push(ClauseFact {
@@ -568,8 +580,10 @@ impl<'a> Graph<'a> {
 ///
 /// # Errors
 ///
-/// A mapper failure when the package does not read as the mapper expects.
+/// A mapper failure when the package does not read as the mapper expects,
+/// or when an obligation the target states has no record or no region.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-121-AC-1", "FSpec-FR-121-AC-3", "FSpec-FR-811-AC-7")]
 pub fn map_package(
     package: &CheckedPackageV2,
     identity: &str,
@@ -587,22 +601,26 @@ pub fn map_package(
         work: 0,
     };
     let mut charged = BTreeSet::new();
-    let mut records = Vec::with_capacity(selection.obligations.len());
+    // One slot per requested name, in request order. The slot of an
+    // obligation the target can state stays empty until lowering gives it
+    // its disposition and regions; no record is assumed `preserved`.
+    let mut slots: Vec<Option<Record>> = Vec::with_capacity(selection.obligations.len());
     let mut unlowered = None;
     let mut lowerable: Vec<(String, usize, usize)> = Vec::new();
+    let mut unrepresented: Vec<String> = Vec::new();
     for name in selection.obligations {
         let Some((clause, key)) = clauses
             .iter()
             .find(|clause| &clause.name == name)
             .and_then(|clause| clause.obligation.as_ref().map(|key| (clause, key)))
         else {
-            records.push(Record {
+            slots.push(Some(Record {
                 obligation: name.clone(),
                 disposition: Disposition::Refused,
                 conditions: Vec::new(),
                 causes: vec![json!({"kind": "not-an-obligation", "name": name})],
                 regions: Vec::new(),
-            });
+            }));
             continue;
         };
         let root = *graph
@@ -618,54 +636,61 @@ pub fn map_package(
                 }
             }
         }
-        let flows = graph.flows(&closure)?;
-        if flows.is_empty() {
-            if matches!(
-                clause.construct,
-                "state/state_clause" | "temporal/temporal_clause"
-            ) {
-                if clause.bounded && clause.population_bounds.is_empty() {
-                    if unlowered.is_none() {
-                        unlowered = Some(graph.unlowered(
-                            name,
-                            root,
-                            Some("model/bound"),
-                            "a `bound` declaration bounds the population, and this build does not lower population bounds",
-                            false,
-                        )?);
-                    }
-                } else {
-                    lowerable.push((name.clone(), root, records.len()));
-                }
-                records.push(Record {
-                    obligation: name.clone(),
-                    disposition: Disposition::Preserved,
-                    conditions: Vec::new(),
-                    causes: Vec::new(),
-                    regions: Vec::new(),
-                });
-            } else {
-                if unlowered.is_none() {
-                    unlowered =
-                        Some(graph.unlowered(name, root, Some(clause.construct), "", false)?);
-                }
+        let index = slots.len();
+        slots.push(None);
+        if clause.construct == HYPERPROPERTY {
+            if unlowered.is_none() {
+                unlowered = Some(graph.unlowered(
+                    name,
+                    root,
+                    None,
+                    "this build does not lower hyperproperties",
+                    false,
+                )?);
             }
             continue;
         }
-        records.push(Record {
-            obligation: name.clone(),
-            disposition: Disposition::Unrepresented,
-            conditions: Vec::new(),
-            causes: flows
-                .into_iter()
-                .map(|position| graph.cause(selection.target, position))
-                .collect::<Result<_>>()?,
-            regions: Vec::new(),
-        });
+        let flows = graph.flows(&closure)?;
+        if !flows.is_empty() {
+            if let Some(slot) = slots.last_mut() {
+                *slot = Some(Record {
+                    obligation: name.clone(),
+                    disposition: Disposition::Unrepresented,
+                    conditions: Vec::new(),
+                    causes: flows
+                        .into_iter()
+                        .map(|position| graph.cause(selection.target, position))
+                        .collect::<Result<_>>()?,
+                    regions: Vec::new(),
+                });
+            }
+            unrepresented.push(name.clone());
+            continue;
+        }
+        if !matches!(
+            clause.construct,
+            "state/state_clause" | "temporal/temporal_clause"
+        ) {
+            if unlowered.is_none() {
+                unlowered = Some(graph.unlowered(name, root, Some(clause.construct), "", false)?);
+            }
+        } else if clause.bounded && clause.population_bounds.is_empty() {
+            if unlowered.is_none() {
+                unlowered = Some(graph.unlowered(
+                    name,
+                    root,
+                    Some("model/bound"),
+                    "a `bound` declaration bounds the population, and this build does not lower population bounds",
+                    false,
+                )?);
+            }
+        } else {
+            lowerable.push((name.clone(), root, index));
+        }
     }
     let module = module_name(identity);
     let mut lowered = None;
-    if let Some((first, _, _)) = lowerable.first() {
+    if unlowered.is_none() && !lowerable.is_empty() {
         let wanted: Vec<(String, usize)> = lowerable
             .iter()
             .map(|(name, root, _)| (name.clone(), *root))
@@ -686,88 +711,184 @@ pub fn map_package(
             &wanted,
             &population_bounds,
         ) {
-            Ok(done) => {
+            Ok(mut done) => {
                 for (name, _, index) in &lowerable {
-                    if let Some(record) = records.get_mut(*index) {
-                        record.regions = done.regions.get(name).cloned().unwrap_or_default();
-                        if let Some(condition) = done.conditions.get(name) {
-                            record.disposition = Disposition::Conditional;
-                            record.conditions.extend(condition.iter().cloned());
-                        }
-                    }
+                    let conditions = done.conditions.remove(name).unwrap_or_default();
+                    let Some(slot) = slots.get_mut(*index) else {
+                        continue;
+                    };
+                    *slot = Some(Record {
+                        obligation: name.clone(),
+                        disposition: if conditions.is_empty() {
+                            Disposition::Preserved
+                        } else {
+                            Disposition::Conditional
+                        },
+                        conditions,
+                        causes: Vec::new(),
+                        regions: done.regions.remove(name).unwrap_or_default(),
+                    });
                 }
                 lowered = Some(done);
             }
             Err(refusal) => {
-                if unlowered.is_none() {
-                    let obligation = refusal.obligation.unwrap_or_else(|| first.clone());
-                    let at = refusal.node.or_else(|| {
-                        lowerable
-                            .iter()
-                            .find(|(name, _, _)| *name == obligation)
-                            .map(|(_, root, _)| *root)
-                    });
-                    let fault = refusal.construct == "checked package";
-                    unlowered = Some(graph.unlowered(
-                        &obligation,
-                        at.unwrap_or_default(),
-                        refusal.node.is_none().then_some(refusal.construct.as_str()),
-                        &refusal.detail,
-                        fault,
-                    )?);
-                }
+                let obligation = match refusal.obligation {
+                    Some(obligation) => obligation,
+                    None => lowerable
+                        .first()
+                        .map(|(name, _, _)| name.clone())
+                        .ok_or_else(|| internal("a lowering refusal has no obligation"))?,
+                };
+                let at = refusal.node.or_else(|| {
+                    lowerable
+                        .iter()
+                        .find(|(name, _, _)| *name == obligation)
+                        .map(|(_, root, _)| *root)
+                });
+                let fault = refusal.construct == "checked package";
+                unlowered = Some(graph.unlowered(
+                    &obligation,
+                    at.unwrap_or_default(),
+                    refusal.node.is_none().then_some(refusal.construct.as_str()),
+                    &refusal.detail,
+                    fault,
+                )?);
             }
         }
     }
-    let (text, name_map, regions_written) = match lowered {
-        Some(done) => (done.text, done.name_map, done.definitions as u64),
-        None => match hybrid_mode_skeleton(
+    let mut skeleton = None;
+    if unlowered.is_none() && !unrepresented.is_empty() {
+        match hybrid_mode_skeleton(
             &graph,
             clauses,
-            &selection.obligations,
+            &unrepresented,
             selection.target,
-            &module,
+            lowered.is_some(),
         )? {
-            hybrid::Skeleton::Assembled(text, name_map, definitions) => {
-                (text, name_map, definitions)
+            hybrid::Skeleton::Assembled(body) => skeleton = Some(body),
+            hybrid::Skeleton::Unlowered(refusal) => unlowered = Some(refusal),
+            hybrid::Skeleton::Absent => {
+                let name = unrepresented
+                    .first()
+                    .ok_or_else(|| internal("an unrepresented obligation has no name"))?;
+                let root = clauses
+                    .iter()
+                    .find(|clause| &clause.name == name)
+                    .and_then(|clause| clause.obligation.as_ref())
+                    .and_then(|key| graph.by_key.get(key).copied())
+                    .ok_or_else(|| internal("an unrepresented obligation has no clause node"))?;
+                unlowered = Some(graph.unlowered(
+                    name,
+                    root,
+                    None,
+                    "this build writes the representable skeleton of exactly one hybrid model per export",
+                    false,
+                )?);
             }
-            hybrid::Skeleton::Unlowered(refusal) => {
-                unlowered = Some(refusal);
-                (String::new(), Vec::new(), 0)
+        }
+    }
+    if unlowered.is_some() {
+        return Ok(Mapped::Assembled {
+            text: String::new(),
+            name_map: Vec::new(),
+            records: slots.into_iter().flatten().collect(),
+            unlowered,
+            work: meter.work,
+            regions_written: 0,
+        });
+    }
+    let mut records = settle(slots)?;
+    let (text, name_map, regions_written) = match (lowered, skeleton) {
+        (Some(done), None) => (done.text, done.name_map, count(done.definitions)?),
+        (None, Some(body)) => body.module(&module)?,
+        (Some(done), Some(body)) => {
+            let mut shift = 0;
+            let overflow = || internal("a joined output region overflows");
+            let joined = body.join(
+                (done.text, done.name_map, count(done.definitions)?),
+                &mut shift,
+            )?;
+            for record in &mut records {
+                for region in &mut record.regions {
+                    *region = (
+                        region.0.checked_add(shift).ok_or_else(overflow)?,
+                        region.1.checked_add(shift).ok_or_else(overflow)?,
+                    );
+                }
             }
-            hybrid::Skeleton::Absent => (
-                match selection.target {
-                    Target::Tla => format!("---- MODULE {module} ----\n====\n"),
-                    Target::Lean => format!("namespace {module}\nend {module}\n"),
-                },
-                Vec::new(),
-                0,
-            ),
-        },
+            joined
+        }
+        (None, None) => {
+            if records
+                .iter()
+                .any(|record| record.disposition != Disposition::Refused)
+            {
+                return Err(internal("an obligation the export states has no output"));
+            }
+            // FSpec FR-811: a module with no definitions only when no
+            // requested name resolves to an obligation.
+            let text = match selection.target {
+                Target::Tla => format!("---- MODULE {module} ----\n====\n"),
+                Target::Lean => format!("namespace {module}\nend {module}\n"),
+            };
+            (text, Vec::new(), 0)
+        }
     };
     Ok(Mapped::Assembled {
         text,
         name_map,
         records,
-        unlowered,
+        unlowered: None,
         work: meter.work,
         regions_written,
     })
 }
 
+/// The definition count of a lowered module, as the outcome reports it.
+fn count(definitions: usize) -> Result<u64> {
+    u64::try_from(definitions).map_err(|_| internal("too many export definitions"))
+}
+
+/// FSpec FR-121: every requested name has exactly one record, and every
+/// `preserved` or `conditional` record claims at least one output region. A
+/// mapper that leaves a slot empty or writes no region for an obligation it
+/// states fails (FR-817 exit `30`) rather than assembling a package that
+/// omits the obligation.
+#[implements("FSpec-FR-121-AC-1", "FSpec-FR-121-AC-2", "FSpec-FR-121-AC-3")]
+fn settle(slots: Vec<Option<Record>>) -> Result<Vec<Record>> {
+    slots
+        .into_iter()
+        .map(|slot| {
+            let record = slot.ok_or_else(|| internal("a requested obligation has no record"))?;
+            if matches!(
+                record.disposition,
+                Disposition::Preserved | Disposition::Conditional
+            ) && record.regions.is_empty()
+            {
+                return Err(ExportError::Mapper {
+                    construct: record.obligation.clone(),
+                    reason: format!(
+                        "the mapper wrote no output region for the {} obligation",
+                        record.disposition.name()
+                    ),
+                });
+            }
+            Ok(record)
+        })
+        .collect()
+}
+
 /// Keep the selected hybrid's discrete model when its flow-dependent claim
-/// is unrepresented.
+/// is unrepresented, under either target, and beside the module of the
+/// other lowered obligations when `joined`.
 #[implements("FSpec-FR-811-AC-7", "FSpec-FR-812-AC-7", "FR-1035-AC-2")]
 fn hybrid_mode_skeleton(
     graph: &Graph<'_>,
     clauses: &[ClauseFact],
     requested: &[String],
     target: Target,
-    module: &str,
+    joined: bool,
 ) -> Result<hybrid::Skeleton> {
-    if target != Target::Tla {
-        return Ok(hybrid::Skeleton::Absent);
-    }
     let selected: BTreeSet<&str> = requested.iter().map(String::as_str).collect();
     let closure: BTreeSet<usize> = clauses
         .iter()
@@ -793,7 +914,15 @@ fn hybrid_mode_skeleton(
     let Some(&model_position) = model_positions.iter().next() else {
         return Ok(hybrid::Skeleton::Absent);
     };
-    hybrid::lower(graph, model_position, requested, module, &closure, clauses)
+    hybrid::lower(
+        graph,
+        model_position,
+        requested,
+        target,
+        joined,
+        &closure,
+        clauses,
+    )
 }
 
 /// Ensure a protocol-required temporal subject has the static role bindings
@@ -1096,6 +1225,45 @@ mod tests {
             path: vec![CheckedNodePathSegment::Name(name.into())],
             ordinal: 0,
         }
+    }
+
+    fn record(disposition: Disposition, regions: Vec<(usize, usize)>) -> Record {
+        Record {
+            obligation: "Bounded".to_owned(),
+            disposition,
+            conditions: Vec::new(),
+            causes: Vec::new(),
+            regions,
+        }
+    }
+
+    /// FSpec FR-121-AC-1/AC-3: a requested name left with no record, and a
+    /// `preserved` or `conditional` record with no output region, are mapper
+    /// failures, never an assembled record set; a stated record with its
+    /// region and an unrepresented record with none settle.
+    #[trace("FSpec-TC-154", "FSpec-FR-121-AC-3")]
+    #[trace("FSpec-TC-150", "FSpec-FR-121-AC-1")]
+    #[test]
+    fn an_obligation_with_no_record_or_no_region_fails_the_mapper() {
+        assert!(matches!(
+            settle(vec![
+                Some(record(Disposition::Preserved, vec![(0, 4)])),
+                None
+            ]),
+            Err(ExportError::Mapper { .. })
+        ));
+        for disposition in [Disposition::Preserved, Disposition::Conditional] {
+            assert!(matches!(
+                settle(vec![Some(record(disposition, Vec::new()))]),
+                Err(ExportError::Mapper { construct, .. }) if construct == "Bounded"
+            ));
+        }
+        let settled = settle(vec![
+            Some(record(Disposition::Preserved, vec![(0, 4)])),
+            Some(record(Disposition::Unrepresented, Vec::new())),
+        ])
+        .expect("complete records settle");
+        assert_eq!(settled.len(), 2);
     }
 
     /// FR-356-AC-10: a 100,000-deep checked term whose innermost member

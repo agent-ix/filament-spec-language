@@ -1740,9 +1740,11 @@ fn the_counter_export_equals_its_golden_files() {
 
 /// FR-1018-AC-2, FSpec FR-818-AC-2: with TLC present its state count and
 /// verdict equal FSL's independent analyze run over the same counter; without
-/// it the oracle names the missing tool. Export itself reports no exploration.
+/// it the export refuses `tool-unavailable` naming `tlc` (FR-1015-AC-20).
+/// Export itself reports no exploration.
 #[test]
 #[trace("TC-2868", "FR-1018-AC-2")]
+#[trace("TC-3020", "FR-1015-AC-20")]
 #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
 fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
     let (analysis_exit, analysis) = counter_analysis();
@@ -1760,17 +1762,20 @@ fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
         Some("violation") => "violated",
         other => panic!("unexpected FSL result {other:?}: {fsl_item}"),
     };
-    let (_, value) = counter_export(json!({"profile": "filament.output.tla2/v1",
+    let (exit, value) = counter_export(json!({"profile": "filament.output.tla2/v1",
         "obligations": ["Bounded"], "observer": "tlc"}));
     assert!(value["export"].get("native").is_none(), "{value}");
+    if value["export"]["status"] == "refused" {
+        // FR-1015-AC-20: without TLC the export names the missing tool.
+        let refusal = &value["export"]["refusal"];
+        assert_eq!(refusal["cause"], "tool-unavailable", "{value}");
+        assert_eq!(refusal["tool"], "tlc", "{value}");
+        names(refusal, "tlc");
+        assert_eq!(exit, 21, "{value}");
+        return;
+    }
     let observer = &value["export"]["observer"];
-    assert!(observer.is_object(), "{value}");
     match observer["outcome"].as_str() {
-        Some("tool-not-found") => names(observer, "tlc not found"),
-        Some("tool-unavailable") => {
-            assert_eq!(observer["tool"], "tlc", "{value}");
-            names(observer, "accepted versions: none");
-        }
         Some("completed") => {
             assert_eq!(
                 observer["reachable_states"], fsl_states,

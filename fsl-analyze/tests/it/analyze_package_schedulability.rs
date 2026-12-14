@@ -559,3 +559,49 @@ fn caller_schedule_max_demand_points_bounds_both_routes() {
         )
         .is_err());
 }
+
+/// FR-248-AC-6: one source holding the schedulable `Pair3` (`PairOk`) and the
+/// missing `Pair4` (`PairFp`) settles each claim over its own task set on the
+/// source route and the package route alike: `PairOk` is proved `certified`,
+/// `PairFp` is refuted, and the two documents are equal.
+#[trace("FR-248-AC-6")]
+#[test]
+fn two_claims_over_two_task_sets_each_settle_over_their_own_on_both_routes() {
+    let source = "language \"ix:native\" edition \"1-draft\";\n\
+        profile t = \"filament.temporal.complete/v1\";\n\
+        dimension Time;\nunit ms : Time = rational(1, 1);\n\
+        taskset Pair3 {\n\
+        task a periodic 5 ms deadline 5 ms wcet 2 ms priority 1 lo;\n\
+        task b periodic 7 ms deadline 7 ms wcet 3 ms priority 2 lo;\n}\n\
+        taskset Pair4 {\n\
+        task a periodic 5 ms deadline 5 ms wcet 2 ms priority 1 lo;\n\
+        task b periodic 7 ms deadline 7 ms wcet 4 ms priority 2 lo;\n}\n\
+        schedulable PairOk on Pair3 under fixed_priority;\n\
+        schedulable PairFp on Pair4 under fixed_priority;\n";
+    let ws = Workspace::new("package-sched-two-claims");
+    let members = json!({"models": [], "items": [{"claim": "PairOk"}, {"claim": "PairFp"}]});
+    let path = request_over(&ws, source, &crate::counter::document(false), &[], members);
+    let sourced = analyze(&path);
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the request")).expect("request JSON");
+    let (selected, _) = package_selection(&ws, &request["request"]);
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove the source");
+    let document = json!({"format": "native-analyze/1", "request": selected});
+    let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
+    for run in [&sourced, &package] {
+        let document = run.document();
+        assert_eq!(label(&document["items"][0]), "proved", "{document}");
+        assert_eq!(
+            document["items"][0]["record"]["certification"], "certified",
+            "{document}"
+        );
+        assert_eq!(label(&document["items"][1]), "refuted", "{document}");
+    }
+    assert_eq!(
+        package.document(),
+        sourced.document(),
+        "{}",
+        package.document()
+    );
+    assert_eq!(package.exit, sourced.exit);
+}
