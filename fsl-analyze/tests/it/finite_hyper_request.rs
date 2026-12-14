@@ -334,15 +334,12 @@ fn duplicate_trace_retains_only_the_supplied_population_path() {
         ),
         file,
     );
-    let bytes_only =
-        crate::analyze_cli_support::native_with_search_controls(&ws, &path, None, None);
     let run = analyze(&path);
     assert_eq!(run.exit, 20, "{}", run.document());
-    for (document, expected) in [(bytes_only, Value::Null), (run.document(), json!(file))] {
+    let check = |document: Value, expected: Value| {
         let item = &document["items"][0];
         assert_eq!(item["record"]["result"], "declined", "{document}");
         assert_eq!(item["record"]["cause"]["code"], "invalid_runtime_input");
-        assert!(item["record"].get("diagnostic").is_none());
         assert_eq!(document["diagnostics"], json!([]));
         assert_eq!(
             item["diagnostics"],
@@ -353,7 +350,63 @@ fn duplicate_trace_retains_only_the_supplied_population_path() {
                     "pointer":"/traces/1/identity","object":null,"member":"identity"}
             }])
         );
+        assert_eq!(
+            item["record"]["diagnostic"],
+            json!({
+                "code":"invalid_runtime_input", "cause":"invalid-value",
+                "detail":{"path":"/traces/1/identity"}
+            })
+        );
+    };
+    check(run.document(), json!(file));
+    check(bytes_only(&path), Value::Null);
+}
+
+fn bytes_only(path: &std::path::Path) -> Value {
+    use fsl_analyze::analyze::document::{analyze_document, resolve_items, AnalyzeRun};
+    use fsl_analyze::analyze::{Engines, SourceProvision};
+    let input = fsl_command::command::prepare_analyze(path, Default::default())
+        .expect("native intake")
+        .into_input();
+    let model = crate::counter::document(false);
+    let source = input.source.source().text();
+    let package = crate::counter::package_from_text(&model, source);
+    let packages = fsl_model_intake::package_input([model.as_slice()]).expect("counter");
+    let binding = input.subject.binding(&packages, &input.documents);
+    let engines = Engines::fsl().expect("engines");
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry.register(descriptor.clone()).expect("registration");
     }
+    let selections = input.items.expect("explicit items");
+    let label = package.checker_record().source();
+    let items = resolve_items(
+        &package,
+        &input.subject,
+        Some(&selections),
+        &registry,
+        std::slice::from_ref(label),
+        &binding,
+        &input.limits,
+    );
+    analyze_document(
+        AnalyzeRun {
+            package: &package,
+            binding,
+            provision: SourceProvision::single(label, source.as_bytes()),
+            items,
+            engines: &engines,
+            limits: input.limits,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &selections,
+        },
+        &crate::analyze_cli_support::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("native result")
+    .0
 }
 
 /// FR-898-AC-5: a tuple missing an aligned state remains inconclusive.
