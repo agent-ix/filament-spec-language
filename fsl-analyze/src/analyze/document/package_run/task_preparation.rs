@@ -6,7 +6,7 @@ use ix_trace_rs::{implements, string_edge};
 #[implements("FR-940-AC-67", "FR-940-AC-76")]
 pub(super) fn refusal<'input>(
     input: Option<&'input PackageModelInput<'_>>,
-    reference_budget: &fsl_eval::simulation::model::ReferenceBudget,
+    reference_budget: &std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     declaration: &CheckedNodeId,
     ordinal: u64,
     cancel: &Cancel,
@@ -54,7 +54,7 @@ pub(super) fn refusal<'input>(
 #[string_edge]
 pub(super) fn selection<'input>(
     input: Option<&'input PackageModelInput<'_>>,
-    reference_budget: &fsl_eval::simulation::model::ReferenceBudget,
+    reference_budget: &std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     declaration: &CheckedNodeId,
     ordinal: u64,
     backend: Option<&str>,
