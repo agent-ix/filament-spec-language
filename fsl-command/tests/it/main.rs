@@ -3,6 +3,7 @@
 
 pub use fsl_command::render_sources;
 
+mod certification_default_sites;
 mod check_imports;
 mod check_source_identity;
 mod cli_contract;
