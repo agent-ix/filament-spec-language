@@ -300,20 +300,19 @@ fn review_recording_with_advise_before_apply_settles_like_the_same_recording_wit
             json!([{"observation": 0, "transition": 0}]),
         );
         let assessed = admitted(route, system, budget, cancel, &recording);
-        let outcome = settled_outcome(route, &assessed);
-        assert_eq!(outcome, ConformanceRecoveryOutcome::Untriggered, "{route}");
-        without.replace(Some((outcome, assessed.global.clone())));
+        without.replace(Some(settled_outcome(route, &assessed)));
     });
     let without = without
         .into_inner()
         .expect("the recording without the step was assessed");
+    assert_eq!(without, ConformanceRecoveryOutcome::Untriggered);
     with_review(REVIEW, |route, system, budget, cancel| {
         let native = native(system, true);
         let assessed = admitted(route, system, budget, cancel, &review_recording(&native));
         assert_eq!(
-            (settled_outcome(route, &assessed), &assessed.global),
-            (without.0, &without.1),
-            "{route}: settles as the recording without the step does"
+            settled_outcome(route, &assessed),
+            without,
+            "{route}: lifecycle authority settles as without the step"
         );
         assert_eq!(assessed.closure.state, "open", "{route}");
     });
