@@ -737,8 +737,17 @@ struct PendingReachability {
 #[derive(Clone, Debug)]
 struct PendingValueType {
     function: ApiKey,
+    /// The candidates of each outer `Option`/`Result` path, outermost first.
+    wrappers: Vec<Vec<Reference>>,
     candidates: Vec<Reference>,
-    wrapped: bool,
+}
+
+/// A declared return or field type: how many std wrappers surround which
+/// provider type.
+#[derive(Clone, Debug, Default)]
+struct ReturnShape {
+    depth: usize,
+    payload: Option<Reference>,
 }
 
 #[implements("FR-060-AC-11")]
@@ -817,16 +826,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             });
         }
     }
-    let wrapped_returns: BTreeSet<Reference> = pending_value_types
-        .iter()
-        .filter(|relation| relation.wrapped)
-        .map(|relation| Reference {
-            package: relation.function.package.clone(),
-            path: relation.function.path.split("::").map(str::to_owned).collect(),
-            glob: false,
-        })
-        .collect();
-    let value_types = resolve_value_types(&items, pending_value_types, &type_paths, &resolver);
+    let value_shapes = resolve_value_shapes(&items, pending_value_types, &type_paths, &resolver);
     for consumer in &packages {
         let mut aliases = consumer.dependencies.clone();
         aliases.extend(consumer.dev_dependencies.clone());
@@ -838,8 +838,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
-                &value_types,
-                &wrapped_returns,
+                &value_shapes,
                 &resolver,
             )?;
             for reference in source_uses
@@ -868,8 +867,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
-                &value_types,
-                &wrapped_returns,
+                &value_shapes,
                 &resolver,
             )?;
             for reference in source_uses {
@@ -986,18 +984,32 @@ fn gated_for_tests(items: &BTreeMap<ApiKey, ApiItem>, item: &ApiItem) -> bool {
 }
 
 #[implements("FR-060-AC-11")]
-fn resolve_value_types(
+fn resolve_value_shapes(
     items: &BTreeMap<ApiKey, ApiItem>,
     pending: Vec<PendingValueType>,
     type_paths: &BTreeSet<Reference>,
     resolver: &WorkspaceResolver<'_>,
-) -> BTreeMap<Reference, Vec<Reference>> {
-    let mut resolved = BTreeMap::<ApiKey, Reference>::new();
-    for relation in pending {
-        if let Some(return_type) = relation
-            .candidates
-            .into_iter()
+) -> BTreeMap<Reference, ReturnShape> {
+    let provider_type = |function: &ApiKey,
+                         candidates: &[Reference],
+                         kinds: &[&str]|
+     -> Option<Reference> {
+        let owner = function
+            .path
+            .rsplit_once("::")
+            .map(|(owner, _)| owner.to_owned());
+        candidates
+            .iter()
             .flat_map(|candidate| {
+                // `Self` is the declaring owner, inside that owner's impl only.
+                let candidate = match (&owner, candidate.path.last()) {
+                    (Some(owner), Some(last)) if last == "Self" => Reference {
+                        package: function.package.clone(),
+                        path: owner.split("::").map(str::to_owned).collect(),
+                        glob: false,
+                    },
+                    _ => candidate.clone(),
+                };
                 resolver
                     .resolve(&candidate.package, &candidate.path, UseNamespace::Type)
                     .targets
@@ -1013,15 +1025,36 @@ fn resolve_value_types(
                     && items.values().any(|item| {
                         item.key.package == candidate.package
                             && item.path == candidate.path
-                            && matches!(
-                                item.key.kind.as_str(),
-                                "struct" | "enum" | "union" | "type" | "reexport"
-                            )
+                            && kinds.contains(&item.key.kind.as_str())
                     })
             })
-        {
-            resolved.insert(relation.function, return_type);
+    };
+    let mut resolved = BTreeMap::<ApiKey, ReturnShape>::new();
+    for relation in pending {
+        let mut depth = 0;
+        let mut payload = None;
+        let mut stopped = false;
+        for layer in &relation.wrappers {
+            // A workspace `struct Result` is a provider type, not the std one.
+            if let Some(provider) = provider_type(
+                &relation.function,
+                layer,
+                &["struct", "enum", "union", "reexport"],
+            ) {
+                payload = Some(provider);
+                stopped = true;
+                break;
+            }
+            depth += 1;
         }
+        if !stopped {
+            payload = provider_type(
+                &relation.function,
+                &relation.candidates,
+                &["struct", "enum", "union", "type", "reexport"],
+            );
+        }
+        resolved.insert(relation.function, ReturnShape { depth, payload });
     }
     loop {
         let mut changed = false;
@@ -1029,8 +1062,8 @@ fn resolve_value_types(
             let Some(target) = &item.alias_of else {
                 continue;
             };
-            if let Some(return_type) = resolved.get(target).cloned() {
-                changed |= resolved.insert(item.key.clone(), return_type).is_none();
+            if let Some(shape) = resolved.get(target).cloned() {
+                changed |= resolved.insert(item.key.clone(), shape).is_none();
             }
         }
         if !changed {
@@ -1039,14 +1072,14 @@ fn resolve_value_types(
     }
     resolved
         .into_iter()
-        .map(|(function, return_type)| {
+        .map(|(function, shape)| {
             (
                 Reference {
                     package: function.package,
                     path: function.path.split("::").map(str::to_owned).collect(),
                     glob: false,
                 },
-                vec![return_type],
+                shape,
             )
         })
         .collect()
@@ -2532,19 +2565,34 @@ impl ExportCollector<'_> {
 
     #[implements("FR-060-AC-11")]
     fn relate_value_type(&mut self, function: ApiKey, ty: &syn::Type) {
-        let Some(path) = outer_type_path(ty) else {
-            return;
+        let mut wrappers = Vec::new();
+        let mut current = ty;
+        let candidates = loop {
+            let Some(path) = outer_type_path(current) else {
+                if wrappers.is_empty() {
+                    return;
+                }
+                break Vec::new();
+            };
+            let segments = path
+                .path
+                .segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect::<Vec<_>>();
+            let candidates = self.resolve_type_path(&segments);
+            match std_wrapper_argument(path) {
+                Some(argument) => {
+                    wrappers.push(candidates);
+                    current = argument;
+                }
+                None => break candidates,
+            }
         };
-        let segments = path
-            .path
-            .segments
-            .iter()
-            .map(|segment| segment.ident.to_string())
-            .collect::<Vec<_>>();
         self.pending_value_types.push(PendingValueType {
             function,
-            candidates: self.resolve_type_path(&segments),
-            wrapped: type_is_wrapper(ty),
+            wrappers,
+            candidates,
         });
     }
 
@@ -2612,12 +2660,20 @@ impl ExportCollector<'_> {
     }
 }
 
-/// Whether the outermost type is an `Option` or a `Result`, whose payload an
-/// adapter such as `unwrap` yields.
-fn type_is_wrapper(ty: &syn::Type) -> bool {
-    outer_type_path(ty)
-        .and_then(|path| path.path.segments.last())
-        .is_some_and(|segment| matches!(segment.ident.to_string().as_str(), "Option" | "Result"))
+/// The payload type of an `Option<T>` or `Result<T, E>` path, by name. Whether
+/// the path really is the std wrapper is decided where it is resolved.
+fn std_wrapper_argument(path: &syn::TypePath) -> Option<&syn::Type> {
+    let segment = path.path.segments.last()?;
+    if !matches!(segment.ident.to_string().as_str(), "Option" | "Result") {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+        return None;
+    };
+    arguments.args.iter().find_map(|argument| match argument {
+        syn::GenericArgument::Type(ty) => Some(ty),
+        _ => None,
+    })
 }
 
 fn outer_type_path(ty: &syn::Type) -> Option<&syn::TypePath> {
@@ -3183,8 +3239,7 @@ fn file_uses(
     type_paths: &BTreeSet<Reference>,
     item_index: &ItemIndex,
     trait_items_by_owner: &BTreeMap<Reference, Vec<Reference>>,
-    value_types: &BTreeMap<Reference, Vec<Reference>>,
-    wrapped_returns: &BTreeSet<Reference>,
+    value_shapes: &BTreeMap<Reference, ReturnShape>,
     resolver: &WorkspaceResolver<'_>,
 ) -> Result<BTreeSet<WorkspaceUse>, String> {
     let syntax = syntax_file(workspace_root, path)?;
@@ -3200,12 +3255,10 @@ fn file_uses(
         type_paths,
         item_index,
         trait_items_by_owner,
-        value_types,
-        wrapped_returns,
+        value_shapes,
         resolver,
         generic_types: Vec::new(),
         bindings: Vec::new(),
-        wrapped_names: Vec::new(),
         field_bindings: Vec::new(),
         local_types: Vec::new(),
         local_struct_fields: BTreeMap::new(),
@@ -3306,12 +3359,10 @@ struct UseVisitor<'a> {
     type_paths: &'a BTreeSet<Reference>,
     item_index: &'a ItemIndex,
     trait_items_by_owner: &'a BTreeMap<Reference, Vec<Reference>>,
-    value_types: &'a BTreeMap<Reference, Vec<Reference>>,
-    wrapped_returns: &'a BTreeSet<Reference>,
+    value_shapes: &'a BTreeMap<Reference, ReturnShape>,
     resolver: &'a WorkspaceResolver<'a>,
     generic_types: Vec<BTreeSet<String>>,
-    bindings: Vec<BTreeMap<String, Option<Reference>>>,
-    wrapped_names: Vec<BTreeMap<String, bool>>,
+    bindings: Vec<BTreeMap<String, Inferred>>,
     field_bindings: Vec<BTreeMap<String, Option<BTreeMap<String, Reference>>>>,
     local_types: Vec<BTreeMap<String, Option<String>>>,
     local_struct_fields: BTreeMap<String, BTreeMap<String, Reference>>,
@@ -3331,9 +3382,8 @@ impl UseVisitor<'_> {
                         &argument.pat,
                         None,
                         PatternValue {
-                            reference: self.resolve_type(&argument.ty),
+                            shape: self.shape_of_type(&argument.ty),
                             local_type: self.local_type_from_type(&argument.ty),
-                            wrapped: type_is_wrapper(&argument.ty),
                         },
                     );
                 }
@@ -3347,22 +3397,52 @@ impl UseVisitor<'_> {
         self.leave_scope();
     }
     #[implements("FR-060-AC-11")]
-    fn projected_type(&self, owner: &Reference, member: &str) -> Option<Reference> {
+    fn projected_type(&self, owner: &Reference, member: &str) -> Inferred {
         let owners = self
             .resolver
             .resolve(&owner.package, &owner.path, UseNamespace::Type);
-        owners.targets.into_iter().find_map(|owner| {
-            let mut path: Vec<_> = owner.path.split("::").map(str::to_owned).collect();
-            path.extend(member.split("::").map(str::to_owned));
-            self.value_types
-                .get(&Reference {
-                    package: owner.package,
-                    path,
-                    glob: false,
-                })
-                .and_then(|values| values.first())
-                .cloned()
-        })
+        owners
+            .targets
+            .into_iter()
+            .find_map(|owner| {
+                let mut path: Vec<_> = owner.path.split("::").map(str::to_owned).collect();
+                path.extend(member.split("::").map(str::to_owned));
+                self.value_shapes
+                    .get(&Reference {
+                        package: owner.package,
+                        path,
+                        glob: false,
+                    })
+                    .map(Inferred::from_return)
+            })
+            .unwrap_or_default()
+    }
+
+    /// The inferred shape of a declared type: a workspace struct, enum or
+    /// union named `Option` or `Result` is a provider type; any other
+    /// `Option`/`Result` path is the std wrapper around its first argument.
+    fn shape_of_type(&self, ty: &syn::Type) -> Inferred {
+        let Some(path) = outer_type_path(ty) else {
+            return self
+                .resolve_type(ty)
+                .map_or(Inferred::Unknown, Inferred::Provider);
+        };
+        let provider = self.resolve_type(ty).filter(|reference| {
+            self.resolver
+                .resolve(&reference.package, &reference.path, UseNamespace::Type)
+                .targets
+                .iter()
+                .any(|target| matches!(target.kind.as_str(), "struct" | "enum" | "union"))
+        });
+        if let Some(provider) = provider {
+            return Inferred::Provider(provider);
+        }
+        match std_wrapper_argument(path) {
+            Some(argument) => Inferred::Std(Box::new(self.shape_of_type(argument))),
+            None => self
+                .resolve_type(ty)
+                .map_or(Inferred::Unknown, Inferred::Provider),
+        }
     }
 
     #[implements("FR-060-AC-11")]
@@ -3389,9 +3469,8 @@ impl UseVisitor<'_> {
             self.local_type_from_expr(local)
         };
         PatternValue {
-            reference: self.binding(expression),
+            shape: self.infer(expression),
             local_type,
-            wrapped: self.expression_wrapped(expression),
         }
     }
 
@@ -3520,194 +3599,167 @@ impl UseVisitor<'_> {
     }
 
     #[implements("FR-060-AC-11")]
-    fn bind_pattern(&mut self, pattern: &syn::Pat, reference: Option<Reference>) {
+    fn bind_pattern(&mut self, pattern: &syn::Pat, shape: Inferred) {
         let Some(name) = pattern_name(pattern) else {
             return;
         };
         if let Some(scope) = self.bindings.last_mut() {
-            scope.insert(name, reference);
+            scope.insert(name, shape);
         }
     }
 
-    #[implements("FR-060-AC-11")]
-    fn bind_wrapped(&mut self, pattern: &syn::Pat, wrapped: bool) {
-        let (Some(name), Some(scope)) = (pattern_name(pattern), self.wrapped_names.last_mut())
-        else {
-            return;
-        };
-        scope.insert(name, wrapped);
-    }
-
-    /// Whether the expression is an `Option` or `Result` whose payload
-    /// `binding` reports, so an adapter such as `unwrap` is the wrapper's, not
-    /// a provider method of the payload.
-    #[implements("FR-060-AC-11")]
-    fn expression_wrapped(&self, expression: &syn::Expr) -> bool {
-        match expression {
-            syn::Expr::Reference(value) => self.expression_wrapped(&value.expr),
-            syn::Expr::Paren(value) => self.expression_wrapped(&value.expr),
-            syn::Expr::Group(value) => self.expression_wrapped(&value.expr),
-            syn::Expr::Path(path) if path.path.segments.len() == 1 => path
-                .path
-                .segments
-                .first()
-                .map(|segment| segment.ident.to_string())
-                .and_then(|name| {
-                    self.wrapped_names
-                        .iter()
-                        .rev()
-                        .find_map(|scope| scope.get(&name))
-                        .copied()
-                })
-                .unwrap_or(false),
-            syn::Expr::Call(call) => {
-                let syn::Expr::Path(path) = call.func.as_ref() else {
-                    return false;
-                };
-                self.resolve_path(&path.path)
-                    .is_some_and(|reference| self.wrapped_returns.contains(&reference))
-            }
-            syn::Expr::MethodCall(call) => {
-                if matches!(
-                    call.method.to_string().as_str(),
-                    "map_err" | "ok_or" | "ok_or_else"
-                ) && self.expression_wrapped(&call.receiver)
-                {
-                    return true;
-                }
-                self.binding(&call.receiver).is_some_and(|mut owner| {
-                    owner.path.push(call.method.to_string());
-                    self.wrapped_returns.contains(&owner)
-                })
-            }
-            _ => false,
-        }
-    }
-
+    /// The provider type of an expression whose value is that type itself.
     #[implements("FR-060-AC-11")]
     fn binding(&self, expression: &syn::Expr) -> Option<Reference> {
+        self.infer(expression).provider().cloned()
+    }
+
+    /// Infers an expression's value. Adapters of a std `Option`/`Result`
+    /// (`unwrap`, `expect`, `ok_or`, `ok_or_else`, `map_err`, `?`) act on the
+    /// wrapper; on a provider type every method is an ordinary call whose
+    /// declared return type decides the result.
+    fn infer(&self, expression: &syn::Expr) -> Inferred {
         match expression {
             syn::Expr::Path(path) if path.path.segments.len() == 1 => {
-                let name = path.path.segments.first()?.ident.to_string();
+                let Some(segment) = path.path.segments.first() else {
+                    return Inferred::Unknown;
+                };
+                let name = segment.ident.to_string();
                 self.bindings
                     .iter()
                     .rev()
                     .find_map(|scope| scope.get(&name))
                     .cloned()
-                    .flatten()
+                    .unwrap_or_default()
             }
-            syn::Expr::Field(field) => {
-                let syn::Member::Named(member) = &field.member else {
-                    return None;
-                };
-                let syn::Expr::Path(base) = field.base.as_ref() else {
-                    return None;
-                };
-                if base.path.segments.len() != 1 {
-                    return None;
-                }
-                let name = base.path.segments.first()?.ident.to_string();
-                self.field_bindings
-                    .iter()
-                    .rev()
-                    .find_map(|scope| scope.get(&name))
-                    .and_then(|fields| fields.as_ref()?.get(&member.to_string()).cloned())
-                    .or_else(|| {
-                        let local_type = self
-                            .local_types
-                            .iter()
-                            .rev()
-                            .find_map(|scope| scope.get(&name))?
-                            .as_ref()?;
-                        self.local_struct_fields
-                            .get(local_type)?
-                            .get(&member.to_string())
-                            .cloned()
-                    })
-                    .or_else(|| {
-                        let owner = self
-                            .bindings
-                            .iter()
-                            .rev()
-                            .find_map(|scope| scope.get(&name))?
-                            .as_ref()?;
-                        self.projected_type(owner, &member.to_string())
-                    })
-            }
-            syn::Expr::Reference(reference) => self.binding(&reference.expr),
-            syn::Expr::Paren(paren) => self.binding(&paren.expr),
-            syn::Expr::Group(group) => self.binding(&group.expr),
-            syn::Expr::Try(attempt) => self.binding(&attempt.expr),
+            syn::Expr::Field(field) => self.infer_field(field),
+            syn::Expr::Reference(reference) => self.infer(&reference.expr),
+            syn::Expr::Paren(paren) => self.infer(&paren.expr),
+            syn::Expr::Group(group) => self.infer(&group.expr),
+            syn::Expr::Try(attempt) => match self.infer(&attempt.expr) {
+                Inferred::Std(payload) => *payload,
+                _ => Inferred::Unknown,
+            },
             syn::Expr::MethodCall(call) => {
-                let owner = self.binding(&call.receiver)?;
-                let adapter = matches!(
-                    call.method.to_string().as_str(),
-                    "map_err" | "ok_or" | "ok_or_else" | "unwrap" | "expect"
-                );
-                // The adapter of an `Option` or `Result` keeps the payload's
-                // owner; a provider method is looked up on the actual receiver.
-                if adapter && self.expression_wrapped(&call.receiver) {
-                    return Some(owner);
+                let method = call.method.to_string();
+                match self.infer(&call.receiver) {
+                    Inferred::Std(payload) => match method.as_str() {
+                        "unwrap" | "expect" | "unwrap_or_default" | "unwrap_or"
+                        | "unwrap_or_else" => *payload,
+                        "map_err" | "ok_or" | "ok_or_else" | "ok" | "as_ref" | "as_mut"
+                        | "cloned" | "copied" | "clone" => Inferred::Std(payload),
+                        _ => Inferred::Unknown,
+                    },
+                    Inferred::Provider(owner) => self.projected_type(&owner, &method),
+                    Inferred::Unknown => Inferred::Unknown,
                 }
-                let mut member = owner.clone();
-                member.path.push(call.method.to_string());
-                if let Some(return_types) = self.value_types.get(&member) {
-                    return return_types
-                        .iter()
-                        .find(|reference| self.type_paths.contains(*reference))
-                        .cloned();
-                }
-                let declared = !self
-                    .resolver
-                    .resolve(&member.package, &member.path, UseNamespace::Value)
-                    .targets
-                    .is_empty();
-                (adapter && !declared).then_some(owner)
             }
             syn::Expr::Call(call) => {
                 let syn::Expr::Path(path) = call.func.as_ref() else {
-                    return None;
+                    return Inferred::Unknown;
                 };
-                let reference = self.resolve_path(&path.path)?;
-                if let Some(return_types) = self.value_types.get(&reference) {
-                    if let Some(return_type) = return_types
-                        .iter()
-                        .find(|reference| self.type_paths.contains(*reference))
-                    {
-                        return Some(return_type.clone());
-                    }
+                let Some(reference) = self.resolve_path(&path.path) else {
+                    return Inferred::Unknown;
+                };
+                if let Some(shape) = self.value_shapes.get(&reference) {
+                    return Inferred::from_return(shape);
                 }
-                let mut owner = reference;
+                let declared = self
+                    .resolver
+                    .resolve(&reference.package, &reference.path, UseNamespace::Value)
+                    .targets
+                    .iter()
+                    .find_map(|target| {
+                        self.value_shapes.get(&Reference {
+                            package: target.package.clone(),
+                            path: target.path.split("::").map(str::to_owned).collect(),
+                            glob: false,
+                        })
+                    });
+                if let Some(shape) = declared {
+                    return Inferred::from_return(shape);
+                }
+                // A tuple-struct or enum-variant constructor builds its type.
+                if self.type_paths.contains(&reference) {
+                    return Inferred::Provider(reference);
+                }
+                let mut owner = reference.clone();
                 owner.path.pop();
-                self.type_paths.contains(&owner).then_some(owner)
+                let is_variant = self
+                    .resolver
+                    .resolve(&reference.package, &reference.path, UseNamespace::Value)
+                    .targets
+                    .iter()
+                    .any(|target| target.kind == "variant");
+                if is_variant && self.type_paths.contains(&owner) {
+                    Inferred::Provider(owner)
+                } else {
+                    Inferred::Unknown
+                }
             }
-            _ => None,
+            _ => Inferred::Unknown,
         }
+    }
+
+    fn infer_field(&self, field: &syn::ExprField) -> Inferred {
+        let syn::Member::Named(member) = &field.member else {
+            return Inferred::Unknown;
+        };
+        let syn::Expr::Path(base) = field.base.as_ref() else {
+            return Inferred::Unknown;
+        };
+        if base.path.segments.len() != 1 {
+            return Inferred::Unknown;
+        }
+        let Some(segment) = base.path.segments.first() else {
+            return Inferred::Unknown;
+        };
+        let name = segment.ident.to_string();
+        let member = member.to_string();
+        let literal = self
+            .field_bindings
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(&name))
+            .and_then(|fields| fields.as_ref()?.get(&member).cloned());
+        if let Some(reference) = literal {
+            return Inferred::Provider(reference);
+        }
+        let local = self
+            .local_types
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(&name))
+            .and_then(|local_type| local_type.as_ref())
+            .and_then(|local_type| self.local_struct_fields.get(local_type)?.get(&member));
+        if let Some(reference) = local {
+            return Inferred::Provider(reference.clone());
+        }
+        let owner = self
+            .bindings
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(&name))
+            .and_then(Inferred::provider);
+        owner.map_or(Inferred::Unknown, |owner| {
+            self.projected_type(owner, &member)
+        })
     }
 
     fn with_scope(&mut self) {
         self.bindings.push(BTreeMap::new());
-        self.wrapped_names.push(BTreeMap::new());
         self.field_bindings.push(BTreeMap::new());
         self.local_types.push(BTreeMap::new());
     }
 
     fn leave_scope(&mut self) {
         self.bindings.pop();
-        self.wrapped_names.pop();
         self.field_bindings.pop();
         self.local_types.pop();
     }
 
     #[implements("FR-060-AC-11")]
     fn add_member_reference(&mut self, base: &syn::Expr, member: &str) {
-        if matches!(
-            member,
-            "map_err" | "ok_or" | "ok_or_else" | "unwrap" | "expect"
-        ) && self.expression_wrapped(base)
-        {
-            return;
-        }
         if let Some(mut owner) = self.binding(base) {
             owner.path.push(member.to_owned());
             self.references.insert(WorkspaceUse {
@@ -3738,11 +3790,46 @@ impl UseVisitor<'_> {
     }
 }
 
+/// What an expression's value is: a provider type, a std `Option`/`Result`
+/// around another inferred value, or unknown.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+enum Inferred {
+    #[default]
+    Unknown,
+    Provider(Reference),
+    Std(Box<Inferred>),
+}
+
+impl Inferred {
+    fn from_return(shape: &ReturnShape) -> Self {
+        let mut inferred = shape
+            .payload
+            .clone()
+            .map_or(Self::Unknown, Self::Provider);
+        for _ in 0..shape.depth {
+            inferred = Self::Std(Box::new(inferred));
+        }
+        inferred
+    }
+
+    fn provider(&self) -> Option<&Reference> {
+        match self {
+            Self::Provider(reference) => Some(reference),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct PatternValue {
-    reference: Option<Reference>,
+    shape: Inferred,
     local_type: Option<String>,
-    wrapped: bool,
+}
+
+impl PatternValue {
+    fn reference(&self) -> Option<Reference> {
+        self.shape.provider().cloned()
+    }
 }
 
 struct PatternNode<'ast> {
@@ -3773,8 +3860,7 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
         } = node;
         match pattern {
             syn::Pat::Ident(ident) => {
-                self.uses.bind_pattern(pattern, value.reference.clone());
-                self.uses.bind_wrapped(pattern, value.wrapped);
+                self.uses.bind_pattern(pattern, value.shape.clone());
                 self.uses.bind_local_type(pattern, value.local_type.clone());
                 if let Some((_, subpattern)) = &ident.subpat {
                     children.push(PatternNode {
@@ -3788,12 +3874,14 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
                 pattern: &typed.pat,
                 expression,
                 value: PatternValue {
-                    reference: self.uses.resolve_type(&typed.ty).or(value.reference),
+                    shape: match self.uses.shape_of_type(&typed.ty) {
+                        Inferred::Unknown => value.shape,
+                        shape => shape,
+                    },
                     local_type: self
                         .uses
                         .local_type_from_type(&typed.ty)
                         .or(value.local_type),
-                    wrapped: type_is_wrapper(&typed.ty),
                 },
             }),
             syn::Pat::Reference(reference) => children.push(PatternNode {
@@ -3838,7 +3926,7 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
                 }
             }
             syn::Pat::Struct(structure) => {
-                let variant = value.reference.as_ref().and_then(|owner| {
+                let variant = value.reference().as_ref().and_then(|owner| {
                     let resolved =
                         self.uses
                             .resolver
@@ -3865,30 +3953,49 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
                     let member = variant
                         .as_ref()
                         .map_or(member.clone(), |variant| format!("{variant}::{member}"));
-                    let projected = if let Some(owner) = &value.reference {
+                    let projected = if let Some(owner) = &value.reference() {
                         self.uses.projected_type(owner, &member)
                     } else {
-                        value.local_type.as_ref().and_then(|owner| {
-                            self.uses
-                                .local_struct_fields
-                                .get(owner)?
-                                .get(&member)
-                                .cloned()
-                        })
+                        value
+                            .local_type
+                            .as_ref()
+                            .and_then(|owner| {
+                                self.uses
+                                    .local_struct_fields
+                                    .get(owner)?
+                                    .get(&member)
+                                    .cloned()
+                            })
+                            .map_or(Inferred::Unknown, Inferred::Provider)
                     };
                     children.push(PatternNode {
                         pattern: &field.pat,
                         expression: None,
                         value: PatternValue {
-                            reference: projected,
+                            shape: projected,
                             local_type: None,
-                            wrapped: false,
                         },
                     });
                 }
             }
             syn::Pat::TupleStruct(tuple) => {
-                if let Some(owner) = value.reference.as_ref().filter(|_| {
+                if let (Inferred::Std(payload), 1) = (&value.shape, tuple.elems.len()) {
+                    let kind = tuple.path.segments.last().map(|segment| segment.ident.to_string());
+                    if matches!(kind.as_deref(), Some("Some" | "Ok")) {
+                        for pattern in &tuple.elems {
+                            children.push(PatternNode {
+                                pattern,
+                                expression: None,
+                                value: PatternValue {
+                                    shape: (**payload).clone(),
+                                    local_type: None,
+                                },
+                            });
+                        }
+                        return ControlFlow::Continue(());
+                    }
+                }
+                if let Some(owner) = value.reference().as_ref().filter(|_| {
                     !tuple
                         .elems
                         .iter()
@@ -3906,11 +4013,10 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
                             pattern,
                             expression: None,
                             value: PatternValue {
-                                reference: self
+                                shape: self
                                     .uses
                                     .projected_type(owner, &format!("{variant}::{index}")),
                                 local_type: None,
-                                wrapped: false,
                             },
                         });
                     }
@@ -4214,16 +4320,17 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                 .as_ref()
                 .and_then(|init| self.binding_value(&init.expr).local_type)
         });
-        let reference = match &local.pat {
-            syn::Pat::Type(pattern) => self.resolve_type(&pattern.ty),
-            _ => None,
-        }
-        .or_else(|| {
-            local
+        let shape = match &local.pat {
+            syn::Pat::Type(pattern) => self.shape_of_type(&pattern.ty),
+            _ => Inferred::Unknown,
+        };
+        let shape = match shape {
+            Inferred::Unknown => local
                 .init
                 .as_ref()
-                .and_then(|init| self.binding(&init.expr))
-        });
+                .map_or(Inferred::Unknown, |init| self.infer(&init.expr)),
+            shape => shape,
+        };
         if let Some(init) = &local.init {
             self.visit_expr(&init.expr);
             if let Some((_, diverge)) = &init.diverge {
@@ -4236,21 +4343,10 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
             scope.insert(name, field_bindings);
         }
         self.bind_local_type(&local.pat, local_type.clone());
-        let wrapped = match &local.pat {
-            syn::Pat::Type(pattern) => type_is_wrapper(&pattern.ty),
-            _ => local
-                .init
-                .as_ref()
-                .is_some_and(|init| self.expression_wrapped(&init.expr)),
-        };
         self.bind_destructure(
             &local.pat,
             local.init.as_ref().map(|init| init.expr.as_ref()),
-            PatternValue {
-                reference,
-                local_type,
-                wrapped,
-            },
+            PatternValue { shape, local_type },
         );
         for attribute in &local.attrs {
             self.visit_attribute(attribute);
@@ -5442,12 +5538,10 @@ mod tests {
                     type_paths: &types,
                     item_index: &index,
                     trait_items_by_owner: &traits,
-                    value_types: &values,
-                    wrapped_returns: &std::collections::BTreeSet::new(),
+                    value_shapes: &values,
                     resolver: &resolver,
                     generic_types: Vec::new(),
                     bindings: Vec::new(),
-                    wrapped_names: Vec::new(),
                     field_bindings: Vec::new(),
                     local_types: Vec::new(),
                     local_struct_fields: BTreeMap::new(),
@@ -5463,12 +5557,14 @@ mod tests {
                     &pattern,
                     None,
                     super::PatternValue {
-                        reference: Some(target.clone()),
+                        shape: super::Inferred::Provider(target.clone()),
                         local_type: None,
-                        wrapped: false,
                     },
                 );
-                assert_eq!(uses.bindings[0].get("value"), Some(&Some(target)));
+                assert_eq!(
+                    uses.bindings[0].get("value"),
+                    Some(&super::Inferred::Provider(target))
+                );
                 while let syn::Pat::Reference(reference) = pattern {
                     pattern = *reference.pat;
                 }
@@ -5757,6 +5853,68 @@ mod tests {
                 unused,
                 "wrapper policy for {name}"
             );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_inferred_receivers_follow_declared_shapes_per_fixture() {
+        // (name, provider, consumer, [(method, unused)])
+        let rows: [(&str, &str, &str, &[(&str, bool)]); 6] = [
+            (
+                "direct provider method named unwrap",
+                "pub struct Wrapper; pub struct Actual;\nimpl Wrapper { pub fn unwrap(&self) -> Actual { Actual } pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
+                "pub fn chain(w: &provider::Wrapper) { let actual = w.unwrap(); actual.read(); }\n",
+                &[("Wrapper::unwrap", false), ("Wrapper::read", true), ("Actual::read", false)],
+            ),
+            (
+                "Result<Self, ()> constructor",
+                "pub struct Wrapper; pub struct Actual;\nimpl Wrapper { pub fn open() -> Result<Self, ()> { Ok(Self) } pub fn unwrap(&self) -> Actual { Actual } pub fn read(&self) -> u8 { 1 } }\nimpl Actual { pub fn read(&self) -> u16 { 2 } }\n",
+                "pub fn chain() -> u8 { let w = provider::Wrapper::open().unwrap(); w.read() }\n",
+                &[("Wrapper::open", false), ("Wrapper::read", false), ("Wrapper::unwrap", true), ("Actual::read", true)],
+            ),
+            (
+                "Result<Actual, ()> from another owner",
+                "pub struct Factory; pub struct Actual;\nimpl Factory { pub fn open() -> Result<Actual, ()> { Ok(Actual) } pub fn unwrap(&self) {} pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
+                "pub fn chain() { let a = provider::Factory::open().unwrap(); a.read(); }\n",
+                &[("Factory::open", false), ("Actual::read", false), ("Factory::unwrap", true), ("Factory::read", true)],
+            ),
+            (
+                "workspace type named Result",
+                "pub struct Result; pub struct Actual;\nimpl Result { pub fn unwrap(&self) -> Actual { Actual } pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
+                "pub fn chain(x: &provider::Result) { x.unwrap().read(); }\n",
+                &[("Result::unwrap", false), ("Actual::read", false), ("Result::read", true)],
+            ),
+            (
+                "Option<Actual> with expect",
+                "pub struct Holder; pub struct Actual;\nimpl Holder { pub fn find(&self) -> Option<Actual> { None } pub fn expect(&self) {} pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
+                "pub fn chain(h: &provider::Holder) { h.find().expect(\"present\").read(); }\n",
+                &[("Holder::find", false), ("Actual::read", false), ("Holder::expect", true), ("Holder::read", true)],
+            ),
+            (
+                "map_err then ? on Result<Actual, E>",
+                "pub struct Factory; pub struct Actual;\nimpl Factory { pub fn open() -> Result<Actual, u8> { Ok(Actual) } pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
+                "pub fn chain() -> Result<(), ()> { let a = provider::Factory::open().map_err(|_| ())?; a.read(); Ok(()) }\n",
+                &[("Factory::open", false), ("Actual::read", false), ("Factory::read", true)],
+            ),
+        ];
+        for (name, provider, consumer, expectations) in rows {
+            let root = workspace_use_fixture(consumer, "");
+            fs::write(root.path().join("provider/src/lib.rs"), provider).expect("provider");
+            let scan = scan_public_surface(root.path()).expect("shape scan");
+            for (method, unused) in expectations {
+                let key = ApiKey {
+                    package: "provider".into(),
+                    kind: "method".into(),
+                    path: (*method).into(),
+                };
+                assert!(scan.items.contains(&key), "{name}: {method} is inventoried");
+                assert_eq!(
+                    scan.unused.contains_key(&key),
+                    *unused,
+                    "{name}: policy for {method}"
+                );
+            }
         }
     }
 
