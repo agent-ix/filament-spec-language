@@ -321,6 +321,7 @@ struct SingleControl<'a, 'capture> {
 /// of the instance that decides it.
 #[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12", "FR-621-AC-25")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-255-AC-1")]
 fn single(
     package: &fsl_package::CheckedPackage,
     (clause, evaluator_clause): (
