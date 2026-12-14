@@ -38,11 +38,6 @@ fn supplied_backend_identity_survives_plain_and_requirement_calls() {
         };
         let interpreted = run(ExecutionBackendChoice::Interpreter);
         let supplied = run(ExecutionBackendChoice::Jit);
-        assert_eq!(
-            interpreted.backend(),
-            Some(ExecutionBackendChoice::Interpreter)
-        );
-        assert_eq!(supplied.backend(), Some(ExecutionBackendChoice::Jit));
         assert_eq!(interpreted.value.as_value()["backend"], "interpreter");
         assert_eq!(supplied.value.as_value()["backend"], "jit");
         assert_eq!(
@@ -70,7 +65,6 @@ fn relationship_admission_carries_no_executed_backend() {
         Some(crate::native_run_relationships::backend_contract_relationship_selection()),
     )
     .expect("admission produces its result document");
-    assert_eq!(output.backend(), None);
     assert!(output.value.as_value().get("backend").is_none());
     assert_eq!(output.value.as_value()["outcome"]["kind"], "incomplete");
 }
@@ -81,7 +75,6 @@ fn evaluator_origin_refusal_retains_the_executed_backend() {
     let result =
         crate::workflow_relationship_navigation::run_selected_typed("refunds", "o1", vec![], None)
             .expect("the evaluator refuses the missing complete relationship extent");
-    assert_eq!(result.backend(), Some(ExecutionBackendChoice::Interpreter));
     assert_eq!(result.value.as_value()["backend"], "interpreter");
     assert_eq!(result.value.as_value()["outcome"]["kind"], "refused");
     assert_eq!(

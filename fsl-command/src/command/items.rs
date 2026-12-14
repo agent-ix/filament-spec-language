@@ -665,6 +665,7 @@ pub(super) fn run_bytes(
                     None,
                 ) => ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
                     |batch_call| {
+                        let batch_call: fsl_replay::spine::ProgramBatchCallOutcome = batch_call;
                         let settled = match (call_output.requirements, batch_call.requirements) {
                             (Some(selection), Some(requirements)) => {
                                 Some(super::settle::settle_call(

@@ -19,7 +19,6 @@ use serde_json::Value;
 pub struct NativeResult(
     NativeResultDocument,
     #[serde(skip)] Option<std::rc::Rc<()>>,
-    #[serde(skip)] Option<filament_eval::ExecutionBackendChoice>,
 );
 
 /// Storage allocated under the original read owner before computation begins.
@@ -105,13 +104,8 @@ impl Drop for NativeResultDocument {
 }
 
 impl NativeResult {
-    #[implements("FR-100-AC-27")]
-    pub(super) fn backend(&self) -> Option<filament_eval::ExecutionBackendChoice> {
-        self.2
-    }
-
     fn ordinary(document: Value) -> Self {
-        Self(NativeResultDocument::Ordinary(document), None, None)
+        Self(NativeResultDocument::Ordinary(document), None)
     }
     /// The native result document's canonical RFC 8785 bytes.
     #[implements("FR-286-AC-26", "FR-286-AC-32")]
@@ -265,7 +259,6 @@ impl NativeResult {
         Self(
             NativeResultDocument::Original(document),
             Some(session),
-            None,
         )
     }
 

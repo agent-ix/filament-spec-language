@@ -284,12 +284,6 @@ pub struct RunResult {
 }
 
 impl RunResult {
-    /// The engine that ran this call, absent when evaluation was not entered.
-    #[implements("FR-100-AC-27")]
-    pub fn backend(&self) -> Option<filament_eval::ExecutionBackendChoice> {
-        self.value.backend()
-    }
-
     /// Sources admitted while producing this run outcome (FR-865).
     pub fn sources(&self) -> &crate::Sources {
         &self.sources

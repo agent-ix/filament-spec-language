@@ -6724,7 +6724,6 @@ baseline	fsl-eval	variant	execution::CoverageValueType::Timestamp
 baseline	fsl-eval	variant	execution::CoverageValueType::Union
 baseline	fsl-eval	variant	execution::EntrySelection::Expression
 baseline	fsl-eval	variant	execution::EntrySelection::Named
-baseline	fsl-eval	variant	execution::ExecuteSelection::Clause
 baseline	fsl-eval	variant	execution::ExecuteSelection::Expression
 baseline	fsl-eval	variant	execution::NamedEntryKind::Clause
 baseline	fsl-eval	variant	execution::NamedEntryKind::Function

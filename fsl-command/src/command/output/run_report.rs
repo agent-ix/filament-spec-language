@@ -155,7 +155,6 @@ pub(super) fn spine_run_document(
                 serde_json::to_value(document).map_err(RunCause::Output)?,
             ),
             None,
-            backend,
         ),
         outcome: Some(lifecycle),
         requirements: results,

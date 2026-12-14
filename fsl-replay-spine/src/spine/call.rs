@@ -1133,7 +1133,7 @@ fn run_compiled_with_emission(
         cancel,
         |forms, arguments, objects, supplied_run| {
             let mut meter = Meter::new(call.accounting).with_cancel(cancel.clone());
-            let executed = execute(
+            let executed: fsl_eval::execution::Executed = execute(
                 package,
                 &ExecuteRequest {
                     selection: ExecuteSelection::Function {
