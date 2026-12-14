@@ -376,6 +376,7 @@ interface data definition:
 - `fsl_replay_certificate_check::certificate::zone_certificate::AbstractModelJoinSupply`
 - `fsl_replay_base::target::ModelSubjectTarget`
 - `fsl_replay_base::model_check::subject_identity::SubjectIdentity`
+- `fsl_replay_base::model_check::hyper_smt_outcome::ProductMember`
 - `fsl_replay_base::target::ReplayTarget`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::HybridCertificate`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::Body`
@@ -617,6 +618,16 @@ The exact C-4 function
 maps an existing native refusal to its catalog code. It derives no certificate
 member or verdict.
 The exact C-1 functions
+`fsl_replay_base::model_check::subject_identity::SubjectIdentity::to_settlement_scope`
+and `fsl_replay_base::model_check::subject_identity::project_settlement_scope`
+write supplied identity components through one private canonical metadata
+encoder, funded by the invocation's borrowed output owner. These functions
+are added by QSL-4555. They derive no member: sorting, deduplication and
+universe concatenation, including funding of those inputs, belong to the
+checker before it invokes the component writer. Identity constructors,
+`SubjectIdentity::of`, `bound_key` and `universe` are not admitted by these
+entries. `ProductMember` is B-12 data only.
+The exact C-1 functions
 `fsl_replay_base::shared_wire::transition::protocol_transition_wire_with_budget`,
 `fsl_replay_base::shared_wire::transition::protocol_send_record_wire_with_budget`
 and `fsl_replay_base::shared_wire::transition::protocol_wire_from_native` share
@@ -841,6 +852,7 @@ observations returned by an independent checker.
   | `certificate::clock_selection::validate_settlement_clocks` | R-49, R-50, R-51, R-52 |
   | `certificate::clock_selection::validate_stutter_reading` | R-49, R-50 |
   | `model_check::refinement_replay::replay_initial_refinement_query` | R-58 |
+  | `model_check::hyper_replay::check_smt_product_binding` | R-41, R-55 |
   | `model_check::replay::global_conformance::check_global_conformance_pending` | R-51 |
   | `model_check::replay::global_conformance::global_conformance_has_unchecked_premises` | R-51 |
   | `model_check::replay::global_conformance::replay_global_conformance` | R-51 |
@@ -848,6 +860,15 @@ observations returned by an independent checker.
   A producer uses their returned values only to refuse, skip work or pass
   the value to independent settlement; it does not select a proved or
   refuted terminal value from a checker return.
+
+  `check_smt_product_binding` (origin QSL-4555) opens the existing private
+  hyper preflight and compares the supplied product's clause, ordered subjects
+  and exact instance with checker-owned components. Its only caller is
+  `settle_hyper_smt`; a returned mismatch refuses `ProductMismatch` naming its
+  member and never selects a verdict. The settlement uses one
+  `HyperSettlementRequest`, validating every overlapping replay/model limit
+  before use or publication of used-limit metadata. Replay byte limits remain
+  a distinct reader domain. No production route or output owner is created.
 
 - The registered rule sets and admissions are:
 
