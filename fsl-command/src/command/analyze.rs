@@ -28,6 +28,7 @@ use ix_trace_rs::implements;
 use crate::replay_request::RequestDefect;
 use deadline::with_deadline;
 use input_refusal::package_input_refusal;
+pub(super) use input_refusal::preparation_cause;
 mod input_refusal;
 
 use super::limits::CommandLimits;

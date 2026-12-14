@@ -128,8 +128,9 @@ pub(super) fn package_input_refusal(
 
 /// Preserve the original native first stop through the shared input boundary.
 #[implements("FR-940-AC-67", "FR-940-AC-76")]
-fn preparation_cause(failure: fsl_package::input_preparation::InputPreparationFailure) -> RunCause {
-    use filament_contract_model::{CheckedTraversalBudgetError as Native, NativeJoinChargeKind};
+pub(in crate::command) fn preparation_cause(
+    failure: fsl_package::input_preparation::InputPreparationFailure,
+) -> RunCause {
     let (code, cause) = failure.catalog();
     let message = match failure.limit() {
         Some(limit) => format!(

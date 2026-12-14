@@ -2061,6 +2061,8 @@ pub enum ValueInvariantsBatchFailure {
     /// The admitted package holds a model form the package route does not
     /// read yet.
     ModelInput(Box<ReplayPendingPackageForm>),
+    /// The original native input owner stopped before semantic preparation.
+    Preparation(fsl_package::input_preparation::InputPreparationFailure),
     /// The strict reader refused the program's own complete emission: the
     /// reader's typed refusal.
     Read(Box<fsl_package::ImportViewRefusal>),
@@ -2071,6 +2073,8 @@ pub enum ValueInvariantsBatchFailure {
 /// The package route's typed reason that no model-check input could be built.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReplayPendingPackageFormKind {
+    /// The admitted timed projection failed its declared shape.
+    TimedProjection,
     /// Admitted task premises could not be joined to the selected model.
     Task,
     /// The package has a value form the route does not read.
@@ -2104,11 +2108,19 @@ pub struct ReplayPendingPackageForm {
     pub message: String,
 }
 
-impl ReplayPendingPackageForm {
-    #[implements("FR-100-AC-8", "FR-940-AC-76")]
-    fn from_evaluator(refusal: fsl_eval::simulation::model::PendingPackageForm) -> Self {
+impl ValueInvariantsBatchFailure {
+    #[implements("FR-100-AC-8", "FR-940-AC-76", "FR-940-AC-67")]
+    fn from_model_input(refusal: fsl_eval::simulation::model::PendingPackageForm) -> Self {
         use fsl_eval::simulation::model::PendingPackageForm as Pending;
+        let refusal = match refusal {
+            Pending::Preparation(original) => return Self::Preparation(original),
+            other => other,
+        };
         let kind = match &refusal {
+            Pending::Preparation(_) => {
+                unreachable!("the original preparation failure returns directly")
+            }
+            Pending::TimedProjection(_) => ReplayPendingPackageFormKind::TimedProjection,
             Pending::Task(_) => ReplayPendingPackageFormKind::Task,
             Pending::Form { .. } => ReplayPendingPackageFormKind::Form,
             Pending::MultipleTimedPreconditions { .. } => {
@@ -2125,10 +2137,10 @@ impl ReplayPendingPackageForm {
             Pending::Reward(_) => ReplayPendingPackageFormKind::Reward,
             Pending::Probabilistic(_) => ReplayPendingPackageFormKind::Probabilistic,
         };
-        Self {
+        Self::ModelInput(Box::new(ReplayPendingPackageForm {
             kind,
             message: refusal.to_string(),
-        }
+        }))
     }
 }
 
@@ -2423,7 +2435,7 @@ fn run_compiled_value_invariants(
 ///
 /// [`ValueInvariantsBatchFailure::ModelInput`] for a model form the package
 /// route does not read; otherwise as [`run_value_invariants`].
-#[implements("FR-940-AC-68")]
+#[implements("FR-940-AC-68", "FR-940-AC-67")]
 pub fn run_bare_value_invariants(
     bare: &fsl_package::BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -2440,11 +2452,7 @@ pub fn run_bare_value_invariants(
         cancel,
         Some(&mut *budget),
     )
-    .map_err(|refusal| {
-        ValueInvariantsBatchFailure::ModelInput(Box::new(ReplayPendingPackageForm::from_evaluator(
-            refusal,
-        )))
-    })?;
+    .map_err(ValueInvariantsBatchFailure::from_model_input)?;
     let input = model.input();
     run_value_invariants(
         input.model_inputs(),

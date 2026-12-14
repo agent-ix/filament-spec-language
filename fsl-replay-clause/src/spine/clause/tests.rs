@@ -4537,3 +4537,5 @@ fn tc_792_a_reference_completion_is_not_a_clause_truth() {
 }
 
 include!("function_claim_argument_bound_test.rs");
+
+mod preparation_failure;
