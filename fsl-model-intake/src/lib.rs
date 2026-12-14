@@ -310,6 +310,10 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
             .iter()
             .next()
             .expect("reader rejection has an error diagnostic");
+        let diagnostic_refusals: Vec<_> = diagnostics
+            .iter()
+            .map(|diagnostic| fcd_refusal(&envelope, diagnostic))
+            .collect();
         let mut refusal = fcd_validation_refusal(&diagnostics);
         refusal.code = first.code;
         refusal.cause = first.cause.clone();
@@ -317,7 +321,7 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
             "FCD validation refused package:\n{}",
             diagnostics
                 .iter()
-                .zip(&refusals)
+                .zip(&diagnostic_refusals)
                 .map(|(diagnostic, refusal)| format!(
                     "{} at {} (owner {}): {} [{} / {}]",
                     diagnostic.code,
