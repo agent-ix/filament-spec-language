@@ -598,6 +598,72 @@ fn items_compile_refusal_has_no_items_document() {
     assert!(refusal.to_string().contains("compilation"), "{refusal}");
 }
 
+/// FR-651: a program that fails checking refuses the whole request at its
+/// checking stage, and `fsl run` names each check refusal in words (code,
+/// location and message), never as a Rust structure.
+#[test]
+fn items_check_refusal_message_carries_no_debug_structure() {
+    let directory = tempfile::tempdir().unwrap();
+    write_cases(directory.path());
+    let unit = directory.path().join("spine-unit.native");
+    let mut text = std::fs::read_to_string(&unit).unwrap();
+    let mut expected = Vec::new();
+    for (name, body, operator) in [
+        ("addsBoolean", "1 + true", "+"),
+        ("subtractsBoolean", "2 - false", "-"),
+    ] {
+        let prefix = format!("function {name} using v(): Integer pure {{ ");
+        let line = text.lines().count() + 1;
+        let column = prefix.chars().count() + 1;
+        expected.push((
+            format!("spine-unit.native:{line}:{column}: ill_typed: "),
+            operator,
+        ));
+        text.push_str(&format!("{prefix}{body} }}\n"));
+    }
+    std::fs::write(unit, text).unwrap();
+    let request = json!({"format": "native-run/1", "request": {
+        "models": [{"format":"semantic-ir/2.0.0", "source":
+            source("spine-model.semantic-ir.json", "SpineModel")}],
+        "program": {"source": source("spine-unit.native", "SpineUnit")},
+        "items": {"observations": observations(), "selections": [
+            parent_order("current", child())
+        ]},
+    }});
+    let path = directory.path().join("request.json");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .err()
+    .expect("a program that fails checking refuses the items request");
+    let envelope = error.value().unwrap().to_string();
+    let rendered = fsl_inspect::render_outcome(
+        &error.outcome_document(fsl_replay::Operation::Execute),
+        fsl_inspect::RenderForm::Text,
+        &fsl_command::render_sources(error.sources()),
+        fsl_replay::RenderLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the refusal renders")
+    .value()
+    .as_str()
+    .to_owned();
+    for written in [&envelope, &rendered] {
+        for debug in ["Compile(", "Check {", "refusals:"] {
+            assert!(!written.contains(debug), "{debug} in {written}");
+        }
+    }
+    for (location, operator) in expected {
+        assert!(
+            rendered.lines().any(|line| line.starts_with(&location)
+                && line.contains(&format!("operator `{operator}` has operands of types"))),
+            "{location} {operator}: {rendered}"
+        );
+    }
+}
+
 #[test]
 #[trace("TC-1713", "FR-651-AC-6", "FR-267-AC-41")]
 fn unheld_population_selector_gives_one_refused_item() {
