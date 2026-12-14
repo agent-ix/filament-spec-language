@@ -3069,6 +3069,7 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// As [`Self::new`] and [`Self::over_model`].
+    #[implements("FR-940-AC-61")]
     pub fn for_model_identity(
         request: ModelSimulationRequest<'a>,
         identity: &str,
@@ -3089,6 +3090,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// `invalid_runtime_input`/`wrong-role-mapping` when the package selects
     /// no model named `model`; otherwise as [`Self::new`].
+    #[implements("FR-940-AC-61")]
     pub fn over_model(
         request: ModelSimulationRequest<'a>,
         model: &str,
@@ -3101,6 +3103,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// Preserves the selected model's native admission failures and cancellation.
+    #[implements("FR-1051-AC-43", "FR-940-AC-61")]
     pub fn over_model_with_cancel(
         request: ModelSimulationRequest<'a>,
         model: &str,
@@ -3115,6 +3118,7 @@ impl<'a> ModelSystem<'a> {
     /// A universe of no selected model's population is refused either way.
     #[implements("FR-940-AC-61")]
     #[implements("FR-226-AC-9")]
+    #[implements("FR-1051-AC-43", "FR-940-AC-61")]
     fn over_model_of(
         mut request: ModelSimulationRequest<'a>,
         model: &str,
