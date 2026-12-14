@@ -17,6 +17,8 @@ use fsl_replay::CertificationPolicy;
 
 use super::{output, wire, FileCounts, Result, RunCause, RunResult};
 
+mod model_test;
+
 /// The FR-517 files a `{directory}` selection reads.
 const PACKAGE_FILE: &str = "checked-package.json";
 
@@ -73,6 +75,8 @@ enum Work {
     State(Box<StateWork>),
     /// FR-1039: run a function the package names as a clause claim.
     Claim(Box<ClaimWork>),
+    /// A model test over the admitted model input and original request limits.
+    ModelTest(Box<model_test::Work>),
 }
 
 /// A `clause` run over a selected package: the clause, the trace it reads and
@@ -352,11 +356,7 @@ pub(super) fn prepare(
         ));
     }
     if request.model_based_test.is_some() {
-        return Err(unsupported_over_package(
-            "/request/model_based_test",
-            "model-based-test-package-core",
-            "a model-based test is not run over a package: the tester has no package model system",
-        ));
+        return model_test::prepare(directory, request, package, dependent_bytes, overrides, cache);
     }
     if let Some(clause) = &request.clause {
         return prepare_clause(
@@ -1545,6 +1545,11 @@ fn execute_inner(
         .map_err(super::analyze::dependency_join_cause)?;
     let mut claim_selection = None;
     let (call, requirements) = match work {
+        Work::ModelTest(work) => {
+            let mut result = model_test::execute(&bare, &packages, model_limits, budget, *work)?;
+            result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+            return Ok(result);
+        }
         Work::Call(call, requirements) => (*call, requirements),
         Work::Claim(work) => {
             if let Some(report) =

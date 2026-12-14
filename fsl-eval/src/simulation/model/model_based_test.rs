@@ -730,9 +730,9 @@ pub fn run_model_based_test(
     Ok(record)
 }
 
-fn request_identity(
-    request: &ModelBasedTestRequest<'_>,
-) -> Result<&NodeKey, ModelBasedTestRefusal> {
+fn request_identity<'r>(
+    request: &'r ModelBasedTestRequest<'_>,
+) -> Result<&'r NodeKey, ModelBasedTestRefusal> {
     let identity = request
         .clause
         .as_ref()

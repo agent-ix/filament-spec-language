@@ -28,7 +28,7 @@ pub(super) enum ClauseSelector {
 }
 
 /// A refusal of the `model_based_test` member `member` with its catalog cause.
-fn refuse(member: &str, cause: &'static str) -> RunCause {
+pub(super) fn refuse(member: &str, cause: &'static str) -> RunCause {
     RunCause::ModelBasedTestRequest {
         code: Code::InvalidRuntimeInput,
         path: format!("/model_based_test/{member}"),
@@ -206,7 +206,7 @@ struct SnapshotObject {
     key: String,
 }
 
-fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTestRefusal) -> RunCause {
+pub(super) fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTestRefusal) -> RunCause {
     RunCause::ModelBasedTestRequest {
         code: Code::from_code(error.code).unwrap_or(Code::RuntimeInvariant),
         path: format!("/model_based_test/{}", error.member),

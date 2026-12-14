@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The direct model-test adapter over admitted package inputs.
+
+use super::*;
+use fsl_eval::simulation::model::{
+    ModelBasedTestInput, ModelBasedTestRequest, ModelBasedTestSubject, PackageModelInput,
+};
+
+pub(super) struct Work {
+    selection: super::super::model_based_test::Request,
+    initial: Option<Vec<u8>>,
+    limits: fsl_analyze::analyze::AnalyzeLimits,
+}
+
+pub(super) fn prepare(
+    directory: &Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    overrides: &super::super::RequestOverrides<'_>,
+    cache: Option<&AdmissionCache>,
+) -> Result<PreparedPackageRun> {
+    let member = request
+        .model_based_test
+        .as_ref()
+        .ok_or_else(|| invalid("model_based_test", "a model test is selected"))?;
+    if request.call.is_some()
+        || request.clause.is_some()
+        || request.tl_lowering.is_some()
+        || request.verification_plan.is_some()
+    {
+        return Err(invalid(
+            "model_based_test",
+            "model_based_test cannot be combined with another run selection",
+        ));
+    }
+    let selection = super::super::model_based_test::decode(member)?;
+    let stage = overrides.spine_limits();
+    let admitted = admit_cached(
+        directory,
+        request,
+        package,
+        dependent_bytes,
+        selection.initial.as_deref(),
+        &stage,
+        cache,
+    )?;
+    let limits = super::super::overrides::analyze_limits(
+        fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        ),
+        overrides,
+    );
+    let certification = super::super::analyze::certification_from_profile_selections(
+        super::super::analyze::read_certification_override(request.require_certified.clone())?,
+        &admitted.package.lock().profile_selections,
+    );
+    Ok(PreparedPackageRun {
+        package: admitted.package,
+        package_bytes: admitted.package_bytes,
+        dependencies: admitted.dependencies,
+        identities: admitted.identities,
+        equality: admitted.equality,
+        budget: admitted.budget,
+        definition_catalog: admitted.definition_catalog,
+        packages: admitted.packages,
+        model_limits: admitted.model_limits,
+        emit_output_bytes: super::super::overrides::stated_emit(overrides)
+            .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
+        work: super::Work::ModelTest(Box::new(Work {
+            selection,
+            initial: admitted.snapshot,
+            limits,
+        })),
+        certification,
+        item_limits: limits,
+        selection: admitted.selection,
+        models: admitted.models,
+        sources: admitted.sources,
+    })
+}
+
+pub(super) fn execute(
+    bare: &fsl_package::BarePackage<'_>,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    mut budget: filament_contract_model::NativeJoinBudget,
+    work: Work,
+) -> Result<RunResult> {
+    let model =
+        PackageModelInput::of_with_native_budget(bare, packages, normalization, &mut budget)
+            .map_err(|cause| {
+                super::super::analyze::package_input_refusal(cause, bare.package().name())
+            })?;
+    let model = model.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits {
+            input_bytes: work
+                .limits
+                .engines
+                .get(fsl_foundation::Setting::IdentityInputBytes)
+                .unwrap_or_else(|| {
+                    fsl_foundation::Setting::IdentityInputBytes
+                        .default_bound()
+                        .expect("published identity bound")
+                }),
+        },
+    );
+    let identity = match &work.selection.clause {
+        super::super::model_based_test::ClauseSelector::Identity(identity) => identity.clone(),
+        super::super::model_based_test::ClauseSelector::Name(name) => model
+            .state_clauses()
+            .iter()
+            .find(|clause| clause.name == *name)
+            .map(|clause| clause.identity.clone())
+            .ok_or_else(|| super::super::model_based_test::refuse("clause", "invalid-value"))?,
+    };
+    let initial = work
+        .initial
+        .as_ref()
+        .map(|bytes| {
+            fsl_replay::spine::SuppliedObservation::from_document(
+                "model_based_test.initial",
+                bytes.clone(),
+            )
+            .map_err(|error| invalid(&error.at, error.reason))
+        })
+        .transpose()?;
+    let documents = initial
+        .as_ref()
+        .map(|initial| {
+            std::collections::BTreeMap::from([(initial.reference.clone(), initial.bytes.clone())])
+        })
+        .unwrap_or_default();
+    let selection = fsl_analyze::analyze::document::SubjectSelection::default_over(&documents);
+    selection
+        .check_universes(&documents)
+        .map_err(RunCause::AnalyzeUniverse)?;
+    let binding = selection
+        .binding_with_source_packages(packages, &documents, model.input().source_packages)
+        .map_err(|error| invalid("initial", error.to_string()))?;
+    let sampler = filament_semantic_value::selection::DefinitionRef::new(
+        "agent-ix",
+        "filament.simulation.sampler/v1",
+    )
+    .map_err(|error| invalid("model_based_test", format!("{error:?}")))?;
+    let request = ModelBasedTestRequest {
+        clause: Some(identity),
+        profile: sampler,
+        seed: work.selection.seed,
+        max_cases: work.selection.max_cases,
+        max_trace_length: work.selection.max_trace_length,
+        max_steps: work.limits.simulation.max_steps,
+        max_value_bits: work.selection.max_value_bits.map(u64::from),
+        subject: initial.as_ref().map(|_| ModelBasedTestSubject {
+            packages,
+            snapshots: &documents,
+            initial: binding.initial.clone(),
+            universes: binding.universes.clone(),
+        }),
+        expansion: work.limits.subject.expansion,
+        accounting: work.limits.subject.meter,
+        normalization,
+        observation: work.limits.subject.observation,
+        emit: work.limits.subject.emit,
+        exploration: fsl_eval::simulation::ExplorationLimits::default(),
+        position_limit: work.limits.position_limit,
+    };
+    let record = fsl_eval::simulation::model::run_model_based_test(
+        ModelBasedTestInput::Package(&model),
+        &request,
+        &fsl_eval::simulation::model::NativeAdmission,
+        &filament_exact::Cancel::new(),
+    )
+    .map_err(super::super::model_based_test::model_test_error)?;
+    let result = super::super::model_based_test::result_record(&record, bare.package().name())?;
+    Ok(RunResult {
+        exit_code: record.exit_code(),
+        value: super::super::NativeResult::model_based_test_document(
+            &wire::ModelBasedTestDocument {
+                format: fsl_replay::spine::Label::new(),
+                model_based_test: result,
+            },
+        )
+        .map_err(RunCause::Output)?,
+        outcome: None,
+        requirements: None,
+        sources: crate::Sources::default(),
+    })
+}
