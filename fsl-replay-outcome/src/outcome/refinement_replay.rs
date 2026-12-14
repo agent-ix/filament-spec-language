@@ -291,7 +291,7 @@ mod tests {
         let timed = |stamp: i64| {
             let mut value = mapping();
             value.evaluation.as_mut().unwrap().site.time = Some(Box::new(TimedPoint {
-                stamp: Rational::new(Integer::from(stamp), Integer::from(2)).unwrap(),
+                stamp: Rational::new(Integer::from(stamp), Integer::from(2_i64)).unwrap(),
                 clocks: vec![],
             }));
             value
