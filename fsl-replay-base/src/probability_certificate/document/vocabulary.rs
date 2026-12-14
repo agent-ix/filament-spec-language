@@ -3,6 +3,7 @@
 //! objective metadata and refusals. The certificate reader, writer and
 //! checker are in the parent module.
 
+use crate::exact_probabilistic::ProbabilityWitnessError;
 use crate::limits::model_check_limits::ExactProbLimits;
 use crate::result::terminal_data::ModelCheckLimit;
 use filament_exact::{Cancel, CancelCause};
@@ -412,6 +413,35 @@ impl From<fsl_eval::probabilistic::MeasureError> for ProbabilityDocumentError {
             )),
             fsl_eval::probabilistic::MeasureError::Accounting(error) => Self::Accounting(error),
             fsl_eval::probabilistic::MeasureError::Broken(_) => Self::Malformed,
+        }
+    }
+}
+
+impl From<ProbabilityDocumentError> for ProbabilityWitnessError {
+    #[implements("FR-921-AC-29")]
+    fn from(error: ProbabilityDocumentError) -> Self {
+        match error {
+            ProbabilityDocumentError::Subject(failure) => Self::Subject(failure),
+            ProbabilityDocumentError::Limit { limit, bound, .. } => Self::Limit {
+                limit: limit.model_limit(),
+                value: bound,
+            },
+            ProbabilityDocumentError::Cancelled(cause) => {
+                Self::Graph(ExactProbabilityGraphError::Cancelled(cause))
+            }
+            ProbabilityDocumentError::Graph(error) => Self::Graph(error),
+            ProbabilityDocumentError::Build(issue) => Self::Build(issue),
+            ProbabilityDocumentError::Accounting(incomplete) => Self::Limit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: incomplete.limit_kind,
+                },
+                value: incomplete.limit,
+            },
+            ProbabilityDocumentError::IntegerText { bit_bound, .. } => Self::Limit {
+                limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                value: bit_bound,
+            },
+            _ => Self::Refused,
         }
     }
 }

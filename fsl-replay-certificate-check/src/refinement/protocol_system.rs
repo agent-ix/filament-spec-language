@@ -22,7 +22,8 @@ use self::vocabulary::AbstractProtocolSystem;
 pub(crate) use self::vocabulary::{ProtocolSystemKind, ReplayStop};
 pub(crate) use fsl_replay_base::refinement::protocol_system::vocabulary;
 
-use super::vocabulary::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
+use super::vocabulary::{ProtocolAssumptionFairness, RequiredTemporalFairness};
+use super::ProtocolCandidate;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 /// A bounded expansion of a protocol candidate with its terminal class.

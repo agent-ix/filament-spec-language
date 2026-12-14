@@ -84,7 +84,7 @@ struct ClauseWork {
     /// snapshots; `None` for a trace of record samples.
     over: Option<fsl_replay::spine::OverObject>,
     /// The progress ledger the request carries.
-    ledger: Option<fsl_replay::spine::ProgressLedger>,
+    ledger: Option<fsl_eval::temporal::ProgressLedger>,
     /// The snapshot documents the trace names.
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,

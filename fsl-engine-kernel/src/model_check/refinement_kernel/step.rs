@@ -40,15 +40,15 @@ use super::map::{
     MappingRowRef, MappingUndetermined, StepArgument,
 };
 use super::protocol_system::AbstractProtocolSystem;
+use fsl_replay_base::certificate::simulation::vocabulary::{
+    CandidateStep, ProtocolCandidate, ProtocolTrace, Taken,
+};
 use fsl_replay_base::model_check::counterexample::{
     MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_replay_base::model_check::counterexample::{RefinementFailure, StepRejection};
 use fsl_replay_base::proof_result::refinement_values::Undetermined;
-use fsl_replay_base::refinement::failure::vocabulary::{
-    CandidateStep, ProtocolTrace, StepResult, StepVerdict, Taken,
-};
-use fsl_replay_base::refinement::vocabulary::ProtocolCandidate;
+use fsl_replay_base::refinement::failure::vocabulary::{StepResult, StepVerdict};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 pub(super) use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
@@ -1267,7 +1267,7 @@ fn protocol_closure_traces(
     retained: Option<&Budget>,
 ) -> Result<
     (
-        Vec<fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef>,
+        Vec<fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef>,
         u64,
     ),
     Box<StepVerdict>,
@@ -1292,7 +1292,9 @@ fn protocol_closure_traces(
         let mut known = std::collections::BTreeMap::<
             Vec<u8>,
             Option<
-                std::sync::Arc<fsl_replay_base::refinement::failure::vocabulary::ProtocolPathNode>,
+                std::sync::Arc<
+                    fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathNode,
+                >,
             >,
         >::new();
         let mut queue = std::collections::VecDeque::new();
@@ -1382,7 +1384,7 @@ fn protocol_closure_traces(
             if let Some((transition, clause)) = closure_finding {
                 let transition = transition.clone();
                 let clause = clause.clone();
-                let path = fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef {
+                let path = fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef {
                     seed: seed.clone(),
                     tail: known.get(&key).and_then(Clone::clone),
                 };
@@ -1418,7 +1420,7 @@ fn protocol_closure_traces(
                 known.insert(
                     post_key.clone(),
                     Some(std::sync::Arc::new(
-                        fsl_replay_base::refinement::failure::vocabulary::ProtocolPathNode {
+                        fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathNode {
                             previous,
                             transition: transition.clone(),
                             candidate: post_candidate.clone(),
@@ -1431,7 +1433,7 @@ fn protocol_closure_traces(
         }
         for tail in known.values() {
             paths.push(
-                fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef {
+                fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef {
                     seed: seed.clone(),
                     tail: tail.clone(),
                 },
@@ -1444,10 +1446,10 @@ fn protocol_closure_traces(
             let previous = known.get(&key).and_then(Clone::clone);
             charge_closure_path(retained, &post_key)?;
             paths.push(
-                fsl_replay_base::refinement::failure::vocabulary::ProtocolPathRef {
+                fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef {
                     seed: seed.clone(),
                     tail: Some(std::sync::Arc::new(
-                        fsl_replay_base::refinement::failure::vocabulary::ProtocolPathNode {
+                        fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathNode {
                             previous,
                             transition,
                             candidate: candidate.clone(),

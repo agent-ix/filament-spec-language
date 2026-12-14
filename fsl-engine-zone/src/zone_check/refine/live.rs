@@ -38,12 +38,12 @@ use fsl_eval::fairness::{
 };
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::ExpansionLimit;
+use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, Taken};
 use fsl_replay_base::model_check::counterexample::refinement::RefinementFailure;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample,
 };
 use fsl_replay_base::proof_result::refinement_values::Undetermined;
-use fsl_replay_base::refinement::failure::vocabulary::{CandidateStep, Taken};
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 use fsl_replay_base::refinement::vocabulary::{CandidateFairState, CandidateFairStep};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};

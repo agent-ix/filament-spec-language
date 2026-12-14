@@ -5,6 +5,7 @@
 //! trace subject and their temporal clauses.
 
 use crate::counter::CounterStarts as _;
+use fsl_eval::temporal::evidence::TraceBinding;
 use crate::shared_world::ModelDocuments;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -24,7 +25,7 @@ use fsl_replay::spine::{
     self, run_package_temporal, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
     OverObject, PackageTemporalRequest, ParseRequest, SpineLimits, StateClauseExecutionPoints,
     TemporalIndeterminateReason, TemporalVerdict, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedWindow, TraceBinding, TraceInput,
+    TimestampedObservation, TimestampedWindow, TraceInput,
 };
 use fsl_replay::ItemLabel;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -814,8 +815,8 @@ fn window(
 
 fn binding(clock_name: &str) -> TraceBinding {
     TraceBinding {
-        profile: "filament.temporal.timestamped-event.finite-window/v1".to_owned(),
-        clock_name: clock_name.to_owned(),
+        profile: "filament.temporal.timestamped-event.finite-window/v1".into(),
+        clock_name: clock_name.into(),
         parameters: ClockConfiguration::TimestampedEvent {
             timestamp_unit: "ms".into(),
         },
@@ -920,8 +921,8 @@ fn timed_trace_uses_its_authenticated_clock_and_through_boundary() {
         period: None,
         through: None,
         binding: Some(TraceBinding {
-            profile: "filament.temporal.timed/v1".to_owned(),
-            clock_name: "plant".to_owned(),
+            profile: "filament.temporal.timed/v1".into(),
+            clock_name: "plant".into(),
             parameters: ClockConfiguration::Timed { unit: "s".into() },
         }),
     };
@@ -1367,7 +1368,7 @@ fn a_forged_binding_dimension_is_refused_before_admission() {
         (
             "profile",
             forged(&|binding| {
-                binding.profile = "filament.temporal.event-position.false-extension/v1".to_owned();
+                binding.profile = "filament.temporal.event-position.false-extension/v1".into();
             }),
             "Profile",
         ),
@@ -1419,8 +1420,8 @@ fn a_progressed_trace_is_authenticated_through_monitor() {
         },
         lower_boundary: spine::ProgressLowerBoundary::AuthoritativeOrigin,
         binding: TraceBinding {
-            profile: "filament.temporal.event-position.false-extension/v1".to_owned(),
-            clock_name: clock.to_owned(),
+            profile: "filament.temporal.event-position.false-extension/v1".into(),
+            clock_name: clock.into(),
             parameters: ClockConfiguration::EventPosition {
                 sequence_authority: "counter-event-sequence".into(),
             },

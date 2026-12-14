@@ -5,6 +5,7 @@
 //! ledger and the canonical order read.
 
 use filament_exact::Rational;
+use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_eval::temporal::{ClockCover, StampInterval, TemporalTrace};
 use fsl_semantics::model::observation::DocumentRef;
 
@@ -352,18 +353,6 @@ pub fn document_identity(document: &DocumentRef) -> String {
 /// (FR-993), for its covered ledger entry.
 fn document_fingerprint(document: &DocumentRef) -> Option<String> {
     indexed_sample(document).and_then(|(_, fingerprint)| fingerprint.map(str::to_owned))
-}
-
-/// FR-522 `TraceBinding`: what a trace of tick-valued quantities asserts
-/// about the clause it is run under.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TraceBinding {
-    /// The profile identity the trace asserts.
-    pub profile: String,
-    /// The clock binding name the trace asserts.
-    pub clock_name: String,
-    /// The clock configuration the trace asserts.
-    pub parameters: filament_contract_model::ClockConfiguration,
 }
 
 /// One timestamped atom valuation, absent from its observation, named by

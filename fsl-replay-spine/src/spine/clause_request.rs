@@ -6,7 +6,7 @@ use filament_exact::{Cancel, ScalarLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::observation::{ClauseSelection, DocumentRef, ObservationLimits};
 
-use super::progress::ProgressLedger;
+use fsl_eval::temporal::ProgressLedger;
 use super::trace_input::{OverObject, TraceInput};
 use super::{DependencyInput, OperationName, RequestClocks, SpineLimits};
 

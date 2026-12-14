@@ -710,9 +710,9 @@ struct Inputs {
     clauses: Vec<MonitorClause>,
     kind: MonitorTraceKind,
     lower_boundary: ProgressLowerBoundary,
-    binding: Option<fsl_replay::spine::TraceBinding>,
+    binding: Option<fsl_eval::temporal::evidence::TraceBinding>,
     cover: Option<fsl_replay::spine::TimestampedCover>,
-    ledger: Option<fsl_replay::spine::ProgressLedger>,
+    ledger: Option<fsl_eval::temporal::ProgressLedger>,
     state: Option<MonitorState>,
     snapshots: BTreeMap<String, Vec<u8>>,
     /// The provider-routed `items` and what they read, when the request
