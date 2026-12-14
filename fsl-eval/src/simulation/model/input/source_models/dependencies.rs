@@ -206,6 +206,45 @@ fn affected(
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn task_edge(
+    output: &mut UnavailableSourceModels,
+    positions: &Positions<'_, '_>,
+    affected: &[Option<usize>],
+    preparation: &mut InputPreparation<'_>,
+    row: usize,
+    claim: &filament_contract_model::CheckedSchedulabilityClaimRef<'_>,
+    declaring: &CheckedNodeId,
+) -> Result<(), PendingPackageForm> {
+    charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
+    let Some(index) = positions
+        .find(declaring, preparation, row)?
+        .and_then(|position| affected[position])
+    else {
+        return Ok(());
+    };
+    let key = (
+        copy_id(preparation, row, claim.declaration())?,
+        claim.occurrence().ordinal,
+    );
+    // Prepay the complete borrowed comparison schedule of the retained
+    // map before insertion; native identity comparison stays unchanged.
+    for (other, _) in output.task_dependents.keys() {
+        for _ in 0..2 {
+            fsl_package_base::wire_id::compare_node_ids_native(
+                other,
+                claim.declaration(),
+                preparation,
+            )
+            .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
+        }
+    }
+    charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
+    output.task_dependents.entry(key).or_insert(index);
+
+    Ok(())
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 fn task_edges(
     output: &mut UnavailableSourceModels,
     positions: &Positions<'_, '_>,
@@ -218,34 +257,27 @@ fn task_edges(
         .schedulability_claims()
         .enumerate()
     {
-        for declaring in claim
-            .release_bindings()
-            .map(|binding| binding.operation_declaring_identity())
-            .chain(
-                claim
-                    .mode_switch_bindings()
-                    .map(|binding| binding.operation_declaring_identity()),
-            )
-        {
-            charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
-            let Some(index) = positions
-                .find(declaring, preparation, row)?
-                .and_then(|position| affected[position])
-            else {
-                continue;
-            };
-            let key = (
-                copy_id(preparation, row, claim.declaration())?,
-                claim.occurrence().ordinal,
-            );
-            // Prepay the complete borrowed comparison schedule of the retained
-            // map before insertion; native identity comparison stays unchanged.
-            for (other, _) in output.task_dependents.keys() {
-                native_row::node(preparation, locus(row), other)
-                    .map_err(|stop| PendingPackageForm::Preparation(stop.into()))?;
-            }
-            charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
-            output.task_dependents.entry(key).or_insert(index);
+        for binding in claim.release_bindings() {
+            task_edge(
+                output,
+                positions,
+                affected,
+                preparation,
+                row,
+                &claim,
+                binding.operation_declaring_identity(),
+            )?;
+        }
+        for binding in claim.mode_switch_bindings() {
+            task_edge(
+                output,
+                positions,
+                affected,
+                preparation,
+                row,
+                &claim,
+                binding.operation_declaring_identity(),
+            )?;
         }
     }
     Ok(())
@@ -277,6 +309,18 @@ pub(super) fn read(
             .try_key_native(node, preparation)
             .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
         charge(preparation, row, NativeJoinChargeKind::Storage, 2)?;
+        for original in output.dependents.keys() {
+            for _ in 0..2 {
+                fsl_package_base::wire_id::compare_node_ids_native(original, node, preparation)
+                    .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
+            }
+        }
+        fsl_package_base::wire_id::admit_node_key_comparisons_native(
+            &key,
+            output.keys.len(),
+            preparation,
+        )
+        .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
         output
             .dependents
             .insert(copy_id(preparation, row, node)?, *index);
@@ -288,6 +332,12 @@ pub(super) fn read(
             .try_key_native(node, preparation)
             .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
         charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
+        fsl_package_base::wire_id::admit_node_key_comparisons_native(
+            &key,
+            output.task_keys.len(),
+            preparation,
+        )
+        .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
         output.task_keys.insert((key, *ordinal), *index);
     }
     Ok(())

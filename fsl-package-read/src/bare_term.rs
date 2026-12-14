@@ -2097,8 +2097,6 @@ fn declaration_index_using(
 /// Why the package form of a temporal clause was not projected (FR-940).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BareClauseRefusal {
-    /// The original native preparation allowance or cancellation stopped the read.
-    Stopped(crate::input_preparation::InputPreparationStop),
     /// The clause is not selected: a witness refusal, a key no temporal
     /// clause has, a node that is no readable clause.
     Selection(BareSelectionFailure),

@@ -160,6 +160,25 @@ fn fund_key_comparison(
         .map_err(|original| PendingPackageForm::Preparation(original.into()))
 }
 
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn retain_rows<T>(
+    rows: &mut Vec<T>,
+    preparation: &mut InputPreparation<'_>,
+    mut keep: impl FnMut(&T, &mut InputPreparation<'_>) -> Result<bool, PendingPackageForm>,
+) -> Result<(), PendingPackageForm> {
+    charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+    let mut retained = Vec::new();
+    for row in std::mem::take(rows) {
+        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        if keep(&row, preparation)? {
+            room(preparation, 0, &mut retained)?;
+            retained.push(row);
+        }
+    }
+    *rows = retained;
+    Ok(())
+}
+
 impl UnavailableSourceModels {
     #[implements("FR-940-AC-77")]
     pub(super) fn read(
@@ -349,31 +368,18 @@ impl UnavailableSourceModels {
         if self.models.is_empty() {
             return Ok(());
         }
-        macro_rules! retain {
-            ($field:ident, $test:expr) => {{
-                let mut retained = Vec::new();
-                charge(&mut preparation, 0, NativeJoinChargeKind::Work, 1)?;
-                for row in std::mem::take(&mut nodes.$field) {
-                    charge(&mut preparation, 0, NativeJoinChargeKind::Work, 1)?;
-                    if $test(&row, &mut preparation)? {
-                        room(&mut preparation, 0, &mut retained)?;
-                        retained.push(row);
-                    }
-                }
-                nodes.$field = retained;
-            }};
-        }
-        retain!(
-            random_parameters,
-            |row: &fsl_semantics::source::PackageRandomParameter,
-             preparation: &mut InputPreparation<'_>| self
-                .contains_funded(&row.declaring, preparation)
-                .map(|denied| !denied)
-        );
-        retain!(
-            workloads,
-            |row: &fsl_semantics::source::PackageWorkload,
-             preparation: &mut InputPreparation<'_>| {
+        retain_rows(
+            &mut nodes.random_parameters,
+            &mut preparation,
+            |row, preparation| {
+                self.contains_funded(&row.declaring, preparation)
+                    .map(|denied| !denied)
+            },
+        )?;
+        retain_rows(
+            &mut nodes.workloads,
+            &mut preparation,
+            |row, preparation| {
                 if self.contains_funded(&row.model, preparation)? {
                     return Ok(false);
                 }
@@ -384,22 +390,16 @@ impl UnavailableSourceModels {
                     }
                 }
                 Ok(true)
-            }
-        );
-        retain!(
-            delays,
-            |row: &fsl_semantics::source::PackageDelay, preparation: &mut InputPreparation<'_>| {
-                self.contains_funded(&row.declaring, preparation)
-                    .map(|denied| !denied)
-            }
-        );
-        retain!(
-            rewards,
-            |row: &fsl_semantics::source::PackageReward, preparation: &mut InputPreparation<'_>| {
-                self.contains_funded(&row.declaring, preparation)
-                    .map(|denied| !denied)
-            }
-        );
+            },
+        )?;
+        retain_rows(&mut nodes.delays, &mut preparation, |row, preparation| {
+            self.contains_funded(&row.declaring, preparation)
+                .map(|denied| !denied)
+        })?;
+        retain_rows(&mut nodes.rewards, &mut preparation, |row, preparation| {
+            self.contains_funded(&row.declaring, preparation)
+                .map(|denied| !denied)
+        })?;
         Ok(())
     }
 

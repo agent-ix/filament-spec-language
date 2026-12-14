@@ -95,11 +95,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     note: None,
                 }),
                 fsl_package::ProbabilityReadFailure::Form(
-                    fsl_package::BareClauseRefusal::Stopped(original),
-                ) => super::input_refusal(
-                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original.into()),
-                ),
-                fsl_package::ProbabilityReadFailure::Form(
                     fsl_package::BareClauseRefusal::Selection(_),
                 ) => fault(),
                 fsl_package::ProbabilityReadFailure::Preparation(original) => super::input_refusal(
@@ -200,13 +195,6 @@ pub(super) fn item<'a>(
             // same admitted form the input built the claim from.
             let facts = match input.probability_claim_form(&occurrence) {
                 Ok(form) => Some(fsl_semantics::check::package_claim(form).1),
-                Err(fsl_package::ProbabilityReadFailure::Form(
-                    fsl_package::BareClauseRefusal::Stopped(original),
-                )) => {
-                    return super::super::super::EngineReport::Refused(
-                        super::super::super::items::preparation_refusal(&original.into()),
-                    )
-                }
                 Err(fsl_package::ProbabilityReadFailure::Form(
                     fsl_package::BareClauseRefusal::Selection(_)
                     | fsl_package::BareClauseRefusal::Pending { .. },

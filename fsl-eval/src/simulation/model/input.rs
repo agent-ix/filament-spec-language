@@ -866,10 +866,7 @@ impl PendingClauseForm {
             Self::Read(fsl_package_read::BareClauseRefusal::Pending { fact, node }) => {
                 Some((fact, node))
             }
-            Self::Read(
-                fsl_package_read::BareClauseRefusal::Selection(_)
-                | fsl_package_read::BareClauseRefusal::Stopped(_),
-            )
+            Self::Read(fsl_package_read::BareClauseRefusal::Selection(_))
             | Self::Build(_)
             | Self::Use(_)
             | Self::BudgetUnavailable => None,
@@ -1878,9 +1875,6 @@ impl<'p> PackageModelInput<'p> {
                 Err(fsl_package_read::ProbabilityReadFailure::Form(
                     fsl_package_read::BareClauseRefusal::Pending { .. },
                 )) => {}
-                Err(fsl_package_read::ProbabilityReadFailure::Form(
-                    fsl_package_read::BareClauseRefusal::Stopped(original),
-                )) => return Err(PendingPackageForm::Preparation(original.into())),
                 Err(fsl_package_read::ProbabilityReadFailure::Form(
                     fsl_package_read::BareClauseRefusal::Selection(failure),
                 )) => {
