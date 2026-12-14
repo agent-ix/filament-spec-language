@@ -10,8 +10,8 @@ use fsl_replay_spine::spine::{
 };
 use ix_trace_rs::trace;
 
-fn report() -> ClauseRunReport {
-    ClauseRunReport {
+fn report(shared: bool) -> ClauseRunReport {
+    let mut report = ClauseRunReport {
         binding: None,
         disposition: ClauseDisposition::Temporal(TemporalVerdict::Holds),
         usage: Default::default(),
@@ -52,7 +52,49 @@ fn report() -> ClauseRunReport {
         decisive: None,
         authenticated_temporal_selection: None,
         refused_at: None,
+    };
+    if shared {
+        // A typed test fixture for the carried attribution arm. This internal
+        // bridge is confined to owner tests; public repair uses printed bytes.
+        use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt;
+        let Some(FiniteWindowReportView::Owned(window)) = report.finite_window.take() else {
+            unreachable!()
+        };
+        let evaluation = fsl_eval::temporal::WindowEvaluation {
+            verdict: fsl_eval::temporal::WindowVerdict::Holds,
+            undefined_atom: None,
+            basis: fsl_eval::temporal::Basis::Unavailable,
+            support: Vec::new(),
+            premises: fsl_eval::temporal::Premises {
+                scope: window.premises.scope,
+                execution: window.premises.execution,
+                assessment: fsl_eval::temporal::Assessment::Completed,
+                completeness: window.premises.completeness,
+                watermark: window.premises.watermark,
+                lower_boundary: fsl_eval::temporal::LowerBoundary::AuthoritativeOrigin,
+                cover: fsl_eval::temporal::ClockCover::Exact,
+                unit: window.premises.unit,
+            },
+            identity: fsl_eval::temporal::ResultIdentity(window.identity),
+            visits: 0,
+        };
+        report.finite_window = Some(FiniteWindowReportView::Shared(
+            crate::spine::clause::SharedFiniteWindowReport {
+                evaluation: fsl_replay_spine::spine::SharedWindowEvaluation::from_arc(
+                    std::sync::Arc::new(evaluation),
+                ),
+                atom_names: Default::default(),
+                atom_regions: window.atom_regions,
+                named_atom_region: window.named_atom_region,
+                late: window.late,
+                admitted_late: window.admitted_late,
+                unmatched_admissions: window.unmatched_admissions,
+                correction: None,
+                key: window.key,
+            },
+        ));
     }
+    report
 }
 
 fn selection() -> ClauseRunSelection {
@@ -101,11 +143,11 @@ fn settle(
     }
 }
 
-fn boundary(run: bool) {
+fn boundary(run: bool, shared: bool) {
     let selection = selection();
     // Measure the native owner's work/storage before retention, independently
     // of either setter, while preserving previously consumed request resources.
-    let unretained = report();
+    let unretained = report(shared);
     let mut native = seeded(1_000_000, 1_000_000);
     correction(
         unretained.finite_window.as_ref().unwrap(),
@@ -120,7 +162,7 @@ fn boundary(run: bool) {
             .unwrap();
     let exact = native.output_bytes() + storage;
     let work = native.work_units();
-    let mut complete = report();
+    let mut complete = report(shared);
     let mut owner = seeded(work, exact);
     settle(run, &mut complete, &selection, &mut owner).unwrap();
     assert_eq!(
@@ -158,7 +200,7 @@ fn boundary(run: bool) {
     ));
     assert_eq!((owner.work_units(), owner.output_bytes()), (work, exact));
 
-    let mut incomplete = report();
+    let mut incomplete = report(shared);
     let mut denied = seeded(work, exact - 1);
     let error = settle(run, &mut incomplete, &selection, &mut denied).unwrap_err();
     let NativeRunResultError::Witness(fsl_replay_base::result::CauseCodecError::OutputAdmission(
@@ -190,11 +232,15 @@ fn boundary(run: bool) {
 #[test]
 #[trace("FR-286-AC-46")]
 fn direct_setter_funds_exact_retention_and_reuses_the_projected_owner() {
-    boundary(false);
+    for shared in [false, true] {
+        boundary(false, shared);
+    }
 }
 
 #[test]
 #[trace("FR-286-AC-46")]
 fn run_setter_funds_exact_retention_and_reuses_the_projected_owner() {
-    boundary(true);
+    for shared in [false, true] {
+        boundary(true, shared);
+    }
 }
