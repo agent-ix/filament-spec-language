@@ -2,6 +2,7 @@
 //! Shared native admission failure order and funded identity comparisons.
 
 use super::*;
+use ix_trace_rs::implements;
 
 #[derive(Clone, Copy)]
 pub(super) enum OutputPurpose {
