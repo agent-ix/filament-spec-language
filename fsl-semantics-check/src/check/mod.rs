@@ -399,17 +399,17 @@ pub use probabilistic::{
     admit_confidence, claim_application_location, claim_bounded_measure,
     claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
     claim_over_location, claim_reads, claim_reads_clock, claim_reward_read, declaration_location,
-    delay_node_key, formula_member_path, package_claim, package_probabilistic_model,
-    package_probabilistic_operation, package_temporal_formula, probabilistic_claim_requirements,
-    probabilistic_declaration_location, random_parameter_node_key, reward_node_key,
-    timed_form_member_path, weighting_reward, workload_model_node_key, workload_node_key,
-    ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, ConfidenceFault, DelayFault,
-    FairnessRead, OverBinding, PackageDelay, PackageDelayFamily, PackageEachActivation,
-    PackageLiteral, PackageProbabilistic, PackageProbabilisticRefusal, PackageProbabilityClaimBody,
-    PackageProbabilityClaimForm, PackageRandomParameter, PackageReward, PackageSupport,
-    PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration,
-    ProbabilisticFeature, QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason,
-    WeightOwner,
+    delay_node_key, formula_member_path, package_claim, package_declared_task_operation,
+    package_probabilistic_model, package_probabilistic_operation, package_temporal_formula,
+    probabilistic_claim_requirements, probabilistic_declaration_location,
+    random_parameter_node_key, reward_node_key, timed_form_member_path, weighting_reward,
+    workload_model_node_key, workload_node_key, ClaimMemberPath, ClaimNormalForm, ClaimReadFault,
+    ClaimReads, ConfidenceFault, DelayFault, FairnessRead, OverBinding, PackageDelay,
+    PackageDelayFamily, PackageEachActivation, PackageLiteral, PackageProbabilistic,
+    PackageProbabilisticRefusal, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
+    PackageRandomParameter, PackageReward, PackageSupport, PackageWeight, PackageWorkload,
+    PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
+    QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason, WeightOwner,
 };
 pub(crate) use probabilistic::{
     ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
@@ -419,9 +419,10 @@ pub(crate) use probabilistic::{
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
-    package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
-    package_task_sets, schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work,
-    PackageTaskRefusal, TaskSetDeclaration,
+    package_schedule_claim, package_schedule_claim_with, package_task_mode_switch,
+    package_task_release, package_task_set, package_task_set_with, package_task_sets,
+    package_task_time_type_with, schedule_claim_occurrence, schedule_claim_requirements,
+    task_fixed_work, PackageTaskFunding, PackageTaskRefusal, TaskSetDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub mod stratum;

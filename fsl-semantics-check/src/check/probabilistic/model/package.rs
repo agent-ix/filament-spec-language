@@ -358,7 +358,7 @@ fn fund_effective_task_copy<E>(
     fund: &mut impl FnMut(filament_contract_model::NativeJoinChargeKind, u128) -> Result<(), E>,
 ) -> Result<(), E> {
     use filament_contract_model::NativeJoinChargeKind::{Storage, Work};
-    let mut owners = identity.owner_chain();
+    let mut owners = identity.owner_chain().iter();
     loop {
         fund(Work, 1)?;
         let Some(owner) = owners.next() else {

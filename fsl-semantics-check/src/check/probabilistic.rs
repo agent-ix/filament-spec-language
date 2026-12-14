@@ -57,10 +57,10 @@ pub(crate) use model::{
 };
 pub(crate) use model::{evaluation_location, ProbabilisticModelDraft, RewardDraft};
 pub use model::{
-    package_probabilistic_model, package_probabilistic_operation, PackageDelay, PackageDelayFamily,
-    PackageLiteral, PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter,
-    PackageReward, PackageSupport, PackageWeight, PackageWorkload, PreconditionSite,
-    ProbabilisticFeature,
+    package_declared_task_operation, package_probabilistic_model, package_probabilistic_operation,
+    PackageDelay, PackageDelayFamily, PackageLiteral, PackageProbabilistic,
+    PackageProbabilisticRefusal, PackageRandomParameter, PackageReward, PackageSupport,
+    PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticFeature,
 };
 pub use node_key::{
     claim_reads, claim_reward_read, delay_node_key, random_parameter_node_key, reward_node_key,
