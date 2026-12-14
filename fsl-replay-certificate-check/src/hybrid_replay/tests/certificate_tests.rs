@@ -1019,9 +1019,9 @@ fn the_claim_is_read_per_instant_not_per_box() {
     );
 }
 
-/// FR-652-AC-14: only a whole-box enabled jump child owns the shared endpoint.
+/// Only a whole-box forced jump child owns the shared endpoint.
 #[test]
-#[trace("FSpec-TC-1605", "FSpec-FR-652-AC-14")]
+#[trace("FSpec-TC-1605", "FSpec-FR-652-AC-14", "FR-751-AC-9")]
 fn a_post_jump_reading_owns_the_endpoint_only_when_the_transition_is_mandatory() {
     let mandatory = check(
         "hybrid Jump using p { \
@@ -1050,28 +1050,99 @@ fn a_post_jump_reading_owns_the_endpoint_only_when_the_transition_is_mandatory()
         Verdict::Accepted
     );
 
-    let partial = check(
-        "hybrid Partial using p { \
-           initial { mode A when { x >= 0 and x <= 1 and flag = 0 }; } \
-           mode A invariant { x >= 0 and x <= 1 and flag = 0 } flow { x' = 0; flag' = 0; } \
+    let optional = check(
+        "hybrid Jump using p { \
+           initial { mode A when { x = 0 and flag = 0 }; } \
+           mode A invariant { x >= 0 and x <= 100 and flag = 0 } flow { x' = 1; flag' = 0; } \
            transition to B when { x = 1 } reset { x = x and flag = 1 }; \
            mode B invariant { x >= 0 and flag = 1 } flow { x' = 0; flag' = 0; } \
          }\n\
-         temporal AtEnd using p over (h: Partial) clock \"model-time\" on origin { \
+         temporal AtEnd using p over (h: Jump) clock \"model-time\" on origin { \
            eventually [0, 1] holds(h.flag = 1) }\n",
     );
-    let partial_initial = bx(&[("x", "0", "1"), ("flag", "0", "0")]);
-    let partial_flow = flowpipe(vec![step(
-        "A",
-        ("0", "1"),
-        "1",
-        &partial_initial,
-        &partial_initial,
-    )]);
     assert_eq!(
-        bounded(&partial, "AtEnd", &partial_flow, cover("1", 0, &[]),),
-        rejected(R::Claim, "/certificate/steps/0")
+        bounded(&optional, "AtEnd", &mandatory_jump, cover("1", 1, TIME)),
+        rejected(R::Claim, "/certificate/steps/0"),
+        "room to keep flowing retains the source reading at the shared instant"
     );
+}
+
+#[test]
+#[trace("FR-751-AC-9")]
+fn a_forced_endpoint_requires_enabledness_over_the_whole_independent_interval() {
+    for (guard, child_q, expected) in [
+        ("q >= 0", ("0", "1"), Verdict::Accepted),
+        (
+            "q = 1",
+            ("1", "1"),
+            rejected(R::Claim, "/certificate/steps/0"),
+        ),
+    ] {
+        let unit = check(&format!(
+            "hybrid Partial using p {{ \
+               initial {{ mode A when {{ x = 0 and q >= 0 and q <= 1 and flag = 0 }}; }} \
+               mode A invariant {{ x >= 0 and x <= 1 and q >= 0 and q <= 1 and flag = 0 }} \
+                 flow {{ x' = 1; q' = 0; flag' = 0; }} \
+                 transition to B when {{ x = 1 and {guard} }} reset {{ flag = 1 }}; \
+               mode B invariant {{ x >= 0 and q >= 0 and q <= 1 and flag = 1 }} \
+                 flow {{ x' = 0; q' = 0; flag' = 0; }} \
+             }}\n\
+             temporal AtEnd using p over (h: Partial) clock \"model-time\" on origin {{ \
+               eventually [0, 1] holds(h.flag = 1) }}\n"
+        ));
+        let initial = bx(&[("x", "0", "0"), ("q", "0", "1"), ("flag", "0", "0")]);
+        let tube = bx(&[("x", "0", "1"), ("q", "0", "1"), ("flag", "0", "0")]);
+        let child = bx(&[
+            ("x", "1", "1"),
+            ("q", child_q.0, child_q.1),
+            ("flag", "1", "1"),
+        ]);
+        let certificate = flowpipe(vec![
+            step("A", ("0", "1"), "1", &initial, &tube),
+            jump("B", (0, 0), ("1", "1"), "1", &child, &child),
+        ]);
+        assert_eq!(
+            bounded(&unit, "AtEnd", &certificate, cover("1", 1, TIME)),
+            expected,
+            "flow must stop at x=1 for every q, but the guard must enable every endpoint: {guard}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-751-AC-9")]
+fn a_source_endpoint_needs_a_whole_box_strictly_outward_boundary() {
+    for (initial, rate, bound, start, end) in [
+        ("x = 1", "0", "1", ("1", "1"), ("1", "1")),
+        ("x >= 0 and x <= 1", "1", "2", ("0", "1"), ("1", "2")),
+    ] {
+        let unit = check(&format!(
+            "hybrid Edge using p {{ \
+               initial {{ mode A when {{ {initial} and t = 0 and flag = 0 }}; }} \
+               mode A invariant {{ x >= 0 and x <= {bound} and t >= 0 and flag = 0 }} \
+                 flow {{ x' = {rate}; t' = 1; flag' = 0; }} \
+                 transition to B when {{ t = 1 }} reset {{ flag = 1 }}; \
+               mode B invariant {{ x >= 0 and t >= 0 and flag = 1 }} \
+                 flow {{ x' = 0; t' = 0; flag' = 0; }} \
+             }}\n\
+             temporal AtEnd using p over (h: Edge) clock \"model-time\" on origin {{ \
+               eventually [0, 1] holds(h.flag = 1) }}\n"
+        ));
+        let source = bx(&[("x", start.0, start.1), ("t", "0", "0"), ("flag", "0", "0")]);
+        let tube = bx(&[("x", start.0, end.1), ("t", "0", "1"), ("flag", "0", "0")]);
+        // Jump inclusion reads the whole guarded a-priori box, which can be
+        // wider than the advance used by endpoint ownership.
+        let child = bx(&[("x", start.0, end.1), ("t", "1", "1"), ("flag", "1", "1")]);
+        let certificate = flowpipe(vec![
+            step("A", ("0", "1"), "1", &source, &tube),
+            jump("B", (0, 0), ("1", "1"), "1", &child, &child),
+        ]);
+        assert_eq!(
+            bounded(&unit, "AtEnd", &certificate, cover("1", 1, TIME)),
+            rejected(R::Claim, "/certificate/steps/0"),
+            "a zero boundary rate or a partly interior endpoint permits flow: {initial}"
+        );
+    }
 }
 
 // -- FSpec FR-652-AC-3, AC-15, AC-16, AC-19: validated-witness ---------------

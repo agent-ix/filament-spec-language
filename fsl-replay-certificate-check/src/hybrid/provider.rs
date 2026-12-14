@@ -148,6 +148,7 @@ impl HybridPlanAnswer {
     /// never accepted by FSL.
     #[implements("FR-1021-AC-3")]
     #[implements("FR-1021-AC-4")]
+    #[implements("FR-1021-AC-5", "FR-1021-AC-6")]
     pub fn check_exact_certificate(
         &self,
         request: &HybridPlanSolveRequest<'_>,
@@ -169,12 +170,12 @@ impl HybridPlanAnswer {
     }
 }
 
-/// Choose a deterministic exact point from one admitted initial entry.
-/// Unbounded dimensions use zero; bounded dimensions use the lower endpoint.
-/// The choice is admitted only when the independent model reader confirms the
-/// point satisfies the entry and its invariant.
+/// Read a genuinely singleton initial hull independently of candidate sampling.
+/// Every coordinate must be finite and exact; the complete point must satisfy
+/// the initial entry and its invariant.
 #[implements("FR-1021-AC-3")]
 #[implements("FR-1021-AC-4")]
+#[implements("FR-1021-AC-6")]
 fn exact_hybrid_plan_initial_state(
     graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
@@ -191,23 +192,10 @@ fn exact_hybrid_plan_initial_state(
     if !initial.defined {
         return None;
     }
-    let zero = Rational::new(Integer::from(0_i64), Integer::from(1_i64)).ok()?;
     let point = initial
         .hull
         .iter()
-        .map(|interval| {
-            let contains_zero = interval.lower.as_ref().is_none_or(|lower| lower <= &zero)
-                && interval.upper.as_ref().is_none_or(|upper| upper >= &zero);
-            if contains_zero {
-                Some(zero.clone())
-            } else if let Some(lower) = &interval.lower {
-                Some(lower.clone())
-            } else if let Some(upper) = &interval.upper {
-                Some(upper.clone())
-            } else {
-                Some(zero.clone())
-            }
-        })
+        .map(|interval| point(interval).cloned())
         .collect::<Option<Vec<_>>>()?;
     reader
         .satisfies_initial(entry, &point)
@@ -446,6 +434,7 @@ fn comparison_at_boundary(
 /// accepts the certificate's checked inputs directly and does not require a
 /// provider request or synthesis node identity.
 #[implements("FR-1021-AC-4")]
+#[implements("FR-1021-AC-5", "FR-1021-AC-6")]
 pub fn check_exact_hybrid_plan_certificate(
     graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
@@ -454,7 +443,7 @@ pub fn check_exact_hybrid_plan_certificate(
     certificate: &HybridPlanCertificate,
 ) -> Result<(), crate::HybridCertificateRefusal> {
     use crate::hybrid_replay::{
-        box_advance, box_tube, HybridReplayMeter, ModelReader as HybridModelReader, Tri,
+        box_advance, box_tube, HybridReplayMeter, ModelReader as HybridModelReader, ReadStop, Tri,
     };
 
     if schedule.dwells.len() != schedule.target_modes.len()
@@ -503,17 +492,21 @@ pub fn check_exact_hybrid_plan_certificate(
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
         let tube = box_tube(&state, dwell, &rates);
-        if !reader
-            .flow_defined(mode, &tube)
-            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
-            || reader
-                .invariant(mode, &tube)
-                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
-                != (Tri::True, true)
-            || !reader
-                .picard_holds(mode, &state, &tube, dwell)
-                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
-        {
+        let mut validate_tube = || -> Result<bool, ReadStop> {
+            if !reader.flow_defined(mode, &tube)?
+                || reader.invariant(mode, &tube)? != (Tri::True, true)
+                || !reader.picard_holds(mode, &state, &tube, dwell)?
+            {
+                return Ok(false);
+            }
+            // Picard inclusion encloses the flow but does not make its derivative
+            // constant. Exact advancement needs the same singleton rates over
+            // the whole tube, rather than their values at the starting point.
+            Ok(reader.rates(mode, &tube)? == rates)
+        };
+        let valid_tube = validate_tube()
+            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+        if !valid_tube {
             return Err(certificate_refusal(&format!(
                 "/certificate/transitions/{step}"
             )));
@@ -742,20 +735,28 @@ mod plan_schedule_tests {
     }
 
     fn checked_plan(initial: &str) -> crate::spine::CheckedUnit {
-        let identity = fsl_foundation::SourceIdentity::new("plan-checker", "tank");
+        checked_plan_dynamics(initial, "1", "h >= 8")
+    }
+
+    fn checked_plan_dynamics(initial: &str, rate: &str, guard: &str) -> crate::spine::CheckedUnit {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.temporal.infinite-trace/v1\";\n\
              hybrid Tank using p {{\n\
                initial {{ mode Fill when {{ {initial} }}; }}\n\
-               mode Fill invariant {{ h <= 10 }} flow {{ h' = 1; }}\n\
-                 transition to Drain when {{ h >= 8 }} reset {{ h = h }};\n\
+               mode Fill invariant {{ h <= 10 }} flow {{ h' = {rate}; }}\n\
+                 transition to Drain when {{ {guard} }} reset {{ h = h }};\n\
                mode Drain invariant {{ h >= 0 }} flow {{ h' = -2; }}\n\
              }}\n\
              type Lengths = Int[0, 1];\n\
              synthesis Reach using p grammar Tank domain Lengths\n\
                satisfies {{ Reach.final.mode = Tank::Mode::Drain }};\n"
         );
+        checked_plan_source(&source)
+    }
+
+    fn checked_plan_source(source: &str) -> crate::spine::CheckedUnit {
+        let identity = fsl_foundation::SourceIdentity::new("plan-checker", "tank");
         let cancel = filament_exact::Cancel::new();
         let limits = crate::spine::SpineLimits::default();
         let parsed = crate::spine::parse(
@@ -904,6 +905,66 @@ mod plan_schedule_tests {
                 assert_eq!(result.unwrap_err().pointer, "/certificate/transitions/0");
             }
         }
+    }
+
+    #[test]
+    #[trace("FR-1021-AC-5")]
+    fn exact_plan_checker_requires_constant_rates_over_the_complete_dwell() {
+        let schedule = HybridPlanSchedule {
+            dwells: vec![exact(1)],
+            target_modes: vec![ModeIndex::new(1)],
+        };
+        let proof = super::HybridPlanCertificate {
+            initial_entry: 0,
+            transitions: vec![0],
+        };
+        let state_dependent = checked_plan_dynamics("h = 1", "2 - h", "h >= 2");
+        let refusal = check_plan(&state_dependent, &schedule, &proof)
+            .expect_err("a singleton starting derivative does not prove a constant dwell rate");
+        assert_eq!(refusal.pointer, "/certificate/transitions/0");
+        assert_eq!(refusal.code, RefusalCode::InvalidValue);
+        let constant = checked_plan_dynamics("h = 1", "1", "h >= 2");
+        assert_eq!(check_plan(&constant, &schedule, &proof), Ok(()));
+        let constant_expression = checked_plan_dynamics("h = 1", "1 + 0 * h", "h >= 2");
+        assert_eq!(check_plan(&constant_expression, &schedule, &proof), Ok(()));
+        let fixed_coordinate = checked_plan_source(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile p = \"filament.temporal.infinite-trace/v1\";\n\
+             hybrid Tank using p {\n\
+               initial { mode Fill when { h = 1 and a = 1 }; }\n\
+               mode Fill invariant { h <= 10 } flow { h' = a; a' = 0; }\n\
+                 transition to Drain when { h >= 2 } reset { h = h };\n\
+               mode Drain invariant { h >= 0 } flow { h' = 0; a' = 0; }\n\
+             }\n\
+             type Lengths = Int[0, 1];\n\
+             synthesis Reach using p grammar Tank domain Lengths\n\
+               satisfies { Reach.final.mode = Tank::Mode::Drain };\n",
+        );
+        assert_eq!(check_plan(&fixed_coordinate, &schedule, &proof), Ok(()));
+    }
+
+    #[test]
+    #[trace("FR-1021-AC-6")]
+    fn exact_plan_checker_requires_the_whole_initial_hull_to_be_singleton() {
+        let schedule = HybridPlanSchedule {
+            dwells: vec![exact(8)],
+            target_modes: vec![ModeIndex::new(1)],
+        };
+        let proof = super::HybridPlanCertificate {
+            initial_entry: 0,
+            transitions: vec![0],
+        };
+        for initial in ["h >= 0 and h <= 1", "h <= 1", "h >= 2 and h <= 3"] {
+            let checked = checked_plan(initial);
+            let refusal = check_plan(&checked, &schedule, &proof)
+                .expect_err("a chosen representative cannot discharge the initial-set obligation");
+            assert_eq!(refusal.pointer, "/certificate/initial_entry", "{initial}");
+            assert_eq!(refusal.code, RefusalCode::InvalidValue);
+        }
+        assert_eq!(
+            check_plan(&checked_plan("h = 0"), &schedule, &proof),
+            Ok(())
+        );
     }
 }
 
