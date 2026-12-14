@@ -277,7 +277,15 @@ impl BarePackage<'_> {
         let mut selected = None;
         for read in self.package().probabilistic_claims() {
             self.probability_work(context)?;
-            if self.probability_equal(&read.node, &node.node_id, context)? {
+            // The retained probability view carries structural IDs, while
+            // the semantic graph keeps its original document-held IDs.
+            let Some(key) = self.probability_key(&read.node, context)? else {
+                continue;
+            };
+            let Some(held) = self.probability_node(&key, context)? else {
+                continue;
+            };
+            if self.probability_equal(&held.node_id, &node.node_id, context)? {
                 selected = Some(read);
                 break;
             }
