@@ -130,7 +130,7 @@ fn run(
 }
 
 #[test]
-#[trace("FR-255-AC-18", "FR-255-AC-19", "FR-255-AC-66")]
+#[trace("FR-255-AC-66")]
 fn small_protocol_input_graph_keeps_its_exact_original_native_charge() {
     with_protocol(|package, _, _, _| {
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
@@ -323,7 +323,7 @@ fn small_protocol_admission_and_input_keep_the_same_original_native_allowance() 
 }
 
 #[test]
-#[trace("FR-255-AC-18", "FR-255-AC-19", "FR-255-AC-66")]
+#[trace("FR-255-AC-66")]
 fn small_protocol_one_short_original_chain_names_each_actual_work_bound() {
     for (need, form) in [
         (1_169_876, "timed-model-input"),
