@@ -739,7 +739,6 @@ mod plan_schedule_tests {
     }
 
     fn checked_plan_dynamics(initial: &str, rate: &str, guard: &str) -> crate::spine::CheckedUnit {
-        let identity = fsl_foundation::SourceIdentity::new("plan-checker", "tank");
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.temporal.infinite-trace/v1\";\n\
@@ -753,6 +752,11 @@ mod plan_schedule_tests {
              synthesis Reach using p grammar Tank domain Lengths\n\
                satisfies {{ Reach.final.mode = Tank::Mode::Drain }};\n"
         );
+        checked_plan_source(&source)
+    }
+
+    fn checked_plan_source(source: &str) -> crate::spine::CheckedUnit {
+        let identity = fsl_foundation::SourceIdentity::new("plan-checker", "tank");
         let cancel = filament_exact::Cancel::new();
         let limits = crate::spine::SpineLimits::default();
         let parsed = crate::spine::parse(
@@ -923,6 +927,20 @@ mod plan_schedule_tests {
         assert_eq!(check_plan(&constant, &schedule, &proof), Ok(()));
         let constant_expression = checked_plan_dynamics("h = 1", "1 + 0 * h", "h >= 2");
         assert_eq!(check_plan(&constant_expression, &schedule, &proof), Ok(()));
+        let fixed_coordinate = checked_plan_source(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile p = \"filament.temporal.infinite-trace/v1\";\n\
+             hybrid Tank using p {\n\
+               initial { mode Fill when { h = 1 and a = 1 }; }\n\
+               mode Fill invariant { h <= 10 } flow { h' = a; a' = 0; }\n\
+                 transition to Drain when { h >= 2 } reset { h = h };\n\
+               mode Drain invariant { h >= 0 } flow { h' = 0; a' = 0; }\n\
+             }\n\
+             type Lengths = Int[0, 1];\n\
+             synthesis Reach using p grammar Tank domain Lengths\n\
+               satisfies { Reach.final.mode = Tank::Mode::Drain };\n",
+        );
+        assert_eq!(check_plan(&fixed_coordinate, &schedule, &proof), Ok(()));
     }
 
     #[test]
