@@ -26,14 +26,9 @@ use fsl_foundation::diagnostic::EncodingRefusal;
 
 mod prepared;
 mod admission;
+use admission::OutputPurpose;
 pub use prepared::ModelKeyEncoder;
 use prepared::{FragmentKey, Fragments, OrderBytes};
-
-#[derive(Clone, Copy)]
-enum OutputPurpose {
-    Temporary,
-    Final,
-}
 
 struct Scope<'a> {
     admission: Option<Admission<'a>>,

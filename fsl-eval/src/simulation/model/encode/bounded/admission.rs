@@ -3,6 +3,12 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum OutputPurpose {
+    Temporary,
+    Final,
+}
+
 impl Scope<'_> {
     #[implements("FR-120-AC-42")]
     pub(super) fn encoding_result<T>(
