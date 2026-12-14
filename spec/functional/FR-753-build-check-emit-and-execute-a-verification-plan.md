@@ -131,6 +131,25 @@ pub fn execute_plan(
   allowance for each step. No step SHALL default, reconstruct, reset, enlarge
   or snapshot-and-restore the allowance; spend in a previous step remains
   consumed when the next step starts.
+- A ready package tester step SHALL pass its exact resolved target and request
+  to FR-752's native input preparation before the sole tester. The existing
+  absent-bound `unsupported_projection`/`unbounded-extent` settlement SHALL
+  precede preparation, also for a ready step; blocked steps SHALL not prepare.
+  Native preparation failures SHALL retain their original typed owner at the
+  existing package/reference settlement boundary, not become a tester request
+  refusal or generic tool fault. This applies to package input preparation,
+  clause construction and use projection alike: native resource exhaustion
+  or cancellation settles `incomplete`, an unsupported projection settles
+  `unsupported`, a genuine input refusal settles `declined`, and only an
+  actual internal defect settles `failed`. Classification SHALL use the
+  failure owner's typed catalog/category, not a shortlist of Rust variants
+  or rendered text. A horizon or other clause-construction limit SHALL retain
+  its incomplete category just as a native work/storage denial does. Direct
+  and plan outputs SHALL retain the same code, cause and applicable original
+  counter, configured limit, consumed amount, first unpaid charge and typed
+  locus; the plan additionally retains its original source request index.
+  The coordinator SHALL continue independent siblings and apply the ordinary
+  blocking rule to prerequisites.
 - `PlanOutcome` holds one `PlanDisposition` per node in source order, with
   the closed status of FSpec FR-824 "Outcome document", the method, the
   evidence kind, `blocked_by` and the step's terminal record. `fsl-command`
@@ -196,6 +215,7 @@ settles the same item outside a plan.
 | FR-753-AC-8 | A supplied plan of the correct package whose later node independently has a changed claim occurrence ordinal, missing domain node, inconsistent method tuple or zero bound refuses with `invalid_runtime_input`/`invalid-value` at that node's defective document member and makes zero negotiation/provider calls, also when the node would otherwise be blocked. A valid unsupported method retains its ordinary unsupported disposition and independent siblings run. | Test |
 | FR-753-AC-9 | In a three-node plan whose first node is a tester and second is a negotiated step, a recording negotiator observes the second node's original request index 1 and exact resolved occurrence, bounds, evidence and backend options exactly once; it observes neither the tester nor a third node blocked by an unsatisfied prerequisite. The step settles under the request's effective certification. Source and package dispositions agree. | Test |
 | FR-753-AC-10 | Two package steps that each complete alone under a measured finite native-join allowance share one ledger when executed together. A bound between the measured single-step spend and combined spend permits the first step and denies the second step's first unpaid charge, retaining the original counter, limit, consumed amount and typed refusal/incomplete locus; no second allowance is created. The same ledger also includes preflight and consumer-resolution charges. | Test |
+| FR-753-AC-11 | Exercise actual package-native preparation denial, cancellation and unsupported projection through both direct and plan commands, including `PendingPackageForm::Preparation` and a clause-construction horizon limit. Direct and plan rendered code/cause, applicable counter, original configured limit, consumption, first unpaid charge and typed locus agree; plan statuses are respectively `incomplete`, `incomplete`, `unsupported` and `incomplete`, preserving the exact original nonzero request index. A sibling still runs and a dependent blocks. An unbounded ready tester step returns `unsupported_projection`/`unbounded-extent` before any target preparation charge or case; a blocked tester also performs no target preparation. | Test |
 
 ## Dependencies
 

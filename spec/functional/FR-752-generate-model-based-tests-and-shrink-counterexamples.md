@@ -99,6 +99,40 @@ pub fn run_model_based_test(
   native-join ledger. The entry SHALL use the same preparation, generator,
   oracle, replay and shrinker for both inputs, with no source compilation or
   reconstructed source checked graph on the package route.
+- A package caller SHALL prepare its selected native target through the
+  existing admitted input owner before calling the sole tester:
+  `PackageModelInput::prepare_model_based_target(&self, request:
+  &ModelBasedTestRequest<'_>) -> Result<(), ModelBasedTestError>`. This is
+  native input preparation, not another testing or evaluation entry. It and
+  the sole tester SHALL use one definition of request/owner/selector
+  validation; validation precedes native work. A request refusal at this
+  preparation boundary remains the original `ModelBasedTestRefusal`, held
+  by `ModelBasedTestError::RequestRefused`; a native stop remains its original
+  typed package, clause or projection failure. Neither runs a case.
+  The tester SHALL require a complete successful preparation of that exact
+  selected target under the applicable request limits and original invocation.
+  Bypassing preparation, preparing another target, or passing a stale
+  preparation SHALL refuse `invalid_model_binding`/`malformed-declaration`
+  naming `package`, before subject admission or any case, without a panic.
+  That refusal describes an unprepared input, not the native failure of an
+  earlier preparation attempt; a caller SHALL settle that earlier native
+  failure at the existing admitted-package boundary instead of entering the
+  tester. Direct and plan command paths SHALL do so.
+- Prepared target facts SHALL be private to their genuine admitted input
+  owner and exact resolved claim occurrence, including the declaring
+  dependency owner. Reuse SHALL match every limit that affects projection,
+  including the temporal `position_limit`, the original shared ledger handle
+  and identity limits, and the input's retained cancellation context. Only a
+  complete successful preparation may be published. A failed attempt SHALL
+  NOT authorize its target or limit tuple using a previous success. A changed
+  limit SHALL require its own preparation; a generous cached preparation
+  SHALL NOT authorize an insufficient smaller bound. Every lookup SHALL
+  preserve cancellation and its required native visit/storage charges on the
+  original ledger. `with_reference_budget` SHALL NOT transfer model-based
+  preparation authority to a different ledger or identity policy: a rebind
+  makes that input ineligible for further model-based preparation/testing,
+  with the same typed `package` binding refusal. Reattaching the identical
+  original handle and identity limits is not a rebind.
 - If the supplied source input carries a `ReferenceBudget`, preparation,
   `ModelSystem` construction and evidence production SHALL retain that same
   original shared ledger and its remaining allowance. The entry SHALL not
@@ -175,7 +209,9 @@ pub fn run_model_based_test(
   empty-domain refusal `invalid_model_binding`/`malformed-declaration`; the
   source-owner or mixed-execution/evidence-fact refusal
   `invalid_model_binding`/`malformed-declaration` naming `package`, before
-  clause selection, subject admission or any generated case; and
+  clause selection, subject admission or any generated case; the unprepared,
+  mismatched, stale or rebound package-input refusal with that same code,
+  cause and member, before subject admission or any case; and
   FR-120's `NotSimulated::RequiresBound` when a population has no finite
   universe for the initial-state domain. That refusal is represented by
   `member: "subject"`, `code: "requires_bound"`, `cause: "requires-bound"`
@@ -412,6 +448,8 @@ pub fn run_model_based_test(
 | FR-752-AC-22 | Over a no-initial model with 10000 supplied object keys, one `Int[0,1]` field per object, no operations and a holding invariant, the real model-based-test entry runs one case with `explore.states` 1 and returns `tested` without materializing the `2^10000` initial product. Its sampled trace replays and shrinks from the retained root; substituting another valid domain member without its draw context refuses replay. For the four-state AC-12 domain with a declared operation disabled at every root, initial budgets 0, 1 and 3 materialize exactly that many domain-wide roots and report the operation `undetermined` at `states`; budget 4 materializes four roots and reports it `unreachable`. A failing case whose global initial ordinal cannot be established within the initial budget settles `incomplete` naming `explore.states`, with no retained counterexample. With the complete four-state closure admitted, the same false generated-root invariant settles `refuted` with the correct canonical initial index and without an invented anchored finding; the native finding consumer still refuses that unanchored state. An undefined generated-root invariant retains `InvariantUndetermined` rather than `missing-required-artifact` or a false verdict. | Test (TC-3018) |
 | FR-752-AC-23 | Source and admitted-package inputs of `app` selecting dependency `lib`'s exact `Nonneg` node produce the same test record with `package` `app` and `clause.package` `lib`; a bare string `Nonneg` in `app` does not select that imported clause. A direct exact frame node and a plan step bound to that frame settle the same unsupported frame diagnostic without an implementation binding; the frame node is not replaced by its operation anchor. A failing contract case retains its exact claim occurrence and operation anchor on both routes. | Test |
 | FR-752-AC-24 | A direct `Source(ModelCheckInput::source(package))` caller retains the same clause behavior as the admitted-package caller. A source input with `source` cleared or replaced by another checked package, or with a foreign type/evaluator authority, refuses `invalid_model_binding`/`malformed-declaration` naming `package` before subject admission or any case. With all source/evaluator/type pointers intact, replacing just a contract row's claim with another occurrence of the same package gives that same typed `package` refusal before selection, subject admission or any case; the intact input retains the exact original claim occurrence in its contract evidence. Altering any other consumed execution/evidence fact also refuses before use. A source input carrying the invocation's previously consumed `ReferenceBudget` lends that same shared owner and remaining allowance to model preparation and evidence; at a measured native charge boundary it retains the original first unpaid charge instead of succeeding with a new allowance. The source plan passes its retained input into the sole entry. A direct input with no `ReferenceBudget` does not acquire a new one at this entry. | Test |
+| FR-752-AC-25 | A direct library caller prepares an admitted imported `lib::Nonneg` target and then runs the sole tester with that exact request: it retains the outer app package and exact library clause identity and normal tested evidence. Calling without preparation or preparing A then requesting B instead returns the typed `package` binding refusal before subject admission or any case, with no panic. Invalid request members retain their original request refusal before native preparation work. An actual native preparation stop is returned by its original typed owner and is never returned as `ModelBasedTestRefusal` by the tester. | Test |
+| FR-752-AC-26 | Prepare a temporal claim at a sufficient high position limit, then at an insufficient lower one; the lower attempt has the same typed refusal, limit and locus as a fresh owner's cold lower attempt. Calling the tester at the lower limit cannot reuse the higher success and runs no case. After a successful preparation, a failed attempt publishes no authorization for its target/limit tuple. Rebinding `with_reference_budget` to a different ledger or identity policy prevents further model-based preparation/testing with the typed `package` binding refusal; repeating the identical original binding preserves valid preparation. Successful cache hits retain original-handle charges and cancellation, and a native denial preserves the first unpaid charge without a new allowance. | Test |
 
 ## Dependencies
 
