@@ -12,13 +12,13 @@ use std::sync::{Arc, OnceLock};
 use filament_exact::{Cancel, CancelCause, FieldValue, Integer, Rational, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
-use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
-use fsl_foundation::{Source, SourceIdentity};
 use fsl_analyze::monitor::{
     monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
+use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
     self, run_package_temporal, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
@@ -239,10 +239,13 @@ fn record_clause(name: &str) -> MonitorClause {
 
 fn limits(max_window_values: u64) -> MonitorLimits {
     MonitorLimits {
-        observation: ObservationLimits::default(),
-        normalization: ModelNormalizationLimits::default(),
-        accounting: UNLIMITED,
-        max_window_values,
+        clause: fsl_replay::spine::CarriedClauseLimits {
+            observation: ObservationLimits::default(),
+            model: ModelNormalizationLimits::default(),
+            accounting: UNLIMITED,
+            max_window_values,
+            covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+        },
         retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
     }

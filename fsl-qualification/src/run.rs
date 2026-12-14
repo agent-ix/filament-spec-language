@@ -849,10 +849,13 @@ fn run_monitor(
     };
     let defaults = SpineLimits::default();
     let limits = MonitorLimits {
-        observation: Default::default(),
-        normalization: defaults.model,
-        accounting: parameters.accounting,
-        max_window_values: parameters.max_window_values,
+        clause: fsl_replay::spine::CarriedClauseLimits {
+            observation: Default::default(),
+            model: defaults.model,
+            accounting: parameters.accounting,
+            max_window_values: parameters.max_window_values,
+            covered_positions: defaults.progress.covered_positions,
+        },
         retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
     };

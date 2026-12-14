@@ -259,6 +259,7 @@ const MONITOR_ONLY: &[Setting] = &[
     Setting::MonitorMaxWindowValues,
     Setting::MonitorRetainedPositions,
     Setting::MonitorRetainedIdentities,
+    Setting::ProgressCoveredPositions,
     Setting::MonitorMaxActivations,
     Setting::MonitorPreparationWorkUnits,
     Setting::MonitorPreparationStorage,
@@ -542,10 +543,16 @@ impl CommandLimits {
         let caller = self.resolved();
         let bound = |setting, default| self.stage.get(&setting).copied().unwrap_or(default);
         MonitorLimits {
-            observation: caller.observation,
-            normalization: caller.spine.model,
-            accounting: caller.accounting.0,
-            max_window_values: bound(Setting::MonitorMaxWindowValues, DEFAULT_MAX_WINDOW_VALUES),
+            clause: fsl_replay::spine::CarriedClauseLimits {
+                observation: caller.observation,
+                model: caller.spine.model,
+                accounting: caller.accounting.0,
+                max_window_values: bound(
+                    Setting::MonitorMaxWindowValues,
+                    DEFAULT_MAX_WINDOW_VALUES,
+                ),
+                covered_positions: caller.spine.progress.covered_positions,
+            },
             retained_positions: bound(
                 Setting::MonitorRetainedPositions,
                 DEFAULT_RETAINED_POSITIONS,
@@ -750,7 +757,13 @@ mod tests {
     }
 
     /// TC-721 step 11, for the settings exposed today: each operation exposes exactly its settings.
-    #[trace("TC-721", "FR-255-AC-24", "FR-255-AC-50", "FR-255-AC-60")]
+    #[trace(
+        "TC-721",
+        "FR-255-AC-24",
+        "FR-255-AC-50",
+        "FR-255-AC-60",
+        "FR-255-AC-62"
+    )]
     #[test]
     fn each_operation_exposes_the_settings_accepted_today() {
         let mut analyze = vec![
@@ -770,6 +783,7 @@ mod tests {
                 "monitor.max_window_values",
                 "monitor.retained_positions",
                 "monitor.retained_identities",
+                "progress.covered_positions",
                 "monitor.preparation_work_units",
                 "monitor.preparation_storage",
                 "emit.output_bytes",
@@ -791,6 +805,25 @@ mod tests {
                 "model_check.max_automaton_states",
             ])
         );
+    }
+
+    #[test]
+    #[trace("FR-255-AC-62")]
+    fn monitor_accepts_the_shared_progress_position_bound() {
+        let mut limits = monitor();
+        assert!(limits.set_bound(Setting::ProgressCoveredPositions, 2));
+    }
+
+    #[test]
+    #[trace("FR-255-AC-62")]
+    fn monitor_forwards_the_resolved_progress_position_bound() {
+        let mut limits = monitor();
+        assert_eq!(
+            limits.monitor_limits().clause.covered_positions,
+            Setting::ProgressCoveredPositions.default_bound().unwrap()
+        );
+        assert!(limits.set_bound(Setting::ProgressCoveredPositions, 2));
+        assert_eq!(limits.monitor_limits().clause.covered_positions, 2);
     }
 
     /// FR-255-AC-24: the `replay` command takes exactly the stage settings a

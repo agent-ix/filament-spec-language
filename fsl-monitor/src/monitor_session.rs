@@ -31,11 +31,11 @@ use fsl_package_base::number::ExactRational;
 use fsl_replay::spine::{
     assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
     incomplete_json, incomplete_of, pending_report, read_ledger, write_ledger, AdmittedPosition,
-    AdmittedValue, CarriedClauseLimits, ClauseDisposition, ClauseMark, ClauseOpen, ClauseProgress,
-    ClauseRefusal, ClauseState, ClauseTraceKind, PackageAuthentication, ProgressLedger,
-    ProgressLimitReached, ProgressLowerBoundary, ProgressRefusal, SpineLimits, TemporalVerdict,
-    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
-    TimestampedWindow, TraceBinding, TraceInput,
+    AdmittedValue, ClauseDisposition, ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal,
+    ClauseState, ClauseTraceKind, PackageAuthentication, ProgressLedger, ProgressLimitReached,
+    ProgressLowerBoundary, ProgressRefusal, SpineLimits, TemporalVerdict, TimestampedCover,
+    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
+    TraceBinding, TraceInput,
 };
 use fsl_replay::ClauseRunReport;
 
@@ -717,13 +717,7 @@ impl<'a> MonitorSession<'a> {
             authentication: self.authentication.clone(),
             packages: self.request.packages,
             over: clause.over.clone(),
-            limits: CarriedClauseLimits {
-                model: self.limits.normalization,
-                observation: self.limits.observation,
-                accounting: self.limits.accounting,
-                max_window_values: self.limits.max_window_values,
-                covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
-            },
+            limits: self.limits.clause,
         }
     }
 
@@ -1106,7 +1100,7 @@ impl<'a> MonitorSession<'a> {
                 slot.usage = slot.usage.idle();
                 if let Some(progress) = slot.progress.as_mut() {
                     if let Some(position) = position {
-                        let capacity = fsl_eval::temporal::DEFAULT_COVERED_POSITIONS;
+                        let capacity = self.limits.clause.covered_positions;
                         if progress.retained() >= capacity {
                             return Err(StageFailure::Limit(LimitExceeded::new(
                                 Setting::ProgressCoveredPositions,
@@ -1137,7 +1131,7 @@ impl<'a> MonitorSession<'a> {
                                 ledger.as_ref().unwrap_or(&fresh),
                                 &binding,
                                 assertion,
-                                fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+                                self.limits.clause.covered_positions,
                             )
                             .map_err(|disposition| match &*disposition {
                                 ClauseDisposition::ProgressContradiction(_) => {
