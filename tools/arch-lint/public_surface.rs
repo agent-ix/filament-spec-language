@@ -872,6 +872,21 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     while let Some(item) = reachable.pop() {
         if let Some(targets) = reachability.remove(&item) {
             for target in targets {
+                if target.kind == "enum" {
+                    // The variants of an enum reached by a field or signature
+                    // also count as referenced.
+                    let prefix = format!("{}::", target.path);
+                    for variant in items.keys().filter(|key| {
+                        key.kind == "variant"
+                            && key.package == target.package
+                            && key
+                                .path
+                                .strip_prefix(&prefix)
+                                .is_some_and(|rest| !rest.contains("::"))
+                    }) {
+                        production_uses.insert(variant.clone());
+                    }
+                }
                 if production_uses.insert(target.clone()) {
                     reachable.push(target);
                 }
@@ -5464,6 +5479,39 @@ mod tests {
                 scan.unused.contains_key(&key),
                 unused,
                 "owner policy for {name}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_variants_of_enums_reached_by_fields_and_signatures_count_as_referenced() {
+        let root = workspace_use_fixture(
+            "pub fn read(error: &provider::Error) -> usize { error.code }\n",
+            "",
+        );
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "pub struct Error { pub code: usize, pub cause: Cause }\npub enum Cause { Built, Other(Payload) }\npub enum Payload { Inner }\npub fn make() -> Error { Error { code: 0, cause: Cause::Built } }\npub fn unreferenced(_: Orphan) {}\npub enum Orphan { Lone }\n",
+        )
+        .expect("variant provider");
+        let scan = scan_public_surface(root.path()).expect("variant scan");
+        for (kind, name, unused) in [
+            ("variant", "Cause::Built", false),
+            ("variant", "Cause::Other", false),
+            ("variant", "Payload::Inner", false),
+            ("variant", "Orphan::Lone", true),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: name.into(),
+            };
+            assert!(scan.items.contains(&key), "{name} is inventoried");
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "variant policy for {name}"
             );
         }
     }
