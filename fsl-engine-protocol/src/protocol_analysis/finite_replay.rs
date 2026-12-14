@@ -784,7 +784,8 @@ impl<'a> ReplaySubject<'a, '_> {
             .filter(|binder| binder.node().is_none())
             .ok_or(ReplayFault::Broken)?;
         let model = ModelSystem::new(self.simulation())
-            .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+            .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?
+            .with_identity_limits(self.limits.model_check.identity);
         // FR-125 "Instancing": an empty claim lists no instance, which the
         // replay reports as no initial state.
         model
@@ -822,7 +823,8 @@ impl<'a> ReplaySubject<'a, '_> {
     ) -> Result<ReplayVerdict, ReplayFault<A::Error>> {
         let subject = self.subject::<A::Error>(instance.clone())?;
         let model = ModelSystem::new(self.simulation())
-            .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+            .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?
+            .with_identity_limits(self.limits.model_check.identity);
         let built = |_refusal: ProtocolRefusal| ReplayFault::Protocol;
         let live = live_instance_bound(None);
         let required = self
@@ -1103,7 +1105,8 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
         limits: limits.subject,
     };
     let model = ModelSystem::new(simulation())
-        .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+        .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?
+        .with_identity_limits(limits.model_check.identity);
     let instances = model
         .claim_bindings(&program.over_type)
         .map_err(ReplayFault::instancing)?
@@ -1147,7 +1150,8 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
             memory: memory.clone(),
         };
         let model = ModelSystem::new(simulation())
-            .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+            .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?
+            .with_identity_limits(limits.model_check.identity);
         let formula = Formula {
             required: &required,
             instance: &instance,

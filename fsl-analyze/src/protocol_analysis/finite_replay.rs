@@ -197,8 +197,9 @@ impl Run<'_, '_> {
             max_messages: None,
             max_live_instances: None,
         };
-        let model = ModelSystem::new(self.subject.simulation())
-            .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+        let model = ModelSystem::new_with_cancel(self.subject.simulation(), cancel)
+            .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?
+            .with_identity_limits(self.limits.model_check.identity);
         let clause_letters = match clause {
             Some(node) => Some(
                 model
@@ -402,8 +403,9 @@ fn refute_package<'a>(
     acquisition: &FiniteReplayAcquisition<'_>,
     no_letters: &dyn ModelLetters,
 ) -> Result<RefutedClaim<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>> {
-    let model = ModelSystem::new(run.simulation())
-        .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+    let model = ModelSystem::new_with_cancel(run.simulation(), cancel)
+        .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?
+        .with_identity_limits(run.limits.model_check.identity);
     let clause = match required {
         Some(RequiredClause::Package { clause, .. }) => Some(clause),
         Some(RequiredClause::Source(_)) => return Err((ReplayFault::Broken).into()),
