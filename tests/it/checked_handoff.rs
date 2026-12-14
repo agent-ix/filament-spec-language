@@ -299,10 +299,16 @@ fn handoff_file_names_are_portable() {
     assert_portable(&files);
     let sidecar: Value = serde_json::from_slice(&files["selection.json"]).unwrap();
     let unit_file = sidecar["package"]["unit"].as_str().unwrap();
-    assert!(
-        unit_file.ends_with("/100%25/caf\u{e9} dir/unit-event-position.native"),
-        "{unit_file}"
-    );
+    // The request path is one segment per `/`: a host whose paths use another
+    // separator writes that separator as `%5C`.
+    let separator = if std::path::MAIN_SEPARATOR == '/' {
+        "/"
+    } else {
+        "%5C"
+    };
+    let suffix =
+        format!("{separator}100%25{separator}caf\u{e9} dir{separator}unit-event-position.native");
+    assert!(unit_file.ends_with(&suffix), "{unit_file}");
     assert!(unit_file.starts_with("sources/source/"), "{unit_file}");
     let on_disk = unit_file.replace('/', std::path::MAIN_SEPARATOR_STR);
     assert_eq!(files[&on_disk], std::fs::read(&unit).unwrap());
@@ -315,10 +321,8 @@ fn handoff_file_names_are_portable() {
     .unwrap();
     assert_eq!(outcome["category"], "success", "{outcome}");
 
-    let refused = |unit: &str, moved: Option<(&str, &str)>| {
-        let copy = holder
-            .path()
-            .join(format!("copy-{unit}").replace(['/', '%'], "_"));
+    let refused = |scratch: &str, unit: &str, moved: Option<(&str, &str)>| {
+        let copy = holder.path().join(scratch);
         copy_tree(&out, &copy);
         if let Some((from, to)) = moved {
             let to = copy.join(to);
@@ -333,43 +337,89 @@ fn handoff_file_names_are_portable() {
             verify(&copy).unwrap_err().code(),
         )
     };
-    let old = format!("sources/source:{}", unit.display());
-    assert_eq!(refused(&old, None), (ErrorCode::Label, ErrorCode::Label));
+    assert_eq!(
+        refused("old-name", "sources/source:unit.native", None),
+        (ErrorCode::Label, ErrorCode::Label)
+    );
     let noncanonical = unit_file.replace("unit-event", "unit%2Devent");
     assert_ne!(noncanonical, unit_file);
     assert_eq!(
-        refused(&noncanonical, Some((&unit_file, &noncanonical))),
+        refused(
+            "noncanonical",
+            &noncanonical,
+            Some((&unit_file, &noncanonical))
+        ),
         (ErrorCode::Label, ErrorCode::Label)
     );
     let lowercase = unit_file.replace("%25", "%2a");
     assert_eq!(
-        refused(&lowercase, Some((&unit_file, &lowercase))),
+        refused("lowercase", &lowercase, Some((&unit_file, &lowercase))),
         (ErrorCode::Label, ErrorCode::Label)
     );
 }
 
+/// A request whose libraries are the given paths, the first under the
+/// identity the unit imports.
+fn request_with_libraries(paths: &[PathBuf]) -> CheckedHandoffRequest {
+    let mut request = request("event_position", Corpus::None);
+    request.emit.libraries = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let identity = if index == 0 {
+                "agent-ix/checked-handoff-library".to_owned()
+            } else {
+                format!("agent-ix/other-library-{index}")
+            };
+            (identity, path.clone())
+        })
+        .collect();
+    request
+}
+
+/// Copy the library fixture to every path of `paths`, creating each parent
+/// directory. A host that cannot hold all of them, because two names differ
+/// only in letter case there, gets `None`.
+fn library_copies(root: &Path, paths: &[&str]) -> Option<Vec<PathBuf>> {
+    let mut copies = Vec::new();
+    for relative in paths {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).ok()?;
+        std::fs::copy(format!("{DIR}/library.native"), &path).ok()?;
+        copies.push(path);
+    }
+    let held = copies.iter().all(|path| path.is_file());
+    held.then_some(copies)
+}
+
 /// FR-517-AC-35: two files of one handoff whose names differ only in letter
-/// case are refused before anything is written.
+/// case, or a file whose name is a directory prefix of another file's name
+/// once case is folded, are refused before anything is written; files that
+/// share a directory are written.
 #[trace("FR-517-AC-35")]
 #[test]
-fn names_that_differ_only_in_case_write_nothing() {
-    let holder = tempfile::tempdir().unwrap();
-    let upper = holder.path().join("Lib.native");
-    let lower = holder.path().join("lib.native");
-    std::fs::copy(format!("{DIR}/library.native"), &upper).unwrap();
-    std::fs::copy(format!("{DIR}/library.native"), &lower).unwrap();
-    if std::fs::read_dir(holder.path()).unwrap().count() != 2 {
-        return; // a case-insensitive host cannot hold both inputs
-    }
-    let mut request = request("event_position", Corpus::None);
-    request.emit.libraries = vec![
-        ("agent-ix/checked-handoff-library".into(), upper),
-        ("agent-ix/other-library".into(), lower),
+fn names_that_clash_on_windows_write_nothing() {
+    let clashing: [&[&str]; 3] = [
+        &["libs/Lib.native", "libs/lib.native"],
+        &["libs/Lib.native", "libs/lib.native/helper.native"],
+        &["libs/lib.native/helper.native", "libs/Lib.native"],
     ];
+    for (case, names) in clashing.iter().enumerate() {
+        let holder = tempfile::tempdir().unwrap();
+        let Some(paths) = library_copies(holder.path(), names) else {
+            continue; // a case-insensitive host cannot hold both inputs
+        };
+        let out = holder.path().join("handoff");
+        let error = write(&request_with_libraries(&paths), &out).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::Label, "{names:?}: {error:?}");
+        assert!(!out.exists(), "case {case}");
+    }
+
+    let holder = tempfile::tempdir().unwrap();
+    let paths = library_copies(holder.path(), &["libs/a.native", "libs/b.native"]).unwrap();
     let out = holder.path().join("handoff");
-    let error = write(&request, &out).unwrap_err();
-    assert_eq!(error.code(), ErrorCode::Label, "{error:?}");
-    assert!(!out.exists());
+    write(&request_with_libraries(&paths), &out).expect("files that share a directory are written");
+    compile(&out).expect("the directory reads back");
 }
 
 /// FR-517-AC-1: every path of the Outputs table, `inventory.json` included, and

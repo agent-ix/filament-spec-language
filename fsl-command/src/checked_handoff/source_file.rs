@@ -198,6 +198,8 @@ mod tests {
         assert_eq!(written("a b "), "sources/source/a b%20");
         assert_eq!(written("a\u{85}b"), "sources/source/a%C2%85b");
         assert_eq!(written("/a//b"), "sources/source/%/a/%/b");
+        assert_eq!(written(""), "sources/source/%");
+        assert_eq!(written("%"), "sources/source/%25");
         assert_ne!(written("a:b"), written("a%3Ab"));
         assert_eq!(written("a%3Ab"), "sources/source/a%253Ab");
     }
@@ -251,6 +253,10 @@ mod tests {
             "sources/source/a%2Eb",
             "sources/source/CON.native",
             "sources/source/a:b",
+            "sources/source/a%",
+            "sources/source/%a",
+            "sources/source/%%",
+            "sources/source/a/%b",
             "sources/source/a%3",
             "sources/source/a%ZZ",
             "sources/source/%FF",
