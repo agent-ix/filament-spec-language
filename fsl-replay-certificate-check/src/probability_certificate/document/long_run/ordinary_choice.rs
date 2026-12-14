@@ -9,8 +9,7 @@ fn read_action(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
 ) -> Result<crate::ProductAction, ProbabilityDocumentError> {
-    // Preserve the existing implicit terminal control while its wire ownership
-    // is qualified separately from source-transition policy rows.
+    // Terminal rows retain the explicit stutter action rather than a transition identity.
     if let Ok(crate::ProductAction::TerminalStutter) = crate::ProductAction::parse(bytes) {
         return Ok(crate::ProductAction::TerminalStutter);
     }

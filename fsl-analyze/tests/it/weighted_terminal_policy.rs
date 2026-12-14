@@ -298,7 +298,7 @@ fn terminal_policy_pinned_transport_vectors_match_the_owned_schema() {
     }
 }
 
-#[trace("FR-201-AC-71", "FR-201-AC-74")]
+#[trace("FR-201-AC-71")]
 #[test]
 fn native_unweighted_policy_keeps_its_gain_marker_and_action_body_bytes() {
     for terminal in [true, false] {
