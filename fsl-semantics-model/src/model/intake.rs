@@ -3361,12 +3361,17 @@ fn read_relationship(
             }
         }
     }
-    // FR-056-AC-5's other half: "a relationship member with no ... source
-    // span refuses `malformed-declaration`".
-    if node_source_position(relationship).is_none() {
+    // Source origins need their source span. Generated origins intentionally
+    // have no source coordinates (TC-280's published generated-origin case).
+    // The FCD reader validates the selected origin branch and its shape.
+    let has_generated_origin = relationship
+        .get("origin")
+        .and_then(|origin| origin.get("generated"))
+        .is_some_and(Value::is_object);
+    if node_source_position(relationship).is_none() && !has_generated_origin {
         return Err(ctx.malformed_in(
-            "origin.source",
-            "missing; a relationship member with no source span refuses (FR-056-AC-5)",
+            "origin",
+            "missing source span or generated origin (FR-056-AC-5)",
         ));
     }
     let source = read_relationship_end(package, &ctx, "sourceEnd")?;
@@ -9401,8 +9406,8 @@ mod tests {
         );
     }
 
-    /// H1 (PR #200 review), FR-056-AC-5's other half: "a relationship
-    /// member with no ... source span refuses `malformed-declaration`".
+    /// A relationship with neither a source span nor a generated origin
+    /// refuses; a missing origin does not gain the generated-origin exception.
     #[trace("TC-145", "FR-056-AC-5")]
     #[test]
     fn refuses_a_relationship_member_with_no_source_span() {
@@ -9439,10 +9444,59 @@ mod tests {
         )
         .expect_err("a relationship member with no origin.source refuses per FR-056-AC-5");
         assert!(
-            refusal.detail.contains("origin.source: missing"),
+            refusal
+                .detail
+                .contains("origin: missing source span or generated origin"),
             "{}",
             refusal.detail
         );
+    }
+
+    /// The published TC-280 relationship case admits a well-formed generated
+    /// origin, which deliberately has no source coordinates.
+    #[trace("TC-145", "FR-056-AC-5", "FSpec-FR-154-AC-10")]
+    #[test]
+    fn admits_a_relationship_member_with_generated_origin_and_no_source_span() {
+        let type_value = serde_json::json!({
+            "identity": "ix://acme/orders/Flow2",
+            "supertypes": [],
+            "fields": [],
+            "operations": [],
+            "relationships": [{
+                "identity": "ix://acme/orders/relationship/Flow2-specializes-Flow",
+                "category": "structural",
+                "composite": false,
+                "direction": "source-to-target",
+                "sourceEnd": {
+                    "role": "specializes",
+                    "type": "ix://acme/orders/Flow2",
+                    "multiplicity": {"lower": 0, "ordered": false, "unique": false},
+                },
+                "targetEnd": {
+                    "type": "ix://acme/orders/Flow",
+                    "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false},
+                },
+                "origin": {"generated": {
+                    "generatorIdentity": "ix://acme/orders/generator",
+                    "generatorVersion": "1.0.0",
+                    "inputIdentities": ["ix://acme/orders/Flow2"],
+                }},
+            }],
+        });
+        let mut records = Vec::new();
+        read_object_type(
+            "acme/orders",
+            &type_value,
+            "ix://acme/orders/Flow2",
+            "$.types[0]",
+            ObjectShape::Object,
+            &mut records,
+            &mut Vec::new(),
+        )
+        .expect("a generated origin is valid without source coordinates");
+        assert!(records
+            .iter()
+            .any(|record| matches!(record, DomainPackageRecord::Relationship(_))));
     }
 
     /// R2-5 (PR #200 review round 2): `read_relationship`'s own `direction`
