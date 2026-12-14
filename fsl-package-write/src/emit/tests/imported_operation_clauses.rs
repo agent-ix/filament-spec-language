@@ -300,7 +300,7 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
 #[trace("FR-105-AC-21")]
 fn imported_operation_clauses_check_refusals_use_genuine_clause_text_coordinates() {
     let mut document = document();
-    let text = "self = Counter#\"\"";
+    let text = "self = String#\"\"";
     let counter = document["types"]
         .as_array_mut()
         .unwrap()
@@ -316,23 +316,23 @@ fn imported_operation_clauses_check_refusals_use_genuine_clause_text_coordinates
             CheckingLimits::default(),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
-        .expect_err("an empty reference key refuses");
+        .expect_err("a reference literal cannot name the native String scalar");
     assert_eq!(refusals.len(), 1);
     let refusal = &refusals[0];
     assert!(
         matches!(
             refusal.cause.as_ref(),
-            fsl_semantics::check::CheckCause::EmptyReferenceLiteralKey { .. }
+            fsl_semantics::check::CheckCause::ReferenceLiteralTypeMismatch { .. }
         ),
-        "the native check refuses the authored empty key: {refusal:?}"
+        "the native check refuses the authored scalar reference: {refusal:?}"
     );
     let region = regions
         .refusal_region(refusal)
         .expect("the explicit check span is source-located");
     assert_eq!(region.source().authority(), fixture::PACKAGE);
     assert_eq!(region.source().identity(), fixture::id("Counter/ZBefore"));
-    let start = text.find("\"\"").unwrap() as u64;
-    assert_eq!((region.start(), region.end()), (start, start + 2));
+    let start = text.find("String").unwrap() as u64;
+    assert_eq!((region.start(), region.end()), (start, start + 6));
 }
 
 #[test]
