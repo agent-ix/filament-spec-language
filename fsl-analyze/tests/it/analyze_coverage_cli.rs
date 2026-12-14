@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
     analyze, below_three, bounded, clause, counter_request, counter_request_with, decoded_state,
-    label, litmus_request, request_members, zero_diagnostic_grant, Workspace,
+    label, litmus_request, order_protocol, request_members, zero_diagnostic_grant, Workspace,
 };
 
 /// FR-621-AC-4: every category and record result is a registered kind.
@@ -163,7 +163,7 @@ fn weak_and_strong_fairness_separate() {
 #[trace("TC-1588", "FR-628-AC-2")]
 #[trace("TC-1588", "FR-628-AC-3")]
 #[test]
-#[ignore = "QSL-4351"]
+#[ignore = "QSL-4351: always-possible and seeded-witness qualification remains deferred to its assigned block"]
 fn always_possible_refutes_and_witnesses_repeat() {
     let body = "always possible BackToZero using v over (c: M::Counter) { c.value = 0 }\n\
                 possible ReachThree using v over (c: M::Counter) { c.value = 3 }\n";
@@ -316,15 +316,15 @@ fn message_passing_body(flag_store: &str, flag_load: &str) -> String {
     let writer = steps(
         "Writes",
         &[
-            attempt("Data", "w", "Cell::set", "relaxed", "IsX, StoreOne"),
-            attempt("Flag", "w", "Cell::set", flag_store, "IsY, StoreOne"),
+            attempt("StoreData", "w", "Cell::set", "relaxed", "IsX, StoreOne"),
+            attempt("StoreFlag", "w", "Cell::set", flag_store, "IsY, StoreOne"),
         ],
     );
     let reader = steps(
         "Reads",
         &[
-            load_ordered("Flag", "y", 1, flag_load),
-            load_ordered("Data", "x", 2, "relaxed"),
+            load_ordered("LoadFlag", "y", 1, flag_load),
+            load_ordered("LoadData", "x", 2, "relaxed"),
         ],
     );
     let run = format!(
@@ -350,20 +350,31 @@ fn unsynchronised_writes_body() -> String {
 /// The selected source observation is admitted before any derived item runs.
 #[test]
 #[trace("FR-620-AC-22")]
-fn release_acquire_without_source_observation_is_refused_before_items() {
-    let ws = Workspace::new("cov-ra-without-source-observation");
+fn function_target_without_source_observation_is_refused_before_items() {
+    let ws = Workspace::new("cov-function-without-source-observation");
     let path = litmus_request(
         &ws,
-        &unsynchronised_writes_body(),
-        release_acquire_members(json!([
-            {"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}
-        ])),
+        &order_protocol(true),
+        json!({"items": [{"claim": "Flow", "kind": "finite-replay",
+            "trace": {"authority": "test", "identity": "empty"}}]}),
+    );
+    ws.write(
+        "trace.json",
+        json!({"format": "filament.protocol-trace/v1",
+            "identity": {"authority": "test", "identity": "empty"},
+            "prefix": []})
+        .to_string()
+        .as_bytes(),
     );
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).expect("request"))
         .expect("request JSON");
+    request["request"]["documents"]
+        .as_array_mut()
+        .expect("provisioned request documents")
+        .push(json!({"file": "trace.json"}));
     assert_eq!(
         request["request"]["source_observation"],
-        json!({"authority": "test", "identity": "s0"})
+        json!({"authority": "test", "identity": "ix://test/analyze-source-pre"})
     );
     request["request"]
         .as_object_mut()
@@ -378,7 +389,7 @@ fn release_acquire_without_source_observation_is_refused_before_items() {
     assert!(
         document["diagnostics"][0]["message"]
             .as_str()
-            .is_some_and(|message| message.contains("source_observation")),
+            .is_some_and(|message| message.contains("source observation")),
         "{document}"
     );
 }

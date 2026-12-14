@@ -641,7 +641,10 @@ mod tests {
                 && origin == &value["types"][0]["fields"][0]["origin"]
                 && path.as_str() == "/types/0/fields/0/typeRef"
         ));
-        assert!(refusal.detail.contains("ix://bench/model/Absent"));
+        assert!(refusal.detail.starts_with(concat!(
+            "agent-ix.semantic-ir.UNRESOLVED_TYPE_REF",
+            " at /ir/types/0/fields/0/typeRef: "
+        )));
         let first = parse_document(&bytes).expect_err("the benchmark reader refuses the same bytes");
         assert_eq!(first.cause, refusal.cause);
     }

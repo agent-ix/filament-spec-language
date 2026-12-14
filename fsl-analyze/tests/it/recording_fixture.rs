@@ -13,6 +13,21 @@ use fsl_replay::{RuntimeValuePath, ValuePathSubject};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
+pub(crate) mod origin;
+
+/// Add a supplied document without replacing the selected model snapshots.
+pub(crate) fn append_document(request: &std::path::Path, file: &str) {
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(request).expect("the fixture request exists"))
+            .expect("the fixture request is JSON");
+    document["request"]["documents"]
+        .as_array_mut()
+        .expect("the request retains the selected model snapshots")
+        .push(json!({"file": file}));
+    std::fs::write(request, serde_json::to_vec(&document).unwrap())
+        .expect("the fixture request keeps snapshots and supplied document");
+}
+
 pub(crate) fn workflow_instance() -> Value {
     json!({"authority":"runtime-B", "kind":"workflow-instance", "identity":[0,255,128]})
 }
@@ -342,7 +357,7 @@ fn match_native_successors(
 
 /// Whether the observation states the record its native step carries: a send's
 /// payload fields or an event's record fields.
-fn record_agrees(step: &Value, kind: &str, observation: &Value) -> bool {
+pub(crate) fn record_agrees(step: &Value, kind: &str, observation: &Value) -> bool {
     let native = match kind {
         "send" => &step["send_record"]["payload"],
         "event" => &step["transition"]["record"],
@@ -360,7 +375,7 @@ fn record_agrees(step: &Value, kind: &str, observation: &Value) -> bool {
     })
 }
 
-fn observation_matches(
+pub(crate) fn observation_matches(
     transition: &ProtocolTransition,
     node: &str,
     role: &str,
@@ -377,7 +392,7 @@ fn observation_matches(
         && outcome.is_none_or(|expected| transition.compensation_outcome() == Some(expected))
 }
 
-fn native_prefix_step(
+pub(crate) fn native_prefix_step(
     system: &ProtocolSystem<'_, Sc>,
     transition: &ProtocolTransition,
     next: &ProtocolState<Sc>,

@@ -30,11 +30,29 @@ fn both_case_with_probe(
     check: impl Fn(&RecordingAssessment),
     probe: impl FnOnce(&fsl_eval::simulation::model::ModelCheckInput<'_>),
 ) {
-    with_package_input(case, name, |input, original| {
+    both_subject_with_probe(
+        &case.checked,
+        case.subject(name),
+        name,
+        recording,
+        check,
+        probe,
+    );
+}
+
+fn both_subject_with_probe(
+    checked: &fsl_package::CheckedPackage,
+    subject: fsl_eval::model_subject::ProtocolSubject<'_>,
+    name: &str,
+    recording: &Value,
+    check: impl Fn(&RecordingAssessment),
+    probe: impl FnOnce(&fsl_eval::simulation::model::ModelCheckInput<'_>),
+) {
+    with_subject_package_input(checked, subject, name, |input, original| {
         let bytes = recording.to_string();
         probe(input);
         let source =
-            assess_recording(&case.checked, bytes.as_bytes(), Some(&workflow_key()), None).unwrap();
+            assess_recording(checked, bytes.as_bytes(), Some(&workflow_key()), None).unwrap();
         let before = original.lock().unwrap().consumed();
         let package = recording_assessment_package(
             input,
@@ -69,9 +87,19 @@ pub(crate) fn with_package_input<R>(
         &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
     ) -> R,
 ) -> R {
-    let mut source_subject = case.subject(name);
-    source_subject.roles = case
-        .checked
+    with_subject_package_input(&case.checked, case.subject(name), name, visit)
+}
+
+fn with_subject_package_input<R>(
+    checked: &fsl_package::CheckedPackage,
+    mut source_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
+    name: &str,
+    visit: impl FnOnce(
+        &fsl_eval::simulation::model::ModelCheckInput<'_>,
+        &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
+    ) -> R,
+) -> R {
+    source_subject.roles = checked
         .checked()
         .protocol(name)
         .unwrap()
@@ -82,7 +110,7 @@ pub(crate) fn with_package_input<R>(
             model: crate::fill::PACKAGE.to_owned(),
         })
         .collect();
-    let graph = case.checked.checker_record();
+    let graph = checked.checker_record();
     let clocks = graph
         .checked()
         .protocols()
@@ -125,7 +153,7 @@ pub(crate) fn with_package_input<R>(
             }),
     );
     let emitted = fsl_package::emit(
-        &case.checked,
+        checked,
         &fsl_package::EmitRequest {
             temporal_selections: Some(&clocks),
             ..fsl_package::EmitRequest::new(EmitLimits::fixture())
@@ -661,74 +689,144 @@ fn admitted_package_fifo_uses_original_payload_binder_and_expression() {
 
 #[test]
 #[trace("FR-895-AC-47", "FR-990-AC-17", "FSpec-FR-059-AC-10")]
-#[ignore = "QSL-4360: add qualified lifecycle evidence to the package compensation fixture"]
 fn admitted_package_compensation_preserves_interleaved_attempts_and_recovery() {
-    let body = crate::protocol_compensation::pay("true");
-    let recording = paid_recording(json!([
-        paid_effect("effect-1", "operation-1"),
-        compensation_attempt("comp-1", "failed", None),
-        recovery("failed"),
-        compensation_attempt("comp-2", "timed-out", Some("comp-1"))
-    ]));
-    both(&body, "Pay", &recording, |assessment| {
-        let row = assessment
-            .obligations
-            .iter()
-            .find(|row| row.obligation.kind == "compensation")
-            .unwrap();
-        assert_eq!(row.witness, [0, 1, 2, 3]);
-        assert_eq!(row.verdict, RecordingVerdict::Violated);
-        assert_eq!(row.violations, ["retry-bound-exceeded"]);
-        let attempts = row.attempt_outcomes.as_ref().unwrap();
-        assert_eq!(
-            serde_json::to_value(attempts).unwrap(),
-            json!([
-                {"observation":1,"outcome":"failed"},{"observation":3,"outcome":"timed-out"}
-            ])
-        );
-    });
+    use crate::recording_fixture::origin::{
+        authored_checkpoint, with_fixture_routes_and_subject_for, FinalCheckpoint, FixtureModel,
+        PAY,
+    };
+    let source = PAY.replace("attempts 2 of Attempt;", "attempts 1 of Attempt;");
+    with_fixture_routes_and_subject_for(
+        &source,
+        "Pay",
+        FixtureModel::Fill,
+        Some(("c", "s")),
+        |route, _, system, budget, cancel, definitions, subject, checked| {
+            if route != "source" {
+                return;
+            }
+            let seed = authored_checkpoint(
+                system,
+                budget,
+                cancel,
+                &definitions[&0],
+                FinalCheckpoint::Unrecovered,
+            );
+            let mut recovery = seed["observations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|observation| observation["kind"] == "recovery")
+                .unwrap()
+                .clone();
+            recovery["instance"] = json!(workflow_key());
+            let recording = paid_recording(json!([
+                paid_effect("effect-1", "operation-1"),
+                compensation_attempt("comp-1", "failed", None),
+                recovery,
+                compensation_attempt("comp-2", "timed-out", Some("comp-1"))
+            ]));
+            both_subject_with_probe(
+                checked,
+                subject.clone(),
+                "Pay",
+                &recording,
+                |assessment| {
+                    let row = assessment
+                        .obligations
+                        .iter()
+                        .find(|row| row.obligation.kind == "compensation")
+                        .unwrap();
+                    assert_eq!(row.witness, [0, 1, 2, 3]);
+                    assert_eq!(row.verdict, RecordingVerdict::Violated);
+                    assert_eq!(row.violations, ["retry-bound-exceeded"]);
+                    let attempts = row.attempt_outcomes.as_ref().unwrap();
+                    assert_eq!(
+                        serde_json::to_value(attempts).unwrap(),
+                        json!([
+                            {"observation":1,"outcome":"failed"},{"observation":3,"outcome":"timed-out"}
+                        ])
+                    );
+                },
+                |_| {},
+            );
+        },
+    );
 }
 
 #[test]
 #[trace("FR-895-AC-47", "FSpec-FR-059-AC-10")]
-#[ignore = "QSL-4360: add qualified lifecycle evidence to the package effect fixture"]
 fn admitted_package_duplicate_effect_keeps_its_distinct_raw_fact() {
-    let body = crate::protocol_compensation::pay("true");
-    let recording = paid_recording(json!([
-        paid_effect("effect-1", "operation-1"),
-        paid_effect("effect-2", "operation-1"),
-        compensation_attempt("comp-1", "successful", None),
-        recovery("successful")
-    ]));
-    both(&body, "Pay", &recording, |assessment| {
-        let effects = assessment
-            .facts
-            .iter()
-            .filter_map(|fact| match fact {
-                RecordingFact::DuplicateBusinessEffect {
-                    business_effect_keys,
-                    ..
-                } => Some(business_effect_keys),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(effects, [&vec![json!("effect-1"), json!("effect-2")]]);
-        let row = assessment
-            .obligations
-            .iter()
-            .find(|row| row.obligation.kind == "compensation")
-            .unwrap();
-        assert_eq!(row.witness, [0, 2, 3]);
-        assert_eq!(
-            serde_json::to_value(row.attempt_outcomes.as_ref().unwrap()).unwrap(),
-            json!([{"observation":2,"outcome":"successful"}])
-        );
-    });
+    use crate::recording_fixture::origin::{
+        authored_checkpoint, with_fixture_routes_and_subject_for, FinalCheckpoint, FixtureModel,
+        PAY,
+    };
+    with_fixture_routes_and_subject_for(
+        PAY,
+        "Pay",
+        FixtureModel::Fill,
+        Some(("c", "s")),
+        |route, _, system, budget, cancel, definitions, subject, checked| {
+            if route != "source" {
+                return;
+            }
+            let seed = authored_checkpoint(
+                system,
+                budget,
+                cancel,
+                &definitions[&0],
+                FinalCheckpoint::Recovered,
+            );
+            let mut recovery = seed["observations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|observation| observation["kind"] == "recovery")
+                .unwrap()
+                .clone();
+            recovery["instance"] = json!(workflow_key());
+            let recording = paid_recording(json!([
+                paid_effect("effect-1", "operation-1"),
+                paid_effect("effect-2", "operation-1"),
+                compensation_attempt("comp-1", "successful", None),
+                recovery
+            ]));
+            both_subject_with_probe(
+                checked,
+                subject.clone(),
+                "Pay",
+                &recording,
+                |assessment| {
+                    let effects = assessment
+                        .facts
+                        .iter()
+                        .filter_map(|fact| match fact {
+                            RecordingFact::DuplicateBusinessEffect {
+                                business_effect_keys,
+                                ..
+                            } => Some(business_effect_keys),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(effects, [&vec![json!("effect-1"), json!("effect-2")]]);
+                    let row = assessment
+                        .obligations
+                        .iter()
+                        .find(|row| row.obligation.kind == "compensation")
+                        .unwrap();
+                    assert_eq!(row.witness, [0, 2, 3]);
+                    assert_eq!(
+                        serde_json::to_value(row.attempt_outcomes.as_ref().unwrap()).unwrap(),
+                        json!([{"observation":2,"outcome":"successful"}])
+                    );
+                },
+                |_| {},
+            );
+        },
+    );
 }
 
 #[test]
 #[trace("FR-990-AC-12", "FR-990-AC-15", "FR-895-AC-47")]
-#[ignore = "QSL-4360: add qualified lifecycle evidence to the package effect fixture"]
 fn admitted_package_distinct_templates_keep_equal_public_rows_separate() {
     let first =
         crate::protocol_compensation::refund("Main::Paid", "dec", 1, "false", "never", "true");
@@ -742,11 +840,9 @@ fn admitted_package_distinct_templates_keep_equal_public_rows_separate() {
             &crate::protocol_compensation::pay_run(""),
             "d",
         );
-    let recording = paid_recording(json!([
-        paid_effect("effect-1", "operation-1"),
-        compensation_attempt("comp-1", "successful", None),
-        recovery("successful")
-    ]));
+    // A recovery observation selects exactly one checked definition. Keep
+    // both equal-looking pending rows without attributing one recovery to two.
+    let recording = paid_recording(json!([paid_effect("effect-1", "operation-1")]));
     both(&body, "Pay", &recording, |assessment| {
         let rows = assessment
             .obligations
@@ -754,10 +850,17 @@ fn admitted_package_distinct_templates_keep_equal_public_rows_separate() {
             .filter(|row| row.obligation.kind == "compensation")
             .collect::<Vec<_>>();
         assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0].publication_key, rows[1].publication_key);
+        assert_eq!(
+            serde_json::to_value(rows[0]).unwrap(),
+            serde_json::to_value(rows[1]).unwrap()
+        );
         for row in rows {
             assert_eq!(row.obligation.node.as_deref(), Some("Pay::Main::Paid"));
-            assert_eq!(row.verdict, RecordingVerdict::Satisfied);
-            assert_eq!(row.witness, [0, 1, 2]);
+            assert_eq!(row.verdict, RecordingVerdict::Pending);
+            assert_eq!(row.witness, [0]);
+            assert_eq!(row.awaiting, ["compensation-effect"]);
+            assert_eq!(row.attempt_outcomes.as_deref(), Some([].as_slice()));
         }
     });
 }

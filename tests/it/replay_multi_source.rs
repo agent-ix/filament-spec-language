@@ -765,24 +765,19 @@ fn replay_accepts_canonical_and_reversed_unit_sources() {
     else {
         panic!("Input state-clause replay results expected")
     };
-    assert_eq!(
-        canonical_input.value(),
-        Some(fsl_replay::EvaluatedValue::Boolean(true))
-    );
-    assert_eq!(
-        reversed_input.value(),
-        Some(fsl_replay::EvaluatedValue::Boolean(true))
-    );
-    let expected_disagreement = |disagreement: Option<&DisagreementCause>| {
+    // FR-480's D10 call is undefined at the lookup, so neither source
+    // order completes a Boolean value for the selected state clause.
+    for input in [canonical_input, reversed_input] {
+        assert_eq!(input.category(), Category::Inconclusive);
+        assert_eq!(input.value(), None);
+        assert_eq!(input.settlement(), fsl_replay::InputSettlement::Inconclusive);
         assert!(matches!(
-            disagreement,
-            Some(DisagreementCause::Verdicts { proved, replayed })
+            input.disagreement(),
+            Some(DisagreementCause::NoValue { proved, replayed })
                 if *proved == ReplayResultVerdict::from_category(Category::Violation)
-                    && *replayed == ReplayResultVerdict::from_category(Category::Success)
+                    && *replayed == ReplayResultVerdict::from_category(Category::Inconclusive)
         ));
-    };
-    expected_disagreement(canonical_input.disagreement());
-    expected_disagreement(reversed_input.disagreement());
+    }
 }
 
 #[trace("TC-1210", "FR-480-AC-7")]
