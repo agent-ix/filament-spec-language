@@ -1284,6 +1284,7 @@ fn with_package_settlement<R>(
             engines: limits.engines,
         },
     )?;
+    let echoes = super::composition_native::bind_policies(echoes, certification);
     if let Some(model) = model_input.as_ref() {
         // FR-624: the shared subject binding is admitted before any item
         // runs, as on the source route.
@@ -5042,6 +5043,14 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
                 })
             }
         }
+    }
+
+    #[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
+    fn documents(&self) -> Vec<fsl_replay::planner::DocumentDigest> {
+        let first = self.components.first();
+        first.map_or_else(Vec::new, |(_, reads)| {
+            super::composition_item::subject_documents(reads.binding)
+        })
     }
 }
 

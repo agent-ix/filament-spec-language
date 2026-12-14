@@ -155,6 +155,7 @@ fn settle_generated_claim(
         certification: None,
         invocation: None,
         source_observation: None,
+        request: Vec::new(),
     };
     // The ordinary analyze settlement API consumes the checked package
     // emitted by the same compile. The V2 read above independently admits

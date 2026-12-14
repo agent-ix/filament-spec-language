@@ -223,6 +223,7 @@ fn composition_text(refusal: &CompositionRefusal) -> String {
                 MalformedMember::RelyOnLiveness => "relies on a liveness claim",
                 MalformedMember::DependsNotLiveness => "depends on a claim that is not liveness",
                 MalformedMember::AssumptionNotPredicate => "is not a Boolean predicate",
+                MalformedMember::NoGuarantee => "declares no guarantee",
             };
             format!("`{member}` {reason}")
         }

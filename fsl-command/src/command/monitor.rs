@@ -699,6 +699,7 @@ fn read_routed(
         deadline_ms: request.deadline_ms,
         invocation: None,
         source_observation: None,
+        request: Vec::new(),
     }))
 }
 

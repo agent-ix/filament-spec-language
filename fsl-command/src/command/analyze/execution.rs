@@ -39,6 +39,7 @@ pub(super) fn normalize_then_bind(
     operation: fsl_replay::Operation,
     items: &Option<Vec<ItemSelection>>,
     documents: &DocumentProvision,
+    request: &[u8],
 ) -> Result<
     fsl_analyze::analyze::document::SettledRun,
     fsl_analyze::analyze::document::AnalyzeDocumentError,
@@ -47,6 +48,7 @@ pub(super) fn normalize_then_bind(
         run = normalize(run)?;
     }
     run.bind_effect_decisions(items.as_deref().unwrap_or_default(), documents)?;
+    run.bind_run(request)?;
     Ok(run)
 }
 

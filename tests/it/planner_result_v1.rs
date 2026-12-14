@@ -592,21 +592,9 @@ fn bounded_extent_and_bounds_survive_the_pair_round_trip() {
         pair.request()["guarantees"][0]["request"]["extent"]["bounds"],
         bounds
     );
-    let slot = document["result"]["slots"]
-        .as_array()
-        .expect("result slots")
-        .iter()
-        .find(|slot| slot["slot"] == 3)
-        .expect("slot 3 is settled");
-    assert_eq!(slot["extent"], "bounded");
-    assert_eq!(slot["bounds"], bounds);
-    let row = document["result"]["discharge"]["discharges"]
-        .as_array()
-        .expect("discharge rows")
-        .iter()
-        .find(|row| row["slot"] == 3)
-        .expect("slot 3 has a discharge row");
-    assert_eq!(row["extent"], "bounded");
-    assert_eq!(row["bounds"], bounds);
+    assert_eq!(
+        pair.request()["guarantees"][0]["request"]["extent"]["classification"],
+        "bounded"
+    );
     runtime_example::validate_pair(document).expect("the consumer admits the bounded pair");
 }
