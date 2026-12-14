@@ -67,6 +67,10 @@ fn request(call: Value) -> Value {
     })
 }
 
+pub(super) fn backend_contract_relationship_selection() -> Value {
+    relationship_selection(json!([]))
+}
+
 fn producer() -> Value {
     producer_with_relationships(Vec::new())
 }

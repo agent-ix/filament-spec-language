@@ -374,7 +374,8 @@ fn run_incomplete_outcome(
         &call,
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         cancel,
-    ));
+    ))
+    .map(|execution| execution.outcome);
     Ok(NativeCase::IncompleteOutcome(Box::new(NativeOutcome {
         id: id.to_owned(),
         expected: expected.clone(),

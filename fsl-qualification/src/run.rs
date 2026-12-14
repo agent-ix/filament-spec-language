@@ -473,6 +473,7 @@ fn run_execute(
             &mut run,
             cancel,
         )
+        .map(|executed| executed.evaluation)
     });
     *typed = Some(ExecuteResult(std::sync::Arc::new(evaluated)));
 
@@ -519,7 +520,8 @@ fn run_execute(
             &ObjectEnvironment::default(),
             cancel,
         )
-    });
+    })
+    .map(|execution| execution.outcome);
     Ok(Report::Document(Box::new(
         OutcomeDocument::from_run(&mut result, None)
             .map_err(|cause| CaseError::item(OutcomeItemError::CauseProjection(cause)))?,

@@ -784,7 +784,7 @@ pub mod spine {
         write_ledger, AdmittedModels, AdmittedUnitList, AnchorWire, ArgumentDefect, AtomReading,
         AvailabilityState, BindIdentityCause, BindOutcome, BindRefusal, BindingWire, BoundOperand,
         BoundScalarOperands, BuildProvenance, Call, CallArgument, CallIncomplete, CallLocation,
-        CallLocus, CallLocusRecord, CallOrigin, CallOutcome, CallRefusal, CallSnapshot, CallValue,
+        CallLocus, CallLocusRecord, CallOrigin, CallExecution, CallOutcome, CallRefusal, CallSnapshot, CallValue,
         CanonicalValueReadError, CheckRefusals, CheckSubject, CheckedUnit, CheckingLimits,
         Classification, ClauseArgument, ClauseArgumentValue, ClauseArgumentWire, ClauseRef,
         ClauseRequestParts, ClauseRunRecord, ClauseRunRequest, ClauseRunSelection,

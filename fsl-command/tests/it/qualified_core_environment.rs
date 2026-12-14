@@ -104,6 +104,7 @@ fn lifecycle_outcome() -> JsonValue {
         &mut run,
         &cancel,
     )
+    .map(|executed| executed.evaluation)
     .expect("seven executes");
     let seven = match executed.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) => value.to_string(),

@@ -318,6 +318,24 @@ fn guards_resets_and_invariants_emit_clause_nodes() {
     assert_declared_order(&graph);
 }
 
+#[trace("FR-093-CON-2", "FR-230-AC-50", "FR-230-AC-54")]
+#[test]
+fn timed_clauses_preserve_checked_owner_bytes() {
+    mod old {
+        include!("checked_owner_bytes/timed_clauses.rs");
+    }
+    let (_, graph) = checked(
+        &document(false),
+        "pre Late using v on Config::ConfigVersion::attemptUpdate { \
+         self.x >= 1 ms and self.versionNumber > 0 or self.x < 5 ms }\n\
+         post Reset using v on Config::ConfigVersion::attemptUpdate { self.x = 0 ms }\n\
+         time invariant Bounded when { self.versionNumber >= 0 } { self.x <= 9 ms }\n\
+         urgent Always when { true };\n",
+    );
+    let package = CheckedPackage::link(graph.expect("the timed clauses check"));
+    super::emission::assert_checked_owner_bytes(&package, old::BYTES);
+}
+
 /// FSpec FR-322 "Clause nodes": the comparison `eq` is a guard's, and a
 /// constraint written twice is one node with an occurrence at each source,
 /// listed once by the root.

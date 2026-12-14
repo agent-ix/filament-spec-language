@@ -223,6 +223,7 @@ fn run_fixture(bytes: &str, call: &Call) -> Result<CallOutcome, Box<RunRefusal>>
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
     ))
+    .map(|execution| execution.outcome)
 }
 
 const DIVISION_FIXTURE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -260,6 +261,7 @@ fn run_division_fixture(
             &Cancel::new(),
         )
     })
+    .map(|execution| execution.outcome)
 }
 
 fn division_selection(role: crate::DefinitionRole) -> crate::AdmittedIntegerDivision {
@@ -386,7 +388,6 @@ fn catalog_free_integer_division_preserves_header_agreement_and_conflict() {
     );
 }
 
-
 #[test]
 #[trace("TC-792", "FR-100-AC-14", "FR-100-AC-16", "FR-100-AC-17")]
 fn tc_792_source_compiled_lookup_driver_preserves_present_and_absent_paths() {
@@ -424,6 +425,7 @@ fn tc_792_source_compiled_lookup_driver_preserves_present_and_absent_paths() {
             &objects,
             &Cancel::new(),
         ))
+        .map(|execution| execution.outcome)
     };
     let present_outcome = invoke(present.clone()).expect("present lookup runs");
     assert!(matches!(
@@ -437,7 +439,6 @@ fn tc_792_source_compiled_lookup_driver_preserves_present_and_absent_paths() {
             if code.code() == "invalid_runtime_input" && code.cause() == "absent-key"
     ));
 }
-
 
 #[test]
 #[trace("TC-792", "FR-100-AC-14", "FR-100-AC-16")]
@@ -603,7 +604,8 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
         &call,
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
-    ));
+    ))
+    .map(|execution| execution.outcome);
     assert!(matches!(
         result,
         Err(ref refusal) if matches!(**refusal, RunRefusal::WrongValueKind { position: 0 })
@@ -731,6 +733,7 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
         &objects,
         &Cancel::new(),
     ))
+    .map(|execution| execution.outcome)
     .unwrap();
     assert!(matches!(
         outcome,
@@ -1261,6 +1264,7 @@ fn tc_452_seven_completes_and_agrees_with_compile() {
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
     ))
+    .map(|execution| execution.outcome)
     .unwrap();
     match outcome {
         CallOutcome::Completed(CallValue::Integer(value)) => {
@@ -1288,6 +1292,7 @@ fn tc_450_step_6_libraries_and_models_both_present_runs() {
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
     ))
+    .map(|execution| execution.outcome)
     .unwrap();
     assert!(matches!(outcome, CallOutcome::Completed(_)));
 }
@@ -1451,6 +1456,7 @@ fn run_limited(limits: SpineLimits, call: &Call) -> Result<CallOutcome, Box<RunR
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
         &Cancel::new(),
     ))
+    .map(|execution| execution.outcome)
 }
 
 fn run_fixture_call(call: &Call) -> CallOutcome {
@@ -2674,6 +2680,7 @@ fn run_cancellation_keeps_its_original_cause() {
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &cancel,
         ))
+        .map(|execution| execution.outcome)
         .unwrap_err();
         assert_eq!(refusal.cancel_cause(), Some(cause));
         assert_eq!(refusal.category(), Category::Incomplete);
@@ -2738,8 +2745,6 @@ fn argument_value_refuses_map_and_bounded_quantity_parameters() {
     }
 }
 
-
-
 /// FSpec FR-154 "Unit bounds": a record value type's field is a member of
 /// the package, so an argument whose record holds a quantity beyond the
 /// field's bound refuses at that field; the bound itself admits.
@@ -2767,6 +2772,7 @@ fn a_record_argument_beyond_a_unit_bound_refuses_at_its_field() {
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &Cancel::new(),
         ))
+        .map(|execution| execution.outcome)
     };
 
     assert!(matches!(
@@ -2827,6 +2833,7 @@ fn a_unit_bound_reaches_every_slot_of_a_composite_argument() {
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &Cancel::new(),
         ))
+        .map(|execution| execution.outcome)
     };
     let many = |optional: &str, set: [&str; 2], mapped: [(&str, &str); 2]| {
         let entry = |(key, value): (&str, &str)| serde_json::json!({"key": {"kind": "string", "text": key}, "value": quantity(value)});
@@ -2935,6 +2942,7 @@ fn a_unit_bound_path_is_spelled_in_the_canonical_form_the_caller_wrote() {
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &Cancel::new(),
         ))
+        .map(|execution| execution.outcome)
     };
     let CallOutcome::Completed(CallValue::Written(given)) =
         invoke("give", None).expect("give completes")
@@ -3034,6 +3042,7 @@ fn a_constant_beyond_a_unit_bound_is_refused_where_a_body_writes_it() {
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &Cancel::new(),
         ))
+        .map(|execution| execution.outcome)
     };
     let span = |written: &str| {
         format!("function f using v(): M::Span pure {{ M::Span {{ d: {written} }} }}")

@@ -34,6 +34,9 @@ use fsl_semantics::model::observation::AdmittedObservations;
 
 mod native_request;
 
+#[cfg(feature = "test-support")]
+pub mod backend_conformance;
+
 use crate::call_input::CallSchemas;
 use ix_trace_rs::implements;
 
@@ -2429,6 +2432,10 @@ mod generator_tests {
     }
 
     impl ExecutionBackend for KernelMutationBackend {
+        fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+            filament_eval::ExecutionBackendChoice::Jit
+        }
+
         type Prepared<'p> = KernelMutationPrepared<'p>;
 
         fn prepare<'p>(

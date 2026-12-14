@@ -15,12 +15,14 @@
 
 extern crate alloc;
 
+#[cfg(test)]
+extern crate std;
+
 /// Version of the FSL application declared in the workspace root manifest.
 pub const APPLICATION_VERSION: &str = env!("FSL_VERSION");
 
 pub mod backend;
 pub mod bound;
-#[cfg(target_has_atomic = "64")]
 pub mod budget;
 pub mod canonical_json;
 pub mod consequent;
@@ -47,11 +49,11 @@ pub mod setting;
 pub mod significant_content;
 pub mod source;
 pub mod source_map;
-pub mod task_transition;
 /// Gated on 64-bit atomics: the total is a `u64` that a shared reference adds
 /// to, which targets without them (such as `thumbv7em-none-eabi`) cannot hold.
 #[cfg(target_has_atomic = "64")]
 pub mod tally;
+pub mod task_transition;
 pub mod walk;
 pub mod wire_format;
 

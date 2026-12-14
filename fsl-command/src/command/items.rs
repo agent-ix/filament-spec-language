@@ -60,7 +60,7 @@ fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> 
     }
 }
 
-#[implements("FR-1039-AC-16", "FR-1039-AC-21")]
+#[implements("FR-1039-AC-16", "FR-1039-AC-21", "FR-100-AC-27", "FR-296-AC-5")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run_bytes(
     directory: &Path,
@@ -68,6 +68,7 @@ pub(super) fn run_bytes(
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     settle: &super::settle::Settle<'_>,
+    execution_backend: Option<filament_eval::ExecutionBackendChoice>,
     admitted_sources: &mut crate::Sources,
 ) -> Result<Option<RunResult>> {
     let mut request: Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
@@ -77,6 +78,7 @@ pub(super) fn run_bytes(
     let Some(items) = body.remove("items") else {
         return Ok(None);
     };
+    super::require_interpreter(execution_backend)?;
     if body.contains_key("call") || body.contains_key("clause") {
         return Err(refused(
             "items",
@@ -660,6 +662,7 @@ pub(super) fn run_bytes(
                     None,
                 ) => ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
                     |batch_call| {
+                        let batch_call: fsl_replay::spine::ProgramBatchCallOutcome = *batch_call;
                         let settled = match (call_output.requirements, batch_call.requirements) {
                             (Some(selection), Some(requirements)) => {
                                 Some(super::settle::settle_call(
@@ -685,10 +688,12 @@ pub(super) fn run_bytes(
                             (None, None) => None,
                             _ => return Err(RunCause::ItemsFault),
                         };
+                        let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
                         super::output::spine_run_result_for_source(
                             &call_output.source,
                             &call_output.function,
-                            batch_call.outcome,
+                            execution.outcome,
+                            execution.backend,
                             settled,
                             Some(call_output.output_admission),
                         )

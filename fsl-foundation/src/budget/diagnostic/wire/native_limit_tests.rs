@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original identity-limit transport, not native H/frontier authority evidence.
 
+use alloc::string::ToString;
 use filament_exact::ScalarLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
