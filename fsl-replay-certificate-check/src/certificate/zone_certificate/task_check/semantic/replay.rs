@@ -226,7 +226,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             let mut at = start;
             while at > 0 {
                 self.charge(1)?;
-                if compare(&values[at - 1], &values[at])?.is_le() {
+                if compare(self.entry(values, at - 1)?, self.entry(values, at)?)?.is_le() {
                     break;
                 }
                 self.charge(1)?;
@@ -235,6 +235,18 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             }
         }
         Ok(())
+    }
+
+    fn entry<'v, T>(&self, values: &'v [T], index: usize) -> Check<&'v T, R::Stop> {
+        values
+            .get(index)
+            .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))
+    }
+
+    fn entry_mut<'v, T>(&self, values: &'v mut [T], index: usize) -> Check<&'v mut T, R::Stop> {
+        values
+            .get_mut(index)
+            .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))
     }
 
     fn identity_text(&self, value: &ModelTransition) -> Check<String, R::Stop> {
@@ -556,7 +568,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 continue;
             }
             if let Some(previous) = best {
-                if !self.order(job, &frame.live[previous])?.is_lt() {
+                if !self.order(job, self.entry(&frame.live, previous)?)?.is_lt() {
                     continue;
                 }
             }
@@ -566,7 +578,14 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             return Ok(None);
         };
         if let Some(current) = frame.processor {
-            if current == best || !self.order(&frame.live[best], &frame.live[current])?.is_lt() {
+            if current == best
+                || !self
+                    .order(
+                        self.entry(&frame.live, best)?,
+                        self.entry(&frame.live, current)?,
+                    )?
+                    .is_lt()
+            {
                 return Ok(None);
             }
             return Ok(Some(Scheduled {
@@ -574,7 +593,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 action: TaskTransitionAction::Preempt,
             }));
         }
-        let action = if frame.live[best].service.is_zero() {
+        let action = if self.entry(&frame.live, best)?.service.is_zero() {
             TaskTransitionAction::Dispatch
         } else {
             TaskTransitionAction::Resume
@@ -591,7 +610,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         frame: &Frame,
         selected: &Scheduled,
     ) -> Check<Option<Rational>, R::Stop> {
-        let job = &frame.live[selected.index];
+        let job = self.entry(&frame.live, selected.index)?;
         if selected.action == TaskTransitionAction::BudgetChange {
             let Wcet::Dual { lo, hi } = self.task(job.task_index)?.wcet() else {
                 return Err(ReplayStop::Product(TaskProductReplayRefusal::Transition));
@@ -606,7 +625,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         self.charge(1)?;
         match selected.action {
             TaskTransitionAction::BudgetChange => {
-                frame.live[selected.index].allowance_phase = AllowancePhase::Hi;
+                self.entry_mut(&mut frame.live, selected.index)?
+                    .allowance_phase = AllowancePhase::Hi;
                 self.charge(frame.changes.len())?;
                 frame.changes.remove(0);
             }
@@ -762,19 +782,19 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     }
                 }
                 self.sort(&mut pending, |a, b| {
-                    let left = &frame.live[*a];
-                    let right = &frame.live[*b];
+                    let left = self.entry(&frame.live, *a)?;
+                    let right = self.entry(&frame.live, *b)?;
                     let tasks = self.plan.task_set.tasks();
+                    let left_task = self.entry(tasks, left.task_index)?;
+                    let right_task = self.entry(tasks, right.task_index)?;
                     self.charge(
-                        tasks[left.task_index]
+                        left_task
                             .name()
                             .len()
-                            .saturating_add(tasks[right.task_index].name().len())
+                            .saturating_add(right_task.name().len())
                             .saturating_add(1),
                     )?;
-                    let names = tasks[left.task_index]
-                        .name()
-                        .cmp(tasks[right.task_index].name());
+                    let names = left_task.name().cmp(right_task.name());
                     if !names.is_eq() {
                         return Ok(names);
                     }
@@ -818,7 +838,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 let task_index =
                     selected.ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?;
                 let task = self.task(task_index)?;
-                if let Some(age) = &frame.ages[task_index] {
+                if let Some(age) = self.entry(&frame.ages, task_index)? {
                     let spacing = super::plan::spacing(task);
                     if match task.arrival() {
                         Arrival::Periodic { .. } => !self.cmp(age, spacing)?.is_eq(),
@@ -834,7 +854,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     ));
                 }
                 let mut available = None;
-                for slot in 0..self.plan.tasks[task_index].max_jobs {
+                for slot in 0..self.entry(&self.plan.tasks, task_index)?.max_jobs {
                     self.charge(frame.live.len().saturating_add(1))?;
                     if !frame
                         .live
@@ -857,7 +877,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         break;
                     }
                 }
-                let occurrence = frame.next[task_index];
+                let occurrence = *self.entry(&frame.next, task_index)?;
                 occurrence.checked_add(1).ok_or(ReplayStop::Product(
                     TaskProductReplayRefusal::UnresolvedChoice,
                 ))?;
@@ -893,8 +913,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             }
             self.sort(&mut activations, |a, b| {
                 let (a, b) = (
-                    self.task(jobs[*a].task_index)?.name(),
-                    self.task(jobs[*b].task_index)?.name(),
+                    self.task(self.entry(&jobs, *a)?.task_index)?.name(),
+                    self.task(self.entry(&jobs, *b)?.task_index)?.name(),
                 );
                 self.charge(a.len().saturating_add(b.len()).saturating_add(1))?;
                 Ok(a.cmp(b))
@@ -925,10 +945,11 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         frame.changes = chosen.changes;
         for job in chosen.jobs {
             self.charge(1)?;
-            frame.next[job.task_index] = job.occurrence.checked_add(1).ok_or(
-                ReplayStop::Product(TaskProductReplayRefusal::UnresolvedChoice),
-            )?;
-            frame.ages[job.task_index] = Some(zero());
+            *self.entry_mut(&mut frame.next, job.task_index)? =
+                job.occurrence.checked_add(1).ok_or(ReplayStop::Product(
+                    TaskProductReplayRefusal::UnresolvedChoice,
+                ))?;
+            *self.entry_mut(&mut frame.ages, job.task_index)? = Some(zero());
             self.push(&mut frame.live, job)?;
             self.push(&mut frame.release_keys, OnceCell::new())?;
         }
@@ -1027,7 +1048,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             .get(index)
             .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?;
         if cache.get().is_none() {
-            let text = self.identity_text(&frame.live[index].release)?;
+            let text = self.identity_text(&self.entry(&frame.live, index)?.release)?;
             let _ = cache.set(text);
         }
         cache
@@ -1061,8 +1082,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             // One examined input byte and two emitted ASCII bytes. No
             // intermediate shared StateKey or duplicate byte copy is needed.
             self.charge(3)?;
-            text.push(char::from(DIGITS[usize::from(*byte >> 4)]));
-            text.push(char::from(DIGITS[usize::from(*byte & 15)]));
+            text.push(char::from(*self.entry(DIGITS, usize::from(*byte >> 4))?));
+            text.push(char::from(*self.entry(DIGITS, usize::from(*byte & 15))?));
         }
         Ok(text)
     }
@@ -1094,7 +1115,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             (a.task_index, a.slot).cmp(&(b.task_index, b.slot))
         }))?;
         for index in jobs {
-            let job = &frame.live[index];
+            let job = self.entry(&frame.live, index)?;
             self.emit(text, "|")?;
             self.key_number(text, job.task_index as u64)?;
             self.emit(text, ":")?;
@@ -1153,7 +1174,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         let mut output = KeyOutput::Text(String::new());
         self.source_key(frame, &mut output)?;
         let KeyOutput::Text(mut text) = output else {
-            unreachable!()
+            return Err(ReplayStop::Product(TaskProductReplayRefusal::Transition));
         };
         self.text(&mut text, if frame.high { "|h" } else { "|l" })?;
         for (index, source) in &frame.changes {
@@ -1256,7 +1277,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         let mut at = 0;
         while at < trace.steps.len() {
             self.charge(1)?;
-            let recorded = &trace.steps[at];
+            let recorded = self.entry(&trace.steps, at)?;
             if !self.delay(&mut state, &recorded.delay)? {
                 return self.member(
                     Some(at),
@@ -1320,7 +1341,9 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         self.charge(candidates.len())?;
                         self.commit_source(&mut state, candidates.remove(index))?;
                     } else if let Some(index) = activating {
-                        let first = &candidates[index].jobs[candidates[index].activations[0]];
+                        let candidate = self.entry(&candidates, index)?;
+                        let activation = self.entry(&candidate.activations, 0)?;
+                        let first = self.entry(&candidate.jobs, *activation)?;
                         return self.member(
                             Some(at),
                             "/transition/type",
@@ -1351,7 +1374,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     let mut exact = None;
                     for (index, candidate) in candidates.iter().enumerate() {
                         for activation in &candidate.activations {
-                            let activation = &candidate.jobs[*activation];
+                            let activation = self.entry(&candidate.jobs, *activation)?;
                             let task = self.task(activation.task_index)?.name();
                             self.charge(
                                 task.len()
@@ -1375,9 +1398,9 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             "no enabled activation".to_owned(),
                         );
                     };
-                    let chosen = &candidates[index];
+                    let chosen = self.entry(&candidates, index)?;
                     for (offset, derived) in chosen.activations.iter().enumerate() {
-                        let derived = &chosen.jobs[*derived];
+                        let derived = self.entry(&chosen.jobs, *derived)?;
                         self.charge(1)?;
                         let index = at
                             .checked_add(offset)
@@ -1455,12 +1478,15 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             "no enabled step with this action".to_owned(),
                         );
                     }
-                    let source = (selected.action == TaskTransitionAction::BudgetChange)
-                        .then(|| &state.changes[0].1);
+                    let source = if selected.action == TaskTransitionAction::BudgetChange {
+                        Some(&self.entry(&state.changes, 0)?.1)
+                    } else {
+                        None
+                    };
                     self.compare(
                         at,
                         supplied,
-                        &state.live[selected.index],
+                        self.entry(&state.live, selected.index)?,
                         source,
                         budget.as_ref(),
                     )?;
@@ -1479,14 +1505,14 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     };
                     self.post_key(&state, &mut compared)?;
                     let KeyOutput::Compare { at, equal, .. } = compared else {
-                        unreachable!()
+                        return Err(ReplayStop::Product(TaskProductReplayRefusal::Transition));
                     };
                     self.charge(1)?;
                     if !equal || at != recorded.as_bytes().len() {
                         let mut rendered = KeyOutput::Text(String::new());
                         self.post_key(&state, &mut rendered)?;
                         let KeyOutput::Text(actual) = rendered else {
-                            unreachable!()
+                            return Err(ReplayStop::Product(TaskProductReplayRefusal::Transition));
                         };
                         return self.member(
                             Some(index),
