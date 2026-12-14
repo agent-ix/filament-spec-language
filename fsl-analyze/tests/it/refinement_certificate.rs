@@ -694,11 +694,14 @@ fn an_accepted_certificate_settles_certified() {
     let mut output_owner = output_admission();
     let record = settle_refinement_safety(
         outcome,
-        &ModelCheckLimits::default(),
-        &request(&world),
+        &fsl_replay::RefinementReplayRequest {
+            subject: request(&world),
+            limits: ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            abstract_protocol_binding: None,
+            retained: None,
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -732,11 +735,14 @@ fn a_rejected_certificate_settles_inconclusive() {
     let mut output_owner = output_admission();
     let record = settle_refinement_safety(
         SafetyOutcome::Holds { certificate, stats },
-        &ModelCheckLimits::default(),
-        &request(&world),
+        &fsl_replay::RefinementReplayRequest {
+            subject: request(&world),
+            limits: ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            abstract_protocol_binding: None,
+            retained: None,
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
@@ -778,11 +784,14 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
             certificate: certificate.clone(),
             stats,
         },
-        &limits,
-        &request(&world),
+        &fsl_replay::RefinementReplayRequest {
+            subject: request(&world),
+            limits: limits.clone(),
+            cancel: &Cancel::new(),
+            abstract_protocol_binding: None,
+            retained: None,
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -797,11 +806,14 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
     let mut output_owner = output_admission();
     let stale = settle_refinement_safety(
         SafetyOutcome::Holds { certificate, stats },
-        &ModelCheckLimits::default(),
-        &request(&world),
+        &fsl_replay::RefinementReplayRequest {
+            subject: request(&world),
+            limits: ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            abstract_protocol_binding: None,
+            retained: None,
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1058,11 +1070,14 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
     let mut output_owner = output_admission();
     let record = settle_refinement_safety(
         SafetyOutcome::Holds { certificate, stats },
-        &ModelCheckLimits::default(),
-        &empty,
+        &fsl_replay::RefinementReplayRequest {
+            subject: empty,
+            limits: ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            abstract_protocol_binding: None,
+            retained: None,
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

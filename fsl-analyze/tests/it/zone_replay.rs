@@ -606,7 +606,7 @@ fn a_violation_on_time_locked_behaviour_does_not_reproduce() {
 }
 
 /// The fixture's native item and original source bytes, without a replay decision.
-fn settlement_request<'a>(
+pub(crate) fn settlement_request<'a>(
     world: &'a World,
     item: fsl_replay::CertifiedItem<'a>,
     limits: fsl_replay::CertificateCheckLimits,
