@@ -703,13 +703,46 @@ impl<'a> ModelCheckInput<'a> {
         &self,
         occurrence: &OccurrenceKey,
     ) -> Option<&'a filament_checked::model::task::CheckedTaskSets> {
-        let mut matches = self.task_sets.iter().filter(|sets| {
-            sets.claims().iter().any(|claim| {
-                fsl_semantics::source::schedule_claim_occurrence(claim).as_ref() == Some(occurrence)
-            })
-        });
-        let selected = matches.next()?;
-        matches.next().is_none().then_some(selected)
+        match self.task_sets_for_funded(occurrence, &mut |_| Ok::<_, core::convert::Infallible>(()))
+        {
+            Ok(found) => found,
+            Err(never) => match never {},
+        }
+    }
+
+    /// Resolve the exact occurrence while the caller funds each visited collection
+    /// and claim before its comparison, including unsuccessful lookups.
+    ///
+    /// # Errors
+    /// The original caller's first stop is returned before the unpaid visit.
+    #[implements("FR-940-AC-76", "FR-940-AC-67")]
+    pub fn task_sets_for_funded<E>(
+        &self,
+        occurrence: &OccurrenceKey,
+        fund: &mut impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<Option<&'a filament_checked::model::task::CheckedTaskSets>, E> {
+        let mut found = None;
+        for sets in self.task_sets {
+            fund(1)?;
+            let mut matches = false;
+            for claim in sets.claims() {
+                fund(1)?;
+                if claim.occurrence() == occurrence.origin().ordinal()
+                    && occurrence.origin().role().as_str() == "claim"
+                    && claim.node() == Some(occurrence.node())
+                {
+                    matches = true;
+                    break;
+                }
+            }
+            if matches {
+                if found.is_some() {
+                    return Ok(None);
+                }
+                found = Some(sets);
+            }
+        }
+        Ok(found)
     }
 
     /// Task premises for an unambiguous authored claim name.
@@ -741,6 +774,12 @@ pub enum PendingPackageForm {
     /// The admitted task premises could not join their selected model input.
     #[error("the package's task premises are not readable: {0}")]
     Task(fsl_package_read::TaskInputRefusal),
+    /// The original invocation or canonical input codec stopped preparation.
+    #[error(transparent)]
+    Preparation(#[from] fsl_package_read::input_preparation::InputPreparationFailure),
+    /// The original admitted timed projection failed its declared shape.
+    #[error(transparent)]
+    TimedProjection(fsl_package_read::TimedModelError),
     /// The package holds `node`, a form the package route does not read
     /// yet. No input that leaves the node out is built.
     #[error("the package route does not read the {} form of node {node:?} yet", form.name())]
@@ -827,7 +866,10 @@ impl PendingClauseForm {
             Self::Read(fsl_package_read::BareClauseRefusal::Pending { fact, node }) => {
                 Some((fact, node))
             }
-            Self::Read(fsl_package_read::BareClauseRefusal::Selection(_))
+            Self::Read(
+                fsl_package_read::BareClauseRefusal::Selection(_)
+                | fsl_package_read::BareClauseRefusal::Stopped(_),
+            )
             | Self::Build(_)
             | Self::Use(_)
             | Self::BudgetUnavailable => None,
@@ -966,7 +1008,7 @@ impl ProbabilisticParts {
                 },
             ));
         }
-        unavailable_sources.retain_available(&mut nodes);
+        unavailable_sources.retain_available(&mut nodes, native_budget.as_deref_mut(), cancel)?;
         let (probabilistic, _) =
             package_probabilistic_model(&model, &operations, &nodes, Vec::new())
                 .map_err(PendingPackageForm::Probabilistic)?;
@@ -1104,6 +1146,14 @@ impl PackageRewards {
     }
 }
 
+/// Borrowed original task premises selected under the invocation's preparation budget.
+pub type TaskProductSelection<'a> = (
+    &'a filament_checked::model::task::CheckedTaskSets,
+    &'a filament_checked::model::task::CheckedScheduleClaim,
+    &'a filament_checked::model::task::CheckedTaskSet,
+    &'a filament_checked::model::task::CheckedRelease,
+);
+
 /// Inputs for one package route that admits refinements before publishing the model.
 struct TraceInputRequest<'package, 'request> {
     package: &'package BarePackage<'package>,
@@ -1115,6 +1165,7 @@ struct TraceInputRequest<'package, 'request> {
     retain_unavailable_sources: bool,
     native_budget: Option<&'request mut filament_contract_model::NativeJoinBudget>,
     refinements: Option<&'request [fsl_package_read::refinement_view::RefinementView<'package>]>,
+    selected_tasks: Option<&'request [(&'request CheckedNodeId, u64)]>,
 }
 
 /// The package route's model-check input, built once from a
@@ -1132,7 +1183,13 @@ pub struct PackageModelInput<'p> {
     terminals: Vec<fsl_package_read::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
+    timed_nodes: Vec<fsl_package_read::TimedModelNodes>,
+    timed_keys: fsl_package_base::wire_id::WireGraph,
+    preparation_cancel: filament_exact::Cancel,
+    native_preparation_required: bool,
     task_sets: Vec<filament_checked::model::task::CheckedTaskSets>,
+    task_input_identities: Vec<(&'p CheckedNodeId, u64)>,
+    task_input_refusals: Vec<((&'p CheckedNodeId, u64), fsl_package_read::TaskInputRefusal)>,
     unavailable_sources: UnavailableSourceModels,
     time_sources: Vec<CheckedTimeSourceRef>,
     /// The package's original clock declaration table, when it reads one.
@@ -1151,6 +1208,213 @@ impl<'p> PackageModelInput<'p> {
     ) -> Option<(&str, &fsl_package_read::source_model_read::SourceModelFault)> {
         self.unavailable_sources.occurrence_refusal(occurrence)
     }
+    /// Borrow the selected original task premises before constructing an engine.
+    ///
+    /// # Errors
+    /// The original native allowance or observing cancellation stops preparation.
+    #[implements("FR-940-AC-76", "FR-940-AC-67")]
+    pub fn prepare_task_selection(
+        &self,
+        declaration: &CheckedNodeId,
+        ordinal: u64,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Option<TaskProductSelection<'_>>,
+        fsl_package_read::input_preparation::InputPreparationFailure,
+    > {
+        use fsl_package_read::input_preparation::InputPreparation;
+        let mut context = InputPreparation::new(
+            Some(budget),
+            cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "task-product-selection",
+            },
+        );
+        for (at, (identity, held_ordinal)) in self.task_input_identities.iter().enumerate() {
+            context.work(1)?;
+            if *held_ordinal != ordinal
+                || !fsl_package_base::wire_id::compare_node_ids_native(
+                    identity,
+                    declaration,
+                    &mut context,
+                )?
+                .is_eq()
+            {
+                continue;
+            }
+            context.work(1)?;
+            let Some(sets) = self.task_sets.get(at) else {
+                return Ok(None);
+            };
+            let [claim] = sets.claims() else {
+                return Ok(None);
+            };
+            let [task_set] = sets.task_sets() else {
+                return Ok(None);
+            };
+            context.work(1 + task_set.name().len() as u128 + claim.task_set().len() as u128)?;
+            if task_set.name() != claim.task_set() {
+                return Ok(None);
+            }
+            let mut first = None;
+            for release in sets.releases() {
+                context
+                    .work(1 + release.task_set().len() as u128 + task_set.name().len() as u128)?;
+                if release.task_set() != task_set.name() {
+                    continue;
+                }
+                if let Some(held) = first {
+                    let held: &filament_checked::model::task::CheckedRelease = held;
+                    context.work(
+                        1 + held.operation().model().len() as u128
+                            + release.operation().model().len() as u128
+                            + held.operation().key().package.len() as u128
+                            + release.operation().key().package.len() as u128,
+                    )?;
+                    if held.operation().model() != release.operation().model()
+                        || held.operation().key().package != release.operation().key().package
+                    {
+                        return Ok(None);
+                    }
+                } else {
+                    first = Some(release);
+                }
+            }
+            if let Some(first) = first {
+                context.storage(5, 0)?;
+                return Ok(Some((sets, claim, task_set, first)));
+            }
+            return Ok(None);
+        }
+        Ok(None)
+    }
+
+    /// The one admitted timed projection retained by the original input owner.
+    pub fn timed_model_nodes(&self) -> &[fsl_package_read::TimedModelNodes] {
+        &self.timed_nodes
+    }
+
+    /// The original canonical key owner shared by repeated timed reads.
+    pub fn timed_model_keys(&self) -> &fsl_package_base::wire_id::WireGraph {
+        &self.timed_keys
+    }
+
+    /// Prepare an original declaration key through the retained canonical graph.
+    ///
+    /// # Errors
+    /// Retains the original caller stop and native structural codec failure.
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    pub fn prepare_node_key(
+        &self,
+        declaration: &CheckedNodeId,
+    ) -> Result<NodeKey, fsl_package_read::input_preparation::InputPreparationFailure> {
+        if self.native_preparation_required && self.reference_budget.is_none() {
+            return Err(
+                fsl_package_read::input_preparation::InputPreparationFailure::Codec(
+                    fsl_package_base::wire_id::WireGraphPreparationError::Denied,
+                ),
+            );
+        }
+        let run = |budget| {
+            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+                budget,
+                &self.preparation_cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "timed-model-input",
+                },
+            );
+            self.timed_keys
+                .try_key_native(declaration, &mut preparation)
+                .map_err(Into::into)
+        };
+        match &self.reference_budget {
+            Some((original, _)) => {
+                let mut budget = original.lock().map_err(|_| {
+                    fsl_package_read::input_preparation::InputPreparationFailure::Codec(
+                        fsl_package_base::wire_id::WireGraphPreparationError::Denied,
+                    )
+                })?;
+                run(Some(&mut *budget))
+            }
+            None => run(None),
+        }
+    }
+
+    /// Read a probability form with the retained projection and original context.
+    ///
+    /// # Errors
+    /// Retains original selection, pending fact, native allowance and cancellation.
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    pub fn probability_claim_form(
+        &self,
+        claim: &OccurrenceKey,
+    ) -> Result<
+        fsl_semantics::check::PackageProbabilityClaimForm,
+        fsl_package_read::ProbabilityReadFailure,
+    > {
+        if self.native_preparation_required && self.reference_budget.is_none() {
+            return Err(fsl_package_read::BareClauseRefusal::Selection(
+                fsl_package_read::BareSelectionFailure::Slot(
+                    fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
+                        "probability-input",
+                        "the-original-native-budget-is-retained",
+                    )),
+                ),
+            )
+            .into());
+        }
+        let run = |budget| {
+            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+                budget,
+                &self.preparation_cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "timed-model-input",
+                },
+            );
+            self.package.probability_claim_form(
+                claim,
+                &self.timed_nodes,
+                &self.timed_keys,
+                &mut preparation,
+            )
+        };
+        match &self.reference_budget {
+            Some((original, _)) => {
+                let mut budget = original.lock().map_err(|_| {
+                    fsl_package_read::BareClauseRefusal::Selection(
+                        fsl_package_read::BareSelectionFailure::Slot(
+                            fsl_package_read::SlotSelectionFailure::Fault(InternalFault::new(
+                                "probability-input",
+                                "the-original-native-budget-is-accessible",
+                            )),
+                        ),
+                    )
+                })?;
+                run(Some(&mut *budget))
+            }
+            None => run(None),
+        }
+    }
+
+    /// The exact consuming occurrences whose admitted native task conversion refused.
+    pub fn task_input_refusals(
+        &self,
+    ) -> &[((&CheckedNodeId, u64), fsl_package_read::TaskInputRefusal)] {
+        &self.task_input_refusals
+    }
+
+    /// Whether this exact task occurrence already carries its original source fault.
+    #[implements("FR-940-AC-76", "FR-940-AC-77")]
+    pub fn task_source_unavailable(&self, declaration: &CheckedNodeId, ordinal: u64) -> bool {
+        self.unavailable_sources
+            .task_refusal(declaration, ordinal)
+            .is_some()
+    }
+
     /// Carry the already consumed invocation ledger into package runtimes.
     #[must_use]
     pub fn with_reference_budget(
@@ -1302,10 +1566,11 @@ impl<'p> PackageModelInput<'p> {
     /// # Errors
     /// As [`Self::of`]; unavailable optional source-model facts instead remain
     /// accessible through [`Self::source_model_refusal_for_occurrence`].
-    #[implements("FR-940-AC-77", "FR-940-AC-67")]
+    #[implements("FR-940-AC-77", "FR-940-AC-67", "FR-940-AC-76")]
     pub fn of_item_inputs_cancellable(
         package: &'p BarePackage<'p>,
         refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
+        selected_tasks: &[(&CheckedNodeId, u64)],
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
@@ -1321,6 +1586,7 @@ impl<'p> PackageModelInput<'p> {
             retain_unavailable_sources: true,
             native_budget: Some(native_budget),
             refinements,
+            selected_tasks: Some(selected_tasks),
         })?
         .with_model_object_attributes()
     }
@@ -1347,6 +1613,7 @@ impl<'p> PackageModelInput<'p> {
             retain_unavailable_sources: false,
             native_budget: Some(native_budget),
             refinements: Some(refinements),
+            selected_tasks: None,
         })?;
         input.with_model_object_attributes()
     }
@@ -1437,10 +1704,11 @@ impl<'p> PackageModelInput<'p> {
             retain_unavailable_sources: false,
             native_budget,
             refinements: None,
+            selected_tasks: None,
         })
     }
 
-    #[implements("FR-630-AC-13", "FR-940-AC-39")]
+    #[implements("FR-630-AC-13", "FR-940-AC-39", "FR-940-AC-76", "FR-940-AC-67")]
     fn of_trace_input_for_refinements(
         request: TraceInputRequest<'p, '_>,
     ) -> Result<Self, PendingPackageForm> {
@@ -1454,7 +1722,9 @@ impl<'p> PackageModelInput<'p> {
             retain_unavailable_sources,
             mut native_budget,
             refinements,
+            selected_tasks,
         } = request;
+        let native_preparation_required = native_budget.is_some();
         source_objects |= package
             .supply()
             .is_some_and(|supply| !supply.identities.source_objects().is_empty());
@@ -1521,24 +1791,76 @@ impl<'p> PackageModelInput<'p> {
                 });
             }
         }
+        let (timed_keys, timed_nodes, preparation_cancel) = {
+            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+                native_budget.as_deref_mut(),
+                cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "timed-model-input",
+                },
+            );
+            let graph = package.package().resolved_graph();
+            let keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+                graph.nodes.iter().map(|node| &node.node_id),
+                &graph.operand_rows,
+                &mut preparation,
+            )
+            .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
+            let nodes = fsl_package_read::TimedModelNodes::from_admitted_funded(
+                package.package(),
+                &mut preparation,
+            )
+            .map_err(|error| match error {
+                fsl_package_read::TimedModelReadFailure::Shape(original) => {
+                    PendingPackageForm::TimedProjection(original)
+                }
+                fsl_package_read::TimedModelReadFailure::Stopped(original) => {
+                    PendingPackageForm::Preparation(original.into())
+                }
+                fsl_package_read::TimedModelReadFailure::Preparation(original) => {
+                    PendingPackageForm::Preparation(original)
+                }
+            })?;
+            preparation
+                .storage(1, 0)
+                .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
+            (keys, nodes, cancel.clone())
+        };
         let mut claim_forms = Vec::new();
         for row in package.package().claim_names().unwrap_or_default() {
-            if !package.package().resolved_graph().nodes.iter().any(|node| {
-                node.node_id == row.declaration
-                    && package.package().node_kind(&node.node_id)
-                        == Some(filament_contract_model::CheckedNodeKind::Claim(
-                            filament_contract_model::ClaimForm::ProbabilisticClaim,
-                        ))
-            }) {
+            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+                native_budget.as_deref_mut(),
+                cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "timed-model-input",
+                },
+            );
+            preparation
+                .work(1)
+                .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
+            let kind = package
+                .package()
+                .node_kind_with_budget(
+                    &row.declaration,
+                    &mut preparation,
+                    filament_contract_model::NativeJoinLocus {
+                        source: filament_contract_model::NativeJoinLocusSource::Package,
+                        form: "probability-claim-input",
+                    },
+                )
+                .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
+            if kind
+                != Some(filament_contract_model::CheckedNodeKind::Claim(
+                    filament_contract_model::ClaimForm::ProbabilisticClaim,
+                ))
+            {
                 continue;
             }
-            let node = package.node_key(&row.declaration).ok_or_else(|| {
-                PendingPackageForm::ProbabilisticNodes(
-                    fsl_package_read::probabilistic_read::ProbabilisticReadFault(
-                        "claim-node-has-a-structural-key",
-                    ),
-                )
-            })?;
+            let node = timed_keys
+                .try_key_native(&row.declaration, &mut preparation)
+                .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
             let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
                 node,
                 filament_exact::Origin::new(
@@ -1546,11 +1868,26 @@ impl<'p> PackageModelInput<'p> {
                     row.occurrence.ordinal,
                 ),
             );
-            match package.probability_claim_form(&occurrence) {
+            match package.probability_claim_form(
+                &occurrence,
+                &timed_nodes,
+                &timed_keys,
+                &mut preparation,
+            ) {
                 Ok(form) => claim_forms.push(form),
-                Err(fsl_package_read::BareClauseRefusal::Pending { .. }) => {}
-                Err(fsl_package_read::BareClauseRefusal::Selection(failure)) => {
+                Err(fsl_package_read::ProbabilityReadFailure::Form(
+                    fsl_package_read::BareClauseRefusal::Pending { .. },
+                )) => {}
+                Err(fsl_package_read::ProbabilityReadFailure::Form(
+                    fsl_package_read::BareClauseRefusal::Stopped(original),
+                )) => return Err(PendingPackageForm::Preparation(original.into())),
+                Err(fsl_package_read::ProbabilityReadFailure::Form(
+                    fsl_package_read::BareClauseRefusal::Selection(failure),
+                )) => {
                     return Err(PendingPackageForm::World(failure));
+                }
+                Err(fsl_package_read::ProbabilityReadFailure::Preparation(original)) => {
+                    return Err(PendingPackageForm::Preparation(original));
                 }
             }
         }
@@ -1560,9 +1897,26 @@ impl<'p> PackageModelInput<'p> {
         let (timed_models, time_sources) = if timed_trace {
             (Vec::new(), Vec::new())
         } else {
+            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+                native_budget.as_deref_mut(),
+                cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "timed-model-input",
+                },
+            );
             package
-                .direct_dense_tables(&model, &operations)
+                .direct_dense_tables(
+                    &model,
+                    &operations,
+                    &timed_nodes,
+                    &timed_keys,
+                    &mut preparation,
+                )
                 .map_err(|failure| match failure {
+                    fsl_package_read::BareTimedModelFailure::Stopped(original) => {
+                        PendingPackageForm::Preparation(original.into())
+                    }
                     fsl_package_read::BareTimedModelFailure::Selection(failure) => {
                         PendingPackageForm::World(*failure)
                     }
@@ -1599,30 +1953,65 @@ impl<'p> PackageModelInput<'p> {
             .map(|source| source.checked_ref())
             .collect();
         let rewards = PackageRewards::of(package, world.clone(), &source_probabilistic)?;
-        let selected_tasks = package
-            .package()
-            .schedulability_claims()
-            .filter(|claim| {
-                unavailable_sources
+        let retain_task_input_refusals = selected_tasks.is_some();
+        let all_tasks;
+        let selected_tasks = if let Some(selected) = selected_tasks {
+            selected
+        } else {
+            let mut context = fsl_package_read::input_preparation::InputPreparation::new(
+                native_budget.as_deref_mut(),
+                cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "task-product-selection",
+                },
+            );
+            let mut selected = Vec::new();
+            for claim in package.package().schedulability_claims() {
+                context
+                    .work(1)
+                    .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
+                if unavailable_sources
                     .task_refusal(claim.declaration(), claim.occurrence().ordinal)
                     .is_none()
-            })
-            .map(|claim| (claim.declaration().clone(), claim.occurrence().ordinal))
-            .collect::<BTreeSet<_>>();
-        let task_sets = match package.task_product_input_for_claims(
-            &model,
-            &operations,
-            &selected_tasks,
-            native_budget.as_deref_mut(),
-            cancel,
-        ) {
-            Ok(task_sets) => task_sets,
-            Err(fsl_package_read::TaskInputRefusal::Native(failure)) => {
-                return Err(PendingPackageForm::World(
-                    fsl_package_read::BareSelectionFailure::NativeJoin(failure),
-                ));
+                {
+                    context.storage(1, 0).map_err(
+                        fsl_package_read::input_preparation::InputPreparationFailure::from,
+                    )?;
+                    selected.push((claim.declaration(), claim.occurrence().ordinal));
+                }
             }
-            Err(failure) => return Err(PendingPackageForm::Task(failure)),
+            all_tasks = selected;
+            &all_tasks
+        };
+        let (task_sets, task_input_refusals, task_input_identities) = package
+            .task_product_inputs_with_keys(
+                &model,
+                &operations,
+                selected_tasks,
+                &timed_keys,
+                native_budget.as_deref_mut(),
+                cancel,
+            )
+            .map_err(|failure| match failure {
+                fsl_package_read::TaskInputRefusal::Preparation(original) => {
+                    PendingPackageForm::Preparation(original.into())
+                }
+                fsl_package_read::TaskInputRefusal::Graph(original) => {
+                    PendingPackageForm::Preparation(original.into())
+                }
+                fsl_package_read::TaskInputRefusal::Codec(original) => {
+                    PendingPackageForm::Preparation(original.into())
+                }
+                original => PendingPackageForm::Task(original),
+            })?;
+        let task_input_refusals = if retain_task_input_refusals {
+            task_input_refusals
+        } else {
+            if let Some((_, original)) = task_input_refusals.into_iter().next() {
+                return Err(PendingPackageForm::Task(original));
+            }
+            Vec::new()
         };
         let probabilistic = source_probabilistic.clone();
         // FR-940: the state clauses by their `claim_names` rows (FSpec
@@ -1659,7 +2048,13 @@ impl<'p> PackageModelInput<'p> {
             state_clauses,
             terminals,
             timed_models,
+            timed_nodes,
+            timed_keys,
+            preparation_cancel,
+            native_preparation_required,
             task_sets,
+            task_input_refusals,
+            task_input_identities,
             unavailable_sources,
             time_sources,
             reference_budget: None,

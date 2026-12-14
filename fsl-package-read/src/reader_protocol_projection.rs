@@ -22,6 +22,7 @@ pub(crate) use preparation::caller::{
 };
 pub(crate) use preparation::compare_node_ids;
 use preparation::node_map::NodeMap;
+mod native_index;
 
 use crate::wire_id::WireGraph;
 use filament_checked::node::{
@@ -1560,7 +1561,7 @@ pub struct WireIndex<'wire> {
     admitted: &'wire CheckedPackageV2,
     nodes: BTreeMap<&'wire CheckedNodeId, &'wire CheckedSemanticNodeV2>,
     ids: std::collections::HashMap<NodeKey, &'wire CheckedNodeId>,
-    graph: WireGraph,
+    graph: std::borrow::Cow<'wire, WireGraph>,
     identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
     /// Source-object identities joined to this package for source-operation
     /// function signatures. Other reader routes leave this absent.
@@ -1611,8 +1612,16 @@ impl<'wire> WireIndex<'wire> {
     ) -> Result<Self, InternalFault> {
         let graph = crate::read::wire_graph(admitted)
             .map_err(|_| fault("reader-protocol-graph-has-structural-keys"))?;
-        Self::from_graph(equality, identities, admitted, projections, graph, None)
-            .map_err(|_| fault("reader-protocol-graph-has-structural-keys"))
+        Self::from_graph(
+            equality,
+            identities,
+            admitted,
+            projections,
+            std::borrow::Cow::Owned(graph),
+            None,
+            None,
+        )
+        .map_err(|_| fault("reader-protocol-graph-has-structural-keys"))
     }
 
     // WIP: the native raw-ID maps need the original ordered-rank binding.
@@ -1631,20 +1640,23 @@ impl<'wire> WireIndex<'wire> {
             identities,
             admitted,
             projections,
-            graph,
+            std::borrow::Cow::Owned(graph),
             Some(budget),
+            None,
         )
+        .map_err(native_index::diagnostic_failure)
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-39")]
     fn from_graph(
         equality: std::borrow::Cow<'wire, EqualityDecisions>,
         identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
         admitted: &'wire CheckedPackageV2,
         projections: std::borrow::Cow<'wire, ExactProjections>,
-        graph: WireGraph,
+        graph: std::borrow::Cow<'wire, WireGraph>,
         mut budget: Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
-    ) -> Result<Self, crate::wire_id::WireGraphPreparationError> {
+        mut native: Option<&mut crate::input_preparation::InputPreparation<'_>>,
+    ) -> Result<Self, crate::input_preparation::InputPreparationFailure> {
         use crate::wire_id::{admit_node_key_comparisons_with, WireGraphPreparationError};
         let mut nodes = BTreeMap::new();
         let mut ids = std::collections::HashMap::new();
@@ -1656,11 +1668,19 @@ impl<'wire> WireIndex<'wire> {
                 // The paid reader borrows this original node from admitted.
                 // No duplicate raw-ID index or pointer-based identity lookup.
             } else {
+                if let Some(native) = native.as_deref_mut() {
+                    native_index::node(&nodes, &node.node_id, native)?;
+                }
                 nodes.insert(&node.node_id, node);
             }
             let key = match budget.as_mut() {
                 Some(budget) => graph.try_key_with(&node.node_id, &mut **budget)?,
-                None => graph.key(&node.node_id)?,
+                None => match native.as_deref_mut() {
+                    Some(native) => graph.try_key_native(&node.node_id, native)?,
+                    None => graph
+                        .key(&node.node_id)
+                        .map_err(WireGraphPreparationError::Wire)?,
+                },
             };
             if let Some(budget) = budget.as_mut() {
                 admit_node_key_comparisons_with(&key, ids.len(), &mut **budget)?;
@@ -1669,9 +1689,18 @@ impl<'wire> WireIndex<'wire> {
                 budget
                     .reserve(256 + 8)
                     .map_err(|_| WireGraphPreparationError::Denied)?;
-                ids.try_reserve(1)?;
+                ids.try_reserve(1)
+                    .map_err(WireGraphPreparationError::Allocation)?;
+            }
+            if let Some(native) = native.as_deref_mut() {
+                native_index::identity(&ids, &key, native)?;
+                ids.try_reserve(1)
+                    .map_err(WireGraphPreparationError::Allocation)?;
             }
             ids.insert(key, &node.node_id);
+            if let Some(native) = native.as_deref_mut() {
+                native.work(0)?;
+            }
         }
         Ok(Self {
             dependencies: Vec::new(),
@@ -1819,11 +1848,12 @@ impl<'wire> WireIndex<'wire> {
         TypeReader {
             admitted: self.admitted,
             identities: &self.identities,
-            nodes: &self.nodes,
+            nodes: Some(&self.nodes),
             graph: &self.graph,
             projections: &self.projections,
             source_object_ids: self.source_object_ids,
             preparation: None,
+            native_preparation: None,
         }
     }
 
@@ -2130,6 +2160,53 @@ impl<'wire> BareWalker<'wire> {
                 dependency.package(),
                 std::borrow::Cow::Borrowed(dependency.exact_type_projections()),
             )?);
+        }
+        Ok(Self { index })
+    }
+
+    /// Reuse the invocation's funded structural projection in the same reader.
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
+    pub(crate) fn new_with_retained_graph(
+        admitted: &'wire CheckedPackageV2,
+        identities: &'wire filament_contract_model::SelectedExactIdentities,
+        equality: &'wire EqualityDecisions,
+        projections: &'wire ExactProjections,
+        dependencies: &'wire [crate::BarePackage<'wire>],
+        graph: &'wire WireGraph,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+    ) -> Result<Self, crate::input_preparation::InputPreparationFailure> {
+        use std::borrow::Cow;
+        let mut index = WireIndex::from_graph(
+            Cow::Borrowed(equality),
+            Cow::Borrowed(identities),
+            admitted,
+            Cow::Borrowed(projections),
+            Cow::Borrowed(graph),
+            None,
+            Some(preparation),
+        )?;
+        for dependency in dependencies {
+            preparation.work(1)?;
+            let identities = dependency
+                .identities()
+                .ok_or(crate::wire_id::WireGraphPreparationError::Denied)?;
+            let original = dependency.package().resolved_graph();
+            let graph = WireGraph::try_with_operand_rows_native(
+                original.nodes.iter().map(|node| &node.node_id),
+                &original.operand_rows,
+                preparation,
+            )?;
+            let dependent = WireIndex::from_graph(
+                Cow::Borrowed(dependency.equality_decisions()),
+                Cow::Borrowed(identities),
+                dependency.package(),
+                Cow::Borrowed(dependency.exact_type_projections()),
+                Cow::Owned(graph),
+                None,
+                Some(preparation),
+            )?;
+            native_index::room(&mut index.dependencies, preparation)?;
+            index.dependencies.push(dependent);
         }
         Ok(Self { index })
     }
@@ -6129,19 +6206,23 @@ impl From<InternalFault> for TypeError {
 pub(crate) struct TypeReader<'a> {
     pub(crate) admitted: &'a CheckedPackageV2,
     pub(crate) identities: &'a filament_contract_model::SelectedExactIdentities,
-    pub(crate) nodes: &'a BTreeMap<&'a CheckedNodeId, &'a CheckedSemanticNodeV2>,
+    pub(crate) nodes: Option<&'a BTreeMap<&'a CheckedNodeId, &'a CheckedSemanticNodeV2>>,
     pub(crate) graph: &'a WireGraph,
     pub(crate) projections: &'a ExactProjections,
     pub(crate) source_object_ids: Option<&'a BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
     pub(crate) preparation: Option<&'a dyn preparation::caller::ReaderProvision>,
+    pub(crate) native_preparation: Option<&'a dyn preparation::native_type::NativeTypeProvision>,
 }
 
 impl TypeReader<'_> {
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn literal_read<'a>(
         &self,
         term: &'a CheckedTerm,
     ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, TypeError> {
+        if let Some(native) = self.native_preparation {
+            return native.literal_read(term);
+        }
         match self.preparation {
             Some(caller) => caller
                 .literal_read(term)
@@ -6149,7 +6230,7 @@ impl TypeReader<'_> {
             None => Ok(term.literal_read()),
         }
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn literal_member<'a>(
         &self,
         body: &'a CheckedTerm,
@@ -6167,7 +6248,7 @@ impl TypeReader<'_> {
         };
         Ok(self.literal_read(value)?.map(|literal| literal.value))
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn integer_member(
         &self,
         body: &CheckedTerm,
@@ -6178,7 +6259,7 @@ impl TypeReader<'_> {
             _ => None,
         })
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn integer_interval(
         &self,
         body: &CheckedTerm,
@@ -6199,12 +6280,18 @@ impl TypeReader<'_> {
             .div_ceil(32)
             .checked_add(upper.magnitude_bits().div_ceil(32))
             .ok_or_else(|| {
+                if let Some(native) = self.native_preparation {
+                    native.overflow();
+                }
                 if let Some(caller) = self.preparation {
                     caller.overflow();
                 }
                 TypeError::Preparation
             })?;
         self.work(usize::try_from(units).map_err(|_| {
+            if let Some(native) = self.native_preparation {
+                native.overflow();
+            }
             if let Some(caller) = self.preparation {
                 caller.overflow();
             }
@@ -6212,12 +6299,24 @@ impl TypeReader<'_> {
         })?)?;
         Ok(filament_exact::IntegerInterval::new(lower, upper).ok())
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn bound_member(&self, body: &CheckedTerm, wanted: &str) -> Result<Option<u64>, TypeError> {
         let Some(value) = self.integer_member(body, wanted)? else {
             return Ok(None);
         };
         self.work(1)?;
+        if let Some(native) = self.native_preparation {
+            native.work(1)?;
+            if value.is_negative() {
+                return Ok(None);
+            }
+            native.work(1)?;
+            if value.magnitude_bits() > u64::from(u64::BITS) {
+                return Ok(None);
+            }
+            native.work(1)?;
+            return Ok(value.to_u64());
+        }
         match self.preparation {
             Some(caller) => caller
                 .integer_u64(&value)
@@ -6226,8 +6325,11 @@ impl TypeReader<'_> {
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn work(&self, units: usize) -> Result<(), TypeError> {
+        if let Some(native) = self.native_preparation {
+            native.work(units)?;
+        }
         if let Some(caller) = self.preparation {
             caller.work(units).map_err(|_| TypeError::Preparation)?;
         }
@@ -6236,8 +6338,11 @@ impl TypeReader<'_> {
     /// Only these original fallback descriptor factories enter this edge.
     /// Each caller already admitted its exact new 256+8 root before creation;
     /// the returned actual backing is registered without a second payload fee.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-940-AC-67", "FR-940-AC-77")]
     fn construct_type(&self, factory: impl FnOnce() -> ValueType) -> Result<ValueType, TypeError> {
+        if let Some(native) = self.native_preparation {
+            native.work(1)?;
+        }
         match self.preparation {
             None => Ok(factory()),
             Some(caller) => {
@@ -6255,16 +6360,27 @@ impl TypeReader<'_> {
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn storage(&self, bytes: usize) -> Result<(), TypeError> {
+        if let Some(native) = self.native_preparation {
+            native.storage(1, bytes)?;
+            native.permit(bytes)?;
+        }
         if let Some(caller) = self.preparation {
             caller.storage(bytes).map_err(|_| TypeError::Preparation)?;
         }
         Ok(())
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn room<T>(&self, values: &mut Vec<T>) -> Result<(), TypeError> {
         self.work(1)?;
+        if let Some(native) = self.native_preparation {
+            let additional =
+                native.growth(values.len(), values.capacity(), std::mem::size_of::<T>())?;
+            if additional != 0 {
+                native.allocation(values.try_reserve_exact(additional))?;
+            }
+        }
         if let Some(caller) = self.preparation {
             caller
                 .storage(std::mem::size_of::<T>())
@@ -6275,7 +6391,7 @@ impl TypeReader<'_> {
         }
         Ok(())
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn selected(
         &self,
         id: &CheckedNodeId,
@@ -6288,9 +6404,18 @@ impl TypeReader<'_> {
         }
         None
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn source_identity(&self, id: &CheckedNodeId) -> Option<&filament_exact::EffectiveId> {
         let identities = self.source_object_ids?;
+        if self.native_preparation.is_some() {
+            for (candidate, identity) in identities {
+                self.work(1).ok()?;
+                if self.same_id(candidate, id)? {
+                    return Some(identity);
+                }
+            }
+            return None;
+        }
         match self.preparation {
             None => identities.get(id),
             Some(_) => {
@@ -6304,42 +6429,63 @@ impl TypeReader<'_> {
             }
         }
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn effective_copy(
         &self,
         identity: &filament_exact::EffectiveId,
     ) -> Option<filament_exact::EffectiveId> {
+        if let Some(native) = self.native_preparation {
+            return native.copy_effective(identity).ok();
+        }
         match self.preparation {
             None => Some(identity.clone()),
             Some(caller) => caller.copy_effective(identity).ok(),
         }
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn unit_copy(&self, unit: &filament_exact::UnitId) -> Option<filament_exact::UnitId> {
+        if let Some(native) = self.native_preparation {
+            return native.copy_unit(unit).ok();
+        }
         match self.preparation {
             None => Some(unit.clone()),
             Some(caller) => caller.copy_unit(unit).ok(),
         }
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn node_copy(&self, node: &NodeKey) -> Option<NodeKey> {
+        if let Some(native) = self.native_preparation {
+            return native.copy_node(node).ok();
+        }
         match self.preparation {
             None => Some(node.clone()),
             Some(caller) => caller.copy_key(node).ok(),
         }
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn kind(&self, id: &CheckedNodeId) -> Option<filament_contract_model::CheckedNodeKind> {
+        if let Some(native) = self.native_preparation {
+            return native.kind(self.admitted, id).ok().flatten();
+        }
         match self.preparation {
             Some(caller) => caller.node_kind(self.admitted, id).ok().flatten(),
             None => self.admitted.node_kind(id),
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn node(&self, id: &CheckedNodeId) -> Option<&CheckedSemanticNodeV2> {
+        if self.native_preparation.is_some() {
+            for node in &self.admitted.resolved_graph().nodes {
+                self.work(1).ok()?;
+                if self.same_id(&node.node_id, id)? {
+                    return Some(node);
+                }
+            }
+            return None;
+        }
         match self.preparation {
-            None => self.nodes.get(id).copied(),
+            None => self.nodes?.get(id).copied(),
             Some(caller) => {
                 for node in &self.admitted.resolved_graph().nodes {
                     caller.work(1).ok()?;
@@ -6352,7 +6498,7 @@ impl TypeReader<'_> {
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn projection(
         &self,
         id: &CheckedNodeId,
@@ -6362,6 +6508,15 @@ impl TypeReader<'_> {
             filament_contract_model::ExactTypeProjectionError,
         >,
     > {
+        if self.native_preparation.is_some() {
+            for (candidate, projection) in self.projections {
+                self.work(1).ok()?;
+                if self.same_id(candidate, id)? {
+                    return Some(projection);
+                }
+            }
+            return None;
+        }
         match self.preparation {
             None => self.projections.get(id),
             Some(caller) => {
@@ -6376,24 +6531,36 @@ impl TypeReader<'_> {
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, TypeError> {
+        if let Some(native) = self.native_preparation {
+            return native.copy_type(value);
+        }
         match self.preparation {
             None => Ok(value.clone()),
             Some(caller) => caller.copy_type(value).map_err(|_| TypeError::Preparation),
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn key(&self, id: &CheckedNodeId) -> Option<NodeKey> {
+        if let Some(native) = self.native_preparation {
+            return native.key(self.graph, id).ok();
+        }
         match self.preparation {
             None => self.graph.key(id).ok(),
             Some(caller) => caller.key(self.graph, id).ok(),
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn same_id(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Option<bool> {
+        if let Some(native) = self.native_preparation {
+            return native
+                .compare_ids(left, right)
+                .ok()
+                .map(|order| order.is_eq());
+        }
         match self.preparation {
             None => Some(left == right),
             Some(caller) => caller
@@ -6444,6 +6611,7 @@ fn arithmetic_operator(identity: &str) -> Option<ArithmeticOperator> {
 #[implements("FR-940-AC-30", "FSpec-FR-828-AC-1")]
 #[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 pub(crate) fn node_value_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
@@ -6596,10 +6764,11 @@ pub(crate) fn node_value_type(
             ))
     {
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return crate::source_read::decimal_range_type_using(
+        return crate::source_read::decimal_range_type_with_native(
             index.admitted,
             declaration,
             index.preparation,
+            index.native_preparation,
         );
     }
     if unresolved
@@ -6612,10 +6781,11 @@ pub(crate) fn node_value_type(
         // nested in an option, collection, tuple, record or map is refused
         // like the sibling scalar forms.
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return crate::source_read::float_rounding_type_using(
+        return crate::source_read::float_rounding_type_with_native(
             index.admitted,
             declaration,
             index.preparation,
+            index.native_preparation,
         );
     }
     match refused_kind(error.form.as_deref()) {
@@ -6665,11 +6835,12 @@ pub(crate) fn node_value_type(
         }
         Some(CheckedNodeKind::ScalarType(ScalarTypeForm::CompoundUnit)) if unresolved => {
             let unit_node = scalar_at.ok_or(TypeError::Unsupported)?;
-            let unit = crate::source_read::compound_unit_using(
+            let unit = crate::source_read::compound_unit_with_native(
                 index.admitted,
                 unit_node,
                 index.graph,
                 index.preparation,
+                index.native_preparation,
             )?
             .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?;
             Ok(ValueType::Quantity(unit))
@@ -6709,11 +6880,12 @@ pub(crate) fn node_value_type(
 /// The identity of the declared unit node `declaration`: its selected identity
 /// row, or else its own structural key.
 #[implements("FR-226-AC-13")]
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 fn declared_unit(
     index: &TypeReader<'_>,
     declaration: &CheckedNodeId,
 ) -> Option<filament_exact::UnitId> {
-    if index.preparation.is_none() {
+    if index.preparation.is_none() && index.native_preparation.is_none() {
         return declared_unit_of(index.identities, declaration, || {
             index
                 .node(declaration)
@@ -6959,6 +7131,7 @@ fn step_identity_carrier_type(
 /// unbounded base, so the bounds are read from the node itself. A bounded form
 /// this does not read is unsupported, never widened to its base.
 #[implements("FR-740-AC-6", "FR-940-AC-78")]
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 pub(crate) fn declared_value_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
@@ -6988,10 +7161,11 @@ pub(crate) fn declared_value_type(
             text_bounds_type(index, leaf)?
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::DecimalRange)) => {
-            crate::source_read::decimal_range_type_using(
+            crate::source_read::decimal_range_type_with_native(
                 index.admitted,
                 &leaf.node_id,
                 index.preparation,
+                index.native_preparation,
             )?
         }
         // Bounds no layer took are a map's.
@@ -7007,11 +7181,12 @@ pub(crate) fn declared_value_type(
                 .ok_or_else(|| fault("reader-unit-has-exact-identity"))?,
         ),
         Some(CheckedNodeKind::ScalarType(ScalarTypeForm::CompoundUnit)) => ValueType::Quantity(
-            crate::source_read::compound_unit_using(
+            crate::source_read::compound_unit_with_native(
                 index.admitted,
                 &leaf.node_id,
                 index.graph,
                 index.preparation,
+                index.native_preparation,
             )?
             .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?,
         ),
@@ -8169,10 +8344,8 @@ mod order_tests {
     #[trace("FR-533-AC-15")]
     #[test]
     fn route_types_refusal_keeps_the_package_admission_cause() {
-        let unsupported = UnsupportedView::witness(
-            "pkg",
-            UnsupportedReason::MissingIdentityWitness,
-        );
+        let unsupported =
+            UnsupportedView::witness("pkg", UnsupportedReason::MissingIdentityWitness);
         assert!(matches!(
             RouteTypesRefusal::from(PackageRefusal::Unsupported(unsupported.clone())),
             RouteTypesRefusal::Unsupported(actual) if actual == unsupported

@@ -183,35 +183,80 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     let simulation = crate::certificate::subject::subject_simulation(subject);
     let tasks = simulation
         .input
-        .task_sets_for(claim)
+        .task_sets_for_funded(claim, &mut |units| {
+            for _ in 0..units {
+                scope.work(1).map_err(Refused::Resources)?;
+            }
+            Ok::<_, TaskProductTraceReplayRefusal>(())
+        })?
         .ok_or(TaskProductTraceReplayRefusal::Claim)?;
-    let checked_claim = tasks
-        .claims()
-        .iter()
-        .find(|selected| {
-            fsl_semantics::source::schedule_claim_occurrence(selected).as_ref() == Some(claim)
-                && matches!(
-                    selected.claim(),
-                    filament_checked::model::task::ScheduleClaim::Schedulable(_)
-                )
-        })
-        .ok_or(Refused::Claim)?;
-    let task_set = tasks.task_set_of(checked_claim).ok_or(Refused::Claim)?;
-    let mut releases = tasks
-        .releases()
-        .iter()
-        .filter(|release| release.task_set() == task_set.name());
-    let first = releases
-        .next()
-        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
-    let model = first.operation().model();
-    let package_identity = &first.operation().key().package;
-    if releases.any(|release| {
-        release.operation().model() != model
-            || &release.operation().key().package != package_identity
-    }) {
-        return Err(TaskProductTraceReplayRefusal::Claim);
+    let mut checked_claim = None;
+    for selected in tasks.claims() {
+        scope.work(1).map_err(Refused::Resources)?;
+        if selected.occurrence() == claim.origin().ordinal()
+            && claim.origin().role().as_str() == "claim"
+            && selected.node() == Some(claim.node())
+            && matches!(
+                selected.claim(),
+                filament_checked::model::task::ScheduleClaim::Schedulable(_)
+            )
+        {
+            checked_claim = Some(selected);
+            break;
+        }
     }
+    let checked_claim = checked_claim.ok_or(Refused::Claim)?;
+    let mut task_set = None;
+    for selected in tasks.task_sets() {
+        scope.work(1).map_err(Refused::Resources)?;
+        for _ in 0..selected
+            .name()
+            .len()
+            .saturating_add(checked_claim.task_set().len())
+        {
+            scope.work(1).map_err(Refused::Resources)?;
+        }
+        if selected.name() == checked_claim.task_set() {
+            task_set = Some(selected);
+            break;
+        }
+    }
+    let task_set = task_set.ok_or(Refused::Claim)?;
+    let mut first = None;
+    for release in tasks.releases() {
+        scope.work(1).map_err(Refused::Resources)?;
+        for _ in 0..release
+            .task_set()
+            .len()
+            .saturating_add(task_set.name().len())
+        {
+            scope.work(1).map_err(Refused::Resources)?;
+        }
+        if release.task_set() != task_set.name() {
+            continue;
+        }
+        if let Some(held) = first {
+            let held: &filament_checked::model::task::CheckedRelease = held;
+            for _ in 0..release
+                .operation()
+                .model()
+                .len()
+                .saturating_add(held.operation().model().len())
+                .saturating_add(release.operation().key().package.len())
+                .saturating_add(held.operation().key().package.len())
+            {
+                scope.work(1).map_err(Refused::Resources)?;
+            }
+            if release.operation().model() != held.operation().model()
+                || release.operation().key().package != held.operation().key().package
+            {
+                return Err(Refused::Claim);
+            }
+        } else {
+            first = Some(release);
+        }
+    }
+    let first = first.ok_or(Refused::Claim)?;
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone())?
         .with_proof_bounds(&subject.proof_bounds)
         .with_identity_limits(scope.identity());

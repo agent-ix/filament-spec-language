@@ -444,7 +444,7 @@ enum Route<'a> {
     Relation(Box<PackageRelationSubject<'a>>),
     OperationContract(PackageOperationContractInput<'a>),
     Value(Box<PackageValue<'a>>),
-    Schedule(Box<schedule::ScheduleRoute>),
+    Schedule(Box<schedule::ScheduleRoute<'a>>),
 }
 
 enum RelationRoute<'a> {
@@ -685,6 +685,33 @@ fn with_package_settlement<R>(
             })?;
         protocol_refinements.push(view);
     }
+    let mut selected_tasks = Vec::new();
+    {
+        let mut context = fsl_package::input_preparation::InputPreparation::new(
+            Some(&mut budget),
+            cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "task-product-selection",
+            },
+        );
+        for item in &named {
+            context
+                .work(1)
+                .map_err(|stop| input_refusal(PendingPackageForm::Preparation(stop.into())))?;
+            if let Named::Schedule {
+                declaration,
+                ordinal,
+                ..
+            } = item
+            {
+                context
+                    .storage(1, 0)
+                    .map_err(|stop| input_refusal(PendingPackageForm::Preparation(stop.into())))?;
+                selected_tasks.push((declaration, *ordinal));
+            }
+        }
+    }
     // The input is built only for an item that runs, so a request whose
     // items all settle by name settles as the source route's does.
     let mut input = runnable
@@ -692,6 +719,7 @@ fn with_package_settlement<R>(
             PackageModelInput::of_item_inputs_cancellable(
                 package,
                 (!protocol_refinements.is_empty()).then_some(protocol_refinements.as_slice()),
+                &selected_tasks,
                 binding.packages,
                 limits.normalization,
                 cancel,
@@ -702,6 +730,7 @@ fn with_package_settlement<R>(
         .map_err(input_refusal)?;
     // Component packages below are the already joined views authenticated by
     // the request's own dependency closure; none is joined again.
+    drop(selected_tasks);
     let reference_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
@@ -735,6 +764,7 @@ fn with_package_settlement<R>(
         let input = PackageModelInput::of_item_inputs_cancellable(
             component.package,
             None,
+            &[],
             binding.packages,
             limits.normalization,
             cancel,
@@ -1026,14 +1056,95 @@ fn with_package_settlement<R>(
                 declaration,
                 ordinal,
                 selection,
-            } => match reads.schedule(index, name, &declaration, ordinal, selection)? {
-                Resolution::Settled(settled) => resolved.push(settled),
-                Resolution::Claim(claim, route) => {
-                    schedule_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::Schedule(Box::new(route)));
-                    resolved.push(ResolvedItem::Claim(claim));
+            } => {
+                let mut task_failure = None;
+                if let Some(input) = &input {
+                    let mut original = reference_budget
+                        .lock()
+                        .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+                    let mut context = fsl_package::input_preparation::InputPreparation::new(
+                        Some(&mut original),
+                        cancel,
+                        filament_contract_model::NativeJoinLocus {
+                            source: filament_contract_model::NativeJoinLocusSource::Package,
+                            form: "task-product-local-refusal",
+                        },
+                    );
+                    context.work(1).map_err(|stop| {
+                        input_refusal(PendingPackageForm::Preparation(stop.into()))
+                    })?;
+                    let faults = if input.task_source_unavailable(&declaration, ordinal) {
+                        &[][..]
+                    } else {
+                        input.task_input_refusals()
+                    };
+                    for ((node, held_ordinal), failure) in faults {
+                        context.work(1).map_err(|stop| {
+                            input_refusal(PendingPackageForm::Preparation(stop.into()))
+                        })?;
+                        if *held_ordinal == ordinal
+                            && fsl_package_base::wire_id::compare_node_ids_native(
+                                node,
+                                &declaration,
+                                &mut context,
+                            )
+                            .map_err(|error| {
+                                input_refusal(PendingPackageForm::Preparation(error.into()))
+                            })?
+                            .is_eq()
+                        {
+                            task_failure = Some(failure);
+                            break;
+                        }
+                    }
                 }
-            },
+                if let Some(failure) = task_failure {
+                    let mut detail = serde_json::Map::new();
+                    detail.insert("message".to_owned(), json!(failure.to_string()));
+                    resolved.push(ResolvedItem::Settled {
+                        claim_name: Some(name.to_owned()),
+                        record: Box::new(TerminalRecord::disposition_invalid_request(
+                            index,
+                            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                            detail,
+                        )),
+                    });
+                    continue;
+                }
+                let prepared_task = if selection.backend.as_deref()
+                    == Some(crate::zone_check::manifest::BACKEND_ID)
+                {
+                    if let Some(input) = &input {
+                        let mut original = reference_budget
+                            .lock()
+                            .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+                        input
+                            .prepare_task_selection(&declaration, ordinal, &mut original, cancel)
+                            .map_err(|failure| {
+                                input_refusal(PendingPackageForm::Preparation(failure))
+                            })?
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                match reads.schedule(
+                    index,
+                    name,
+                    &declaration,
+                    ordinal,
+                    selection,
+                    prepared_task,
+                )? {
+                    Resolution::Settled(settled) => resolved.push(settled),
+                    Resolution::Claim(claim, route) => {
+                        schedule_claims.push(claim.item.claim.clone());
+                        routes.insert(index, Route::Schedule(Box::new(route)));
+                        resolved.push(ResolvedItem::Claim(claim));
+                    }
+                }
+            }
             Named::StateGraph {
                 index,
                 name,
@@ -4274,7 +4385,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     #[ix_trace_rs::string_edge]
     fn schedule_item(
         &self,
-        route: Box<schedule::ScheduleRoute>,
+        route: Box<schedule::ScheduleRoute<'a>>,
         negotiated: &'w NegotiatedItem,
         family: Option<DeclarationFamily>,
     ) -> AnalyzeItem<'w> {
@@ -4284,14 +4395,23 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             .target()
             .is_some_and(|backend| backend.id().as_str() == crate::zone_check::manifest::BACKEND_ID)
         {
-            super::super::task_product_item::prepared_item(
-                super::super::request::simulation(&self.input.input(), self.binding, &self.limits),
-                self.limits,
-                &item.options,
-                &item.claim,
-                item.request_index,
-            )
-            .unwrap_or_else(|| AnalyzeItem::unadapted(item.request_index, item.kind, family))
+            route
+                .task_product
+                .and_then(|selected| {
+                    super::super::task_product_item::prepared_item_selected(
+                        super::super::request::simulation(
+                            &self.input.input(),
+                            self.binding,
+                            &self.limits,
+                        ),
+                        self.limits,
+                        &item.options,
+                        &item.claim,
+                        item.request_index,
+                        selected,
+                    )
+                })
+                .unwrap_or_else(|| AnalyzeItem::unadapted(item.request_index, item.kind, family))
         } else {
             route.item(
                 item.request_index,
@@ -4782,8 +4902,10 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
         }
         refusal @ (PendingPackageForm::World(_)
         | PendingPackageForm::Task(_)
+        | PendingPackageForm::Preparation(_)
         | PendingPackageForm::Model(_)
         | PendingPackageForm::Operations(_)
+        | PendingPackageForm::TimedProjection(_)
         | PendingPackageForm::ProbabilisticNodes(_)
         | PendingPackageForm::Probabilistic(_)
         | PendingPackageForm::Reward(_)

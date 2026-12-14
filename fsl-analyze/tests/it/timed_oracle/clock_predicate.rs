@@ -787,8 +787,33 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
         &occurrence,
         "the source claim's occurrence is the package claim's"
     );
-    match bare.probability_claim_form(&occurrence) {
-        Err(BareClauseRefusal::Pending { fact, .. }) => {
+    match {
+        let caller_cancel = filament_exact::Cancel::new();
+        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+            None,
+            &caller_cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "timed-model-input",
+            },
+        );
+        let graph = bare.package().resolved_graph();
+        let timed_keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+            graph.nodes.iter().map(|node| &node.node_id),
+            &graph.operand_rows,
+            &mut preparation,
+        )
+        .expect("the original graph prepares");
+        let timed_nodes = fsl_package_read::TimedModelNodes::from_admitted_funded(
+            bare.package(),
+            &mut preparation,
+        )
+        .expect("the original timed projection prepares");
+        bare.probability_claim_form(&occurrence, &timed_nodes, &timed_keys, &mut preparation)
+    } {
+        Err(fsl_package::ProbabilityReadFailure::Form(BareClauseRefusal::Pending {
+            fact, ..
+        })) => {
             assert_eq!(fact, "probabilistic-clock-predicate");
         }
         other => panic!("typed pending, got {other:?}"),

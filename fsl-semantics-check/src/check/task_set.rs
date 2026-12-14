@@ -48,8 +48,9 @@ pub(super) use release::check_releases;
 
 mod package;
 pub use package::{
-    package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
-    package_task_sets, PackageTaskRefusal,
+    package_schedule_claim, package_schedule_claim_with, package_task_mode_switch,
+    package_task_release, package_task_set, package_task_set_with, package_task_sets,
+    package_task_time_type_with, PackageTaskFunding, PackageTaskRefusal,
 };
 
 mod mode_switch;
@@ -829,9 +830,7 @@ pub(super) fn check(
         findings.append(&mut own);
         let checked_set = built(&info);
         if let Some(checked_set) = &checked_set {
-            model
-                .task_sets
-                .push((checked_set.clone(), form.span));
+            model.task_sets.push((checked_set.clone(), form.span));
         }
         if duplicate.is_some() {
             // Its claims resolve to the first task set of the name.

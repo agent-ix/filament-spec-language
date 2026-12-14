@@ -31,9 +31,17 @@ use fsl_semantics::check::{
 use fsl_semantics::model::domain_package::{DomainPackage, ValueTypeRef};
 use ix_trace_rs::implements;
 
+use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::read::wire_graph;
+use crate::reader_protocol_projection::preparation::native_type::{
+    NativeTypePreparation, NativeTypeProvision,
+};
 use crate::reader_protocol_projection::{declared_value_type, TypeError, TypeReader};
 use crate::BarePackage;
+use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::Cancel;
+
+mod funding;
 
 /// A package's source-object rows do not describe a source model.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -206,6 +214,116 @@ pub struct SourceModelInput {
     pub input: Result<SourceModel, SourceModelFault>,
 }
 
+/// A shared source-input fault or the original preparation stop.
+#[derive(Debug, thiserror::Error)]
+pub enum SourceModelInputReadError {
+    /// Shared source identity/type authority could not be read.
+    #[error(transparent)]
+    Source(#[from] SourceModelFault),
+    /// The original native allowance, cancellation or codec stopped the pass.
+    #[error(transparent)]
+    Preparation(#[from] InputPreparationFailure),
+}
+
+enum SourceReadFailure {
+    Source(SourceModelFault),
+    Stopped,
+}
+
+impl From<SourceModelFault> for SourceReadFailure {
+    #[implements("FR-940-AC-77")]
+    fn from(original: SourceModelFault) -> Self {
+        Self::Source(original)
+    }
+}
+
+type SourceReadResult<T> = Result<T, SourceReadFailure>;
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn ordinary<T>(result: SourceReadResult<T>) -> Result<T, SourceModelFault> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(SourceReadFailure::Source(original)) => Err(original),
+        Err(SourceReadFailure::Stopped) => {
+            unreachable!("the ordinary reader has no native preparation stop")
+        }
+    }
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn input_work(native: Option<&NativeTypePreparation<'_>>, units: usize) -> SourceReadResult<()> {
+    if let Some(native) = native {
+        native.work(units).map_err(|_| SourceReadFailure::Stopped)?;
+    }
+    Ok(())
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn input_room<T>(
+    native: Option<&NativeTypePreparation<'_>>,
+    values: &mut Vec<T>,
+) -> SourceReadResult<()> {
+    if let Some(native) = native {
+        native
+            .room(values)
+            .map_err(|_| SourceReadFailure::Stopped)?;
+    }
+    Ok(())
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn input_text(native: Option<&NativeTypePreparation<'_>>, value: &str) -> SourceReadResult<String> {
+    match native {
+        Some(native) => native.text(value).map_err(|_| SourceReadFailure::Stopped),
+        None => Ok(value.to_owned()),
+    }
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn input_id(
+    native: Option<&NativeTypePreparation<'_>>,
+    value: &CheckedNodeId,
+) -> SourceReadResult<CheckedNodeId> {
+    match native {
+        Some(native) => native
+            .copy_id(value)
+            .map_err(|_| SourceReadFailure::Stopped),
+        None => Ok(value.clone()),
+    }
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn input_same(
+    native: Option<&NativeTypePreparation<'_>>,
+    left: &CheckedNodeId,
+    right: &CheckedNodeId,
+) -> SourceReadResult<bool> {
+    match native {
+        Some(native) => native
+            .compare_ids(left, right)
+            .map(|order| order.is_eq())
+            .map_err(|_| SourceReadFailure::Stopped),
+        None => Ok(left == right),
+    }
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn input_text_same(
+    native: Option<&NativeTypePreparation<'_>>,
+    left: &str,
+    right: &str,
+) -> SourceReadResult<bool> {
+    // Native byte equality is an atomic primitive; pay its complete input
+    // bound before the call and observe the original token on both sides.
+    input_work(
+        native,
+        left.len().saturating_add(right.len()).saturating_add(1),
+    )?;
+    let same = left == right;
+    input_work(native, 0)?;
+    Ok(same)
+}
+
 /// The rows of one declaring unit, with the identity S3 gives its source
 /// package.
 pub(crate) struct UnitRows {
@@ -225,6 +343,15 @@ impl BarePackage<'_> {
     /// under the identity S3 gives that unit's source package. Empty when the
     /// package declares none or holds no identity rows. No operation is read.
     pub(crate) fn source_units(&self) -> Result<Vec<UnitRows>, SourceModelFault> {
+        ordinary(self.source_units_in(None))
+    }
+
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    fn source_units_in(
+        &self,
+        native: Option<&NativeTypePreparation<'_>>,
+    ) -> SourceReadResult<Vec<UnitRows>> {
+        input_work(native, 1)?;
         let Ok((supply, _)) = self.witness() else {
             return Ok(Vec::new());
         };
@@ -233,74 +360,117 @@ impl BarePackage<'_> {
             return Ok(Vec::new());
         }
         let package = self.package();
-        let owners: BTreeMap<&CheckedNodeId, &CheckedNodeOwner> = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .filter_map(|node| Some((&node.node_id, node.owner.as_ref()?)))
-            .collect();
         let sources = &package.lock().sources;
-        let names: BTreeMap<&CheckedNodeId, &str> = rows
-            .iter()
-            .map(|row| (&row.structural_node, row.source_identity.as_ref()))
-            .collect();
-        // S3 numbers the units that declare an object, in the order of the
-        // package's sources.
         let mut by_unit: BTreeMap<usize, UnitRows> = BTreeMap::new();
         for (index, row) in rows.iter().enumerate() {
+            input_work(native, 1)?;
             let unowned = || SourceModelFault::UnownedObject {
                 object: row.source_identity.to_string(),
                 node: row.structural_node.clone(),
             };
+            let mut owner = None;
+            for node in &package.resolved_graph().nodes {
+                input_work(native, 1)?;
+                if input_same(native, &node.node_id, &row.structural_node)? {
+                    owner = node.owner.as_ref();
+                    break;
+                }
+            }
             let Some(CheckedNodeOwner::Source {
                 authority,
                 identity,
-            }) = owners.get(&row.structural_node).copied()
+            }) = owner
             else {
-                return Err(unowned());
+                return Err(unowned().into());
             };
-            let position = sources
-                .iter()
-                .position(|source| source.authority == *authority && source.identity == *identity)
-                .ok_or_else(unowned)?;
-            let supertypes = row
-                .supertypes
-                .iter()
-                .map(|node| {
-                    names
-                        .get(node)
-                        .map(|name| (*name).to_owned())
-                        .ok_or_else(|| SourceModelFault::UnknownSupertype {
-                            object: row.source_identity.to_string(),
-                            node: row.structural_node.clone(),
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let unit = by_unit.entry(position).or_insert_with(|| UnitRows {
-                identity: String::new(),
-                source_document: identity.to_string(),
-                objects: Vec::new(),
-                rows: Vec::new(),
-                nodes: Vec::new(),
-            });
+            let mut position = None;
+            for (at, source) in sources.iter().enumerate() {
+                input_work(native, 1)?;
+                if input_text_same(native, source.authority.as_ref(), authority.as_ref())?
+                    && input_text_same(native, source.identity.as_ref(), identity.as_ref())?
+                {
+                    position = Some(at);
+                    break;
+                }
+            }
+            let position = position.ok_or_else(unowned)?;
+            let mut supertypes = Vec::new();
+            for supertype in &row.supertypes {
+                input_work(native, 1)?;
+                let mut name = None;
+                for candidate in rows {
+                    input_work(native, 1)?;
+                    if input_same(native, &candidate.structural_node, supertype)? {
+                        name = Some(candidate.source_identity.as_ref());
+                        break;
+                    }
+                }
+                let name = name.ok_or_else(|| SourceModelFault::UnknownSupertype {
+                    object: row.source_identity.to_string(),
+                    node: row.structural_node.clone(),
+                })?;
+                input_room(native, &mut supertypes)?;
+                supertypes.push(input_text(native, name)?);
+            }
+            input_work(native, 1)?;
+            if !by_unit.contains_key(&position) {
+                let source_document = input_text(native, identity)?;
+                if let Some(native) = native {
+                    native
+                        .storage(1, std::mem::size_of::<UnitRows>())
+                        .map_err(|_| SourceReadFailure::Stopped)?;
+                }
+                by_unit.insert(
+                    position,
+                    UnitRows {
+                        identity: String::new(),
+                        source_document,
+                        objects: Vec::new(),
+                        rows: Vec::new(),
+                        nodes: Vec::new(),
+                    },
+                );
+            }
+            let unit = by_unit
+                .get_mut(&position)
+                .expect("the original source unit was inserted");
+            input_room(native, &mut unit.objects)?;
             unit.objects.push(SourceRowObject {
-                name: row.source_identity.to_string(),
+                name: input_text(native, &row.source_identity)?,
                 abstract_type: row.is_abstract,
                 supertypes,
                 fields: Vec::new(),
                 operations: Vec::new(),
             });
+            input_room(native, &mut unit.rows)?;
             unit.rows.push(index);
-            unit.nodes.push(row.structural_node.clone());
+            input_room(native, &mut unit.nodes)?;
+            unit.nodes.push(input_id(native, &row.structural_node)?);
         }
-        Ok(by_unit
-            .into_values()
-            .enumerate()
-            .map(|(position, mut unit)| {
-                unit.identity = source_identity(package.name(), position);
-                unit
-            })
-            .collect())
+        let mut units = Vec::new();
+        for (position, mut unit) in by_unit.into_values().enumerate() {
+            input_work(native, 1)?;
+            // The original canonical source-unit constructor receives the
+            // package spelling and a bounded native ordinal; no unit is renumbered.
+            let bytes = package
+                .name()
+                .len()
+                .saturating_add(8)
+                .saturating_add(usize::BITS as usize);
+            input_work(native, bytes)?;
+            if let Some(native) = native {
+                native
+                    .storage(1, bytes)
+                    .map_err(|_| SourceReadFailure::Stopped)?;
+                native
+                    .permit(bytes)
+                    .map_err(|_| SourceReadFailure::Stopped)?;
+            }
+            unit.identity = source_identity(package.name(), position);
+            input_room(native, &mut units)?;
+            units.push(unit);
+        }
+        Ok(units)
     }
 
     /// The admitted source-object node to the effective type identity the
@@ -354,11 +524,12 @@ impl BarePackage<'_> {
         let types = TypeReader {
             admitted: package,
             identities,
-            nodes: &nodes,
+            nodes: Some(&nodes),
             graph: &graph,
             projections: self.exact_type_projections(),
             source_object_ids: Some(&object_ids),
             preparation: None,
+            native_preparation: None,
         };
         let rows = supply.identities.source_objects();
         let member_facts = supply.identities.source_object_member_facts();
@@ -429,124 +600,132 @@ impl BarePackage<'_> {
     /// be read; a model-local failure remains beside that model's declarations.
     #[implements("FR-940-AC-77")]
     pub fn source_model_inputs(&self) -> Result<Vec<SourceModelInput>, SourceModelFault> {
-        let units = self.source_units()?;
+        ordinary(self.source_model_inputs_in(None))
+    }
+
+    /// Construct the same carried source rows under the invocation's original
+    /// cumulative allowance and observing cancellation handle.
+    ///
+    /// # Errors
+    /// Shared fact faults and the original first preparation stop remain
+    /// distinct; model-local fact faults stay beside their own unit.
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    pub fn source_model_inputs_with_native_budget(
+        &self,
+        budget: Option<&mut NativeJoinBudget>,
+        cancel: &Cancel,
+    ) -> Result<Vec<SourceModelInput>, SourceModelInputReadError> {
+        let native = NativeTypePreparation::new(InputPreparation::new(
+            budget,
+            cancel,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "source-model-input",
+            },
+        ));
+        let result = self.source_model_inputs_in(Some(&native));
+        if let Some(original) = native.take_failure() {
+            return Err(SourceModelInputReadError::Preparation(original));
+        }
+        match result {
+            Ok(inputs) => Ok(inputs),
+            Err(SourceReadFailure::Source(original)) => Err(original.into()),
+            Err(SourceReadFailure::Stopped) => {
+                unreachable!("a native unwind retains its first original stop")
+            }
+        }
+    }
+
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    fn source_model_inputs_in(
+        &self,
+        native: Option<&NativeTypePreparation<'_>>,
+    ) -> SourceReadResult<Vec<SourceModelInput>> {
+        let units = self.source_units_in(native)?;
+        input_work(native, 1)?;
         let Ok((supply, identities)) = self.witness() else {
             return Ok(Vec::new());
         };
         let rows = supply.identities.source_objects();
-        let Some(first) = units.iter().find_map(|unit| unit.nodes.first()) else {
+        let mut first = None;
+        for unit in &units {
+            input_work(native, 1)?;
+            if let Some(node) = unit.nodes.first() {
+                first = Some(node);
+                break;
+            }
+        }
+        let Some(first) = first else {
             return Ok(Vec::new());
         };
         let package = self.package();
-        let nodes: BTreeMap<&CheckedNodeId, &CheckedSemanticNodeV2> = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .map(|node| (&node.node_id, node))
-            .collect();
-        let graph = wire_graph(package).map_err(|_| SourceModelFault::ParameterTypeFault {
-            node: first.clone(),
-            fault: InternalFault::new("FR-390", "bare-package-has-structural-keys"),
-        })?;
-        let object_ids = self.source_object_effective_ids()?;
+        // The native reader uses the original graph's funded lookup rather
+        // than constructing another unobserved derived node index.
+        let nodes = native.is_none().then(|| {
+            package
+                .resolved_graph()
+                .nodes
+                .iter()
+                .map(|node| (&node.node_id, node))
+                .collect::<BTreeMap<_, _>>()
+        });
+        let graph = match native {
+            Some(native) => native
+                .apply(|input| {
+                    crate::wire_id::WireGraph::try_with_operand_rows_native(
+                        package
+                            .resolved_graph()
+                            .nodes
+                            .iter()
+                            .map(|node| &node.node_id),
+                        &package.resolved_graph().operand_rows,
+                        input,
+                    )
+                    .map_err(InputPreparationFailure::Graph)
+                })
+                .map_err(|_| SourceReadFailure::Stopped)?,
+            None => wire_graph(package).map_err(|_| SourceModelFault::ParameterTypeFault {
+                node: first.clone(),
+                fault: InternalFault::new("FR-390", "bare-package-has-structural-keys"),
+            })?,
+        };
+        let object_ids = source_object_ids_in(&units, native)?;
         let types = TypeReader {
             admitted: package,
             identities,
-            nodes: &nodes,
+            nodes: nodes.as_ref(),
             graph: &graph,
             projections: self.exact_type_projections(),
             source_object_ids: Some(&object_ids),
             preparation: None,
+            native_preparation: native.map(|native| native as &dyn NativeTypeProvision),
         };
-        let source_type_keys = source_object_declaration_keys(&units);
-        let operation_effect_rows = package.operation_effect_rows();
+        let source_type_keys = source_object_declaration_keys_in(&units, native)?;
         let member_facts = supply.identities.source_object_member_facts();
-        let mut inputs = Vec::with_capacity(units.len());
+        let mut inputs = Vec::new();
         for mut unit in units {
-            let identity = unit.identity.clone();
-            let declarations = unit.nodes.clone();
-            let input = (|| {
-                let mut model = SourceModel::default();
-                for (object, &index) in unit.objects.iter_mut().zip(&unit.rows) {
-                    let row = &rows[index];
-                    let node = &row.structural_node;
-                    object.fields = direct_fields(
-                        &types,
-                        &unit.identity,
-                        &object.name,
-                        row,
-                        &member_facts[index],
-                        node,
-                    )?
-                    .into_iter()
-                    .map(|(name, value_type, presence)| match value_type {
-                        Some(value_type) => SourceRowField::declared(name, presence, &value_type),
-                        None => SourceRowField::clock(name, presence),
-                    })
-                    .collect();
-                    for operation in &row.operations {
-                        let name = operation
-                            .identity
-                            .split_once("::")
-                            .map(|(_, name)| name)
-                            .ok_or_else(|| SourceModelFault::MalformedOperation {
-                                identity: operation.identity.to_string(),
-                                node: node.clone(),
-                            })?;
-                        let mut parameters = Vec::with_capacity(operation.parameters.len());
-                        let mut readable = true;
-                        for parameter in &operation.parameters {
-                            let clock = operation.clock_parameters.contains(&parameter.name);
-                            let read =
-                                row_parameter(&types, parameter, clock).map_err(|fault| {
-                                    SourceModelFault::ParameterTypeFault {
-                                        node: node.clone(),
-                                        fault,
-                                    }
-                                })?;
-                            match read {
-                                Some(read) => parameters.push(read),
-                                None => {
-                                    readable = false;
-                                    model.unread.push(UnreadSourceParameter {
-                                        object: object.name.clone(),
-                                        declaring: source_type_node_key(
-                                            self.package().name(),
-                                            &object.name,
-                                        )
-                                        .ok_or_else(|| SourceModelFault::UnownedObject {
-                                            object: object.name.clone(),
-                                            node: node.clone(),
-                                        })?,
-                                        operation: name.to_owned(),
-                                        parameter: parameter.name.to_string(),
-                                        node: node.clone(),
-                                    });
-                                }
-                            }
-                        }
-                        if readable {
-                            let effect = source_operation_effect(
-                                operation_effect_rows,
-                                &unit.source_document,
-                                node,
-                                &operation.identity,
-                                name,
-                                &source_type_keys,
-                            )?;
-                            object.operations.push(SourceRowOperation {
-                                name: name.to_owned(),
-                                parameters,
-                                effect,
-                            });
-                        }
-                    }
-                }
-                model
-                    .packages
-                    .push(package_of_source_rows(&unit.identity, &unit.objects));
-                Ok(model)
-            })();
+            input_work(native, 1)?;
+            let identity = input_text(native, &unit.identity)?;
+            let mut declarations = Vec::new();
+            for node in &unit.nodes {
+                input_work(native, 1)?;
+                input_room(native, &mut declarations)?;
+                declarations.push(input_id(native, node)?);
+            }
+            let input = self.source_model_unit_in(
+                &mut unit,
+                rows,
+                member_facts,
+                &types,
+                &source_type_keys,
+                native,
+            );
+            let input = match input {
+                Ok(model) => Ok(model),
+                Err(SourceReadFailure::Source(original)) => Err(original),
+                Err(SourceReadFailure::Stopped) => return Err(SourceReadFailure::Stopped),
+            };
+            input_room(native, &mut inputs)?;
             inputs.push(SourceModelInput {
                 identity,
                 declarations,
@@ -554,6 +733,147 @@ impl BarePackage<'_> {
             });
         }
         Ok(inputs)
+    }
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    fn source_model_unit_in(
+        &self,
+        unit: &mut UnitRows,
+        rows: &[filament_contract_model::SelectedSourceObjectRow],
+        member_facts: &[Vec<fsl_package_base::SourceObjectMemberFacts>],
+        types: &TypeReader<'_>,
+        source_type_keys: &BTreeMap<CheckedNodeId, DeclarationKey>,
+        native: Option<&NativeTypePreparation<'_>>,
+    ) -> SourceReadResult<SourceModel> {
+        let mut model = SourceModel::default();
+        for (object, &index) in unit.objects.iter_mut().zip(&unit.rows) {
+            input_work(native, 1)?;
+            let row = &rows[index];
+            let node = &row.structural_node;
+            let mut fields = Vec::new();
+            for (name, value_type, presence) in direct_fields_in(
+                &types,
+                &unit.identity,
+                &object.name,
+                row,
+                &member_facts[index],
+                node,
+                native,
+            )? {
+                input_work(native, 1)?;
+                input_room(native, &mut fields)?;
+                let field = match value_type {
+                    Some(value_type) => {
+                        if let Some(native) = native {
+                            native
+                                .storage(1, std::mem::size_of::<ValueType>())
+                                .map_err(|_| SourceReadFailure::Stopped)?;
+                            native
+                                .permit(std::mem::size_of::<ValueType>())
+                                .map_err(|_| SourceReadFailure::Stopped)?;
+                            native
+                                .rows(|rows| {
+                                    fsl_package_base::internal::native_row::value_type(
+                                        rows,
+                                        NativeJoinLocus {
+                                            source: NativeJoinLocusSource::Package,
+                                            form: "source-model-input",
+                                        },
+                                        &value_type,
+                                    )
+                                })
+                                .map_err(|_| SourceReadFailure::Stopped)?;
+                            native.work(0).map_err(|_| SourceReadFailure::Stopped)?;
+                        }
+                        SourceRowField::declared(name, presence, &value_type)
+                    }
+                    None => SourceRowField::clock(name, presence),
+                };
+                fields.push(field);
+            }
+            object.fields = fields;
+            for operation in &row.operations {
+                input_work(native, 1)?;
+                input_work(native, operation.identity.len())?;
+                let name = operation
+                    .identity
+                    .split_once("::")
+                    .map(|(_, name)| name)
+                    .ok_or_else(|| SourceModelFault::MalformedOperation {
+                        identity: operation.identity.to_string(),
+                        node: node.clone(),
+                    })?;
+                let mut parameters = Vec::new();
+                let mut readable = true;
+                for parameter in &operation.parameters {
+                    input_work(native, 1)?;
+                    let mut clock = false;
+                    for candidate in &operation.clock_parameters {
+                        input_work(native, 1)?;
+                        if input_text_same(native, candidate, &parameter.name)? {
+                            clock = true;
+                            break;
+                        }
+                    }
+                    let read = row_parameter_in(&types, parameter, clock, node, native)?;
+                    match read {
+                        Some(read) => {
+                            input_room(native, &mut parameters)?;
+                            parameters.push(read);
+                        }
+                        None => {
+                            readable = false;
+                            input_room(native, &mut model.unread)?;
+                            input_work(
+                                native,
+                                self.package()
+                                    .name()
+                                    .len()
+                                    .saturating_add(object.name.len())
+                                    .saturating_add(8),
+                            )?;
+                            let declaring =
+                                source_type_node_key(self.package().name(), &object.name)
+                                    .ok_or_else(|| SourceModelFault::UnownedObject {
+                                        object: object.name.clone(),
+                                        node: node.clone(),
+                                    })?;
+                            model.unread.push(UnreadSourceParameter {
+                                object: input_text(native, &object.name)?,
+                                declaring,
+                                operation: input_text(native, name)?,
+                                parameter: input_text(native, &parameter.name)?,
+                                node: input_id(native, node)?,
+                            });
+                        }
+                    }
+                }
+                if readable {
+                    let effect = source_operation_effect_in(
+                        self.package().operation_effect_rows(),
+                        &unit.source_document,
+                        node,
+                        &operation.identity,
+                        name,
+                        &source_type_keys,
+                        native,
+                    )?;
+                    input_room(native, &mut object.operations)?;
+                    object.operations.push(SourceRowOperation {
+                        name: input_text(native, name)?,
+                        parameters,
+                        effect,
+                    });
+                }
+            }
+        }
+        input_room(native, &mut model.packages)?;
+        let package = fsl_semantics::source::package_of_source_rows_with_funding(
+            &unit.identity,
+            &unit.objects,
+            &mut funding::Funding(native),
+        )?;
+        model.packages.push(package);
+        Ok(model)
     }
 }
 
@@ -570,65 +890,139 @@ fn direct_fields(
     facts: &[fsl_package_base::SourceObjectMemberFacts],
     node: &CheckedNodeId,
 ) -> Result<Vec<(String, Option<ValueType>, filament_exact::Presence)>, SourceModelFault> {
+    ordinary(direct_fields_in(
+        types, unit, object, row, facts, node, None,
+    ))
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn direct_fields_in(
+    types: &TypeReader<'_>,
+    unit: &str,
+    object: &str,
+    row: &filament_contract_model::SelectedSourceObjectRow,
+    facts: &[fsl_package_base::SourceObjectMemberFacts],
+    node: &CheckedNodeId,
+    native: Option<&NativeTypePreparation<'_>>,
+) -> SourceReadResult<Vec<(String, Option<ValueType>, filament_exact::Presence)>> {
+    use fsl_semantics::source::SourceRowFunding as _;
     let mut fields = Vec::new();
     for (member, fact) in row.members.iter().zip(facts) {
+        input_work(native, 1)?;
         let (original_member_identity, _, presence, exact_type) =
             fsl_package_base::internal::source_object_member_facts(fact);
+        funding::Funding(native).text(&["ix://", unit, "/", object, "/", &member.name])?;
         let direct_identity = format!("ix://{unit}/{object}/{}", member.name);
-        if original_member_identity != direct_identity {
+        if !input_text_same(native, original_member_identity, &direct_identity)? {
             continue;
         }
+        input_room(native, &mut fields)?;
         let Some(exact_type) = exact_type else {
-            fields.push((member.name.to_string(), None, presence));
+            fields.push((input_text(native, &member.name)?, None, presence));
             continue;
         };
         let Some(type_node) = member.type_node.as_ref() else {
             return Err(SourceModelFault::UnreadField {
                 field: member.name.to_string(),
                 node: node.clone(),
-            });
-        };
-        let checked_type = declared_value_type(types, type_node).map_err(|fault| match fault {
-            TypeError::Preparation => {
-                unreachable!("the ordinary source-model reader has no diagnostic caller")
             }
-            TypeError::Unsupported => SourceModelFault::UnreadField {
-                field: member.name.to_string(),
-                node: node.clone(),
-            },
-            TypeError::Fault(fault) => SourceModelFault::FieldTypeFault {
-                node: node.clone(),
-                fault,
-            },
-        })?;
-        if &checked_type != exact_type {
+            .into());
+        };
+        let checked_type = match declared_value_type(types, type_node) {
+            Ok(value) => value,
+            Err(TypeError::Preparation) => return Err(SourceReadFailure::Stopped),
+            Err(TypeError::Unsupported) => {
+                return Err(SourceModelFault::UnreadField {
+                    field: member.name.to_string(),
+                    node: node.clone(),
+                }
+                .into())
+            }
+            Err(TypeError::Fault(fault)) => {
+                return Err(SourceModelFault::FieldTypeFault {
+                    node: node.clone(),
+                    fault,
+                }
+                .into())
+            }
+        };
+        let agrees = match native {
+            Some(native) => native
+                .equal_types(&checked_type, exact_type)
+                .map_err(|_| SourceReadFailure::Stopped)?,
+            None => &checked_type == exact_type,
+        };
+        if !agrees {
             return Err(SourceModelFault::FieldTypeFault {
                 node: node.clone(),
                 fault: InternalFault::new("FR-531", "source-object-member-exact-type-agrees"),
-            });
+            }
+            .into());
         }
-        fields.push((member.name.to_string(), Some(exact_type.clone()), presence));
+        let value = match native {
+            Some(native) => native
+                .copy_type(exact_type)
+                .map_err(|_| SourceReadFailure::Stopped)?,
+            None => exact_type.clone(),
+        };
+        fields.push((input_text(native, &member.name)?, Some(value), presence));
     }
     Ok(fields)
 }
 
-/// The source declarations effect frames can name, keyed by their admitted
-/// structural node and expressed using the source package's original keys.
-fn source_object_declaration_keys(units: &[UnitRows]) -> BTreeMap<CheckedNodeId, DeclarationKey> {
-    units
-        .iter()
-        .flat_map(|unit| {
-            unit.objects.iter().zip(&unit.nodes).map(|(object, node)| {
-                (
-                    node.clone(),
-                    DeclarationKey {
-                        package: unit.identity.clone(),
-                        node: format!("ix://{}/{}", unit.identity, object.name),
-                    },
-                )
-            })
-        })
-        .collect()
+/// The original source-unit identities are fixed before any availability split.
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn source_object_ids_in(
+    units: &[UnitRows],
+    native: Option<&NativeTypePreparation<'_>>,
+) -> SourceReadResult<BTreeMap<CheckedNodeId, EffectiveId>> {
+    use fsl_semantics::source::SourceRowFunding as _;
+    let mut identities = BTreeMap::new();
+    for unit in units {
+        input_work(native, 1)?;
+        for (object, node) in unit.objects.iter().zip(&unit.nodes) {
+            input_work(native, 1)?;
+            funding::Funding(native).key(&unit.identity, &[&object.name])?;
+            if let Some(native) = native {
+                native
+                    .storage(1, std::mem::size_of::<EffectiveId>())
+                    .map_err(|_| SourceReadFailure::Stopped)?;
+            }
+            let identity = source_object_effective_id(&unit.identity, &object.name);
+            identities.insert(input_id(native, node)?, identity);
+        }
+    }
+    Ok(identities)
+}
+
+/// The source declarations effect frames name, using their original unit keys.
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn source_object_declaration_keys_in(
+    units: &[UnitRows],
+    native: Option<&NativeTypePreparation<'_>>,
+) -> SourceReadResult<BTreeMap<CheckedNodeId, DeclarationKey>> {
+    use fsl_semantics::source::SourceRowFunding as _;
+    let mut keys = BTreeMap::new();
+    for unit in units {
+        input_work(native, 1)?;
+        for (object, node) in unit.objects.iter().zip(&unit.nodes) {
+            input_work(native, 1)?;
+            funding::Funding(native).key(&unit.identity, &[&object.name])?;
+            if let Some(native) = native {
+                native
+                    .storage(1, std::mem::size_of::<DeclarationKey>())
+                    .map_err(|_| SourceReadFailure::Stopped)?;
+            }
+            keys.insert(
+                input_id(native, node)?,
+                DeclarationKey {
+                    package: unit.identity.clone(),
+                    node: format!("ix://{}/{}", unit.identity, object.name),
+                },
+            );
+        }
+    }
+    Ok(keys)
 }
 
 /// Read the unique FR-496 row for a source operation and rebuild its checked
@@ -642,44 +1036,84 @@ fn source_operation_effect(
     operation: &str,
     source_types: &BTreeMap<CheckedNodeId, DeclarationKey>,
 ) -> Result<OperationEffect, SourceModelFault> {
-    let failure = || SourceModelFault::MissingOperationEffect {
-        operation: source_identity.to_owned(),
-        node: declaring.clone(),
-    };
-    let named = rows
-        .into_iter()
-        .flatten()
-        .filter(|row| {
-            row.document.as_ref() == document
-                && row.declaring == *declaring
-                && row.operation.as_ref() == operation
-        })
-        .collect::<Vec<_>>();
-    let row = match named.as_slice() {
-        [] => return Err(failure()),
-        [row] => *row,
-        _ => {
-            return Err(SourceModelFault::DuplicateOperationEffect {
-                operation: source_identity.to_owned(),
-                node: declaring.clone(),
-            });
+    ordinary(source_operation_effect_in(
+        rows,
+        document,
+        declaring,
+        source_identity,
+        operation,
+        source_types,
+        None,
+    ))
+}
+
+#[implements("FR-940-AC-39", "FR-940-AC-67", "FR-940-AC-77")]
+fn source_operation_effect_in(
+    rows: Option<&[CheckedOperationEffectRow]>,
+    document: &str,
+    declaring: &CheckedNodeId,
+    source_identity: &str,
+    operation: &str,
+    source_types: &BTreeMap<CheckedNodeId, DeclarationKey>,
+    native: Option<&NativeTypePreparation<'_>>,
+) -> SourceReadResult<OperationEffect> {
+    use fsl_semantics::source::SourceRowFunding as _;
+    input_work(native, 1)?;
+
+    let mut selected = None;
+    for row in rows.into_iter().flatten() {
+        input_work(native, 1)?;
+        if input_text_same(native, &row.document, document)?
+            && input_same(native, &row.declaring, declaring)?
+            && input_text_same(native, &row.operation, operation)?
+        {
+            if selected.is_some() {
+                return Err(SourceModelFault::DuplicateOperationEffect {
+                    operation: input_text(native, source_identity)?,
+                    node: input_id(native, declaring)?,
+                }
+                .into());
+            }
+            selected = Some(row);
         }
+    }
+    let Some(row) = selected else {
+        return Err(SourceModelFault::MissingOperationEffect {
+            operation: input_text(native, source_identity)?,
+            node: input_id(native, declaring)?,
+        }
+        .into());
     };
+    input_work(native, 1)?;
     if row.provenance.origin != CheckedOperationEffectOrigin::SourceDeclarationOperationFrame
-        || row.provenance.member.as_ref() != source_identity
+        || !input_text_same(native, &row.provenance.member, source_identity)?
     {
         return Err(SourceModelFault::MismatchedOperationEffect {
-            operation: source_identity.to_owned(),
-            node: declaring.clone(),
-        });
+            operation: input_text(native, source_identity)?,
+            node: input_id(native, declaring)?,
+        }
+        .into());
     }
-    let unread = || SourceModelFault::UnreadOperationEffectTarget {
-        operation: source_identity.to_owned(),
-        node: declaring.clone(),
+    let unread = || -> SourceReadResult<SourceModelFault> {
+        Ok(SourceModelFault::UnreadOperationEffectTarget {
+            operation: input_text(native, source_identity)?,
+            node: input_id(native, declaring)?,
+        })
     };
-    let type_key = |node: &CheckedNodeId| source_types.get(node).cloned().ok_or_else(unread);
-    let field_key = |node: &CheckedNodeId, field: &str| {
+    let type_key = |node: &CheckedNodeId| -> SourceReadResult<DeclarationKey> {
+        for (candidate, key) in source_types {
+            input_work(native, 1)?;
+            if input_same(native, candidate, node)? {
+                funding::Funding(native).text(&[&key.package])?;
+                funding::Funding(native).text(&[&key.node])?;
+                return Ok(key.clone());
+            }
+        }
+        Err(unread()?.into())
+    };
+    let field_key = |node: &CheckedNodeId, field: &str| -> SourceReadResult<DeclarationKey> {
         let owner = type_key(node)?;
+        funding::Funding(native).text(&[&owner.node, "/", field])?;
         Ok(DeclarationKey {
             package: owner.package,
             node: format!("{}/{}", owner.node, field),
@@ -687,38 +1121,45 @@ fn source_operation_effect(
     };
     let mut effect = OperationEffect::default();
     for modification in &row.effect.modifies {
+        input_work(native, 1)?;
         match modification {
             CheckedFrameModification::Field {
                 declaration,
                 name,
                 scope,
             } => {
-                let key = field_key(declaration, name)?;
+                let field = field_key(declaration, name)?;
                 match scope {
-                    CheckedFieldScope::EveryObject => effect.modifies.push(key),
-                    CheckedFieldScope::Receiver => effect.receiver_modifies.push(key),
+                    CheckedFieldScope::Receiver => {
+                        input_room(native, &mut effect.receiver_modifies)?;
+                        effect.receiver_modifies.push(field);
+                    }
+                    CheckedFieldScope::EveryObject => {
+                        input_room(native, &mut effect.modifies)?;
+                        effect.modifies.push(field);
+                    }
                 }
             }
-            CheckedFrameModification::Relationship { .. } => return Err(unread()),
+            CheckedFrameModification::Relationship { .. } => return Err(unread()?.into()),
         }
     }
-    effect.creates = row
-        .effect
-        .creates
-        .iter()
-        .map(type_key)
-        .collect::<Result<_, _>>()?;
-    effect.deletes = row
-        .effect
-        .deletes
-        .iter()
-        .map(type_key)
-        .collect::<Result<_, _>>()?;
+    for created in &row.effect.creates {
+        input_work(native, 1)?;
+        input_room(native, &mut effect.creates)?;
+        effect.creates.push(type_key(created)?);
+    }
+    for deleted in &row.effect.deletes {
+        input_work(native, 1)?;
+        input_room(native, &mut effect.deletes)?;
+        effect.deletes.push(type_key(deleted)?);
+    }
     for deletion in &row.effect.deletes_scoped {
+        input_work(native, 1)?;
         match deletion {
             CheckedScopedDeletion::Receiver => effect.deletes_receiver = true,
             CheckedScopedDeletion::Parameter { name } => {
-                effect.deletes_arguments.push(name.to_string());
+                input_room(native, &mut effect.deletes_arguments)?;
+                effect.deletes_arguments.push(input_text(native, name)?);
             }
         }
     }
@@ -733,43 +1174,90 @@ fn source_operation_effect(
 ///
 /// A named fault when the type node breaks an invariant admission established.
 #[implements("FR-740-AC-6")]
-fn row_parameter(
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn row_parameter_in(
     types: &TypeReader<'_>,
     parameter: &SelectedSourceObjectMember,
     clock: bool,
-) -> Result<Option<SourceRowParameter>, InternalFault> {
-    let name = || parameter.name.to_string();
+    owner: &CheckedNodeId,
+    native: Option<&NativeTypePreparation<'_>>,
+) -> SourceReadResult<Option<SourceRowParameter>> {
+    input_work(native, 1)?;
     if let Some(node) = &parameter.type_node {
-        return match declared_value_type(types, node) {
-            Ok(declared) => Ok(Some(SourceRowParameter::declared(
-                name(),
-                parameter.optional,
-                &declared,
-            ))),
-            Err(TypeError::Preparation) => {
-                unreachable!("the ordinary source-model reader has no diagnostic caller")
+        let declared = match declared_value_type(types, node) {
+            Ok(declared) => declared,
+            Err(TypeError::Preparation) => return Err(SourceReadFailure::Stopped),
+            Err(TypeError::Unsupported) => return Ok(None),
+            Err(TypeError::Fault(fault)) => {
+                return Err(SourceModelFault::ParameterTypeFault {
+                    node: owner.clone(),
+                    fault,
+                }
+                .into())
             }
-            Err(TypeError::Unsupported) => Ok(None),
-            Err(TypeError::Fault(fault)) => Err(fault),
         };
+        if let Some(native) = native {
+            native
+                .storage(1, std::mem::size_of::<ValueType>())
+                .map_err(|_| SourceReadFailure::Stopped)?;
+            native
+                .permit(std::mem::size_of::<ValueType>())
+                .map_err(|_| SourceReadFailure::Stopped)?;
+            native
+                .rows(|rows| {
+                    fsl_package_base::internal::native_row::value_type(
+                        rows,
+                        NativeJoinLocus {
+                            source: NativeJoinLocusSource::Package,
+                            form: "source-model-input",
+                        },
+                        &declared,
+                    )
+                })
+                .map_err(|_| SourceReadFailure::Stopped)?;
+            native.work(0).map_err(|_| SourceReadFailure::Stopped)?;
+        }
+        return Ok(Some(SourceRowParameter::declared(
+            input_text(native, &parameter.name)?,
+            parameter.optional,
+            &declared,
+        )));
     }
     let value_type = if clock {
         Some(ValueTypeRef::Clock)
     } else {
-        parameter
-            .member_type
-            .as_deref()
-            .and_then(|rendering| rendered_scalar(rendering, &parameter.collections))
-            .map(|element| ValueTypeRef::Resolved(Box::new(element)))
+        match parameter.member_type.as_deref() {
+            None => None,
+            Some(rendering) => {
+                let value = rendered_scalar(rendering, &parameter.collections, native)?;
+                match value {
+                    Some(value) => {
+                        if let Some(native) = native {
+                            native
+                                .storage(1, std::mem::size_of::<ValueType>())
+                                .map_err(|_| SourceReadFailure::Stopped)?;
+                            native
+                                .permit(std::mem::size_of::<ValueType>())
+                                .map_err(|_| SourceReadFailure::Stopped)?;
+                        }
+                        Some(ValueTypeRef::Resolved(Box::new(value)))
+                    }
+                    None => None,
+                }
+            }
+        }
     };
-    Ok(value_type
-        .zip(multiplicity_of(&parameter.collections))
-        .map(|(value_type, multiplicity)| SourceRowParameter {
-            name: name(),
+    input_work(native, parameter.collections.len())?;
+    let multiplicity = multiplicity_of(&parameter.collections);
+    match value_type.zip(multiplicity) {
+        Some((value_type, multiplicity)) => Ok(Some(SourceRowParameter {
+            name: input_text(native, &parameter.name)?,
             optional: parameter.optional,
             multiplicity,
             value_type,
-        }))
+        })),
+        None => Ok(None),
+    }
 }
 
 /// The original checked declaration identity of a source object admitted by
@@ -792,31 +1280,72 @@ pub(crate) fn source_object_effective_id(source_identity: &str, name: &str) -> E
 /// this unwraps to the element type. `None` for any other rendering, which
 /// the row does not let a reader rebuild.
 #[ix_trace_rs::string_edge]
+#[implements("FR-740-AC-6", "FR-940-AC-67", "FR-940-AC-77")]
 fn rendered_scalar(
     rendering: &str,
     layers: &[filament_contract_model::SelectedClockCollectionLayer],
+    native: Option<&NativeTypePreparation<'_>>,
+) -> SourceReadResult<Option<ValueType>> {
+    let stopped = std::cell::Cell::new(false);
+    let step = |units: usize| -> Option<()> {
+        match native {
+            Some(native) if native.work(units).is_err() => {
+                stopped.set(true);
+                None
+            }
+            _ => Some(()),
+        }
+    };
+    let integer = |text: &str| -> Option<Integer> {
+        match native {
+            Some(native) => match native.parse_integer(text) {
+                Ok(value) => value,
+                Err(_) => {
+                    stopped.set(true);
+                    None
+                }
+            },
+            None => text.parse().ok(),
+        }
+    };
+    let value = rendered_scalar_parts(rendering, layers, step, integer);
+    if stopped.get() {
+        return Err(SourceReadFailure::Stopped);
+    }
+    Ok(value)
+}
+
+#[implements("FR-740-AC-6", "FR-940-AC-67", "FR-940-AC-77")]
+fn scalar_bounds(text: &str) -> Option<(&str, &str, Option<&str>)> {
+    let inner = text.strip_suffix(']')?;
+    let (first, rest) = inner.split_once(", ")?;
+    match rest.split_once("; ") {
+        Some((second, tail)) => Some((first, second, Some(tail))),
+        None => Some((first, rest, None)),
+    }
+}
+
+#[implements("FR-740-AC-6", "FR-940-AC-67", "FR-940-AC-77")]
+fn rendered_scalar_parts(
+    rendering: &str,
+    layers: &[filament_contract_model::SelectedClockCollectionLayer],
+    step: impl Fn(usize) -> Option<()>,
+    integer: impl Fn(&str) -> Option<Integer>,
 ) -> Option<ValueType> {
     use filament_exact::{DecimalType, RoundingMode, TextProfile, TextType};
+    step(rendering.len())?;
     let rendering = rendering.strip_prefix("resolved:")?;
     let rendering = match layers {
         [] => rendering,
-        [layer] => rendering
-            .strip_prefix(collection_wrapper(&layer.kind)?)?
-            .strip_prefix('<')?
-            .strip_suffix('>')?,
+        [layer] => {
+            step(layer.kind.len())?;
+            rendering
+                .strip_prefix(collection_wrapper(&layer.kind)?)?
+                .strip_prefix('<')?
+                .strip_suffix('>')?
+        }
         _ => return None,
     };
-    let bounds = |text: &str| -> Option<(String, String, Option<String>)> {
-        let inner = text.strip_suffix(']')?;
-        let (first, rest) = inner.split_once(", ")?;
-        match rest.split_once("; ") {
-            Some((second, tail)) => {
-                Some((first.to_owned(), second.to_owned(), Some(tail.to_owned())))
-            }
-            None => Some((first.to_owned(), rest.to_owned(), None)),
-        }
-    };
-    let integer = |text: &str| text.parse::<Integer>().ok();
     match rendering {
         "Boolean" => Some(ValueType::Boolean),
         "Integer" => Some(ValueType::Integer),
@@ -827,14 +1356,23 @@ fn rendered_scalar(
         "JsonObject" => Some(ValueType::JsonObject),
         other => {
             if let Some(rest) = other.strip_prefix("Int[") {
-                let (lower, upper, tail) = bounds(rest)?;
+                step(rest.len())?;
+                let (lower, upper, tail) = scalar_bounds(rest)?;
                 tail.is_none().then_some(())?;
-                IntegerInterval::new(integer(&lower)?, integer(&upper)?)
-                    .ok()
-                    .map(ValueType::Int)
+                let lower = integer(lower)?;
+                let upper = integer(upper)?;
+                step(
+                    usize::try_from(lower.magnitude_bits().div_ceil(32))
+                        .ok()?
+                        .checked_add(usize::try_from(upper.magnitude_bits().div_ceil(32)).ok()?)?,
+                )?;
+                IntegerInterval::new(lower, upper).ok().map(ValueType::Int)
             } else if let Some(rest) = other.strip_prefix("Text[") {
-                let (min, max, profile) = bounds(rest)?;
-                let profile = match profile?.as_str() {
+                step(rest.len())?;
+                let (min, max, profile) = scalar_bounds(rest)?;
+                let profile = profile?;
+                step(profile.len())?;
+                let profile = match profile {
                     "nfc" => TextProfile::Nfc,
                     "nfd" => TextProfile::Nfd,
                     "nfkc" => TextProfile::Nfkc,
@@ -843,17 +1381,34 @@ fn rendered_scalar(
                     "binary-utf8" => TextProfile::BinaryUtf8,
                     _ => return None,
                 };
+                step(min.len().checked_add(max.len())?)?;
                 TextType::new(min.parse().ok()?, max.parse().ok()?, profile)
                     .ok()
                     .map(ValueType::Text)
             } else if let Some(rest) = other.strip_prefix("Decimal[") {
-                let (lower, upper, tail) = bounds(rest)?;
+                step(rest.len())?;
+                let (lower, upper, tail) = scalar_bounds(rest)?;
                 let tail = tail?;
+                step(tail.len())?;
                 let (scales, rounding) = tail.split_once("; ")?;
+                step(scales.len())?;
                 let (min_scale, max_scale) = scales.split_once(", ")?;
+                let lower = integer(lower)?;
+                let upper = integer(upper)?;
+                step(
+                    usize::try_from(lower.magnitude_bits().div_ceil(32))
+                        .ok()?
+                        .checked_add(usize::try_from(upper.magnitude_bits().div_ceil(32)).ok()?)?,
+                )?;
+                step(
+                    min_scale
+                        .len()
+                        .checked_add(max_scale.len())?
+                        .checked_add(rounding.len())?,
+                )?;
                 DecimalType::new(
-                    integer(&lower)?,
-                    integer(&upper)?,
+                    lower,
+                    upper,
                     min_scale.parse().ok()?,
                     max_scale.parse().ok()?,
                     RoundingMode::from_code(rounding)?,

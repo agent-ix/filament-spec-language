@@ -823,11 +823,12 @@ impl<'p> BarePackage<'p> {
         let reader = TypeReader {
             admitted: package,
             identities,
-            nodes: &nodes,
+            nodes: Some(&nodes),
             graph: &graph,
             projections: self.exact_type_projections(),
             source_object_ids,
             preparation: None,
+            native_preparation: None,
         };
         // A carrier's exact projection can be unavailable while its admitted
         // type declaration has a native reader (for example Text bounds or
@@ -1123,11 +1124,12 @@ impl<'p> BarePackage<'p> {
         let reader = TypeReader {
             admitted: package,
             identities,
-            nodes: &nodes,
+            nodes: Some(&nodes),
             graph,
             projections: self.exact_type_projections(),
             source_object_ids: None,
             preparation: admission.0,
+            native_preparation: None,
         };
         let resolve = |descriptor: &ProtocolSlotDescriptor| {
             self.resolve_protocol_slot_using(descriptor, node, op, &reader, admission, checker)

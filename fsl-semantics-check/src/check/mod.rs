@@ -372,8 +372,9 @@ mod settings;
 pub(crate) mod source_facts;
 mod source_model;
 pub use source_model::{
-    package_of_source_rows, source_identity, source_type_node_key, SourceRowField, SourceRowObject,
-    SourceRowOperation, SourceRowParameter,
+    package_of_source_rows, package_of_source_rows_with_funding, source_identity,
+    source_type_node_key, SourceRowField, SourceRowFunding, SourceRowObject, SourceRowOperation,
+    SourceRowParameter,
 };
 mod finite_domain;
 mod graph_facts;

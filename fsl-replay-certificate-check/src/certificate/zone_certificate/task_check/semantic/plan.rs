@@ -29,7 +29,7 @@ pub(in super::super) fn select<'a>(
     let declarations = timed
         .system()
         .input()
-        .task_sets_for(&occurrence)
+        .task_sets_for_funded(&occurrence, &mut |units| funding::spend(funding, units))?
         .ok_or(TaskProductPlanRefusal::MissingClaim)?;
     for candidate in declarations.claims() {
         funding::spend(

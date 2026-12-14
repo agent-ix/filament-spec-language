@@ -39,7 +39,7 @@ mod bindings;
 mod clauses;
 mod parameters;
 mod paths;
-mod probability;
+pub(crate) mod probability;
 mod tables;
 
 /// Whether a checked parameter's declared name is the receiver, `self`.
@@ -51,6 +51,9 @@ fn is_self_name(name: &str) -> bool {
 /// Why one admitted dense timed model cannot be reconstructed.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum BareTimedModelFailure {
+    /// The original native preparation allowance or cancellation stopped the read.
+    #[error(transparent)]
+    Stopped(crate::input_preparation::InputPreparationStop),
     /// The original admitted expression or identity projection refusal.
     #[error("timed model projection refused: {0:?}")]
     Selection(Box<BareSelectionFailure>),
@@ -263,6 +266,9 @@ impl BarePackage<'_> {
         &self,
         state: &StateModel,
         operation_table: &OperationTable,
+        roots: &[TimedModelNodes],
+        keys: &fsl_package_base::wire_id::WireGraph,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
     ) -> Result<
         (
             Vec<(ProviderTimedModel, TimedModelFacts)>,
@@ -270,12 +276,13 @@ impl BarePackage<'_> {
         ),
         BareTimedModelFailure,
     > {
-        let timed = self.timed_model_nodes();
-        let Some(first) = timed.first() else {
+        preparation
+            .work(1)
+            .map_err(BareTimedModelFailure::Stopped)?;
+        let Some(first) = roots.first().map(|root| &root.metadata.node_id) else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let failure = || BareTimedModelFailure::Unread((*first).clone());
-        let roots = TimedModelNodes::from_admitted(self.package()).map_err(|_| failure())?;
+        let failure = || BareTimedModelFailure::Unread(first.clone());
         let declarations = self
             .clock_declarations()
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
@@ -289,31 +296,50 @@ impl BarePackage<'_> {
             .iter()
             .map(|node| (&node.node_id, node))
             .collect();
-        let graph_ids_by_key: std::collections::BTreeMap<_, _> = graph_nodes
-            .values()
-            .filter_map(|node| {
-                self.node_key(&node.node_id)
-                    .map(|key| (key, node.node_id.clone()))
-            })
-            .collect();
+        let mut graph_ids_by_key = std::collections::BTreeMap::new();
+        for node in graph_nodes.values() {
+            let key = keys
+                .try_key_native(&node.node_id, preparation)
+                .map_err(|_| {
+                    preparation
+                        .first_stop()
+                        .map(BareTimedModelFailure::Stopped)
+                        .unwrap_or_else(|| failure())
+                })?;
+            preparation
+                .storage(
+                    1,
+                    std::mem::size_of::<(filament_exact::NodeKey, CheckedNodeId)>() as u128,
+                )
+                .map_err(BareTimedModelFailure::Stopped)?;
+            graph_ids_by_key.insert(key, node.node_id.clone());
+        }
         let mut consumed = BTreeSet::new();
         let mut selections = BTreeSet::new();
         let mut models = Vec::new();
         let mut sources = Vec::new();
         for root in roots {
+            preparation
+                .work(1)
+                .map_err(BareTimedModelFailure::Stopped)?;
             let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
-            let model_node = self.node_key(&root.model).ok_or_else(bad)?;
+            let model_node = keys.try_key_native(&root.model, preparation).map_err(|_| {
+                preparation
+                    .first_stop()
+                    .map(BareTimedModelFailure::Stopped)
+                    .unwrap_or_else(bad)
+            })?;
             let model = state.direct_dense_model(&model_node).ok_or_else(bad)?;
             if !selections.insert(model.model().to_owned()) {
                 return Err(bad());
             }
-            let source = self.timed_source(&root, &model, &model_node, state, operation_table)?;
-            let (places, place_clocks, joined) = self.timed_places(&root, &model, &declarations)?;
+            let source = self.timed_source(root, &model, &model_node, state, operation_table)?;
+            let (places, place_clocks, joined) = self.timed_places(root, &model, &declarations)?;
             let parameter_ranges =
-                self.timed_parameter_ranges(&root, &model, state, operation_table, &state_clauses)?;
+                self.timed_parameter_ranges(root, &model, state, operation_table, &state_clauses)?;
             let clauses = clauses::TimedClauses {
                 package: self,
-                root: &root,
+                root,
                 state,
                 operation_table,
                 model: &model,
@@ -384,8 +410,17 @@ impl BarePackage<'_> {
             );
             sources.push(source);
         }
-        if let Some(node) = timed.iter().find(|node| !consumed.contains(**node)) {
-            return Err(BareTimedModelFailure::Unread((*node).clone()));
+        for node in &self.package().resolved_graph().nodes {
+            preparation
+                .work(1)
+                .map_err(BareTimedModelFailure::Stopped)?;
+            if matches!(
+                self.package().node_kind(&node.node_id),
+                Some(CheckedNodeKind::TimedModel(_))
+            ) && !consumed.contains(&node.node_id)
+            {
+                return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
+            }
         }
         Ok((models, sources))
     }

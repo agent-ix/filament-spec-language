@@ -12,6 +12,12 @@ mod fixture;
 #[path = "task_claim_partition.rs"]
 mod task_claim_partition;
 
+#[path = "task_input_preparation.rs"]
+mod task_input_preparation;
+
+#[path = "task_input_selection.rs"]
+mod task_input_selection;
+
 fn paired(name: &str, work: u32, deadline: u32, items: Value) -> (Value, i32) {
     paired_with_snapshots(
         name,
@@ -189,7 +195,7 @@ fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
             &cancel,
         );
         assert!(
-            matches!(refusal, Err(fsl_package::TaskInputRefusal::Cancelled(actual)) if actual == cause)
+            matches!(refusal, Err(fsl_package::TaskInputRefusal::Preparation(fsl_package::input_preparation::InputPreparationStop::Native(filament_contract_model::CheckedTraversalBudgetError::Cancelled { cause: actual, .. }))) if actual == cause)
         );
         assert_eq!(
             original.consumed(),
@@ -226,14 +232,21 @@ fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
         Some(&mut exhausted),
         &filament_exact::Cancel::new(),
     );
-    let Err(fsl_package::TaskInputRefusal::Native(failure)) = refusal else {
+    let Err(fsl_package::TaskInputRefusal::Preparation(
+        fsl_package::input_preparation::InputPreparationStop::Native(
+            filament_contract_model::CheckedTraversalBudgetError::Exhausted {
+                denied,
+                bound,
+                paid,
+                ..
+            },
+        ),
+    )) = refusal
+    else {
         panic!("task preparation must stop at the original one-unit allowance");
     };
-    let limit = failure
-        .limit()
-        .expect("the original denial carries its stage bound");
-    assert_eq!(limit.configured_bound(), 1);
-    assert_eq!(limit.actual(), 2);
+    assert_eq!(bound, 1);
+    assert_eq!(u128::from(paid.work) + denied.amount, 2);
     assert_eq!(exhausted.consumed().work, 1);
 }
 

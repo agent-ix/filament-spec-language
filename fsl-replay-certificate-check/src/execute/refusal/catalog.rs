@@ -27,6 +27,16 @@ fn refinement_package_catalog(
     use fsl_package_read::bare_slot::BareSelectionFailure as Selection;
     use fsl_package_read::protocol_selection::SlotSelectionFailure as Slot;
     match refusal {
+        Input::Preparation(failure) => failure.catalog(),
+        Input::Task(fsl_package_read::TaskInputRefusal::Preparation(stop))
+        | Input::Task(fsl_package_read::TaskInputRefusal::Graph(
+            fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
+        )) => fsl_package_read::input_preparation::InputPreparationFailure::Stop(*stop).catalog(),
+        Input::Task(
+            fsl_package_read::TaskInputRefusal::Graph(_)
+            | fsl_package_read::TaskInputRefusal::Codec(_),
+        ) => (Code::RuntimeInvariant, Some("established-invariant-broken")),
+
         Input::Task(fsl_package_read::TaskInputRefusal::Cancelled(cause)) => (
             Code::Cancelled,
             Some(match cause {
@@ -109,7 +119,7 @@ fn refinement_package_catalog(
         | Input::MultipleTimedPreconditions { .. }
         | Input::MultipleTimedPostconditions { .. }
         | Input::Probabilistic(_) => (Code::UnsupportedConstruct, Some("not-yet-implemented")),
-        Input::SourceModel(_) | Input::ProbabilisticNodes(_) => {
+        Input::SourceModel(_) | Input::TimedProjection(_) | Input::ProbabilisticNodes(_) => {
             (Code::RuntimeInvariant, Some("established-invariant-broken"))
         }
     }

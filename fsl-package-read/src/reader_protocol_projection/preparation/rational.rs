@@ -50,33 +50,51 @@ fn plan(
     denominator: &Integer,
     caller: &dyn ReaderProvision,
 ) -> Result<Plan, AdmissionStopped> {
+    plan_with(
+        numerator,
+        denominator,
+        &mut |units| caller.work(units),
+        &mut || caller.overflow(),
+    )
+}
+
+#[implements("FR-226-AC-18")]
+fn plan_with<E>(
+    numerator: &Integer,
+    denominator: &Integer,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+    overflow: &mut impl FnMut() -> E,
+) -> Result<Plan, E> {
     // Integers returned by the original native parser have canonical private
     // magnitude blocks. The public bit query borrows that representation and
     // allocates no pending walk or arbitrary-precision image.
-    caller.work(1)?;
+    work(1)?;
     let numerator_bits = numerator.magnitude_bits();
-    caller.work(1)?;
+    work(1)?;
     let denominator_bits = denominator.magnitude_bits();
-    caller.work(1)?;
+    work(1)?;
     let bits = numerator_bits.max(denominator_bits);
     if numerator.is_zero() || denominator.is_zero() {
         return Ok(Plan { bits, work: 1 });
     }
-    caller.work(1)?;
+    work(1)?;
     let digits = u128::from(bits).div_ceil(64) + 1;
     let gcd = (u128::from(numerator_bits) + u128::from(denominator_bits) + 2)
         .checked_mul(24 * digits + 16)
-        .ok_or_else(|| caller.overflow())?;
+        .ok_or_else(|| overflow())?;
     let quotient = (digits + 1)
         .checked_mul(2 * digits + 16)
         .and_then(|value| value.checked_add(12 * digits + 16))
-        .ok_or_else(|| caller.overflow())?;
-    let work = gcd
-        .checked_add(quotient.checked_mul(2).ok_or_else(|| caller.overflow())?)
+        .ok_or_else(|| overflow())?;
+    let planned_work = gcd
+        .checked_add(quotient.checked_mul(2).ok_or_else(|| overflow())?)
         .and_then(|value| value.checked_add(8 * digits + 8))
         .and_then(|value| u64::try_from(value).ok())
-        .ok_or_else(|| caller.overflow())?;
-    Ok(Plan { bits, work })
+        .ok_or_else(|| overflow())?;
+    Ok(Plan {
+        bits,
+        work: planned_work,
+    })
 }
 
 #[implements("FR-226-AC-17")]
@@ -168,5 +186,54 @@ pub fn construct(
             }
             None => Ok(Some(value)),
         },
+    }
+}
+
+struct NativeLimbs<'a, 'b>(&'a mut crate::input_preparation::InputPreparation<'b>);
+impl Reservation for NativeLimbs<'_, '_> {
+    #[implements("FR-940-AC-67", "FR-940-AC-76", "FR-226-AC-18")]
+    fn reserve(&mut self, requested: usize) -> Result<(), ReservationDenied> {
+        // Same reserved limb owner as LimbReservation above: every requested
+        // limb block is initialized LENGTH, not unused allocation capacity.
+        self.0
+            .storage(requested as u128, requested as u128)
+            .map_err(|_| ReservationDenied)?;
+        self.0.reserve(requested)
+    }
+}
+
+impl crate::input_preparation::InputPreparation<'_> {
+    #[implements("FR-940-AC-67", "FR-940-AC-76", "FR-226-AC-18")]
+    pub(crate) fn rational(
+        &mut self,
+        numerator: &Integer,
+        denominator: &Integer,
+    ) -> Result<Option<Rational>, crate::input_preparation::InputPreparationFailure> {
+        use crate::input_preparation::InputPreparationFailure as Failure;
+        use fsl_package_base::wire_id::WireGraphPreparationError as Codec;
+        self.work(0)?;
+        let plan = plan_with(
+            numerator,
+            denominator,
+            &mut |units| self.work(u128::from(units)).map_err(Failure::from),
+            &mut || Failure::Codec(Codec::SizeOverflow),
+        )?;
+        self.work(u128::from(plan.work))?;
+        let result = Rational::new_reserved(numerator, denominator, &mut NativeLimbs(self));
+        let after = self.work(0);
+        match result {
+            Err(RationalReserveError::ZeroDenominator(_)) => Ok(None),
+            Err(RationalReserveError::Reserve(IntegerReserveError::Denied)) => {
+                match self.first_stop() {
+                    Some(original) => Err(original.into()),
+                    None => Err(Failure::Codec(Codec::Integer(IntegerReserveError::Denied))),
+                }
+            }
+            Err(RationalReserveError::Reserve(error)) => Err(Failure::Codec(Codec::Integer(error))),
+            Ok(value) => {
+                after?;
+                Ok(Some(value))
+            }
+        }
     }
 }

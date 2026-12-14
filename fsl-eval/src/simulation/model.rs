@@ -44,14 +44,14 @@ mod guard;
 pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod initial_domain;
-pub mod plan_ledger;
 mod input;
+pub mod plan_ledger;
 mod relation_input;
 pub use input::{
     BodyReads, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
     ModelTerminalDeclaration, PackageModelInput, PackageRewards, PendingClauseForm,
     PendingPackageForm, ProbabilityPredicateInput, ProtocolDefinition, ProtocolNodeReadError,
-    ReferenceBudget, StateClauseEntry, TerminalWhen,
+    ReferenceBudget, StateClauseEntry, TaskProductSelection, TerminalWhen,
 };
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
@@ -2458,8 +2458,10 @@ impl<'a> ModelSystem<'a> {
             &ModelSimState,
             &fsl_semantics::model::observation::Observation,
         ),
-    ) -> Result<&'a fsl_package_read::BarePackage<'a>, filament_semantic_value::catalog::InternalFault>
-    {
+    ) -> Result<
+        &'a fsl_package_read::BarePackage<'a>,
+        filament_semantic_value::catalog::InternalFault,
+    > {
         self.precheck_package_context(current)?;
         self.original_package_owner
             .map(|owner| owner.package())
@@ -3196,11 +3198,13 @@ impl<'a> ModelSystem<'a> {
                         )?,
                     )
                 }
-                _ => AdmittedModel::Source(fsl_package_read::bare::state_model_with_population_domains(
-                    selections,
-                    types,
-                    normalized_models,
-                )?),
+                _ => AdmittedModel::Source(
+                    fsl_package_read::bare::state_model_with_population_domains(
+                        selections,
+                        types,
+                        normalized_models,
+                    )?,
+                ),
             },
         };
         let populations = model.populations();
@@ -3631,7 +3635,8 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         identity: IdentityLimits,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal> {
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal>
+    {
         let key = self.canonical_state_key_ref_with_identity(state, identity)?;
         Ok((key.as_bytes().to_vec(), key.clone()))
     }
@@ -4780,7 +4785,8 @@ impl<'a> ModelSystem<'a> {
                     .map_err(|error| match error {
                         filament_exact::IdentityCopyError::Policy(stop) => stop,
                         filament_exact::IdentityCopyError::Allocation { requested } => scope.fail(
-                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into(),
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }
+                                .into(),
                         ),
                         filament_exact::IdentityCopyError::Capacity { .. } => {
                             scope.fail(ModelKeyError::SizeOverflow)

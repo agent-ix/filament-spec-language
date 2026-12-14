@@ -398,9 +398,25 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     assert_eq!(source_delayed.clocks(), bytes_delayed.clocks());
     // Evaluation's table holds the source-free reference of the package
     // reader's time source; spans and nominal nodes stay on the reader's.
-    let (_, read_sources) = bare
-        .direct_dense_tables(input.refinement_model(), input.input().operations)
-        .expect("the admitted dense tables");
+    let (_, read_sources) = {
+        let caller_cancel = filament_exact::Cancel::new();
+        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+            None,
+            &caller_cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "timed-model-input",
+            },
+        );
+        bare.direct_dense_tables(
+            input.refinement_model(),
+            input.input().operations,
+            input.timed_model_nodes(),
+            input.timed_model_keys(),
+            &mut preparation,
+        )
+    }
+    .expect("the admitted dense tables");
     assert_eq!(input.input().time_sources[0], read_sources[0].checked_ref());
     assert_eq!(
         read_sources[0].span,

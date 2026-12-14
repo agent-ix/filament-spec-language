@@ -386,9 +386,31 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
         let operations = original
             .operation_table(&std::collections::BTreeMap::new())
             .expect("the original fixture operation table");
-        let (timed, sources) = bare
-            .direct_dense_tables(&original, &operations)
-            .expect("the actual admitted dense tables");
+        let (timed, sources) = {
+            let caller_cancel = filament_exact::Cancel::new();
+            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+                None,
+                &caller_cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "timed-model-input",
+                },
+            );
+            let graph = bare.package().resolved_graph();
+            let keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+                graph.nodes.iter().map(|node| &node.node_id),
+                &graph.operand_rows,
+                &mut preparation,
+            )
+            .expect("the original graph prepares");
+            let timed = fsl_package_read::TimedModelNodes::from_admitted_funded(
+                bare.package(),
+                &mut preparation,
+            )
+            .expect("the original timed tables prepare");
+            bare.direct_dense_tables(&original, &operations, &timed, &keys, &mut preparation)
+        }
+        .expect("the actual admitted dense tables");
         let timed: Vec<_> = timed.into_iter().map(|(model, _facts)| model).collect();
         assert_eq!(timed.len(), 1);
         let declared = bare

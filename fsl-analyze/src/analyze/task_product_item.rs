@@ -313,10 +313,29 @@ pub(super) fn prepared_item<'a>(
     }) {
         return None;
     }
-    let model = model.to_owned();
-    let package = package.to_owned();
-    let claim_name = checked_claim.name();
-    let checked_claim: &'a filament_checked::model::task::CheckedScheduleClaim = checked_claim;
+    prepared_item_selected(
+        simulation,
+        limits,
+        options,
+        claim,
+        index,
+        (task_sets, checked_claim, task_set, *first_release),
+    )
+}
+
+/// Borrow only the original premises already selected by the shared frontend.
+#[implements("FR-940-AC-76", "FR-940-AC-67")]
+pub(super) fn prepared_item_selected<'a>(
+    simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+    limits: super::AnalyzeLimits,
+    options: &super::ItemOptions,
+    claim: &OccurrenceKey,
+    index: RequestIndex,
+    selected: fsl_eval::simulation::model::TaskProductSelection<'a>,
+) -> Option<AnalyzeItem<'a>> {
+    let (_task_sets, checked_claim, _task_set, first_release) = selected;
+    let model = first_release.operation().model();
+    let package = &first_release.operation().key().package;
     let claim = claim.clone();
     let max_work = options.max_task_product_work;
     let bounds = bounds(limits.engines, options);
@@ -349,11 +368,12 @@ pub(super) fn prepared_item<'a>(
                         return EngineReport::Refused(super::timed_item::subject_refusal(&refusal))
                     }
                 };
-                let product =
-                    match fsl_eval::simulation::model::TaskProductSystem::new(timed, claim_name) {
-                        Ok(product) => product,
-                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-                    };
+                let product = match fsl_eval::simulation::model::TaskProductSystem::from_selection(
+                    timed, selected,
+                ) {
+                    Ok(product) => product,
+                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                };
                 // The concrete search first: `max_task_product_work` bounds it and
                 // only it refutes, so a refutable set never waits on the symbolic
                 // pass's far larger quotient. The pass runs only for a search that

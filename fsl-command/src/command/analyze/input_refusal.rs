@@ -14,6 +14,16 @@ pub(super) fn package_input_refusal(
     use fsl_eval::simulation::model::PendingPackageForm;
     let message = refusal.to_string();
     match refusal {
+        PendingPackageForm::Preparation(failure) => preparation_cause(failure),
+        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Preparation(failure)) => {
+            preparation_cause(failure.into())
+        }
+        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Graph(failure)) => {
+            preparation_cause(failure.into())
+        }
+        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Codec(failure)) => {
+            preparation_cause(failure.into())
+        }
         PendingPackageForm::Task(fsl_package::TaskInputRefusal::Native(failure)) => {
             native_join_cause(failure)
         }
@@ -104,7 +114,8 @@ pub(super) fn package_input_refusal(
         PendingPackageForm::MultipleTimedPostconditions { node, count } => {
             RunCause::AnalyzeAmbiguousTimedPostcondition { node, count }
         }
-        refusal @ (PendingPackageForm::ProbabilisticNodes(_)
+        refusal @ (PendingPackageForm::TimedProjection(_)
+        | PendingPackageForm::ProbabilisticNodes(_)
         | PendingPackageForm::Probabilistic(_)
         | PendingPackageForm::SourceModel(_)) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::RuntimeInvariant,
@@ -112,5 +123,25 @@ pub(super) fn package_input_refusal(
             pointer: None,
             message: refusal.to_string(),
         },
+    }
+}
+
+/// Preserve the original native first stop through the shared input boundary.
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
+fn preparation_cause(failure: fsl_package::input_preparation::InputPreparationFailure) -> RunCause {
+    use filament_contract_model::{CheckedTraversalBudgetError as Native, NativeJoinChargeKind};
+    let (code, cause) = failure.catalog();
+    let message = match failure.limit() {
+        Some(limit) => format!(
+            "stage_limit_exceeded: {}: {limit:?}; {failure:?}",
+            limit.setting()
+        ),
+        None => failure.to_string(),
+    };
+    RunCause::AnalyzePackage {
+        code,
+        cause: cause.map(str::to_owned),
+        pointer: None,
+        message,
     }
 }

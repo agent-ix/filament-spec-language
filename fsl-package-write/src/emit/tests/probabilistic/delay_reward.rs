@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+mod input_preparation;
+
 use super::*;
 pub(in crate::emit::tests) fn delay_package(delay: &str) -> (Vec<u8>, CheckedPackage) {
     let document = super::timed_source::package_units_document();
@@ -948,7 +950,10 @@ pub(super) fn read_bounded_claim(
 pub(super) fn projected_bounded_claim(
     body: &str,
     profiles: Option<&[filament_checked::model::temporal::TemporalProfile]>,
-) -> Result<fsl_semantics::check::PackageProbabilityClaimForm, crate::BareClauseRefusal> {
+) -> Result<
+    fsl_semantics::check::PackageProbabilityClaimForm,
+    fsl_package_read::ProbabilityReadFailure,
+> {
     let (read, emission, claim) = read_bounded_claim(body, profiles);
     let (admitted, _) = admitted_of(read);
     let mut budget = V2ReadLimits::fixture().native_join_budget();
@@ -963,7 +968,30 @@ pub(super) fn projected_bounded_claim(
             &mut budget,
         )
         .unwrap();
-    bare.probability_claim_form(&claim)
+    {
+        let caller_cancel = filament_exact::Cancel::new();
+        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+            Some(&mut budget),
+            &caller_cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "timed-model-input",
+            },
+        );
+        let graph = bare.package().resolved_graph();
+        let timed_keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+            graph.nodes.iter().map(|node| &node.node_id),
+            &graph.operand_rows,
+            &mut preparation,
+        )
+        .expect("the original graph prepares");
+        let timed_nodes = fsl_package_read::TimedModelNodes::from_admitted_funded(
+            bare.package(),
+            &mut preparation,
+        )
+        .expect("the original timed projection prepares");
+        bare.probability_claim_form(&claim, &timed_nodes, &timed_keys, &mut preparation)
+    }
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
@@ -1015,10 +1043,12 @@ pub(super) fn bounded_probability_projection_uses_its_profile_and_leaves_other_f
             "{ probability >= 0.5 [ holds(true) until[0,2] holds(false) ] }",
             None
         ),
-        Err(crate::BareClauseRefusal::Pending {
-            fact: "probabilistic-bounded-formula",
-            ..
-        })
+        Err(fsl_package_read::ProbabilityReadFailure::Form(
+            crate::BareClauseRefusal::Pending {
+                fact: "probabilistic-bounded-formula",
+                ..
+            }
+        ))
     ));
 }
 
@@ -1053,7 +1083,10 @@ pub(super) fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguo
     );
     let with_another_bounded_profile =
         projected_bounded_claim(body, Some(&[EventPositionFalseExtension, Timed])).unwrap();
-    assert_eq!(with_another_bounded_profile.profile.identity(), EventPositionFalseExtension.identity());
+    assert_eq!(
+        with_another_bounded_profile.profile.identity(),
+        EventPositionFalseExtension.identity()
+    );
     for profiles in [&[][..], &[InfiniteTrace][..]] {
         let (read, _, _) = read_bounded_claim(body, Some(profiles));
         assert!(
@@ -1195,11 +1228,40 @@ pub(super) fn mixed_long_run_profiles_read_each_claims_own_selection() {
                 } else {
                     EventPositionFalseExtension
                 };
-                let form = bare
-                    .probability_claim_form(occurrence)
-                    .unwrap_or_else(|refusal| {
-                        panic!("{} reversed={reversed}: {refusal:?}", claim.name())
-                    });
+                let form = {
+                    let caller_cancel = filament_exact::Cancel::new();
+                    let mut preparation =
+                        fsl_package_read::input_preparation::InputPreparation::new(
+                            Some(&mut budget),
+                            &caller_cancel,
+                            filament_contract_model::NativeJoinLocus {
+                                source: filament_contract_model::NativeJoinLocusSource::Package,
+                                form: "timed-model-input",
+                            },
+                        );
+                    let graph = bare.package().resolved_graph();
+                    let timed_keys =
+                        fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+                            graph.nodes.iter().map(|node| &node.node_id),
+                            &graph.operand_rows,
+                            &mut preparation,
+                        )
+                        .expect("the original graph prepares");
+                    let timed_nodes = fsl_package_read::TimedModelNodes::from_admitted_funded(
+                        bare.package(),
+                        &mut preparation,
+                    )
+                    .expect("the original timed projection prepares");
+                    bare.probability_claim_form(
+                        occurrence,
+                        &timed_nodes,
+                        &timed_keys,
+                        &mut preparation,
+                    )
+                }
+                .unwrap_or_else(|refusal| {
+                    panic!("{} reversed={reversed}: {refusal:?}", claim.name())
+                });
                 assert_eq!(form.profile.identity(), expected.identity());
             }
         }

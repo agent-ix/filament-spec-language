@@ -261,6 +261,116 @@ pub fn package_probabilistic_operation(
         .map(|(operation, _)| operation)
 }
 
+/// Join an authenticated binding's actual declaring type and declared member.
+/// Inherited receiver dispatch is not performed: the carried identity already
+/// names the original declaration selected by that dispatch.
+///
+/// # Errors
+/// Preserves the existing model/member refusal or original caller stop.
+#[implements("FR-940-AC-76", "FR-940-AC-67")]
+pub fn package_declared_task_operation<E: From<PackageProbabilisticRefusal>>(
+    state: &StateModel,
+    operations: &OperationTable,
+    node: &NodeKey,
+    name: &str,
+    fund: &mut impl FnMut(filament_contract_model::NativeJoinChargeKind, u128) -> Result<(), E>,
+) -> Result<ProbabilisticOperation, E> {
+    use filament_contract_model::NativeJoinChargeKind::{Storage, Work};
+    for view in &state.views {
+        fund(Work, 1)?;
+        for (key, effective) in view.view.type_identities() {
+            fund(Work, 1 + key.node.len() as u128 + key.package.len() as u128)?;
+            fund(
+                Storage,
+                1 + key.node.len() as u128 + key.package.len() as u128,
+            )?;
+            if crate::model::key::declaring_node_key(key, node.package()).as_ref() != Some(node) {
+                continue;
+            }
+            let mut selected = None;
+            fund_effective_task_copy(effective, fund)?;
+            for declaration in operations.declared_by(effective.clone()) {
+                fund(
+                    Work,
+                    1 + declaration.name().len() as u128 + name.len() as u128,
+                )?;
+                if declaration.name() == name {
+                    if selected.is_some() {
+                        fund(Storage, 1 + name.len() as u128)?;
+                        return Err(
+                            PackageProbabilisticRefusal::UnknownOperation(name.to_owned()).into(),
+                        );
+                    }
+                    selected = Some(declaration);
+                }
+            }
+            if selected.is_none() {
+                fund(Storage, 1 + name.len() as u128)?;
+                return Err(PackageProbabilisticRefusal::UnknownOperation(name.to_owned()).into());
+            }
+            for operation in view.view.shared_model_index().operations() {
+                fund(
+                    Work,
+                    1 + operation.owner.node.len() as u128
+                        + key.node.len() as u128
+                        + operation.key.node.len() as u128
+                        + name.len() as u128,
+                )?;
+                if &operation.owner == key
+                    && crate::model::intake::member_identity_name(
+                        &operation.owner.node,
+                        &operation.key.node,
+                    ) == Some(name)
+                {
+                    fund(
+                        Storage,
+                        4 + name.len() as u128
+                            + operation.key.node.len() as u128
+                            + operation.key.package.len() as u128,
+                    )?;
+                    fund_effective_task_copy(effective, fund)?;
+                    fund(
+                        Storage,
+                        1 + key.node.len() as u128
+                            + key.package.len() as u128
+                            + view.view.domain_package().model_selection.identity.len() as u128,
+                    )?;
+                    return Ok(construct::probabilistic_operation(
+                        view.view.domain_package().model_selection.identity.clone(),
+                        operation.key.clone(),
+                        effective.clone(),
+                        Some(key.clone()),
+                        name.to_owned(),
+                    ));
+                }
+            }
+            fund(Storage, 1 + name.len() as u128)?;
+            return Err(PackageProbabilisticRefusal::UnknownOperation(name.to_owned()).into());
+        }
+    }
+    fund(Storage, 1)?;
+    Err(PackageProbabilisticRefusal::UnknownModel(node.clone()).into())
+}
+
+#[implements("FR-940-AC-76", "FR-940-AC-67")]
+fn fund_effective_task_copy<E>(
+    identity: &EffectiveId,
+    fund: &mut impl FnMut(filament_contract_model::NativeJoinChargeKind, u128) -> Result<(), E>,
+) -> Result<(), E> {
+    use filament_contract_model::NativeJoinChargeKind::{Storage, Work};
+    let mut owners = identity.owner_chain();
+    loop {
+        fund(Work, 1)?;
+        let Some(owner) = owners.next() else {
+            break;
+        };
+        let bytes = owner.package().len() as u128 + owner.node().len() as u128;
+        fund(Work, bytes)?;
+        fund(Storage, 1 + bytes)?;
+    }
+    Ok(())
+}
+
 trait PackageProbabilisticStateModel {
     fn probabilistic_draft(
         &self,

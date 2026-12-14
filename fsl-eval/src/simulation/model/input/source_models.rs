@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original source-model availability beside the shared admitted input.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeMap;
 
 use filament_contract_model::{
     CheckedNodeId, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
 };
-use filament_exact::{Cancel, CancelCause, NodeKey};
+use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_read::source_model_read::{SourceModel, SourceModelFault};
 use fsl_package_read::BarePackage;
@@ -30,57 +30,134 @@ pub(super) struct UnavailableSourceModels {
     task_keys: BTreeMap<(NodeKey, u64), usize>,
 }
 
-#[implements("FR-940-AC-77")]
-fn cancelled(cancel: &Cancel) -> Result<(), PendingPackageForm> {
-    cancel.poll();
-    if let Some(cause) = cancel.cause() {
-        return Err(PendingPackageForm::Model(
-            fsl_semantics::model::observation::AdmissionFailure::Incomplete(Box::new(
-                fsl_semantics::model::observation::AdmissionRecord {
-                    catalog: filament_semantic_value::catalog::CatalogCode::new(
-                        "cancelled",
-                        match cause {
-                            CancelCause::Requested => "requested",
-                            CancelCause::Deadline => "deadline",
-                        },
-                    ),
-                    fields: BTreeMap::new(),
-                    path: Vec::new(),
-                    kernel: None,
-                },
-            )),
-        ));
+mod dependencies;
+
+use filament_contract_model::{
+    CheckedTraversalBudget, CheckedTraversalCharge, CheckedTraversalFootprint,
+};
+use fsl_package_base::internal::native_row;
+use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn locus(row: usize) -> NativeJoinLocus {
+    NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(row),
+        form: "source-model-dependencies",
     }
-    Ok(())
 }
 
-#[implements("FR-940-AC-77")]
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 fn charge(
-    budget: &mut Option<&mut NativeJoinBudget>,
+    preparation: &mut InputPreparation<'_>,
     row: usize,
     kind: NativeJoinChargeKind,
     amount: u128,
 ) -> Result<(), PendingPackageForm> {
-    let Some(budget) = budget.as_deref_mut() else {
-        return Ok(());
-    };
-    budget
-        .accounted_charge(
-            kind,
-            amount,
-            NativeJoinLocus {
-                source: NativeJoinLocusSource::AdapterRow(row),
-                form: "source-model-dependencies",
+    let event = match kind {
+        NativeJoinChargeKind::Work => CheckedTraversalCharge::Work {
+            units: amount,
+            locus: locus(row),
+        },
+        NativeJoinChargeKind::Storage => CheckedTraversalCharge::Storage {
+            footprint: CheckedTraversalFootprint {
+                logical_units: amount,
+                owned_bytes: 0,
             },
-        )
-        .map_err(|denied| {
-            PendingPackageForm::World(fsl_package_read::BareSelectionFailure::NativeJoin(
-                fsl_package_base::NativeJoinFailure::Rows(
-                    fsl_package_base::NativeRowError::exhausted(denied, budget),
-                )
-                .with_budget(budget),
+            locus: locus(row),
+        },
+    };
+    preparation
+        .charge(event)
+        .map_err(|stop| PendingPackageForm::Preparation(stop.into()))
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn room<T>(
+    preparation: &mut InputPreparation<'_>,
+    row: usize,
+    values: &mut Vec<T>,
+) -> Result<(), PendingPackageForm> {
+    charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
+    charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
+    if values.len() == values.capacity() {
+        let additional = values.len().max(1);
+        let requested = values
+            .len()
+            .checked_add(additional)
+            .and_then(|length| length.checked_mul(std::mem::size_of::<T>()))
+            .ok_or_else(|| {
+                PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+                    fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow,
+                ))
+            })?;
+        charge(
+            preparation,
+            row,
+            NativeJoinChargeKind::Work,
+            values.len() as u128,
+        )?;
+        preparation
+            .charge(CheckedTraversalCharge::AllocationReservation {
+                bytes: requested,
+                locus: locus(row),
+            })
+            .map_err(|stop| PendingPackageForm::Preparation(stop.into()))?;
+        values.try_reserve_exact(additional).map_err(|error| {
+            PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+                fsl_package_base::wire_id::WireGraphPreparationError::Allocation(error),
             ))
+        })?;
+    }
+    Ok(())
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn copy_text(
+    preparation: &mut InputPreparation<'_>,
+    row: usize,
+    value: &str,
+) -> Result<String, PendingPackageForm> {
+    native_row::text(preparation, locus(row), value)
+        .map_err(|stop| PendingPackageForm::Preparation(stop.into()))?;
+    let mut output = String::new();
+    preparation
+        .charge(CheckedTraversalCharge::AllocationReservation {
+            bytes: value.len(),
+            locus: locus(row),
         })
+        .map_err(|stop| PendingPackageForm::Preparation(stop.into()))?;
+    output.try_reserve_exact(value.len()).map_err(|error| {
+        PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+            fsl_package_base::wire_id::WireGraphPreparationError::Allocation(error),
+        ))
+    })?;
+    output.push_str(value);
+    Ok(output)
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn copy_id(
+    preparation: &mut InputPreparation<'_>,
+    row: usize,
+    value: &CheckedNodeId,
+) -> Result<CheckedNodeId, PendingPackageForm> {
+    native_row::node(preparation, locus(row), value)
+        .map_err(|stop| PendingPackageForm::Preparation(stop.into()))?;
+    charge(preparation, row, NativeJoinChargeKind::Work, 0)?;
+    let output = value.clone();
+    charge(preparation, row, NativeJoinChargeKind::Work, 0)?;
+    Ok(output)
+}
+
+// Prepay the complete borrowed key stream before the existing native equality.
+// This visits every nested segment under the original cancellation source.
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn fund_key_comparison(
+    preparation: &mut InputPreparation<'_>,
+    key: &NodeKey,
+) -> Result<(), PendingPackageForm> {
+    fsl_package_base::wire_id::admit_node_key_comparisons_native(key, 1, preparation)
+        .map_err(|original| PendingPackageForm::Preparation(original.into()))
 }
 
 impl UnavailableSourceModels {
@@ -89,7 +166,7 @@ impl UnavailableSourceModels {
         package: &BarePackage<'_>,
         source_objects: bool,
         retain_unavailable: bool,
-        mut budget: Option<&mut NativeJoinBudget>,
+        budget: Option<&mut NativeJoinBudget>,
         cancel: &Cancel,
     ) -> Result<(SourceModel, Self), PendingPackageForm> {
         let mut available = SourceModel::default();
@@ -97,63 +174,136 @@ impl UnavailableSourceModels {
         if !source_objects {
             return Ok((available, unavailable));
         }
-        cancelled(cancel)?;
+        let mut budget = budget;
+        let groups = package
+            .source_model_inputs_with_native_budget(budget.as_deref_mut(), cancel)
+            .map_err(|failure| match failure {
+                fsl_package_read::source_model_read::SourceModelInputReadError::Source(
+                    original,
+                ) => PendingPackageForm::SourceModel(original),
+                fsl_package_read::source_model_read::SourceModelInputReadError::Preparation(
+                    original,
+                ) => PendingPackageForm::Preparation(original),
+            })?;
+        let mut preparation = InputPreparation::new(budget, cancel, locus(0));
         let mut units = Vec::new();
-        for group in package
-            .source_model_inputs()
-            .map_err(PendingPackageForm::SourceModel)?
-        {
-            cancelled(cancel)?;
-            units.push((group.identity.clone(), group.declarations.clone()));
-            let input = group.input.and_then(|model| {
-                let unread = retain_unavailable.then(|| model.unread.first()).flatten();
-                if let Some(unread) = unread {
-                    return Err(SourceModelFault::UnreadParameter {
+        for (row, group) in groups.into_iter().enumerate() {
+            charge(&mut preparation, row, NativeJoinChargeKind::Work, 1)?;
+            let mut declarations = Vec::new();
+            for declaration in &group.declarations {
+                charge(&mut preparation, row, NativeJoinChargeKind::Work, 1)?;
+                room(&mut preparation, row, &mut declarations)?;
+                declarations.push(copy_id(&mut preparation, row, declaration)?);
+            }
+            room(&mut preparation, row, &mut units)?;
+            units.push((
+                copy_text(&mut preparation, row, &group.identity)?,
+                declarations,
+            ));
+            let input = match group.input {
+                Ok(model) if retain_unavailable && !model.unread.is_empty() => {
+                    let unread = &model.unread[0];
+                    native_row::text_length(
+                        &mut preparation,
+                        locus(row),
+                        unread
+                            .object
+                            .len()
+                            .saturating_add(2)
+                            .saturating_add(unread.operation.len()),
+                    )
+                    .map_err(|stop| PendingPackageForm::Preparation(stop.into()))?;
+                    charge(&mut preparation, row, NativeJoinChargeKind::Work, 0)?;
+                    Err(SourceModelFault::UnreadParameter {
                         operation: format!("{}::{}", unread.object, unread.operation),
-                        parameter: unread.parameter.clone(),
-                        node: unread.node.clone(),
-                    });
+                        parameter: copy_text(&mut preparation, row, &unread.parameter)?,
+                        node: copy_id(&mut preparation, row, &unread.node)?,
+                    })
                 }
-                Ok(model)
-            });
+                other => other,
+            };
             match input {
                 Ok(model) => {
-                    available.packages.extend(model.packages);
-                    available.unread.extend(model.unread);
+                    for package in model.packages {
+                        room(&mut preparation, row, &mut available.packages)?;
+                        available.packages.push(package);
+                    }
+                    for unread in model.unread {
+                        room(&mut preparation, row, &mut available.unread)?;
+                        available.unread.push(unread);
+                    }
                 }
                 Err(fault) if !retain_unavailable => {
                     return Err(PendingPackageForm::SourceModel(fault))
                 }
-                Err(fault) => unavailable.models.push(UnavailableModel {
-                    identity: group.identity,
-                    declarations: group.declarations,
-                    fault,
-                }),
+                Err(fault) => {
+                    room(&mut preparation, row, &mut unavailable.models)?;
+                    unavailable.models.push(UnavailableModel {
+                        identity: group.identity,
+                        declarations: group.declarations,
+                        fault,
+                    });
+                }
             }
         }
         if unavailable.models.is_empty() {
             return Ok((available, unavailable));
         }
-        unavailable.read_dependencies(package, &units, &mut budget, cancel)?;
-        let mut unavailable_identities = BTreeSet::new();
+        unavailable.read_dependencies(package, &units, &mut preparation)?;
+        let mut unavailable_identities = Vec::new();
         for (row, (identity, declarations)) in units.iter().enumerate() {
-            charge(
-                &mut budget,
-                row,
-                NativeJoinChargeKind::Work,
-                declarations.len() as u128,
-            )?;
-            if declarations
-                .iter()
-                .any(|node| unavailable.dependents.contains_key(node))
-            {
-                charge(&mut budget, row, NativeJoinChargeKind::Storage, 1)?;
-                unavailable_identities.insert(identity.as_str());
+            let mut depends = false;
+            for declaration in declarations {
+                charge(&mut preparation, row, NativeJoinChargeKind::Work, 1)?;
+                for candidate in unavailable.dependents.keys() {
+                    let equal = fsl_package_base::wire_id::compare_node_ids_native(
+                        candidate,
+                        declaration,
+                        &mut preparation,
+                    )
+                    .map_err(|error| PendingPackageForm::Preparation(error.into()))?
+                    .is_eq();
+                    if equal {
+                        depends = true;
+                        break;
+                    }
+                }
+                if depends {
+                    break;
+                }
+            }
+            if depends {
+                room(&mut preparation, row, &mut unavailable_identities)?;
+                unavailable_identities.push(identity.as_str());
             }
         }
-        available.packages.retain(|package| {
-            !unavailable_identities.contains(package.model_selection.identity.as_str())
-        });
+        let mut retained = Vec::new();
+        for (row, package) in available.packages.into_iter().enumerate() {
+            charge(&mut preparation, row, NativeJoinChargeKind::Work, 1)?;
+            let mut denied = false;
+            for identity in &unavailable_identities {
+                charge(
+                    &mut preparation,
+                    row,
+                    NativeJoinChargeKind::Work,
+                    package
+                        .model_selection
+                        .identity
+                        .len()
+                        .saturating_add(identity.len())
+                        .saturating_add(1) as u128,
+                )?;
+                if package.model_selection.identity == *identity {
+                    denied = true;
+                    break;
+                }
+            }
+            if !denied {
+                room(&mut preparation, row, &mut retained)?;
+                retained.push(package);
+            }
+        }
+        available.packages = retained;
         Ok((available, unavailable))
     }
 
@@ -162,143 +312,95 @@ impl UnavailableSourceModels {
         &mut self,
         package: &BarePackage<'_>,
         units: &[(String, Vec<CheckedNodeId>)],
-        budget: &mut Option<&mut NativeJoinBudget>,
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<(), PendingPackageForm> {
+        dependencies::read(self, package, units, preparation)
+    }
+
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    fn contains_funded(
+        &self,
+        key: &NodeKey,
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<bool, PendingPackageForm> {
+        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        for original in self.keys.keys() {
+            fund_key_comparison(preparation, original)?;
+            fund_key_comparison(preparation, key)?;
+            charge(preparation, 0, NativeJoinChargeKind::Work, 0)?;
+            let equal = original == key;
+            charge(preparation, 0, NativeJoinChargeKind::Work, 0)?;
+            if equal {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    pub(super) fn retain_available(
+        &self,
+        nodes: &mut PackageProbabilistic,
+        budget: Option<&mut NativeJoinBudget>,
         cancel: &Cancel,
     ) -> Result<(), PendingPackageForm> {
+        let mut preparation = InputPreparation::new(budget, cancel, locus(0));
+        charge(&mut preparation, 0, NativeJoinChargeKind::Work, 1)?;
         if self.models.is_empty() {
             return Ok(());
         }
-        let mut reverse: BTreeMap<CheckedNodeId, Vec<CheckedNodeId>> = BTreeMap::new();
-        for (row, node) in package.package().resolved_graph().nodes.iter().enumerate() {
-            cancelled(cancel)?;
-            let references = node
-                .body
-                .reference_targets()
-                .into_iter()
-                .chain(std::iter::once(&node.semantic_type))
-                .collect::<BTreeSet<_>>();
-            charge(
-                budget,
-                row,
-                NativeJoinChargeKind::Work,
-                references.len() as u128 + 1,
-            )?;
-            charge(
-                budget,
-                row,
-                NativeJoinChargeKind::Storage,
-                references.len() as u128,
-            )?;
-            for target in references {
-                reverse
-                    .entry(target.clone())
-                    .or_default()
-                    .push(node.node_id.clone());
-            }
-        }
-        // A source unit is one model: a dependency of one of its object
-        // declarations makes that same whole model unavailable.
-        for (row, (_, declarations)) in units.iter().enumerate() {
-            let Some(first) = declarations.first() else {
-                continue;
-            };
-            for declaration in declarations.iter().skip(1) {
-                cancelled(cancel)?;
-                charge(budget, row, NativeJoinChargeKind::Work, 2)?;
-                charge(budget, row, NativeJoinChargeKind::Storage, 2)?;
-                reverse
-                    .entry(first.clone())
-                    .or_default()
-                    .push(declaration.clone());
-                reverse
-                    .entry(declaration.clone())
-                    .or_default()
-                    .push(first.clone());
-            }
-        }
-        let mut pending = VecDeque::new();
-        for (index, model) in self.models.iter().enumerate() {
-            for declaration in &model.declarations {
-                if !self.dependents.contains_key(declaration) {
-                    charge(budget, index, NativeJoinChargeKind::Storage, 1)?;
-                    self.dependents.insert(declaration.clone(), index);
-                    pending.push_back((declaration.clone(), index));
-                }
-            }
-        }
-        while let Some((node, index)) = pending.pop_front() {
-            cancelled(cancel)?;
-            for dependent in reverse.get(&node).into_iter().flatten() {
-                charge(budget, index, NativeJoinChargeKind::Work, 1)?;
-                if !self.dependents.contains_key(dependent) {
-                    charge(budget, index, NativeJoinChargeKind::Storage, 1)?;
-                    self.dependents.insert(dependent.clone(), index);
-                    pending.push_back((dependent.clone(), index));
-                }
-            }
-        }
-        for (row, claim) in package.package().schedulability_claims().enumerate() {
-            for declaring in claim
-                .release_bindings()
-                .map(|binding| binding.operation_declaring_identity().clone())
-                .chain(
-                    claim
-                        .mode_switch_bindings()
-                        .map(|binding| binding.operation_declaring_identity().clone()),
-                )
-            {
-                cancelled(cancel)?;
-                charge(budget, row, NativeJoinChargeKind::Work, 1)?;
-                if let Some(index) = self.dependents.get(&declaring) {
-                    let key = (claim.declaration().clone(), claim.occurrence().ordinal);
-                    if !self.task_dependents.contains_key(&key) {
-                        charge(budget, row, NativeJoinChargeKind::Storage, 1)?;
-                        self.task_dependents.insert(key, *index);
+        macro_rules! retain {
+            ($field:ident, $test:expr) => {{
+                let mut retained = Vec::new();
+                charge(&mut preparation, 0, NativeJoinChargeKind::Work, 1)?;
+                for row in std::mem::take(&mut nodes.$field) {
+                    charge(&mut preparation, 0, NativeJoinChargeKind::Work, 1)?;
+                    if $test(&row, &mut preparation)? {
+                        room(&mut preparation, 0, &mut retained)?;
+                        retained.push(row);
                     }
                 }
+                nodes.$field = retained;
+            }};
+        }
+        retain!(
+            random_parameters,
+            |row: &fsl_semantics::source::PackageRandomParameter,
+             preparation: &mut InputPreparation<'_>| self
+                .contains_funded(&row.declaring, preparation)
+                .map(|denied| !denied)
+        );
+        retain!(
+            workloads,
+            |row: &fsl_semantics::source::PackageWorkload,
+             preparation: &mut InputPreparation<'_>| {
+                if self.contains_funded(&row.model, preparation)? {
+                    return Ok(false);
+                }
+                for weight in &row.weights {
+                    charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+                    if self.contains_funded(&weight.declaring, preparation)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
             }
-        }
-        let key = |node: &CheckedNodeId| {
-            package.node_key(node).ok_or_else(|| {
-                PendingPackageForm::ProbabilisticNodes(
-                    fsl_package_read::probabilistic_read::ProbabilisticReadFault(
-                        "source-model-dependency-has-a-structural-key",
-                    ),
-                )
-            })
-        };
-        for (row, (node, index)) in self.dependents.iter().enumerate() {
-            cancelled(cancel)?;
-            charge(budget, row, NativeJoinChargeKind::Storage, 1)?;
-            self.keys.insert(key(node)?, *index);
-        }
-        for (row, ((node, ordinal), index)) in self.task_dependents.iter().enumerate() {
-            cancelled(cancel)?;
-            charge(budget, row, NativeJoinChargeKind::Storage, 1)?;
-            self.task_keys.insert((key(node)?, *ordinal), *index);
-        }
+        );
+        retain!(
+            delays,
+            |row: &fsl_semantics::source::PackageDelay, preparation: &mut InputPreparation<'_>| {
+                self.contains_funded(&row.declaring, preparation)
+                    .map(|denied| !denied)
+            }
+        );
+        retain!(
+            rewards,
+            |row: &fsl_semantics::source::PackageReward, preparation: &mut InputPreparation<'_>| {
+                self.contains_funded(&row.declaring, preparation)
+                    .map(|denied| !denied)
+            }
+        );
         Ok(())
-    }
-
-    #[implements("FR-940-AC-77")]
-    fn contains(&self, key: &NodeKey) -> bool {
-        self.keys.contains_key(key)
-    }
-
-    #[implements("FR-940-AC-77")]
-    pub(super) fn retain_available(&self, nodes: &mut PackageProbabilistic) {
-        nodes
-            .random_parameters
-            .retain(|row| !self.contains(&row.declaring));
-        nodes.workloads.retain(|row| {
-            !self.contains(&row.model)
-                && row
-                    .weights
-                    .iter()
-                    .all(|weight| !self.contains(&weight.declaring))
-        });
-        nodes.delays.retain(|row| !self.contains(&row.declaring));
-        nodes.rewards.retain(|row| !self.contains(&row.declaring));
     }
 
     #[implements("FR-940-AC-76", "FR-940-AC-77")]

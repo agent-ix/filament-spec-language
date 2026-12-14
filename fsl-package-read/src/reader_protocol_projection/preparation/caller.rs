@@ -163,10 +163,7 @@ pub struct PreparationCaller<'a> {
 
 impl<'a> PreparationCaller<'a> {
     #[implements("FR-226-AC-13")]
-    pub fn new(
-        budget: &'a mut dyn DiagnosticPreparationBudget,
-        meter: &'a mut Meter,
-    ) -> Self {
+    pub fn new(budget: &'a mut dyn DiagnosticPreparationBudget, meter: &'a mut Meter) -> Self {
         Self {
             budget: RefCell::new(budget),
             failure: RefCell::new(None),
@@ -309,25 +306,18 @@ impl ReaderProvision for PreparationCaller<'_> {
         })
     }
     #[implements("FR-226-AC-13")]
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn parse_integer(
         &self,
         text: &str,
     ) -> Result<Option<filament_exact::Integer>, AdmissionStopped> {
         use filament_exact::{Integer, IntegerParseError};
         self.work(1)?;
-        let digits = u128::try_from(text.len()).map_err(|_| self.overflow())?;
         // The original reserved parser consumes at most ceil(10d/3) bits.
         // Each decimal digit cannot visit more than ceil(bits/32) limbs;
         // grouping digits by nineteen only decreases these visits. Pay the
         // separate canonical-byte scan too, before invoking that native parser.
-        let limbs = digits
-            .checked_mul(10)
-            .map(|bits| bits.div_ceil(3).div_ceil(32).max(1))
-            .ok_or_else(|| self.overflow())?;
-        let work = digits
-            .checked_mul(limbs)
-            .and_then(|work| usize::try_from(work).ok())
-            .ok_or_else(|| self.overflow())?;
+        let work = super::integer_parse_work(text.len()).ok_or_else(|| self.overflow())?;
         self.work(text.len())?;
         self.work(work)?;
         match Integer::parse_reserved(text, &mut super::rational::LimbReservation(self)) {

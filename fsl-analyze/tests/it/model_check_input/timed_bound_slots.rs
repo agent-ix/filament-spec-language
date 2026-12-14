@@ -40,7 +40,11 @@ fn bounded_world(body: &str) -> crate::timed_world::World {
                 "{DIRECT_DENSE}pre Selected using v on M::Call::send {{ exists(e in self.ts: {body}) }}\n"
             ),
             &json!({"ts": {"sequence": [timer("0"), timer("1"), timer("2")]}}),
-        );
+        )
+}
+
+fn assert_bounded_family_keeps_held_two(body: &str) {
+    let world = bounded_world(body);
     let source_system = world.system();
     let source = TimedSystem::new(&source_system, "M").expect("source timed model");
     let source_state = third_clock(&source);
@@ -101,10 +105,6 @@ fn bounded_world(body: &str) -> crate::timed_world::World {
         package.state_key(&steps[0].1).expect("package successor"),
         expected
     )
-}
-
-fn assert_bounded_family_keeps_held_two(body: &str) {
-    let world = bounded_world(body);
 }
 
 #[trace("FR-940-AC-79")]

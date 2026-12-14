@@ -411,6 +411,25 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         })
     }
 
+    /// Lower the original task premises already selected by the shared frontend.
+    ///
+    /// # Errors
+    /// Retains the same dense-time task plan and canonical operation refusals.
+    #[implements("FR-940-AC-76", "FR-940-AC-67")]
+    pub fn from_selection(
+        source: TimedSystem<'s, 'a>,
+        selected: super::TaskProductSelection<'a>,
+    ) -> Result<Self, TaskProductPlanRefusal> {
+        let (checked, claim, task_set, _) = selected;
+        let plan = TaskProductPlan::from_selection(&source, checked, claim, task_set)?;
+        let source_clock_maxima = source_clock_maxima(&source);
+        Ok(Self {
+            source: source.with_task_source_memo(),
+            plan,
+            source_clock_maxima,
+        })
+    }
+
     /// The checked source timed system.
     pub fn source(&self) -> &TimedSystem<'s, 'a> {
         &self.source
@@ -1518,7 +1537,7 @@ impl<'a> TaskProductPlan<'a> {
     /// Returns [`TaskProductPlanRefusal`] when the selected model is not
     /// dense-time, the named checked claim or its checked task set is absent,
     /// or a release lacks its canonical operation identity.
-    #[implements("FR-940-AC-76")]
+    #[implements("FR-940-AC-76", "FR-249-AC-7")]
     pub fn new(
         timed: &TimedSystem<'_, 'a>,
         claim_name: &str,
@@ -1541,6 +1560,19 @@ impl<'a> TaskProductPlan<'a> {
             .iter()
             .find(|task_set| task_set.name() == claim.task_set())
             .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
+        Self::from_selection(timed, checked, claim, task_set)
+    }
+
+    #[implements("FR-940-AC-76", "FR-940-AC-67", "FR-249-AC-7")]
+    fn from_selection(
+        timed: &TimedSystem<'_, 'a>,
+        checked: &'a filament_checked::model::task::CheckedTaskSets,
+        claim: &'a filament_checked::model::task::CheckedScheduleClaim,
+        task_set: &'a filament_checked::model::task::CheckedTaskSet,
+    ) -> Result<Self, TaskProductPlanRefusal> {
+        if !matches!(timed.source().source(), TimeSourceKind::Dense) {
+            return Err(TaskProductPlanRefusal::RequiresDenseTime);
+        }
         let selected_model = timed
             .system()
             .input()

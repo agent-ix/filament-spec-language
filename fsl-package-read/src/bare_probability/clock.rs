@@ -2,6 +2,7 @@
 //! Admitted probability predicate parts, without source body reconstruction.
 
 use super::*;
+use crate::bare_timed::probability::TimedReadContext;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_contract_model::CheckedTerm;
 use fsl_semantics::check::package_clocked_probabilistic_predicate;
@@ -13,18 +14,26 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         predicate: &NodeKey,
         declaration_index: usize,
-    ) -> Result<CheckedPredicate, BareClauseRefusal> {
-        let (_, read, _) = self.probability_claim_read(claim)?;
-        let pending = || BareClauseRefusal::Pending {
-            fact: "probabilistic-clock-predicate",
-            node: read.node.clone(),
+        context: &TimedReadContext<'_, '_>,
+    ) -> Result<CheckedPredicate, ProbabilityReadFailure> {
+        context.work(1)?;
+        let (_, read, _) = self.probability_claim_read_in(claim, Some(context))?;
+        let pending = || {
+            ProbabilityReadFailure::Form(BareClauseRefusal::Pending {
+                fact: "probabilistic-clock-predicate",
+                node: read.node.clone(),
+            })
         };
-        let node = self.node_by_key(predicate)?.ok_or_else(pending)?;
+        let node = context.node(self, predicate)?.ok_or_else(pending)?;
         if self.package().node_kind(&node.node_id)
             != Some(CheckedNodeKind::Expression(ExpressionForm::ClockPredicate))
         {
-            let projected =
-                self.project_probability_predicate_at(claim, predicate, declaration_index)?;
+            let projected = self.project_probability_predicate_at_in(
+                claim,
+                predicate,
+                declaration_index,
+                Some(context),
+            )?;
             return Ok(package_probabilistic_predicate(
                 claim.clone(),
                 predicate.clone(),
@@ -38,23 +47,38 @@ impl BarePackage<'_> {
         let mut parts = Vec::with_capacity(members.len());
         let mut slots = 0;
         for part in members {
+            context.work(1)?;
+            context.storage::<(
+                Option<CheckedPredicate>,
+                Vec<fsl_semantics::source::ConstraintEntry>,
+            )>()?;
             let CheckedTerm::Aggregate { members, .. } = part else {
                 return Err(pending());
             };
             let Some(CheckedTerm::Reference { target }) = group_member(part, "predicate") else {
                 return Err(pending());
             };
-            let data_node = self.node_key(target).ok_or_else(pending)?;
-            let data =
-                self.project_probability_predicate_at(claim, &data_node, declaration_index)?;
+            let data_node = context.key(target)?;
+            let data = self.project_probability_predicate_at_in(
+                claim,
+                &data_node,
+                declaration_index,
+                Some(context),
+            )?;
             let frame_slots = data.projection().frame_slots();
             slots = slots.max(frame_slots);
             let mut constraints = Vec::with_capacity(members.len().saturating_sub(1));
             for term in members.iter().skip(1) {
+                context.work(1)?;
                 let CheckedTerm::Reference { target } = term else {
                     return Err(pending());
                 };
-                constraints.push(self.probability_clock_constraint(&read.subject, over, target)?);
+                constraints.push(self.probability_clock_constraint(
+                    &read.subject,
+                    over,
+                    target,
+                    context,
+                )?);
             }
             parts.push((
                 Some(package_probabilistic_predicate(

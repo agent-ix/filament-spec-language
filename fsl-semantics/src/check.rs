@@ -187,3 +187,5 @@ pub mod union_fixture {
         handle, member, settled, tree, types, union_type, value,
     };
 }
+
+pub use fsl_semantics_check::check::{package_of_source_rows_with_funding, SourceRowFunding};

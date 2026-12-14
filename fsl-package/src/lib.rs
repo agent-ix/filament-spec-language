@@ -35,6 +35,10 @@ pub use fsl_package_read::{
     SemanticReferenceSupport,
 };
 
+#[cfg(feature = "std")]
+pub use fsl_package_read::input_preparation;
+#[cfg(feature = "std")]
+pub use fsl_package_read::bare_probability::ProbabilityReadFailure;
 /// FR-286: the package reader's typed refusal catalog pairs.
 pub use fsl_package_read::CATALOG_PAIRS;
 
@@ -178,8 +182,8 @@ pub use fsl_package_read::{
     ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, HyperRoot,
     HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep, SchedulabilityRoot,
     SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode, TimedLiteralTypes,
-    TimedModelError, TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode,
-    V2ReadRefusal,
+    TimedModelError, TimedModelNodes, TimedModelReadFailure, TimedNodeMetadata, UnsupportedWire,
+    UrgencyNode, V2ReadRefusal,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_write::emit::emit;

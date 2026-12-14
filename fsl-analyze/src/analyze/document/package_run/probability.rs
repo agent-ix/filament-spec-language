@@ -25,7 +25,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     ) -> Result<Resolution<()>, PackageRunError> {
         let fault = || PackageRunError::Document(super::AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
-        let node = input.package().node_key(declaration).ok_or_else(fault)?;
+        let node = input.prepare_node_key(declaration).map_err(|failure| {
+            super::input_refusal(
+                fsl_eval::simulation::model::PendingPackageForm::Preparation(failure),
+            )
+        })?;
         let occurrence = OccurrenceKey::new(
             node,
             filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
@@ -80,18 +84,27 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }));
         }
         let form = input
-            .package()
             .probability_claim_form(&occurrence)
             .map_err(|failure| match failure {
-                fsl_package::BareClauseRefusal::Pending { fact, node } => {
-                    PackageRunError::Pending(super::PendingPackageFamily {
-                        request_index: Some(index),
-                        family: super::PendingFamily::ProbabilityForm(fact),
-                        node: Some(node),
-                        note: None,
-                    })
-                }
-                fsl_package::BareClauseRefusal::Selection(_) => fault(),
+                fsl_package::ProbabilityReadFailure::Form(
+                    fsl_package::BareClauseRefusal::Pending { fact, node },
+                ) => PackageRunError::Pending(super::PendingPackageFamily {
+                    request_index: Some(index),
+                    family: super::PendingFamily::ProbabilityForm(fact),
+                    node: Some(node),
+                    note: None,
+                }),
+                fsl_package::ProbabilityReadFailure::Form(
+                    fsl_package::BareClauseRefusal::Stopped(original),
+                ) => super::input_refusal(
+                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original.into()),
+                ),
+                fsl_package::ProbabilityReadFailure::Form(
+                    fsl_package::BareClauseRefusal::Selection(_),
+                ) => fault(),
+                fsl_package::ProbabilityReadFailure::Preparation(original) => super::input_refusal(
+                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+                ),
             })?;
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
@@ -185,11 +198,25 @@ pub(super) fn item<'a>(
             };
             // The facts beside the claim are the checker's, built from the
             // same admitted form the input built the claim from.
-            let facts = input
-                .package()
-                .probability_claim_form(&occurrence)
-                .ok()
-                .map(|form| fsl_semantics::check::package_claim(form).1);
+            let facts = match input.probability_claim_form(&occurrence) {
+                Ok(form) => Some(fsl_semantics::check::package_claim(form).1),
+                Err(fsl_package::ProbabilityReadFailure::Form(
+                    fsl_package::BareClauseRefusal::Stopped(original),
+                )) => {
+                    return super::super::super::EngineReport::Refused(
+                        super::super::super::items::preparation_refusal(&original.into()),
+                    )
+                }
+                Err(fsl_package::ProbabilityReadFailure::Form(
+                    fsl_package::BareClauseRefusal::Selection(_)
+                    | fsl_package::BareClauseRefusal::Pending { .. },
+                )) => None,
+                Err(fsl_package::ProbabilityReadFailure::Preparation(original)) => {
+                    return super::super::super::EngineReport::Refused(
+                        super::super::super::items::preparation_refusal(&original),
+                    )
+                }
+            };
             let Some(claim) = probabilistic
                 .claims()
                 .iter()

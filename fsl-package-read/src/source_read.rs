@@ -69,7 +69,10 @@ pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use hybrid::value_type_of as hybrid_value_type_of;
-pub(crate) use hybrid::{decimal_range_type_using, float_rounding_type_using};
+pub(crate) use hybrid::{
+    decimal_range_type_using, decimal_range_type_with_native, float_rounding_type_using,
+    float_rounding_type_with_native,
+};
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
 mod terminal;
 pub use terminal::{
@@ -100,9 +103,25 @@ pub(crate) fn compound_unit_using(
     graph: &fsl_package_base::wire_id::WireGraph,
     caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
 ) -> Result<Option<filament_exact::UnitId>, crate::reader_protocol_projection::TypeError> {
+    compound_unit_with_native(package, id, graph, caller, None)
+}
+
+#[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
+pub(crate) fn compound_unit_with_native(
+    package: &CheckedPackageV2,
+    id: &filament_contract_model::CheckedNodeId,
+    graph: &fsl_package_base::wire_id::WireGraph,
+    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
+    native: Option<
+        &dyn crate::reader_protocol_projection::preparation::native_type::NativeTypeProvision,
+    >,
+) -> Result<Option<filament_exact::UnitId>, crate::reader_protocol_projection::TypeError> {
     use crate::reader_protocol_projection::TypeError;
     use filament_contract_model::{CheckedBindingNameKind, CheckedLiteralValue, CheckedTerm};
     let work = |units| -> Result<(), TypeError> {
+        if let Some(native) = native {
+            native.work(units)?;
+        }
         match caller {
             Some(caller) => caller.work(units).map_err(|_| TypeError::Preparation),
             None => Ok(()),
@@ -111,17 +130,25 @@ pub(crate) fn compound_unit_using(
     let mut found = None;
     for node in &package.resolved_graph().nodes {
         work(1)?;
-        let same = match caller {
-            Some(caller) => caller
-                .compare_ids(&node.node_id, id)
-                .map_err(|_| TypeError::Preparation)?
-                .is_eq(),
-            None => node.node_id == *id,
+        let same = if let Some(native) = native {
+            native.compare_ids(&node.node_id, id)?.is_eq()
+        } else {
+            match caller {
+                Some(caller) => caller
+                    .compare_ids(&node.node_id, id)
+                    .map_err(|_| TypeError::Preparation)?
+                    .is_eq(),
+                None => node.node_id == *id,
+            }
         };
         if same {
             work(node.node_tag.len())?;
             work(node.semantic_form.len())?;
-            if package.node_kind(&node.node_id)
+            let kind = match native {
+                Some(native) => native.kind(package, &node.node_id)?,
+                None => package.node_kind(&node.node_id),
+            };
+            if kind
                 == Some(filament_contract_model::CheckedNodeKind::ScalarType(
                     filament_contract_model::ScalarTypeForm::CompoundUnit,
                 ))
@@ -156,21 +183,29 @@ pub(crate) fn compound_unit_using(
                     let CheckedTerm::Reference { target } = value.as_ref() else {
                         return Ok(None);
                     };
-                    unit = match caller {
-                        Some(caller) => Some(
-                            caller
-                                .key(graph, target)
-                                .map_err(|_| TypeError::Preparation)?,
-                        ),
-                        None => graph.key(target).ok(),
+                    unit = if let Some(native) = native {
+                        Some(native.key(graph, target)?)
+                    } else {
+                        match caller {
+                            Some(caller) => Some(
+                                caller
+                                    .key(graph, target)
+                                    .map_err(|_| TypeError::Preparation)?,
+                            ),
+                            None => graph.key(target).ok(),
+                        }
                     };
                 }
                 CheckedBindingNameKind::Other("exponent") => {
-                    let literal = match caller {
-                        Some(caller) => caller
-                            .literal_read(value)
-                            .map_err(|_| TypeError::Preparation)?,
-                        None => value.literal_read(),
+                    let literal = if let Some(native) = native {
+                        native.literal_read(value)?
+                    } else {
+                        match caller {
+                            Some(caller) => caller
+                                .literal_read(value)
+                                .map_err(|_| TypeError::Preparation)?,
+                            None => value.literal_read(),
+                        }
                     };
                     let Some(literal) = literal else {
                         return Ok(None);
@@ -197,6 +232,16 @@ pub(crate) fn compound_unit_using(
             caller
                 .allocation(terms.try_reserve_exact(1))
                 .map_err(|_| TypeError::Preparation)?;
+        }
+        if let Some(native) = native {
+            let additional = native.growth(
+                terms.len(),
+                terms.capacity(),
+                std::mem::size_of::<(filament_exact::NodeKey, filament_exact::Integer)>(),
+            )?;
+            if additional != 0 {
+                native.allocation(terms.try_reserve_exact(additional))?;
+            }
         }
         terms.push((unit, exponent));
     }
@@ -573,7 +618,8 @@ impl AdmittedPackageRead<'_> {
                     Code::UnsupportedExactType => fault(),
                 }
             })?;
-        let dependencies = self.dependency_emissions
+        let dependencies = self
+            .dependency_emissions
             .iter()
             .map(|(identity, emission)| {
                 let admitted = self.dependencies.package(identity).ok_or_else(fault)?;
@@ -698,7 +744,10 @@ pub fn supply_closure(
 /// Every library of `root`'s dependency closure, by recomputed library name,
 /// as `root` linked it.
 #[implements("FR-640-AC-17")]
-fn hold_closure<'p>(root: &'p CheckedPackage, held: &mut BTreeMap<LibraryName, &'p CheckedPackage>) {
+fn hold_closure<'p>(
+    root: &'p CheckedPackage,
+    held: &mut BTreeMap<LibraryName, &'p CheckedPackage>,
+) {
     let mut pending = vec![root];
     while let Some(package) = pending.pop() {
         for (id, dependency) in package.dependencies() {

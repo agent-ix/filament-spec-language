@@ -33,7 +33,11 @@ use filament_exact::{Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use serde::Deserialize;
 
+mod native;
 mod preparation;
+pub use native::{
+    admit_node_key_comparisons_native, compare_node_ids_native, NativeWireGraphError,
+};
 pub use preparation::WireGraphPreparationError;
 #[doc(hidden)]
 pub use preparation::{
@@ -419,6 +423,12 @@ trait KeyProvision {
         Ok(())
     }
     fn work(&mut self) -> Result<(), Self::Error>;
+    fn work_units(&mut self, units: u128) -> Result<(), Self::Error> {
+        for _ in 0..units {
+            self.work()?;
+        }
+        Ok(())
+    }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error>;
     fn text(&mut self, value: &str) -> Result<String, Self::Error>;
     fn cache_room(&mut self, cache: &mut StructuralKeys) -> Result<(), Self::Error>;

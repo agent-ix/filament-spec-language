@@ -6,7 +6,7 @@ use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
     NativeJoinLocusSource,
 };
-use filament_exact::{EnumShape, Integer, UnitId, ValueType};
+use filament_exact::{EffectiveId, EnumShape, Integer, UnitId, ValueType};
 use ix_trace_rs::implements;
 
 use crate::SelectedSourceCollectionRow;
@@ -181,34 +181,64 @@ pub fn start(
 }
 
 #[doc(hidden)]
-pub fn work(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn work<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     amount: u128,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     charge(budget, locus, NativeJoinChargeKind::Work, amount)
 }
 
-fn charge(
-    budget: &mut NativeJoinBudget,
+/// The existing row-copy schedule borrows its caller's admission capability.
+/// Implementations retain their original typed stop and create no allowance.
+pub trait NativeRowFunding {
+    /// The original caller's failure.
+    type Error;
+    /// Admit the actual next row operation before it is performed.
+    fn row_charge(
+        &mut self,
+        locus: NativeJoinLocus,
+        kind: NativeJoinChargeKind,
+        amount: u128,
+    ) -> Result<(), Self::Error>;
+}
+
+impl NativeRowFunding for NativeJoinBudget {
+    type Error = NativeRowError;
+
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    fn row_charge(
+        &mut self,
+        locus: NativeJoinLocus,
+        kind: NativeJoinChargeKind,
+        amount: u128,
+    ) -> Result<(), Self::Error> {
+        self.accounted_charge(kind, amount, locus)
+            .map_err(|denied| NativeRowError::exhausted(denied, self))
+    }
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+fn charge<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     kind: NativeJoinChargeKind,
     amount: u128,
-) -> Result<(), NativeRowError> {
-    budget
-        .accounted_charge(kind, amount, locus)
-        .map_err(|denied| NativeRowError::exhausted(denied, budget))
+) -> Result<(), B::Error> {
+    budget.row_charge(locus, kind, amount)
 }
 
 /// Logical ownership is one container plus its initialized entries; copied text
 /// and numeric payload bytes are charged separately. Shared handles are charged
 /// in their containing row, and borrowed inspections own no additional storage.
 #[doc(hidden)]
-pub fn items(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn items<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     count: usize,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     if count != 0 {
         charge(
             budget,
@@ -221,29 +251,42 @@ pub fn items(
 }
 
 #[doc(hidden)]
-pub fn text(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn text<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &str,
-) -> Result<(), NativeRowError> {
-    work(budget, locus, (value.len() as u128).saturating_add(1))?;
-    if !value.is_empty() {
+) -> Result<(), B::Error> {
+    text_length(budget, locus, value.len())
+}
+
+/// The same owned-text schedule before an original formatting constructor.
+#[doc(hidden)]
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn text_length<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
+    locus: NativeJoinLocus,
+    length: usize,
+) -> Result<(), B::Error> {
+    work(budget, locus, (length as u128).saturating_add(1))?;
+    if length != 0 {
         charge(
             budget,
             locus,
             NativeJoinChargeKind::Storage,
-            1_u128.saturating_add(value.len() as u128),
+            1_u128.saturating_add(length as u128),
         )?;
     }
     Ok(())
 }
 
 #[doc(hidden)]
-pub fn node(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn node<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &CheckedNodeId,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     text(budget, locus, &value.package)?;
     items(budget, locus, value.path.len())?;
     for segment in &value.path {
@@ -261,11 +304,12 @@ pub fn node(
 
 #[implements("FSpec-FR-322-AC-666")]
 #[doc(hidden)]
-pub fn source_map(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn source_map<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &CheckedSourceMapEntry,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     node(budget, locus, &value.node_id)?;
     items(budget, locus, value.regions.len())?;
     for region in &value.regions {
@@ -286,11 +330,12 @@ pub fn source_map(
 }
 
 #[doc(hidden)]
-pub fn owner(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn owner<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &CheckedNodeOwner,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     match value {
         CheckedNodeOwner::Source {
             authority,
@@ -308,11 +353,12 @@ pub fn owner(
 }
 
 #[doc(hidden)]
-pub fn enum_shape(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn enum_shape<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &EnumShape,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     let count = value.variants().count();
     items(budget, locus, count)?;
     for variant in value.variants() {
@@ -322,11 +368,12 @@ pub fn enum_shape(
 }
 
 #[doc(hidden)]
-pub fn texts(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn texts<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     values: &[Box<str>],
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     items(budget, locus, values.len())?;
     for value in values {
         text(budget, locus, value)?;
@@ -335,11 +382,12 @@ pub fn texts(
 }
 
 #[doc(hidden)]
-pub fn source_unit(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn source_unit<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &filament_contract_model::SelectedSourceUnitRow,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     node(budget, locus, &value.structural_node)?;
     text(budget, locus, &value.source_authority)?;
     text(budget, locus, &value.source_identity)?;
@@ -348,11 +396,12 @@ pub fn source_unit(
 }
 
 #[doc(hidden)]
-pub fn enum_declaration(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn enum_declaration<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &filament_contract_model::SelectedEnumDeclarationRow,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     node(budget, locus, &value.structural_node)?;
     text(budget, locus, &value.source_authority)?;
     text(budget, locus, &value.source_identity)?;
@@ -361,11 +410,12 @@ pub fn enum_declaration(
 }
 
 #[doc(hidden)]
-pub fn enum_member(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn enum_member<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &filament_contract_model::SelectedEnumMemberRow,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     node(budget, locus, &value.structural_node)?;
     node(budget, locus, &value.declaration_node)?;
     text(budget, locus, &value.source_authority)?;
@@ -376,11 +426,12 @@ pub fn enum_member(
 }
 
 #[doc(hidden)]
-pub fn integer(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn integer<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &Integer,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     work(budget, locus, 1)?;
     let footprint = value.copy_footprint();
     if footprint.bytes != 0 {
@@ -395,11 +446,12 @@ pub fn integer(
 }
 
 #[doc(hidden)]
-pub fn unit(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn unit<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &UnitId,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     match value {
         UnitId::Declared(_) => work(budget, locus, 1),
         UnitId::Compound(terms) => {
@@ -412,12 +464,29 @@ pub fn unit(
     }
 }
 
+/// The existing effective-identity owned-copy schedule.
 #[doc(hidden)]
-pub fn value_type(
-    budget: &mut NativeJoinBudget,
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn effective<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
+    locus: NativeJoinLocus,
+    value: &EffectiveId,
+) -> Result<(), B::Error> {
+    items(budget, locus, value.owner_chain().len())?;
+    for original in value.owner_chain() {
+        text(budget, locus, original.package())?;
+        text(budget, locus, original.node())?;
+    }
+    Ok(())
+}
+
+#[doc(hidden)]
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub fn value_type<B: NativeRowFunding + ?Sized>(
+    budget: &mut B,
     locus: NativeJoinLocus,
     value: &ValueType,
-) -> Result<(), NativeRowError> {
+) -> Result<(), B::Error> {
     work(budget, locus, 1)?;
     match value {
         ValueType::Int(value) => {
@@ -437,14 +506,7 @@ pub fn value_type(
         }
         ValueType::Quantity(value) => unit(budget, locus, value),
         ValueType::Enum(value) => enum_shape(budget, locus, value),
-        ValueType::Reference(value) => {
-            items(budget, locus, value.owner_chain().len())?;
-            for original in value.owner_chain() {
-                text(budget, locus, original.package())?;
-                text(budget, locus, original.node())?;
-            }
-            Ok(())
-        }
+        ValueType::Reference(value) => effective(budget, locus, value),
         // These payloads are shared through Arc or contain only inline data.
         // Cloning does not traverse or copy the nested value type.
         ValueType::Option(_)

@@ -2325,6 +2325,21 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
     use fsl_replay::ProtocolSystemsRefusal;
     match refusal {
         ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
+            PendingPackageForm::Preparation(failure) => preparation_refusal(failure),
+            PendingPackageForm::Task(fsl_package::TaskInputRefusal::Preparation(stop)) => {
+                preparation_refusal(
+                    &fsl_package::input_preparation::InputPreparationFailure::Stop(*stop),
+                )
+            }
+            PendingPackageForm::Task(fsl_package::TaskInputRefusal::Graph(
+                fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
+            )) => preparation_refusal(
+                &fsl_package::input_preparation::InputPreparationFailure::Stop(*stop),
+            ),
+            PendingPackageForm::Task(
+                fsl_package::TaskInputRefusal::Graph(_) | fsl_package::TaskInputRefusal::Codec(_),
+            ) => Refusal::Failed(BROKEN),
+
             PendingPackageForm::Task(fsl_package::TaskInputRefusal::Native(failure))
             | PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure))
             | PendingPackageForm::Reward(fsl_package::BareSelectionFailure::NativeJoin(failure)) => {
@@ -2383,9 +2398,9 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
             | PendingPackageForm::MultipleTimedPreconditions { .. }
             | PendingPackageForm::MultipleTimedPostconditions { .. }
             | PendingPackageForm::Probabilistic(_) => Refusal::Unsupported(NOT_YET),
-            PendingPackageForm::SourceModel(_) | PendingPackageForm::ProbabilisticNodes(_) => {
-                Refusal::Failed(BROKEN)
-            }
+            PendingPackageForm::SourceModel(_)
+            | PendingPackageForm::TimedProjection(_)
+            | PendingPackageForm::ProbabilisticNodes(_) => Refusal::Failed(BROKEN),
         },
         ProtocolSystemsRefusal::BudgetUnavailable => Refusal::Failed(BROKEN),
         // The checker forwards these through their existing ModelCheckRefusal
@@ -2394,6 +2409,38 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
         | ProtocolSystemsRefusal::Protocol(_)
         | ProtocolSystemsRefusal::Capacity(_)
         | ProtocolSystemsRefusal::UnboundCapacity(_) => Refusal::Failed(BROKEN),
+    }
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
+fn preparation_refusal(
+    failure: &fsl_package::input_preparation::InputPreparationFailure,
+) -> Refusal {
+    use fsl_package::input_preparation::InputPreparationStop as Stop;
+    if let Some(
+        Stop::Cancelled(source)
+        | Stop::Native(filament_contract_model::CheckedTraversalBudgetError::Cancelled {
+            cause: source,
+            ..
+        }),
+    ) = failure.stop()
+    {
+        return Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source });
+    }
+    if let Some(limit) = failure.limit() {
+        let detail = limit
+            .catalog_fields()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
+            .collect();
+        return Refusal::failed_with_detail(limit.catalog_code(), detail);
+    }
+    let (code, _) = failure.catalog();
+    if code == fsl_foundation::Code::ResourceExhausted {
+        Refusal::Failed(fsl_foundation::diagnostic::ALLOCATION_FAILED)
+    } else {
+        Refusal::Failed(BROKEN)
     }
 }
 
