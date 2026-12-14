@@ -492,6 +492,7 @@ pub trait SuppliedBackend {
 }
 
 impl<B: ExecutionBackend> SuppliedBackend for B {
+    #[implements("FR-296-AC-6", "FR-279-AC-7")]
     fn backend_kind(&self) -> ExecutionBackendChoice {
         ExecutionBackend::backend_kind(self)
     }
@@ -525,6 +526,7 @@ impl<'a> SuppliedBackends<'a> {
     /// # Errors
     /// [`UnsupportedEntry`] with cause `NotSupplied` when `choice` is a
     /// backend the caller did not supply under its declared kind.
+    #[implements("FR-296-AC-2", "FR-296-AC-6")]
     pub fn member(
         &self,
         choice: ExecutionBackendChoice,
@@ -623,6 +625,7 @@ pub struct InterpreterPrepared<'p> {
 }
 
 impl ExecutionBackend for Interpreter {
+    #[implements("FR-296-AC-6", "FR-279-AC-7")]
     fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
         filament_eval::ExecutionBackendChoice::Interpreter
     }
@@ -797,7 +800,7 @@ pub struct Executed {
 /// listed the entry unsupported; [`CallFailure::Limit`] when `prepare`
 /// reached a prepare limit; [`CallFailure::Cancelled`] or
 /// [`CallFailure::Fault`] from `prepare` or the run; otherwise the run's.
-#[implements("FR-279-AC-6", "FR-279-AC-7", "FR-403-AC-13")]
+#[implements("FR-279-AC-6", "FR-279-AC-7", "FR-296-AC-6", "FR-403-AC-13")]
 pub fn execute(
     package: &CheckedPackage,
     request: &ExecuteRequest,

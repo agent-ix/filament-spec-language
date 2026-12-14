@@ -374,6 +374,7 @@ impl Jit {
 }
 
 impl ExecutionBackend for Jit {
+    #[implements("FR-296-AC-6", "FR-279-AC-7")]
     fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
         filament_eval::ExecutionBackendChoice::Jit
     }
