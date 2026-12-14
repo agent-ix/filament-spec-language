@@ -156,15 +156,18 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                     registration: lr,
                     occurrence: lo,
                     business_effect_keys: lk,
+                    observations: li,
                     value: lv,
                 },
                 RecordingFact::DuplicateBusinessEffect {
                     registration: rr,
                     occurrence: ro,
                     business_effect_keys: rk,
+                    observations: ri,
                     value: rv,
                 },
             ) => {
+                assert_eq!(li, ri);
                 match (lr, rr) {
                     (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
                     (None, None) => {}

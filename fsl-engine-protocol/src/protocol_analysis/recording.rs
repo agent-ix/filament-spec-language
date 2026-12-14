@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 mod result_read;
 pub use result_read::read_original_entry as read_original_result_entry;
 mod causal_prefix;
+mod effects;
 use causal_prefix::causal_prefix_order_core;
 pub use causal_prefix::recording_counterexample_retained_funded;
 use causal_prefix::{causal_prefix_order_admitted, causal_storage, recording_prefix_bytes_funded};
@@ -185,7 +186,7 @@ impl RecordingObligation {
     pub fn witness_output(&self) -> Option<&[usize]> {
         let required = matches!(
             self.obligation.kind.as_str(),
-            "channel-premise" | "window" | "compensation"
+            "channel-premise" | "window" | "compensation" | "duplicate-effect"
         );
         (required || !self.witness.is_empty()).then_some(self.witness.as_slice())
     }
@@ -411,6 +412,8 @@ pub enum RecordingFact {
         occurrence: RecordingEffectOccurrence,
         /// The first and newly observed business-effect keys.
         business_effect_keys: Vec<serde_json::Value>,
+        /// Original observation indices in the same order as the keys.
+        observations: Vec<usize>,
         /// FR-236's aggregate fact value.
         value: String,
     },
@@ -2289,15 +2292,20 @@ fn assess_with_input(
     join_tables: Option<&JoinTables>,
     original_indices: Option<(&[usize], usize)>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
-    assess_with_input_retained(
+    let (mut assessment, _, _) = assess_with_input_retained(
         package,
         selected_protocol,
         bytes,
         selection,
         join_tables,
         original_indices,
-    )
-    .map(|(assessment, _, _)| assessment)
+    )?;
+    // Raw incremental callers return here, before native retention. Both
+    // owners publish references in the scope of the supplied recording.
+    if let Some((indices, _)) = original_indices {
+        lifecycle::remap_assessment_to_original(&mut assessment, indices, &mut |_, _| Ok(()))?;
+    }
+    Ok(assessment)
 }
 
 #[implements("FR-895-AC-52", "FR-895-AC-58")]
@@ -2659,6 +2667,8 @@ fn assess_admitted_input<'tables>(
     validate_observed_population_members(protocol, &document, population)?;
     check_recording_compensation_limits(protocol, &document, compensation_limits)?;
 
+    let mut facts = recording_facts(protocol, &document);
+    let duplicate_effects = effects::assess(protocol, &document, &mut facts, charge)?;
     let (mut obligations, finish_absence) = assess_obligations(
         requirement,
         package,
@@ -2672,6 +2682,7 @@ fn assess_admitted_input<'tables>(
         },
     )?;
     add_fanout_control_obligations(protocol, &document, population, &mut obligations)?;
+    obligations.extend(duplicate_effects);
     let decisive = decisive_obligation_before_publication(&obligations);
     let decisive_finish_absence = decisive.is_some_and(|index| {
         finish_absence == Some(index)
@@ -2680,7 +2691,13 @@ fn assess_admitted_input<'tables>(
                 Subject::Closure
             )
     });
-    let trace_position = decisive.and_then(|index| obligations[index].witness.first().copied());
+    let trace_position = decisive.and_then(|index| {
+        let row = &obligations[index];
+        match row.publication_key.occurrence {
+            Occurrence::DuplicateEffect { duplicate, .. } => Some(duplicate),
+            _ => row.witness.first().copied(),
+        }
+    });
     let decisive_obligation = decisive.map(|index| publication_position(&obligations, index));
     let any_violated = obligations
         .iter()
@@ -2709,7 +2726,6 @@ fn assess_admitted_input<'tables>(
     // Publication order is applied only now, after every fact above is selected
     // (FR-990-AC-12); source and package adapters then agree.
     sort_for_publication(&mut obligations);
-    let facts = recording_facts(protocol, &document);
     let admitted = lifecycle::AdmittedRecording {
         original_indices: None,
         original_count: document.observations.len(),
@@ -3472,14 +3488,6 @@ fn classify_forward_replays(
 
 fn recording_facts(protocol: &CheckedProtocol, document: &RecordingDocument) -> Vec<RecordingFact> {
     let mut facts = Vec::new();
-    let mut effects = BTreeMap::<
-        String,
-        (
-            RecordingEffectOccurrence,
-            Option<serde_json::Value>,
-            BTreeMap<String, (serde_json::Value, usize)>,
-        ),
-    >::new();
 
     for (position, observation) in document.observations.iter().enumerate() {
         match observation.kind {
@@ -3523,64 +3531,7 @@ fn recording_facts(protocol: &CheckedProtocol, document: &RecordingDocument) -> 
                     });
                 }
             }
-            ObservationKind::Effect => {
-                let (Some(instance), Some(occurrence), Some(effect_key)) = (
-                    observation.instance.as_ref(),
-                    observation.occurrence.as_ref(),
-                    observation.keys.get("business_effect"),
-                ) else {
-                    continue;
-                };
-                let effect_occurrence = RecordingEffectOccurrence {
-                    instance: instance.clone(),
-                    node: observation.node.clone(),
-                    path: occurrence.path.clone(),
-                    ordinal: occurrence.ordinal,
-                };
-                let registration = observation.keys.get("registration").cloned();
-                let occurrence_key = serde_json::json!({
-                    "instance": effect_occurrence.instance,
-                    "node": effect_occurrence.node,
-                    "path": effect_occurrence.path,
-                    "ordinal": effect_occurrence.ordinal,
-                    "registration": registration,
-                })
-                .to_string();
-                let entry = effects
-                    .entry(occurrence_key)
-                    .or_insert_with(|| (effect_occurrence, registration, BTreeMap::new()));
-                let (_, count) = entry
-                    .2
-                    .entry(effect_key.to_string())
-                    .or_insert_with(|| (effect_key.clone(), 0));
-                *count += 1;
-            }
             _ => {}
-        }
-    }
-
-    for (_, (occurrence, registration, keys)) in effects {
-        let mut keys = keys.into_values();
-        let Some((first, first_count)) = keys.next() else {
-            continue;
-        };
-        let second = keys.next();
-        if second.is_none() && first_count > 1 {
-            facts.push(RecordingFact::ReplayedObservation {
-                subject_kind: "business-effect".to_owned(),
-                identity: first,
-                occurrence,
-                observations: first_count,
-            });
-            continue;
-        }
-        for (second, _) in second.into_iter().chain(keys) {
-            facts.push(RecordingFact::DuplicateBusinessEffect {
-                registration: registration.clone(),
-                occurrence: occurrence.clone(),
-                business_effect_keys: vec![first.clone(), second],
-                value: "duplicate".to_owned(),
-            });
         }
     }
 

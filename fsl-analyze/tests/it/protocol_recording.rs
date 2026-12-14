@@ -153,15 +153,18 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                     registration: lr,
                     occurrence: lo,
                     business_effect_keys: lk,
+                    observations: li,
                     value: lv,
                 },
                 RecordingFact::DuplicateBusinessEffect {
                     registration: rr,
                     occurrence: ro,
                     business_effect_keys: rk,
+                    observations: ri,
                     value: rv,
                 },
             ) => {
+                assert_eq!(li, ri);
                 match (lr, rr) {
                     (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
                     (None, None) => {}
@@ -1366,6 +1369,198 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
     assert_batch_incremental_parity(json!({}));
 }
 
+fn assert_duplicate_effects(assessment: &RecordingAssessment, expected: &[[usize; 2]]) {
+    use fsl_analyze::protocol_analysis::recording::RecordingCause;
+
+    let rows: Vec<_> = assessment
+        .obligations
+        .iter()
+        .filter(|row| row.obligation.kind == "duplicate-effect")
+        .collect();
+    assert_eq!(rows.len(), expected.len(), "{rows:?}");
+    if !rows.is_empty() {
+        assert_eq!(assessment.global.label, "refuted");
+    }
+    for pair in rows.windows(2) {
+        assert_ne!(pair[0].publication_key, pair[1].publication_key);
+    }
+    let facts: Vec<_> = assessment
+        .facts
+        .iter()
+        .filter_map(|fact| match fact {
+            RecordingFact::DuplicateBusinessEffect { observations, .. } => Some(observations),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(facts.len(), expected.len());
+    for ((row, indices), witness) in rows.iter().zip(facts).zip(expected) {
+        assert_eq!(row.verdict, RecordingVerdict::Violated);
+        assert_eq!(row.cause, Some(RecordingCause::Duplicated));
+        assert_eq!(row.obligation.node.as_deref(), Some("Pay::Main::Paid"));
+        assert_eq!(row.obligation.instance.as_ref(), Some(&workflow_key()));
+        assert_eq!(row.witness.as_slice(), witness);
+        assert_eq!(indices.as_slice(), witness);
+    }
+}
+
+fn independent_pay() -> fsl_package::CheckedPackage {
+    crate::fill::package(&crate::protocol_compensation::pay("true").replace(
+        "role w on M::Cell;",
+        "role w on M::Cell; role observer on M::Cell;",
+    ))
+}
+
+fn independent_effect(key: &str) -> Value {
+    let mut effect = paid_effect(key, "operation-1");
+    effect["role"] = json!("observer");
+    effect["keys"]["registration"] = json!("registration-2");
+    effect
+}
+
+fn assert_m_z_a(package: &fsl_package::CheckedPackage, [m, z, a]: [usize; 3]) {
+    let mut observations = vec![Value::Null; 3];
+    observations[m] = independent_effect("m");
+    observations[z] = paid_effect("z", "operation-1");
+    observations[a] = paid_effect("a", "operation-1");
+    let mut run = paid_recording(Value::Array(observations));
+    run["local_order"] = json!({"w":[z,a],"observer":[m]});
+    let assessment = assess_recording(
+        package,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("independent observer");
+    assert_duplicate_effects(&assessment, &[[m, z], [m, a]]);
+    let keys: Vec<_> = assessment
+        .facts
+        .iter()
+        .filter_map(|fact| match fact {
+            RecordingFact::DuplicateBusinessEffect {
+                business_effect_keys,
+                ..
+            } => Some(business_effect_keys),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(json!(keys), json!([["m", "z"], ["m", "a"]]));
+}
+
+#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16", "FR-894-AC-2")]
+#[test]
+fn duplicate_effect_z_before_a_with_independent_m_orders_m_z_a() {
+    assert_m_z_a(&independent_pay(), [2, 0, 1]);
+}
+
+#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16", "FR-894-AC-2")]
+#[test]
+fn duplicate_effect_is_independent_of_array_permutation() {
+    let package = independent_pay();
+    for permutation in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        assert_m_z_a(&package, permutation);
+    }
+}
+
+#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16", "FR-894-AC-2")]
+#[test]
+fn duplicate_effect_unordered_tie_chooses_least_identity() {
+    let mut run = paid_recording(json!([
+        paid_effect("z", "operation-1"),
+        independent_effect("a")
+    ]));
+    run["local_order"] = json!({"w":[0],"observer":[1]});
+    for (index, byte) in [10, 2].into_iter().enumerate() {
+        run["observations"][index]["keys"]["business_effect"] = json!({
+            "authority":"test","kind":"business-effect","identity":[byte]
+        });
+    }
+    let assessment = assess_recording(
+        &independent_pay(),
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("independent effects");
+    assert_duplicate_effects(&assessment, &[[1, 0]]);
+}
+
+#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16", "FR-894-AC-2")]
+#[test]
+fn duplicate_effect_third_distinct_effect_pairs_with_first() {
+    let assessment = assess_paid(json!([
+        paid_effect("z", "op"),
+        paid_effect("a", "op"),
+        paid_effect("m", "op")
+    ]));
+    assert_duplicate_effects(&assessment, &[[0, 1], [0, 2]]);
+}
+
+#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16", "FR-894-AC-4")]
+#[test]
+fn duplicate_effect_equal_replay_adds_no_obligation() {
+    let effect = paid_effect("z", "op");
+    let assessment = assess_paid(json!([effect, effect]));
+    assert_duplicate_effects(&assessment, &[]);
+    assert!(assessment.facts.iter().any(|fact| matches!(
+        fact,
+        RecordingFact::ReplayedObservation {
+            observations: 2,
+            ..
+        }
+    )));
+}
+
+#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16", "FR-894-AC-2")]
+#[test]
+fn duplicate_effect_two_keys_contradictory_reuse_is_duplicate() {
+    let assessment = assess_paid(json!([paid_effect("z", "op"), paid_effect("a", "op")]));
+    assert_duplicate_effects(&assessment, &[[0, 1]]);
+}
+
+#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16", "FSpec-FR-737-AC-14")]
+#[test]
+fn duplicate_effect_one_key_unequal_facts_is_identity_refusal() {
+    let run = paid_recording(json!([paid_effect("z", "op-1"), paid_effect("z", "op-2")]));
+    let refusal = assess_recording(
+        &paid_protocol(),
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect_err("identity contradiction before obligations");
+    assert_eq!(refusal.cause(), "invalid-value");
+    assert_eq!(refusal.pointer(), Some("/observations/1/keys/attempt"));
+}
+
+#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16", "FR-895-AC-61")]
+#[test]
+fn duplicate_effect_witness_indices_survive_prefix_remap() {
+    use fsl_analyze::protocol_analysis::recording::assess_recording_incrementally;
+    let mut run = paid_recording(json!([
+        paid_effect("m", "op"),
+        paid_effect("a", "op"),
+        paid_effect("z", "op")
+    ]));
+    run["local_order"] = json!({"w":[2,1,0]});
+    let prefixes = assess_recording_incrementally(
+        &paid_protocol(),
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("causal prefixes");
+    assert_duplicate_effects(&prefixes[0], &[]);
+    assert_duplicate_effects(&prefixes[1], &[[2, 1]]);
+    assert_duplicate_effects(&prefixes[2], &[[2, 1], [2, 0]]);
+}
+
 /// Trace: FR-894-AC-2, TC-2528.
 #[trace("TC-2528", "FR-894-AC-2")]
 #[test]
@@ -1384,6 +1579,7 @@ fn two_effect_keys_for_one_paid_occurrence_report_a_duplicate_fact() {
                 occurrence,
                 business_effect_keys,
                 value,
+                ..
             } => Some((registration, occurrence, business_effect_keys, value)),
             _ => None,
         })
