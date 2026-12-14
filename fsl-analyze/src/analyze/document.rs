@@ -2486,7 +2486,7 @@ pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
     settle_package_call, settle_package_run, settle_prove_package_run,
-    with_admitted_package_analyze, with_admitted_package_prove, PackageRun, PackageRunError,
+    with_admitted_package_analyze, admitted_analysis_read, with_admitted_package_protocol_monitor, with_admitted_package_prove, AdmittedProtocolMonitor, PackageRun, PackageRunError,
     PendingFamily, PendingPackageFamily,
 };
 

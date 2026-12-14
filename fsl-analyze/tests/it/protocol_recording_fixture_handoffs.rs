@@ -6,6 +6,7 @@ mod clocks;
 mod closed_public;
 mod corpus;
 mod lifecycle;
+mod monitor_stream;
 mod raw_replay;
 mod transport;
 
@@ -1487,4 +1488,49 @@ fn transport_family_provider_inputs_keep_actual_copies_and_independent_adverse_e
             }
         },
     );
+}
+
+/// A protocol whose one run event and finish close a complete execution.
+pub(super) const COMPLETE: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile pp = "filament.protocol.finite-global/v1";
+model M = "test/fill";
+protocol Complete using pp over (k: M::Cell) on origin {
+role w on M::Cell;
+run sequence Main { event Work by w as (worked: Boolean) { worked }; }
+finish Done as (done: Boolean) { done };
+}
+"#;
+
+/// The closed recording of `COMPLETE`'s one execution, with the native
+/// lifecycle prefix that covers its two observations.
+pub(super) fn complete_recording(system: &ProtocolSystem<'_, Sc>) -> Value {
+    let (selector, initial) = system.initial_iter().enumerate().next().unwrap();
+    let initial = initial.unwrap();
+    let (work, after_work) = advance(system, &initial, |step| {
+        step.kind() == StepKind::Event
+            && matches!(
+                step.binder_record(),
+                Some(filament_exact::Value::Boolean(true))
+            )
+    });
+    let (finish, after_finish) = advance(system, &after_work, |step| {
+        step.kind() == StepKind::Finish
+            && matches!(
+                step.binder_record(),
+                Some(filament_exact::Value::Boolean(true))
+            )
+    });
+    let mut observed_work = authored_observation("event", "Complete::Main::Work", json!({}));
+    observed_work["record"] = json!(true);
+    let mut observed_finish = authored_observation("finish", "Complete::Done", json!({}));
+    observed_finish["record"] = json!(true);
+    json!({"format":"filament.protocol-recording/1","protocol":"Complete",
+    "identity":{"authority":"test","identity":"recording"},
+    "execution_instance":{"authority":"test/workflow","kind":"workflow-instance","identity":EXECUTION_INSTANCE},
+    "observations":[observed_work,observed_finish],"local_order":{"w":[0,1]},"correlations":[],
+    "closure":{"state":"closed","premises":[{"kind":"execution","node":"Complete::Done"}]},
+    "lifecycle":{"initial_state":selector,"prefix":[raw_step(system,&work,&after_work),raw_step(system,&finish,&after_finish)],
+        "bindings":[{"observation":0,"transition":0},{"observation":1,"transition":1}],
+        "horizon":{"observations":2,"checkpoint":2}}})
 }
