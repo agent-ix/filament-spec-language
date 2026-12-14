@@ -14,6 +14,7 @@ use super::{
 };
 use filament_semantic_value::catalog::Category;
 use fsl_export::evidence::{Assembled, InitialSnapshot, ReplayDerivation};
+use fsl_export::outcome::AdmittedObserver;
 #[cfg(test)]
 use fsl_export::Unlowered;
 use fsl_export::{MapSelection, Mapped};
@@ -161,6 +162,10 @@ fn run_document(
         }
     }
     let output = target_path(directory, &request, overrides)?;
+    let observer = match admitted_observer(&request, output.as_deref())? {
+        Ok(observer) => observer,
+        Err(refused) => return Ok(Some(*refused)),
+    };
     let package_program = body.get("package").map(source_package).transpose()?;
     if let Some(program) = package_program {
         let package_request_bytes =
@@ -226,7 +231,13 @@ fn run_document(
             &request.limits.effective(),
         )
         .map_err(producer_error)?;
-        return finish(&request, &mapped, &program, output.as_deref());
+        return finish(
+            &request,
+            &mapped,
+            &program,
+            observer.as_ref(),
+            output.as_deref(),
+        );
     }
     let compile = request_without_export(
         bytes,
@@ -236,7 +247,13 @@ fn run_document(
         super::request_shape::export_reader_refusal(ExportSelection::Ordinary, cause)
     })?;
     let mapped = compile_and_map(directory, &compile, &request, limits, overrides)?;
-    finish(&request, &mapped.0, &mapped.1, output.as_deref())
+    finish(
+        &request,
+        &mapped.0,
+        &mapped.1,
+        observer.as_ref(),
+        output.as_deref(),
+    )
 }
 
 /// Strip only the selected member, retaining every other value as borrowed
@@ -613,10 +630,14 @@ fn assemble_for_evidence(
         bytes,
         fsl_foundation::wire_format::WireFormat::CompileRequest,
     )?;
+    let observer = match admitted_observer(request, None)? {
+        Ok(observer) => observer,
+        Err(refused) => return Ok(Rederived::Outcome(refused)),
+    };
     let compile: wire::CompileRequest = super::request(&compile)?;
     let (mapped, program, replay) =
         compile_and_map(directory, &compile, request, limits, overrides)?;
-    let Some(result) = finish(request, &mapped, &program, None)? else {
+    let Some(result) = finish(request, &mapped, &program, observer.as_ref(), None)? else {
         return Err(RunCause::ExportMapper {
             construct: "export_evidence".to_owned(),
             reason: "the export wrote no outcome".to_owned(),
@@ -634,32 +655,56 @@ fn assemble_for_evidence(
     }
 }
 
-#[ix_trace_rs::string_edge]
 fn finish(
     request: &Request,
     mapped: &Mapped,
     program: &Program,
+    observer: Option<&AdmittedObserver>,
     output: Option<&Path>,
 ) -> Result<Option<RunResult>> {
     let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
+    let composed = fsl_export::outcome::compose(
+        mapped,
+        &fsl_export::outcome::OutcomeMetadata::new(
+            request.target,
+            request.floor,
+            request.limits.effective(),
+            &program.identity,
+            &program.version,
+            application.name,
+            application.version,
+        ),
+        observer,
+        &request.obligations,
+    )
+    .map_err(producer_error)?;
+    written(request, Some(mapped), composed, output).map(Some)
+}
+
+/// Admit the export's observer before anything is compiled, mapped or
+/// metered (FR-1015): `Err` holds the finished refusal.
+fn admitted_observer(
+    request: &Request,
+    output: Option<&Path>,
+) -> Result<std::result::Result<Option<AdmittedObserver>, Box<RunResult>>> {
+    match fsl_export::outcome::admit_observer(request.target, request.observer.as_deref()) {
+        Ok(observer) => Ok(Ok(observer)),
+        Err(refused) => Ok(Err(Box::new(written(request, None, *refused, output)?))),
+    }
+}
+
+/// Write a composed export outcome: the target file only for an assembled,
+/// successful mapping, and the outcome document.
+#[ix_trace_rs::string_edge]
+fn written(
+    request: &Request,
+    mapped: Option<&Mapped>,
+    composed: fsl_export::outcome::ComposedOutcome,
+    output: Option<&Path>,
+) -> Result<RunResult> {
     let (mut export, category, output_bytes, unsupported_observer, diagnostic) =
-        fsl_export::outcome::compose(
-            mapped,
-            &fsl_export::outcome::OutcomeMetadata::new(
-                request.target,
-                request.floor,
-                request.limits.effective(),
-                &program.identity,
-                &program.version,
-                application.name,
-                application.version,
-            ),
-            request.observer.as_deref(),
-            &request.obligations,
-        )
-        .map_err(producer_error)?
-        .into_parts();
-    if let (Mapped::Assembled { text, .. }, Category::Success) = (mapped, category) {
+        composed.into_parts();
+    if let (Some(Mapped::Assembled { text, .. }), Category::Success) = (mapped, category) {
         if let Some(path) = output {
             output_file::write_new_file(path, text.as_bytes()).map_err(|cause| match cause {
                 RunCause::Io { path, error } => RunCause::ExportOutput { path, error },
@@ -684,13 +729,13 @@ fn finish(
         )
         .with_details(details)]);
     }
-    Ok(Some(RunResult {
+    Ok(RunResult {
         exit_code: category.exit_code(),
         value: NativeResult::export_document(json!({"export": export})),
         outcome: Some(document),
         requirements: None,
         sources: crate::Sources::default(),
-    }))
+    })
 }
 
 /// The cause of an admission refusal of the compiled package: the refusal's
@@ -842,6 +887,7 @@ mod tests {
                     identity: "fixture".to_owned(),
                     version: "1".to_owned(),
                 },
+                None,
                 None,
             )
             .unwrap()

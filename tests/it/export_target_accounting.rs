@@ -122,6 +122,254 @@ fn export_member(target: Target, obligations: &[&str]) -> Value {
     json!({"profile": target.profile(), "obligations": obligations})
 }
 
+/// The host tool variables FSL reads (FR-1022 "Host tools").
+const TOOL_VARIABLES: [&str; 5] = [
+    "FSL_TOOL_JAVA",
+    "FSL_TOOL_TLA2TOOLS",
+    "FSL_TOOL_LEAN",
+    "FSL_TOOL_LEAN4CHECKER",
+    "FSL_TOOL_BWRAP",
+];
+
+/// Set in a child of this test binary that runs one missing-tool case.
+const ISOLATED: &str = "FSL_EXPORT_ACCOUNTING_ISOLATED";
+
+/// Runs `case` on a host with no tool configured, whatever the parent's
+/// environment: this binary re-runs only `test` in a child process with
+/// every [`TOOL_VARIABLES`] entry removed, and the child runs `case`.
+fn without_host_tools(test: &str, case: impl FnOnce()) {
+    if std::env::var_os(ISOLATED).is_some() {
+        for variable in TOOL_VARIABLES {
+            assert!(std::env::var_os(variable).is_none(), "{variable} is set");
+        }
+        case();
+        return;
+    }
+    let name = format!("export_target_accounting::{test}");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", &name, "--test-threads=1"])
+        .env(ISOLATED, "1");
+    for variable in TOOL_VARIABLES {
+        child.env_remove(variable);
+    }
+    let output = child.output().expect("the isolated child runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("test result: ok. 1 passed"),
+        "the child ran {name}: {stdout}"
+    );
+}
+
+/// Every `name_map` entry is keyed once by its name and binding (FSpec
+/// FR-817-AC-19), and the entries are in that order.
+fn assert_names_unique(export: &Value) {
+    let names = export["name_map"].as_array().expect("name_map");
+    let keys: Vec<(&str, Option<&str>)> = names
+        .iter()
+        .map(|entry| (entry["name"].as_str().unwrap(), entry["binding"].as_str()))
+        .collect();
+    for pair in keys.windows(2) {
+        assert!(
+            pair[0] < pair[1],
+            "{:?} then {:?}: {export}",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
+/// The blank-line-separated definitions of a Lean file, comments dropped.
+fn lean_definitions(text: &str) -> Vec<String> {
+    text.split("\n\n")
+        .map(|block| {
+            block
+                .lines()
+                .filter(|line| !line.starts_with("-- fsl: "))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect()
+}
+
+/// FSpec FR-812: a Lean `Q` is a rational only under `Q_wf`, a positive
+/// denominator in lowest terms. The skeleton defines `Q_wf` exactly; guards
+/// every rational field of `State` by it in `State_wf`; requires `State_wf`
+/// of `Init`'s state, of both states of every jump and every flow, `Q_wf` of
+/// every flow's step, and of every time a formula reads; the claim reads a
+/// behaviour only when each of its states is well formed; and every `Q.mk`
+/// it writes is a literal in lowest terms or one of the normalising
+/// operations, so no pair such as `Q.mk 0 0` enters through the text.
+fn assert_lean_rationals_guarded(text: &str, variables: &[&str]) {
+    assert!(
+        text.contains("def Q_wf (x : Q) : Prop := 0 < x.den /\\ x.num.natAbs.gcd x.den = 1"),
+        "{text}"
+    );
+    let guards = variables
+        .iter()
+        .map(|variable| format!("Q_wf s.{variable}"))
+        .collect::<Vec<_>>()
+        .join(" /\\ ");
+    assert!(
+        text.contains(&format!("def State_wf (s : State) : Prop :=\n  {guards}")),
+        "every rational field is guarded: {text}"
+    );
+    for variable in variables {
+        assert!(
+            text.contains(&format!("  {variable} : Q")),
+            "{variable}: {text}"
+        );
+    }
+    let definitions = lean_definitions(text);
+    let mut seen = [0_usize; 4];
+    for definition in &definitions {
+        if definition.starts_with("def Init (s : State) : Prop :=") {
+            seen[0] += 1;
+            assert!(
+                definition.contains(":=\n  State_wf s /\\ ("),
+                "{definition}"
+            );
+        } else if definition.starts_with("def jump_") {
+            seen[1] += 1;
+            assert!(
+                definition.contains(":=\n  State_wf s /\\\n  State_wf s' /\\\n"),
+                "{definition}"
+            );
+        } else if definition.starts_with("def flow_") {
+            seen[2] += 1;
+            assert!(
+                definition.contains(
+                    ":=\n  State_wf pre /\\ State_wf post /\\ Q_wf dt /\\\n  R pre post dt "
+                ),
+                "{definition}"
+            );
+        } else if definition.starts_with("def F_hybrid_") && definition.contains("{T : Type}") {
+            assert!(definition.contains("(W : T -> Prop)"), "{definition}");
+            for quantifier in ["(forall t, (", "(exists t, ("] {
+                for (at, _) in definition.match_indices(quantifier) {
+                    assert!(
+                        definition[at + quantifier.len()..].starts_with("W t /\\ "),
+                        "{definition}"
+                    );
+                }
+            }
+        } else if definition.starts_with("def c_") {
+            seen[3] += 1;
+            assert!(
+                definition.contains("(forall t, Q_wf t -> State_wf (o_h t)) -> F_hybrid_")
+                    && definition.ends_with(" Q_wf o_h 0"),
+                "{definition}"
+            );
+        }
+    }
+    assert!(seen.iter().all(|count| *count > 0), "{seen:?}: {text}");
+    for (at, _) in text.match_indices("Q.mk ") {
+        let rest = &text[at + "Q.mk ".len()..];
+        if rest.starts_with("(n / Int.ofNat g) (d / g)")
+            || rest.starts_with("(-a.num) a.den")
+            || rest.starts_with("0 1")
+        {
+            continue;
+        }
+        let literal = rest
+            .strip_prefix('(')
+            .and_then(|rest| rest.split_once(") "))
+            .and_then(|(numerator, rest)| {
+                let denominator: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                Some((
+                    numerator.parse::<i64>().ok()?,
+                    denominator.parse::<u64>().ok()?,
+                ))
+            });
+        let (numerator, denominator) =
+            literal.unwrap_or_else(|| panic!("an unchecked Q.mk: {}", &rest[..rest.len().min(40)]));
+        let (mut a, mut b) = (numerator.unsigned_abs(), denominator);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        assert!(
+            denominator > 0 && a == 1,
+            "Q.mk ({numerator}) {denominator} is not in lowest terms"
+        );
+    }
+}
+
+/// Compiles the counter-family request at `path` into `package.json` beside
+/// it and returns the request of the same export over that admitted package
+/// (the package route) and the checked package.
+fn package_route(directory: &Path, path: &Path) -> (PathBuf, Value) {
+    let request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut compile = request.clone();
+    compile["format"] = json!("native-compile/1");
+    let body = compile["request"].as_object_mut().unwrap();
+    body.remove("export");
+    body.insert("output".to_owned(), json!({"package": "package.json"}));
+    body.insert(
+        "handoff".to_owned(),
+        json!({"directory": "handoff", "package_name": "test:w21:unit.native",
+            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}),
+    );
+    let compile_path = directory.join("compile.json");
+    std::fs::write(&compile_path, compile.to_string()).unwrap();
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .map(|outcome| outcome.package_bytes().to_vec())
+        .expect("the unit compiles to a checked package");
+    let mut package = request;
+    let body = package["request"].as_object_mut().unwrap();
+    body.remove("program");
+    body.insert(
+        "package".to_owned(),
+        json!({"file": "package.json", "equality": "handoff/equality.json",
+            "source_package": {"identity": "test:w21:unit.native", "version": "1"}}),
+    );
+    let package_path = directory.join("package-request.json");
+    std::fs::write(&package_path, package.to_string()).unwrap();
+    let mut checked: Value =
+        serde_json::from_slice(&std::fs::read(directory.join("package.json")).unwrap()).unwrap();
+    fsl_package::wire_id::resolve_operand_slots(&mut checked)
+        .expect("the native operand slots resolve");
+    (package_path, checked)
+}
+
+/// The canonical node id, `node_tag/semantic_form` construct and first
+/// source region (the FR-817 `locus`) of the claim named `name`.
+fn claim_declaration(checked: &Value, name: &str) -> (String, String, Value) {
+    let row = checked["claim_names"]
+        .as_array()
+        .expect("claim names")
+        .iter()
+        .find(|row| row["name"] == name)
+        .unwrap_or_else(|| panic!("{name} has a claim name row"));
+    let id = &row["declaration"];
+    let node = checked["semantic_graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["node_id"] == *id)
+        .expect("the declaration is a node");
+    let construct = format!(
+        "{}/{}",
+        node["node_tag"].as_str().unwrap(),
+        node["semantic_form"].as_str().unwrap()
+    );
+    let locus = checked["source_map"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["node_id"] == *id)
+        .find_map(|entry| entry["regions"].as_array()?.first())
+        .map_or(Value::Null, |region| {
+            let mut region = region.clone();
+            region["kind"] = json!("region");
+            region
+        });
+    let id: fsl_package::CheckedNodeId = serde_json::from_value(id.clone()).unwrap();
+    let text = fsl_replay::shared_wire::node_id_text::node_text(&id).unwrap();
+    (text, construct, locus)
+}
+
 /// FSpec FR-121-AC-2 and FR-125-AC-3 for every record of an assembled export:
 /// a `preserved` record has no condition or cause and at least one region, a
 /// `conditional` one a nonempty condition list and at least one region, an
@@ -256,9 +504,12 @@ fn tla_conditional_mapping_names_its_condition_and_regions() {
 /// FSpec FR-651 "Fidelity", FR-121: a hyperproperty is an obligation of the
 /// program, never a `refused` `not-an-obligation` record. This build lowers
 /// no hyperproperty, so the export stops with the typed refusal of a
-/// construct it does not lower (FSpec FR-811 "Decision", FR-817), naming the
-/// clause's node, exit 21, with no package, no text and no file, even under
-/// `minimum_fidelity` `any` beside an obligation it does lower.
+/// construct it does not lower (FSpec FR-811 "Decision", FR-817), exit 21,
+/// with no package, no text and no file, even under `minimum_fidelity`
+/// `any` beside an obligation it does lower. The source route and the
+/// admitted package route give the same refusal, and its `node`,
+/// `construct` and `locus` are those of `Equal`'s declaration in the checked
+/// package.
 fn hyper_obligation(target: Target) {
     let directory = tempfile::tempdir().unwrap();
     let mut member = export_member(target, &["Bounded", "Equal"]);
@@ -270,25 +521,31 @@ fn hyper_obligation(target: Target) {
         member,
         true,
     );
-    let (exit, value) = run(&path);
-    let export = &value["export"];
-    assert_eq!(export["status"], "refused", "{value}");
-    let refusal = &export["refusal"];
-    assert_eq!(refusal["code"], "unimplemented_capability", "{value}");
-    assert_eq!(refusal["cause"], "unimplemented-meaning", "{value}");
-    assert_eq!(refusal["target"], target.family(), "{value}");
-    let construct = refusal["construct"].as_str().unwrap();
-    assert_eq!(
-        refusal["capability"],
-        format!("export:{}:{construct}", target.family()),
-        "{value}"
-    );
-    assert!(refusal["node"].is_string(), "{value}");
-    assert!(!value.to_string().contains("not-an-obligation"), "{value}");
-    assert!(export.get("target_text").is_none(), "{value}");
-    assert!(export.get("package").is_none(), "{value}");
-    assert!(!directory.path().join("m.out").exists());
-    assert_eq!(exit, 21, "{value}");
+    let (package_path, checked) = package_route(directory.path(), &path);
+    let (node, construct, locus) = claim_declaration(&checked, "Equal");
+    assert!(locus.is_object(), "Equal has a source region: {locus}");
+    let mut refusals = Vec::new();
+    for route in [&path, &package_path] {
+        let (exit, value) = run(route);
+        let export = &value["export"];
+        assert_eq!(export["status"], "refused", "{value}");
+        let refusal = &export["refusal"];
+        assert_eq!(
+            refusal,
+            &json!({"code": "unimplemented_capability", "cause": "unimplemented-meaning",
+                "capability": format!("export:{}:{construct}", target.family()),
+                "target": target.family(), "construct": construct, "node": node,
+                "locus": locus}),
+            "{value}"
+        );
+        assert!(!value.to_string().contains("not-an-obligation"), "{value}");
+        assert!(export.get("target_text").is_none(), "{value}");
+        assert!(export.get("package").is_none(), "{value}");
+        assert!(!directory.path().join("m.out").exists());
+        assert_eq!(exit, 21, "{value}");
+        refusals.push(refusal.clone());
+    }
+    assert_eq!(refusals[0], refusals[1], "both routes refuse alike");
 }
 
 /// The TLA+ side of [`hyper_obligation`].
@@ -368,6 +625,20 @@ fn unrepresented_obligation(target: Target) {
         !text.contains("theorem") && !text.contains("sorry"),
         "{text}"
     );
+    assert_names_unique(export);
+    if let Target::Lean = target {
+        assert_lean_rationals_guarded(text, &["v_Braking_N_v", "v_Braking_N_a"]);
+        let q: Vec<&Value> = names.iter().filter(|entry| entry["name"] == "Q").collect();
+        let model = names
+            .iter()
+            .find(|entry| entry["name"] == "mode_Braking")
+            .expect("the model is named");
+        assert_eq!(q.len(), 1, "Q is named once: {value}");
+        assert_ne!(
+            q[0]["node"], model["node"],
+            "Q names the rational type: {value}"
+        );
+    }
     assert_eq!(
         std::fs::read(directory.path().join("m.out")).unwrap(),
         text.as_bytes()
@@ -433,19 +704,30 @@ fn mixed_obligations(target: Target) {
         "a region of Bounded starts at its definition: {value}"
     );
     let names = export["name_map"].as_array().unwrap();
-    let init = match target {
-        Target::Tla => "Init_Braking",
-        Target::Lean => "Init",
+    // A joined TLA+ skeleton renames what the lowered module also defines;
+    // a joined Lean skeleton keeps its namespace, so its names are scoped.
+    let expected: &[&str] = match target {
+        Target::Tla => &["Init_Braking", "mode_Braking", "jump_Braking_N_Moving_N_0"],
+        Target::Lean => &[
+            "H_Braking.Init",
+            "H_Braking.mode_Braking",
+            "H_Braking.jump_Braking_N_Moving_N_0",
+            "H_Braking.Q",
+        ],
     };
-    for name in [init, "mode_Braking", "jump_Braking_N_Moving_N_0"] {
+    for name in expected {
         assert!(
-            names.iter().any(|entry| entry["name"] == name),
+            names.iter().any(|entry| entry["name"] == *name),
             "{name}: {value}"
         );
     }
     assert!(text.contains("\"Moving\""), "{text}");
+    assert_names_unique(export);
     if let Target::Lean = target {
         assert!(text.contains("namespace H_Braking\n"), "{text}");
+        let (_, scoped) = text.split_once("namespace H_Braking\n").unwrap();
+        let (scoped, _) = scoped.split_once("\nend H_Braking\n").unwrap();
+        assert_lean_rationals_guarded(scoped, &["v_Braking_N_v", "v_Braking_N_a"]);
     } else {
         assert!(text.lines().nth(1).unwrap().contains("Reals"), "{text}");
     }
@@ -473,16 +755,9 @@ fn lean_mixed_obligations_write_the_skeleton_beside_the_lowered_module() {
 
 /// FR-1022-AC-20/AC-23 (TLC) and FR-1022-AC-1 (Lean): a bound evidence
 /// request whose tool the host does not provide settles `unsupported` with
-/// `tool-unavailable`, exit 21, and never a verdict.
+/// `tool-unavailable`, exit 21, and never a verdict. Each case runs in an
+/// isolated child with no host tool configured.
 fn evidence_without_tool(target: Target) {
-    for variable in [
-        "FSL_TOOL_JAVA",
-        "FSL_TOOL_TLA2TOOLS",
-        "FSL_TOOL_LEAN",
-        "FSL_TOOL_LEAN4CHECKER",
-    ] {
-        assert!(std::env::var_os(variable).is_none(), "{variable} is set");
-    }
     let directory = tempfile::tempdir().unwrap();
     let path = counter_case(
         directory.path(),
@@ -519,30 +794,39 @@ fn evidence_without_tool(target: Target) {
 #[trace("TC-2872", "FR-1022-AC-20")]
 #[trace("TC-2872", "FR-1022-AC-23")]
 fn tla_evidence_without_tlc_settles_tool_unavailable() {
-    evidence_without_tool(Target::Tla);
+    without_host_tools("tla_evidence_without_tlc_settles_tool_unavailable", || {
+        evidence_without_tool(Target::Tla);
+    });
 }
 
 #[test]
 #[trace("TC-2872", "FR-1022-AC-1")]
 #[trace("TC-2872", "FR-1022-AC-23")]
 fn lean_evidence_without_lean_settles_tool_unavailable() {
-    evidence_without_tool(Target::Lean);
+    without_host_tools(
+        "lean_evidence_without_lean_settles_tool_unavailable",
+        || {
+            evidence_without_tool(Target::Lean);
+        },
+    );
 }
 
-/// FR-1015-AC-20: an observer the build runs whose tool the host lacks
-/// (TLC with neither `FSL_TOOL_JAVA` nor `FSL_TOOL_TLA2TOOLS` set) refuses
+/// FR-1015-AC-20 and AC-10: an observer the build runs whose tool the host
+/// lacks (TLC, on a host with no tool configured) refuses
 /// `unsupported_projection`/`tool-unavailable` naming the observer and the
 /// tool, and one the build has no backend for (`lean`) refuses
 /// `unsupported-requested-capability`; each exits 21 with `details`
 /// `{"path": "/request/export/observer"}`, no package, no target text, no
-/// stage and no file.
-fn observer_without_tool(target: Target, observer: &str, cause: &str) {
-    for variable in ["FSL_TOOL_JAVA", "FSL_TOOL_TLA2TOOLS"] {
-        assert!(std::env::var_os(variable).is_none(), "{variable} is set");
-    }
+/// stage and no file. The observer is admitted before the export is
+/// metered, so `limits` `{"export.nodes": 1}`, which the mapping would
+/// reach, changes neither refusal.
+fn observer_without_tool(target: Target, observer: &str, cause: &str, limited: bool) {
     let directory = tempfile::tempdir().unwrap();
     let mut member = export_member(target, &["Bounded"]);
     member["observer"] = json!(observer);
+    if limited {
+        member["limits"] = json!({"export.nodes": 1});
+    }
     let file = match target {
         Target::Tla => "m.tla",
         Target::Lean => "m.lean",
@@ -596,6 +880,7 @@ fn observer_without_tool(target: Target, observer: &str, cause: &str) {
     assert_eq!(members, expected, "{value}");
     assert!(export.get("target_text").is_none(), "{value}");
     assert!(export.get("package").is_none(), "{value}");
+    assert!(export.get("cause").is_none(), "not incomplete: {value}");
     assert!(!directory.path().join(file).exists());
     assert_eq!(result.exit_code, 21, "{value}");
     let document = crate::plan_export_surface::outcome_json(
@@ -608,13 +893,51 @@ fn observer_without_tool(target: Target, observer: &str, cause: &str) {
 #[test]
 #[trace("TC-3020", "FR-1015-AC-20")]
 fn tla_observer_without_tlc_refuses_with_no_file() {
-    observer_without_tool(Target::Tla, "tlc", "tool-unavailable");
+    without_host_tools("tla_observer_without_tlc_refuses_with_no_file", || {
+        observer_without_tool(Target::Tla, "tlc", "tool-unavailable", false);
+    });
+}
+
+/// FSpec FR-817's order: the missing tool is named before any limit the
+/// mapping would reach.
+#[test]
+#[trace("TC-3020", "FR-1015-AC-20")]
+fn tla_observer_without_tlc_refuses_before_the_export_is_metered() {
+    without_host_tools(
+        "tla_observer_without_tlc_refuses_before_the_export_is_metered",
+        || observer_without_tool(Target::Tla, "tlc", "tool-unavailable", true),
+    );
 }
 
 #[test]
-#[trace("TC-3020", "FR-1015-AC-20")]
+#[trace("TC-3020", "FR-1015-AC-10")]
 fn lean_observer_without_lean_refuses_with_no_file() {
-    observer_without_tool(Target::Lean, "lean", "unsupported-requested-capability");
+    without_host_tools("lean_observer_without_lean_refuses_with_no_file", || {
+        observer_without_tool(
+            Target::Lean,
+            "lean",
+            "unsupported-requested-capability",
+            false,
+        );
+    });
+}
+
+/// The control beside the metered TLC case: an observer with no backend
+/// refuses the same way under a limit the mapping would reach.
+#[test]
+#[trace("TC-3020", "FR-1015-AC-10")]
+fn lean_observer_with_no_backend_refuses_before_the_export_is_metered() {
+    without_host_tools(
+        "lean_observer_with_no_backend_refuses_before_the_export_is_metered",
+        || {
+            observer_without_tool(
+                Target::Lean,
+                "lean",
+                "unsupported-requested-capability",
+                true,
+            )
+        },
+    );
 }
 
 // ---- source-map identity ----------------------------------------------------

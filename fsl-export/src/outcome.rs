@@ -93,51 +93,84 @@ impl ComposedOutcome {
     }
 }
 
+/// A requested observer whose backend this build runs and whose tool the
+/// host provides, admitted before the export is mapped.
+pub struct AdmittedObserver {
+    /// The observer's request spelling.
+    name: String,
+    /// The host tool it runs.
+    probed: crate::tools::Probed,
+}
+
+/// Admit the requested observer before the export is metered or
+/// classified (FR-1015): an observer this build has no backend for refuses
+/// `unsupported-requested-capability`, and one whose backend is built and
+/// whose tool the host lacks refuses `tool-unavailable` naming the tool. The
+/// refusal does not depend on the mapping, so a limit the mapping would
+/// reach never changes it.
+///
+/// # Errors
+///
+/// The composed refusal, with no package and no target text.
+#[implements("FR-1015-AC-10", "FR-1015-AC-20")]
+#[ix_trace_rs::string_edge]
+pub fn admit_observer(
+    target: Target,
+    observer: Option<&str>,
+) -> Result<Option<AdmittedObserver>, Box<ComposedOutcome>> {
+    let Some(observer) = observer else {
+        return Ok(None);
+    };
+    if observer != "tlc" || target != Target::Tla {
+        return Err(Box::new(observer_refusal(
+            target,
+            observer,
+            None,
+            format!("observer `{observer}` is not run by this build"),
+        )));
+    }
+    match crate::tools::probe_tlc() {
+        Ok(probed) => Ok(Some(AdmittedObserver {
+            name: observer.to_owned(),
+            probed,
+        })),
+        Err(unavailable) => Err(Box::new(observer_refusal(
+            target,
+            observer,
+            Some(unavailable.tool),
+            unavailable.reason,
+        ))),
+    }
+}
+
 /// Compose the producer-owned portion of the export outcome.
 ///
 /// Output paths, writes, and lifecycle wrappers remain owned by the caller.
-/// A requested observer is probed before any package is composed: an
-/// observer this build cannot run, or whose tool the host lacks, refuses the
-/// whole export with no package and no target text (FR-1015).
-#[implements(
-    "FR-1015-AC-7",
-    "FR-1015-AC-8",
-    "FR-1015-AC-10",
-    "FR-1015-AC-20",
-    "FR-286-AC-22"
-)]
+/// `observer` was admitted by [`admit_observer`] before mapping; a mapping
+/// it cannot observe (one that stops, is incomplete or leaves an obligation
+/// unrepresented) refuses the export, never a package without its observer.
+#[implements("FR-1015-AC-7", "FR-1015-AC-8", "FR-286-AC-22")]
 #[ix_trace_rs::string_edge]
 pub fn compose(
     mapped: &Mapped,
     metadata: &OutcomeMetadata<'_>,
-    observer: Option<&str>,
+    observer: Option<&AdmittedObserver>,
     obligations: &[String],
 ) -> Result<ComposedOutcome, ExportError> {
-    let mut tlc = None;
     if let Some(observer) = observer {
         let can_observe = matches!(
             mapped,
             Mapped::Assembled { unlowered: None, records, .. }
                 if records.iter().all(|record| record.disposition != Disposition::Unrepresented)
         );
-        if !can_observe || observer != "tlc" || metadata.target != Target::Tla {
+        if !can_observe {
+            let name = &observer.name;
             return Ok(observer_refusal(
-                metadata,
-                observer,
+                metadata.target,
+                name,
                 None,
-                format!("observer `{observer}` is not run by this build"),
+                format!("observer `{name}` does not run on this export's mapping"),
             ));
-        }
-        match crate::tools::probe_tlc() {
-            Ok(probed) => tlc = Some(probed),
-            Err(unavailable) => {
-                return Ok(observer_refusal(
-                    metadata,
-                    observer,
-                    Some(unavailable.tool),
-                    unavailable.reason,
-                ))
-            }
         }
     }
 
@@ -173,8 +206,8 @@ pub fn compose(
         _ => 0,
     };
     if category == Category::Success {
-        if let (Some(probed), Mapped::Assembled { text, .. }) = (&tlc, mapped) {
-            export["observer"] = crate::tools::observe_tlc(probed, text, obligations);
+        if let (Some(observer), Mapped::Assembled { text, .. }) = (observer, mapped) {
+            export["observer"] = crate::tools::observe_tlc(&observer.probed, text, obligations);
         }
     }
     let diagnostic = if export["refusal"]["code"] == "unimplemented_capability" {
@@ -306,7 +339,7 @@ pub(crate) fn assembled(
 /// category unsupported, with no package, no target text and no stage.
 #[implements("FR-1015-AC-10", "FR-1015-AC-20")]
 fn observer_refusal(
-    metadata: &OutcomeMetadata<'_>,
+    target: Target,
     observer: &str,
     tool: Option<&str>,
     reason: String,
@@ -338,8 +371,8 @@ fn observer_refusal(
     };
     let export = json!({
         "format": "filament.export-outcome/v1",
-        "mapping_profile_id": metadata.target.profile(),
-        "target_family": metadata.target.family(),
+        "mapping_profile_id": target.profile(),
+        "target_family": target.family(),
         "status": "refused",
         "records": [],
         "refusal": refusal,

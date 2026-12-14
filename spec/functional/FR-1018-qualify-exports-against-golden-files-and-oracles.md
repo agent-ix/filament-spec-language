@@ -16,7 +16,7 @@ relationships:
 
 ## Description
 
-FSL SHALL hold FSpec FR-818's export conformance corpus under `tests/fixtures/export/` with reviewed golden `.tla`, `.lean` and records files, compare every export with them byte for byte, and run TLC and Lean as optional child-process oracles; an export that asks for an absent tool as its observer refuses `unsupported_projection`/`tool-unavailable` naming the tool (FR-1015), and the golden comparison still runs.
+FSL SHALL hold FSpec FR-818's export conformance corpus under `tests/fixtures/export/` with reviewed golden `.tla`, `.lean` and records files, compare every export with them byte for byte, and run TLC and Lean as optional child-process oracles. An export that asks for an observer whose backend this build runs, on a host that lacks that observer's tool, refuses `unsupported_projection`/`tool-unavailable` naming the tool; an export that asks for an observer with no built backend refuses `unsupported_projection`/`unsupported-requested-capability` (FR-1015). Either way the golden comparison still runs.
 
 ## Behavior
 

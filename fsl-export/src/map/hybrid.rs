@@ -28,6 +28,9 @@ pub(super) struct Body {
     scope: String,
     definitions: Vec<String>,
     names: Vec<Value>,
+    /// The target's own names the skeleton maps a type to and does not
+    /// define, such as `Real` or `Prop`.
+    builtins: BTreeSet<&'static str>,
 }
 
 /// One assembled module: its text, its name map and its definition count.
@@ -48,14 +51,16 @@ impl Body {
             }
             Target::Lean => format!("namespace {module}\n\n{definitions}\n\nend {module}\n"),
         };
-        sort_names(&mut self.names);
+        sort_names(&mut self.names)?;
         Ok((text, self.names, count))
     }
 
     /// The skeleton written into `lowered`, the module of the obligations
     /// the target can state, before its footer. A TLA+ module gains the
     /// `Reals` module; `shift` returns how far every byte after its header
-    /// moved, for the caller's output regions.
+    /// moved, for the caller's output regions. A Lean skeleton keeps its
+    /// own namespace, and each name it defines is mapped by its name in
+    /// the enclosing module, `<scope>.<name>`.
     #[ix_trace_rs::string_edge]
     pub(super) fn join(self, lowered: Module, shift: &mut usize) -> Result<Module> {
         let count = self.count()?;
@@ -82,6 +87,7 @@ impl Body {
                     text = format!("{header}\n{extends}{REALS}\n{rest}");
                     *shift = REALS.len();
                 }
+                names.extend(self.names);
             }
             Target::Lean => {
                 let footer = text
@@ -92,18 +98,31 @@ impl Body {
                     footer,
                     &format!("\nnamespace {scope}\n\n{body}\n\nend {scope}\n"),
                 );
+                for mut entry in self.names {
+                    let name = entry
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| internal("a hybrid name entry has no name"))?;
+                    if !self.builtins.contains(name) {
+                        let scoped = json!(format!("{scope}.{name}"));
+                        if let Some(object) = entry.as_object_mut() {
+                            object.insert("name".to_owned(), scoped);
+                        }
+                    }
+                    names.push(entry);
+                }
             }
         }
-        names.extend(self.names);
-        sort_names(&mut names);
+        sort_names(&mut names)?;
         Ok((text, names, definitions))
     }
 }
 
-/// Order name entries by name, then binding site, then node, once each.
-fn sort_names(names: &mut Vec<Value>) {
-    // Scalar target names can cover several native nodes. Preserve those
-    // source identities while ordering binding sites canonically.
+/// Order name entries by name, then binding site, then node, and keep
+/// each once. A consumer keys an entry by its name and binding (FSpec
+/// FR-817), so two entries that share both and name different nodes or
+/// regions are a mapper failure, never one of them dropped.
+fn sort_names(names: &mut Vec<Value>) -> Result<()> {
     names.sort_by(|left, right| {
         left["name"]
             .as_str()
@@ -112,6 +131,24 @@ fn sort_names(names: &mut Vec<Value>) {
             .then_with(|| left["node"].as_str().cmp(&right["node"].as_str()))
     });
     names.dedup();
+    for pair in names.windows(2) {
+        if let [left, right] = pair {
+            let key = |entry: &Value| (entry.get("name").cloned(), entry.get("binding").cloned());
+            if key(left) == key(right) {
+                return Err(ExportError::Mapper {
+                    construct: left
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    reason: format!(
+                        "two name_map entries share the name and binding of {left} and {right}"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// How one target spells the skeleton's state, values and connectives.
@@ -172,8 +209,17 @@ fn scalar_form(graph: &Graph<'_>, position: usize) -> Option<ScalarTypeForm> {
 
 /// The Lean core definitions of exact rationals and of the time order a
 /// formula quantifies over, so the skeleton needs no library (FSpec FR-651).
-const LEAN_RATIONALS: [(Option<&str>, &str); 12] = [
-    (Some("Q"), "structure Q where\n  num : Int\n  den : Nat\nderiving DecidableEq"),
+/// `Q` is the representation of the model's rational type (FSpec FR-812),
+/// named once, by that type's own `name_map` entry. A pair is a rational
+/// only under `Q_wf`, a positive denominator in lowest terms; every state,
+/// step and time the skeleton reads is guarded by it, so `Q.mk 0 0` or an
+/// unreduced pair never satisfies `Init`, a jump, a flow or a claim.
+const LEAN_RATIONALS: [(Option<&str>, &str); 13] = [
+    (None, "structure Q where\n  num : Int\n  den : Nat\nderiving DecidableEq"),
+    (
+        Some("Q_wf"),
+        "def Q_wf (x : Q) : Prop := 0 < x.den /\\ x.num.natAbs.gcd x.den = 1",
+    ),
     (
         Some("Q_normalize"),
         "def Q_normalize (n : Int) (d : Nat) : Q :=\n  let g := n.natAbs.gcd d\n  Q.mk (n / Int.ofNat g) (d / g)",
@@ -277,6 +323,7 @@ pub(super) fn lower(
         target,
         text: Vec::new(),
         names: Vec::new(),
+        builtins: BTreeSet::new(),
     };
     if syntax.lean() {
         for (name, body) in LEAN_RATIONALS {
@@ -319,13 +366,40 @@ pub(super) fn lower(
         let name = variable.strip_prefix("s.").unwrap_or(variable);
         output.map_existing(parameter, name, None)?;
     }
+    if syntax.lean() {
+        // Every rational field is guarded: a state is one of the model's
+        // only when each of its rationals is in lowest terms, in the
+        // order `State` declares them.
+        let guards = variable_order
+            .iter()
+            .map(|field| format!("Q_wf s.{field}"))
+            .collect::<Vec<_>>();
+        output.push(
+            position,
+            "State_wf",
+            format!(
+                "def State_wf (s : State) : Prop :=\n  {}",
+                if guards.is_empty() {
+                    "True".to_owned()
+                } else {
+                    guards.join(" /\\ ")
+                }
+            ),
+        )?;
+    }
     for &position in closure {
-        let builtin = match graph.package.node_kind(&graph.node(position).node_id) {
-            Some(CheckedNodeKind::ScalarType(form)) => syntax.scalar(form),
-            _ => None,
+        let form = match graph.package.node_kind(&graph.node(position).node_id) {
+            Some(CheckedNodeKind::ScalarType(form)) => form,
+            _ => continue,
         };
-        if let Some(builtin) = builtin {
-            output.map_existing(position, builtin, None)?;
+        match (form, target) {
+            // Lean defines `Q` itself: it is named by the rational type.
+            (ScalarTypeForm::Rational, Target::Lean) => output.map_existing(position, "Q", None)?,
+            _ => {
+                if let Some(builtin) = syntax.scalar(form) {
+                    output.map_builtin(position, builtin)?;
+                }
+            }
         }
     }
     let symbolic_variables = fields
@@ -387,7 +461,7 @@ pub(super) fn lower(
             Err(refusal) => return stopped(graph, position, requested, refusal),
         };
         let definition = if syntax.lean() {
-            format!("def {symbol} {{T : Type}} [LE T] [OfNat T 0] (b : T -> State) (i : T) : Prop :=\n  {body}")
+            format!("def {symbol} {{T : Type}} [LE T] [OfNat T 0] (W : T -> Prop) (b : T -> State) (i : T) : Prop :=\n  {body}")
         } else {
             format!("{symbol}(b, i, D) == {body}")
         };
@@ -451,7 +525,16 @@ pub(super) fn lower(
             .get(&root)
             .ok_or_else(|| internal("a hybrid claim formula has no definition"))?;
         let definition = if syntax.lean() {
-            format!("def {symbol} ({parameter} : {domain} -> State) : Prop :=\n  {formula} {parameter} 0")
+            {
+                // A behaviour is read only at well-formed times, and the claim
+                // holds of it only when every such state is well formed.
+                let wf = if domain == "Q" {
+                    "Q_wf"
+                } else {
+                    "(fun _ => True)"
+                };
+                format!("def {symbol} ({parameter} : {domain} -> State) : Prop :=\n  (forall t, {wf} t -> State_wf ({parameter} t)) -> {formula} {wf} {parameter} 0")
+            }
         } else {
             format!("{symbol}({parameter}) == {formula}({parameter}, 0, {domain})")
         };
@@ -476,6 +559,7 @@ pub(super) fn lower(
         scope: mangle("H_", &model_name),
         definitions: output.text,
         names: output.names,
+        builtins: output.builtins,
     }))
 }
 
@@ -569,7 +653,7 @@ fn define_mode_transitions(
     };
     let init = if lean {
         format!(
-            "def {init_name} (s : State) : Prop :=\n  {}",
+            "def {init_name} (s : State) : Prop :=\n  State_wf s /\\ ({})",
             initial.join(" \\/ ")
         )
     } else {
@@ -612,7 +696,7 @@ fn define_mode_transitions(
                 Err(refusal) => return stopped(graph, rate, requested, refusal).map(Some),
             };
             let flow = if lean {
-                format!("def {name} (R : {relation}) (pre post : State) (dt : Q) : Prop :=\n  R pre post dt {rate_value}")
+                format!("def {name} (R : {relation}) (pre post : State) (dt : Q) : Prop :=\n  State_wf pre /\\ State_wf post /\\ Q_wf dt /\\\n  R pre post dt {rate_value}")
             } else {
                 format!("{name}(pre, post, dt) == {relation}(pre, post, dt, {rate_value})")
             };
@@ -630,12 +714,16 @@ fn define_mode_transitions(
                 Ok(text) => text,
                 Err(refusal) => return stopped(graph, transition, requested, refusal).map(Some),
             };
-            let mut parts = vec![
+            let mut parts = Vec::new();
+            if lean {
+                parts.extend(["State_wf s".to_owned(), "State_wf s'".to_owned()]);
+            }
+            parts.extend([
                 format!("{mode_now} = \"{mode_name}\""),
                 invariant_name.clone(),
                 guard,
                 format!("{mode_next} = \"{}\"", name(graph, target)?),
-            ];
+            ]);
             let mut reset_variables = BTreeSet::new();
             for reset in members(required(body, "resets")?)? {
                 let index = number(required(reset, "variable")?)?;
@@ -804,6 +892,7 @@ struct Definitions<'a, 'p> {
     target: Target,
     text: Vec<String>,
     names: Vec<Value>,
+    builtins: BTreeSet<&'static str>,
 }
 
 impl Definitions<'_, '_> {
@@ -821,6 +910,13 @@ impl Definitions<'_, '_> {
             .map_err(|_| internal("a hybrid definition has no source comment"))?;
         self.text.push(format!("{comment}\n{body}"));
         Ok(())
+    }
+
+    /// Map the type node at `position` to the target's own `builtin`.
+    #[implements("FSpec-FR-811-AC-7")]
+    fn map_builtin(&mut self, position: usize, builtin: &'static str) -> Result<()> {
+        self.builtins.insert(builtin);
+        self.map_existing(position, builtin, None)
     }
 
     #[implements("FSpec-FR-811-AC-7")]
@@ -985,7 +1081,7 @@ fn formula(
             .get(&position)
             .map(|symbol| {
                 if lean {
-                    format!("({symbol} b {time})")
+                    format!("({symbol} W b {time})")
                 } else {
                     format!("{symbol}(b, {time}, D)")
                 }
@@ -1050,7 +1146,10 @@ fn formula(
                         ))
                     }
                 };
-                return Ok(format!("({quantifier} t, ({range}) {connective} {inner})"));
+                // A Lean behaviour is read only at the times `W` admits.
+                return Ok(format!(
+                    "({quantifier} t, (W t /\\ {range}) {connective} {inner})"
+                ));
             }
             let (quantifier, range, connective) = match identity {
                 "filament.op.temporal.always" => ("\\A", "i <= t", "=>"),
