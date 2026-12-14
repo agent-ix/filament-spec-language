@@ -4678,7 +4678,7 @@ mod tests {
             let root = workspace_use_fixture("fn inspect(v: &provider::Envelope) { let _ = &v.payload; } fn scoped() { use provider::Scoped; let _ = Scoped; }", "");
             fs::write(root.path().join("provider/src/lib.rs"), format!("pub mod expected {{ pub struct Record; }} pub mod local {{ pub struct Record; }} mod facade {{ use crate::expected::Record; pub struct Envelope {{ pub payload: Record }} {helper} }} pub use facade::Envelope; pub struct Scoped;")).expect("scoped provider");
             let scan = scan_public_surface(root.path()).expect("scoped scan");
-            let used_types: BTreeSet<_> = scan
+            let used_types: std::collections::BTreeSet<_> = scan
                 .items
                 .iter()
                 .filter(|key| {
@@ -4690,7 +4690,11 @@ mod tests {
                 .collect();
             assert_eq!(
                 used_types,
-                BTreeSet::from(["Scoped", "expected::Record", "facade::Envelope"]),
+                std::collections::BTreeSet::from([
+                    "Scoped",
+                    "expected::Record",
+                    "facade::Envelope"
+                ]),
                 "only the actual payload binding and genuine external scoped use count"
             );
             inventories.push(scan.unused);
