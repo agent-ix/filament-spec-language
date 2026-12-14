@@ -78,6 +78,8 @@ mod node_path_tests;
 mod clock_reference_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod model_state_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod refusal_region_tests;
 #[cfg(test)]
 mod document_admission_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -1822,6 +1824,22 @@ fn verification_plan_claim_exists(
         }
         _ => false,
     }
+}
+
+/// Where a refusal of the `verify` plan `name` is located: a spaced site key
+/// that names no declared span, so the location itself resolves to no region,
+/// but names the plan whose unit owns the spans its causes carry.
+pub(crate) fn verification_plan_location(name: &str) -> Location {
+    Location::root(Origin::TypeDeclaration {
+        name: format!("verify {name}"),
+    })
+}
+
+/// The plan name of a [`verification_plan_location`] site key; `None` for
+/// any other origin name.
+pub(crate) fn verification_plan_site_declaration(site: &str) -> Option<&str> {
+    site.strip_prefix("verify ")
+        .filter(|name| !name.is_empty() && !name.contains(' '))
 }
 
 #[ix_trace_rs::string_edge]
