@@ -417,6 +417,10 @@ impl Lowering<'_> {
             };
             let slot_binders =
                 self.timed_slot_binders(invariant.binders(), None, input.declaration)?;
+            let binders = slot_binders
+                .iter()
+                .map(|(_, parameter)| parameter.clone())
+                .collect();
             let bounds = invariant
                 .bounds()
                 .iter()
