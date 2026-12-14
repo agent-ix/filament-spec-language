@@ -9000,6 +9000,20 @@ fn emit_time_source_models(
     Ok(timed_substitutions)
 }
 
+/// The wire ID of the declared root retained for this checked time source.
+#[implements("FR-093-CON-2", "FSpec-FR-322-AC-137")]
+fn time_source_root_id(
+    ids: &StructuralIds,
+    graph: &SourceCheckedGraph,
+    index: usize,
+) -> Result<CheckedNodeId, EmitRefusal> {
+    let key = graph
+        .time_source_root_key(index)
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
+        .map_err(encoding)?;
+    Ok(node_id(ids, key.clone()))
+}
+
 /// One time source's timed model nodes, scalar types and source-map entries.
 #[implements("FR-093-CON-2", "FSpec-FR-322-AC-137")]
 fn write_time_source(
@@ -9034,11 +9048,7 @@ fn write_time_source(
         .map(|key| node_id(ids, key))
         .map_err(encoding)
     };
-    let root_key = graph
-        .time_source_root_key(index)
-        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
-        .map_err(encoding)?;
-    let root_id = node_id(ids, root_key.clone());
+    let root_id = time_source_root_id(ids, graph, index)?;
     let unit_source = source
         .declared_in
         .clone()

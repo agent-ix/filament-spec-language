@@ -50,11 +50,7 @@ pub(super) fn append_time_source_nodes(
             .map(|key| node_id(ids, key))
             .map_err(encoding)
         };
-        let root_key = graph
-            .time_source_root_key(index)
-            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
-            .map_err(encoding)?;
-        let root_id = node_id(ids, root_key.clone());
+        let root_id = time_source_root_id(ids, graph, index)?;
         let unit_source = source
             .declared_in
             .clone()
