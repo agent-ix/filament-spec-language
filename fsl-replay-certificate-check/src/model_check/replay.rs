@@ -1554,6 +1554,7 @@ impl<P: FamilyPayload> AsRef<(ReplayRequest, crate::limits::CallerLimits)>
     "FR-730-AC-1",
     "FR-850-AC-2"
 )]
+#[implements("FR-1051-AC-43")]
 pub fn preflight_protocol_trace<
     'a,
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
@@ -1758,6 +1759,7 @@ pub fn check_protocol_trace<
 )]
 #[implements("FR-1051-AC-20")]
 #[implements("FR-941-AC-4", "FR-850-AC-2")]
+#[implements("FR-1051-AC-43")]
 pub fn replay_protocol_trace_from_package<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
 >(
@@ -1787,6 +1789,7 @@ pub fn replay_protocol_trace_from_package<
 /// Replay an internally constructed protocol counterexample through its
 /// typed model-subject selector, without an external function target.
 #[implements("FR-071-AC-34", "FR-941-AC-8")]
+#[implements("FR-1051-AC-43")]
 pub fn replay_protocol_trace_from_model_subject_package<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
 >(
@@ -1818,6 +1821,7 @@ pub fn replay_protocol_trace_from_model_subject_package<
 /// Replay an admitted package loop proof with a generated model-root selector
 /// and an independently validated protocol repeat occurrence.
 #[implements("FR-071-AC-34", "FR-217-AC-1", "FR-730-AC-1", "FR-850-AC-2")]
+#[implements("FR-1051-AC-43")]
 pub fn replay_protocol_model_subject_from_package<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
 >(
@@ -2461,6 +2465,7 @@ pub(super) fn refused(refusal: ModelTraceRefusal) -> ReplayRefusal {
 }
 
 /// Preserve the native constructor's original typed resource failure.
+#[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 pub(super) fn native_construction(stop: ExpansionStop) -> ReplayRefusal {
     ReplayRefusal::NativeExpansion(stop)
 }
