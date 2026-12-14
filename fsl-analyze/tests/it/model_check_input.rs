@@ -270,6 +270,7 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
 
 mod mutation;
 mod timed_forms;
+mod timed_invariants;
 mod timed_parameters;
 
 /// Dense delay tables preserve the original clock identities and exact valuations.

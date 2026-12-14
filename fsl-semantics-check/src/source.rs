@@ -40,12 +40,12 @@ pub use crate::check::{
 pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
 pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
 pub use crate::check::{
-    package_alternative, package_constraint, package_guard, package_invariant,
-    package_parameter_constraint, package_parameter_reset, package_part, package_predicate,
-    package_reset, package_resets, package_urgency_operation, package_urgency_when,
-    written_of_pre_state, AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry,
-    GuardEntry, InvariantEntry, PartEntry, PredicateEntry, ResetEntry, ResetsEntry,
-    TimedModelDraft,
+    package_alternative, package_clock_element_binding, package_constraint, package_guard,
+    package_invariant, package_parameter_constraint, package_parameter_reset, package_part,
+    package_predicate, package_reset, package_resets, package_urgency_operation,
+    package_urgency_when, written_of_pre_state, AlternativeEntry, ClockConstraintDraft,
+    ClockFieldDraft, ConstraintEntry, GuardEntry, InvariantEntry, PartEntry, PredicateEntry,
+    ResetEntry, ResetsEntry, TimedModelDraft,
 };
 pub use crate::check::{
     package_probabilistic_model, package_probabilistic_operation, PackageClauseRefusal,

@@ -138,6 +138,16 @@ pub struct InvariantEntry {
     pub facts: InvariantFacts,
 }
 
+/// A live element binding authenticated by an admitted clause's slot terms.
+#[implements("FR-940-AC-6", "FR-230-AC-56")]
+pub fn package_clock_element_binding(
+    name: String,
+    path: Vec<String>,
+    slot: ClockSlotRef,
+) -> ClockElementBinding {
+    construct::clock_element_binding(name, path, slot)
+}
+
 /// A clock constraint whose origin is an admitted package node.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-940-AC-39")]
