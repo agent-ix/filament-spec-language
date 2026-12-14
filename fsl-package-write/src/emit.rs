@@ -6769,8 +6769,7 @@ fn order_dependencies(
     nodes: &mut [CheckedSemanticNodeV2],
     invariant: fn(&'static str) -> EmitRefusal,
 ) -> Result<(), EmitRefusal> {
-    let graph = crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-        .map_err(|_| invariant("the writer's graph ids resolve"))?;
+    let graph = dependency_order_graph(nodes, invariant)?;
     order_dependency_lists(nodes, |id| graph.key(id));
     Ok(())
 }
@@ -6784,11 +6783,19 @@ fn order_source_dependencies(
     nodes: &mut [CheckedSemanticNodeV2],
     invariant: fn(&'static str) -> EmitRefusal,
 ) -> Result<(), EmitRefusal> {
-    crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
-        .map_err(|_| invariant("the writer's graph ids resolve"))?;
+    dependency_order_graph(nodes, invariant)?;
     let mut keys = ids.key_reader();
     order_dependency_lists(nodes, |id| keys.key(id));
     Ok(())
+}
+
+/// Both ordering routes validate own IDs through the same invariant boundary.
+fn dependency_order_graph(
+    nodes: &[CheckedSemanticNodeV2],
+    invariant: fn(&'static str) -> EmitRefusal,
+) -> Result<crate::wire_id::WireGraph, EmitRefusal> {
+    crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        .map_err(|_| invariant("the writer's graph ids resolve"))
 }
 
 #[implements("FSpec-FR-322-AC-266")]
