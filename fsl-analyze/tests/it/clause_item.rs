@@ -31,6 +31,85 @@ fn output_admission() -> fsl_foundation::budget::OutputAdmission {
     crate::analyze_cli_support::output_admission_for_limits(&limits)
 }
 
+#[test]
+#[trace("FR-1051-AC-43", "FR-640-AC-3")]
+fn clock_preflight_binds_the_complete_selected_declarations_rows() {
+    let world = World::new(
+        model_world::counter(),
+        CONTRACT,
+        "filament.temporal.event-position.false-extension/v1",
+        &[Clause {
+            activation: "on origin",
+            formula: "always[0, 1] holds(c.value >= 0)",
+        }],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    );
+    let node = &world.package.checked().temporal_clauses()[0];
+    let claim = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
+    let facts = world
+        .package
+        .checker_record()
+        .temporal_clause_facts_of(node)
+        .unwrap();
+    let row = fsl_package::temporal_clock_selection(
+        world.package.checker_record().source().clone(),
+        facts.span(),
+        fsl_package::ClockConfiguration::EventPosition {
+            sequence_authority: "events".into(),
+        },
+    );
+    let native = world.subject(&["c"], crate::counter::UNLIMITED);
+    let selected = fsl_analyze::analyze::checked_model_subject(&native).unwrap();
+    let item = fsl_replay::CheckItem::Clause { claim: &claim };
+    let check = |rows: Vec<fsl_package_base::TemporalClockSelection>| {
+        fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
+            &selected,
+            item,
+            std::slice::from_ref(&row),
+            &fsl_replay::SettlementClockSelection::Configured(rows),
+        )
+    };
+    check(vec![row.clone()]).expect("the original configured source reading is admitted");
+    assert!(
+        check(Vec::new()).is_err(),
+        "required configuration is not an empty selection"
+    );
+    assert!(
+        check(vec![row.clone(), row.clone()]).is_err(),
+        "duplicate declaration rows refuse"
+    );
+    for changed in ["source", "span", "trace", "definition", "clock"] {
+        let mut wrong = row.clone();
+        match changed {
+            "source" => {
+                wrong.source =
+                    fsl_foundation::source::provenance::RawSourceRef::new("foreign", "source")
+                        .unwrap()
+            }
+            "span" => wrong.declaration_span.start += 1,
+            "trace" => wrong.trace = Some("foreign".into()),
+            "definition" => wrong.definition.identity = "foreign-profile".into(),
+            "clock" => {
+                wrong.clock = fsl_package::ClockConfiguration::EventPosition {
+                    sequence_authority: "different-events".into(),
+                }
+            }
+            _ => unreachable!(),
+        }
+        assert!(check(vec![wrong]).is_err(), "{changed}");
+    }
+    assert!(
+        fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
+            &selected,
+            item,
+            &[],
+            &fsl_replay::SettlementClockSelection::RetainedNative,
+        )
+        .is_err(),
+        "a configuration-required declaration cannot select retained native emptiness"
+    );
+}
+
 trait ReplayWithFixtureOutput {
     fn replay_with_fixture_output(
         &self,

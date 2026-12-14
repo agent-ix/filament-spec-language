@@ -233,14 +233,34 @@ pub(crate) fn validate_package_clock(
         | TemporalProfile::TimestampedEventFiniteWindow => true,
     };
     if needs_clock {
+        if selections.len() != 1 || selections[0].trace.is_some() {
+            return Err(fail());
+        }
         let binding = view.clock_of(occurrence).ok_or_else(fail)?;
+        let source = package
+            .package()
+            .source_map()
+            .iter()
+            .find(|entry| {
+                entry.node_id == *view.declaration()
+                    && entry.role.as_wire() == claim.origin().role().as_str()
+                    && entry.ordinal == claim.origin().ordinal()
+            })
+            .ok_or_else(fail)?;
         if Some(fsl_package_base::clock_kind(&binding.clock))
             != fsl_package_base::profile_clock_kind(clause.profile())
             || fsl_package_base::clock_configuration_invalid_field(&binding.clock).is_some()
             || view.profile().definition.authority.as_ref() != "agent-ix"
             || view.profile().definition.identity.as_ref() != clause.profile().identity()
             || selections.iter().any(|row| {
-                row.clock != binding.clock || row.definition != view.profile().definition
+                row.clock != binding.clock
+                    || row.definition != view.profile().definition
+                    || !source.regions.iter().any(|region| {
+                        row.source.authority() == region.source.authority.as_ref()
+                            && row.source.identity() == region.source.identity.as_ref()
+                            && u64::try_from(row.declaration_span.start).ok() == Some(region.start)
+                            && u64::try_from(row.declaration_span.end).ok() == Some(region.end)
+                    })
             })
         {
             return Err(fail());
