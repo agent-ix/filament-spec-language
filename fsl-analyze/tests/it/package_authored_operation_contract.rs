@@ -446,7 +446,7 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
         };
         let world = World::with_profiles(config_version(),
             "profile m = \"filament.model.complete/v1\";\n",
-            &format!("{CONFIG_CONTRACT}\npost Bounded using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber >= 0 }}\npost Sibling using v on Config::ConfigVersion::attemptUpdate {{ true }}\nabstraction A using v {{ {object}\n{population}\noperation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n}}"),
+            &format!("{CONFIG_CONTRACT}\nbound HistoryBound on Config::config_history [1]\npost Bounded using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber >= 0 }}\npost Sibling using v on Config::ConfigVersion::attemptUpdate {{ true }}\nabstraction A using v {{ {object}\n{population}\noperation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n}}"),
             &[&[("a", &[("versionNumber", 0)])]],
         );
         let ws = Workspace::new(&format!(
@@ -463,7 +463,18 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
             json!({"items":[{"claim":"Bounded", "kind":"operation-contract"}, {"claim":"Sibling", "kind":"operation-contract"}]}),
         );
         let source = analyze(&path);
-        let package = crate::package_protocol_forms::package_without_sources(&ws, &path);
+        let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let (members, _) = package_selection(&ws, &request["request"]);
+        std::fs::remove_file(ws.path("program.fsl")).unwrap();
+        std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+        let package = analyze(
+            &ws.write(
+                "package.json",
+                json!({"format":"native-analyze/1", "request":members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
         assert_eq!(package.exit, source.exit, "{}", package.document());
         for index in 0..2 {
             assert_eq!(
@@ -477,7 +488,7 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
         if missing.is_empty() {
             assert_eq!(label(&item), "unsupported", "{item}");
             assert_eq!(
-                item["record"]["reason"], "no-implementation-engine",
+                item["record"]["cause"]["refusal"], "no-implementation-engine",
                 "{item}"
             );
         } else {
@@ -504,7 +515,7 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
             "the bound sibling is unaffected: {sibling}"
         );
         assert_eq!(
-            sibling["record"]["reason"], "no-implementation-engine",
+            sibling["record"]["cause"]["refusal"], "no-implementation-engine",
             "{sibling}"
         );
     }

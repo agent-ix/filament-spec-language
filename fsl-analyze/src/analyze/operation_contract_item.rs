@@ -183,10 +183,7 @@ pub(crate) fn package_step_relation_item<'a>(
             let selected = match selection {
                 Ok(claim) => claim,
                 Err(ContractSelection::NoForm) => return EngineReport::Refused(invalid_input()),
-                Err(ContractSelection::Unbound(element)) => {
-                    return EngineReport::Refused(unbound_input(element));
-                }
-                Err(ContractSelection::MissingNode) => {
+                Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
                     return EngineReport::Refused(incomplete_input());
                 }
                 Err(ContractSelection::Fault(fault)) => {
@@ -235,10 +232,7 @@ pub(crate) fn package_simulation_item<'a>(
             let selected = match selection {
                 Ok(claim) => claim,
                 Err(ContractSelection::NoForm) => return EngineReport::Refused(invalid_input()),
-                Err(ContractSelection::Unbound(element)) => {
-                    return EngineReport::Refused(unbound_input(element));
-                }
-                Err(ContractSelection::MissingNode) => {
+                Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
                     return EngineReport::Refused(incomplete_input());
                 }
                 Err(ContractSelection::Fault(fault)) => {

@@ -395,7 +395,15 @@ fn request_package<'a>(request: &ContractRequest<'a>) -> Option<&'a CheckedPacka
 #[implements("FR-940-AC-28", "FR-940-AC-33")]
 fn authenticate_claim(request: &ContractRequest<'_>) -> Result<(), ContractRefusal> {
     let selected = if let Some(package) = request_package(request) {
-        select_contract(package, request.claim.claim())
+        let owner = request
+            .subject
+            .input
+            .source_package()
+            .ok_or(ContractRefusal::Admission)?;
+        if !std::ptr::eq(owner, package) {
+            return Err(ContractRefusal::Admission);
+        }
+        select_contract(owner, request.claim.claim())
     } else if matches!(request.input, Some(ContractInput::Simulation(_))) {
         // Generated simulation rows retain their separately admitted refinement input.
         return Ok(());
