@@ -1338,8 +1338,13 @@ mod tests {
             .any(|node| node.node_id == nodes[97].node_id));
         let with_family = mapped_for(&admitted, "UnrelatedSubject");
         let without_family = mapped_for(&legacy, "UnrelatedSubject");
-        assert_same_family_mapping(&with_family, &without_family);
-        let mapped = mapped_for(&legacy, "Clause0");
+        assert_same_family_mapping(&with_family, &without_family, &admitted, &legacy);
+        let unrelated_legacy = fsl_package::test_support::admitted_fixture_bytes(
+            "fixtures/positive-all-families.json",
+            include_bytes!("../../tests/fixtures/guard-families-unrelated-legacy.canonical.json"),
+        )
+        .unwrap();
+        let mapped = mapped_for(&unrelated_legacy, "Clause0");
         let Mapped::Assembled {
             unlowered: Some(unrelated),
             ..
@@ -1353,13 +1358,18 @@ mod tests {
         assert_eq!(
             unrelated.node,
             fsl_replay::shared_wire::node_id_text::node_text(
-                &admitted.resolved_graph().nodes[27].node_id
+                &unrelated_legacy.resolved_graph().nodes[27].node_id
             )
             .unwrap()
         );
     }
 
-    fn assert_same_family_mapping(left: &Mapped, right: &Mapped) {
+    fn assert_same_family_mapping(
+        left: &Mapped,
+        right: &Mapped,
+        left_package: &CheckedPackageV2,
+        right_package: &CheckedPackageV2,
+    ) {
         let (
             Mapped::Assembled {
                 text: lt,
@@ -1391,7 +1401,6 @@ mod tests {
                 &lu.obligation,
                 &lu.construct,
                 &lu.detail,
-                &lu.node,
                 &lu.locus,
                 lu.fault
             ),
@@ -1399,14 +1408,45 @@ mod tests {
                 &ru.obligation,
                 &ru.construct,
                 &ru.detail,
-                &ru.node,
                 &ru.locus,
                 ru.fault
             )
         );
+        assert_eq!(
+            gadget_clause_key(left_package, &lu.node),
+            gadget_clause_key(right_package, &ru.node),
+            "the exact native node fields resolve to the same structural clause key"
+        );
         assert_eq!(lu.obligation, "UnrelatedSubject");
-        assert_eq!(lu.construct, "value/parameter");
-        assert!(lu.detail.contains("no object type"));
+        assert_eq!(lu.construct, "temporal/temporal_clause");
+        assert!(lu.detail.contains("outside the supported infinite-trace"));
+    }
+
+    fn gadget_clause_key(package: &CheckedPackageV2, native_node: &str) -> NodeKey {
+        let graph = Graph::new(package).unwrap();
+        let id: Value = serde_json::from_str(native_node).unwrap();
+        let position = graph
+            .position_of(&id)
+            .expect("the reported native node exists unchanged");
+        let clauses = package_clauses(package).unwrap();
+        let clause = clauses
+            .iter()
+            .find(|clause| clause.name == "UnrelatedSubject")
+            .unwrap();
+        let key = clause.obligation.as_ref().unwrap();
+        assert_eq!(graph.by_key.get(key), Some(&position));
+        let body = serde_json::to_value(&graph.node(position).body).unwrap();
+        let over = graph.position_of(&body["arguments"][0]["target"]).unwrap();
+        let ty = graph.position(&graph.node(over).semantic_type).unwrap();
+        let reference = serde_json::to_value(&graph.node(ty).body).unwrap();
+        let subject = graph
+            .position_of(&reference["members"][0]["target"])
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&graph.node(subject).node_id).unwrap()["path"],
+            json!(["model", "object_type", "ix://acme/orders/Gadget"])
+        );
+        key.clone()
     }
 
     #[test]

@@ -155,21 +155,41 @@ fn guard_families_reader_preserves_authored_scopes_and_refusals() {
                 family.binders,
                 vec![admitted.resolved_graph().nodes[66].node_id.clone()]
             );
-            assert_eq!(
-                family.quantifier,
-                if case["subject"] == "some"
-                    || case["subject"] == "two-families-some-each"
-                    || case["subject"] == "two-families-some-some"
-                {
-                    super::super::CheckedGuardQuantifier::Some
-                } else {
-                    super::super::CheckedGuardQuantifier::Each
+            use crate::CheckedGuardQuantifier::{Each, Some as SomeSlot};
+            let expected: &[crate::CheckedGuardQuantifier] = match case["id"].as_str().unwrap() {
+                "GF-R01" | "GF-R03" => &[Each],
+                "GF-R02" => &[SomeSlot],
+                "GF-R04" | "GF-R17" => &[Each, Each],
+                "GF-R05" => &[Each, SomeSlot],
+                "GF-R18" => &[Each, Each, Each, Each],
+                "GF-R19" => &[Each, SomeSlot, Each, Each],
+                "GF-R20" => &[Each, Each, Each, SomeSlot],
+                "GF-R21" => &[Each, SomeSlot, Each, SomeSlot],
+                _ => panic!("unnamed authored quantifiers: {}", case["id"]),
+            };
+            let mut scopes: Vec<_> = guard.parts[0].families.iter().rev().collect();
+            let mut quantifiers = Vec::new();
+            while let Some(scope) = scopes.pop() {
+                quantifiers.push(scope.quantifier);
+                for part in scope.parts.iter().rev() {
+                    scopes.extend(part.families.iter().rev());
                 }
+            }
+            assert_eq!(quantifiers, expected, "{} outer/inner scopes", case["id"]);
+            let predicate = serde_json::to_value(&admitted.resolved_graph().nodes[4].body).unwrap();
+            assert_eq!(predicate["term"], "reference");
+            assert_eq!(
+                predicate["target"],
+                serde_json::to_value(&admitted.resolved_graph().nodes[3].node_id).unwrap()
             );
+            let literal = serde_json::to_value(&admitted.resolved_graph().nodes[3].body).unwrap();
+            assert_eq!(literal["value_kind"], "boolean");
+            assert_eq!(literal["value"], true);
             let mut pending = vec![&guard.parts[0]];
             let mut family_count = 0;
             let mut constraints = 0;
             while let Some(part) = pending.pop() {
+                assert_eq!(part.predicate, admitted.resolved_graph().nodes[4].node_id);
                 constraints += part.constraints.len();
                 family_count += part.families.len();
                 for family in &part.families {
@@ -273,20 +293,18 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
     let Read::Verified { admitted, .. } = outcome else {
         panic!("legacy fixture admits: {outcome:?}")
     };
-    let root = admitted
+    let first = admitted
         .resolved_graph()
         .nodes
         .iter()
-        .find(|node| {
-            node.node_tag.as_ref() == "timed_model" && node.semantic_form.as_ref() == "timed_model"
-        })
+        .find(|node| node.node_tag.as_ref() == "timed_model")
         .unwrap();
     assert_eq!(
         crate::BarePackage::new(&admitted)
             .direct_dense_tables(&state)
             .unwrap_err(),
-        crate::BareTimedModelFailure::Unread(root.node_id.clone()),
-        "without family scopes, the legacy root retains its original unread refusal"
+        crate::BareTimedModelFailure::Unread(first.node_id.clone()),
+        "without family scopes, the original first timed-node refusal is retained"
     );
 }
 
