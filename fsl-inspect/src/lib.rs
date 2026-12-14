@@ -285,10 +285,7 @@ pub fn inspect_node<'a>(
         }));
     };
     if emission.omitted().iter().any(|omitted| {
-        id_names_key(
-            fsl_package_base::internal::omitted_node_fields(omitted).0,
-            node_key,
-        )
+        id_names_key(&omitted.node, node_key)
     }) {
         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
             selector: node_key.to_string(),
