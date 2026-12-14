@@ -100,6 +100,8 @@ pub struct Judged {
 /// a transition identity and the post-state it reached stand for.
 #[derive(Clone, Debug)]
 pub struct ResolvedStep {
+    /// Checked operation applied even when a protocol node overrides the step row.
+    pub operation: DeclarationKey,
     /// The receiver, an object of the pre-state.
     pub receiver: ObjectReference,
     /// The arguments, in declaration order.
@@ -204,6 +206,7 @@ impl ModelSystem<'_> {
                 }
                 let result = self.result_of(application, post)?;
                 return Ok(result.map(|result| ResolvedStep {
+                    operation: application.key.clone(),
                     receiver: row.reference.clone(),
                     arguments: args.into_iter().map(|(_, value)| value).collect(),
                     result,
