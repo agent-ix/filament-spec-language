@@ -130,14 +130,10 @@ fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityPr
         simulation.input.source.expect("a source-route subject"),
         ProbabilitySubjectInput {
             packages: simulation.packages,
-            normalization: simulation.normalization,
             snapshots: simulation.snapshots,
             initial: simulation.initial,
             universes: simulation.universes,
-            observation: simulation.observation,
-            expansion: simulation.expansion,
-            meter: simulation.meter,
-            emit: simulation.emit,
+            limits: simulation.limits,
         },
         &Cancel::new(),
     )

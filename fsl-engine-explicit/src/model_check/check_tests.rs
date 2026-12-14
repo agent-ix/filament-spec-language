@@ -264,7 +264,7 @@ mod worker_determinism_tests {
             &["a", "b", "c", "d"],
             counter::UNLIMITED,
         );
-        subject.simulation.expansion.max_candidates = max_candidates;
+        subject.simulation.limits.expansion.max_candidates = max_candidates;
         let cancel = Cancel::new();
         let worker_hook = hook(workers > 1, cancel_after_merged);
         WORKER_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&worker_hook)));

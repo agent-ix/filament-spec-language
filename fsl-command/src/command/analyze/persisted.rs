@@ -1429,9 +1429,9 @@ impl<'a> AnalyzeReadContext<'a> {
             .collect();
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: self.inputs.limits.accounting.work_units,
+                work_units: self.inputs.limits.subject.meter.work_units,
                 output_bytes: fsl_package_base::internal::emit_limit_values(
-                    &self.inputs.limits.emit,
+                    &self.inputs.limits.subject.emit,
                 )
                 .0,
             },
@@ -1507,7 +1507,9 @@ impl<'a> AnalyzeReadContext<'a> {
                 .map_err(|error| AnalyzeReadError::PackageTarget(Box::new(error)))?
             }
         }
-        .with_limits(fsl_replay::AccountingLimits(self.inputs.limits.accounting));
+        .with_limits(fsl_replay::AccountingLimits(
+            self.inputs.limits.subject.meter,
+        ));
         let found = item
             .counterexample
             .as_ref()

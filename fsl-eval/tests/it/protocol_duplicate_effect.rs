@@ -231,10 +231,8 @@ fn reachable_for_protocol(
         node: tc1070::model::id("nodes"),
     };
     let request = ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&package),
         packages: &packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![initial],
         universes: vec![PopulationUniverse {
@@ -245,11 +243,15 @@ fn reachable_for_protocol(
                 vec!["node-1".to_owned()]
             },
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100_000,
+            },
+            meter: METER,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: METER,
     };
     let model = ModelSystem::new(request.clone()).expect("model subject built");
     let checked = package

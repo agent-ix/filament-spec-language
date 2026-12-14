@@ -530,7 +530,7 @@ fn the_open_field_assignments_count_against_the_candidate_bound() {
     let unit = Unit::coin(1);
     let world = unit.world(&coin_refines(""));
     let mut concrete = world.concrete_request(UNLIMITED);
-    concrete.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 };
+    concrete.limits.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 };
     let RefinementOutcome { safety, liveness } = check_refinement(
         RefinementCheckRequest {
             fingerprint: None,

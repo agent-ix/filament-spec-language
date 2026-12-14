@@ -49,8 +49,8 @@ pub fn serve_request(
     cancel: &Cancel,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     let simulation = &request.subject.simulation;
-    let expansion = simulation.expansion;
-    let meter = simulation.meter;
+    let expansion = simulation.limits.expansion;
+    let meter = simulation.limits.meter;
     match check_statistical(request, cancel) {
         Ok(outcome) => settle_statistical(
             outcome,

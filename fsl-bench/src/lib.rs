@@ -53,7 +53,7 @@ pub mod counters;
 pub mod deep_input;
 pub mod eval_checked;
 pub mod format_idempotent;
-#[cfg(any(feature = "grammar-generator", test))]
+#[cfg(any(feature = "test-support", test))]
 pub mod grammar_generator;
 pub mod kernel;
 pub mod mc;
@@ -64,10 +64,16 @@ pub mod parse;
 pub mod parse_bytes;
 #[cfg(feature = "property-generators")]
 pub mod prop;
+// Fuzz-only harness: the `protocol_source` fuzz target and `fsl-replay`'s
+// protocol round-trip tests enable it through `test-support`.
+#[cfg(any(feature = "test-support", test))]
 pub mod protocol_source;
 pub mod recursion;
 pub mod request_intake;
 pub mod rss;
+// Fuzz-only harness: the `snapshot_json` fuzz target enables it through
+// `test-support`.
+#[cfg(any(feature = "test-support", test))]
 pub mod snapshot_json;
 pub mod temporal_trace;
 pub mod text_cluster;

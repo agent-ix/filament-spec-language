@@ -4,9 +4,7 @@
 pub use fsl_replay_base::limits::statistical_limits::{
     StatisticalLimit, StatisticalLimits, TimedSampling,
 };
-pub use fsl_replay_base::model_check::bound::verdict::{
-    BoundComparison, Decision, SampledUndefined, UndecidedCause,
-};
+pub use fsl_replay_base::model_check::bound::verdict::{BoundComparison, UndecidedCause};
 pub use fsl_replay_base::result::terminal_data::{IdleTailReason, IdleTailUndecided};
 pub use fsl_replay_base::statistical::claim::{
     ClaimForm, Coverage, MeasureHorizon, MeasureValue, StatisticalMethod, VerdictBound,
@@ -22,6 +20,7 @@ pub use fsl_replay_base::statistical::verdict::{
 pub use fsl_replay_base::statistical::vocabulary::{
     OnEachRead, StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
 };
+pub use fsl_replay_base::statistical::{Decision, SampledUndefined};
 pub use fsl_replay_engine::statistical::{
     read_statistical_verdict, replay_sampled_witness, sampled_witness_counterexample,
     verify_statistical_result_bound, RecordedReading, SampledParity, SampledWitnessRefusal,

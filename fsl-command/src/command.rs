@@ -30,6 +30,8 @@ mod replay;
 mod requirements;
 mod settle;
 mod synthesis;
+mod version_op;
+pub use version_op::{version, VersionOutput, VersionRefusal, VersionRequest};
 mod tl;
 mod transfer;
 mod wire;
@@ -3065,9 +3067,7 @@ fn run_configured(
                 {
                     return Ok((Some(result), engines));
                 }
-                if let Some(result) = version_argv(bytes, overrides)? {
-                    Ok((Some(result), engines))
-                } else if let Some(result) = check_argv(directory, bytes, overrides)? {
+                if let Some(result) = check_argv(directory, bytes, overrides)? {
                     Ok((Some(result), engines))
                 } else if let Some(result) = synthesis::run_bytes(
                     directory,
@@ -3149,7 +3149,7 @@ fn run_extracted_clause_bytes(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: request.accounting.work_units,
             output_bytes: fsl_package_base::internal::emit_limit_values(
-                &overrides::item_limits(overrides).emit,
+                &overrides::item_limits(overrides).subject.emit,
             )
             .0,
         },
@@ -3161,99 +3161,6 @@ fn run_extracted_clause_bytes(
         })?;
     output::clause_report_with_extraction(report, &selection, extraction, &map, &mut output_owner)
         .map(Some)
-}
-
-/// FR-661: handle the driver's in-process `version` invocation used by the
-/// command harness. The binary driver owns argv parsing at its process
-/// boundary; this entry accepts the exact JSON adapter shape used by FSL's
-/// tests and returns the same inventory document.
-#[ix_trace_rs::string_edge]
-fn version_argv(bytes: &[u8], overrides: &RequestOverrides<'_>) -> Result<Option<RunResult>> {
-    let value: serde_json::Value = match serde_json::from_slice(bytes) {
-        Ok(value) => value,
-        Err(_) => return Ok(None),
-    };
-    let Some(arguments) = value.get("argv") else {
-        return Ok(None);
-    };
-    let arguments: Vec<&str> = arguments
-        .as_array()
-        .ok_or_else(|| RunCause::ClauseRequest {
-            member: "argv".to_owned(),
-            reason: "expected an array of strings".to_owned(),
-        })?
-        .iter()
-        .map(|argument| {
-            argument.as_str().ok_or_else(|| RunCause::ClauseRequest {
-                member: "argv".to_owned(),
-                reason: "expected an array of strings".to_owned(),
-            })
-        })
-        .collect::<Result<_>>()?;
-    if arguments.first().copied() != Some("version") {
-        return Ok(None);
-    }
-    overrides::admit(overrides::RunRoute::Version, overrides)?;
-
-    let lists = ["editions", "profiles", "families", "features", "consumers"];
-    let mut format = None;
-    let mut kind = None;
-    let mut index = 1;
-    while index < arguments.len() {
-        let Some(member) = arguments.get(index).copied() else {
-            break;
-        };
-        let next = arguments.get(index + 1).copied();
-        match member {
-            "--format" if format.is_none() && next.is_some() => {
-                format = next;
-                index += 2;
-            }
-            "--kind" if kind.is_none() && next.is_some() => {
-                kind = next;
-                index += 2;
-            }
-            member => {
-                return Err(RunCause::ClauseRequest {
-                    member: member.to_owned(),
-                    reason:
-                        "version accepts --format json and --kind followed by one inventory list"
-                            .to_owned(),
-                });
-            }
-        }
-    }
-    if format.is_some_and(|format| format != "json") {
-        return Err(RunCause::ClauseRequest {
-            member: "format".to_owned(),
-            reason: "version supports only json".to_owned(),
-        });
-    }
-    if let Some(kind) = kind {
-        if !lists.contains(&kind) {
-            return Err(RunCause::ClauseRequest {
-                member: kind.to_owned(),
-                reason: format!(
-                    "unknown inventory list; expected one of {}",
-                    lists.join(", ")
-                ),
-            });
-        }
-    }
-
-    let inventory = fsl_replay::build_inventory(&fsl_route::Registry::new());
-    let mut document = serde_json::to_value(inventory).map_err(RunCause::Output)?;
-    if let Some(kind) = kind {
-        let object = document.as_object_mut().ok_or(RunCause::AnalyzeFault)?;
-        object.retain(|name, _| name == "application" || name == "format" || name == kind);
-    }
-    Ok(Some(RunResult {
-        exit_code: 0,
-        value: NativeResult::version_document(document),
-        outcome: None,
-        requirements: None,
-        sources: crate::Sources::default(),
-    }))
 }
 
 #[derive(serde::Deserialize)]
@@ -3409,11 +3316,13 @@ fn check_argv(
                 "requires --root and --alias and cannot be combined with --markdown or --extensions",
             ));
         };
-        return check_fences(directory, root, alias, &module_roots, &positionals).map(|mut result| {
-            // Keep the argument document on the native-run wire result path.
-            result.outcome = None;
-            Some(result)
-        });
+        return check_fences(directory, root, alias, &module_roots, &positionals).map(
+            |mut result| {
+                // Keep the argument document on the native-run wire result path.
+                result.outcome = None;
+                Some(result)
+            },
+        );
     }
     if inventory_root.is_some() || fence_alias.is_some() || !module_roots.is_empty() {
         return Err(check_option_refusal(
@@ -4722,7 +4631,10 @@ fn require_native_header(source: &Source) -> Result<()> {
         }
     }
     if let Some(declared) = fsl_cst::declared_edition(source.text()) {
-        if declared.edition != fsl_cst::EDITION {
+        if !fsl_cst::EDITIONS
+            .iter()
+            .any(|edition| *edition == declared.edition)
+        {
             return Err(RunCause::Native(fsl_foundation::diagnostic::error(
                 source,
                 Code::UnknownEdition,
@@ -4733,7 +4645,7 @@ fn require_native_header(source: &Source) -> Result<()> {
                     "{} declares edition {:?}; this command reads {:?}",
                     source.path(),
                     declared.edition,
-                    fsl_cst::EDITION
+                    fsl_cst::EDITIONS.join(", ")
                 ),
             )));
         }
@@ -6318,7 +6230,7 @@ fn prepare_lowering(
         source: text,
         sources,
         emit_output_bytes: fsl_package_base::internal::emit_limit_values(
-            &overrides::item_limits(overrides).emit,
+            &overrides::item_limits(overrides).subject.emit,
         )
         .0,
     })))
@@ -6445,7 +6357,7 @@ fn prepare_complete_run(
         return Ok(PreparedRun::Clause(Box::new(PreparedClauseRun {
             work_units: request.accounting.work_units,
             emit_output_bytes: fsl_package_base::internal::emit_limit_values(
-                &overrides::item_limits(overrides).emit,
+                &overrides::item_limits(overrides).subject.emit,
             )
             .0,
             request: Box::new(request),
@@ -7619,7 +7531,10 @@ mod filament_fence_route_tests {
         let authored = fs::read_to_string(&account)
             .expect("authored artifact")
             .replace("## Notes", "## Invariants")
-            .replace("```text\nplain explanatory text", "```filament\nself.account_id > 0");
+            .replace(
+                "```text\nplain explanatory text",
+                "```filament\nself.account_id > 0",
+            );
         fs::write(&account, authored).expect("positive Filament clause");
         let result = check_argv(
             root,
@@ -7628,7 +7543,10 @@ mod filament_fence_route_tests {
         )
         .expect("fence command parses")
         .expect("the named artifact's Filament clause checks");
-        assert!(result.outcome.is_none(), "argv uses its existing wire-result carrier");
+        assert!(
+            result.outcome.is_none(),
+            "argv uses its existing wire-result carrier"
+        );
         let document = serde_json::to_value(result.value).expect("outcome JSON");
         let items = document["items"].as_array().expect("fence report items");
         let [item] = items.as_slice() else {
@@ -7640,12 +7558,17 @@ mod filament_fence_route_tests {
         let direct = check_fences(root, &root_arg, "Accounts", &[MODULE], &artifacts)
             .expect("same inventory through the direct entry");
         let outcome = direct.outcome.as_ref().expect("typed Check outcome");
-        assert_eq!(crate::outcome_format::outcome_document_value(outcome).unwrap(), document);
+        assert_eq!(
+            crate::outcome_format::outcome_document_value(outcome).unwrap(),
+            document
+        );
         assert_eq!(serde_json::to_value(direct.value).unwrap(), document);
         for (modules, paths) in [(&[MODULE][..], &[][..]), (&[][..], &artifacts[..])] {
             let failure = check_fences(root, &root_arg, "Accounts", modules, paths)
                 .expect_err("an empty inventory argument is refused");
-            assert!(matches!(failure, RunCause::ClauseRequest { member, .. } if member == "--fences"));
+            assert!(
+                matches!(failure, RunCause::ClauseRequest { member, .. } if member == "--fences")
+            );
         }
         let invalid = fs::read_to_string(&account)
             .expect("authored artifact")
@@ -7654,7 +7577,10 @@ mod filament_fence_route_tests {
         let refused = check_fences(root, &root_arg, "Accounts", &[MODULE], &artifacts)
             .expect("inventory refusal is a check outcome");
         let outcome = refused.outcome.as_ref().expect("typed inventory refusal");
-        assert_eq!(outcome.category(), filament_semantic_value::catalog::Category::Refusal);
+        assert_eq!(
+            outcome.category(),
+            filament_semantic_value::catalog::Category::Refusal
+        );
         assert_eq!(
             crate::outcome_format::outcome_document_value(outcome).unwrap(),
             serde_json::to_value(refused.value).unwrap()

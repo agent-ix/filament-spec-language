@@ -16,7 +16,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     assert_general_metadata(&source_proof);
     assert_eq!(source_proof["objective"]["timed"]["scale"], "2");
     let original = world.request();
-    assert_eq!(original.meter, timed_world::METER);
+    assert_eq!(original.limits.meter, timed_world::METER);
     let emission = fsl_package::emit(
         &world.package,
         &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
@@ -46,7 +46,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let owner = PackageModelInput::of_with_native_budget(
         &bare,
         original.packages,
-        original.normalization,
+        original.limits.normalization,
         &mut native,
     )
     .expect("the original package tables prepare once");
@@ -91,7 +91,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let mut simulation = world.request();
     simulation.input = input;
     assert_eq!(
-        simulation.meter, original.meter,
+        simulation.limits.meter, original.limits.meter,
         "the caller's original scalar allowance is retained"
     );
     let request = ProductRequest {
@@ -129,7 +129,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
         claims,
         &identity,
         &serde_json::to_vec(&proof).expect("the producer's candidate bytes"),
-        fsl_replay::ProbabilityDocumentLimits::for_exact(&limits, original.meter),
+        fsl_replay::ProbabilityDocumentLimits::for_exact(&limits, original.limits.meter),
         &Cancel::new(),
     );
     assert!(

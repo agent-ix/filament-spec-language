@@ -203,7 +203,7 @@ fn request_proved_over(
         occurrence.clone(),
         occurrence.node().clone(),
         Vec::new(),
-        simulation.meter,
+        simulation.limits.meter,
         Vec::new(),
         fsl_foundation::BackendId::new("fsl-en-1"),
         crate::fixture_ids::evidence_document(&world.package, simulation.clone(), claim, &payload),
@@ -216,13 +216,13 @@ fn request_proved_over(
     );
     wire.obligation_identity = obligation;
     wire.backend = "fsl-en-1".to_owned();
-    wire.accounting_limits = simulation.meter;
+    wire.accounting_limits = simulation.limits.meter;
     wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
     let subject = ModelTraceSubject {
         timed: timing,
         initial: simulation.initial.clone(),
         universes: simulation.universes.clone(),
-        expansion: simulation.expansion,
+        expansion: simulation.limits.expansion,
         stutter_closure: false,
     };
     (wire, subject)

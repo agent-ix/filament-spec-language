@@ -30,7 +30,7 @@ test-support = ["fsl-semantics-model/test-support", "fsl-semantics-library/test-
 # The root crate's `tests/it/family_outcome_layering.rs` (TC-390) asserts it.
 [dependencies]
 allocation-counter = { version = "0.8.1", optional = true }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 fsl-semantics-value = { path = "../fsl-semantics-value" }
 fsl-semantics-model = { path = "../fsl-semantics-model" }
 fsl-semantics-library = { path = "../fsl-semantics-library" }

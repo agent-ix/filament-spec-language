@@ -10,6 +10,7 @@ mod compile_limits;
 #[path = "../../../examples/config-version/spine_corpus.rs"]
 pub mod config_version_spine;
 mod dependency_handoff;
+mod dispatch_field_compare;
 mod diagnostic_message_text;
 mod effect_decision;
 mod emit_checked_v2;
@@ -52,6 +53,7 @@ mod review_process_extraction;
 mod revision_validation;
 mod run_override_routes;
 mod run_requirement_items;
+mod run_text_record_name;
 mod run_text_witness;
 mod runtime_monitor_generation;
 mod selection_text;

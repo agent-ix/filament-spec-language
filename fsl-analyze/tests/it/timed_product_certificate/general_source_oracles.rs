@@ -429,7 +429,7 @@ pub(super) fn general_check(
         &serde_json::to_vec(proof).expect("candidate bytes"),
         fsl_replay::ProbabilityDocumentLimits::for_exact(
             &original.limits,
-            original.subject.simulation.meter,
+            original.subject.simulation.limits.meter,
         ),
         &Cancel::new(),
     )
@@ -661,7 +661,7 @@ fn timed_profile_persistent_offset_replays_both_directional_refutations() {
         let (proof, initial_key) = general_refutation_with_initial_key(&world, name);
         let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
             &original.limits,
-            original.subject.simulation.meter,
+            original.subject.simulation.limits.meter,
         );
         let decoded = fsl_replay::read_general_long_run_probability_certificate(
             &serde_json::to_vec(&proof).expect("retained General envelope"),
@@ -1071,7 +1071,7 @@ fn clock_predicate_general_rejects_a_positive_gain_from_unobserved_waiting() {
         &serde_json::to_vec(&lower).expect("General document"),
         fsl_replay::ProbabilityDocumentLimits::for_exact(
             &original.limits,
-            original.subject.simulation.meter,
+            original.subject.simulation.limits.meter,
         ),
         &Cancel::new(),
     )
@@ -1129,7 +1129,7 @@ fn timer_return_general_certifies_unit_initial_envelope_through_observing_cover(
     let original = request(&world, "Upper");
     let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &original.limits,
-        original.subject.simulation.meter,
+        original.subject.simulation.limits.meter,
     );
     let honest = read_general_long_run_probability_certificate(
         &serde_json::to_vec(&proof).expect("retained General envelope document"),
@@ -1540,7 +1540,7 @@ fn general_each_reset_rows_keep_both_original_roots_after_waiting_histories_conv
     let identity = claim_identity(original.claim).unwrap();
     let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &original.limits,
-        original.subject.simulation.meter,
+        original.subject.simulation.limits.meter,
     );
     let engines = Engines::fsl().unwrap();
     let analysis_request = original;

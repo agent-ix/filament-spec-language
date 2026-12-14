@@ -54,6 +54,7 @@ protocol Frames using p over (c: M::Cell) on origin {
             crate::simulation::model::ModelCheckInput::source(package),
             100,
         )
+        .limits
         .meter;
     // This checked literal reads no argument and creates no copied input
     // Value/type/node payload. It isolates the private log/annotation choice.
@@ -202,6 +203,7 @@ fn private_diagnostic_decimal_keeps_native_value_and_ordinary_loss_log() {
             crate::simulation::model::ModelCheckInput::source(package),
             100,
         )
+        .limits
         .meter;
     let mut ordinary_meter = Meter::new(limits);
     let ordinary = super::super::evaluate_protocol_slot(
@@ -292,6 +294,7 @@ fn a_disabled_private_loss_log_does_not_call_the_native_loss_copy() {
             crate::simulation::model::ModelCheckInput::source(package),
             100,
         )
+        .limits
         .meter;
     let ordinary = super::super::evaluate_protocol_slot(
         package,

@@ -976,8 +976,8 @@ pub(super) fn run_in_scope(
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
-        meter: &simulation.meter,
+        expansion: simulation.limits.expansion,
+        meter: &simulation.limits.meter,
     };
     let unavailable = || {
         settled(
@@ -1005,7 +1005,8 @@ pub(super) fn run_in_scope(
     ) {
         return unavailable();
     }
-    let document_limits = ProbabilityDocumentLimits::for_exact(&request.limits, simulation.meter);
+    let document_limits =
+        ProbabilityDocumentLimits::for_exact(&request.limits, simulation.limits.meter);
     let mut candidate = CandidateBudget::new(document_limits, &work, cancel);
     let grid = match kernel::derive_grid(
         &timed,

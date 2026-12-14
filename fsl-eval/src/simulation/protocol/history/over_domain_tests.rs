@@ -199,16 +199,18 @@ fn fixture_source_using_snapshot(
     let request = ModelSimulationRequest {
         input: ModelCheckInput::source(&source),
         packages: models,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![initial],
         universes: universes(&population),
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100,
+        limits: crate::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100,
+            },
+            meter: LIMITS,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: LIMITS,
-        emit: fsl_package::EmitLimits::fixture(),
     };
     let original_protocol = source
         .checked()

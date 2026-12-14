@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Grammar-derived source inputs for downstream property tests.
 //!
-//! This module is available with `grammar-generator`, which `test-support`
-//! also enables. It derives complete
+//! This module is available with `test-support`. It derives complete
 //! units directly from the parser's rule table; no parallel grammar is kept.
 
 use std::cmp::Reverse;
@@ -80,7 +79,7 @@ fn targeted_cost(rule: &Rule, normal: &[usize], targeted: &[usize]) -> usize {
 
 /// Production nesting past which input bytes no longer steer a derivation:
 /// deeper productions take their least-cost derivation.
-pub const MAX_STEERED_DEPTH: usize = 64;
+pub(crate) const MAX_STEERED_DEPTH: usize = 64;
 
 /// Rendered tokens past which input bytes no longer steer a derivation, so
 /// steered repetitions cannot multiply the source past a fixed size.

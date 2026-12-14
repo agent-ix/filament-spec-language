@@ -198,6 +198,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
+use fsl_package_base::internal::emit_limit_values;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::key::PopulationKey;
@@ -574,21 +575,14 @@ pub struct ExpansionLimits {
     pub max_candidates: u64,
 }
 
-/// Everything [`ModelSystem::new`] reads (FR-120 "Inputs").
-#[derive(Clone)]
-pub struct ModelSimulationRequest<'a> {
-    /// What the check reads of the S4 package (FR-531, FR-940).
-    pub input: ModelCheckInput<'a>,
-    /// FR-056's package input: domain package bytes by the identity each declares.
-    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+/// The resolved limits a model subject's system runs under (FR-255
+/// "Resolved limit views"): FR-106's normalization and document limits, the
+/// per-expansion candidate bound, the evaluation meter and the emission
+/// ceiling. Every request that runs a model subject carries this one view.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SubjectRunLimits {
     /// The normalization limits FR-106 admission takes.
     pub normalization: ModelNormalizationLimits,
-    /// An FR-106 snapshot provision.
-    pub snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
-    /// The initial states: documents of `snapshots`.
-    pub initial: Vec<DocumentRef>,
-    /// For each simulated population, its finite key set.
-    pub universes: Vec<PopulationUniverse>,
     /// FR-106's document limits.
     pub observation: ObservationLimits,
     /// The per-expansion candidate bound.
@@ -598,6 +592,23 @@ pub struct ModelSimulationRequest<'a> {
     /// The ceiling on the canonical bytes of each package emission the
     /// subject's analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
     pub emit: fsl_package_base::EmitLimits,
+}
+
+/// Everything [`ModelSystem::new`] reads (FR-120 "Inputs").
+#[derive(Clone)]
+pub struct ModelSimulationRequest<'a> {
+    /// What the check reads of the S4 package (FR-531, FR-940).
+    pub input: ModelCheckInput<'a>,
+    /// FR-056's package input: domain package bytes by the identity each declares.
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    /// An FR-106 snapshot provision.
+    pub snapshots: &'a fsl_semantics::model::observation::DocumentProvision,
+    /// The initial states: documents of `snapshots`.
+    pub initial: Vec<DocumentRef>,
+    /// For each simulated population, its finite key set.
+    pub universes: Vec<PopulationUniverse>,
+    /// The limits the subject's model system runs under.
+    pub limits: SubjectRunLimits,
 }
 
 impl<'a> ModelSimulationRequest<'a> {
@@ -2850,7 +2861,7 @@ impl<'a> ModelSystem<'a> {
                     request.input.model_inputs(),
                     request.input.types,
                     request.packages,
-                    request.normalization,
+                    request.limits.normalization,
                 )
             })
             .transpose()?;
@@ -3112,7 +3123,7 @@ impl<'a> ModelSystem<'a> {
         let sources = request.input.source_packages;
         request
             .input
-            .prepare_normalized_models(request.packages, request.normalization)?;
+            .prepare_normalized_models(request.packages, request.limits.normalization)?;
         let others = if skip_other_models {
             Some(StateModel::from_prepared_models(
                 request.input.model_inputs(),
@@ -3168,7 +3179,7 @@ impl<'a> ModelSystem<'a> {
         let (worker_selections, worker_other_populations) =
             worker_selection_inputs(selections, other_models);
         let mut input = request.input;
-        input.prepare_normalized_models(request.packages, request.normalization)?;
+        input.prepare_normalized_models(request.packages, request.limits.normalization)?;
         worker_request.input = input.clone();
         let types = input.types;
         let only = selections.selections();
@@ -3274,12 +3285,12 @@ impl<'a> ModelSystem<'a> {
                     all_models,
                     request.snapshots,
                     document,
-                    request.observation,
+                    request.limits.observation,
                 ),
                 None => model.admit_initial_with_origins(
                     request.snapshots,
                     document,
-                    request.observation,
+                    request.limits.observation,
                 ),
             }?;
             for population in universes.keys() {
@@ -3319,10 +3330,10 @@ impl<'a> ModelSystem<'a> {
                     selections,
                     types,
                     request.packages,
-                    request.normalization,
+                    request.limits.normalization,
                     request.snapshots,
                     reference,
-                    request.observation,
+                    request.limits.observation,
                 )?;
                 for population in &populations {
                     for object in environment
@@ -3547,8 +3558,8 @@ impl<'a> ModelSystem<'a> {
         let system = Self {
             identity: identity_limits(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
-                work_units: worker_request.meter.work_units,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&worker_request.emit).0,
+                work_units: worker_request.limits.meter.work_units,
+                output_bytes: emit_limit_values(&worker_request.limits.emit).0,
             })),
             worker_request,
             worker_selections,
@@ -3583,17 +3594,17 @@ impl<'a> ModelSystem<'a> {
             applications,
             fields,
             populations,
-            limits: request.expansion,
-            meter: request.meter,
+            limits: request.limits.expansion,
+            meter: request.limits.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
             diagnostic_budget: None,
             probability_work,
             probability_admission: std::sync::Mutex::new(None),
             shared_meter: std::sync::Arc::new(std::sync::Mutex::new(filament_exact::Meter::new(
-                request.meter,
+                request.limits.meter,
             ))),
             shared_accounting: std::sync::atomic::AtomicBool::new(false),
-            shared_limits: std::sync::Mutex::new(request.meter),
+            shared_limits: std::sync::Mutex::new(request.limits.meter),
             request_cancel: std::sync::Mutex::new(None),
             footprints: footprints::FootprintCache::default(),
             declaring: std::sync::Mutex::default(),

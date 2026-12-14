@@ -239,7 +239,7 @@ fn settle_model_item_inner(
         replay,
         engines,
     } = item;
-    let retained = engines.item_budget(request.subject.simulation.meter, cancel);
+    let retained = engines.item_budget(request.subject.simulation.limits.meter, cancel);
     let limits = request.limits;
     let constraint = request
         .reductions
@@ -542,7 +542,7 @@ where
         replay,
         engines,
     } = item;
-    let retained = engines.item_budget(request.subject.model.simulation.meter, cancel);
+    let retained = engines.item_budget(request.subject.model.simulation.limits.meter, cancel);
     let limits = request.limits;
     let protocol = request.subject.protocol.clone();
     let input = &request.subject.model.simulation.input;
@@ -875,8 +875,8 @@ pub fn statistical_item<'a>(
         en4::BACKEND_ID,
         move |cancel| {
             let simulation = &request.subject.simulation;
-            let expansion = simulation.expansion;
-            let meter = simulation.meter;
+            let expansion = simulation.limits.expansion;
+            let meter = simulation.limits.meter;
             let sampling_limits = request.limits;
             let sampling_method = request.method;
             match check_statistical_with_references(request, cancel) {

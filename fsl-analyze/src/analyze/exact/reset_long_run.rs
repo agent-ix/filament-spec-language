@@ -41,10 +41,10 @@ pub(super) fn run(
         return broken();
     };
     let simulation = request.subject.simulation.clone();
-    let work = WorkScope::new(simulation.meter);
+    let work = WorkScope::new(simulation.limits.meter);
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
-        meter: &simulation.meter,
+        expansion: simulation.limits.expansion,
+        meter: &simulation.limits.meter,
     };
     let limits = request.limits;
     if claim.activation().is_each()
@@ -76,7 +76,7 @@ pub(super) fn run(
         states: limits.model.limits.max_states,
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
-        accounting: simulation.meter,
+        accounting: simulation.limits.meter,
     };
     let mut candidate = CandidateBudget::new(
         accounting::candidate(accounting, document_limits),

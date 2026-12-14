@@ -2,7 +2,7 @@
 //! One semantic subject admission shared by the public entry and producer.
 
 use super::{selected_subject, CheckedPackage, NodeKey, SubjectBinding, TransferSettlementRefusal};
-use fsl_replay_base::certificate::subject::vocabulary::SubjectRunLimits;
+use fsl_eval::simulation::model::SubjectRunLimits;
 use fsl_replay_base::proof_result::subject_universes::{check_universes, SubjectDocuments};
 use ix_trace_rs::implements;
 
@@ -59,14 +59,10 @@ pub fn admit_transfer_subjects<'s, 'd>(
             let request = fsl_eval::simulation::model::ModelSimulationRequest {
                 input: fsl_eval::simulation::model::ModelCheckInput::source(package),
                 packages: binding.packages,
-                normalization: limits.normalization,
                 snapshots: binding.snapshots,
                 initial: vec![initial.clone()],
                 universes: binding.universes.clone(),
-                observation: limits.observation,
-                expansion: limits.expansion,
-                meter: limits.meter,
-                emit: limits.emit,
+                limits,
             };
             fsl_eval::simulation::model::ModelSystem::over_model(request, model).map_err(
                 |source| TransferSettlementRefusal::Model {

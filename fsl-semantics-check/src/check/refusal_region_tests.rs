@@ -2,7 +2,8 @@
 //! QSL-4601: an S3 refusal whose cause carries the span of the token it
 //! concerns is located there, even when its `location` names no region
 //! (a `verify` plan site, a `synthesis` site), in the unit that declares
-//! the plan or synthesis.
+//! the plan or synthesis. QSL-4609: every span a cause carries resolves
+//! under the unit that owns its location, not the primary unit.
 
 use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -346,4 +347,134 @@ fn a_missing_name_outside_a_plan_site_stays_unlocated() {
         };
         assert_eq!(regions.refusal_region(&refusal), None, "{refusal:?}");
     }
+}
+
+/// `range` and its source are `owner`'s bytes `expected` in the owning
+/// unit, for each assembly order [`two_unit_refusals`] tries; `cause`
+/// names the refusal expected.
+fn assert_located_in_owner(
+    owner: &str,
+    other: &str,
+    expected: (usize, usize),
+    cause: impl Fn(&CheckCause) -> bool,
+) {
+    for (refusal, range, source, owned) in two_unit_refusals(owner, other) {
+        assert!(cause(refusal.cause.as_ref()), "{refusal:?}");
+        assert_eq!(range, Some(expected), "{refusal:?}");
+        assert_eq!(source, Some(owned), "{refusal:?}");
+    }
+}
+
+/// FR-754-AC-2 (QSL-4609): a `synthesis` declared in another unit than the
+/// package's primary one whose domain has no finite bound is refused at
+/// its domain name in its own unit.
+#[trace("FR-754-AC-2")]
+#[test]
+fn an_unbounded_synthesis_domain_is_located_in_the_synthesis_s_own_unit() {
+    let owner = format!(
+        "{LANGUAGE}\nprofile v = \"filament.value.complete/v1\";\n\
+         type Wide = Integer;\n\
+         synthesis Pick using v grammar Wide domain Wide satisfies {{ Pick * Pick = 49 }};"
+    );
+    let other = format!("{LANGUAGE}\nprofile v = \"filament.value.complete/v1\";\n");
+    let domain = nth(&owner, "Wide", 2);
+    assert_located_in_owner(&owner, &other, domain, |cause| {
+        matches!(cause, CheckCause::SynthesisUnboundedDomain { .. })
+    });
+}
+
+/// A hybrid plan `synthesis` declared in another unit than the package's
+/// primary one whose goal compares neither the final mode nor a terminal
+/// continuous variable is refused at its goal in its own unit.
+#[test]
+fn an_unsupported_hybrid_plan_goal_is_located_in_the_synthesis_s_own_unit() {
+    let owner = format!(
+        "{LANGUAGE}\nprofile p = \"filament.temporal.infinite-trace/v1\";\n\
+         hybrid Tank using p {{\n\
+           initial {{ mode Fill when {{ h = 0 }}; }}\n\
+           mode Fill invariant {{ h <= 10 }} flow {{ h' = 1; }}\n\
+             transition to Drain when {{ h >= 8 }} reset {{ h = h }};\n\
+           mode Drain invariant {{ h >= 0 }} flow {{ h' = -2; }}\n\
+         }}\n\
+         type Lengths = Int[0, 1];\n\
+         synthesis Reach using p grammar Tank domain Lengths satisfies {{ true }};\n"
+    );
+    let other = format!("{LANGUAGE}\nprofile p = \"filament.temporal.infinite-trace/v1\";\n");
+    let goal = nth(&owner, "{ true }", 0);
+    assert_located_in_owner(&owner, &other, goal, |cause| {
+        matches!(cause, CheckCause::PlanUnsupported { .. })
+    });
+}
+
+/// QSL-4609: the sibling arms of `refusal_region` that locate a cause's own
+/// span, each with its declaration in another unit than the package's
+/// primary one: (case, owner unit, other unit, expected needle and
+/// occurrence, the cause expected).
+#[allow(clippy::type_complexity)]
+#[trace("FR-096-AC-1")]
+#[test]
+fn sibling_span_refusals_are_located_in_the_declaring_unit() {
+    let value = format!("{LANGUAGE}\nprofile v = \"filament.value.complete/v1\";\n");
+    let queries = format!("{LANGUAGE}\nprofile v = \"filament.state.queries/v1\";\n");
+    let cases: [(&str, String, &str, (&str, usize), fn(&CheckCause) -> bool); 2] = [
+        (
+            "LayerEquality",
+            format!(
+                "{queries}tuple Pair(Int[0, 9], Boolean);\n\
+                 predicate f using v(a: Pair, b: Pair): Boolean {{ a != b }}\n"
+            ),
+            &queries,
+            ("!=", 0),
+            |cause| matches!(cause, CheckCause::LayerEquality { .. }),
+        ),
+        (
+            "ReferenceLiteralTypeMismatch",
+            format!(
+                "{value}type Digit = Int[0, 9];\n\
+                 function c using v(): Boolean pure {{ Digit#\"1\" = Digit#\"1\" }}\n"
+            ),
+            &value,
+            ("Digit", 1),
+            |cause| matches!(cause, CheckCause::ReferenceLiteralTypeMismatch { .. }),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (case, owner, other, (needle, occurrence), cause) in &cases {
+        let expected = nth(owner, needle, *occurrence);
+        for (refusal, range, source, owned) in two_unit_refusals(owner, other) {
+            assert!(cause(refusal.cause.as_ref()), "{case}: {refusal:?}");
+            if range != Some(expected) || source.as_ref() != Some(&owned) {
+                wrong.push(format!("{case}: {range:?} in {source:?}, not {expected:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// QSL-4609: a synthesis named `objective` or `satisfies` keeps its own root
+/// key; the suffix is read only when the root key does not parse.
+#[test]
+fn a_synthesis_named_like_a_site_suffix_keeps_its_root_key() {
+    use crate::check::lowering::synthesis_owner_declaration;
+    assert_eq!(
+        synthesis_owner_declaration("synthesis 0 objective"),
+        Some("objective")
+    );
+    assert_eq!(
+        synthesis_owner_declaration("synthesis 0 satisfies"),
+        Some("satisfies")
+    );
+    assert_eq!(
+        synthesis_owner_declaration("synthesis 0 Reach objective"),
+        Some("Reach")
+    );
+    assert_eq!(
+        synthesis_owner_declaration("synthesis 0 Reach satisfies"),
+        Some("Reach")
+    );
+    assert_eq!(
+        synthesis_owner_declaration("synthesis 0 objective objective"),
+        Some("objective")
+    );
+    assert_eq!(synthesis_owner_declaration("verify Reach"), None);
 }

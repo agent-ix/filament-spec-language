@@ -123,7 +123,6 @@ fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
     let request = super::ModelSimulationRequest {
         input: super::ModelCheckInput::source(&package),
         packages: &packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![identity],
         universes: vec![super::PopulationUniverse {
@@ -133,12 +132,15 @@ fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
             },
             keys: vec!["c1".to_owned()],
         }],
-        observation: fsl_semantics::model::observation::ObservationLimits::default(),
-        expansion: super::ExpansionLimits {
-            max_candidates: 1_000_000,
+        limits: crate::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: fsl_semantics::model::observation::ObservationLimits::default(),
+            expansion: super::ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
+            emit: EmitLimits::fixture(),
         },
-        meter: fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
-        emit: EmitLimits::fixture(),
     };
     let source = ModelSystem::new(request.clone()).expect("original checked Source model");
     let read = fsl_package::read_evaluation_package(

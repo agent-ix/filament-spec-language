@@ -326,7 +326,6 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     let simulation = ModelSimulationRequest {
         input: ModelCheckInput::source(checked),
         packages: compiled.packages(),
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![reference],
         universes: vec![PopulationUniverse {
@@ -347,12 +346,15 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
                 .map(|object| object["key"].as_str().expect("object key").to_owned())
                 .collect(),
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: UNLIMITED,
+            emit: compiled.emit_limits(),
         },
-        meter: UNLIMITED,
-        emit: compiled.emit_limits(),
     };
     let system = ModelSystem::new(simulation.clone()).expect("the source system admits");
     let claim = crate::claims::claim_ref(checked.checker_record(), "TooLikely");
@@ -385,10 +387,8 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         initial: simulation.initial.clone(),
         universes: simulation.universes.clone(),
     };
-    let limits = AnalyzeLimits {
-        emit: compiled.emit_limits(),
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-    };
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    limits.subject.emit = compiled.emit_limits();
     let items = resolve_items(
         checked,
         &SubjectSelection::default_over(&snapshots),
@@ -835,7 +835,7 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
             &mut budget,
         )
         .expect("the real supply joins");
-    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
+    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.limits.normalization)
         .expect("the real owner reads all eventuality facts");
     let subject = fsl_replay::ProbabilityCheckSubject::from_package(
         &owner,

@@ -721,7 +721,7 @@ fn with_package_settlement<R>(
                 (!protocol_refinements.is_empty()).then_some(protocol_refinements.as_slice()),
                 &selected_tasks,
                 binding.packages,
-                limits.normalization,
+                limits.subject.normalization,
                 cancel,
                 &mut budget,
             )
@@ -766,7 +766,7 @@ fn with_package_settlement<R>(
             None,
             &[],
             binding.packages,
-            limits.normalization,
+            limits.subject.normalization,
             cancel,
             &mut budget,
         )
@@ -1355,6 +1355,7 @@ fn with_package_settlement<R>(
             engines: limits.engines,
         },
     )?;
+    let echoes = super::composition_native::bind_policies(echoes, certification);
     if let Some(model) = model_input.as_ref() {
         // FR-624: the shared subject binding is admitted before any item
         // runs, as on the source route.
@@ -1432,8 +1433,8 @@ fn with_package_settlement<R>(
         }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );
         let mut records = super::super::analyze_items_with_diagnostics(
@@ -4473,7 +4474,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                 family,
                                 packages: self.binding.packages,
                                 routed,
-                                emit: self.limits.emit,
+                                emit: self.limits.subject.emit,
                                 read: self.limits.read,
                                 target: crate::provider::CompositionTarget::new(
                                     item.claim.clone(),
@@ -4768,7 +4769,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     record,
                 } = *value;
                 let target =
-                    target.with_limits(fsl_replay::AccountingLimits(self.limits.accounting));
+                    target.with_limits(fsl_replay::AccountingLimits(self.limits.subject.meter));
                 let backend = negotiated.disposition.target().filter(|backend| {
                     self.engines
                         .get(backend.id())
@@ -4798,7 +4799,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             family,
                             packages: self.binding.packages,
                             routed,
-                            emit: self.limits.emit,
+                            emit: self.limits.subject.emit,
                             read: self.limits.read,
                             target,
                         },
@@ -5024,6 +5025,14 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
                 })
             }
         }
+    }
+
+    #[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
+    fn documents(&self) -> Vec<fsl_replay::planner::DocumentDigest> {
+        let first = self.components.first();
+        first.map_or_else(Vec::new, |(_, reads)| {
+            super::composition_item::subject_documents(reads.binding)
+        })
     }
 }
 
@@ -5266,7 +5275,8 @@ fn package_non_atomic_access(
     use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, SubjectMemory};
 
     let classify = || {
-        let input = PackageModelInput::of(view, binding.packages, limits.normalization).ok()?;
+        let input =
+            PackageModelInput::of(view, binding.packages, limits.subject.normalization).ok()?;
         let protocol = protocol_binding(subject, &input).ok()??;
         if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
             return Some(false);

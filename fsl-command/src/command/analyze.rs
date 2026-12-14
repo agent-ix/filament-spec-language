@@ -30,6 +30,7 @@ use deadline::with_deadline;
 pub(super) use input_refusal::package_input_refusal;
 pub(super) use input_refusal::preparation_cause;
 mod input_refusal;
+use execution::normalize_then_bind;
 
 use super::limits::CommandLimits;
 use super::settle::Settle;
@@ -403,6 +404,7 @@ pub struct AnalyzeInput {
     pub certification_override: Option<CertificationPolicy>,
     /// The optional request-supplied integer-division law.
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    request: Vec<u8>,
 }
 
 impl PreparedAnalyze {
@@ -467,6 +469,7 @@ struct PackageSelection {
     certification_override: Option<CertificationPolicy>,
     boundary: Option<String>,
     diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
+    request: Vec<u8>,
 }
 
 /// FR-531 "Denial is its own typed refusal": a denied identity join names the
@@ -552,6 +555,7 @@ fn run_package_with<R>(
         certification_override,
         boundary: _,
         diagnostics: _,
+        request,
     } = selection;
     let AdmittedHandoff {
         package: admitted,
@@ -628,7 +632,7 @@ fn run_package_with<R>(
                 result
                     .map_err(|failure| package_run_cause(failure, package.package().name()))
                     .and_then(|settled| {
-                        execution::normalize_then_bind(settled, operation, &items, &documents)
+                        normalize_then_bind(settled, operation, &items, &documents, &request)
                             .map_err(document_cause)
                     })
             }),
@@ -1059,6 +1063,7 @@ fn read<'d>(
             certification_override: certification,
             boundary: request.boundary,
             diagnostics: request.diagnostics,
+            request: bytes.to_vec(),
         })));
     }
     let integer_division = request_integer_division(request.integer_division.take())?;
@@ -1119,6 +1124,7 @@ fn read<'d>(
             source_observation,
             boundary: request.boundary,
             diagnostics: request.diagnostics,
+            request: bytes.to_vec(),
         }),
         intake,
     ))
@@ -1886,7 +1892,7 @@ pub(super) fn apply_certification_override(
 #[implements("FR-964-AC-4")]
 pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) -> Result<Engines> {
     let linked = match options.engine_set {
-        EngineSet::Linked => Engines::fsl().map_err(|_| RunCause::AnalyzeFault)?,
+        EngineSet::Linked => crate::linked::linked_engines().map_err(|_| RunCause::AnalyzeFault)?,
         EngineSet::Empty => Engines::default(),
     };
     let mut engines = linked.under(*options);
@@ -2022,8 +2028,10 @@ fn run_input_with<R>(
         source_observation,
         boundary: _,
         diagnostics: _,
+        request,
     } = input;
     let routed = RoutedItems {
+        request,
         documents,
         subject,
         memory,
@@ -2099,6 +2107,7 @@ pub(super) struct RoutedItems {
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// The caller-selected source observation identity for function replay.
     pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
+    pub request: Vec<u8>,
 }
 
 /// The FR-620 settlement of `routed` over the compiled `package`: each item
@@ -2611,6 +2620,7 @@ fn settle_over_admitted_package<R>(
                     &routed.documents,
                 )
                 .map_err(document_cause)?;
+            settled.bind_run(&routed.request).map_err(document_cause)?;
             Ok(settled)
         }))
     });
@@ -2878,6 +2888,7 @@ fn with_settled_items<'u, R>(
                 &routed.documents,
             )
             .map_err(document_cause)?;
+        settled.bind_run(&routed.request).map_err(document_cause)?;
         return Ok(visit(AdmittedAnalyze::completed(&registry, settled)));
     }
     with_deadline(settle.cancel, remaining, || {
@@ -2895,6 +2906,7 @@ fn with_settled_items<'u, R>(
                             &routed.documents,
                         )
                         .map_err(document_cause)?;
+                    settled.bind_run(&routed.request).map_err(document_cause)?;
                     Ok(settled)
                 }))
             },
@@ -3635,13 +3647,13 @@ pub(super) fn analyze_limits(
     deadline_ms: Option<u64>,
 ) -> AnalyzeLimits {
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut accounting = fsl_replay::AccountingLimits(limits.accounting);
+    let mut accounting = fsl_replay::AccountingLimits(limits.subject.meter);
     for (setting, bound) in request.accounting.entries() {
         accounting.set_bound(setting, bound);
     }
-    limits.accounting = accounting.0;
-    limits.observation = request.observation.resolve();
-    limits.normalization = request.normalization.resolve();
+    limits.subject.meter = accounting.0;
+    limits.subject.observation = request.observation.resolve();
+    limits.subject.normalization = request.normalization.resolve();
     limits.deadline = deadline_ms.map_or(DeadlineSupply::Unbounded, DeadlineSupply::Milliseconds);
     limits
 }

@@ -201,7 +201,7 @@ writes no target bytes of its own, so the two give byte-identical files.
   "filament-spec-language", "version": V}`, with `V` the application
   version that `fsl version` and the build inventory report (FR-661). This
   is the same name and version pair as the inventory's `application`, read
-  from the same constant, so one build names itself one way everywhere. It
+  from the same constant (`Application::BUILD`, FR-661), so one build names itself one way everywhere. It
   is not a crate's own version, and no `/export` suffix is added, because
   the target profile beside it already names the mapper.
 

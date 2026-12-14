@@ -1027,7 +1027,8 @@ pub use admitted::{
 };
 pub use bounds::{BoundExceeded, ReplayLimits, DEFAULT_REPLAY_INPUT_BYTES};
 pub use build_inventory::{
-    build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
+    build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, InventoryList,
+    Profile, UnknownInventoryList,
 };
 pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
@@ -1067,9 +1068,8 @@ pub use certificate::smt::{
 };
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
-    checked_subject, subject_binding, subject_run_limits, CheckedProductSubject, CheckedSubject,
-    ModelTraceSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
-    TimedReplay,
+    checked_subject, subject_binding, CheckedProductSubject, CheckedSubject, ModelTraceSubject,
+    ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits, TimedReplay,
 };
 pub use fsl_replay_base::proof_result::subject_universes::{
     bind_universes, check_universes, unique_source_population, AmbiguousUniversePopulation,

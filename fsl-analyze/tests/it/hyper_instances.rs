@@ -1984,7 +1984,7 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
     let mut parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    parent_limits.emit.output_bytes = 0;
+    parent_limits.subject.emit.output_bytes = 0;
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
     let result = fsl_replay::settle_hyper_check_with_source(
         outcome,

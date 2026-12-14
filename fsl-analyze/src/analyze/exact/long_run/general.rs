@@ -165,8 +165,8 @@ pub(in crate::analyze::exact) fn run_in_scope(
     };
     let simulation = request.subject.simulation.clone();
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
-        meter: &simulation.meter,
+        expansion: simulation.limits.expansion,
+        meter: &simulation.limits.meter,
     };
     let unavailable = || {
         settled(
@@ -201,7 +201,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
         return unavailable();
     }
     let limits = request.limits;
-    let document_limits = ProbabilityDocumentLimits::for_exact(&limits, simulation.meter);
+    let document_limits = ProbabilityDocumentLimits::for_exact(&limits, simulation.limits.meter);
     let mut candidate = CandidateBudget::new(
         accounting::candidate(accounting, document_limits),
         &work,

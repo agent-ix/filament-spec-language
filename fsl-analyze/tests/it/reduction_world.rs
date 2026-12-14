@@ -388,10 +388,8 @@ impl World {
     pub(crate) fn subject(&self) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
-                emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
                 packages: &self.documents.packages,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes: self
@@ -403,11 +401,15 @@ impl World {
                         keys: keys.clone(),
                     })
                     .collect(),
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    meter: self.extra.meter,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter: self.extra.meter,
             },
             proof_bounds: Vec::new(),
         }
@@ -478,7 +480,7 @@ impl World {
                 temporal_clock_selections: &[],
                 subject: {
                     let mut subject = self.subject();
-                    subject.simulation.meter = meter;
+                    subject.simulation.limits.meter = meter;
                     subject
                 },
                 item,

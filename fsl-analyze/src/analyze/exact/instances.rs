@@ -48,10 +48,10 @@ pub(super) fn run(
     let simulation = request.subject.simulation.clone();
     let source_probabilistic = simulation.input.source_probabilistic;
     let limits = request.limits;
-    let work = filament_exact::WorkScope::new(simulation.meter);
-    let meter = simulation.meter;
+    let work = filament_exact::WorkScope::new(simulation.limits.meter);
+    let meter = simulation.limits.meter;
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
+        expansion: simulation.limits.expansion,
         meter: &meter,
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
