@@ -69,6 +69,43 @@ fn rows(assessment: &RecordingAssessment) -> Value {
     serde_json::to_value(&assessment.obligations).expect("rows serialize")
 }
 
+/// Every row with each witness index sent through `map`, sorted.
+fn mapped_rows(assessment: &RecordingAssessment, map: &[usize]) -> Vec<String> {
+    fn walk(value: &mut Value, map: &[usize]) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(|item| walk(item, map)),
+            Value::Object(members) => {
+                for (name, member) in members.iter_mut() {
+                    if name == "witness" {
+                        if let Value::Array(indices) = member {
+                            for index in indices.iter_mut() {
+                                if let Some(at) = index.as_u64() {
+                                    *index = json!(map[at as usize]);
+                                }
+                            }
+                            indices.sort_by_key(|index| index.as_u64());
+                        }
+                    } else {
+                        walk(member, map);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut rows: Vec<String> = assessment
+        .obligations
+        .iter()
+        .map(|row| {
+            let mut value = serde_json::to_value(row).expect("row serializes");
+            walk(&mut value, map);
+            value.to_string()
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
 /// The rows without their witness indices, for evidence admitted in another
 /// causal order than the recording's array order.
 fn verdicts(assessment: &RecordingAssessment) -> Vec<(String, Option<String>, String, String)> {
@@ -184,6 +221,7 @@ fn a_receive_before_its_send_is_refused_for_that_record_and_admitted_after() {
         let refusal = observation(&mut monitor, receive, Some(0))
             .expect_err("the send is not admitted yet");
         assert_eq!(refusal.pointer(), Some("/correlates"));
+        assert_eq!(refusal.code().cause(), "invalid-value");
         assert_eq!(rows(&monitor.summary().assessment), before);
         observation(&mut monitor, send, None).expect("the send");
         observation(&mut monitor, receive, Some(0)).expect("the receive after its send");
@@ -204,6 +242,15 @@ fn a_receive_before_its_send_is_refused_for_that_record_and_admitted_after() {
             verdicts(&batch),
             "the final equality of a non-array causal order"
         );
+        // The stream admitted the send first: stream index i is the recording's
+        // index [1, 0, 2, 3][i]. Mapped back, every row, witness included, and
+        // the global result equal the batch's.
+        let summary = monitor.summary();
+        assert_eq!(
+            mapped_rows(&summary.assessment, &[1, 0, 2, 3]),
+            mapped_rows(&batch, &[0, 1, 2, 3]),
+        );
+        assert_eq!(summary.assessment.global, batch.global);
     });
 }
 
@@ -431,6 +478,13 @@ fn the_retained_positions_limit_settles_the_session_incomplete_without_refusing(
             .expect("later records change nothing")
             .is_empty());
         assert_eq!(rows(&monitor.summary().assessment), two);
+        // SR-002 FND-002: a closure after the limit is absorbed too, and the
+        // stream published exactly one limit event.
+        let run = recording(complete_observations(), local_order(), "closed");
+        assert!(close(&mut monitor, &run).expect("a closure is absorbed").is_empty());
+        assert_eq!(rows(&monitor.summary().assessment), two);
+        assert!(!monitor.is_closed(), "the absorbed closure closes nothing");
+        assert!(monitor.summary().limit.is_some());
 
         let tight = ProtocolMonitorLimits {
             observation_input_bytes: 8,
@@ -445,6 +499,20 @@ fn the_retained_positions_limit_settles_the_session_incomplete_without_refusing(
             filament_semantic_value::catalog::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
         );
         assert_eq!(rows(&monitor.summary().assessment), empty);
+        // The bound is exact: a record of exactly the bound's bytes is read.
+        let size = observations[0].to_string().len() as u64;
+        for (bound, refused) in [(size, false), (size - 1, true)] {
+            let limits = ProtocolMonitorLimits {
+                observation_input_bytes: bound,
+                ..ProtocolMonitorLimits::default()
+            };
+            let mut monitor = open(input, "Flow", &cancel, limits);
+            assert_eq!(
+                observation(&mut monitor, &observations[0], None).is_err(),
+                refused,
+                "bound {bound} for a record of {size} bytes"
+            );
+        }
     });
 }
 
@@ -559,4 +627,110 @@ fn a_window_without_a_reading_is_pending_until_the_closure_makes_it_missing() {
         window(&assessed),
         (RecordingVerdict::Violated, Some(RecordingCause::Missing), vec![])
     );
+}
+
+/// A handle that counts every meter charge made under it and cancels itself
+/// when the count reaches the target `trip` holds.
+fn tripping() -> (
+    Cancel,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+    let polls = Arc::new(AtomicUsize::new(0));
+    let trip = Arc::new(AtomicUsize::new(usize::MAX));
+    let slot: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
+    let (seen, target, handle) = (polls.clone(), trip.clone(), slot.clone());
+    let cancel = Cancel::observing(move || {
+        let count = seen.fetch_add(1, Ordering::SeqCst) + 1;
+        if count == target.load(Ordering::SeqCst) {
+            if let Some(cancel) = handle.get() {
+                cancel.cancel(CancelCause::Requested);
+            }
+        }
+    });
+    assert!(slot.set(cancel.clone()).is_ok());
+    (cancel, polls, trip)
+}
+
+/// SR-003 FND-005. Trace: FR-895-AC-68.
+#[test]
+#[trace("FR-895-AC-68")]
+fn a_cancel_tripped_during_requirement_evaluation_ends_the_step_with_no_row() {
+    use std::sync::atomic::Ordering;
+    let case = requirement_case("");
+    let observations = complete_observations();
+    with_package_input(&case, "Flow", |input, _| {
+        // The handle is live before the step; count the charges the second
+        // observation's evaluation makes.
+        let charges = {
+            let (cancel, polls, _) = tripping();
+            let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
+            observation(&mut monitor, &observations[0], None).expect("admitted");
+            let before = polls.load(Ordering::SeqCst);
+            observation(&mut monitor, &observations[1], Some(0)).expect("admitted");
+            polls.load(Ordering::SeqCst) - before
+        };
+        assert!(charges > 2, "the step evaluates requirements under the handle: {charges}");
+        for at in [2, charges / 2, charges] {
+            let (cancel, polls, trip) = tripping();
+            let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
+            observation(&mut monitor, &observations[0], None).expect("admitted");
+            let before = rows(&monitor.summary().assessment);
+            trip.store(polls.load(Ordering::SeqCst) + at, Ordering::SeqCst);
+            let refusal = observation(&mut monitor, &observations[1], Some(0))
+                .expect_err("the handle fires inside the step");
+            assert!(
+                matches!(
+                    refusal.native_prefix(),
+                    Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(CancelCause::Requested))
+                ),
+                "charge {at}: {refusal:?}"
+            );
+            assert_eq!(rows(&monitor.summary().assessment), before, "charge {at}");
+        }
+    });
+}
+
+/// SR-003 FND-003. Trace: FR-644-AC-31.
+#[test]
+#[trace("FR-644-AC-31")]
+fn an_unrelated_record_keeps_a_window_pending_and_a_late_reading_decides_it() {
+    let case = Case::new(&crate::protocol_compensation::pay("true"), &[0]);
+    let effect = paid_effect("effect-1", "operation-1");
+    let mut late = compensation_attempt("comp-1", "successful", None);
+    late["clocks"] = json!({"c": 130});
+    let run = paid_recording(json!([effect, late]));
+    let window = |assessment: &RecordingAssessment| {
+        assessment
+            .obligations
+            .iter()
+            .find(|row| row.obligation.kind == "window")
+            .map(|row| (row.verdict, row.cause, row.witness.clone()))
+    };
+    with_package_input(&case, "Pay", |input, _| {
+        let cancel = Cancel::new();
+        let mut monitor = open(input, "Pay", &cancel, ProtocolMonitorLimits::default());
+        observation(&mut monitor, &run["observations"][0], None).expect("the unrelated record");
+        let pending = window(&monitor.summary().assessment);
+        assert!(
+            pending.as_ref().is_none_or(|(verdict, _, _)| *verdict == RecordingVerdict::Pending),
+            "{pending:?}"
+        );
+        let events = observation(&mut monitor, &run["observations"][1], None).expect("the late reading");
+        let decided = window(&monitor.summary().assessment).expect("a window row");
+        assert_eq!(decided.0, RecordingVerdict::Violated, "{decided:?}");
+        assert!(!decided.2.is_empty(), "the violation names its reading: {decided:?}");
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                ProtocolEvent::Row { row, settled: true }
+                    if row.obligation.kind == "window" && row.verdict == RecordingVerdict::Violated
+            )),
+            "{events:?}"
+        );
+    });
+    let finite = stream_equals_finite(&case, "Pay", &run);
+    assert_eq!(window(&finite).map(|(verdict, _, _)| verdict), Some(RecordingVerdict::Violated));
 }

@@ -491,3 +491,114 @@ fn a_record_with_an_extra_or_repeated_member_is_refused_and_changes_nothing() {
     assert_eq!(summary["refused"], 3);
     assert_eq!(summary["records"], 3, "{summary}");
 }
+
+fn run_with(path: &Path, records: impl Iterator<Item = std::io::Result<Vec<u8>>>, cancel: &Cancel,
+    sink: &mut dyn FnMut(&Value)) -> Result<Value, Box<command::RunError>> {
+    command::monitor(
+        path,
+        records,
+        &mut |event| sink(event.as_value()),
+        MonitorProviders {
+            negotiate: &crate::negotiation::Fr290,
+            providers: Vec::new(),
+            options: &ProviderOptions::default(),
+        },
+        RunLimits::default(),
+        &command::CommandLimits::monitor(command::MonitorPreparationLimits {
+            work: 16_777_216,
+            storage: 268_435_456,
+        }),
+        cancel,
+    )
+    .map(|summary| summary.as_value().clone())
+}
+
+/// SR-002 FND-005: an empty `observations` object is present, and is refused
+/// before the program source is read.
+#[test]
+#[trace("FR-644-AC-26")]
+fn an_empty_observations_member_is_refused_before_any_source_is_read() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({"observations": {}}));
+    std::fs::remove_file(case.directory.path().join("program.fsl")).unwrap();
+    let stream = monitor(&path, &[]);
+    let (exit, document) = refusal(&stream);
+    assert_eq!(exit, 20, "{document}");
+    assert!(document.to_string().contains("observations"), "{document}");
+}
+
+/// SR-002 FND-008: a record that cannot be read ends the command with an
+/// error; nothing after it is consumed and no success summary is written.
+#[test]
+#[trace("FR-644-AC-32")]
+fn an_unreadable_record_ends_the_stream_with_an_error_and_consumes_nothing_more() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    let consumed = Arc::new(AtomicUsize::new(0));
+    let seen = consumed.clone();
+    let records = vec![
+        Ok(observe(send(), None).to_string().into_bytes()),
+        Err(std::io::Error::other("the record file failed")),
+        Ok(json!({"closure": closure("closed")}).to_string().into_bytes()),
+    ]
+    .into_iter()
+    .inspect(move |_| {
+        seen.fetch_add(1, Ordering::SeqCst);
+    });
+    let result = run_with(&path, records, &Cancel::new(), &mut |_| {});
+    assert!(result.is_err(), "no success summary: {result:?}");
+    assert_eq!(consumed.load(Ordering::SeqCst), 2);
+}
+
+/// SR-002 FND-007: only completed steps are counted, and a cancel that fires
+/// after a record stops the stream before the next one.
+#[test]
+#[trace("FR-644-AC-34")]
+fn a_cancel_after_the_first_record_counts_one_completed_step() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    let cancel = Cancel::new();
+    let trip = cancel.clone();
+    let records = lines(&complete())
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| Ok(line.to_vec()))
+        .collect::<Vec<_>>()
+        .into_iter();
+    let summary = run_with(&path, records, &cancel, &mut |_| {
+        trip.cancel(CancelCause::Requested);
+    })
+    .expect("a cancelled stream still summarises");
+    assert_eq!(summary["records"], 1, "{summary}");
+    assert_eq!(summary["cancelled"], "requested", "{summary}");
+}
+
+/// SR-002 FND-010: a refusal keeps the whole pointer, a second closure
+/// included.
+#[test]
+#[trace("FR-644-AC-32")]
+fn a_refusal_names_the_record_pointer_and_a_second_closure_is_refused() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    let stream = monitor(
+        &path,
+        &[
+            observe(send(), None),
+            observe(receive(), Some(7)),
+            json!({"closure": closure("closed")}),
+            json!({"closure": closure("closed")}),
+            json!({"end": true}),
+        ],
+    );
+    let (events, _) = completed(&stream, 10);
+    let members: Vec<(u64, &Value)> = events
+        .iter()
+        .filter(|event| event.get("refusal").is_some())
+        .map(|event| (event["record"].as_u64().unwrap(), &event["refusal"]["member"]))
+        .collect();
+    assert_eq!(members.len(), 2, "{events:?}");
+    assert_eq!(members[0], (1, &json!("correlates")));
+    assert_eq!(members[1], (3, &json!("closure")));
+}
