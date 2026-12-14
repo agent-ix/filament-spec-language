@@ -4996,45 +4996,74 @@ fn an_inadmissible_snapshot_or_supplied_premise_is_refused_at_admit() {
 
 // ---- QSL-1979: target results as trusted evidence -------------------------
 
-/// FR-1022-AC-1, FSpec FR-815-AC-1: a Lean proof of an exported
-/// proposition enters as `trusted` evidence, never `certified`, or settles
-/// `tool-unavailable` when Lean is absent.
+/// FR-1022-AC-1, FSpec FR-815-AC-1: a real Lean proof of an exported
+/// proposition enters as `trusted` evidence, never `certified`. The trivial
+/// proposition keeps this case about the evidence path, not the mapper's
+/// arithmetic proof obligations.
 #[test]
 #[trace("TC-2872", "FR-1022-AC-1")]
 #[trace("FSpec-TC-1974", "FSpec-FR-815-AC-1")]
-#[ignore = "QSL-2745: genuine FR-1022 settlement awaits original-package binding and target-result verification contracts"]
+#[ignore = "QSL-4360: requires configured real Lean, matching lean4checker and a working namespace sandbox (FSL_TOOL_LEAN, FSL_TOOL_LEAN4CHECKER, FSL_TOOL_BWRAP)"]
 fn a_lean_proof_enters_as_trusted_evidence() {
-    let (_, exported) = export(
-        &low_unit(),
-        true,
-        json!({"profile": "filament.output.lean4/v1", "obligations": ["Low"]}),
+    for variable in ["FSL_TOOL_LEAN", "FSL_TOOL_LEAN4CHECKER", "FSL_TOOL_BWRAP"] {
+        assert!(
+            std::env::var_os(variable).is_some(),
+            "this real-proof case requires {variable}"
+        );
+    }
+    let directory = tempfile::tempdir().unwrap();
+    spine::write(directory.path(), Case::Healthy).unwrap();
+    let unit = format!(
+        "{MODEL_HEADER}invariant Low using v on Config::ConfigVersion at current {{ true }}\n"
     );
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let member = json!({"profile": "filament.output.lean4/v1", "obligations": ["Low"],
+        "minimum_fidelity": "any"});
+    let mut input = json!({"format": "native-run/1", "request": {
+        "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
+        "program": {"source": source("unit.native")}, "export": member}});
+    let (export_exit, exported) = write_request(directory.path(), &input);
+    assert_eq!(export_exit, 0, "{exported}");
     let package = exported["export"]["package"].clone();
     assert!(package.is_object(), "{exported}");
-    let (exit, value) = run(
-        &low_unit(),
-        true,
-        (
-            "export_evidence",
-            json!({"package": package, "obligation": "Low", "tool": "lean",
-                "artifact": "low_proof.lean"}),
+    let module = exported["export"]["target_text"]
+        .as_str()
+        .and_then(|text| text.lines().next())
+        .and_then(|line| line.strip_prefix("namespace "))
+        .expect("the Lean export names its module");
+    let proof = format!(
+        concat!(
+            "import Init\n",
+            "import {module}\n\n",
+            "namespace FslArtifact\n\n",
+            "theorem Pf_Low : {module}.Ob_Low := by\n",
+            "  intro b j hj r hr\n",
+            "  exact True.intro\n\n",
+            "end FslArtifact\n",
         ),
+        module = module,
     );
+    std::fs::write(directory.path().join("low_proof.lean"), proof).unwrap();
+    let request = input["request"].as_object_mut().unwrap();
+    let export = request.remove("export").unwrap();
+    request.insert(
+        "export_evidence".to_owned(),
+        json!({"package": package, "obligation": "Low", "tool": "lean",
+            "artifact": "low_proof.lean", "export": export}),
+    );
+    let (exit, value) = write_request(directory.path(), &input);
     let result = &value["export_evidence"];
-    if result["value"] == "unsupported" {
-        names(result, "tool-unavailable");
-        assert_eq!(exit, 21, "{value}");
-    } else {
-        assert_eq!(result["value"], "proved", "{value}");
-        assert_eq!(result["certification"], "trusted", "{value}");
-    }
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(result["value"], "proved", "{value}");
+    assert_eq!(result["certification"], "trusted", "{value}");
+    assert_eq!(result["basis"], "decisive-witness", "{value}");
+    assert_eq!(result["extent"], json!({"kind": "unbounded"}), "{value}");
 }
 
 /// FSpec FR-815-AC-3: evidence for an unrepresented record is refused at its
 /// obligation member.
 #[test]
 #[trace("FSpec-TC-1974", "FSpec-FR-815-AC-3")]
-#[ignore = "QSL-2745: package-key and record applicability verification is not implemented"]
 fn evidence_for_an_unrepresented_record_is_refused() {
     let (exit, value) = run(
         BRAKING,

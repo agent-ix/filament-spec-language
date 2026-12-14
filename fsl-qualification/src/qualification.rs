@@ -1849,7 +1849,6 @@ mod tests {
 
     #[trace("FR-350-AC-27")]
     #[test]
-    #[ignore = "QSL-4360: the mutated run-007 protocol fixture still fails exact typed projection; needs post-alpha schema and fixture review"]
     fn protocol_analyze_oracle_ignores_only_exploration_counts() {
         let fspec = super::fspec_dir();
         let fixture = fspec
@@ -1874,13 +1873,26 @@ mod tests {
                 "roles": {"r": {"type": "model-binding", "selection": "test/fill"}}
             }
         });
-        // The published fixture's replay member is a native execution echo,
-        // which the current shared schema reserves for recording payloads.
-        // This regression only exercises the request and exploration counts.
-        expected["items"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("replay");
+        // This local comparison fixture is protocol-temporal model checking,
+        // not the seed's recording conformance. Keep its complete envelope,
+        // but remove the disjoint recording payload from both wire locations.
+        let item = expected["items"][0].as_object_mut().unwrap();
+        for member in ["closure", "global", "obligations", "recording"] {
+            assert!(
+                item.remove(member).is_some(),
+                "the recording seed holds {member}"
+            );
+        }
+        let record = item
+            .get_mut("record")
+            .and_then(serde_json::Value::as_object_mut)
+            .unwrap();
+        for member in ["closure", "global", "obligations", "recording"] {
+            assert!(
+                record.remove(member).is_some(),
+                "the recording record holds {member}"
+            );
+        }
         expected["items"][0]["exploration"] = serde_json::json!({
             "states": "4", "transitions": "6", "automaton_states": "2"
         });
@@ -1898,6 +1910,10 @@ mod tests {
         actual["items"][0]["exploration"] = serde_json::json!({
             "states": "7", "transitions": "12", "automaton_states": "5"
         });
+        assert!(
+            validate(&actual).is_ok(),
+            "the count-only peer is also a complete typed outcome"
+        );
         let vector = Vector {
             id: "projection-regression".to_owned(),
             capability_id: "V1-PROT-014".to_owned(),

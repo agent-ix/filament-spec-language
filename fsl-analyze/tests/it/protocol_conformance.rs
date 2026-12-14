@@ -304,7 +304,6 @@ fn global_conformance_classifies_empty_over_as_no_instance() {
     "FSpec-FR-059-AC-2"
 )]
 #[test]
-#[ignore = "QSL-4360: rebuild out-of-protocol recording fixture with qualified native lifecycle"]
 fn an_out_of_protocol_send_declines_conformance() {
     let mut recording = order_recording(json!({"state": "closed", "premises": order_premises()}));
     recording["observations"]

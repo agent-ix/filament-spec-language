@@ -264,7 +264,6 @@ fn second_workflow_key() -> fsl_foundation::WorkflowInstanceKey {
 
 #[test]
 #[trace("FSpec-FR-520-AC-22")]
-#[ignore = "QSL-4360: migrate malformed execution-instance fixture to the current typed pointer contract"]
 fn origin_recording_requires_selection_and_inherits_the_exact_header_key() {
     let package = protocol();
     let mut run = duplicate_delivery_recording();
@@ -293,7 +292,7 @@ fn origin_recording_requires_selection_and_inherits_the_exact_header_key() {
     )
     .unwrap_err();
     assert!(!wrong_header.is_selection());
-    assert_eq!(wrong_header.pointer(), Some("/execution_instance"));
+    assert_eq!(wrong_header.pointer(), Some("/execution_instance/identity"));
     run["observations"][1]["instance"] = json!(second_workflow_key());
     let wrong_observation = assess_recording(
         &package,

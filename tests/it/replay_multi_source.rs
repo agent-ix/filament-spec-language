@@ -669,7 +669,6 @@ fn multi_source_dependency_replay(reverse: bool) -> (fsl_replay::ReplayResult, V
 
 #[trace("TC-1210", "FR-480-AC-7")]
 #[test]
-#[ignore = "QSL-4360: stale Input counterexample fixture expected no verdict disagreement"]
 fn replay_accepts_canonical_and_reversed_dependency_unit_sources() {
     let (canonical, canonical_package) = multi_source_dependency_replay(false);
     let (reversed, reversed_package) = multi_source_dependency_replay(true);
@@ -752,7 +751,6 @@ fn definition_document_dependency_source_refuses_at_its_sources_pointer() {
 
 #[trace("TC-1210", "FR-480-AC-7")]
 #[test]
-#[ignore = "QSL-4360: state-clause Input arm cannot produce the asserted ModelGraph result"]
 fn replay_accepts_canonical_and_reversed_unit_sources() {
     let (canonical, canonical_package_id) = d10_replay(false);
     let (reversed, reversed_package_id) = d10_replay(true);

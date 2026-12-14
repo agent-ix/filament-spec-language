@@ -227,36 +227,164 @@ fn always_possible_refutes_and_witnesses_repeat() {
 #[trace("TC-1589", "FR-629-AC-2")]
 #[trace("TC-1589", "FR-629-AC-3")]
 #[trace("TC-1589", "FR-629-AC-5")]
-#[ignore = "QSL-4363: fixture omits FR-620-AC-22 source_observation; Post-Alpha repair"]
 #[test]
-#[ignore = "QSL-4351"]
 fn release_acquire_races_and_selections() {
-    let binding = json!({"type": "model-binding", "selection": "test/litmus"});
-    let subject = json!({"protocol": {"protocol": "SB",
-        "over": {"reference": {"population": "ix://test/litmus/cores", "key": "core"}},
-        "roles": {"w": binding, "c": binding}}});
-    let body = crate::litmus::sb_unit(&crate::litmus::sb_run("memory ra", "release", "acquire"));
-    let ws = Workspace::new("cov-ra");
+    // The flag synchronizes the earlier data store only with a release store
+    // and acquire load. A relaxed flag can expose flag=1 with data=0.
+    for (store, load, expected, exit) in [
+        ("release", "acquire", "proved", 0),
+        ("relaxed", "relaxed", "refuted", 10),
+    ] {
+        let ws = Workspace::new(&format!("cov-ra-mp-{store}-{load}"));
+        let mut members = release_acquire_members(json!([{"claim": "NeverWeak"}]));
+        members["memory"] = json!([{"parallel": "SB::Main::Both", "model": "ra"}]);
+        let run = analyze(&litmus_request(
+            &ws,
+            &message_passing_body(store, load),
+            members,
+        ));
+        let document = run.document();
+        assert_eq!(run.exit, exit, "{store}/{load}: {document}");
+        assert_eq!(document["items"].as_array().map(Vec::len), Some(1));
+        let item = run.item(0);
+        assert_eq!(label(&item), expected, "{store}/{load}: {document}");
+        assert_eq!(item["record"]["backend"], "en-1", "{document}");
+    }
+
+    let ws = Workspace::new("cov-ra-plain-writes");
     let run = analyze(&litmus_request(
         &ws,
-        &body,
-        json!({"subject": subject, "diagnostics": {"load_buffering": zero_diagnostic_grant()},
-            "items": [{"claim": "NoBothZero"},
-            {"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}]}),
+        &unsynchronised_writes_body(),
+        release_acquire_members(json!([
+            {"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}
+        ])),
     ));
-    assert!(matches!(label(&run.item(0)), "proved" | "refuted"));
-    assert!(matches!(label(&run.item(1)), "proved" | "refuted"));
+    let document = run.document();
+    assert_eq!(run.exit, 10, "{document}");
+    assert_eq!(document["items"].as_array().map(Vec::len), Some(1));
+    let item = run.item(0);
+    assert_eq!(label(&item), "refuted", "{document}");
+    assert_eq!(item["record"]["backend"], "en-1", "{document}");
+    let counterexample = &item["counterexample"];
+    assert_eq!(counterexample["kind"], "race", "{counterexample}");
+    assert!(counterexample["race"]["location"].is_object());
+    let position = |name: &str| {
+        counterexample["race"][name]
+            .as_str()
+            .expect("race position is a decimal string")
+            .parse::<usize>()
+            .expect("a small race position")
+    };
+    let earlier = position("earlier");
+    let later = position("later");
+    let prefix = counterexample["prefix"].as_array().expect("race prefix");
+    assert!(0 < earlier && earlier < later && later <= prefix.len());
+    for at in [earlier, later] {
+        assert_eq!(prefix[at - 1]["transition"]["type"], "protocol-transition");
+    }
+
     let ws = Workspace::new("cov-ra-selection");
+    let mut members = release_acquire_members(json!([{"claim": "NeverWeak"}]));
+    members["memory"] = json!([{"parallel": "Nowhere", "model": "tso"}]);
     let run = analyze(&litmus_request(
         &ws,
-        &body,
-        json!({"subject": subject, "memory": [{"parallel": "Nowhere", "model": "tso"}],
-            "items": [{"claim": "NoBothZero"}]}),
+        &message_passing_body("release", "acquire"),
+        members,
     ));
-    assert_eq!(run.exit, 20);
+    let document = run.document();
+    assert_eq!(run.exit, 20, "{document}");
+    assert_eq!(document["items"], json!([]), "{document}");
+    assert_eq!(document["diagnostics"][0]["code"], "invalid_runtime_input");
+}
+
+fn release_acquire_members(items: Value) -> Value {
+    let binding = json!({"type": "model-binding", "selection": "test/litmus"});
+    json!({
+        "source_observation": {"authority": "test", "identity": "s0"},
+        "subject": {"protocol": {"protocol": "SB",
+            "over": {"reference": {"population": "ix://test/litmus/cores", "key": "core"}},
+            "roles": {"w": binding, "c": binding}}},
+        "diagnostics": {"load_buffering": zero_diagnostic_grant()},
+        "items": items,
+    })
+}
+
+fn message_passing_body(flag_store: &str, flag_load: &str) -> String {
+    use crate::litmus::{attempt, contracts, protocol};
+    use crate::weak_memory::{claim_never, litmus_run};
+    use crate::weak_memory_support::{load_ordered, steps};
+
+    let run = litmus_run(
+        &[
+            (
+                "writer",
+                steps(
+                    "Writes",
+                    &[
+                        attempt("Data", "w", "Cell::set", "relaxed", "IsX, StoreOne"),
+                        attempt("Flag", "w", "Cell::set", flag_store, "IsY, StoreOne"),
+                    ],
+                ),
+            ),
+            (
+                "reader",
+                steps(
+                    "Reads",
+                    &[
+                        load_ordered("Flag", "y", 1, flag_load),
+                        load_ordered("Data", "x", 2, "relaxed"),
+                    ],
+                ),
+            ),
+        ],
+        "",
+    );
+    contracts() + &protocol("SB", &run) + &claim_never("k.r1 = 1 and k.r2 = 0")
+}
+
+fn unsynchronised_writes_body() -> String {
+    let run = format!(
+        "parallel Both memory ra {{ \
+         branch left sequence L {{ {} }} \
+         branch right sequence R {{ {} }} }} join all [left, right];",
+        crate::litmus::attempt("First", "w", "Cell::set", "", "IsX, StoreOne"),
+        crate::litmus::attempt("Second", "w", "Cell::set", "", "IsX, StoreOne"),
+    );
+    crate::litmus::contracts() + &crate::litmus::protocol("SB", &run)
+}
+
+/// The selected source observation is admitted before any derived item runs.
+#[test]
+fn release_acquire_without_source_observation_is_refused_before_items() {
+    let ws = Workspace::new("cov-ra-without-source-observation");
+    let path = litmus_request(
+        &ws,
+        &unsynchronised_writes_body(),
+        release_acquire_members(json!([
+            {"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}
+        ])),
+    );
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).expect("request"))
+        .expect("request JSON");
     assert_eq!(
-        run.document()["diagnostics"][0]["code"],
-        "invalid_runtime_input"
+        request["request"]["source_observation"],
+        json!({"authority": "test", "identity": "s0"})
+    );
+    request["request"]
+        .as_object_mut()
+        .expect("request members")
+        .remove("source_observation");
+    std::fs::write(&path, request.to_string()).expect("request is rewritten");
+    let run = analyze(&path);
+    let document = run.document();
+    assert_eq!(run.exit, 20, "{document}");
+    assert_eq!(document["items"], json!([]), "{document}");
+    assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
+    assert!(
+        document["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("source_observation")),
+        "{document}"
     );
 }
 
