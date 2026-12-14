@@ -111,6 +111,28 @@ impl TaskProductTraceReplayRefusal {
                     }
                 }
             }
+            Self::Product(fsl_eval::simulation::model::TaskProductReplayRefusal::TimedSource(
+                stop,
+            ))
+            | Self::Lowering(fsl_eval::simulation::model::TaskAutomatonRefusal::Source(stop)) => {
+                match stop {
+                    fsl_eval::simulation::model::TimedStop::MaxClocks { .. } => {
+                        Code::StageLimitExceeded
+                    }
+                    fsl_eval::simulation::model::TimedStop::Expansion(stop) => {
+                        Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
+                    }
+                    fsl_eval::simulation::model::TimedStop::UnplacedElement { .. } => {
+                        Code::RuntimeInvariant
+                    }
+                    fsl_eval::simulation::model::TimedStop::Undefined(_) => {
+                        Code::UndefinedExpression
+                    }
+                    fsl_eval::simulation::model::TimedStop::Undecided(_) => {
+                        Code::InvalidRuntimeInput
+                    }
+                }
+            }
             Self::Claim
             | Self::Timed(_)
             | Self::Plan(_)
