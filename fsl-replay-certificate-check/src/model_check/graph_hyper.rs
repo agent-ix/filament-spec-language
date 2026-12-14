@@ -996,6 +996,7 @@ fn fairness_constraints(
 }
 
 #[implements("FR-090-AC-27")]
+#[implements("FR-255-AC-1")]
 fn product_halt_result(
     product: &HyperProduct<'_, '_>,
     max_candidates: u64,

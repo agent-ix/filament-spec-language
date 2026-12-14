@@ -1207,6 +1207,7 @@ fn drops_a_member(finding: &HyperFinding) -> bool {
 /// `max_witness_set` stops it at that limit and states the count it reached
 /// (FR-183, FR-184), any other halt completes no value.
 #[implements("FR-090-AC-27")]
+#[implements("FR-255-AC-1")]
 fn halted(
     replay: &HyperReplay<'_, '_>,
     product: &WitnessProduct<'_, '_>,

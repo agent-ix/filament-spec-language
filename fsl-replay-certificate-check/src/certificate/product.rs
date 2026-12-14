@@ -315,6 +315,7 @@ impl From<super::settlement::ModelCheckSettlementError> for ProductClosureRefusa
 /// # Errors
 ///
 /// Refuses a key that has no bounded canonical encoding.
+#[implements("FR-255-AC-1")]
 pub fn product_state_key(
     key: &HyperKey,
     identity: IdentityLimits,
@@ -805,6 +806,7 @@ fn stopped(limit: ModelCheckLimit, value: u64) -> TemporalCertificateCheck {
     })
 }
 
+#[implements("FR-255-AC-1")]
 fn canonical(
     product: &Product<'_, '_>,
     state: HyperState,
@@ -959,6 +961,7 @@ impl<'r, 's> Product<'r, 's> {
 }
 
 #[implements("FR-090-AC-27")]
+#[implements("FR-255-AC-1")]
 fn product_stop(
     product: &Product<'_, '_>,
     request: &HyperOriginals<'_, '_>,

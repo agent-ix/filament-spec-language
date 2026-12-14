@@ -12,6 +12,7 @@ use fsl_eval::simulation::{
     ExpansionLimit, StateKey, StateKeyMap, StateKeySet, TransitionSystem, BOUND_POSITIONS,
 };
 use fsl_eval::value::ModelRelationEvaluation;
+use ix_trace_rs::implements;
 
 use super::{
     HyperTransitionEdge, HyperTransitionTuple, ProductClosure, ProductClosureCertificate,
@@ -102,6 +103,7 @@ impl Counts {
     }
 }
 
+#[implements("FR-255-AC-1")]
 fn reconstruct(
     system: &ModelSystem<'_>,
     request: &RelationOriginals<'_, '_>,
