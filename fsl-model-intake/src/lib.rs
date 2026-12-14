@@ -125,9 +125,10 @@ pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, Mode
     Ok(ModelPackageDocument::from_value(value))
 }
 
-/// Parses a package while retaining every typed reader refusal in source order.
-/// Diagnostics on a member with a duplicate identity remain detail of that
-/// member's one conflicting-binding refusal (FR-056).
+/// Parses a package while retaining every typed reader refusal in reader order.
+/// The FCD reader sorts diagnostics by their byte-ordered JSON pointers
+/// (FR-056-AC-73). Diagnostics on a member with a duplicate identity remain
+/// detail of that member's one conflicting-binding refusal (FR-056).
 ///
 /// # Errors
 /// Returns the nonempty reader refusal list, or one byte/collection-limit refusal.
@@ -304,11 +305,11 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         if let Some(refusals) = repeated_rational_bound_refusals(ir, &diagnostics) {
             return Err(refusals);
         }
-        let refusals: Vec<_> = diagnostics
+        let causes = grouped_reader_refusals(&envelope, &diagnostics);
+        let first = causes
             .iter()
-            .map(|diagnostic| fcd_refusal(&envelope, diagnostic))
-            .collect();
-        let first = &refusals[declaration_report_order(&refusals)[0]];
+            .next()
+            .expect("reader rejection has an error diagnostic");
         let mut refusal = fcd_validation_refusal(&diagnostics);
         refusal.code = first.code;
         refusal.cause = first.cause.clone();
@@ -329,7 +330,7 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        return Err((refusal, grouped_reader_refusals(&envelope, &diagnostics)));
+        return Err((refusal, causes));
     }
     value_from_json(ir).map_err(|error| single_refusal(refusal(error.to_string())))
 }
@@ -409,17 +410,35 @@ fn repeated_rational_bound_refusals(
     Some((first.clone(), Refusals::new(first, rest)))
 }
 
-#[implements("FR-056-AC-19", "FR-056-AC-73", "FSpec-FR-154-AC-10")]
+#[implements(
+    "FR-056-AC-19",
+    "FR-056-AC-73",
+    "FSpec-FR-154-AC-10",
+    "FSpec-FR-154-AC-14"
+)]
 fn grouped_reader_refusals(
     document: &agent_ix_semantic_ir::json::Json,
     diagnostics: &[agent_ix_semantic_ir::diag::Located],
 ) -> Refusals {
+    let repeated_identities: HashSet<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY)
+        .map(|diagnostic| diagnostic.owner.as_str())
+        .collect();
+    let suppress_repeated_name = |diagnostic: &agent_ix_semantic_ir::diag::Located| {
+        diagnostic.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
+            && diagnostic.pointer.ends_with("/name")
+            && repeated_identities.contains(diagnostic.owner.as_str())
+    };
     let parent = |pointer: &str| {
         pointer
             .rsplit_once('/')
             .map(|(member, _)| member.to_owned())
     };
     let entries = diagnostics.iter().filter_map(|diagnostic| {
+        if suppress_repeated_name(diagnostic) {
+            return None;
+        }
         let conflicting_identity = diagnostics.iter().find(|candidate| {
             candidate.code == agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
                 && parent(&candidate.pointer) == parent(&diagnostic.pointer)
@@ -433,6 +452,7 @@ fn grouped_reader_refusals(
         if let Some(identity) = conflicting_identity {
             for detail in diagnostics.iter().filter(|detail| {
                 detail.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
+                    && !suppress_repeated_name(detail)
                     && parent(&detail.pointer) == parent(&identity.pointer)
             }) {
                 refusal.detail.push('\n');
@@ -460,18 +480,21 @@ fn grouped_reader_refusals(
 /// order, so a malformed declaration (the form rows) reports before a
 /// reference naming no node (`missing-name`), that before two nodes sharing
 /// one identity (`conflicting-binding`), and that before a multiplicity with
-/// `lower > upper` (`unpreserved-model-meaning`, the table's last row).
+/// `lower > upper` (`unpreserved-model-meaning`, the table's last row). A
+/// repeated identity suppresses name diagnostics for every member that carries
+/// that identity, as FR-154-AC-14 requires.
 /// FR-154-AC-10 states this order for a relationship declaration: malformed
 /// declaration, unresolved end type, duplicate identity, reversed
 /// multiplicity. [`fcd_refusal`] maps every reader diagnostic to one of these
-/// four kinds; any other kind ranks with the form rows.
+/// four kinds. Other refusal kinds rank last until explicitly ordered.
 #[implements("FSpec-FR-154-AC-10")]
 fn declaration_refusal_rank(cause: &ModelRefusalCause) -> u8 {
     match cause {
+        ModelRefusalCause::IntakeMalformedDeclaration { .. } => 0,
         ModelRefusalCause::IntakeMissingDeclaration { .. } => 1,
         ModelRefusalCause::ConflictingBinding { .. } => 2,
         ModelRefusalCause::UnpreservedModelMeaning { .. } => 3,
-        _ => 0,
+        _ => u8::MAX,
     }
 }
 
@@ -486,11 +509,11 @@ fn declaration_refusal_node(refusal: &ModelRefusal) -> Option<&str> {
     }
 }
 
-/// The positions of `refusals` (in reader order) in FR-154 report order:
-/// node order, each node at its first refusal's reader position (FR-056-AC-5,
-/// FR-154 "Intake reports every declaration refusal in node order"); within
-/// one node by [`declaration_refusal_rank`]; and within one rank in reader
-/// order. A refusal that names no node is a node of its own.
+/// The positions of `refusals` (in reader order) in intake report order:
+/// nodes stay at the first FCD diagnostic's byte-sorted pointer position
+/// (FR-056-AC-5, FR-056-AC-73), then refusals within one node follow
+/// [`declaration_refusal_rank`], with ties retaining reader order. A refusal
+/// that names no node is a node of its own.
 #[implements("FSpec-FR-154-AC-10", "FR-056-AC-5")]
 fn declaration_report_order(refusals: &[ModelRefusal]) -> Vec<usize> {
     let mut first_position = BTreeMap::new();
@@ -762,7 +785,12 @@ fn fcd_refusal(
         .unwrap_or_default();
     let (node, reference, origin) = fcd_diagnostic_context(document, &tokens);
     let location = document_location(&tokens);
-    let member = MemberPath::from_document_location(&location);
+    let member_location = if diagnostic.code == agent_ix_semantic_ir::rules::INVALID_MULTIPLICITY {
+        location.strip_suffix(".upper").unwrap_or(&location)
+    } else {
+        &location
+    };
+    let member = MemberPath::from_document_location(member_location);
     let existing_redefinition = diagnostic.code == "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
         && tokens.last().is_some_and(|member| member == "redefines")
         && reference

@@ -601,7 +601,7 @@ fn model_intake_boundary_orders_relationship_refusals_by_fr_154_kind() {
     assert!(
         matches!(&refusal.cause, ModelRefusalCause::UnpreservedModelMeaning { node, member, .. }
             if node == gadget
-                && member.to_string() == "TypeDefinition.relationships[0].targetEnd.multiplicity.upper"),
+                && member.to_string() == "TypeDefinition.relationships[0].targetEnd.multiplicity"),
         "{refusal:?}"
     );
 
