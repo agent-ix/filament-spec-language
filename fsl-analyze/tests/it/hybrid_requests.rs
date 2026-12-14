@@ -1472,6 +1472,61 @@ synthesis Reach using p grammar Tank domain Lengths
     );
 }
 
+#[test]
+#[trace("FR-1021-AC-5", "FR-1021-AC-6")]
+fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
+    for (name, initial, rate, guard) in [
+        ("state-dependent", "h = 1", "2 - h", "h >= 2"),
+        ("interval-initial", "h >= 0 and h <= 1", "1", "h = 8"),
+    ] {
+        let workspace = Workspace::new(&format!("hybrid-plan-scope-{name}"));
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile p = \"filament.temporal.infinite-trace/v1\";\n\
+             hybrid Tank using p {{\n\
+               initial {{ mode Fill when {{ {initial} }}; }}\n\
+               mode Fill invariant {{ h <= 10 }} flow {{ h' = {rate}; }}\n\
+                 transition to Drain when {{ {guard} }} reset {{ h = h }};\n\
+               mode Drain invariant {{ h >= 0 }} flow {{ h' = 0; }}\n\
+             }}\n\
+             type Lengths = Int[1, 1];\n\
+             synthesis Reach using p grammar Tank domain Lengths\n\
+               satisfies {{ Reach.final.mode = Tank::Mode::Drain }};\n"
+        );
+        workspace.write("unit.native", source.as_bytes());
+        let request = workspace.write(
+            "request.json",
+            json!({"format": "native-run/1", "request": {
+                "models": [],
+                "program": {"source": {"file": "unit.native", "authority": "test",
+                    "identity": format!("hybrid-plan-scope-{name}"),
+                    "document": "HybridPlan", "formal_revision": 1}},
+                "synthesis": {"declaration": "Reach", "dwell_grid": {
+                    "type": "rational", "numerator": "1", "denominator": "1"}}
+            }})
+            .to_string()
+            .as_bytes(),
+        );
+        let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+            providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
+            cancel: Some(&filament_exact::Cancel::new()),
+            ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
+        })
+        .expect("the supported request returns an undecided plan outcome");
+        let outcome: Value = serde_json::from_str(&result.value.to_string()).unwrap();
+        assert_eq!(result.exit_code, 22, "{name}: {outcome}");
+        assert_ne!(
+            outcome["synthesis"]["status"], "feasible",
+            "{name}: {outcome}"
+        );
+        assert!(outcome["synthesis"]["plan"].is_null(), "{name}: {outcome}");
+        assert!(
+            outcome["synthesis"]["certificate"].is_null(),
+            "{name}: {outcome}"
+        );
+    }
+}
+
 /// FR-1021-AC-1: a scheduled dwell is accepted only when its whole nonlinear
 /// flow enclosure reaches the guard; a point/Euler endpoint is insufficient.
 #[test]
