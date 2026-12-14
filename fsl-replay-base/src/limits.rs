@@ -27,7 +27,7 @@ pub mod model_check_limits;
 pub mod plan_search;
 pub mod spine_limits;
 pub mod statistical_limits;
-pub mod zone_check;
+mod zone_check;
 
 pub use zone_check::ZoneCheckLimits;
 
