@@ -85,7 +85,7 @@ struct Declined {
     over: Option<(u64, u64)>,
 }
 
-#[implements("FR-644-AC-35")]
+#[implements("FR-644-AC-32")]
 fn read_record(line: &[u8], bound: u64) -> std::result::Result<Record, Declined> {
     let declined = |member, message: &str| Declined {
         member,

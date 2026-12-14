@@ -608,10 +608,19 @@ fn a_cancelled_stream_summarises_the_admitted_prefix_and_makes_up_no_row() {
 #[trace("FR-644-AC-35")]
 fn an_unemittable_or_unknown_protocol_is_refused_at_open() {
     let case = Case::new(PROTOCOL);
-    let unknown = case.request(json!({"protocol": {"name": "Absent"}}));
+    // The otherwise valid selection with only its name changed.
+    let unknown = case.request(json!({"protocol": {"name": "Absent",
+        "recording": recording_identity(), "execution_instance": key()}}));
     let stream = monitor(&unknown, &complete());
     let (exit, document) = refusal(&stream);
     assert_eq!(exit, 20, "{document}");
+    let diagnostic = &document["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "invalid-request", "{document}");
+    assert_eq!(
+        diagnostic["message"],
+        "invalid clause request member protocol: protocol `Absent` is not held by the checked package"
+    );
+    assert_eq!(document["category"], "refusal");
 
     let clocks =
         case.request(json!({"clocks": {"events": {"kind": "timed", "unit": "no-such-unit"}}}));
@@ -620,10 +629,10 @@ fn an_unemittable_or_unknown_protocol_is_refused_at_open() {
     assert_eq!(exit, 20, "{document}");
 }
 
-/// FR-644-AC-35 (SR-002 FND-003, FND-006): a record is exactly one of its
-/// shapes, repeats no member, and stays within the observation byte bound.
+/// FR-644-AC-32: a record is exactly one of its shapes, repeats no member,
+/// and stays within the observation byte bound.
 #[test]
-#[trace("FR-644-AC-35", "FR-644-AC-32")]
+#[trace("FR-644-AC-32")]
 fn a_record_with_an_extra_or_repeated_member_is_refused_and_changes_nothing() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
@@ -827,7 +836,7 @@ fn the_retention_limit_stops_the_command_before_any_later_record() {
 /// that record; the stream continues and its rows are those of the good
 /// records alone.
 #[test]
-#[trace("FR-644-AC-32", "FR-644-AC-35")]
+#[trace("FR-644-AC-32")]
 fn every_mixed_or_repeated_record_is_refused_and_the_stream_continues() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
