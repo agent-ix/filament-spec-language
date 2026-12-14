@@ -20,6 +20,7 @@ type EntrySources<'a> = (
     Vec<(u64, &'a CheckedSourceRef, &'a CheckedSourceRef)>,
 );
 
+#[implements("FR-665-AC-7")]
 fn entry_sources(entry: &CheckedSourceMapEntry) -> EntrySources<'_> {
     (
         entry.regions.iter().map(|region| &region.source).collect(),

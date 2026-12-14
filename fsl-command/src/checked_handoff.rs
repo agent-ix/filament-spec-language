@@ -290,6 +290,7 @@ impl Error {
 
 impl Error {
     /// The stable code of this error.
+    #[implements("FR-665-AC-7")]
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::Exists { .. } => ErrorCode::Exists,

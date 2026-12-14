@@ -435,6 +435,7 @@ impl CheckedHandoffSelection {
     #[ix_trace_rs::string_edge]
     #[implements("FR-940-AC-74")]
     #[implements("FR-517-AC-34", "FR-517-AC-35")]
+    #[implements("FR-665-AC-7")]
     pub(super) fn derive(
         compiled: &EmittedPackageInputs,
         request: &Request,
@@ -752,6 +753,7 @@ impl CheckedHandoffSelection {
     /// the clock selection of each binding row. A file label that is not the
     /// `sources/source/…` or `sources/library/…` file the writer gives is [`Error::Label`].
     #[implements("FR-517-AC-34", "FR-517-AC-35")]
+    #[implements("FR-665-AC-7")]
     pub(super) fn inputs(
         &self,
         read: impl Fn(&str) -> Result<Vec<u8>, Error>,
