@@ -3,6 +3,7 @@
 use super::*;
 use ix_trace_rs::{implements, string_edge};
 
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
 pub(super) fn refusal<'input>(
     input: Option<&'input PackageModelInput<'_>>,
     reference_budget: &fsl_eval::simulation::model::ReferenceBudget,
@@ -49,6 +50,7 @@ pub(super) fn refusal<'input>(
 }
 
 /// Borrow the already funded original task premises for the selected backend.
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
 #[string_edge]
 pub(super) fn selection<'input>(
     input: Option<&'input PackageModelInput<'_>>,
@@ -71,6 +73,7 @@ pub(super) fn selection<'input>(
 }
 
 /// Settle only the selected occurrence's retained conversion refusal.
+#[implements("FR-940-AC-76")]
 pub(super) fn conversion_refusal(
     index: RequestIndex,
     name: &str,
