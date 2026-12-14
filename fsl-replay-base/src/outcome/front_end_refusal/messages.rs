@@ -4,6 +4,7 @@
 
 use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::declaration::StorageUnit;
+use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_cst::CompleteDiagnostic;
 use fsl_forms::{ClauseTextRefusal, FormsCause, FormsRefusal};
 use fsl_foundation::diagnostic::{unit_spelling, Locus};
@@ -450,7 +451,7 @@ fn check_message_one(first: &SemanticCheckRefusal) -> String {
     let message = check_message_head(first);
     let message = check_message_general(message, cause);
     let message = check_message_protocol_anchor(message, cause);
-    let message = check_message_checks(message, cause);
+    let message = check_message_checks(message, cause, &first.location);
     let message = check_message_probabilistic(message, cause);
     check_message_temporal(message, cause)
 }
@@ -1083,7 +1084,9 @@ fn check_message_protocol_obligation(message: String, cause: &ProtocolAnchorCaus
 }
 
 /// Stage 4: range, extension, abstraction, hybrid, refinement and timed causes.
-fn check_message_checks(message: String, cause: &CheckCause) -> String {
+/// `location` is where the refusal originates; an `abstraction`-family cause
+/// names the declaration it is in from it.
+fn check_message_checks(message: String, cause: &CheckCause, location: &Location) -> String {
     let mut message = message;
     match cause {
         CheckCause::Unproved(Obligation::Range {
@@ -1139,7 +1142,8 @@ fn check_message_checks(message: String, cause: &CheckCause) -> String {
         }
         CheckCause::Abstraction(refusal) => {
             message = format!(
-                "{message}: in an `abstraction` declaration: {}",
+                "{message}: in {}: {}",
+                detail::abstraction_declaration_phrase(refusal, &location.origin),
                 detail::abstraction_text(refusal)
             );
         }
