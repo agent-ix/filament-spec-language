@@ -2217,6 +2217,40 @@ fn every_compensation_outcome_is_reached() {
     });
 }
 
+#[trace("FR-893-AC-6", "FSpec-FR-736-AC-1")]
+#[test]
+fn compensation_environment_outcomes_need_no_operation_post_state() {
+    let body = pay("true")
+        .replace("pre(self.v) - self.v = 1", "false")
+        .replace("M::Attempt", "M::RefundAttempt");
+    explore(&body, |system, explored| {
+        let reached = &explored.reached;
+        let charged = after(reached, 0, StepKind::Attempt);
+        let paid = after(reached, charged, StepKind::Event);
+        let (_, active) = fail(system, reached, paid, true);
+        let choices = &reached[active].steps;
+        assert!(!choices.iter().any(|(step, _)| step.kind() == StepKind::CAttempt));
+        for kind in [StepKind::CFail, StepKind::CTimeout] {
+            let rows: Vec<_> = choices.iter().filter(|(step, _)| step.kind() == kind).collect();
+            assert_eq!(rows.len(), 2, "one {kind:?} per Boolean record");
+            let mut records = BTreeSet::new();
+            for (step, target) in rows {
+                assert_eq!(crate::fill::v(reached[*target].state.model(), "c"), 1);
+                assert!(matches!(step.anchor(), fsl_eval::simulation::protocol::PositionAnchor::Protocol { step: observed, .. } if observed == kind));
+                assert!(step.application().is_none());
+                let key = identity(system, step);
+                for member in ["operation", "receiver", "arguments"] {
+                    assert!(key.get(member).is_none(), "{key}");
+                }
+                for member in ["template", "registration", "record"] {
+                    assert!(key.get(member).is_some(), "{key}");
+                }
+                assert!(records.insert(key["record"].to_string()));
+            }
+        }
+    });
+}
+
 /// FR-207-AC-1 (TC-652): with the compensation thread's `cfail`, `ctimeout`
 /// and `cexpire` steps (ADR-027 ST-16 to ST-18, FR-893), §7.1's `Pay`
 /// reaches 17 states over 22 transitions.
