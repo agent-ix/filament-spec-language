@@ -259,7 +259,7 @@ fn small_protocol_complete_input_uses_one_original_native_allowance() {
 }
 
 #[test]
-#[trace("FR-255-AC-66")]
+#[trace("FR-255-AC-15", "FR-255-AC-66")]
 fn small_protocol_admission_and_input_keep_the_same_original_native_allowance() {
     with_protocol(|package, supplied, packages, bytes| {
         let supply = supplied.supply().expect("original authenticated supply");
