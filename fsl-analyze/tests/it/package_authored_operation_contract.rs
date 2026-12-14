@@ -452,18 +452,42 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
         let ws = Workspace::new(&format!(
             "missing-contract-binding-{typed}-{population_bound}"
         ));
+        // The sibling reads a separately bound original model, so neither missing
+        // Config binding can affect its implementation-bound postcondition.
+        let unit = std::str::from_utf8(world.source_bytes()).unwrap()
+            .replace("model Config = \"test/config\";", "model Config = \"test/config\";\nmodel Bound = \"test/bound\";\nbound BoundHistory on Bound::config_history [1]")
+            .replace("post Sibling using v on Config::", "post Sibling using v on Bound::")
+            .replace("abstraction A using v {", "abstraction A using v {\ntype Bound::ConfigVersion to \"bound::Version\" { versionNumber to \"number\"; };\npopulation Bound::config_history to \"bound::history\";\noperation Bound::ConfigVersion::attemptUpdate to \"bound::update\" receiver \"self\" ();" );
+        let mut snapshots = world
+            .snapshot_bytes()
+            .map(|(_, bytes)| bytes.clone())
+            .collect::<Vec<_>>();
+        let mut sibling_snapshot: Value = serde_json::from_slice(&snapshots[0]).unwrap();
+        sibling_snapshot["identity"]["identity"] = json!("bound-start");
+        sibling_snapshot["model"]["identity"] = json!("test/bound");
+        sibling_snapshot["populations"][0]["population"] = json!("ix://test/bound/config_history");
+        sibling_snapshot["populations"][0]["objects"][0]["type"] =
+            json!("ix://test/bound/ConfigVersion");
+        snapshots.push(serde_json::to_vec(&sibling_snapshot).unwrap());
         let path = request_over(
             &ws,
-            std::str::from_utf8(world.source_bytes()).unwrap(),
+            &unit,
             world.document_bytes(),
-            &world
-                .snapshot_bytes()
-                .map(|(_, bytes)| bytes.clone())
-                .collect::<Vec<_>>(),
+            &snapshots,
             json!({"items":[{"claim":"Bounded", "kind":"operation-contract"}, {"claim":"Sibling", "kind":"operation-contract"}]}),
         );
+        let sibling_model = crate::graph_world::Model {
+            package: "test/bound",
+            alias: "Bound",
+            ..config_version()
+        };
+        ws.write("bound-model.json", &sibling_model.document());
+        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        request["request"]["models"].as_array_mut().unwrap().push(json!({
+            "format":"semantic-ir/2.0.0", "source":{"file":"bound-model.json", "authority":"test", "identity":"bound-model", "document":"Bound", "formal_revision":1}
+        }));
+        ws.write("analyze.json", request.to_string().as_bytes());
         let source = analyze(&path);
-        let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let (members, _) = package_selection(&ws, &request["request"]);
         std::fs::remove_file(ws.path("program.fsl")).unwrap();
         std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
@@ -522,4 +546,109 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
             "{sibling}"
         );
     }
+}
+
+#[test]
+#[trace("FR-940-AC-28", "FR-940-AC-33")]
+fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentication() {
+    use fsl_analyze::contract_check::{read_received, ContractInput, ContractRefusal};
+    use fsl_replay::contract_check::ContractCounterexampleDocument;
+    let original = crate::graph_world::config_world_over(
+        "",
+        "invariant Low using v on Config::ConfigVersion at current { self.versionNumber <= 1 }\n",
+        &["a"],
+        &[vec![0]],
+    );
+    let foreign = World::with_profiles(config_version(),
+        "profile m = \"filament.model.complete/v1\";\n",
+        &format!("{CONFIG_CONTRACT}\npost Bound using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber >= 0 }}\nabstraction A using v {{\ntype Config::ConfigVersion to \"store::Version\" {{ versionNumber to \"number\"; }};\npopulation Config::config_history to \"store::history\";\noperation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n}}"),
+        &[&[("a", &[("versionNumber", 0)])]],
+    );
+    let low = result(&original, None, "Low");
+    let document: ContractCounterexampleDocument =
+        serde_json::from_value(low["counterexample"].clone()).unwrap();
+    let clause = foreign
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Bound")
+        .unwrap();
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+        clause.identity().clone(),
+        clause.claim().clone(),
+    );
+    let claim =
+        fsl_analyze::contract_check::select_contract(&foreign.package, &occurrence).unwrap();
+    assert!(claim.bound());
+    with_owner(&foreign, |foreign_owner| {
+        for owner in [None, Some(foreign_owner)] {
+            assert_eq!(
+                result(&foreign, owner, "Bound"),
+                json!({"result":"unsupported", "form":"clause", "reason":"no-implementation-engine"}),
+                "an honest bound post retains its refusal"
+            );
+            let mut subject = foreign.subject(&["a"], UNLIMITED).simulation;
+            if let Some(owner) = owner {
+                subject.input = owner.input();
+            }
+            let request = ContractRequest {
+                package: owner.is_none().then_some(&foreign.package),
+                input: None,
+                claim: claim.clone(),
+                subject,
+                subject_builder: fsl_replay::checked_subject,
+                abstract_subject: None,
+                max_cases: None,
+            };
+            assert!(matches!(
+                read_received::<()>(request, &document, |_, _, _| panic!(
+                    "honest bound request refuses without an implementation engine"
+                )),
+                Err(ContractRefusal::Unsupported(_, _))
+            ));
+        }
+    });
+    with_owner(&original, |owner| {
+        for package_subject in [false, true] {
+            for explicit_input in [false, true] {
+                let request = || {
+                    let mut subject = original.subject(&["a"], UNLIMITED).simulation;
+                    if package_subject {
+                        subject.input = owner.input();
+                    }
+                    ContractRequest {
+                        package: (!explicit_input).then_some(&foreign.package),
+                        input: explicit_input
+                            .then_some(ContractInput::SourcePackage(&foreign.package)),
+                        claim: claim.clone(),
+                        subject,
+                        subject_builder: fsl_replay::checked_subject,
+                        abstract_subject: None,
+                        max_cases: None,
+                    }
+                };
+                assert!(
+                    matches!(
+                        check_contract::<()>(
+                            request(),
+                            &filament_exact::Cancel::new(),
+                            |_, _, _| panic!("foreign owner never reaches replay")
+                        ),
+                        Err(ContractRefusal::Admission)
+                    ),
+                    "source owner identity is checked before a bound refusal"
+                );
+                assert!(
+                    matches!(
+                        read_received::<()>(request(), &document, |_, _, _| panic!(
+                            "foreign source never overrides a package-owned subject"
+                        )),
+                        Err(ContractRefusal::Admission)
+                    ),
+                    "received replay authenticates the original subject before a bound refusal"
+                );
+            }
+        }
+    });
 }

@@ -1499,7 +1499,7 @@ fn a_package_predicate_join_refutation_retains_deciding_evidence_and_reproduced_
     assert!(
         prefix
             .iter()
-            .any(|step| step["transition"]["kind"] == "attempt"),
+            .any(|step| step["transition"]["step"] == "attempt"),
         "a real branch completes before the predicate remains false: {item}"
     );
     assert!(
