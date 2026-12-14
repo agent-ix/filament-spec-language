@@ -194,6 +194,13 @@ without `open` has extent `closed`. The document's `contractVersion` is
 The compiled bytes SHALL be a function of the model unit's source bytes and
 source identity alone: compiling one source twice gives equal bytes.
 
+A request's model-unit file operand SHALL resolve under FR-026's local-file
+rules, including parent-relative operands. The compiler SHALL retain the
+offered source authority, identity and authored display path. A generated IR
+origin's path SHALL satisfy the IR wire-path contract; that interchange path
+is not a restriction on the file operand or a replacement for the retained
+authored display path.
+
 For an inline bounded Integer field type, the compiler SHALL generate the
 existing [FSpec FR-154](ix://agent-ix/filament-specification/FR-154)
 integer scalar-and-constraints value type and make the field's `typeRef`
@@ -371,6 +378,7 @@ checked package (FR-810).
 | FR-710-AC-11 | TC-3013's source model compiles and its selected model records retain Parts `SysPump` and `SysTank`, their owner `Sys`, declared types and multiplicity, Ports `PumpOut` and `TankIn` with their owning Parts, directions, interface `Flow` and multiplicity, and Connection `Pipe` whose ends are those two Port keys, with source-to-target direction and `[1, 1]` unordered unique end multiplicities. Replacing `->` with `<->` and both Port directions with `inout` produces a bidirectional Connection admitted by FR-086. | Test |
 | FR-710-AC-12 | In TC-3013's source model, replacing `SysPump.PumpOut` by `Missing.PumpOut` or `SysPump.Missing` refuses `missing_declaration`/`missing-name` at `Missing`; `Sys.PumpOut` refuses `invalid_model_binding`/`wrong-export` at `Sys` requiring Part; `SysPump.Flow` refuses the same at `Flow` requiring Port; and `SysTank.PumpOut` refuses `invalid_model_binding`/`malformed-declaration` at `SysTank`, retaining `PumpOut`, written owner `SysTank` and declared owner `SysPump`. The equivalent mutations of the target end refuse at that end. Each refusal is located in the model source and produces no document. | Test |
 | FR-710-AC-13 | A model unit declaring `abstract object Shape { }`, `object Circle extends Shape { }` and `population shapes: Shape;` compiles to a document whose `Shape` type carries `abstract` `true` and whose `Circle` type carries no `abstract` member. A `native-run/1` clause request over a snapshot of `shapes` with an object of type `ix://<domain>/Shape` refuses `invalid_runtime_input`/`abstract-instance` (exit `20`); the same snapshot with an object of type `Circle` admits (exit `0`). | Test |
+| FR-710-AC-14 | A `native-run/1` request selecting the AC-1 model unit with file `sub/../shop.fsl`, where `sub` exists and the file resolves inside the request directory, returns the same successful call result as `shop.fsl` and the compiled `semantic-ir/2.0.0` document. Invoking that request from different process working directories gives equal results. The admitted source retains the offered authority and identity and the authored display path `sub/../shop.fsl`; its generated IR origins satisfy the IR wire-path contract. | Test |
 
 ## Dependencies
 
