@@ -47,7 +47,7 @@ fn printed(directory: &Path, name: &str, request: &Value) -> (u8, Value) {
 }
 
 #[test]
-#[trace("FR-985-AC-1", "FR-286-AC-46", "FR-526-AC-2")]
+#[trace("FR-286-AC-46", "FR-526-AC-2")]
 fn repair_is_admitted_from_only_printed_predecessor_values() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(

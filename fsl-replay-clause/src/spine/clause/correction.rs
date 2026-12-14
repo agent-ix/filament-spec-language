@@ -203,7 +203,7 @@ pub fn settle_run_correction(
 
 /// Retain one settled owner for native and lifecycle projections. The Arc
 /// header and record storage are admitted once; sharing never copies its ledger.
-#[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-286-AC-46")]
 fn retain_correction(
     record: CorrectionRecord,
     owner: &mut OutputAdmission,
@@ -518,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-331-AC-87")]
+    #[trace("FR-286-AC-46")]
     fn retaining_correction_charges_one_shared_allocation() {
         let record = || CorrectionRecord {
             result_identity: "latest".to_owned(),
