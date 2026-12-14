@@ -1441,9 +1441,25 @@ impl<'p> PackageModelInput<'p> {
             .map(|source| source.checked_ref())
             .collect();
         let rewards = PackageRewards::of(package, world.clone(), &source_probabilistic)?;
-        let task_sets = package
-            .task_product_input(&model, &operations, native_budget.as_deref_mut(), cancel)
-            .map_err(PendingPackageForm::Task)?;
+        let task_sets = match package.task_product_input(
+            &model,
+            &operations,
+            native_budget.as_deref_mut(),
+            cancel,
+        ) {
+            Ok(task_sets) => task_sets,
+            Err(fsl_package_read::TaskInputRefusal::Native(error)) => {
+                let failure = fsl_package_base::NativeJoinFailure::Rows(error);
+                let failure = match native_budget.as_deref() {
+                    Some(budget) => failure.with_budget(budget),
+                    None => failure,
+                };
+                return Err(PendingPackageForm::World(
+                    fsl_package_read::BareSelectionFailure::NativeJoin(failure),
+                ));
+            }
+            Err(failure) => return Err(PendingPackageForm::Task(failure)),
+        };
         let probabilistic = source_probabilistic.clone();
         // FR-940: the state clauses by their `claim_names` rows (FSpec
         // FR-322), in source order, as the source route lists them.
