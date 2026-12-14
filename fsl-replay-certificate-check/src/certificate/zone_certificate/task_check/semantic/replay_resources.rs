@@ -3,7 +3,9 @@
 
 use filament_exact::{Rational, RationalArithmetic};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::{ModelKeyError, ModelSimState, TimedSystem};
+use fsl_eval::simulation::model::{
+    ModelKeyEncoder, ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem, TimedSystem,
+};
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
@@ -272,30 +274,37 @@ impl ReplayResources for Scope<'_, '_> {
         TaskReplayResourceRefusal::Allocation
     }
 
-    fn source_key(
+    fn prepare_key<'s, 'a>(
         &self,
-        source: &TimedSystem<'_, '_>,
-        state: &ModelSimState,
-    ) -> Result<StateKey, ReplayStop<Self::Stop>> {
+        source: &'s ModelSystem<'a>,
+    ) -> Result<ModelKeyEncoder<'s, 'a>, ReplayStop<Self::Stop>> {
         self.poll().map_err(ReplayStop::Resource)?;
         let mut budget = self.budget();
-        let bytes = source.system().state_key_bytes_with_budget(
-            state,
+        let result = fsl_eval::simulation::model::ModelSystem::state_key_encoder(
+            source,
             self.identity(),
             &mut budget,
             self.cancel(),
         );
         drop(budget);
-        let bytes = bytes.map_err(|error| match error {
-            ModelKeyError::Denied => ReplayStop::Resource(self.denied()),
-            ModelKeyError::Cancelled(cause) => {
-                ReplayStop::Resource(self.stop(TaskReplayResourceRefusal::Cancelled(cause)))
-            }
-            ModelKeyError::Encoding(error) => ReplayStop::StateKey(
-                fsl_eval::simulation::model::TaskProductStateKeyRefusal::Source(error),
-            ),
-            other => ReplayStop::Resource(TaskReplayResourceRefusal::Identity(other)),
-        })?;
+        result.map_err(|error| self.native_key_stop(error))
+    }
+
+    fn source_key(
+        &self,
+        encoder: &mut ModelKeyEncoder<'_, '_>,
+        state: &ModelSimState,
+    ) -> Result<StateKey, ReplayStop<Self::Stop>> {
+        self.poll().map_err(ReplayStop::Resource)?;
+        let mut budget = self.budget();
+        let bytes = fsl_eval::simulation::model::ModelKeyEncoder::encode(
+            encoder,
+            state,
+            ModelKeyPurpose::Temporary(&mut budget),
+            self.cancel(),
+        );
+        drop(budget);
+        let bytes = bytes.map_err(|error| self.native_key_stop(error))?;
         Ok(StateKey::from_canonical_bytes(bytes))
     }
 
@@ -319,6 +328,21 @@ impl ReplayResources for Scope<'_, '_> {
     }
     fn copy_rational(&self, value: &Rational) -> Result<Rational, Self::Stop> {
         Scope::copy_rational(self, value)
+    }
+}
+
+impl Scope<'_, '_> {
+    fn native_key_stop(&self, error: ModelKeyError) -> ReplayStop<TaskReplayResourceRefusal> {
+        match error {
+            ModelKeyError::Denied => ReplayStop::Resource(self.denied()),
+            ModelKeyError::Cancelled(cause) => {
+                ReplayStop::Resource(self.stop(TaskReplayResourceRefusal::Cancelled(cause)))
+            }
+            ModelKeyError::Encoding(error) => ReplayStop::StateKey(
+                fsl_eval::simulation::model::TaskProductStateKeyRefusal::Source(error),
+            ),
+            other => ReplayStop::Resource(TaskReplayResourceRefusal::Identity(other)),
+        }
     }
 }
 

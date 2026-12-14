@@ -3,8 +3,9 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use filament_canonical::{Encode, Error, Limits, NodeRef, Sink, Writer};
+use filament_canonical::{CanonicalValue, Encode, Error, Limits, NodeRef, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 #[cfg(test)]
 use filament_exact::Reservation;
@@ -22,6 +23,10 @@ use super::super::{ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelKeyResul
 use super::projection::{self, ArrayOrder, Scalar, StructuralSink, ValueSink};
 use super::Typing;
 use fsl_foundation::diagnostic::EncodingRefusal;
+
+mod prepared;
+pub use prepared::ModelKeyEncoder;
+use prepared::{FragmentKey, Fragments};
 
 #[derive(Clone, Copy)]
 enum OutputPurpose {
@@ -297,6 +302,15 @@ impl<'a> Scope<'a> {
             )
         };
         let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
+        self.encoding_result(result, ordered)?;
+        Ok(output.bytes)
+    }
+
+    fn encoding_result<T>(
+        &self,
+        result: Result<T, Error>,
+        ordered: bool,
+    ) -> Result<T, ModelKeyError> {
         let native_allocation =
             self.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
         let result = result.map_err(|error| {
@@ -323,8 +337,7 @@ impl<'a> Scope<'a> {
         if let Some(error) = self.refused.borrow_mut().take() {
             return Err(error);
         }
-        result?;
-        Ok(output.bytes)
+        result
     }
 
     fn decimal(
@@ -614,6 +627,10 @@ fn write_arena_using<S: Sink + ?Sized>(
                         writer.string(text)?;
                         scope.poll().map_err(|error| scope.refuse(error))?;
                     }
+                    ArenaNode::Prepared(value) => {
+                        writer.canonical_value(value)?;
+                        scope.poll().map_err(|error| scope.refuse(error))?;
+                    }
                     ArenaNode::Ordinal { value, digits } => {
                         scope
                             .work(*digits as u64)
@@ -756,6 +773,7 @@ enum ArenaNode {
     Null,
     Boolean(bool),
     Text(String),
+    Prepared(Arc<CanonicalValue>),
     Ordinal { value: u64, digits: usize },
     Object(Vec<ArenaMember>),
     Array(Vec<ArenaMember>),
@@ -773,6 +791,7 @@ struct Frame {
 }
 struct Bounded<'s, 'a> {
     scope: &'s Scope<'a>,
+    fragments: Option<&'s RefCell<Fragments>>,
     stack: Vec<Frame>,
     nodes: Vec<ArenaNode>,
     root: Option<usize>,
@@ -782,10 +801,17 @@ impl<'s, 'a> Bounded<'s, 'a> {
     fn new(scope: &'s Scope<'a>) -> Self {
         Self {
             scope,
+            fragments: None,
             stack: Vec::new(),
             nodes: Vec::new(),
             root: None,
             produced: 0,
+        }
+    }
+    fn with_fragments(scope: &'s Scope<'a>, fragments: &'s RefCell<Fragments>) -> Self {
+        Self {
+            fragments: Some(fragments),
+            ..Self::new(scope)
         }
     }
     fn encode_node(&self, node: usize) -> Result<Vec<u8>, ModelKeyError> {
@@ -1186,6 +1212,17 @@ impl ValueSink for Bounded<'_, '_> {
             Scalar::Node(value) => self.node(value),
             Scalar::Effective(value) => self.effective(value),
             Scalar::Declaration(value) => {
+                if self.prepared(FragmentKey::Declaration(value), |nested| {
+                    let mut declaration = Bounded::new(nested.scope);
+                    projection::project_declaration(&mut declaration, value)?;
+                    let bytes = declaration.finish_bytes()?;
+                    nested.text(
+                        std::str::from_utf8(&bytes)
+                            .map_err(|_| ModelKeyError::Unsupported("declaration UTF-8"))?,
+                    )
+                })? {
+                    return Ok(());
+                }
                 let mut nested = Bounded::new(self.scope);
                 projection::project_declaration(&mut nested, value)?;
                 let bytes = nested.finish_bytes()?;
@@ -1231,6 +1268,16 @@ impl ValueSink for Bounded<'_, '_> {
                 let universe = universe
                     .identity_view()
                     .map_err(|_| ModelKeyError::Unsupported("universe identity"))?;
+                if self.prepared(FragmentKey::Reference(object_type, object), |nested| {
+                    projection::project_reference_parts(
+                        nested,
+                        |sink| universe.project(sink),
+                        effective,
+                        object,
+                    )
+                })? {
+                    return Ok(());
+                }
                 projection::project_reference_parts(
                     self,
                     |sink| universe.project(sink),
@@ -1239,6 +1286,11 @@ impl ValueSink for Bounded<'_, '_> {
                 )
             }
             Scalar::PopulationName { population, .. } => {
+                if self.prepared(FragmentKey::Population(population), |nested| {
+                    projection::project_population(nested, population)
+                })? {
+                    return Ok(());
+                }
                 projection::project_population(self, population)
             }
             Scalar::UnitText(value) => {

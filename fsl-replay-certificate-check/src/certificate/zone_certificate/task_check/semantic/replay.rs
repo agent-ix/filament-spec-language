@@ -6,7 +6,7 @@
 //! It never invokes certificate admission to reject a replayable bounded path.
 
 use ix_trace_rs::implements;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -14,8 +14,8 @@ use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet
 use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    AllowancePhase, ModelSimState, TaskProductJob, TaskProductPlan, TaskProductReplayRefusal,
-    TaskProductStateKeyRefusal, TimedState, TimedSystem,
+    AllowancePhase, ModelKeyEncoder, ModelSimState, ModelSystem, TaskProductJob, TaskProductPlan,
+    TaskProductReplayRefusal, TaskProductStateKeyRefusal, TimedState, TimedSystem,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::task_transition::{
@@ -34,9 +34,13 @@ pub(in super::super) trait ReplayResources: Funding {
 
     fn denied(&self) -> Self::Stop;
     fn allocation(&self) -> Self::Stop;
+    fn prepare_key<'s, 'a>(
+        &self,
+        source: &'s ModelSystem<'a>,
+    ) -> Result<ModelKeyEncoder<'s, 'a>, ReplayStop<Self::Stop>>;
     fn source_key(
         &self,
-        source: &TimedSystem<'_, '_>,
+        encoder: &mut ModelKeyEncoder<'_, '_>,
         state: &ModelSimState,
     ) -> Result<StateKey, ReplayStop<Self::Stop>>;
     /// The original native transition's canonical JSON object spelling.
@@ -119,6 +123,7 @@ struct Replay<'k, 's, 'a, 'r, R> {
     plan: &'k TaskProductPlan<'a>,
     source_ceilings: &'k [Rational],
     resources: &'r R,
+    encoder: RefCell<Option<ModelKeyEncoder<'s, 'a>>>,
 }
 
 /// Execute an honest finite prefix or check its supplied positive-time loop.
@@ -139,6 +144,7 @@ pub(in super::super) fn replay<R: ReplayResources>(
         plan,
         source_ceilings,
         resources,
+        encoder: RefCell::new(None),
     }
     .run(trace, post_keys)
 }
@@ -965,9 +971,18 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
     fn source_key(&self, frame: &Frame, text: &mut KeyOutput<'_>) -> Check<(), R::Stop> {
         self.charge(1)?;
         if frame.discrete_key.get().is_none() {
-            let key = self
-                .resources
-                .source_key(self.source, frame.source.discrete())?;
+            let key = {
+                let mut encoder = self.encoder.borrow_mut();
+                if encoder.is_none() {
+                    *encoder = Some(self.resources.prepare_key(self.source.system())?);
+                }
+                self.resources.source_key(
+                    encoder
+                        .as_mut()
+                        .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?,
+                    frame.source.discrete(),
+                )?
+            };
             let bytes = key
                 .as_bytes()
                 .len()

@@ -90,6 +90,7 @@ pub use model_based_test::{
     ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
+pub use encode::bounded::ModelKeyEncoder;
 mod letters;
 pub use behaviours::{model_behaviours, BehaviourState, BehavioursEnd};
 pub(crate) use key_budget::{
@@ -4211,6 +4212,20 @@ impl<'a> ModelSystem<'a> {
         };
         let result = key_budget::admit_rational_clone(value, Some(&scope)).map(|()| value.clone());
         scope.finish_key(result)
+    }
+
+    /// Canonical raw model identity bytes under cumulative caller admission.
+    /// Start an invocation-local encoder for immutable native key fragments.
+    /// The caller lends the same original budget/cancellation on every encode.
+    /// # Errors
+    /// Original caller work or cancellation denial during construction.
+    pub fn state_key_encoder<'s>(
+        &'s self,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ModelKeyEncoder<'s, 'a>, ModelKeyError> {
+        ModelKeyEncoder::new(self, identity, budget, cancel)
     }
 
     /// Canonical raw model identity bytes under cumulative caller admission.
