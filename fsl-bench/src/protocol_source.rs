@@ -153,7 +153,7 @@ const MUTATIONS: [Mutation; 15] = [
     },
 ];
 
-/// Delivery policies (FR-218-AC-21 premises), varied on the round-trip input.
+/// Delivery policies (FR-218-AC-13 delivery premises), varied on the round-trip input.
 const DELIVERY: [&str; 5] = [
     "at-most-once",
     "at-least-once",
@@ -506,7 +506,8 @@ pub fn fuzz_protocol_source(data: &[u8]) {
     Input::from_bytes(data).exercise(&ParserContext::new());
 }
 
-/// Check generated sources with every overflow/loss policy and varying widths.
+/// Check generated sources with every overflow/loss policy, varying widths, and
+/// every delivery, ordering and guard combination.
 ///
 /// # Panics
 /// Fails when checking, emission, strict reading or equality disagrees.
