@@ -252,9 +252,9 @@ impl<'a> AnalyzeInputs<'a> {
                     emission.package().bytes(),
                 )?)
             }
-            Package::Admitted(_, bytes, _, _) => {
-                Ok(fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)?)
-            }
+            Package::Admitted(_, bytes, _, _) => Ok(
+                fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)?,
+            ),
         }
     }
 
@@ -598,15 +598,15 @@ struct Meaning<'a> {
 
 #[implements("FR-620-AC-19")]
 fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
-    let mut settings: BTreeMap<_, _> = fsl_replay::AccountingLimits(limits.accounting)
+    let mut settings: BTreeMap<_, _> = fsl_replay::AccountingLimits(limits.subject.meter)
         .bounds()
         .into_iter()
         .map(|(setting, bound)| (setting.name(), bound))
         .collect();
     for group in [
-        limits.observation.bounds(),
-        limits.normalization.bounds(),
-        limits.emit.bounds(),
+        limits.subject.observation.bounds(),
+        limits.subject.normalization.bounds(),
+        limits.subject.emit.bounds(),
         limits.read.bounds(),
         limits.replay.bounds(),
     ] {
@@ -617,7 +617,10 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
         );
     }
     settings.extend([
-        ("expansion.max_candidates", limits.expansion.max_candidates),
+        (
+            "expansion.max_candidates",
+            limits.subject.expansion.max_candidates,
+        ),
         ("explore.states", limits.simulation.max_states),
         ("explore.transitions", limits.simulation.max_transitions),
         ("simulation.max_steps", limits.simulation.max_steps),
@@ -625,7 +628,7 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
         (
             "observation.post_state_witness",
             u64::from(matches!(
-                limits.observation.post_state,
+                limits.subject.observation.post_state,
                 fsl_semantics::model::observation::PostStateRange::Witness
             )),
         ),

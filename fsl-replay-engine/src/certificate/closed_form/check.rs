@@ -3,12 +3,12 @@
 
 use crate::certificate::source::{Compilation, SourcePhase, SourceRequest, SourceResult};
 use filament_exact::Cancel;
-use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_certificate_check::certificate::closed_form::{
     check::{self, CertificateRefusal, ClaimTriple, ClosedFormResult},
-    recompute::{recompute, ClosedFormCheck},
+    recompute::ClosedFormCheck,
 };
 use fsl_replay_certificate_check::execute::recompile::request_limits;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use std::ops::ControlFlow;
@@ -101,6 +101,6 @@ fn check_task_set(
     } = source.subject;
     let recompiled = source.compiled.map_err(CertificateRefusal::Recompile)?;
     let checked = recompiled.checked.package();
-    let subject = check::admit_checked_schedule(checked, claim)?;
-    Ok(recompute(&subject, &result.outcome, cancel))
+    let schedule = check::CheckedSchedule::from_checked(checked, claim)?;
+    Ok(schedule.recompute(&result.outcome, cancel))
 }

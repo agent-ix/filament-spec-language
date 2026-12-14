@@ -11,8 +11,8 @@ use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
-use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
 use fsl_replay_base::proof_result::RecordWarning;
+use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
 use fsl_replay_settle::model_check::settle::{model_terminal, try_map_model_diagnostics};
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::trace;
@@ -23,8 +23,9 @@ type OriginalStream =
     DiagnosticWarningStream<ModelTransition, DiagnosticEvaluation<ReferenceOrigins>>;
 
 fn settled() -> ModelCheckRecord {
+    use fsl_eval::simulation::model::SubjectRunLimits;
     use fsl_replay_base::certificate::subject::vocabulary::{
-        CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+        CheckedSubject, SubjectBinding, SubjectPackage,
     };
     use fsl_replay_certificate_check::certificate::closure::CertificateRequest;
     let packages = fsl_semantics::model::intake::ModelPackageInput::default();

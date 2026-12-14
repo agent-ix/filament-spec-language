@@ -64,8 +64,6 @@ pub enum RunRoute {
     PackageExport,
     /// An `export_evidence` run.
     ExportEvidence,
-    /// A `version` run.
-    Version,
     /// A `check` run.
     Check,
 }
@@ -95,7 +93,6 @@ impl fmt::Display for RunRoute {
             Self::Export => "export",
             Self::PackageExport => "package export",
             Self::ExportEvidence => "export_evidence",
-            Self::Version => "version",
             Self::Check => "check",
         })
     }
@@ -270,7 +267,7 @@ impl RunRoute {
                 settings: compiling!(Export, Evidence),
                 ..NOTHING
             },
-            Self::Version | Self::Check => NOTHING,
+            Self::Check => NOTHING,
         }
     }
 }
@@ -386,17 +383,17 @@ pub(super) fn analyze_limits(
     mut base: AnalyzeLimits,
     overrides: &RequestOverrides<'_>,
 ) -> AnalyzeLimits {
-    base.accounting = overrides.accounting_over(base.accounting);
+    base.subject.meter = overrides.accounting_over(base.subject.meter);
     for (setting, bound) in overrides.limits.into_iter().flatten() {
-        base.observation.set_bound(*setting, *bound);
-        base.normalization.set_bound(*setting, *bound);
+        base.subject.observation.set_bound(*setting, *bound);
+        base.subject.normalization.set_bound(*setting, *bound);
         match setting {
             Setting::EmitOutputBytes
             | Setting::EmitUseLocationWorkUnits
             | Setting::EmitUseLocationStorage => {
-                base.emit.set_bound(*setting, *bound);
+                base.subject.emit.set_bound(*setting, *bound);
             }
-            Setting::ExpansionMaxCandidates => base.expansion.max_candidates = *bound,
+            Setting::ExpansionMaxCandidates => base.subject.expansion.max_candidates = *bound,
             _ => {}
         }
     }
@@ -469,14 +466,11 @@ mod tests {
     #[trace("FR-255-AC-24")]
     fn emit_carries_the_one_set_of_read_limits_through_an_output_bytes_override() {
         let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        assert_eq!(published.emit.read_limits(), published.read);
+        assert_eq!(published.subject.emit.read_limits(), published.read);
         let mut read = published.read;
         read.artifact_bytes = 1_234_567;
-        let base = AnalyzeLimits {
-            read,
-            emit: published.emit.with_read(read),
-            ..published
-        };
+        let mut base = AnalyzeLimits { read, ..published };
+        base.subject.emit = published.subject.emit.with_read(read);
         let bounds = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 4_096)]);
         let overridden = analyze_limits(
             base,
@@ -485,8 +479,8 @@ mod tests {
                 ..RequestOverrides::default()
             },
         );
-        assert_eq!(overridden.emit.output_bytes, 4_096);
-        assert_eq!(overridden.emit.read_limits(), read);
+        assert_eq!(overridden.subject.emit.output_bytes, 4_096);
+        assert_eq!(overridden.subject.emit.read_limits(), read);
         assert_eq!(overridden.read, read);
     }
 
@@ -500,7 +494,7 @@ mod tests {
         let effective = effective_limits(
             RunRoute::ModelBasedTest,
             RequestLimits {
-                accounting: published.accounting,
+                accounting: published.subject.meter,
                 observation: None,
             },
             &overrides,
@@ -509,6 +503,7 @@ mod tests {
         assert_eq!(effective.accounting.0.work_units, 1_000_000);
         assert_eq!(
             analyze_limits(published, &overrides)
+                .subject
                 .expansion
                 .max_candidates,
             200_000

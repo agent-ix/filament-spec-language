@@ -445,13 +445,17 @@ pub fn admit_transfer_subjects(
 /// Build the published analysis limits from a transfer's caller limits.
 #[implements("FR-255-AC-32")]
 pub fn transfer_analysis_limits(limits: &fsl_replay::CallerLimits) -> AnalyzeLimits {
+    let published = AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded);
     AnalyzeLimits {
-        observation: limits.observation,
-        normalization: limits.spine.model,
-        accounting: limits.accounting.0,
-        emit: limits.spine.package.emit().with_read(limits.spine.imports),
+        subject: fsl_replay::SubjectRunLimits {
+            observation: limits.observation,
+            normalization: limits.spine.model,
+            meter: limits.accounting.0,
+            emit: limits.spine.package.emit().with_read(limits.spine.imports),
+            expansion: published.subject.expansion,
+        },
         read: limits.spine.imports,
-        ..AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded)
+        ..published
     }
 }
 
@@ -823,13 +827,7 @@ pub fn execute_transfer(
             package,
             &refinement_node,
             [&concrete_binding, &abstract_binding],
-            fsl_replay::SubjectRunLimits {
-                normalization: limits.normalization,
-                observation: limits.observation,
-                expansion: limits.expansion,
-                meter: limits.accounting,
-                emit: limits.emit,
-            },
+            limits.subject,
         )
         .map_err(transfer_subject_refusal)?;
     let units = [checked.source().reference().clone()];

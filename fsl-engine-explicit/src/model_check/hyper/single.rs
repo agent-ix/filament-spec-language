@@ -171,8 +171,8 @@ pub fn check_single_existential_capturing(
     }
     let seed = request.seed.unwrap_or(DEFAULT_WITNESS_SEED);
     let budgets = Budgets {
-        meter: request.subject.simulation.meter,
-        max_candidates: request.subject.simulation.expansion.max_candidates,
+        meter: request.subject.simulation.limits.meter,
+        max_candidates: request.subject.simulation.limits.expansion.max_candidates,
     };
     let no_initial = request.subject.simulation.initial.is_empty();
     let Some(alias) = clause.identity().aliases().first() else {

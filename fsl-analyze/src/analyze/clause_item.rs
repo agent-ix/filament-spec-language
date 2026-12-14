@@ -297,7 +297,7 @@ impl<'a> ClauseSubject<'a> {
                     subject.package,
                     &subject.selections,
                     cancel,
-                    subject.limits.emit,
+                    subject.limits.subject.emit,
                 )
                 .map(Some);
                 let certificate_claim = fsl_replay::node_occurrence(subject.node);
@@ -408,16 +408,18 @@ impl<'a> ClauseSubject<'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: ExpansionLimits {
-                max_candidates: self.run.max_candidates,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.subject.normalization,
+                observation: self.limits.subject.observation,
+                expansion: ExpansionLimits {
+                    max_candidates: self.run.max_candidates,
+                },
+                meter: self.limits.subject.meter,
+                emit: self.limits.subject.emit,
             },
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
         }
     }
 
@@ -620,7 +622,7 @@ pub(super) fn replay_over(
         let emission = crate::provider::emit_selected(
             inputs.package,
             &clock_selections(inputs.package, inputs.provision),
-            inputs.limits.emit,
+            inputs.limits.subject.emit,
         )
         .map_err(|_| fault("package-emission"))?;
         let package = read_package(emission.package().bytes(), inputs.limits)?;
@@ -850,7 +852,7 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
     let emission = crate::provider::emit_selected(
         inputs.package,
         &clock_selections(inputs.package, inputs.provision),
-        inputs.limits.emit,
+        inputs.limits.subject.emit,
     )
     .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission")))?;
     replay_wire_over(inputs, &emission, shape, payload, output_owner)
@@ -973,7 +975,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         obligation_identity: ObligationIdentity::new(shape.node.clone(), None, 0),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits.accounting,
+        accounting_limits: limits.subject.meter,
         stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
@@ -1034,7 +1036,7 @@ pub(crate) fn request_and_envelope_model_subject<
         obligation_identity: identity.clone(),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits.accounting,
+        accounting_limits: limits.subject.meter,
         stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
@@ -1049,7 +1051,7 @@ pub(crate) fn request_and_envelope_model_subject<
             clause_node: Some(occurrence.node().clone()),
             replay_target: ReplayTargetMembers::default(),
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.accounting),
+            run_limits: Some(limits.subject.meter),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
@@ -1080,7 +1082,7 @@ fn replay_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
             clause_node: Some(shape.node.clone()),
             replay_target: shape.members.clone(),
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.accounting),
+            run_limits: Some(limits.subject.meter),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
@@ -1105,7 +1107,7 @@ fn retained_replay_envelope(
         crate::provider::emit_selected_for_analysis(
             inputs.package,
             &clock_selections(inputs.package, inputs.provision),
-            inputs.limits.emit,
+            inputs.limits.subject.emit,
         )
     else {
         return Ok(None);
@@ -1173,7 +1175,7 @@ pub(crate) fn replay_protocol_over(
     let emission = crate::provider::emit_selected(
         inputs.package,
         &clock_selections(inputs.package, inputs.provision),
-        inputs.limits.emit,
+        inputs.limits.subject.emit,
     )
     .map_err(|_| fault("package-emission"))?;
     let package = read_package(emission.package().bytes(), inputs.limits)?;
@@ -1234,7 +1236,7 @@ pub(crate) fn replay_protocol_over(
         obligation_identity: ObligationIdentity::new(identity.clone(), None, 0),
         backend: inputs.backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: inputs.limits.accounting,
+        accounting_limits: inputs.limits.subject.meter,
         stage_limits: inputs.limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
@@ -1249,7 +1251,7 @@ pub(crate) fn replay_protocol_over(
             clause_node: Some(identity),
             replay_target: members,
             profile_selections: Some(Vec::new()),
-            run_limits: Some(inputs.limits.accounting),
+            run_limits: Some(inputs.limits.subject.meter),
             declared_domains: Some(Vec::new()),
             backend: Some(inputs.backend.to_owned()),
             trace_position: Some(None),
@@ -1678,16 +1680,18 @@ impl<'a> PackageClauseSubject<'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: ExpansionLimits {
-                max_candidates: self.run.max_candidates,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.subject.normalization,
+                observation: self.limits.subject.observation,
+                expansion: ExpansionLimits {
+                    max_candidates: self.run.max_candidates,
+                },
+                meter: self.limits.subject.meter,
+                emit: self.limits.subject.emit,
             },
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
         }
     }
 
@@ -2180,16 +2184,18 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: ExpansionLimits {
-                max_candidates: self.form.max_candidates,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.subject.normalization,
+                observation: self.limits.subject.observation,
+                expansion: ExpansionLimits {
+                    max_candidates: self.form.max_candidates,
+                },
+                meter: self.limits.subject.meter,
+                emit: self.limits.subject.emit,
             },
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
         }
     }
 
@@ -2521,7 +2527,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             universes: vec![],
         };
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        limits.emit = limits.emit.with_output_bytes(10);
+        limits.subject.emit = limits.subject.emit.with_output_bytes(10);
         let inputs = ReplayInputs {
             cancel: &cancel,
             reference_budget: None,
@@ -2649,8 +2655,8 @@ protocol Flow using p over (input: M::Widget) on origin {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut replay_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );
         let output_owner = &mut replay_owner;

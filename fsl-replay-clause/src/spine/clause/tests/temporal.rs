@@ -7,25 +7,30 @@
 //! Each clause below is the spec's, with `Counters::Counter` for the model
 //! alias and `noop` for the fairness operation.
 
-use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::diagnostic::Code;
+use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use fsl_semantics::check::{CheckCause, TemporalCause};
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use super::receiver_frames::{counter, fixture, snapshot, unit_and_packages};
 use super::*;
-use crate::observed_temporal_fixture::{ObservedReplayExpectation, ObservedReplayInput, observed_replay_request, replay_observed, rewrite_observed_payload, rewrite_observed_packet};
-use crate::temporal_input_fixture::assert_undecided;
-pub(in crate::spine::clause::tests) use crate::temporal_input_fixture::{Unit, finite, lasso};
-use crate::temporal_input_fixture::{request, ghost, outcome, exit_code, timestamped, timestamped_with,
-    timestamped_named, finite_window_binding, progressed_binding};
-use crate::temporal_fixture::{over, temporal_clock_selections, TEMPORAL_MOD_UNDEFINED};
-use fsl_replay_base::proof_result::SettlementBasis;
+use crate::observed_temporal_fixture::{
+    observed_replay_request, replay_observed, rewrite_observed_packet, rewrite_observed_payload,
+    ObservedReplayExpectation, ObservedReplayInput,
+};
 use crate::spine::clause::ClauseRunReport;
-use fsl_replay_spine::spine::{OverObject, TemporalTraceRefusal, TemporalVerdict, TraceInput};
+use crate::temporal_fixture::{over, temporal_clock_selections, TEMPORAL_MOD_UNDEFINED};
+use crate::temporal_input_fixture::assert_undecided;
+use crate::temporal_input_fixture::{
+    exit_code, finite_window_binding, ghost, outcome, progressed_binding, request, timestamped,
+    timestamped_named, timestamped_with,
+};
+pub(in crate::spine::clause::tests) use crate::temporal_input_fixture::{finite, lasso, Unit};
 use filament_exact::Identifier;
+use fsl_replay_base::proof_result::SettlementBasis;
+use fsl_replay_spine::spine::{OverObject, TemporalTraceRefusal, TemporalVerdict, TraceInput};
 use std::collections::BTreeMap;
 
 const OPERATIONS: &[&str] = &["noop"];
@@ -34,15 +39,12 @@ use crate::temporal_input_fixture::assert_temporal_metadata;
 // These paired fixtures contain metadata verdicts; native causes require their
 // own funded source assertions rather than an equality implementation.
 
-
-
-
 #[trace("FR-255-AC-16", "FR-096-AC-10")]
 #[test]
 fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
     use crate::spine::clause::{run_clause_batch, ClauseRunBatchOutcome};
-    use fsl_replay_spine::spine::CompileRefusal;
     use fsl_foundation::setting::Setting;
+    use fsl_replay_spine::spine::CompileRefusal;
 
     for batch in [false, true] {
         for setting in [
@@ -112,7 +114,6 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
     }
 }
 
-
 /// FR-350-AC-35: whole-trace admission reports the first missing bound object
 /// before an unrelated later snapshot admission failure.
 #[trace("FR-350-AC-35")]
@@ -178,8 +179,6 @@ fn a_later_bad_snapshot_wins_over_an_unbound_over_in_the_whole_trace() {
     assert_eq!(report.refused_at, Some(1));
 }
 
-
-
 #[trace("TC-841", "FR-331-AC-1")]
 #[test]
 fn replay_facade_replays_the_observed_temporal_lasso() {
@@ -191,8 +190,11 @@ fn replay_facade_replays_the_observed_temporal_lasso() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    let reproduced = replay_observed(false_packet, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect("the observed lasso is admissible");
+    let reproduced = replay_observed(
+        false_packet,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect("the observed lasso is admissible");
     let fsl_replay_base::result::ReplayResult::ObservedTemporal(reproduced) = reproduced else {
         panic!("the replay returns its observed-temporal arm");
     };
@@ -215,8 +217,11 @@ fn replay_facade_replays_the_observed_temporal_lasso() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    let inconclusive = replay_observed(holding_packet, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect("the observed lasso is admissible");
+    let inconclusive = replay_observed(
+        holding_packet,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect("the observed lasso is admissible");
     let fsl_replay_base::result::ReplayResult::ObservedTemporal(inconclusive) = inconclusive else {
         panic!("the replay returns its observed-temporal arm");
     };
@@ -259,8 +264,11 @@ fn observed_temporal_replay_checks_bounded_interval_and_position() {
         1,
         ObservedReplayExpectation::Formula,
     );
-    let replayed = replay_observed(wrong_position, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect("the bounded counterexample is admissible");
+    let replayed = replay_observed(
+        wrong_position,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect("the bounded counterexample is admissible");
     let fsl_replay_base::result::ReplayResult::ObservedTemporal(replayed) = replayed else {
         panic!("the replay returns its observed-temporal arm");
     };
@@ -382,7 +390,6 @@ fn an_observed_undefined_on_each_guard_settles_inconclusive() {
     assert!(replayed.parity().is_some());
 }
 
-
 #[trace("TC-841", "FR-331-AC-5")]
 #[test]
 fn observed_temporal_replay_refuses_a_missing_fairness_premise() {
@@ -417,19 +424,23 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) = &wrong_source.source else {
+    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) = &wrong_source.source
+    else {
         unreachable!("the helper constructs an observed temporal source");
     };
     let mut packet = envelope.to_packet().expect("external target encodes");
     packet.source = Some(fsl_replay_base::witness::EnvelopeSource::Input(Vec::new()));
-    let envelope = fsl_replay_base::witness::WitnessEnvelope::<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>::reconstruct(
-        packet,
+    let envelope = fsl_replay_base::witness::WitnessEnvelope::<
+        fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample,
+    >::reconstruct(packet, fsl_replay_base::bounds::ReplayLimits::default())
+    .expect("the envelope admits either source arm");
+    wrong_source.source =
+        fsl_replay_base::result::ReplaySource::ObservedTemporal(Box::new(envelope));
+    let refusal = replay_observed(
+        wrong_source,
         fsl_replay_base::bounds::ReplayLimits::default(),
     )
-    .expect("the envelope admits either source arm");
-    wrong_source.source = fsl_replay_base::result::ReplaySource::ObservedTemporal(Box::new(envelope));
-    let refusal = replay_observed(wrong_source, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect_err("the observed temporal source must be a witness envelope");
+    .expect_err("the observed temporal source must be a witness envelope");
     assert_eq!(refusal.pointer().as_deref(), Some("/replay/source"));
     assert_eq!(refusal.code().as_str(), "invalid_runtime_input");
     assert_eq!(refusal.cause(), Some("invalid-value"));
@@ -443,20 +454,25 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         ObservedReplayExpectation::Formula,
     );
     wrong_target.replay_target.members.state_clause = None;
-    wrong_target.replay_target.members.function =
-        Some(fsl_foundation::QualifiedName::new(vec![Identifier::new("Reaches").unwrap()]).unwrap());
+    wrong_target.replay_target.members.function = Some(
+        fsl_foundation::QualifiedName::new(vec![Identifier::new("Reaches").unwrap()]).unwrap(),
+    );
     wrong_target.invocation = Some(fsl_replay_base::test_support::test_invocation_ref());
     wrong_target.observation = Some(filament_semantic_value::value_path::ObservationIdentity {
         authority: "test".to_owned(),
         identity: "observed-temporal-wrong-target".to_owned(),
     });
-    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) = &wrong_target.source else {
+    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) = &wrong_target.source
+    else {
         unreachable!("the helper constructs an observed source");
     };
     wrong_target.replay_target.occurrence_key = Some(envelope.occurrence_key().clone());
     wrong_target.replay_target.over = None;
-    let refusal = replay_observed(wrong_target, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect_err("the observed temporal arm requires a state-clause target");
+    let refusal = replay_observed(
+        wrong_target,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect_err("the observed temporal arm requires a state-clause target");
     assert_eq!(
         refusal.pointer().as_deref(),
         Some("/replay/observed_counterexample")
@@ -473,8 +489,13 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     );
     ordinary_state_clause.source = fsl_replay_base::result::ReplaySource::Input(Vec::new());
     assert!(matches!(
-        replay_observed(ordinary_state_clause, fsl_replay_base::bounds::ReplayLimits::default()),
-        Err(fsl_replay_certificate_check::execute::refusal::ReplayRefusal::WrongReplayTarget { .. })
+        replay_observed(
+            ordinary_state_clause,
+            fsl_replay_base::bounds::ReplayLimits::default()
+        ),
+        Err(
+            fsl_replay_certificate_check::execute::refusal::ReplayRefusal::WrongReplayTarget { .. }
+        )
     ));
 
     let mismatched_position = rewrite_observed_packet(
@@ -486,10 +507,17 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
             0,
             ObservedReplayExpectation::Formula,
         ),
-        |packet| packet.trace_position = Some(Some(fsl_replay_base::identity::TracePosition::new("1".to_owned()))),
+        |packet| {
+            packet.trace_position = Some(Some(fsl_replay_base::identity::TracePosition::new(
+                "1".to_owned(),
+            )))
+        },
     );
-    let refusal = replay_observed(mismatched_position, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect_err("the envelope and payload positions must agree");
+    let refusal = replay_observed(
+        mismatched_position,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect_err("the envelope and payload positions must agree");
     assert_eq!(
         refusal.pointer().as_deref(),
         Some("/replay/observed_counterexample/trace_position")
@@ -531,11 +559,16 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
                 .as_mut()
                 .expect("the envelope carries its temporal payload")
                 .trace_position = fsl_eval::temporal::TemporalPosition::new(7);
-            packet.trace_position = Some(Some(fsl_replay_base::identity::TracePosition::new("7".to_owned())));
+            packet.trace_position = Some(Some(fsl_replay_base::identity::TracePosition::new(
+                "7".to_owned(),
+            )));
         },
     );
-    let refusal = replay_observed(out_of_range, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect_err("the decoded position must lie in the observed trace");
+    let refusal = replay_observed(
+        out_of_range,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect_err("the decoded position must lie in the observed trace");
     assert_eq!(
         refusal.pointer().as_deref(),
         Some("/replay/observed_counterexample/trace_position")
@@ -1089,9 +1122,15 @@ fn finite_window_report_preserves_pending_and_indeterminate_exit_classes() {
         },
     };
     let outcomes = [indeterminate(), TemporalVerdict::Violated { at: 0 }];
-    assert_eq!(crate::spine::clause::temporal_batch_exit_code(&outcomes), 10);
+    assert_eq!(
+        crate::spine::clause::temporal_batch_exit_code(&outcomes),
+        10
+    );
     let outcomes = [indeterminate(), TemporalVerdict::Holds];
-    assert_eq!(crate::spine::clause::temporal_batch_exit_code(&outcomes), 11);
+    assert_eq!(
+        crate::spine::clause::temporal_batch_exit_code(&outcomes),
+        11
+    );
 }
 
 /// FR-501-AC-9 (TC-1295): counter-tick cover comparisons preserve the
@@ -1226,13 +1265,12 @@ fn timestamped_missing_and_conflicting_atom_readings_are_indeterminate() {
     fn missing(values: &[i64], watermark: u64) -> ClauseRunReport {
         let mut request = timestamped(&[0, 2, 5], values, watermark, Some(5));
         let trace = timestamped_trace_mut(&mut request);
-        trace
-            .window
-            .missing_valuations
-            .push(fsl_replay_spine::spine::TimestampedMissingValuation {
+        trace.window.missing_valuations.push(
+            fsl_replay_spine::spine::TimestampedMissingValuation {
                 position: 1,
                 atom: 1,
-            });
+            },
+        );
         report(request)
     }
 
@@ -1873,10 +1911,10 @@ fn timestamped_report_gives_basis_and_decision_support() {
 #[trace("TC-1295", "FR-501-AC-15", "FR-043-AC-10")]
 #[test]
 fn timestamped_report_keeps_four_independent_dimensions() {
-    use fsl_replay_spine::spine::FiniteWindowAssessment as Assessment;
     use fsl_foundation::progress::{
         ProgressClosure as Closure, ProgressCompleteness as Completeness,
     };
+    use fsl_replay_spine::spine::FiniteWindowAssessment as Assessment;
     let base = || {
         timestamped_with(
             Unit::TimestampedAlwaysFive,
@@ -1987,7 +2025,6 @@ fn clause_run_document_carries_four_independent_axes() {
     assert_ne!(open["axes"]["settlement"], axes["settlement"]);
 }
 
-
 /// FR-501-AC-16 (TC-1295 row 30): one result identity per input; each input
 /// changed alone gives a distinct identity.
 #[trace("TC-1295", "FR-501-AC-16", "FR-043-AC-13")]
@@ -2017,7 +2054,8 @@ fn timestamped_result_identity_follows_every_input() {
     record(
         "cover",
         timestamped_changed(base(), |trace| {
-            trace.window.cover = Some(fsl_replay_spine::spine::TimestampedCover::Counter { uncertainty: 0 });
+            trace.window.cover =
+                Some(fsl_replay_spine::spine::TimestampedCover::Counter { uncertainty: 0 });
         }),
     );
     record(
@@ -2233,10 +2271,12 @@ fn timestamped_mixed_authorities_have_one_canonical_order() {
                 let keys = [Some(("A", 1)), Some(("A", 2)), Some(("B", 1)), None];
                 for (position, key) in trace.positions.iter_mut().zip(keys) {
                     position.order_key =
-                        key.map(|(authority, key)| fsl_replay_spine::spine::TimestampedOrderKey {
-                            authority: authority.to_owned(),
-                            key,
-                        });
+                        key.map(
+                            |(authority, key)| fsl_replay_spine::spine::TimestampedOrderKey {
+                                authority: authority.to_owned(),
+                                key,
+                            },
+                        );
                 }
             },
         )
@@ -2253,13 +2293,12 @@ fn timestamped_mixed_authorities_have_one_canonical_order() {
                         .is_some_and(|key| key.authority == "B")
                 })
                 .unwrap();
-            trace
-                .window
-                .missing_valuations
-                .push(fsl_replay_spine::spine::TimestampedMissingValuation {
+            trace.window.missing_valuations.push(
+                fsl_replay_spine::spine::TimestampedMissingValuation {
                     position: u64::try_from(b1).unwrap(),
                     atom: 1,
-                });
+                },
+            );
         }))
     };
     let canonical = run(&[0, 1, 2, 3]);
@@ -2425,7 +2464,10 @@ fn strict_readback_temporal_run_retains_authenticated_selection() {
 }
 
 /// `unit`'s `Sample` clause over a progressed trace asserting `binding`.
-fn progressed_sample(unit: Unit, binding: fsl_replay_spine::spine::TraceBinding) -> ClauseRunRequest {
+fn progressed_sample(
+    unit: Unit,
+    binding: fsl_replay_spine::spine::TraceBinding,
+) -> ClauseRunRequest {
     let mut request = finite(unit, "Sample", &[0, 1, 0]);
     let ClauseRunSelection::Temporal { trace, .. } = &mut request.selection else {
         panic!("a temporal selection");
@@ -2639,13 +2681,12 @@ fn timestamped_possibility_lift_settles_independent_of_an_absent_valuation() {
     let tautology = timestamped_changed(tautology, |trace| {
         // The atom's valuation is absent at position 0: both nodes of the one
         // atom lose it.
-        trace
-            .window
-            .missing_valuations
-            .push(fsl_replay_spine::spine::TimestampedMissingValuation {
+        trace.window.missing_valuations.push(
+            fsl_replay_spine::spine::TimestampedMissingValuation {
                 position: 0,
                 atom: 1,
-            });
+            },
+        );
     });
     assert!(matches!(
         outcome(&report(tautology)),
@@ -3163,9 +3204,14 @@ fn a_position_of_another_identity_inside_the_retained_extent_is_refused() {
     )
     .expect("the first assertion");
 
-    let refused =
-        crate::spine::clause::admit_progress(&held, &binding, complete(), &[observed("p2", 80)], 1_000)
-            .expect_err("another identity at a stamp the retained assertion covered");
+    let refused = crate::spine::clause::admit_progress(
+        &held,
+        &binding,
+        complete(),
+        &[observed("p2", 80)],
+        1_000,
+    )
+    .expect_err("another identity at a stamp the retained assertion covered");
     let contradiction = (*refused)
         .into_progress_refusal()
         .expect("expected a progress contradiction");
@@ -3307,7 +3353,10 @@ fn a_finite_window_scope_with_every_guard_false_matches_the_batch_inactive_resul
     assert_temporal_metadata(outcome(&closed), outcome(&batch));
     assert_eq!(closed.category_label(), batch.category_label());
     assert_eq!(closed.disposition.truth(), None);
-    assert_eq!(closed.axes().activation, fsl_replay_base::proof_result::axes::ActivationAxis::Inactive);
+    assert_eq!(
+        closed.axes().activation,
+        fsl_replay_base::proof_result::axes::ActivationAxis::Inactive
+    );
     assert_eq!(closed.axes().truth, None);
     assert_eq!(window_report(&closed).basis, SettlementBasis::ClosedScope);
 
@@ -3318,7 +3367,10 @@ fn a_finite_window_scope_with_every_guard_false_matches_the_batch_inactive_resul
         "{:?}",
         active.disposition
     );
-    assert_eq!(active.axes().activation, fsl_replay_base::proof_result::axes::ActivationAxis::Active);
+    assert_eq!(
+        active.axes().activation,
+        fsl_replay_base::proof_result::axes::ActivationAxis::Active
+    );
 }
 
 /// FR-044 "Outputs": an open scope whose every guard is false may still
@@ -3329,8 +3381,14 @@ fn a_finite_window_open_scope_with_every_guard_false_is_not_decided() {
     let open = timestamped_guarded_by("q.value = 1", &[0, 0], false);
     assert!(matches!(outcome(&open), TemporalVerdict::Pending));
     assert_eq!(open.disposition.truth(), None);
-    assert_eq!(open.axes().activation, fsl_replay_base::proof_result::axes::ActivationAxis::Unknown);
-    assert_eq!(open.axes().truth, Some(fsl_replay_base::proof_result::axes::TruthAxis::Pending));
+    assert_eq!(
+        open.axes().activation,
+        fsl_replay_base::proof_result::axes::ActivationAxis::Unknown
+    );
+    assert_eq!(
+        open.axes().truth,
+        Some(fsl_replay_base::proof_result::axes::TruthAxis::Pending)
+    );
     assert_eq!(window_report(&open).basis, SettlementBasis::Unsettled);
 }
 
@@ -3377,7 +3435,9 @@ fn a_finite_window_undefined_on_each_guard_retains_its_cause_and_locus() {
         };
         assert_eq!(window.disposition.exit_code(), 10);
         assert_eq!(window.disposition.truth(), None);
-        let fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(counterexample) = window
+        let fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(
+            counterexample,
+        ) = window
             .counterexample
             .as_ref()
             .expect("undefined guard evidence")
@@ -3405,16 +3465,17 @@ fn a_finite_window_undefined_on_each_guard_retains_its_cause_and_locus() {
 #[trace("TC-1295", "FR-330-AC-9")]
 #[test]
 fn timestamped_progress_is_admitted_into_the_ledger() {
-    let with_ledger_and_watermark = |watermark: u64, carried: &fsl_replay_spine::spine::ProgressLedger| {
-        let mut request = timestamped(&[0, 2, 5], &[0, 1, 0], 100, Some(100));
-        let trace = timestamped_trace_mut(&mut request);
-        trace.progress.watermark = watermark;
-        let ClauseRunSelection::Temporal { ledger, .. } = &mut request.selection else {
-            panic!("a temporal selection");
+    let with_ledger_and_watermark =
+        |watermark: u64, carried: &fsl_replay_spine::spine::ProgressLedger| {
+            let mut request = timestamped(&[0, 2, 5], &[0, 1, 0], 100, Some(100));
+            let trace = timestamped_trace_mut(&mut request);
+            trace.progress.watermark = watermark;
+            let ClauseRunSelection::Temporal { ledger, .. } = &mut request.selection else {
+                panic!("a temporal selection");
+            };
+            *ledger = Some(carried.clone());
+            request
         };
-        *ledger = Some(carried.clone());
-        request
-    };
     let first = report(with_ledger_and_watermark(
         100,
         &fsl_replay_spine::spine::ProgressLedger::new(),
@@ -3503,8 +3564,9 @@ fn two_clauses_with_one_body_keep_separate_progress_bindings() {
         &updated,
     ));
     let after = renamed.ledger.expect("the renamed clause is accepted");
-    let keys =
-        |ledger: &fsl_replay_spine::spine::ProgressLedger| ledger.bindings().cloned().collect::<Vec<_>>();
+    let keys = |ledger: &fsl_replay_spine::spine::ProgressLedger| {
+        ledger.bindings().cloned().collect::<Vec<_>>()
+    };
     assert_eq!(keys(&after), keys(&updated));
 }
 
@@ -3533,9 +3595,6 @@ fn report_of_progress(ledger: &fsl_replay_spine::spine::ProgressLedger) -> Claus
     );
     report
 }
-
-
-
 
 /// FR-330-AC-12, AC-14: a lasso and a progressed violation each read the
 /// deciding atom over the observation at the decisive position, and a
@@ -4056,8 +4115,8 @@ fn the_model_check_reemit_refuses_a_package_checked_without_the_clock_selection(
 #[trace("TC-3242", "FR-255-AC-24")]
 #[test]
 fn the_clause_root_read_takes_the_callers_i2_input_bytes() {
-    use fsl_replay_base::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
     use fsl_foundation::Setting;
+    use fsl_replay_base::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
 
     let MixedUnitClock {
         checked,
@@ -4153,28 +4212,31 @@ fn reemit_subject<'a>(
         simulation: fsl_eval::simulation::model::ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(package),
             packages,
-            normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
             snapshots,
             initial: Vec::new(),
             universes: Vec::new(),
-            observation: fsl_semantics::model::observation::ObservationLimits::default(),
-            expansion: fsl_eval::simulation::model::ExpansionLimits {
-                max_candidates: 1_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(
+                ),
+                observation: fsl_semantics::model::observation::ObservationLimits::default(),
+                expansion: fsl_eval::simulation::model::ExpansionLimits {
+                    max_candidates: 1_000,
+                },
+                meter: filament_exact::ScalarLimits {
+                    integer_bits: 1 << 20,
+                    decimal_digits: 1 << 20,
+                    scale_expansion: 1 << 20,
+                    text_input_bytes: 1 << 20,
+                    text_scalars: 1 << 20,
+                    normalized_scalars: 1 << 20,
+                    unit_edges: 1 << 20,
+                    value_occurrences: 1 << 20,
+                    work_units: 1 << 30,
+                    result_units: 1 << 30,
+                    projection_bytes: 1 << 30,
+                },
+                emit: fsl_package_base::EmitLimits::fixture(),
             },
-            meter: filament_exact::ScalarLimits {
-                integer_bits: 1 << 20,
-                decimal_digits: 1 << 20,
-                scale_expansion: 1 << 20,
-                text_input_bytes: 1 << 20,
-                text_scalars: 1 << 20,
-                normalized_scalars: 1 << 20,
-                unit_edges: 1 << 20,
-                value_occurrences: 1 << 20,
-                work_units: 1 << 30,
-                result_units: 1 << 30,
-                projection_bytes: 1 << 30,
-            },
-            emit: fsl_package_base::EmitLimits::fixture(),
         },
         proof_bounds: Vec::new(),
     }
@@ -4186,9 +4248,9 @@ fn reemit_subject<'a>(
 /// and the item goes on to its instances, while the same call without them is
 /// refused as `clause-root-unresolved` before any instance is built.
 fn item_path_reemits_in(library: &str) {
+    use fsl_eval::automaton::SubjectKind;
     use fsl_replay_base::model_check::identity::ClauseRootRefusal;
     use fsl_replay_base::model_check::item::{ItemRefusal, ModelCheckItem};
-    use fsl_eval::automaton::SubjectKind;
 
     let MixedUnitClock {
         checked,
@@ -4223,7 +4285,15 @@ fn item_path_reemits_in(library: &str) {
         "the selections reach the re-emit: {:?}",
         with.err()
     );
-    let without = item.instances_for(fsl_package::provide_package, &subject, &system, &[], &cancel, SubjectKind::Ordinary, 64);
+    let without = item.instances_for(
+        fsl_package::provide_package,
+        &subject,
+        &system,
+        &[],
+        &cancel,
+        SubjectKind::Ordinary,
+        64,
+    );
     assert!(
         matches!(
             without,
@@ -4273,7 +4343,9 @@ fn event_path_forwards_clock_in(library: &str) {
             trace: TraceInput::Timestamped {
                 observations: (0..=3)
                     .map(|stamp| fsl_replay_spine::spine::TimestampedObservation {
-                        document: fsl_replay_spine::spine::sample_position(r#"{"v":{"integer":"0"}}"#),
+                        document: fsl_replay_spine::spine::sample_position(
+                            r#"{"v":{"integer":"0"}}"#,
+                        ),
                         stamp,
                         order_key: None,
                     })
@@ -4391,12 +4463,14 @@ fn source_provision(
 #[trace("FR-125-AC-13")]
 #[test]
 fn a_model_closure_without_initial_states_refuses_before_instances() {
+    use fsl_replay_base::model_check::item::CheckItem;
     use fsl_replay_base::proof_result::proof_certificate::ClosureCertificate;
-    use fsl_replay_certificate_check::certificate::closure::{check_closure, CertificateRequest, ClosureRefusal};
+    use fsl_replay_certificate_check::certificate::closure::{
+        check_closure, CertificateRequest, ClosureRefusal,
+    };
     use fsl_replay_certificate_check::certificate::subject::{
         CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     };
-    use fsl_replay_base::model_check::item::CheckItem;
 
     let (text, packages) = unit_and_packages(OPERATIONS);
     let header = "profile v = \"filament.value.complete/v1\";\n";
@@ -4419,7 +4493,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
     let snapshots = BTreeMap::new();
     let simulation = reemit_subject(package, &packages, &snapshots).simulation;
     let claim = fsl_replay_base::model_check::identity::node_occurrence(node);
-    let package_provision = source_provision(package, &[], simulation.emit);
+    let package_provision = source_provision(package, &[], simulation.limits.emit);
     let request = CertificateRequest {
         subject: CheckedSubject {
             reference_budget: None,
@@ -4440,13 +4514,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
                     keys: vec!["c1".to_owned()],
                 }],
             },
-            limits: SubjectRunLimits {
-                normalization: simulation.normalization,
-                observation: simulation.observation,
-                expansion: simulation.expansion,
-                meter: simulation.meter,
-                emit: simulation.emit,
-            },
+            limits: simulation.limits,
             proof_bounds: Vec::new(),
         },
         package_provision,
@@ -4473,13 +4541,15 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
 /// omitted unrelated clock reach the empty subject; an invalid selection
 /// refuses the package.
 fn closure_path_reemits_in(library: &str) {
+    use fsl_replay_base::model_check::identity::ClauseRootRefusal;
+    use fsl_replay_base::model_check::item::{CheckItem, ItemRefusal};
     use fsl_replay_base::proof_result::proof_certificate::ClosureCertificate;
-    use fsl_replay_certificate_check::certificate::closure::{check_closure, CertificateRequest, ClosureRefusal};
+    use fsl_replay_certificate_check::certificate::closure::{
+        check_closure, CertificateRequest, ClosureRefusal,
+    };
     use fsl_replay_certificate_check::certificate::subject::{
         CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     };
-    use fsl_replay_base::model_check::identity::ClauseRootRefusal;
-    use fsl_replay_base::model_check::item::{CheckItem, ItemRefusal};
 
     let MixedUnitClock {
         checked,
@@ -4523,20 +4593,14 @@ fn closure_path_reemits_in(library: &str) {
                 initial: simulation.initial.clone(),
                 universes: simulation.universes.clone(),
             },
-            limits: SubjectRunLimits {
-                normalization: simulation.normalization,
-                observation: simulation.observation,
-                expansion: simulation.expansion,
-                meter: simulation.meter,
-                emit: simulation.emit,
-            },
+            limits: simulation.limits,
             proof_bounds: Vec::new(),
             reference_budget: simulation
                 .input
                 .reference_budget()
                 .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity)),
         },
-        package_provision: source_provision(package, selections, simulation.emit),
+        package_provision: source_provision(package, selections, simulation.limits.emit),
         temporal_clock_selections: selections,
         item: CheckItem::Clause { claim: &claim },
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),

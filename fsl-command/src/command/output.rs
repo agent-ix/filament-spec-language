@@ -113,11 +113,6 @@ impl NativeResult {
         fsl_foundation::canonical_json::encode_value(self.as_value())
     }
 
-    /// The FR-661 build inventory emitted by `version`.
-    pub(super) fn version_document(document: Value) -> Self {
-        Self::ordinary(document)
-    }
-
     /// The in-process `check` command's native check outcome document.
     pub(super) fn check_document(document: Value) -> Self {
         Self::ordinary(document)

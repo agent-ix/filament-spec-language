@@ -162,8 +162,8 @@ pub fn check_contract<E>(
 ) -> Result<ContractOutcome<E>, ContractRefusal> {
     authenticate_claim(&request)?;
     let form = request.claim.form();
-    let meter = request.subject.meter;
-    let max_candidates = request.subject.expansion.max_candidates;
+    let meter = request.subject.limits.meter;
+    let max_candidates = request.subject.limits.expansion.max_candidates;
     let budget = case_budget(&request);
     if let Some(reason) = refusal(&request.claim) {
         return Err(ContractRefusal::Unsupported(form, reason));

@@ -5,18 +5,18 @@ use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_package_read::source_read::resolve_clause_root;
 use fsl_package_base::{
     AnalysisEmission, EmissionGraph, EmissionIdentityKind, EmitRefusal, PackageProvision,
     TemporalClockSelection,
 };
+use fsl_package_read::source_read::resolve_clause_root;
 use fsl_package_read::{AdmittedPackages, ClauseRootUnresolved};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
+use crate::certificate::package_binding::bind_package_provision;
 use crate::certificate::subject::{OwnClause, SubjectPackage};
 use fsl_replay_base::model_check::identity::ClauseRootRefusal;
-use crate::certificate::package_binding::bind_package_provision;
 
 /// Resolve the original checked occurrence's raw `over` member, preserving
 /// the held-read, pending-reference and emission/read admission paths.
@@ -63,7 +63,12 @@ pub(crate) fn over_for_run(
         ));
     }
     if let Some(held) = simulation.input.source_read.and_then(|read| {
-        read.admitted_for(package, simulation.packages, selections, simulation.emit)
+        read.admitted_for(
+            package,
+            simulation.packages,
+            selections,
+            simulation.limits.emit,
+        )
     }) {
         if let Some(cause) = cancel.poll().then(|| cancel.cause()).flatten() {
             return Err(ClauseRootRefusal::Cancelled(cause));
@@ -115,7 +120,7 @@ pub(crate) fn over_for_run(
         library.clone(),
         simulation.packages,
         &mut admitted,
-        simulation.emit.read_limits().with_storage(0),
+        simulation.limits.emit.read_limits().with_storage(0),
         &provision.closure,
     )
     .map_err(|error| match error {

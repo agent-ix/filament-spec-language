@@ -140,16 +140,18 @@ pub(super) fn assert_tuple_evaluator_parity(
     let simulation = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(source),
         packages: &packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: binding.initial,
         universes: binding.universes,
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: UNLIMITED,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: UNLIMITED,
-        emit: fsl_package::EmitLimits::fixture(),
     };
     let systems: Vec<_> = descriptor
         .execution_aliases()
@@ -424,19 +426,21 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
         simulation: ModelSimulationRequest {
             input: input.input(),
             packages: &packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &snapshots,
             initial,
             universes: vec![PopulationUniverse {
                 population: hyper_world::key("vaults"),
                 keys: vec!["v".to_owned()],
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: UNLIMITED,
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            meter: UNLIMITED,
-            emit: fsl_package::EmitLimits::fixture(),
         },
         proof_bounds: Vec::new(),
     };
@@ -843,16 +847,18 @@ fn hp1_package_model_scope_preserves_original_document_refusals() {
                 ModelSimulationRequest {
                     input: input.clone(),
                     packages: &packages,
-                    normalization: ModelNormalizationLimits::default(),
                     snapshots: &provision,
                     initial: vec![reference.clone()],
                     universes: binding.universes.clone(),
-                    observation: limits,
-                    expansion: ExpansionLimits {
-                        max_candidates: 1_000_000,
+                    limits: fsl_eval::simulation::model::SubjectRunLimits {
+                        normalization: ModelNormalizationLimits::default(),
+                        observation: limits,
+                        expansion: ExpansionLimits {
+                            max_candidates: 1_000_000,
+                        },
+                        meter: UNLIMITED,
+                        emit: fsl_package::EmitLimits::fixture(),
                     },
-                    meter: UNLIMITED,
-                    emit: fsl_package::EmitLimits::fixture(),
                 },
                 identity,
             )

@@ -2470,10 +2470,8 @@ fn undefined_precondition_run(
         });
     }
     let system = ModelSystem::new(ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
         packages: &world.packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: references,
         universes: vec![PopulationUniverse {
@@ -2483,9 +2481,13 @@ fn undefined_precondition_run(
             },
             keys: vec!["t1".to_owned(), "t2".to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits { max_candidates: 1 },
-        meter: UNLIMITED,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits { max_candidates: 1 },
+            meter: UNLIMITED,
+            emit: fsl_package::EmitLimits::fixture(),
+        },
     })
     .expect("the system admits");
     let identity = system

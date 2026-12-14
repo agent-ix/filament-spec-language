@@ -1971,7 +1971,7 @@ pub(super) fn apply_certification_override(
 #[implements("FR-964-AC-4")]
 pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) -> Result<Engines> {
     let linked = match options.engine_set {
-        EngineSet::Linked => Engines::fsl().map_err(|_| RunCause::AnalyzeFault)?,
+        EngineSet::Linked => crate::linked::linked_engines().map_err(|_| RunCause::AnalyzeFault)?,
         EngineSet::Empty => Engines::default(),
     };
     let mut engines = linked.under(*options);
@@ -3719,13 +3719,13 @@ pub(super) fn analyze_limits(
     deadline_ms: Option<u64>,
 ) -> AnalyzeLimits {
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut accounting = fsl_replay::AccountingLimits(limits.accounting);
+    let mut accounting = fsl_replay::AccountingLimits(limits.subject.meter);
     for (setting, bound) in request.accounting.entries() {
         accounting.set_bound(setting, bound);
     }
-    limits.accounting = accounting.0;
-    limits.observation = request.observation.resolve();
-    limits.normalization = request.normalization.resolve();
+    limits.subject.meter = accounting.0;
+    limits.subject.observation = request.observation.resolve();
+    limits.subject.normalization = request.normalization.resolve();
     limits.deadline = deadline_ms.map_or(DeadlineSupply::Unbounded, DeadlineSupply::Milliseconds);
     limits
 }

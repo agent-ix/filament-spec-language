@@ -90,7 +90,7 @@ mod trace_refusal;
 use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
 use crate::proof_result::claim_forms::{ProbabilisticSchedulerChoice, ProbabilityBoundSide};
 use crate::proof_result::closed_form_outcome::ClosedFormOutcome;
-use certificate::closed_form::recompute::{recompute, ClosedFormCheck};
+use certificate::closed_form::recompute::ClosedFormCheck;
 use certificate::closed_form::task_set::{
     ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSetRefusal,
 };

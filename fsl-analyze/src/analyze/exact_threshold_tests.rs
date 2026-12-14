@@ -70,8 +70,8 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.accounting.work_units,
-                output_bytes: request_limits.emit.output_bytes,
+                work_units: request_limits.subject.meter.work_units,
+                output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
 
@@ -129,8 +129,8 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.accounting.work_units,
-                output_bytes: request_limits.emit.output_bytes,
+                work_units: request_limits.subject.meter.work_units,
+                output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
 
@@ -169,11 +169,11 @@ mod threshold_tests {
     fn exact_certificate_retention_denial_preserves_the_original_rejection() {
         let mut request_limits =
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        request_limits.emit.output_bytes = 0;
+        request_limits.subject.emit.output_bytes = 0;
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.accounting.work_units,
-                output_bytes: request_limits.emit.output_bytes,
+                work_units: request_limits.subject.meter.work_units,
+                output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
         let key = fsl_replay::model_state_product_key(
@@ -221,8 +221,8 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.accounting.work_units,
-                output_bytes: request_limits.emit.output_bytes,
+                work_units: request_limits.subject.meter.work_units,
+                output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
 
@@ -380,8 +380,8 @@ mod threshold_tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: request_limits.accounting.work_units,
-                output_bytes: request_limits.emit.output_bytes,
+                work_units: request_limits.subject.meter.work_units,
+                output_bytes: request_limits.subject.emit.output_bytes,
             },
         );
 

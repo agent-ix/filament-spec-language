@@ -36,7 +36,7 @@ fsl-replay-planner = { workspace = true }
 fsl-replay-certificate-check = { workspace = true }
 fsl-replay-base = { workspace = true }
 fsl-replay-spine = { workspace = true }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-forms = { path = "../fsl-forms" }
@@ -96,7 +96,7 @@ fsl-model-intake = { path = "../fsl-model-intake" }
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
 allocation-counter = "0.8.1"
 # QSL-2063: the shared property-test policy.
-fsl-bench = { path = "../fsl-bench", features = ["property-generators"] }
+fsl-bench = { path = "../fsl-bench", features = ["property-generators", "test-support"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # FR-400-AC-9: `filament-checked`'s `test-support` (`DeclarationKey::fixture`, ...). Only this
 # dev-dependency enables it; the root crate's `no_shipped_dependency_enables_test_support`

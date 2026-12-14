@@ -612,7 +612,7 @@ fn with_source_and_genuine_package_native(
     let input = PackageModelInput::of_cancellable(
         &bare,
         native.model.simulation.packages,
-        native.model.simulation.normalization,
+        native.model.simulation.limits.normalization,
         &cancel,
         Some(&mut package_budget.0.lock().expect("original package ledger")),
     )

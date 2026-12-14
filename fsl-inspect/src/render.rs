@@ -293,7 +293,7 @@ fn render_outcome_observed(
 ///
 /// `T` must be canonically encodable so that the JSON form names a transition
 /// by its canonical identity rather than by its `Debug` text.
-pub fn render_view<S, T, F>(
+pub(crate) fn render_view<S, T, F>(
     view: &View<'_, S, T, F>,
     form: RenderForm,
     sources: &RenderSources,
@@ -1747,8 +1747,17 @@ fn trace_dot(writer: &mut Writer<'_>, view: &TraceView<'_>) -> Step {
             writer.unit(|| format!("  n{} -> n{};\n", position.position, position.position + 1))?;
         }
     }
-    if let (Some(last), Some(loop_start)) = (view.positions.last(), view.loop_start) {
+    let represented = view
+        .shape
+        .represented()
+        .and_then(|count| usize::try_from(count).ok());
+    let complete = represented == Some(view.positions.len());
+    if let (Some(last), Some(loop_start), true) = (view.positions.last(), view.loop_start, complete)
+    {
         writer.unit(|| format!("  n{} -> n{};\n", last.position, loop_start))?;
+    } else if !complete {
+        writer
+            .unit(|| String::from("  // truncated: later positions and the loop edge omitted\n"))?;
     }
     writer.unit(|| String::from("}\n"))
 }

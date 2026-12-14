@@ -127,16 +127,18 @@ pub fn deadlock_model_item<'a>(
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits {
-            max_candidates: form.max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits {
+                max_candidates: form.max_candidates,
+            },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
-        meter: limits.accounting,
-        emit: limits.emit,
     };
     let subject = |binding: &SubjectBinding<'a>| ModelSubject {
         simulation: simulation(binding),
@@ -211,7 +213,7 @@ fn replay_derived(
     let emission = crate::provider::emit_selected(
         inputs.package,
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
-        inputs.limits.emit,
+        inputs.limits.subject.emit,
     )
     .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission")))?;
     let package = super::clause_item::read_package(emission.package().bytes(), inputs.limits)?;
@@ -358,7 +360,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             subject: fsl_replay::CheckedSubject {
                 package: fsl_replay::SubjectPackage::Package(self.owner),
                 binding: self.binding.clone(),
-                limits: super::subject_run_limits(&self.simulation()),
+                limits: self.simulation().limits,
                 proof_bounds: self.form.proof_bounds.clone(),
                 reference_budget: None,
             },
@@ -402,16 +404,18 @@ impl<'a> PackageDeadlockSubject<'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: ExpansionLimits {
-                max_candidates: self.form.max_candidates,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.subject.normalization,
+                observation: self.limits.subject.observation,
+                expansion: ExpansionLimits {
+                    max_candidates: self.form.max_candidates,
+                },
+                meter: self.limits.subject.meter,
+                emit: self.limits.subject.emit,
             },
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
         }
     }
 

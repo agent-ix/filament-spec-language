@@ -12,7 +12,8 @@ use fsl_eval::execution::{
 };
 use fsl_foundation::QualifiedName;
 use fsl_foundation::SourceIdentity;
-use fsl_inspect::{inspect_package, render_view, InspectLimits, RenderForm, RenderSources};
+use fsl_inspect::query::{query_view, ViewDocument};
+use fsl_inspect::{InspectLimits, RenderSources};
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::{self, default_accounting, ParseRequest, SpineLimits};
 use fsl_replay::{
@@ -111,23 +112,32 @@ fn lifecycle_outcome() -> JsonValue {
         other => panic!("expected completed integer seven, got {other:?}"),
     };
 
-    let view = inspect_package(
-        checked.package(),
-        emitted.emission(),
-        InspectLimits::default(),
-        &cancel,
-    )
-    .expect("the package inspects")
-    .into_value();
-    let rendered = render_view(
-        &view,
-        RenderForm::Text,
+    let request = json!({
+        "format": "view-request/1",
+        "package": "fixture",
+        "view": "package",
+        "subject": "fixture",
+        "traversal": null,
+        "filter": null,
+        "projection": null,
+        "bound": u64::MAX,
+        "renderer": {"form": "text", "profile": "filament.inspect-view/v1"},
+    });
+    let query = ViewDocument::from_bytes(request.to_string().as_bytes())
+        .expect("the request reads")
+        .bind("fixture", checked.package(), emitted.emission())
+        .expect("the request binds");
+    let rendered = query_view(
+        query.subject,
+        &query.options,
         &RenderSources::from_sources(emitted.sources().iter().cloned()),
+        InspectLimits::default(),
         RenderLimits::default(),
         &cancel,
     )
     .expect("the package view renders")
-    .into_value();
+    .into_value()
+    .rendered;
 
     json!({
         "formatted": formatted,

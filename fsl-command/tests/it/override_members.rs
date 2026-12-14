@@ -106,7 +106,6 @@ fn run_routes() -> Vec<(&'static str, Value)> {
             "verification_plan",
             from_source("verification_plan", json!({})),
         ),
-        ("version", json!({"argv": ["version"]})),
         ("check", json!({"argv": ["check", "unit.native"]})),
         (
             "export_evidence",
@@ -209,7 +208,6 @@ fn a_route_that_reads_no_clocks_refuses_a_clocks_override() {
         ("export", from_source("export", export())),
         ("package export", from_package("export", export())),
         ("check", json!({"argv": ["check", "unit.native"]})),
-        ("version", json!({"argv": ["version"]})),
     ] {
         assert_unapplied(&run_error(&request, &overrides), route, "clocks");
     }
@@ -218,7 +216,7 @@ fn a_route_that_reads_no_clocks_refuses_a_clocks_override() {
 /// FR-255-AC-37, FR-255-AC-38: a setting no part of a route reads is refused
 /// by name: `export.output_bytes` on a call and a clause run, a source stage
 /// setting on a package run, an observation or stage setting on an export of
-/// evidence, a `check` and a `version`.
+/// evidence, and a `check`.
 #[test]
 #[trace("FR-255-AC-37", "FR-255-AC-38")]
 fn a_route_refuses_a_setting_it_never_reads() {
@@ -253,7 +251,6 @@ fn a_route_refuses_a_setting_it_never_reads() {
             "check",
             json!({"argv": ["check", "unit.native"]}),
         ),
-        (Setting::S1Tokens, "version", json!({"argv": ["version"]})),
         (
             Setting::ObservationInputBytes,
             "export_evidence",
@@ -269,7 +266,7 @@ fn a_route_refuses_a_setting_it_never_reads() {
     }
 }
 
-/// FR-255-AC-38: no export, `check` or `version` evaluates under an
+/// FR-255-AC-38: no export or `check` evaluates under an
 /// accounting counter, so each refuses one.
 #[test]
 #[trace("FR-255-AC-37", "FR-255-AC-38")]
@@ -287,7 +284,6 @@ fn a_route_that_charges_no_counter_refuses_one() {
             from_source("export_evidence", evidence()),
         ),
         ("check", json!({"argv": ["check", "unit.native"]})),
-        ("version", json!({"argv": ["version"]})),
     ] {
         assert_unapplied(
             &run_error(&request, &overrides),

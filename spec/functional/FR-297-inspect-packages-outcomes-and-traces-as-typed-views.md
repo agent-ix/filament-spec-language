@@ -62,7 +62,12 @@ limits and `&Cancel`
 ([FR-275](FR-275-take-a-typed-request-limits-and-cancel-on-every-lifecycle-operation.md)).
 Package and node inputs carry checked package authority. An outcome, trace,
 counterexample or graph input carries the producing operation's typed value;
-serialized JSON and rendered text do not establish that authority.
+serialized JSON and rendered text do not establish that authority. A
+`view-request/1` document therefore binds only a package or node subject; a
+well-formed document naming an outcome, counterexample, trace or state-graph
+view refuses `inspection_refused` with cause `incompatible-selection`, naming
+the view. A result kind is queried through its typed `QuerySubject` variant
+([FR-1068](FR-1068-evaluate-a-view-request-through-fsl-inspect-query-view.md)).
 
 The inspect limits value SHALL include `InspectLimits.max_view_entries`, with
 the default FR-255 publishes for `inspect.max_view_entries`. Each selected
@@ -184,7 +189,15 @@ contract in [FR-298](FR-298-render-outcomes-and-views-from-typed-values.md).
 
 The CLI serves none of the six views. No `fsl` verb or option writes a `View`,
 selects one of the six, or takes a node selector. A library caller reaches
-`inspect` (FSpec FR-300, ADR-029 LC-1). The CLI verb `inspect` takes
+`inspect` (FSpec FR-300, ADR-029 LC-1) and FSpec FR-304's query through one
+library entry, `fsl_inspect::query_view`, which takes a typed subject and
+returns the rendered view
+([FR-1068](FR-1068-evaluate-a-view-request-through-fsl-inspect-query-view.md)).
+`query_view` is the only public library entry for typed views: the library
+has no public per-kind entry (a package, node, outcome, counterexample,
+trace or state-graph function of its own), and the typed subject of
+`query_view` is the typed request of this requirement.
+The CLI verb `inspect` takes
 `--handoff <directory>` and reports the handoff verification of
 [FR-665](FR-665-write-and-verify-a-checked-package-handoff-through-the-command.md),
 whose document carries no view. The driver's requirement for that verb
@@ -238,7 +251,7 @@ document.
 | FR-297-AC-6 | An outcome with a region locus preserves it; one with an occurrence locus resolves exactly the associated map's regions while retaining the original locus; an unmapped occurrence refuses. An artifact locus preserves its artifact position with no source region; an absent locus remains absent. These inspections succeed without source bytes whenever correspondence is resolvable. | Test |
 | FR-297-AC-7 | A finite trace preserves its positions, repeated states and absence of a loop start. A lasso retains its original position count and loop start. A retained partial graph preserves its exact states, transitions and partial status; retained empty and unretained graphs respectively produce an empty view and unavailable-retained-content refusal. | Test |
 | FR-297-AC-8 | Views of refused, incomplete, unsupported and trusted terminal records preserve each record's disposition, terminal value, cause, code and optional locus as present, including the trust basis. No view promotes any of those records to a certified proof. | Test |
-| FR-297-AC-9 | Each incompatible input/view combination is either unconstructible through the public typed request API or returns an incompatible-selection refusal naming the selector. Raw bytes, rendered text and unchecked syntax cannot construct a package/node inspection request; compiling controls use the checked input types. | Test |
+| FR-297-AC-9 | Each incompatible input/view combination is either unconstructible through the typed subject of `query_view`, the one public typed request API, or returns an incompatible-selection refusal naming the selector. Raw bytes, rendered text and unchecked syntax cannot construct a package/node inspection request; compiling controls use the checked input types. | Test |
 | FR-297-AC-10 | Repeated equal requests with equal limits and an uncancelled handle yield equal views. A precancelled request returns cancelled with no view. For each view with at least two collection entries, setting `InspectLimits.max_view_entries` to one less than the total number selected returns `StageFailure::Limit` naming `max_view_entries`, the configured bound, the attempted count (bound plus one) and `inspect.max_view_entries`, and no view; a bound equal to the total number selected returns the complete view. A zero bound accepts an empty view. Successful inspection reports no work in the stages that produced its input. | Test (TC-1168) |
 
 ## Dependencies

@@ -322,8 +322,8 @@ pub fn execute_plan(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: limits.accounting.work_units,
-            output_bytes: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
+            work_units: limits.subject.meter.work_units,
+            output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
         },
     );
     let dispositions = settle_in_order(plan, &order, |index| {
@@ -679,11 +679,11 @@ fn model_based_test(
             None
         },
         subject,
-        expansion: limits.expansion,
-        accounting: limits.accounting,
-        normalization: limits.normalization,
-        observation: limits.observation,
-        emit: limits.emit,
+        expansion: limits.subject.expansion,
+        accounting: limits.subject.meter,
+        normalization: limits.subject.normalization,
+        observation: limits.subject.observation,
+        emit: limits.subject.emit,
         exploration: fsl_eval::simulation::ExplorationLimits {
             max_states: usize::try_from(limits.simulation.max_states).unwrap_or(usize::MAX),
             max_transitions: usize::try_from(limits.simulation.max_transitions)
@@ -1399,8 +1399,13 @@ mod tests {
                 Some(Certification::Certified)
             );
 
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits { work_units: 1024, output_bytes: 65_536 });
-            let (shared, source) = inline.try_share_value(&mut owner).expect("share the original proof");
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 1024,
+                output_bytes: 65_536,
+            });
+            let (shared, source) = inline
+                .try_share_value(&mut owner)
+                .expect("share the original proof");
             assert_eq!(status(&shared), expected);
             assert_eq!(
                 shared.value().certification(),

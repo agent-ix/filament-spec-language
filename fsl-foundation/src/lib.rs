@@ -21,6 +21,10 @@ extern crate std;
 /// Version of the FSL application declared in the workspace root manifest.
 pub const APPLICATION_VERSION: &str = env!("FSL_VERSION");
 
+/// Name FSL gives its own build: the one name the build inventory and the
+/// export `generator` carry (FR-661, FR-1015).
+pub const APPLICATION_NAME: &str = "filament-spec-language";
+
 pub mod backend;
 pub mod bound;
 pub mod budget;

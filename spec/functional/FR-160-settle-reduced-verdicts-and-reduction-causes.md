@@ -85,7 +85,8 @@ contract.
 | Input | FSpec FR-360 label | FSpec FR-243 basis | FSpec FR-385 proof basis or cause | `TerminalValue` | O-16 category |
 | --- | --- | --- | --- | --- | --- |
 | `Holds` with symmetry or partial-order reduction applied | `proved` | `closed-scope` | proof basis `reduced`, label `uncertified` | `Proved{basis: Reduced{reductions}, certification: Uncertified}` | success |
-| `Holds` with only a constraint, no boundary state reached | `proved` | `closed-scope` | proof basis `exhaustive`, label `uncertified` | `Proved{basis: Exhaustive, certification: Uncertified}` | success |
+| `Holds{certificate}` with only a constraint, no boundary state reached, its closure or component certificate accepted by FR-338's or FR-339's checker | `proved` | `closed-scope` | proof basis `exhaustive`, label `certified` | `Proved{basis: Exhaustive, certification: Certified}` | success |
+| `HoldsReduced` with no applied reduction: only a constraint, no boundary state reached, no certificate | `proved` | `closed-scope` | proof basis `exhaustive`, label `uncertified` | `Proved{basis: Exhaustive, certification: Uncertified}` | success |
 | `ReductionNotPreserving{reduction, form}` | `inconclusive` | `unsettled` | `reduction-not-preserving` | `Inconclusive(ReductionNotPreserving{…})` | inconclusive |
 | `SymmetryBroken{population, cause}` | `inconclusive` | `unsettled` | `symmetry-broken` | `Inconclusive(SymmetryBroken{…})` | inconclusive |
 | `ConstraintReached{boundary_states}` | `inconclusive` | `unsettled` | `constraint-reached` | `Inconclusive(ConstraintReached{…})` | inconclusive |
@@ -99,6 +100,11 @@ contract.
 - **Certification.** Every `Reduced` proof SHALL carry
   `certification: Uncertified`: FR-338's and FR-339's certificates do not
   cover a reduced graph, and no core checker for a reduced proof exists.
+  A state constraint is not a reduction of the graph a certificate covers:
+  FR-338's and FR-339's checkers read no constraint and expand the
+  unconstrained transition relation, so a constraint-only `Holds` whose
+  certificate they accept is `Certified`, and only a constraint-only run
+  that produced no certificate is `Uncertified`.
 - **Category.** `TerminalValue::category` SHALL map every `Reduced` basis to
   success.
 - **Limits.** When a limit stops a run under any reduction before the run
@@ -143,7 +149,7 @@ contract.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-160-AC-1 | Each new map row settles as the table states: ADR-021 §7.1's `fair weak each` instance settles `proved`, `closed-scope`, `Proved{Reduced{[Symmetry{groups: [[a, b, c]], orbit: [a, b, c], stabiliser: [[b, c]]}]}, Uncertified}`, success, with three records, one per key of the orbit; §7.2's instance settles `Proved{Reduced{[PartialOrder{BreadthFirstRevisit}]}, Uncertified}`; FR-159-AC-1's TP-2 request settles `inconclusive`, `unsettled`, `ReductionNotPreserving{PartialOrder, TP-2}`; FR-151-AC-3's broken initial state settles `SymmetryBroken{config_history, InitialStatesNotClosed{0, (a b)}}`; FR-158-AC-2's runs settle `ConstraintReached{12}`. | Test (TC-584) |
-| FR-160-AC-2 | Over ADR-021 §7.3's subject, `always holds(x.v <= 3)` with constraint `Wide` (`self.v <= 3`) reaches no boundary state and settles `Proved{Exhaustive, Uncertified}`, with `Wide` named in the method. `always holds(x.v <= 2)` with constraint `Low` and `max_depth` 2 completes depth 2, reaches boundary states at depth 2 and finds no violation; it settles `ConstraintReached`, not `BoundReached`. | Test (TC-584) |
+| FR-160-AC-2 | Over ADR-021 §7.3's subject, `always holds(x.v <= 3)` with constraint `Wide` (`self.v <= 3`) reaches no boundary state and, settled from a `HoldsReduced` with no applied reduction and no certificate, settles `Proved{Exhaustive, Uncertified}`, with `Wide` named in the method. `always holds(x.v <= 2)` with constraint `Low` and `max_depth` 2 completes depth 2, reaches boundary states at depth 2 and finds no violation; it settles `ConstraintReached`, not `BoundReached`. | Test (TC-584) |
 | FR-160-AC-3 | ADR-021 §7.2's TP-4 instance with partial-order reduction and `max_depth` 2 settles `inconclusive`, `unsettled`, `ReductionHorizon{max_depth: 2}`, wire cause `reduction-horizon`, and never `failed` or `Incomplete`; with symmetry only over §7.1 and `max_depth` 1 it settles `BoundReached{depth: 1}`. | Test (TC-584) |
 | FR-160-AC-4 | ADR-021 §7.1's `fair weak whole` refutation from the symmetry run settles `refuted`, `decisive-counterexample`, after replay, and its record names no reduction, and its counterexample, the three `upd(b)` steps from `(0,0,0)`, equals the unreduced run's counterexample over every member. | Test (TC-584) |
 | FR-160-AC-5 | Over ADR-021 §7.1's subject with the symmetry declaration, `always holds(odd_value(c.versionNumber))`, with the function `odd_value using v(n: Int[0, 3]): Boolean pure { 6 mod (2 - n) >= 0 }` whose body is checked under `Kernel` (FR-495-AC-3; S3 refuses a possibly-zero `mod` written in a declared clause, FR-337-AC-7), for `c = a` settles `refuted`, `decisive-counterexample`, cause `UndefinedEvaluation` with `cause` `division-by-zero` at a state where `a.versionNumber = 2`, after its concretised counterexample replays; its record names no reduction, and its prefix has the length of the unreduced run's, two steps. | Test (TC-588) |

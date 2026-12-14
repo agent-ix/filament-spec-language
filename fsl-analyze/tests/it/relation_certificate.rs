@@ -957,7 +957,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
         2
     );
     let mut denied = subjects[0].simulation.clone();
-    denied.expansion.max_candidates = 2;
+    denied.limits.expansion.max_candidates = 2;
     let denied = ModelSystem::for_alias(denied, "V").expect("bounded result system");
     assert!(
         matches!(

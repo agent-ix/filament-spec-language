@@ -335,7 +335,7 @@ fn check_statistical_inner(
     }
     require_statistical(claim)?;
     let (statistical, reading) = reduce(claim)?;
-    let scalar_limits = subject.simulation.meter;
+    let scalar_limits = subject.simulation.limits.meter;
     let form = statistical.form();
     if !form.admits(method) {
         return Err(StatisticalRefusal::NotStatistical { method, form });
