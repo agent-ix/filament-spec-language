@@ -61,10 +61,20 @@ pub(super) fn emitted_unit(
 }
 
 fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheckRefusal>> {
+    emitted_text_with(
+        unit,
+        &filament_contract_model::ClockConfiguration::EventPosition {
+            sequence_authority: "compensation-events".into(),
+        },
+    )
+}
+
+/// [`emitted_text`] with every clock-configured declaration selecting `clock`.
+fn emitted_text_with(
+    unit: &str,
+    clock: &filament_contract_model::ClockConfiguration,
+) -> Result<(Emission, Value, Read), Vec<SemanticCheckRefusal>> {
     let (graph, owner) = checked_prepared(unit)?;
-    let clock = filament_contract_model::ClockConfiguration::EventPosition {
-        sequence_authority: "compensation-events".into(),
-    };
     let mut selections = graph
         .checked()
         .protocols()
@@ -746,4 +756,58 @@ fn a_timed_protocol_clock_selection_is_checked_and_writes_no_row() {
             );
         }
     }
+}
+
+/// QSL-4605, FR-322-AC-294, FR-322-AC-305: two compensations under the
+/// timestamped-event profile on clock `line-clock`, beside an authored
+/// temporal clause under the infinite-trace profile on clock `model-steps`,
+/// which configures no clock. The writer emits one `timestamped_event`
+/// `temporal_bindings` row per compensation and none for the clause, and the
+/// strict reader admits the package: a compensation row's kind is the one the
+/// compensation's clock-configured `temporal_profile` selection determines,
+/// whatever other `temporal_profile` selection the lock carries for the clause
+/// (FR-322 `lock`: lock order supplies no association).
+#[trace("FR-322-AC-294", "FR-322-AC-305")]
+#[test]
+fn a_compensation_beside_an_infinite_trace_clause_reads_back() {
+    let unit = unit_text(
+        "temporal Once using inf over (c: M::Ledger) clock \"model-steps\" on origin \
+         { always[0,1] true }\n",
+        "true",
+        "false",
+    )
+    .replace(
+        "profile t = \"filament.temporal.event-position.false-extension/v1\";",
+        "profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
+         profile inf = \"filament.temporal.infinite-trace/v1\";",
+    )
+    .replace("clock \"c\"", "clock \"line-clock\"");
+    let clock = filament_contract_model::ClockConfiguration::TimestampedEvent {
+        timestamp_unit: "s".into(),
+    };
+    let (_, wire, read) = emitted_text_with(&unit, &clock).expect("the unit checks and emits");
+    let selected = wire["lock"]["profile_selections"]
+        .as_array()
+        .expect("lock selections")
+        .iter()
+        .filter(|selection| selection["role"] == "temporal_profile")
+        .map(|selection| selection["definition"]["identity"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(selected.len(), 2, "{selected:?}");
+    let bindings = wire["temporal_bindings"]
+        .as_array()
+        .expect("clock bindings");
+    assert_eq!(bindings.len(), 2, "one row per compensation: {bindings:?}");
+    for row in bindings {
+        assert_eq!(row["clock_name"], "line-clock", "{row}");
+        assert_eq!(
+            row["clock"],
+            json!({"kind": "timestamped_event", "timestamp_unit": "s"}),
+            "{row}"
+        );
+    }
+    assert!(
+        matches!(read, Read::Verified { .. }),
+        "the strict reader admits the package: {read:?}"
+    );
 }
