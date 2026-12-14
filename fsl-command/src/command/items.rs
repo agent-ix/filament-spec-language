@@ -449,6 +449,7 @@ pub(super) fn run_bytes(
                 overrides,
                 admitted_sources,
                 Some(&admission),
+                fsl_replay::ExecutionBackendChoice::Interpreter,
             ) {
                 Ok(super::PreparedRun::Clause(request)) => {
                     let mut request = *request.into_request();

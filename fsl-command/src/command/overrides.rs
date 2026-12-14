@@ -101,6 +101,8 @@ impl fmt::Display for RunRoute {
 /// The part of a run that holds a stage or observation setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Family {
+    /// Preparation of a compiled backend.
+    Prepare,
     /// The S1, S3, assembly and source dependency settings of a compile.
     Compile,
     /// Model normalization.
@@ -128,6 +130,9 @@ enum Family {
 #[implements("FR-255-AC-59")]
 fn family(setting: Setting) -> Option<Family> {
     match setting {
+        Setting::PrepareCompileWorkUnits | Setting::PrepareCodeBytes => {
+            return Some(Family::Prepare)
+        }
         Setting::EmitOutputBytes
         | Setting::EmitUseLocationWorkUnits
         | Setting::EmitUseLocationStorage => return Some(Family::Emit),
@@ -221,7 +226,7 @@ impl RunRoute {
             Self::RefinementTransfer | Self::TlLowering | Self::ValueInvariants => {
                 clocked(compiling!(Observation))
             }
-            Self::Call => clocked(compiling!(Observation, Admission)),
+            Self::Call => clocked(compiling!(Observation, Admission, Prepare)),
             Self::Clause | Self::Items => clocked(compiling!(Observation, Progress)),
             Self::VerificationPlan => clocked(compiling!(Observation, Expansion)),
             Self::PackageCall => evaluates(Some(&[
@@ -365,6 +370,22 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
         }
     }
     Ok(())
+}
+
+/// Preparation overrides only apply to a JIT source call. Other request
+/// families have already refused them in `admit`.
+pub(super) fn prepare_limits(
+    overrides: &RequestOverrides<'_>,
+    backend: fsl_replay::ExecutionBackendChoice,
+) -> Result<fsl_eval::execution::PrepareLimits> {
+    let mut prepare = CallerLimits::default().prepare;
+    for (setting, bound) in overrides.limits.into_iter().flatten() {
+        if prepare.set_bound(*setting, *bound) && backend != fsl_replay::ExecutionBackendChoice::Jit
+        {
+            return Err(unapplied(RunRoute::Call, setting.name()));
+        }
+    }
+    Ok(prepare)
 }
 
 /// The limits a call's requirement items settle under: the published

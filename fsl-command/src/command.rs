@@ -4,6 +4,7 @@
 mod analyze;
 mod clause;
 mod dependency_manifest;
+mod execution;
 mod export;
 mod flow;
 mod generate;
@@ -685,6 +686,7 @@ pub struct PreparedFunctionRun {
 }
 
 struct FunctionRunData {
+    prepare: fsl_eval::execution::PrepareLimits,
     source: FormalSource,
     models: Vec<FormalSource>,
     libraries: Vec<FormalSource>,
@@ -2841,14 +2843,7 @@ pub enum ExportSelection {
     Evidence,
 }
 
-/// A caller-selected execution backend and the implementations supplied to it.
-#[derive(Clone, Copy)]
-pub struct RunExecution<'a> {
-    /// Backend selected for the checked call.
-    pub backend: fsl_replay::ExecutionBackendChoice,
-    /// Implementations available to the selected backend.
-    pub implementations: &'a fsl_eval::execution::SuppliedBackends<'a>,
-}
+pub use execution::{preflight_execution, LinkedExecution, RunExecution};
 
 /// One `native-run/1` job: the request file, what the caller supplies beside
 /// it, and how its requirement items are settled (FR-961).
@@ -2858,7 +2853,7 @@ pub struct RunExecution<'a> {
 /// | Entry | Members read |
 /// | --- | --- |
 /// | [`run`] with `export` unset | every member except `export` |
-/// | [`run`] with `export` set | `path`, `limits`, `overrides`, `export` |
+/// | [`run`] with `export` set | `path`, `limits`, `overrides`, `export`, `execution` |
 /// | [`prepare_run`] | `path`, `limits`, `overrides` |
 ///
 /// A member an entry does not read is ignored, not refused.
@@ -2883,10 +2878,14 @@ pub struct RunRequest<'a> {
     /// every unsettled item settles `incomplete`. `None` never cancels. Read by
     /// a run only: it does not stop [`prepare_run`] or an export.
     pub cancel: Option<&'a filament_exact::Cancel>,
-    /// A caller-selected execution backend. The choice is written to the
-    /// checked call, and only that backend is made available to the spine; an
-    /// unsupported entry remains a typed refusal. Read by a run only.
+    /// The sole backend selection for [`run`]. Use [`preflight_execution`]
+    /// before provider setup or [`RunExecution::supplied`] for an explicit
+    /// implementation. Omission selects the interpreter. Exports and other
+    /// interpreter-only routes refuse a different selection.
     pub execution: Option<RunExecution<'a>>,
+    /// Cancels function execution independently of requirement settlement.
+    /// A missing handle leaves the call uncancelled.
+    pub execution_cancel: Option<&'a filament_exact::Cancel>,
     /// Require this export selection and execute the export in place of the
     /// run. Read by [`run`] only; [`prepare_run`] ignores it.
     pub export: Option<ExportSelection>,
@@ -2909,6 +2908,7 @@ impl<'a> RunRequest<'a> {
             options: ProviderOptions::default(),
             cancel: None,
             execution: None,
+            execution_cancel: None,
             export: None,
             #[cfg(feature = "test-support")]
             plan_fault: None,
@@ -2952,11 +2952,17 @@ pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunEr
         ref options,
         cancel,
         execution,
+        execution_cancel,
         export,
         #[cfg(feature = "test-support")]
         plan_fault,
     } = *request;
+    if let Some(selected) = execution {
+        selected.check_supply().map_err(execution::unlocated)?;
+    }
     if let Some(selection) = export {
+        require_interpreter(execution.map(|selected| selected.backend))
+            .map_err(execution::unlocated)?;
         return with_checked_request(
             path,
             limits.request_bytes,
@@ -2975,8 +2981,8 @@ pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunEr
             providers: providers.clone(),
             options,
             cancel: &cancel.cloned().unwrap_or_default(),
-            execution_backend: execution.map(|execution| execution.backend),
-            execution_backends: execution.map(|execution| execution.implementations),
+            execution,
+            execution_cancel: &execution_cancel.cloned().unwrap_or_default(),
             #[cfg(feature = "test-support")]
             plan_fault,
         },
@@ -2989,8 +2995,8 @@ struct Settlement<'a> {
     providers: Vec<fsl_analyze::analyze::Engine>,
     options: &'a ProviderOptions,
     cancel: &'a filament_exact::Cancel,
-    execution_backend: Option<fsl_replay::ExecutionBackendChoice>,
-    execution_backends: Option<&'a fsl_eval::execution::SuppliedBackends<'a>>,
+    execution: Option<RunExecution<'a>>,
+    execution_cancel: &'a filament_exact::Cancel,
     #[cfg(feature = "test-support")]
     plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
@@ -3009,25 +3015,41 @@ fn run_configured(
         providers,
         options,
         cancel,
-        execution_backend,
-        execution_backends,
+        execution,
+        execution_cancel,
         #[cfg(feature = "test-support")]
         plan_fault,
     } = settlement;
+    let execution_backend = execution.map(|selected| selected.backend);
+    let compiled =
+        execution_backend.filter(|kind| *kind != fsl_replay::ExecutionBackendChoice::Interpreter);
     // FR-644: a `native-monitor/1` request runs its record file as the batch
     // stream. FR-961 admits the request envelope before building the provider
     // registry, then fixes the registry before any stage runs.
     // FR-865: the sources an items request admitted locate its refusal.
     let mut item_sources = crate::Sources::default();
     let special_request_outcome =
-        with_request_limits(path, limits.request_bytes, |directory, bytes| {
-            request_shape::admit(request_shape::Family::Run, bytes)?;
+        execution::with_input(execution, path, limits.request_bytes, |directory, bytes| {
             let engines = analyze::engines_with(providers, options)?;
             let settle = Settle {
                 negotiate,
                 engines: &engines,
                 cancel,
             };
+            if let Some(backend) = compiled {
+                let prepared = prepare_run_bytes_with_sources(
+                    directory,
+                    bytes,
+                    limits.dependent_bytes,
+                    overrides,
+                    &mut item_sources,
+                    None,
+                    backend,
+                )?;
+                item_sources = prepared.admitted_sources();
+                return execute_prepared(prepared, &settle, execution, execution_cancel)
+                    .map(|result| (Some(result), engines));
+            }
             if monitor::is_monitor_request(bytes) {
                 monitor::run_bytes(directory, bytes, limits.dependent_bytes, overrides, &settle)
                     .map(|result| (Some(result), engines))
@@ -3120,7 +3142,7 @@ fn run_configured(
     };
     let prepared = prepare_selected(path, limits, overrides)?;
     let sources = prepared.admitted_sources();
-    execute_prepared(prepared, &settle, execution_backend, execution_backends)
+    execute_prepared(prepared, &settle, execution, execution_cancel)
         .map_err(|cause| Box::new(RunError::new(cause, sources)))
 }
 
@@ -3856,6 +3878,7 @@ fn prepare_selected(
             overrides,
             &mut sources,
             None,
+            fsl_replay::ExecutionBackendChoice::Interpreter,
         )
     })
     .map_err(|mut error| {
@@ -5601,7 +5624,15 @@ fn with_checked_request<T>(
     check: impl FnOnce(&[u8]) -> Result<()>,
     action: impl FnOnce(&Path, &[u8]) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
-    let bytes = read_file(path, request_bytes).map_err(|cause| {
+    let bytes = read_request(path, request_bytes)?;
+    check(&bytes)
+        .and_then(|()| runtime_sources::validate_bytes(&bytes))
+        .and_then(|()| action(path.parent().unwrap_or(Path::new(".")), &bytes))
+        .map_err(execution::unlocated)
+}
+
+fn read_request(path: &Path, request_bytes: usize) -> std::result::Result<Vec<u8>, Box<RunError>> {
+    read_file(path, request_bytes).map_err(|cause| {
         let cause = match cause {
             RunCause::Limit(IntakeLimitKind::FileBytes) => {
                 RunCause::Limit(IntakeLimitKind::RequestBytes {
@@ -5611,11 +5642,7 @@ fn with_checked_request<T>(
             cause => cause,
         };
         Box::new(RunError::new(cause, crate::Sources::default()))
-    })?;
-    check(&bytes)
-        .and_then(|()| runtime_sources::validate_bytes(&bytes))
-        .and_then(|()| action(path.parent().unwrap_or(Path::new(".")), &bytes))
-        .map_err(|cause| Box::new(RunError::new(cause, crate::Sources::default())))
+    })
 }
 
 /// Request settings a caller supplies beside the request file rather than
@@ -5828,6 +5855,7 @@ fn prepare_run_bytes_with_sources(
     overrides: &RequestOverrides<'_>,
     admitted_sources: &mut crate::Sources,
     cache: Option<&package_run::AdmissionCache>,
+    backend: fsl_replay::ExecutionBackendChoice,
 ) -> Result<PreparedRun> {
     if let Some(member) =
         relationships::duplicate_selection_member(bytes).map_err(RunCause::Json)?
@@ -5844,6 +5872,7 @@ fn prepare_run_bytes_with_sources(
     if let Some(route) = selected_route(&request) {
         overrides::admit(route, overrides)?;
     }
+    let prepare = overrides::prepare_limits(overrides, backend)?;
     if request.package.is_none() && request.refinement_internals.is_some() {
         return Err(RunCause::ClauseRequest {
             member: "refinement_internals".to_owned(),
@@ -6024,6 +6053,7 @@ fn prepare_run_bytes_with_sources(
             integer_division,
             library_integer_division,
             overrides,
+            prepare,
         )
     })();
     *admitted_sources = crate::Sources::from_sources(intake.sources.iter().cloned());
@@ -6313,6 +6343,7 @@ fn prepare_complete_run(
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
     library_integer_division: Vec<(String, fsl_replay::AdmittedIntegerDivision)>,
     overrides: &RequestOverrides<'_>,
+    prepare: fsl_eval::execution::PrepareLimits,
 ) -> Result<PreparedRun> {
     let stage_limits = overrides.spine_limits();
     let observation_override = overrides.observation_limits();
@@ -6498,6 +6529,7 @@ fn prepare_complete_run(
     spine_call.clocks = request.clocks.clone();
     Ok(PreparedRun::Function(PreparedFunctionRun {
         data: Box::new(FunctionRunData {
+            prepare,
             source,
             models: documents,
             libraries: libraries.into_iter().map(|(_, source)| source).collect(),
@@ -6640,10 +6672,11 @@ fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -
 fn execute_prepared(
     prepared: PreparedRun,
     settle: &settle::Settle<'_>,
-    execution_backend: Option<fsl_replay::ExecutionBackendChoice>,
-    execution_backends: Option<&fsl_eval::execution::SuppliedBackends<'_>>,
+    execution: Option<RunExecution<'_>>,
+    execution_cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
-    if matches!(prepared, PreparedRun::Package(_) | PreparedRun::Clause(_)) {
+    let execution_backend = execution.map(|selected| selected.backend);
+    if !matches!(prepared, PreparedRun::Function(_)) {
         require_interpreter(execution_backend)?;
     }
     let prepared = match prepared {
@@ -6710,17 +6743,12 @@ fn execute_prepared(
         }
         other => RunCause::SpineRun(Box::new(other)),
     };
-    // The call runs under a handle that is never cancelled: `settle.cancel`
-    // governs only the settlement of its items (FR-961), so the call's own
-    // evaluation is the same with and without them.
-    let call_cancel = filament_exact::Cancel::new();
     let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
-    let prepare_limits = fsl_eval::execution::PrepareLimits::default();
     let request = || fsl_replay::spine::RunRequest {
         integer_division: prepared.integer_division,
-        execution: execution_backends.map(|backends| fsl_replay::backends::ExecutionSupply {
-            backends,
-            prepare: &prepare_limits,
+        execution: execution.map(|selected| fsl_replay::backends::ExecutionSupply {
+            backends: selected.implementations,
+            prepare: &prepared.prepare,
         }),
         profile_catalog: Some(fsl_replay::spine::ProfileCatalogInput {
             catalog: &prepared.extension_catalog,
@@ -6738,7 +6766,7 @@ fn execute_prepared(
             prepared.limits,
             &prepared.call,
             &objects,
-            &call_cancel,
+            execution_cancel,
         )
     };
     let Some(selection) = &prepared.requirements else {

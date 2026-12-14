@@ -303,6 +303,39 @@ const SELECTORS: [&str; 5] = [
     "refinement_transfer",
 ];
 
+/// Only a source call can reach the compiled execution seam. Check the
+/// selector before any special reader can start work or open a dependency.
+pub(super) fn require_source_call(
+    backend: fsl_replay::ExecutionBackendChoice,
+    bytes: &[u8],
+) -> Result<()> {
+    type Members<'a> = BTreeMap<String, &'a RawValue>;
+    let document: Members<'_> = serde_json::from_slice(bytes)?;
+    if document.contains_key("argv") {
+        return super::require_interpreter(Some(backend));
+    }
+    let super::Object(envelope): super::Object<super::wire::Envelope<'_>> =
+        serde_json::from_slice(bytes)?;
+    if envelope.format != WireFormat::RunRequest.as_str() {
+        return super::require_interpreter(Some(backend));
+    }
+    let request: Members<'_> = serde_json::from_str(envelope.request.get())?;
+    let competing = SELECTORS
+        .into_iter()
+        .chain(["package", "items", "clause", "export", "export_evidence"])
+        .any(|name| request.contains_key(name));
+    let source = request
+        .get("program")
+        .and_then(|program| object(program))
+        .is_some_and(|program| {
+            program.contains_key("source") && !program.contains_key("extraction")
+        });
+    if competing || !source || !request.contains_key("call") {
+        return super::require_interpreter(Some(backend));
+    }
+    Ok(())
+}
+
 const EXPORT: &[Entry] = &[
     PROGRAM_OR_PACKAGE,
     required(
