@@ -138,8 +138,12 @@ request carrying an `export` member, or with `ExportSelection::Evidence` an
 - **Scope of the list**: the members whose absence this requirement lists
   are those of the envelope; of the `request` object; and, inside a present
   member, of `program`, of each `models` entry, of each `libraries` entry, of
-  each of their `source` selections, of `call`, and of each `clauses` entry
-  and of `trace` of `native-monitor/1`. For `native-replay/1`, the scope is
+  each of their `source` selections, of `call`, of each `clauses` entry and
+  of `trace` of a temporal `native-monitor/1` request (one without
+  `protocol`), and of `protocol` of a protocol one (FR-644). A protocol
+  request requires neither `clauses` nor `trace`; its `assessed_root` is not
+  listed, because a missing root settles the protocol selection's item as
+  FR-896-AC-12 settles it. For `native-replay/1`, the scope is
   the envelope and the fourteen top-level FSpec FR-336 members of `request`;
   the example also carries `invocation`, which the reader requires only of
   a function-target replay, so its absence is refused by the request reader
@@ -160,8 +164,10 @@ request carrying an `export` member, or with `ExportSelection::Evidence` an
   | `request`, evidence reading | `models`, `program`, `export_evidence` |
   | `request`, `native-compile/1` | `program` |
   | `request`, `native-analyze/1` | `program` \| `package` |
-  | `request`, monitor-run reading | `models`, `program`, `clauses`, `trace`, `records` |
-  | `request`, monitor reading | `models`, `program`, `clauses`, `trace` |
+  | `request`, monitor-run reading, temporal | `models`, `program`, `clauses`, `trace`, `records` |
+  | `request`, monitor reading, temporal | `models`, `program`, `clauses`, `trace` |
+  | `request`, monitor-run reading, protocol | `models`, `program`, `protocol`, `records` |
+  | `request`, monitor reading, protocol | `models`, `program`, `protocol` |
   | `request`, `native-replay/1` | FR-862's list, `profile_selections` to `byte_provision` |
   | `program` | `source` |
   | source selection | `file`, `authority`, `identity`, `document`, `formal_revision` |
@@ -170,6 +176,7 @@ request carrying an `export` member, or with `ExportSelection::Evidence` an
   | `call` | `function`, `arguments` |
   | `clauses` entry (monitor) | `name` |
   | `trace` (monitor) | `kind` |
+  | `protocol` (monitor) | `name`, `recording` |
 
   A group takes its row position. The missing-entry list walks this order
   depth first: an object's own missing entries in its row order, each

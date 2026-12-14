@@ -119,11 +119,16 @@ The request file, a closed JSON envelope `{"format": "native-monitor/1",
   cannot be combined with `clauses`, `trace`, `ledger`, `state`, `target`,
   `observations`, `items`, `deadline_ms` or `require_certified`; each is
   refused `invalid-request` at stage `request` naming the member, before any
-  record. Beside it, `subject` (FR-1033), `documents` and `clocks` are read as
-  FR-620 reads them in a `native-analyze/1` request: the protocol subject,
-  role bindings and `over`, the model documents and the clock selections the
-  recording item is assessed under. A protocol request still requires
-  `models`, `program` and `libraries`.
+  record. Beside it, `subject` (FR-1033) and `documents` are read as FR-620
+  reads them in a `native-analyze/1` request: the protocol subject, role
+  bindings and `over`, and the model documents the recording item is assessed
+  under. `clocks` stays the compile selection it is for every monitor request
+  (FR-640): the program's package is emitted under it, and the recording item
+  reads the clocks that package records as its `temporal_bindings` rows, as
+  a package-route `native-analyze/1` request over the same compile does
+  ("Decision: a clocked monitor's items are compared with the package route"
+  below). A protocol request still requires `models`, `program` and
+  `libraries`.
 
 The record stream is JSON Lines: one closed JSON object per line, each exactly
 one of
@@ -233,14 +238,25 @@ refuses gives `{"format", "record", "protocol", "settled": false, "refusal":
 {"stage": "request", "category": "refusal", "cause", "member", "message"}}`. A
 retention limit that settles the session `incomplete` gives one event with
 `settled` `true` and `limit` `{"limit", "value", "setting"}` in place of `row`.
+The command then stops reading: no later record is read, parsed or refused,
+and the summary is that of the settled session. A record line longer than
+`observation.input_bytes`, counted on the raw line, is refused for that
+record with cause `stage_limit_exceeded` and the refusal's `setting`
+(`observation.input_bytes`), `bound` and `actual`; the state is unchanged
+and the stream continues. A record is exactly one shape: `end` is admitted
+only as `{"end": true}`, and any member beside a record's own (an `end` of
+any value beside an observation or a closure included) refuses that record.
+The `Cancel` handle is read again after each record is fetched and before it
+is dispatched, so a record fetched after cancellation is neither stepped nor
+refused, and the summary carries `cancelled`.
 
 The stream settles through FR-896's recording-mode `global-conformance`
 item: at `end`, at the end of input, and after a closure, the command builds the
 FSpec FR-737 recording of the admitted evidence (observations, local orders,
 correlations, the closure record or an `open` closure, and the lifecycle) and
 settles that item over it on the same package run, under the request's
-`recording`, `assessed_root`, `execution_instance`, `subject`, `documents` and
-`clocks`, with the same model input, invocation authority and cumulative native
+`recording`, `assessed_root`, `execution_instance`, `subject` and `documents`,
+over the package the request's `clocks` compiled, with the same model input, invocation authority and cumulative native
 budget the session read. The stream has no qualification of its own: a
 proof needs the item's native lifecycle qualification, and a missing,
 invalid, mismatched or stopped lifecycle settles exactly as the finite item
