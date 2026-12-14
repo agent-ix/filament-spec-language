@@ -1494,7 +1494,7 @@ fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
              hybrid Tank using p {{\n\
                initial {{ mode Fill when {{ {initial} and t = 0 }}; }}\n\
                mode Fill invariant {{ h <= 10 and t <= {horizon} }}\n\
-                 flow {{ h' = {rate}; t' = 1; }}\n\
+                 flow {{ t' = 1; h' = {rate}; }}\n\
                  transition to Drain when {{ {guard} }} reset {{ h = h and t = t }};\n\
                mode Drain invariant {{ h >= 0 }} flow {{ h' = 0; t' = 0; }}\n\
              }}\n\
