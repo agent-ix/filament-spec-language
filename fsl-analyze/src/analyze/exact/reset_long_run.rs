@@ -25,6 +25,7 @@ use document::document;
 #[implements("FR-204-AC-41", "FR-204-AC-45", "FR-204-AC-46", "FR-922-AC-12")]
 #[implements("FR-480-AC-22", "FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-940-AC-39")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -343,8 +344,8 @@ pub(super) fn run(
         Ok(bytes) => bytes,
         Err(error) => return document_failure(error, subject),
     };
-    let claims = match simulation.source_package() {
-        Some(package) => package.checked().probabilistic_model().claims(),
+    let claims = match simulation.input.source_probabilistic {
+        Some(probabilistic) => probabilistic.claims(),
         None => return broken(),
     };
     let checked = checker.check_document_as_with_work_scope(

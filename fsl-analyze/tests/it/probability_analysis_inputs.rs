@@ -112,3 +112,94 @@ fn probability_analysis_inputs_read_two_clock_predicate_parts_without_sources() 
     assert_eq!(package.exit, 0, "{}", package.document());
     assert_eq!(package.item(0), source.item(0));
 }
+
+/// Duration-weighted long-run proofs retain independent certificate checking
+/// on the reset and General routes after all source files are removed.
+#[trace("FR-940-AC-39")]
+#[test]
+fn probability_analysis_inputs_certify_timed_long_run_without_sources() {
+    for general in [false, true] {
+        let ws = Workspace::new(if general {
+            "probability-analysis-general-longrun"
+        } else {
+            "probability-analysis-reset-longrun"
+        });
+        let clocks = if general { &["x", "y"][..] } else { &["x"][..] };
+        let mut modifies = vec!["phase"];
+        modifies.extend_from_slice(clocks);
+        let model = crate::timed_world::document(
+            clocks,
+            &[("up", modifies.as_slice()), ("down", modifies.as_slice())],
+        );
+        let extra = if general {
+            "pre ObserveY using v on M::Call::up { self.y >= 0 ms }"
+        } else {
+            ""
+        };
+        let unit = crate::timed_world::unit_text(
+            "test/timed",
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            &format!(
+                r#"
+            dimension Time; unit ms : Time = rational(1,1);
+            time M dense unit ms;
+            pre Up using v on M::Call::up {{ self.phase = 0 and self.x > 1 ms }}
+            post Upped using v on M::Call::up {{ self.phase = 1 and self.x = 0 ms }}
+            pre Down using v on M::Call::down {{ self.phase = 1 and self.x >= 1 ms }}
+            post Downed using v on M::Call::down {{ self.phase = 0 and self.x = 0 ms }}
+            time invariant UpTime when {{ self.phase = 0 }} {{ self.x <= 3 ms }}
+            time invariant DownTime when {{ self.phase = 1 }} {{ self.x <= 1 ms }}
+            {extra}
+            probabilistic Q using inf on M over (c:M::Call) under every scheduler on origin {{
+                long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1,2)
+            }}
+        "#
+            ),
+        );
+        let snapshot = json!({
+            "format":"filament.state.snapshot/v1", "identity":{"authority":"test","identity":"start"},
+            "observation":"current", "model":{"identity":"test/timed"},
+            "anchor":{"kind":"initialization","name":"start"},
+            "populations":[{"population":crate::timed_world::ident("calls"),"complete":true,
+                "objects":[{"key":"c","type":crate::timed_world::ident("Call"),
+                    "fields":{"phase":{"integer":"0"},"inflight":{"boolean":false},
+                        "late":{"boolean":false},"retried":{"boolean":false}}}]}]
+        }).to_string().into_bytes();
+        let path = request_over(
+            &ws,
+            &unit,
+            &model,
+            &[snapshot],
+            json!({
+                "items":[{"claim":"Q","kind":"probabilistic-satisfaction","probabilistic":{"evidence":"exact"}}]
+            }),
+        );
+        let source = analyze(&path);
+        assert_eq!(source.exit, 0, "general={general}: {}", source.document());
+        assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+        assert_eq!(source.item(0)["certificate"]["accepted"], true);
+        assert_eq!(
+            source.item(0)["record"]["basis"]["value"],
+            json!({"numerator":"1","denominator":"2"})
+        );
+        let request: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let (members, _) = package_selection(&ws, &request["request"]);
+        std::fs::remove_file(ws.path("program.fsl")).unwrap();
+        std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+        let package = analyze(
+            &ws.write(
+                "package-only.json",
+                json!({"format":"native-analyze/1","request":members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        assert_eq!(package.exit, 0, "general={general}: {}", package.document());
+        assert_eq!(package.item(0), source.item(0));
+        assert_eq!(
+            package.document()["diagnostics"],
+            source.document()["diagnostics"]
+        );
+    }
+}
