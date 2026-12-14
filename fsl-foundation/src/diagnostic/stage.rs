@@ -20,8 +20,9 @@ use crate::setting::Setting;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category, InternalFault};
 
 /// ADR-013 T-4's closed limit kind: one variant per
-/// `stage_limit_exceeded` cause of `filament.native.diagnostics/v1`. Nesting depth is not a kind: no stage refuses on depth
-/// (ADR-030).
+/// `stage_limit_exceeded` cause of `filament.native.diagnostics/v1`, plus the
+/// extraction line-count kind used by the `intake-limit-exceeded` size cause.
+/// Nesting depth is not a kind: no stage refuses on depth (ADR-030).
 ///
 /// Distinct from `filament_exact::LimitKind`, which names the evaluation
 /// meter's counters.
@@ -50,6 +51,9 @@ pub enum LimitKind {
     /// Rational bits: the bit length of an exact rational's numerator or
     /// denominator.
     RationalBits,
+    /// Line count, used by whole-document extraction size ceilings under
+    /// `resource_exhausted`/`intake-limit-exceeded`, not a stage limit.
+    LineCount,
     /// Tick count: a temporal evidence call's history span, in ticks of the
     /// clause's clock (FR-523). It has no `stage_limit_exceeded` cause: the
     /// temporal evidence call reports it as `Incomplete`, never as a stage
@@ -71,8 +75,10 @@ impl LimitKind {
         Self::RationalBits,
     ];
 
-    /// The catalog's own cause tag for this kind, exactly
-    /// `stage_limit_exceeded/<kind>-exceeded`.
+    /// The catalog spelling for this kind. `LineCount` is used only under
+    /// `resource_exhausted`/`intake-limit-exceeded`; all other variants are
+    /// `stage_limit_exceeded` kinds.
+    #[implements("FR-255-AC-1")]
     pub const fn catalog_cause(self) -> &'static str {
         match self {
             Self::InputBytes => "input-bytes-exceeded",
@@ -84,6 +90,7 @@ impl LimitKind {
             Self::WorkBudget => "work-budget-exceeded",
             Self::LogicalStorage => "logical-storage-exceeded",
             Self::RationalBits => "rational-bits-exceeded",
+            Self::LineCount => "line-count-exceeded",
             Self::TickCount => "tick-count-exceeded",
         }
     }
@@ -101,6 +108,7 @@ impl LimitKind {
             Self::WorkBudget => "work",
             Self::LogicalStorage => "logical storage",
             Self::RationalBits => "rational bit",
+            Self::LineCount => "line",
             Self::TickCount => "tick",
         }
     }
@@ -309,7 +317,7 @@ mod tests {
 
     use filament_exact::CancelCause;
 
-    use super::{LimitExceeded, RequestKind, StageFailure};
+    use super::{LimitExceeded, LimitKind, RequestKind, StageFailure};
     use crate::diagnostic::category_of;
     use crate::setting::Setting;
     use filament_semantic_value::catalog::CatalogCoded;
@@ -407,7 +415,11 @@ mod tests {
     #[trace("TC-427", "FR-096-AC-2", "TC-428", "FR-096-AC-7")]
     #[test]
     fn limit_exceeded_reports_stage_limit_exceeded_per_setting() {
-        for setting in Setting::ALL.iter().copied() {
+        for setting in Setting::ALL
+            .iter()
+            .copied()
+            .filter(|setting| LimitKind::ALL.contains(&setting.kind()))
+        {
             let exceeded = LimitExceeded::new(setting, 10, 11);
             let cause = setting.kind().catalog_cause();
             let code = exceeded.catalog_code();
