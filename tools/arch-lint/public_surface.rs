@@ -623,6 +623,46 @@ struct ApiItem {
     path: Vec<String>,
     test_support: bool,
     alias_of: Option<ApiKey>,
+    namespaces: BindingNamespaces,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum UseNamespace {
+    Any,
+    Type,
+    Value,
+    Macro,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BindingNamespaces(u8);
+
+impl BindingNamespaces {
+    const TYPE: Self = Self(1);
+    const VALUE: Self = Self(2);
+    const MACRO: Self = Self(4);
+    const TYPE_AND_VALUE: Self = Self(3);
+    const ALL: Self = Self(7);
+
+    fn for_kind(kind: &str) -> Self {
+        match kind {
+            "module" | "enum" | "union" | "trait" | "type" => Self::TYPE,
+            "struct" | "variant" => Self::TYPE_AND_VALUE,
+            "function" | "method" | "field" | "const" | "static" => Self::VALUE,
+            "macro" => Self::MACRO,
+            _ => Self::ALL,
+        }
+    }
+
+    fn accepts(self, namespace: UseNamespace) -> bool {
+        let mask = match namespace {
+            UseNamespace::Any => Self::ALL,
+            UseNamespace::Type => Self::TYPE,
+            UseNamespace::Value => Self::VALUE,
+            UseNamespace::Macro => Self::MACRO,
+        };
+        self.0 & mask.0 != 0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -661,6 +701,12 @@ struct Reference {
     package: String,
     path: Vec<String>,
     glob: bool,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct WorkspaceUse {
+    reference: Reference,
+    namespace: UseNamespace,
 }
 
 type Unused = BTreeMap<ApiKey, &'static str>;
@@ -709,11 +755,13 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             )?;
         }
     }
+    let resolver = WorkspaceResolver::new(&packages, &pending_reexports, &items);
     resolve_reexports(
         &packages,
-        pending_reexports,
+        &pending_reexports,
         &mut items,
         &mut caller_aliases,
+        &resolver,
     );
     resolve_wire_variants(pending_wire_variants, &caller_aliases, &mut items);
     let mut item_index = index_items(&items);
@@ -774,9 +822,15 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             )?;
             for reference in source_uses
                 .into_iter()
-                .filter(|reference| reference.package != consumer.name)
+                .filter(|usage| usage.reference.package != consumer.name)
             {
-                mark_reference(&item_index, &reference, &mut production_uses);
+                mark_reference(
+                    &item_index,
+                    &items,
+                    &resolver,
+                    &reference,
+                    &mut production_uses,
+                );
             }
         }
         // An integration target is a separate crate and can import its own
@@ -795,7 +849,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &function_return_types,
             )?;
             for reference in source_uses {
-                mark_reference(&item_index, &reference, &mut test_uses);
+                mark_reference(&item_index, &items, &resolver, &reference, &mut test_uses);
             }
         }
     }
@@ -853,18 +907,6 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 })
             }),
     );
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (alias, target) in &aliases {
-            if production_uses.contains(alias) && production_uses.insert(target.clone()) {
-                changed = true;
-            }
-            if test_uses.contains(alias) && test_uses.insert(target.clone()) {
-                changed = true;
-            }
-        }
-    }
     unused.retain(|key, _| {
         !production_uses.contains(key)
             && !(items.get(key).is_some_and(|item| item.test_support) && test_uses.contains(key))
@@ -1229,6 +1271,7 @@ fn resolve_wire_variants(
                 path,
                 test_support,
                 alias_of: Some(variant),
+                namespaces: BindingNamespaces::ALL,
             });
         }
     }
@@ -1684,29 +1727,18 @@ fn module_path(source_root: &Path, path: &Path) -> Vec<String> {
 #[implements("FR-060-AC-11")]
 fn resolve_reexports(
     packages: &[Package],
-    reexports: Vec<Reexport>,
+    reexports: &[Reexport],
     items: &mut BTreeMap<ApiKey, ApiItem>,
     caller_aliases: &mut ItemIndex,
+    resolver: &WorkspaceResolver<'_>,
 ) {
-    let mut bindings: BTreeSet<_> = items
-        .values()
-        .map(|item| (item.key.package.clone(), item.path.clone()))
-        .collect();
-    for reexport in reexports.iter().filter(|reexport| !reexport.glob) {
-        let mut path = reexport.module.clone();
-        if let Some(name) = reexport.alias.as_ref().or_else(|| reexport.source.last()) {
-            path.push(name.clone());
-            bindings.insert((reexport.package.clone(), path));
-        }
-    }
     let mut routes = ReexportRoutes::new();
     let mut resolved = BTreeSet::new();
     while resolve_reexports_pass(
         packages,
-        &reexports,
+        reexports,
         items,
         caller_aliases,
-        &bindings,
         &mut routes,
         &mut resolved,
     ) {}
@@ -1736,6 +1768,20 @@ fn resolve_reexports(
             insert_reexport(items, reexport, exported, None);
         }
     }
+    items.retain(|_, item| {
+        item.alias_of.as_ref().is_none_or(|target| {
+            resolver
+                .resolve(&item.key.package, &item.path, UseNamespace::Any)
+                .targets
+                .contains(target)
+        })
+    });
+    caller_aliases.retain(|(package, path), targets| {
+        let path: Vec<_> = path.split("::").map(str::to_owned).collect();
+        let visible = resolver.resolve(package, &path, UseNamespace::Any).targets;
+        targets.retain(|target| visible.contains(target));
+        !targets.is_empty()
+    });
 }
 
 #[implements("FR-060-AC-11")]
@@ -1744,7 +1790,6 @@ fn resolve_reexports_pass(
     reexports: &[Reexport],
     items: &mut BTreeMap<ApiKey, ApiItem>,
     caller_aliases: &mut ItemIndex,
-    bindings: &BTreeSet<(String, Vec<String>)>,
     routes: &mut ReexportRoutes,
     resolved: &mut BTreeSet<usize>,
 ) -> bool {
@@ -1800,14 +1845,6 @@ fn resolve_reexports_pass(
             }
             let mut exported = reexport.module.clone();
             if reexport.glob {
-                let Some(name) = candidate.item.path.get(target.len()) else {
-                    continue;
-                };
-                let mut binding = exported.clone();
-                binding.push(name.clone());
-                if bindings.contains(&(reexport.package.clone(), binding)) {
-                    continue;
-                }
                 exported.extend(candidate.item.path[target.len()..].iter().cloned());
             } else {
                 let Some(name) = reexport.alias.as_ref().or_else(|| target.last()) else {
@@ -1968,6 +2005,7 @@ fn insert_reexport(
         path,
         test_support: reexport.test_support,
         alias_of,
+        namespaces: BindingNamespaces::ALL,
     });
 }
 
@@ -2031,6 +2069,17 @@ fn derives_serde_codec(attributes: &[Attribute]) -> bool {
 }
 
 impl ExportCollector<'_> {
+    fn set_namespaces(&mut self, path: &[String], kind: &str, namespaces: BindingNamespaces) {
+        let key = ApiKey {
+            package: self.package.to_owned(),
+            kind: kind.to_owned(),
+            path: path.join("::"),
+        };
+        if let Some(item) = self.items.get_mut(&key) {
+            item.namespaces = namespaces;
+        }
+    }
+
     fn add(&mut self, path: Vec<String>, kind: &str, test_support: bool) {
         let key = ApiKey {
             package: self.package.to_owned(),
@@ -2042,6 +2091,7 @@ impl ExportCollector<'_> {
             path,
             test_support,
             alias_of: None,
+            namespaces: BindingNamespaces::for_kind(kind),
         });
     }
 
@@ -2211,6 +2261,15 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             let type_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
             self.add(type_path.clone(), "struct", support);
+            self.set_namespaces(
+                &type_path,
+                "struct",
+                if matches!(item.fields, syn::Fields::Named(_)) {
+                    BindingNamespaces::TYPE
+                } else {
+                    BindingNamespaces::TYPE_AND_VALUE
+                },
+            );
             for (index, field) in item.fields.iter().enumerate() {
                 if is_public(&field.vis) && !crate::walk::has_cfg_test(&field.attrs) {
                     let mut path = type_path.clone();
@@ -2258,6 +2317,15 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                 let mut path = type_path.clone();
                 path.push(variant.ident.to_string());
                 self.add(path.clone(), "variant", support);
+                self.set_namespaces(
+                    &path,
+                    "variant",
+                    if matches!(variant.fields, syn::Fields::Named(_)) {
+                        BindingNamespaces::TYPE
+                    } else {
+                        BindingNamespaces::TYPE_AND_VALUE
+                    },
+                );
                 if wire {
                     self.wire_variants.insert(ApiKey {
                         package: self.package.to_owned(),
@@ -2326,7 +2394,16 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                 if let Some(name) = name {
                     let mut path = trait_path.clone();
                     path.push(name);
-                    self.add(path, "trait-item", support);
+                    self.add(path.clone(), "trait-item", support);
+                    self.set_namespaces(
+                        &path,
+                        "trait-item",
+                        if matches!(member, syn::TraitItem::Type(_)) {
+                            BindingNamespaces::TYPE
+                        } else {
+                            BindingNamespaces::VALUE
+                        },
+                    );
                 }
             }
         }
@@ -2613,7 +2690,7 @@ fn file_uses(
     item_index: &ItemIndex,
     trait_items_by_owner: &BTreeMap<Reference, Vec<Reference>>,
     function_return_types: &BTreeMap<Reference, Vec<Reference>>,
-) -> Result<BTreeSet<Reference>, String> {
+) -> Result<BTreeSet<WorkspaceUse>, String> {
     let syntax = syntax_file(workspace_root, path)?;
     let mut imports = ImportCollector {
         dependencies: aliases,
@@ -2632,7 +2709,14 @@ fn file_uses(
         field_bindings: Vec::new(),
         local_types: Vec::new(),
         local_struct_fields: BTreeMap::new(),
-        references: imports.references,
+        references: imports
+            .references
+            .into_iter()
+            .map(|reference| WorkspaceUse {
+                reference,
+                namespace: UseNamespace::Any,
+            })
+            .collect(),
     };
     LocalStructCollector { uses: &mut visitor }.visit_file(&syntax);
     visitor.visit_file(&syntax);
@@ -2726,7 +2810,7 @@ struct UseVisitor<'a> {
     field_bindings: Vec<BTreeMap<String, BTreeMap<String, Reference>>>,
     local_types: Vec<BTreeMap<String, String>>,
     local_struct_fields: BTreeMap<String, BTreeMap<String, Reference>>,
-    references: BTreeSet<Reference>,
+    references: BTreeSet<WorkspaceUse>,
 }
 
 impl UseVisitor<'_> {
@@ -2916,7 +3000,26 @@ impl UseVisitor<'_> {
     fn add_member_reference(&mut self, base: &syn::Expr, member: &str) {
         if let Some(mut owner) = self.binding(base) {
             owner.path.push(member.to_owned());
-            self.references.insert(owner);
+            self.references.insert(WorkspaceUse {
+                reference: owner,
+                namespace: UseNamespace::Value,
+            });
+        }
+    }
+
+    fn record_path(&mut self, path: &syn::Path, namespace: UseNamespace) {
+        if let Some(reference) = self.resolve_path(path) {
+            if let Some(trait_items) = self.trait_items_by_owner.get(&reference) {
+                self.references
+                    .extend(trait_items.iter().cloned().map(|reference| WorkspaceUse {
+                        reference,
+                        namespace: UseNamespace::Any,
+                    }));
+            }
+            self.references.insert(WorkspaceUse {
+                reference,
+                namespace,
+            });
         }
     }
 }
@@ -2962,17 +3065,24 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                 visitor.visit_expr(expression);
             }
         }
-        syn::visit::visit_macro(self, mac);
+        self.record_path(&mac.path, UseNamespace::Macro);
+        syn::visit::visit_path(self, &mac.path);
     }
 
     fn visit_path(&mut self, path: &'ast syn::Path) {
-        if let Some(reference) = self.resolve_path(path) {
-            if let Some(trait_items) = self.trait_items_by_owner.get(&reference) {
-                self.references.extend(trait_items.iter().cloned());
-            }
-            self.references.insert(reference);
-        }
+        self.record_path(path, UseNamespace::Type);
         syn::visit::visit_path(self, path);
+    }
+
+    fn visit_expr_path(&mut self, expression: &'ast syn::ExprPath) {
+        for attribute in &expression.attrs {
+            self.visit_attribute(attribute);
+        }
+        if let Some(qself) = &expression.qself {
+            self.visit_qself(qself);
+        }
+        self.record_path(&expression.path, UseNamespace::Value);
+        syn::visit::visit_path(self, &expression.path);
     }
 
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
@@ -2999,7 +3109,10 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                             .get(&(member_reference.package.clone(), path))
                             .is_some_and(|items| items.iter().any(|item| item.kind == "trait-item"))
                         {
-                            self.references.insert(member_reference);
+                            self.references.insert(WorkspaceUse {
+                                reference: member_reference,
+                                namespace: UseNamespace::Any,
+                            });
                         }
                     }
                 }
@@ -3103,12 +3216,28 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
             for field in &structure.fields {
                 if let syn::Member::Named(name) = &field.member {
                     owner.path.push(name.to_string());
-                    self.references.insert(owner.clone());
+                    self.references.insert(WorkspaceUse {
+                        reference: owner.clone(),
+                        namespace: UseNamespace::Value,
+                    });
                     owner.path.pop();
                 }
             }
         }
-        syn::visit::visit_expr_struct(self, structure);
+        for attribute in &structure.attrs {
+            self.visit_attribute(attribute);
+        }
+        if let Some(qself) = &structure.qself {
+            self.visit_qself(qself);
+        }
+        self.record_path(&structure.path, UseNamespace::Type);
+        syn::visit::visit_path(self, &structure.path);
+        for field in &structure.fields {
+            self.visit_field_value(field);
+        }
+        if let Some(rest) = &structure.rest {
+            self.visit_expr(rest);
+        }
     }
 
     fn visit_expr_field(&mut self, field: &'ast syn::ExprField) {
@@ -3164,10 +3293,271 @@ fn trait_items_by_owner(index: &ItemIndex) -> BTreeMap<Reference, Vec<Reference>
     owners
 }
 
-fn mark_reference(index: &ItemIndex, reference: &Reference, used: &mut BTreeSet<ApiKey>) {
+#[derive(Default)]
+struct ResolvedUse {
+    targets: BTreeSet<ApiKey>,
+    used: BTreeSet<ApiKey>,
+}
+
+impl ResolvedUse {
+    fn extend(&mut self, other: Self) {
+        self.targets.extend(other.targets);
+        self.used.extend(other.used);
+    }
+}
+
+type MemberQuery = (String, Vec<String>, String, UseNamespace);
+
+struct WorkspaceResolver<'a> {
+    definitions: BTreeMap<(String, String), Vec<ApiItem>>,
+    modules: BTreeSet<(String, Vec<String>)>,
+    exports: BTreeMap<(String, Vec<String>), Vec<&'a Reexport>>,
+    packages: BTreeMap<&'a str, &'a Package>,
+}
+
+impl<'a> WorkspaceResolver<'a> {
+    fn new(
+        packages: &'a [Package],
+        exports: &'a [Reexport],
+        items: &BTreeMap<ApiKey, ApiItem>,
+    ) -> Self {
+        let mut definitions = BTreeMap::<_, Vec<_>>::new();
+        let mut modules = BTreeSet::new();
+        for item in items.values() {
+            definitions
+                .entry((item.key.package.clone(), item.key.path.clone()))
+                .or_default()
+                .push(item.clone());
+            for length in 0..item.path.len() {
+                modules.insert((item.key.package.clone(), item.path[..length].to_vec()));
+            }
+        }
+        let mut by_module = BTreeMap::<_, Vec<_>>::new();
+        for export in exports {
+            by_module
+                .entry((export.package.clone(), export.module.clone()))
+                .or_default()
+                .push(export);
+        }
+        Self {
+            definitions,
+            modules,
+            exports: by_module,
+            packages: packages
+                .iter()
+                .map(|package| (package.name.as_str(), package))
+                .collect(),
+        }
+    }
+
+    fn resolve(&self, package: &str, path: &[String], namespace: UseNamespace) -> ResolvedUse {
+        self.resolve_path(package, path, namespace, &mut BTreeSet::new())
+    }
+
+    fn resolve_path(
+        &self,
+        package: &str,
+        path: &[String],
+        namespace: UseNamespace,
+        visiting: &mut BTreeSet<MemberQuery>,
+    ) -> ResolvedUse {
+        let root = ApiKey {
+            package: package.to_owned(),
+            kind: "module".to_owned(),
+            path: String::new(),
+        };
+        let mut resolution = ResolvedUse {
+            targets: BTreeSet::from([root]),
+            used: BTreeSet::new(),
+        };
+        for (index, name) in path.iter().enumerate() {
+            let namespace = if index + 1 == path.len() {
+                namespace
+            } else {
+                UseNamespace::Type
+            };
+            let mut next = ResolvedUse::default();
+            for owner in &resolution.targets {
+                if !matches!(
+                    owner.kind.as_str(),
+                    "module" | "struct" | "enum" | "union" | "type" | "trait" | "variant"
+                ) {
+                    continue;
+                }
+                let module: Vec<_> = if owner.path.is_empty() {
+                    Vec::new()
+                } else {
+                    owner.path.split("::").map(str::to_owned).collect()
+                };
+                next.extend(self.member(&owner.package, &module, name, namespace, visiting));
+            }
+            if next.targets.is_empty() {
+                next.used.extend(resolution.used);
+                return next;
+            }
+            next.used.extend(resolution.used);
+            next.used.extend(next.targets.iter().cloned());
+            resolution = next;
+        }
+        resolution
+    }
+
+    fn member(
+        &self,
+        package: &str,
+        module: &[String],
+        name: &str,
+        namespace: UseNamespace,
+        visiting: &mut BTreeSet<MemberQuery>,
+    ) -> ResolvedUse {
+        if namespace == UseNamespace::Any {
+            let mut result = ResolvedUse::default();
+            for namespace in [UseNamespace::Type, UseNamespace::Value, UseNamespace::Macro] {
+                result.extend(self.member(package, module, name, namespace, visiting));
+            }
+            return result;
+        }
+        let query = (
+            package.to_owned(),
+            module.to_vec(),
+            name.to_owned(),
+            namespace,
+        );
+        if !visiting.insert(query.clone()) {
+            return ResolvedUse::default();
+        }
+        let result = self.member_inner(package, module, name, namespace, visiting);
+        visiting.remove(&query);
+        result
+    }
+
+    fn member_inner(
+        &self,
+        package: &str,
+        module: &[String],
+        name: &str,
+        namespace: UseNamespace,
+        visiting: &mut BTreeSet<MemberQuery>,
+    ) -> ResolvedUse {
+        let mut path = module.to_vec();
+        path.push(name.to_owned());
+        let mut direct = ResolvedUse::default();
+        if let Some(items) = self.definitions.get(&(package.to_owned(), path.join("::"))) {
+            direct.targets.extend(
+                items
+                    .iter()
+                    .filter(|item| item.namespaces.accepts(namespace))
+                    .map(|item| item.key.clone()),
+            );
+        }
+        if direct.targets.is_empty()
+            && namespace == UseNamespace::Type
+            && self.modules.contains(&(package.to_owned(), path.clone()))
+        {
+            // Private modules are valid source locations for a public re-export.
+            direct.targets.insert(ApiKey {
+                package: package.to_owned(),
+                kind: "module".to_owned(),
+                path: path.join("::"),
+            });
+        }
+        if !direct.targets.is_empty() {
+            direct.used.extend(direct.targets.iter().cloned());
+            return direct;
+        }
+        let Some(exports) = self.exports.get(&(package.to_owned(), module.to_vec())) else {
+            return direct;
+        };
+        let mut explicit = ResolvedUse::default();
+        for export in exports.iter().filter(|export| {
+            !export.glob
+                && export
+                    .alias
+                    .as_ref()
+                    .or_else(|| export.source.last())
+                    .is_some_and(|alias| alias == name)
+        }) {
+            let mut target = self.source(export, namespace, visiting);
+            if !target.targets.is_empty() {
+                target.used.insert(ApiKey {
+                    package: package.to_owned(),
+                    kind: "reexport".to_owned(),
+                    path: path.join("::"),
+                });
+                explicit.extend(target);
+            }
+        }
+        if !explicit.targets.is_empty() {
+            return explicit;
+        }
+        let mut glob = ResolvedUse::default();
+        for export in exports.iter().filter(|export| export.glob) {
+            let source = self.source(export, UseNamespace::Type, visiting);
+            for owner in source.targets {
+                let module: Vec<_> = if owner.path.is_empty() {
+                    Vec::new()
+                } else {
+                    owner.path.split("::").map(str::to_owned).collect()
+                };
+                let mut target = self.member(&owner.package, &module, name, namespace, visiting);
+                if !target.targets.is_empty() {
+                    target.used.extend(source.used.iter().cloned());
+                    target.used.insert(ApiKey {
+                        package: package.to_owned(),
+                        kind: "reexport".to_owned(),
+                        path: path.join("::"),
+                    });
+                    glob.extend(target);
+                }
+            }
+        }
+        glob
+    }
+
+    fn source(
+        &self,
+        export: &Reexport,
+        namespace: UseNamespace,
+        visiting: &mut BTreeSet<MemberQuery>,
+    ) -> ResolvedUse {
+        let Some(package) = self.packages.get(export.package.as_str()) else {
+            return ResolvedUse::default();
+        };
+        if let Some(dependency) = export
+            .source
+            .first()
+            .and_then(|name| package.dependencies.get(name))
+        {
+            return self.resolve_path(dependency, &export.source[1..], namespace, visiting);
+        }
+        let path = normalize_use_path(&export.module, &export.source);
+        let result = self.resolve_path(&export.package, &path, namespace, visiting);
+        if !result.targets.is_empty()
+            || export.module.is_empty()
+            || export
+                .source
+                .first()
+                .is_some_and(|name| matches!(name.as_str(), "crate" | "self" | "super"))
+        {
+            return result;
+        }
+        let mut relative = export.module.clone();
+        relative.extend(export.source.iter().cloned());
+        self.resolve_path(&export.package, &relative, namespace, visiting)
+    }
+}
+
+fn mark_reference(
+    index: &ItemIndex,
+    items: &BTreeMap<ApiKey, ApiItem>,
+    resolver: &WorkspaceResolver<'_>,
+    usage: &WorkspaceUse,
+    used: &mut BTreeSet<ApiKey>,
+) {
+    let reference = &usage.reference;
     if reference.glob {
         let prefix = reference.path.join("::");
-        for ((package, path), keys) in index {
+        for ((package, path), _) in index {
             if package == &reference.package
                 && (prefix.is_empty()
                     || path == &prefix
@@ -3175,15 +3565,47 @@ fn mark_reference(index: &ItemIndex, reference: &Reference, used: &mut BTreeSet<
                         .strip_prefix(&prefix)
                         .is_some_and(|suffix| suffix.starts_with("::")))
             {
-                used.extend(keys.iter().cloned());
+                let reference = Reference {
+                    package: package.clone(),
+                    path: path.split("::").map(str::to_owned).collect(),
+                    glob: false,
+                };
+                mark_reference(
+                    index,
+                    items,
+                    resolver,
+                    &WorkspaceUse {
+                        reference,
+                        namespace: usage.namespace,
+                    },
+                    used,
+                );
             }
         }
         return;
     }
+    let resolved = resolver.resolve(&reference.package, &reference.path, usage.namespace);
+    used.extend(resolved.used);
     for length in 1..=reference.path.len() {
         let path = reference.path[..length].join("::");
         if let Some(keys) = index.get(&(reference.package.clone(), path)) {
-            used.extend(keys.iter().cloned());
+            let namespace = if length == reference.path.len() {
+                usage.namespace
+            } else {
+                UseNamespace::Type
+            };
+            let targets = resolver
+                .resolve(&reference.package, &reference.path[..length], namespace)
+                .targets;
+            for key in keys {
+                if items
+                    .get(key)
+                    .and_then(|item| item.alias_of.as_ref())
+                    .is_some_and(|target| targets.contains(target))
+                {
+                    used.insert(key.clone());
+                }
+            }
         }
     }
 }
@@ -3415,9 +3837,44 @@ mod tests {
 
     #[test]
     #[trace("FR-060-AC-11")]
+    fn workspace_struct_literals_and_values_resolve_separate_namespaces() {
+        for (source, const_unused, struct_unused) in [
+            (
+                "fn consume() { let _ = provider::Record { value: 7 }; }",
+                true,
+                false,
+            ),
+            ("fn consume() { let _ = provider::Record; }", false, true),
+        ] {
+            let root = workspace_use_fixture(source, "");
+            fs::write(root.path().join("provider/src/lib.rs"),
+                "mod defs { pub struct Record { pub value: usize } } pub use crate::defs::*; pub const Record: usize = 0;"
+            ).expect("provider source");
+            let scan = scan_public_surface(root.path()).expect("source scan");
+            for (kind, path, unused) in [
+                ("const", "Record", const_unused),
+                ("struct", "defs::Record", struct_unused),
+                ("field", "defs::Record::value", struct_unused),
+            ] {
+                let key = ApiKey {
+                    package: "provider".into(),
+                    kind: kind.into(),
+                    path: path.into(),
+                };
+                assert_eq!(
+                    scan.unused.contains_key(&key),
+                    unused,
+                    "syntax selects its Rust namespace: {key}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
     fn workspace_recursive_module_aliases_stop_at_the_source_cycle() {
         let root = workspace_use_fixture(
-            "fn consume(_: provider::m::left::X, _: provider::Ordinary) {}",
+            "fn consume(_: provider::m::left::right::X, _: provider::Ordinary) {}",
             "",
         );
         fs::write(root.path().join("provider/src/lib.rs"),
