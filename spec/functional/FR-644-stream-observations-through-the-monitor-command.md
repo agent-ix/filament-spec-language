@@ -127,8 +127,8 @@ The request file, a closed JSON envelope `{"format": "native-monitor/1",
   reads the clocks that package records as its `temporal_bindings` rows, as
   a package-route `native-analyze/1` request over the same compile does
   ("Decision: a clocked monitor's items are compared with the package route"
-  below). A protocol request still requires `models`, `program` and
-  `libraries`.
+  below). A protocol request still requires `models` and `program`;
+  `libraries` is optional, as for every monitor request.
 
 The record stream is JSON Lines: one closed JSON object per line, each exactly
 one of
@@ -200,14 +200,13 @@ request without `items` calls neither the negotiator nor any provider.
 
 ### Decision: a clocked monitor's items are compared with the package route
 
-A `native-analyze/1` request has no `clocks` member (FSpec FR-520), and none
-is added: a clock selection is a compile input whose result the checked
-package records as its `temporal_bindings` rows (FR-640), so a run or an
-analysis of a compiled package never carries it again. A monitor program
-that reads an external clock therefore has no source-route analyze
-request, but it has a package-route one over the package of the same
-compile, and that package is exactly the bytes the monitor's providers
-receive. Comparing with it keeps every item family of the monitor's
+A clock selection is a compile input whose result the checked package
+records as its `temporal_bindings` rows (FR-640). A source-route
+`native-analyze/1` request carries `clocks` beside `program` (FSpec FR-520)
+and compiles under them; a package-route one refuses `clocks`, because the
+package already records them. The monitor's items are compared with the
+package-route request over the package of the same compile, because that
+package is exactly the bytes the monitor's providers receive. Comparing with it keeps every item family of the monitor's
 program, temporal clauses on a clock included, under the one equality, where
 a request over only the unit's value declarations would drop the clauses a
 monitor is most likely to also prove over its model.
