@@ -88,11 +88,12 @@ use crate::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
     HyperUndefined, MatchWitness, StepMark,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     disagreement, expand, fault, no_value_cause, refused, state_key_of, unfair_constraint,
-    LoopState, ModelTraceRefusal, ModelTraceObservation, ModelTraceSettlement, ModelTraceValue, Position,
+    LoopState, ModelTraceObservation, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
+    Position,
 };
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 pub(crate) mod letters;
 
@@ -172,7 +173,8 @@ pub fn replay_model_relation_tuple(
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     subject::with_relation(request, |replay| {
         replay_model_relation_on(replay, counterexample)
-    }).map(ModelTraceSettlement::new)
+    })
+    .map(ModelTraceSettlement::new)
 }
 
 /// Replay an HP-1 tuple through its route's evaluator without source inputs.
@@ -358,7 +360,8 @@ pub fn replay_hyper_trace_tuple(
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     subject::with_replay(request, |replay| {
         replay_hyper_trace_on(replay, counterexample)
-    }).map(ModelTraceSettlement::new)
+    })
+    .map(ModelTraceSettlement::new)
 }
 
 #[implements("FR-183-AC-1")]
@@ -1207,11 +1210,20 @@ fn drops_a_member(finding: &HyperFinding) -> bool {
 /// `max_witness_set` stops it at that limit and states the count it reached
 /// (FR-183, FR-184), any other halt completes no value.
 #[implements("FR-090-AC-27")]
+#[implements("FR-255-AC-1")]
 fn halted(
     replay: &HyperReplay<'_, '_>,
     product: &WitnessProduct<'_, '_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
-    match product.take_halt() {
+    witness_halt_result(product.take_halt(), replay.max_witness_set)
+}
+
+#[implements("FR-255-AC-1")]
+fn witness_halt_result(
+    halt: Option<HyperProductHalt>,
+    max_witness_set: u64,
+) -> Result<ModelTraceObservation, ReplayRefusal> {
+    match halt {
         Some(HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause)))
         | Some(HyperProductHalt::ConstraintFamilyIncomplete(cause)) => {
             Ok(ModelTraceObservation::FamilyIncomplete(*cause))
@@ -1219,15 +1231,14 @@ fn halted(
         Some(HyperProductHalt::WitnessSet(count)) => Ok(ModelTraceObservation::Stopped {
             reached: ReachedLimit {
                 limit: ModelCheckLimit::MaxWitnessSet,
-                value: replay.max_witness_set,
+                value: max_witness_set,
             },
             count: Some(count),
         }),
-        Some(
-            HyperProductHalt::Fault(_)
-            | HyperProductHalt::Encoding(_)
-            | HyperProductHalt::Atom(AtomStop::Fault(_)),
-        ) => Err(fault("the-witness-product-expands")),
+        Some(HyperProductHalt::Encoding(error)) => Err(refused(ModelTraceRefusal::Identity(error))),
+        Some(HyperProductHalt::Fault(_) | HyperProductHalt::Atom(AtomStop::Fault(_))) => {
+            Err(fault("the-witness-product-expands"))
+        }
         Some(_) => Ok(no_value()),
         None => Err(fault("a-halted-product-recorded-its-halt")),
     }
@@ -1713,6 +1724,7 @@ fn first_closed_undefined(
 ///
 /// [`ReplayRefusal`] when the state has no canonical key.
 #[implements("FR-173-AC-7")]
+#[implements("FR-255-AC-1")]
 fn closed_found_key(
     system: &ModelSystem<'_>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
@@ -1748,7 +1760,7 @@ fn closed_found_key(
     system
         .state_key(state, identity)
         .map(|(_, key)| Some(key))
-        .map_err(|_| fault("an-undefined-position-is-a-state"))
+        .map_err(|error| refused(ModelTraceRefusal::Identity(error)))
 }
 
 /// `found` as the payload spells it: the joint position, the state keys of the
@@ -2194,4 +2206,39 @@ fn closed(
             PartnerSearch::Cancelled => no_value(),
         },
     )
+}
+
+#[cfg(test)]
+mod identity_halt_tests {
+    use super::*;
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    use fsl_foundation::{Code, Setting};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-1", "FR-259-AC-7")]
+    fn a_witness_encoding_halt_reaches_the_typed_replay_projection() {
+        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
+        let Err(ReplayRefusal::ModelTrace(refusal)) = witness_halt_result(
+            Some(HyperProductHalt::Encoding(EncodingRefusal::Limit(
+                limit.clone(),
+            ))),
+            1,
+        ) else {
+            panic!("the witness halt must refuse with the typed identity limit");
+        };
+        assert_eq!(refusal.code(), Code::StageLimitExceeded);
+        assert_eq!(refusal.cause(), "input-bytes-exceeded");
+        let ModelTraceRefusal::Identity(EncodingRefusal::Limit(carried)) = refusal.as_ref() else {
+            panic!("the witness halt must retain its original limit");
+        };
+        assert_eq!(carried, &limit);
+        let replay = ReplayRefusal::ModelTrace(refusal);
+        let crate::InconclusiveCause::ReplayRefusedAtLimit { limit: carried, .. } =
+            crate::InconclusiveCause::from(&replay)
+        else {
+            panic!("the witness limit must reach the shared reporting projection");
+        };
+        assert_eq!(*carried, limit);
+    }
 }

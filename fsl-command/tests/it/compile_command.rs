@@ -816,6 +816,100 @@ fn a_model_bearing_request_refuses_at_the_owning_stage() {
     }
 }
 
+/// A relationship member of `Rock` whose target end names `target`, with a
+/// source origin, so a refusal at it names a node, an artifact and a span.
+fn rock_relationship(identity: &str, target: &str) -> Value {
+    json!({
+        "identity": identity, "category": "structural", "composite": false,
+        "direction": "source-to-target",
+        "origin": {"source": {"sourceIdentity": "ix://acme/orders/spec", "path": "orders/Rock.md",
+            "startLine": 4, "startColumn": 3, "endLine": 4, "endColumn": 40}},
+        "sourceEnd": {"role": "holds", "type": "ix://acme/orders/Rock",
+            "multiplicity": {"lower": 0, "ordered": false, "unique": true}},
+        "targetEnd": {"type": target, "multiplicity": {"lower": 0, "ordered": false, "unique": true}},
+    })
+}
+
+/// FR-056-AC-5, FR-056-AC-19, FSpec FR-154-AC-10 (TC-145 step 5): through
+/// `compile`, an object-typed field member and a relationship target end
+/// that each name an artifact id absent from the package refuse at
+/// `intake` with `missing_declaration`/`missing-name`, naming the referring
+/// node and the absent target. A target end naming a relationship node, not
+/// a type, keeps its `invalid_model_binding`/`malformed-declaration`.
+#[test]
+#[trace("TC-145", "FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-154-AC-10")]
+fn a_dangling_model_reference_refuses_missing_name_at_intake() {
+    let program = crate::support::spine_model::unit();
+    let base: Value = serde_json::from_slice(crate::support::spine_model::DOCUMENT).unwrap();
+    let absent = "ix://acme/orders/Absent";
+    let field = "ix://acme/orders/Widget/code";
+    let dangling = "ix://acme/orders/relationship/Rock-holds-Absent";
+    let to_relationship = "ix://acme/orders/relationship/Rock-holds-Self";
+
+    let mut admitted = base.clone();
+    admitted["types"][2]["relationships"] = json!([rock_relationship(
+        "ix://acme/orders/relationship/Rock-holds-Widget",
+        "ix://acme/orders/Widget"
+    )]);
+    let mut dangling_field = base.clone();
+    dangling_field["types"][0]["fields"][0]["typeRef"] = json!(absent);
+    let mut dangling_target = base.clone();
+    dangling_target["types"][2]["relationships"] = json!([rock_relationship(dangling, absent)]);
+    let mut relationship_target = base;
+    relationship_target["types"][2]["relationships"] =
+        json!([rock_relationship(to_relationship, to_relationship)]);
+
+    let run = |document: &Value| {
+        let directory = tempfile::tempdir().unwrap();
+        spine_model_request(
+            directory.path(),
+            program.as_bytes(),
+            &serde_json::to_vec(document).unwrap(),
+        );
+        compile(directory.path())
+    };
+    let output = run(&admitted);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "the resolved relationship admits: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    for (document, code, cause, names) in [
+        (
+            &dangling_field,
+            "missing_declaration",
+            "missing-name",
+            [field, absent],
+        ),
+        (
+            &dangling_target,
+            "missing_declaration",
+            "missing-name",
+            [dangling, absent],
+        ),
+        (
+            &relationship_target,
+            "invalid_model_binding",
+            "malformed-declaration",
+            [to_relationship, "targetEnd"],
+        ),
+    ] {
+        let output = run(document);
+        assert_eq!(output.status.code(), Some(20), "{code}/{cause}");
+        assert!(output.stdout.is_empty());
+        let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(failure["stage"], "intake", "{failure}");
+        assert_eq!(failure["code"], code, "{failure}");
+        assert_eq!(failure["cause"], cause, "{failure}");
+        let message = failure["message"].as_str().unwrap();
+        for name in names {
+            assert!(message.contains(name), "{name} in {failure}");
+        }
+    }
+}
+
 /// `test/geometry`'s source, a library `f` the importing program calls.
 const GEOMETRY: &str = "function f using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 

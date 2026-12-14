@@ -101,10 +101,11 @@ pub(crate) fn checked_clause_on(
     )
     .expect("model admission")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
+        fsl_forms::parse_clause_form(
             &fsl_cst::ParserContext::new(),
             text,
             fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     })
     .expect("operation clauses parse");
@@ -1002,10 +1003,11 @@ fn position_counted(profile: &str, formula: &str) -> CheckedPackage {
     )
     .expect("model admission")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
+        fsl_forms::parse_clause_form(
             &fsl_cst::ParserContext::new(),
             text,
             fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     })
     .expect("operation clauses parse");

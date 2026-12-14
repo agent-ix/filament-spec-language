@@ -174,7 +174,7 @@ fn operation_with(package: &str, name: &str, params: &[(&str, &str)], modifies: 
 }
 
 fn document(package: &str, fields: Vec<Json>, operations: Vec<Json>, sub_counter: bool) -> Vec<u8> {
-    document_with(package, fields, operations, sub_counter, false)
+    document_with(package, fields, operations, sub_counter, false, false)
 }
 
 /// [`document`], also declaring `Bit`, the integer type `Int[0, 1]`, when
@@ -185,6 +185,7 @@ fn document_with(
     operations: Vec<Json>,
     sub_counter: bool,
     bit: bool,
+    wide: bool,
 ) -> Vec<u8> {
     let counter = ident(package, "Counter");
     let constructs: Vec<Json> = [
@@ -215,6 +216,9 @@ fn document_with(
     ];
     if bit {
         types.push(bounded(package, "Bit", "1"));
+    }
+    if wide {
+        types.push(bounded(package, "Wide", "70000"));
     }
     let mut members = vec![counter.clone()];
     if sub_counter {
@@ -283,6 +287,10 @@ pub struct Variant {
     /// Check the unit under `CheckMode::Kernel`, for a function body that
     /// divides where `Linked` demands a proved nonzero divisor (FR-495-AC-3).
     pub kernel: bool,
+    /// The concrete model gains the no-contract `widen(n: Wide)`, whose
+    /// parameter ranges over `Int[0, 70000]`, more values than FR-120
+    /// enumerates.
+    pub wide: bool,
 }
 
 impl Variant {
@@ -300,6 +308,7 @@ impl Variant {
         inc: false,
         fairness_toggle: false,
         kernel: false,
+        wide: false,
     };
     /// The lost-update model.
     pub const LOST_UPDATE: Self = Self {
@@ -359,7 +368,7 @@ fn spec_document(
             &[],
         ));
     }
-    document_with(package, fields, operations, false, add)
+    document_with(package, fields, operations, false, add, false)
 }
 
 /// The compare-and-set counter of ADR-020 §8.
@@ -394,6 +403,14 @@ fn cas_document(variant: Variant) -> Vec<u8> {
     if variant.add {
         operations.push(step("bump", &[]));
     }
+    if variant.wide {
+        operations.push(operation_with(
+            CAS,
+            "widen",
+            &[("n", &ident(CAS, "Wide"))],
+            &[],
+        ));
+    }
     if variant.inc && !variant.fairness_toggle {
         operations.push(step("inc", &[]));
     }
@@ -415,7 +432,14 @@ fn cas_document(variant: Variant) -> Vec<u8> {
         fields.push(field(CAS, "id", &level));
         fields.push(field(CAS, "w", &level));
     }
-    document(CAS, fields, operations, variant.sub_counter)
+    document_with(
+        CAS,
+        fields,
+        operations,
+        variant.sub_counter,
+        false,
+        variant.wide,
+    )
 }
 
 /// The contracts of one worker (`A` or `B`) of the compare-and-set model.
@@ -712,10 +736,11 @@ pub fn check_with_internals_mode(
     )
     .expect("the model selections admit")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
+        fsl_forms::parse_clause_form(
             &fsl_cst::ParserContext::new(),
             text,
             fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     })
     .expect("the operation clauses parse");
@@ -975,21 +1000,23 @@ impl World {
         meter: ScalarLimits,
     ) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
-            emit: fsl_package_base::EmitLimits::fixture(),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial,
             universes: vec![PopulationUniverse {
                 population: key(model, "counters"),
                 keys: self.keys.clone(),
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: meter,
+                emit: fsl_package_base::EmitLimits::fixture(),
             },
-            meter,
         }
     }
 

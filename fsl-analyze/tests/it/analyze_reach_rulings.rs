@@ -456,6 +456,7 @@ fn a_misadvertising_plugin_is_refused_and_never_joins_the_layering_snapshot() {
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(BOUNDED_ONLY)),
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         vec![(
             Some(capability_wire(Capability::ValueValidity)),
             Some(fsl_route::Mode::Bounded.to_wire()),

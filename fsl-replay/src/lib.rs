@@ -1024,21 +1024,19 @@ pub use admitted::{
 };
 pub use bounds::{BoundExceeded, ReplayLimits, DEFAULT_REPLAY_INPUT_BYTES};
 pub use build_inventory::{
-    build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
+    build_inventory, Application, BuildInventory, Consumer, Family, InventoryList, Profile,
+    UnknownInventoryList,
 };
 pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
 };
-pub use certificate::closed_form::check::{CertificateRefusal, ClaimTriple, ClosedFormResult};
-pub use certificate::closed_form::recompute::{recompute, ClosedFormCheck, ClosedFormDisagreement};
-pub use certificate::closed_form::settle::settle;
+pub use certificate::closed_form::check::{
+    CertificateRefusal, CheckedSchedule, ClaimTriple, ClosedFormResult,
+};
+pub use certificate::closed_form::recompute::{ClosedFormCheck, ClosedFormDisagreement};
 pub use certificate::closed_form::task_set::{
-    admit_schedule_subject, admit_task_set, analysed as closed_form_analysed_tasks,
-    analysis as closed_form_analysis, bound as closed_form_response_bound,
-    by_priority as closed_form_tasks_by_priority,
-    higher_priority as closed_form_higher_priority_tasks, refusal_cause as task_set_refusal_cause,
-    refusal_code as task_set_refusal_code, ClosedFormScheduleClaim, ClosedFormTask,
-    ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
+    refusal_cause as task_set_refusal_cause, refusal_code as task_set_refusal_code,
+    ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
 };
 pub use certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
@@ -1066,9 +1064,9 @@ pub use certificate::smt::{
 };
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
-    checked_subject, subject_binding, subject_run_limits, CheckedProductSubject, CheckedSubject,
-    ModelTraceSubject, ProtocolCheckSubject, SettlementClockSelection, SubjectBinding,
-    SubjectPackage, SubjectRunLimits, TimedReplay,
+    checked_subject, subject_binding, CheckedProductSubject, CheckedSubject, ModelTraceSubject,
+    ProtocolCheckSubject, SettlementClockSelection, SubjectBinding, SubjectPackage,
+    SubjectRunLimits, TimedReplay,
 };
 pub use certificate::task_product::wire::{
     task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,
@@ -1107,6 +1105,10 @@ pub use fsl_foundation::ident::{PopulationName, PopulationRef};
 pub use fsl_package_base::wire_id::{structural_key, WireGraph, WireIdError};
 pub use fsl_replay_base::certificate::product::vocabulary::{HyperProductMember, ProductEvidence};
 pub use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
+pub use fsl_replay_base::proof_result::subject_universes::{
+    bind_universes, check_universes, unique_source_population, AmbiguousUniversePopulation,
+    SubjectDocuments, UniverseSelectionRefusal,
+};
 pub use fsl_replay_base::proof_result::subject_universes::{
     bind_universes, check_universes, unique_source_population, AmbiguousUniversePopulation,
     SubjectDocuments, UniverseSelectionRefusal,
@@ -1446,6 +1448,9 @@ pub use fsl_replay_base::outcome::wire_values::StateGraphInstance;
 pub use fsl_replay_base::probability_certificate_data::{
     ExactProbabilityCertificate, ExactProbabilityValue, ProbabilityCertificatePart,
 };
+pub use fsl_replay_certificate_check::probability_certificate::document::{
+    LongRunClassPair, LongRunProbabilityComponent,
+};
 pub use instance_records::{Combined, InstanceRecordStep, InstanceVerdict};
 pub use not_digitisable::{
     digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable, NotDigitisableRule,
@@ -1504,10 +1509,10 @@ pub use probability_certificate::{
     ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput,
     DigitalProductKeyRead, DigitalTail, ExactProbabilityAcceptance,
     ExactProbabilityCertificateCheck, GeneralLongRunControl, GeneralLongRunDocument,
-    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
-    LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument,
-    OnEachInstances, OnEachOutcome, OnEachWindowActivation, OnEachWindowDocument,
-    OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilityCertificateDocument,
+    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityDocument,
+    MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument, OnEachInstances,
+    OnEachOutcome, OnEachWindowActivation, OnEachWindowDocument, OnEachWindowReset,
+    OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilityCertificateDocument,
     ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
     ProbabilityConditional, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits, ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus,

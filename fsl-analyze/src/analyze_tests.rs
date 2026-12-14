@@ -19,10 +19,69 @@ mod tests {
     fn output_admission(limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
         fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         )
+    }
+
+    #[trace("FR-621-AC-11")]
+    #[test]
+    fn ordinary_sparse_reordered_records_resolve_each_detail_once() {
+        let indices = [5001, 7, 83].map(RequestIndex::new);
+        let mut records: Vec<_> = indices
+            .into_iter()
+            .map(|index| {
+                AnalyzeRecord::of(
+                    index,
+                    terminal(TerminalRecord::proved(index, BackendId::new("ordinary"), 1)),
+                )
+            })
+            .collect();
+        let mut details: Vec<_> = records.iter_mut().map(ItemDetail::of).collect();
+        details.rotate_left(1);
+        let details: std::collections::BTreeMap<_, _> = details
+            .iter()
+            .map(|detail| (detail.request_index, detail))
+            .collect();
+        let (mut records, counterexamples) = split_records_over(records, None);
+        let mut looked_up = Vec::new();
+        let mut owner = output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
+        let document = analyze_document_routed_with_conformance(
+            &mut records,
+            &counterexamples,
+            &Default::default(),
+            Default::default(),
+            &Default::default(),
+            &Default::default(),
+            |index| {
+                looked_up.push(index);
+                details.get(&index).copied()
+            },
+            &mut owner,
+        )
+        .unwrap();
+        assert_eq!(
+            looked_up, indices,
+            "one indexed association supplies both diagnostic and stage facts"
+        );
+        let wire: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(wire["last_stage"], "S6c");
+        assert_eq!(
+            wire["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["request_index"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![5001, 7, 83]
+        );
+        for item in wire["items"].as_array().unwrap() {
+            assert!(item.get("replay").is_none() && item.get("counterexample").is_none());
+        }
     }
 
     /// FR-620 preflight selects the node-less model-subject route even when
@@ -366,6 +425,7 @@ mod tests {
             descriptor_from_manifest(
                 Candidate::new(BackendId::new(id)),
                 ProviderOrigin::Linked,
+                fsl_route::ProviderParty::FirstParty,
                 [(Some(capability_wire(kind)), Some(Mode::Bounded.to_wire()))],
                 fsl_route::ManifestMembers {
                     domains: Some(&[DomainKind::Population.to_wire()]),
@@ -388,6 +448,7 @@ mod tests {
             descriptor_from_manifest(
                 Candidate::new(BackendId::new(id)),
                 ProviderOrigin::Linked,
+                fsl_route::ProviderParty::FirstParty,
                 advertisements,
                 fsl_route::ManifestMembers {
                     domains: Some(&[DomainKind::Population.to_wire()]),
@@ -713,6 +774,7 @@ mod tests {
             std::collections::BTreeMap::new(),
             &shared,
             &std::collections::BTreeMap::new(),
+            |_| None,
             &mut output_admission,
         )
         .unwrap();
@@ -792,6 +854,7 @@ mod tests {
             [(index, output)].into_iter().collect(),
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
+            |_| None,
             &mut output_admission,
         )
         .expect("the settled item serializes");
@@ -834,6 +897,7 @@ mod tests {
             std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
+            |_| None,
             &mut output_admission,
         )
         .expect("the declined item serializes");
@@ -2077,6 +2141,61 @@ mod tests {
         assert_eq!(detail["backend"], "provider-x");
     }
 
+    /// FR-215-AC-6: a protocol item's requires-bound refusal settles
+    /// `unsupported` with `unbounded-extent` and keeps the checker's typed
+    /// `RequiresBound`, its capacities and domains unchanged, in the payload.
+    #[trace("TC-660", "FR-215-AC-6")]
+    #[test]
+    fn a_protocol_requires_bound_keeps_the_typed_value_in_the_record() {
+        use fsl_eval::simulation::protocol::UnboundCapacity;
+        use fsl_eval::simulation::RequiresBound;
+
+        let bound = RequiresBound {
+            domains: None,
+            capacities: vec![UnboundCapacity {
+                name: "Bound".to_owned(),
+                channels: vec!["Flow::Release".to_owned()],
+            }],
+            clock_references: Vec::new(),
+        };
+        let mut output_admission =
+            output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
+        let mut engines = Engines::default();
+        engines
+            .with(engine("test-a", Capability::OperationContract))
+            .expect("first");
+        let expected = bound.clone();
+        let refused = move || {
+            items::protocol_refusal(crate::model_check::ModelCheckRefusal::RequiresBound(
+                expected.clone(),
+            ))
+        };
+        let records = analyze_items(
+            &engines,
+            vec![refusing(refused)],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
+        let settled = disposed(&records);
+        assert_eq!(settled.kind, DispositionKind::Unsupported);
+        let diagnostic = settled.diagnostic.as_ref().expect("a diagnostic");
+        assert_eq!(
+            diagnostic.code.to_string(),
+            "unsupported_projection/unbounded-extent"
+        );
+        assert_eq!(
+            diagnostic.payload,
+            Payload::Unbounded {
+                kind: Capability::OperationContract,
+                candidate: BackendId::new("test-a"),
+                modes: vec![Mode::Bounded],
+                bound: Some(Box::new(bound)),
+            }
+        );
+    }
+
     /// FR-281-AC-11: each engine refusal row settles its record naming the
     /// engine; an unbounded extent carries FSpec FR-272's payload (kind,
     /// candidate, advertised modes).
@@ -2115,6 +2234,7 @@ mod tests {
                 kind: Capability::OperationContract,
                 candidate: BackendId::new("test-a"),
                 modes: vec![Mode::Bounded],
+                bound: None,
             }
         );
 
@@ -2423,8 +2543,12 @@ mod tests {
         )
         .expect("fixture parses");
         let unit = fsl_forms::build_unit(&parsed).expect("fixture builds");
-        let models = admit_unit(&unit.selections().models, &packages, limits.normalization)
-            .expect("fixture declares no model imports");
+        let models = admit_unit(
+            &unit.selections().models,
+            &packages,
+            limits.subject.normalization,
+        )
+        .expect("fixture declares no model imports");
         let graph = fsl_semantics::check::PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "wrapped-verdict".to_owned(),
@@ -2454,13 +2578,7 @@ mod tests {
                         initial: Vec::new(),
                         universes: Vec::new(),
                     },
-                    limits: SubjectRunLimits {
-                        normalization: limits.normalization,
-                        observation: limits.observation,
-                        expansion: limits.expansion,
-                        meter: limits.accounting,
-                        emit: limits.emit,
-                    },
+                    limits: limits.subject,
                     proof_bounds: Vec::new(),
                     reference_budget: None,
                 },
@@ -2485,8 +2603,8 @@ mod tests {
         };
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         let request = Cancel::new();

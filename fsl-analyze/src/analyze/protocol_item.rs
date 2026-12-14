@@ -32,6 +32,7 @@ use fsl_replay::{
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 
+use super::clause_item::UnavailableEmission;
 use super::clause_item::{
     clause_name, replay_wire_over, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
     WireParts, CLAUSE_TRANSCRIPT,
@@ -133,14 +134,16 @@ fn simulation<'a>(
     ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits { max_candidates },
-        meter: limits.accounting,
-        emit: limits.emit,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits { max_candidates },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
+        },
     }
 }
 
@@ -166,11 +169,11 @@ pub(crate) fn subject_of<'a>(
             memory: protocol.memory.clone(),
             initial: binding.initial.clone(),
             universes: binding.universes.clone(),
-            normalization: limits.normalization,
-            observation: limits.observation,
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
             expansion: ExpansionLimits { max_candidates },
-            meter: limits.accounting,
-            emit: limits.emit,
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
     )
 }

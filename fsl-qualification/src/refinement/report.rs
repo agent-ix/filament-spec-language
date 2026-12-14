@@ -11,9 +11,21 @@ use fsl_replay::spine::{
 };
 use fsl_replay::ModelNormalizationLimits;
 use fsl_semantics::model::key::PopulationKey;
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use super::compare::CaseResult;
+
+/// What a gate report is evidence of (FR-344, FR-1069): the listed cases of one
+/// corpus in one build, and nothing wider. It is never a requirement record, a
+/// claim settlement or a `proved`; a `success` verdict means that no listed
+/// case regressed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum Scope {
+    /// The listed cases of one corpus.
+    #[serde(rename = "listed-cases")]
+    ListedCases,
+}
 
 /// The verdict of one run: the highest-severity result present (FSpec FR-301's
 /// order, lowest first).
@@ -386,10 +398,13 @@ pub struct Report {
     pub verdict: Verdict,
     /// The verdict's exit code.
     pub exit: u8,
+    /// What the report is evidence of: always the listed cases.
+    scope: Scope,
 }
 
 impl Report {
     /// Order every result by group and by name, and give the verdict.
+    #[implements("FR-344-AC-8")]
     pub fn new(
         mut corpus: Vec<CorpusFailure>,
         mut pairs: Vec<PairFailure>,
@@ -413,6 +428,7 @@ impl Report {
             cases: entries,
             verdict,
             exit: verdict.exit_code(),
+            scope: Scope::ListedCases,
         }
     }
 

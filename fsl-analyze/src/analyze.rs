@@ -80,7 +80,7 @@ use filament_exact::{Cancel, ObjectReference, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::model::ExpansionLimits;
+use fsl_eval::simulation::model::{ExpansionLimits, SubjectRunLimits};
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::budget::{Budget, DiagnosticBudget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
@@ -459,6 +459,7 @@ impl Engine {
             fsl_route::descriptor_from_manifest(
                 Candidate::new(BackendId::new(id)),
                 ProviderOrigin::Linked,
+                fsl_route::ProviderParty::FirstParty,
                 advertisements,
                 fsl_route::ManifestMembers {
                     domains: Some(&[fsl_foundation::bound::DomainKind::Population.to_wire()]),
@@ -601,6 +602,7 @@ fn hybrid_reference_descriptor() -> Result<BackendDescriptor, RegistrationRefusa
     fsl_route::descriptor_from_manifest_with_dynamics(
         Candidate::new(BackendId::new(BACKEND)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [Mode::Bounded, Mode::Unbounded].map(|mode| {
             (
                 Some(capability_wire(Capability::TemporalSatisfaction)),
@@ -640,6 +642,7 @@ fn combined_value_hybrid_descriptor() -> Result<BackendDescriptor, RegistrationR
     fsl_route::descriptor_from_manifest_with_dynamics(
         Candidate::new(BackendId::new(COMBINED_VALUE_HYBRID_BACKEND)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [
             (
                 Some(capability_wire(Capability::ValueValidity)),
@@ -764,7 +767,7 @@ pub use fsl_replay::SubjectBinding;
 
 /// The run-side builders of a checked subject: one mapping from a run's
 /// simulation request to the checker's plain-data subject (QSL-3501).
-pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
+pub use fsl_replay::{checked_subject, subject_binding};
 
 /// [`checked_subject`] of a producer's model subject, with its proof bounds.
 pub fn checked_model_subject<'a>(
@@ -1484,14 +1487,12 @@ pub struct AnalyzeLimits {
     /// Explicit request-wide diagnostic policy, separate from semantic budgets.
     /// Absence supplies no diagnostic allowance and establishes no completion.
     pub diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
-    /// The scalar evaluation budget.
-    pub accounting: ScalarLimits,
-    /// The snapshot observation budgets.
-    pub observation: ObservationLimits,
-    /// The model normalization budgets.
-    pub normalization: ModelNormalizationLimits,
-    /// The work of each model expansion (`expansion.max_candidates`).
-    pub expansion: ExpansionLimits,
+    /// The model-subject limits: the scalar evaluation budget (`meter`), the
+    /// snapshot observation and model normalization budgets, the work of each
+    /// model expansion (`expansion.max_candidates`) and the ceiling on the
+    /// canonical bytes of each package emission the analysis makes
+    /// (`emit.output_bytes`, FR-264 Behavior 5).
+    pub subject: SubjectRunLimits,
     /// The state exploration and trace length of a `model_based_test` plan
     /// step; an `analyze` item's own `simulation` member keeps its settings.
     pub simulation: SimulationLimits,
@@ -1500,9 +1501,6 @@ pub struct AnalyzeLimits {
     pub position_limit: u64,
     /// The operation deadline in milliseconds, if one was supplied.
     pub deadline: DeadlineSupply,
-    /// The ceiling on the canonical bytes of each package emission the
-    /// analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
-    pub emit: fsl_package_base::EmitLimits,
     /// The strict reader's ceilings on each package the analysis reads back
     /// (`i2.*`, FR-255 "Lifecycle caller-limit coverage").
     pub read: fsl_package_base::V2ReadLimits,
@@ -1567,7 +1565,7 @@ impl AnalyzeLimits {
 
     /// Semantic budgets at their published defaults and the caller's deadline.
     /// Diagnostic work has no default grant.
-    #[implements("FR-281-AC-26")]
+    #[implements("FR-281-AC-26", "FR-255-AC-63")]
     #[implements("FR-226-AC-13")]
     #[must_use]
     pub fn published(deadline: DeadlineSupply) -> Self {
@@ -1576,25 +1574,28 @@ impl AnalyzeLimits {
         );
         Self {
             diagnostics: None,
-            accounting: fsl_replay::spine::default_accounting(
-                fsl_replay::spine::DEFAULT_WORK_UNITS,
-            ),
-            observation: ObservationLimits::default(),
-            normalization: ModelNormalizationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: const {
-                    Setting::ExpansionMaxCandidates
-                        .default_bound()
-                        .expect("FR-255 tabulates a default")
+            subject: SubjectRunLimits {
+                meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
+                observation: ObservationLimits::default(),
+                normalization: ModelNormalizationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: const {
+                        Setting::ExpansionMaxCandidates
+                            .default_bound()
+                            .expect("FR-255 tabulates a default")
+                    },
                 },
+                // One source for the I2 read limits: `read` states them and
+                // `emit` carries them to the model-check read-back
+                // (FR-255-AC-24).
+                emit: fsl_package_base::EmitLimits::new(
+                    fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+                )
+                .with_read(read),
             },
             simulation: SimulationLimits::default(),
             position_limit: crate::plan::MODEL_BASED_POSITIONS,
             deadline,
-            // One source for the I2 read limits: `read` states them and `emit`
-            // carries them to the model-check read-back (FR-255-AC-24).
-            emit: fsl_package_base::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT)
-                .with_read(read),
             read,
             replay: fsl_replay::ReplayLimits::default(),
             engines: EngineBounds::default(),
@@ -1872,6 +1873,8 @@ impl std::fmt::Debug for DocumentGraphs {
 /// What an item's engine reported beside its terminal record (FR-621).
 #[derive(Debug)]
 pub struct ItemDetail {
+    readmission_entered: bool,
+    readmission_stop: Option<Box<filament_exact::Incomplete>>,
     /// The actual refinement replay, retained independently of the verdict label.
     pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
     /// The item's request index.
@@ -1938,10 +1941,19 @@ pub struct FiniteReplayDetail {
 
 impl ItemDetail {
     #[implements("FR-621-AC-37", "FR-531-AC-30")]
+    #[implements("FR-237-AC-16")]
     fn of(record: &mut AnalyzeRecord) -> Self {
         let model = record.model_check.as_deref();
         let protocol = record.protocol_check.as_deref();
         Self {
+            readmission_entered: record
+                .task_product
+                .as_ref()
+                .is_some_and(|report| report.readmission_entered),
+            readmission_stop: record
+                .task_product
+                .as_mut()
+                .and_then(|report| report.readmission_stop.take()),
             refinement_replay: record.refinement_replay.take(),
             request_index: record.request_index,
             accounting: (*record.accounting).clone(),
@@ -2808,9 +2820,15 @@ impl AnalyzeOutcome {
     /// [`OutcomeItemError`] for a `refuted` record without its counterexample
     /// or whose counterexample has no wire spelling.
     #[implements("FR-621-AC-42")]
+    #[implements("FR-237-AC-16")]
+    #[implements("FR-621-AC-11")]
     pub fn document(&mut self) -> Result<OutcomeDocument, OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
         let conformance = std::mem::take(&mut self.protocol_conformance);
+        let mut details = std::collections::BTreeMap::new();
+        for detail in &self.details {
+            details.entry(detail.request_index).or_insert(detail);
+        }
         analyze_document_routed_with_conformance(
             &mut self.records,
             &self.counterexamples,
@@ -2818,6 +2836,7 @@ impl AnalyzeOutcome {
             conformance,
             &self.shared_recording_outputs,
             &self.item_diagnostics,
+            |index| details.get(&index).copied(),
             &mut output_admission,
         )
         .map(|document| {
@@ -2882,12 +2901,15 @@ pub fn analyze_document_routed(
         std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
+        |_| None,
         output_admission,
     )
 }
 
 #[implements("FR-621-AC-42")]
-fn analyze_document_routed_with_conformance(
+#[implements("FR-237-AC-16")]
+#[implements("FR-621-AC-11")]
+fn analyze_document_routed_with_conformance<'a>(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
@@ -2900,11 +2922,13 @@ fn analyze_document_routed_with_conformance(
         fsl_replay::outcome::SharedRecordingOutput,
     >,
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
+    mut detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     // A loop, not an iterator chain: each adapter adds a frame holding a whole
     // item, which the 512 KiB stack cannot hold.
     let mut items = Vec::with_capacity(records.len());
+    let mut stage = OutcomeStage::S4;
     for record in records.iter_mut() {
         let item = analyze_item(record, counterexamples, output_admission)?;
         let index = record.request_index();
@@ -2916,8 +2940,24 @@ fn analyze_document_routed_with_conformance(
             (None, Some(output)) => item.with_protocol_conformance(output),
             (None, None) => item,
         };
-        let diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
+        let mut diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
+        let detail = detail_at(index);
+        if let Some(stop) = detail.and_then(|detail| detail.readmission_stop.as_deref()) {
+            diagnostics.push(task_product_item::readmission_diagnostic(
+                stop,
+                output_admission,
+            )?);
+        }
         items.push(item.with_outcome_diagnostics(diagnostics));
+        let entered = item_stage(
+            record,
+            counterexamples,
+            routes.get(&index).copied(),
+            detail.is_some_and(|detail| detail.readmission_entered),
+        );
+        if stage_rank(entered) >= stage_rank(stage) {
+            stage = entered;
+        }
     }
     // FR-286: a cancelled request names no stage.
     let cancelled = records.iter().any(|record| {
@@ -2926,17 +2966,6 @@ fn analyze_document_routed_with_conformance(
             Some(IncompleteCause::Cancelled { .. })
         )
     });
-    let stage = records
-        .iter()
-        .map(|record| {
-            item_stage(
-                record,
-                counterexamples,
-                routes.get(&record.request_index()).copied(),
-            )
-        })
-        .max_by_key(|stage| stage_rank(*stage))
-        .unwrap_or(OutcomeStage::S4);
     Ok(OutcomeDocument::settled(
         Operation::Analyze,
         (!cancelled).then_some(stage),
@@ -2957,11 +2986,16 @@ fn stage_rank(stage: OutcomeStage) -> u8 {
 /// FR-621 "Last stage": the stage that settled `record`, negotiated by
 /// `route` (none when it settled before negotiation); the document takes the
 /// greatest of `S4` and its items'.
+#[implements("FR-237-AC-16", "FR-621-AC-11")]
 fn item_stage(
     record: &TerminalRecord,
     counterexamples: &[ItemCounterexample],
     route: Option<ItemRoute>,
+    readmission_entered: bool,
 ) -> OutcomeStage {
+    if readmission_entered {
+        return OutcomeStage::S8;
+    }
     // Replayed counterexamples reach S8; state graphs, schedule misses and
     // acting-instance projection decisions are direct typed witnesses at S7.
     if let Some(found) = counterexamples
@@ -3254,6 +3288,9 @@ pub enum Payload {
         candidate: BackendId,
         /// The modes its manifest advertises for the kind.
         modes: Vec<Mode>,
+        /// The checker's typed requires-bound, unchanged, when a protocol item refused
+        /// it (FR-215-AC-6); absent for every other refusal.
+        bound: Option<Box<fsl_eval::simulation::RequiresBound>>,
     },
     /// The symbolic protocol capacities that need caller bindings.
     UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
@@ -3314,6 +3351,7 @@ impl Payload {
                 kind,
                 candidate,
                 modes,
+                ..
             } => vec![
                 ("kind", json!(capability_wire(*kind))),
                 ("candidate", json!(candidate.as_str())),
@@ -3662,6 +3700,9 @@ pub(crate) enum Refusal {
     ),
     /// An unbounded extent: `unsupported` with `unbounded-extent`.
     RequiresBound,
+    /// A protocol item's requires-bound refusal with the checker's typed value:
+    /// `unsupported` with `unbounded-extent`, the value kept in the payload.
+    ProtocolRequiresBound(Box<fsl_eval::simulation::RequiresBound>),
     /// A protocol subject whose symbolic capacities are unbound.
     UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
     /// An operation-contract extent whose bound availability is request data.
@@ -3708,6 +3749,10 @@ pub(crate) enum Refusal {
     /// the item settles the unavailable-graph disposition carrying that
     /// original refusal.
     UnavailableEmission(Box<fsl_package_base::EmitRefusal>),
+    /// A replay read the package past `replay.input_bytes`: the item settles the
+    /// same `stage_limit_exceeded` disposition as an emit limit, naming the
+    /// setting and the bytes reached.
+    ReplayInputBytes(fsl_replay::BoundExceeded),
 }
 
 impl Refusal {
@@ -5683,9 +5728,11 @@ fn run(
         );
     }
     // A supported item with no work is one whose item adapter built no
-    // evaluator for its target. On the package route that includes the
-    // operation-contract items `document::package_run`'s documentation lists
-    // as settling `unsupported` (QSL-2934).
+    // evaluator for its target. On the package route that includes an
+    // operation-contract item naming a contract provider, which the package
+    // route does not yet send to the provider (QSL-2934); a bounded `pre` or
+    // `post` item routed to the contract check has an evaluator and is
+    // answered.
     let Some(work) = work else {
         return disposed(DispositionKind::Unsupported, Some(unsupported_kind(kind)));
     };
@@ -6145,6 +6192,7 @@ enum Overlay {
 #[implements("FR-531-AC-30")]
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
+#[implements("FR-255-AC-1")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -6239,7 +6287,7 @@ fn settle(
         }),
         EngineReport::Provider(report) => boxed_arm(|| {
             let provider =
-                crate::provider::settle_report(*report, index, backend, engine.descriptor.origin());
+                crate::provider::settle_report(*report, index, backend, engine.descriptor.party());
             let mut settled = record(terminal(provider.record), None);
             settled.provider_diagnostic = provider.diagnostic.map(Box::new);
             if let Some(accounting) = provider.accounting {
@@ -6791,6 +6839,22 @@ fn settle(
                     }),
                     None,
                 ),
+                Refusal::ReplayInputBytes(exceeded) => record(
+                    terminal_by(|| {
+                        TerminalRecord::disposition_unavailable_graph(
+                            index,
+                            fsl_foundation::Code::StageLimitExceeded,
+                            filament_semantic_value::catalog::CatalogCoded::catalog_code(&exceeded),
+                            document::limit_detail(
+                                exceeded.to_string(),
+                                filament_semantic_value::catalog::CatalogCoded::catalog_fields(
+                                    &exceeded,
+                                ),
+                            ),
+                        )
+                    }),
+                    None,
+                ),
                 Refusal::NotEmitted => {
                     let diagnostic = DispositionDiagnostic {
                         code: CatalogCode::new(
@@ -6833,6 +6897,18 @@ fn settle(
                     },
                     backend,
                 ),
+                Refusal::ProtocolRequiresBound(bound) => {
+                    let diagnostic = DispositionDiagnostic {
+                        code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
+                        payload: Payload::Unbounded {
+                            kind,
+                            candidate: backend.clone(),
+                            modes: engine.modes(kind),
+                            bound: Some(bound),
+                        },
+                    };
+                    disposed(DispositionKind::Unsupported, diagnostic, backend)
+                }
                 Refusal::RequiresBound
                 | Refusal::OperationContractRequiresBound {
                     finite_bound_available: false,
@@ -6843,6 +6919,7 @@ fn settle(
                             kind,
                             candidate: backend.clone(),
                             modes: engine.modes(kind),
+                            bound: None,
                         },
                     };
                     disposed(DispositionKind::Unsupported, diagnostic, backend)
@@ -6985,8 +7062,8 @@ mod proof_value_tests {
                 .unwrap()
                 .as_ptr();
             let mut admitted = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: declared.accounting.work_units,
-                output_bytes: declared.emit.output_bytes,
+                work_units: declared.subject.meter.work_units,
+                output_bytes: declared.subject.emit.output_bytes,
             });
             let (retained, value) = original
                 .into_settlement(&outcome(!checked), &mut admitted)
@@ -7120,8 +7197,8 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         for closed in [true, false] {
@@ -7144,8 +7221,8 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         for closed in [true, false] {
@@ -7197,8 +7274,8 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         let causes: [fn() -> IncompleteCause; 2] = [limit, || IncompleteCause::Cancelled {
@@ -7259,8 +7336,8 @@ mod proof_value_tests {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         for closed in [true, false] {

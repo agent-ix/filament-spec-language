@@ -150,16 +150,18 @@ fn run(
     let simulation = ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits {
-            max_candidates: form.max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits {
+                max_candidates: form.max_candidates,
+            },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
-        meter: limits.accounting,
-        emit: limits.emit,
     };
     let system = match ModelSystem::new(simulation) {
         Ok(system) => system,
@@ -335,24 +337,9 @@ pub(super) fn with_stated(
 /// The zone search's limits under `bounds`, each unset one at its FR-255
 /// default.
 #[implements("FR-239-AC-7")]
+#[implements("FR-255-AC-64")]
 pub(super) fn zone_limits(bounds: &EngineBounds) -> ZoneCheckLimits {
-    let default = ZoneCheckLimits::default();
-    let bound = |setting, default| bounds.get(setting).unwrap_or(default);
-    ZoneCheckLimits {
-        max_symbolic_states: bound(
-            Setting::ZoneCheckMaxSymbolicStates,
-            default.max_symbolic_states,
-        ),
-        max_symbolic_transitions: bound(
-            Setting::ZoneCheckMaxSymbolicTransitions,
-            default.max_symbolic_transitions,
-        ),
-        max_automaton_states: bound(
-            Setting::ZoneCheckMaxAutomatonStates,
-            default.max_automaton_states,
-        ),
-        max_zone_bytes: bound(Setting::ZoneCheckMaxZoneBytes, default.max_zone_bytes),
-    }
+    ZoneCheckLimits::from_settings(bounds)
 }
 
 /// The certificate checker's limits under `bounds`: its work is
@@ -384,16 +371,18 @@ pub(super) fn certificate_simulation<'a>(
     ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits {
-            max_candidates: form.max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits {
+                max_candidates: form.max_candidates,
+            },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
-        meter: limits.accounting,
-        emit: limits.emit,
     }
 }
 
@@ -573,6 +562,40 @@ mod tests {
             }
         );
         assert_eq!(certificate_limits(&bounds).max_check_work, 3);
+    }
+
+    /// An analyze caller's four distinct `zone_check.*` values reach the EN-6
+    /// limits the item builds, and its `model_check.*` values change none.
+    #[trace("FR-255-AC-64", "FR-255-AC-65")]
+    #[test]
+    fn the_callers_zone_check_values_reach_the_zone_search_limits() {
+        let form = TemporalItem::default();
+        let mut limits =
+            crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded);
+        for (setting, bound) in [
+            (Setting::ZoneCheckMaxSymbolicStates, 13),
+            (Setting::ZoneCheckMaxSymbolicTransitions, 29),
+            (Setting::ZoneCheckMaxAutomatonStates, 31),
+            (Setting::ZoneCheckMaxZoneBytes, 43),
+        ] {
+            assert!(limits.engines.set(setting, bound));
+        }
+        let expected = ZoneCheckLimits {
+            max_symbolic_states: 13,
+            max_symbolic_transitions: 29,
+            max_automaton_states: 31,
+            max_zone_bytes: 43,
+        };
+        assert_eq!(zone_limits(&zone_bounds(&form, limits.engines)), expected);
+
+        for setting in [
+            Setting::ModelCheckMaxStates,
+            Setting::ModelCheckMaxTransitions,
+            Setting::ModelCheckMaxAutomatonStates,
+        ] {
+            assert!(limits.engines.set(setting, 97));
+        }
+        assert_eq!(zone_limits(&zone_bounds(&form, limits.engines)), expected);
     }
 
     /// FR-255-AC-49: the caller's `certificate_check.*` bounds are the ones

@@ -806,14 +806,16 @@ fn replay_model_trace_from_package_with_target<
         let admission = ModelSimulationRequest {
             input: input.input(),
             packages: packages,
-            normalization: limits.spine.model,
             snapshots: &documents,
             initial: subject.initial.clone(),
             universes: subject.universes.clone(),
-            observation: limits.observation,
-            expansion: subject.expansion,
-            meter,
-            emit: limits.spine.package.emit(),
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: limits.spine.model,
+                observation: limits.observation,
+                expansion: subject.expansion,
+                meter: meter,
+                emit: limits.spine.package.emit(),
+            },
         };
         if let Some(entry) = invariant_row {
             let system = ModelSystem::new_with_cancel(admission, cancel)
@@ -1876,14 +1878,16 @@ fn replay_protocol_trace_from_package_with_target<
     let simulation = ModelSimulationRequest {
         input: model_input.clone(),
         packages: packages,
-        normalization: limits.spine.model,
         snapshots: &documents,
         initial: subject.model.initial.clone(),
         universes: subject.model.universes.clone(),
-        observation: limits.observation,
-        expansion: subject.model.expansion,
-        meter,
-        emit: limits.spine.package.emit(),
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.spine.model,
+            observation: limits.observation,
+            expansion: subject.model.expansion,
+            meter: meter,
+            emit: limits.spine.package.emit(),
+        },
     };
     let model = ModelSystem::new_with_cancel(simulation.clone(), cancel)
         .map_err(ReplayRefusal::Admission)?;
@@ -2344,14 +2348,16 @@ fn replay_on(
         ModelSimulationRequest {
             input,
             packages,
-            normalization: limits.spine.model,
             snapshots: &documents,
             initial: subject.initial.clone(),
             universes: subject.universes.clone(),
-            observation: limits.observation,
-            expansion: subject.expansion,
-            meter,
-            emit: limits.spine.package.emit(),
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: limits.spine.model,
+                observation: limits.observation,
+                expansion: subject.expansion,
+                meter: meter,
+                emit: limits.spine.package.emit(),
+            },
         }
     };
     let library =

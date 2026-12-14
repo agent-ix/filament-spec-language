@@ -248,10 +248,11 @@ fn model_package_with(
     )
     .expect("M15 model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
+        fsl_forms::parse_clause_form(
             &fsl_cst::ParserContext::new(),
             text,
             fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     })
     .expect("M15 kept operation clauses parse");

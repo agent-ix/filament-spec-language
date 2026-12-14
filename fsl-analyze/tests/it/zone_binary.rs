@@ -5,6 +5,8 @@
 pub mod claims;
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/schedule_source.rs"]
+mod schedule_source;
 
 mod analyze_cli_support;
 #[allow(
@@ -55,6 +57,7 @@ mod stack_safe_support;
 mod stack_safe_zone_live;
 mod task_automaton_crosscheck;
 mod task_automaton_lowering;
+mod prepared_key_paths;
 mod task_product_certificate;
 mod task_product_producer;
 #[allow(

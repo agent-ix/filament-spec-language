@@ -161,7 +161,7 @@ fn zone_run<'w>(
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                world.request().emit,
+                world.request().limits.emit,
             ))),
             model: "M",
             max_clocks,
@@ -771,7 +771,7 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &timers.package,
-                timers.request().emit,
+                timers.request().limits.emit,
             ))),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,

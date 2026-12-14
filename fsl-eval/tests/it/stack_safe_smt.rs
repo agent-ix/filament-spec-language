@@ -183,10 +183,11 @@ fn world(formula: &str) -> World {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
+        fsl_forms::parse_clause_form(
             &fsl_cst::ParserContext::new(),
             text,
             fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     })
     .expect("the operation clauses parse");
@@ -250,10 +251,8 @@ impl World {
     fn query(&self, kind: SmtQueryKind) -> String {
         let subject = ModelSubject {
             simulation: ModelSimulationRequest {
-                emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
                 packages: &self.packages,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.snapshots,
                 initial: vec![DocumentRef {
                     authority: "test".to_owned(),
@@ -266,11 +265,15 @@ impl World {
                     },
                     keys: vec!["c".to_owned()],
                 }],
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    meter: UNLIMITED,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter: UNLIMITED,
             },
             proof_bounds: Vec::new(),
         };

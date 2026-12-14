@@ -161,19 +161,21 @@ fn with_models(input: Input, mut run: impl FnMut(&str, ModelSystem<'_>)) {
                     let model = ModelSystem::new_for_initial_domain(ModelSimulationRequest {
                         input: system.model.input().clone(),
                         packages: &packages,
-                        normalization: ModelNormalizationLimits::default(),
                         snapshots: &documents,
                         initial: Vec::new(),
                         universes: vec![PopulationUniverse {
                             population,
                             keys: vec!["c1".to_owned(), "c2".to_owned()],
                         }],
-                        observation: ObservationLimits::default(),
-                        expansion: ExpansionLimits {
-                            max_candidates: 10_000,
+                        limits: crate::simulation::model::SubjectRunLimits {
+                            normalization: ModelNormalizationLimits::default(),
+                            observation: ObservationLimits::default(),
+                            expansion: ExpansionLimits {
+                                max_candidates: 10_000,
+                            },
+                            meter: LIMITS,
+                            emit: fsl_package::EmitLimits::fixture(),
                         },
-                        meter: LIMITS,
-                        emit: fsl_package::EmitLimits::fixture(),
                     })
                     .expect("original complete finite product constructor");
                     run(route, model);
@@ -200,7 +202,6 @@ fn original_denial(attempt: &Attempt) -> bool {
 
 #[trace("FR-120-AC-37", "FR-126-AC-26", "FR-226-AC-9", "FR-226-AC-13")]
 #[test]
-#[ignore = "QSL-4352"]
 fn source_and_strict_bare_first_state_uses_original_native_order_and_custody() {
     for input in [Input::Snapshot, Input::Product] {
         with_models(input, |route, model| {

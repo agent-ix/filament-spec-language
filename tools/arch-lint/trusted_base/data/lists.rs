@@ -436,11 +436,11 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-45"],
     ),
     (
-        "fsl_replay_certificate_check::certificate::closed_form::recompute::recompute",
+        "fsl_replay_certificate_check::certificate::closed_form::check::CheckedSchedule::recompute",
         &["R-45"],
     ),
     (
-        "fsl_replay_certificate_check::certificate::closed_form::settle::settle",
+        "fsl_replay_certificate_check::certificate::closed_form::check::CheckedSchedule::settle",
         &["R-45"],
     ),
     (
@@ -685,7 +685,6 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::model_check::item::CheckItemData::as_ref", "C-3"),
     ("fsl_replay_certificate_check::certificate::subject::checked_subject", "C-2"),
     ("fsl_replay_certificate_check::certificate::subject::subject_binding", "C-2"),
-    ("fsl_replay_certificate_check::certificate::subject::subject_run_limits", "C-2"),
     ("fsl_replay_certificate_check::probability_certificate::document::general_long_run::envelope::read_general_long_run_probability_certificate", "C-1"),
     ("fsl_replay_certificate_check::probability_certificate::document::general_long_run::envelope::write_general_long_run_probability_certificate", "C-1"),
     ("fsl_replay_certificate_check::probability_certificate::document::general_long_run::envelope::reset::read_general_long_run_reset_probability_certificate", "C-1"),
@@ -694,6 +693,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::product_action::Schedule::from_node_with_scope", "C-1"),
     ("fsl_replay_base::product_action::Schedule::read_canonical", "C-1"),
     ("fsl_replay_base::product_action::Schedule::read_canonical_with_budget", "C-1"),
+    ("fsl_replay_base::product_action::Schedule::read_transition", "C-1"),
     ("fsl_replay_base::product_action::Schedule::read_pending_with_budget", "C-1"),
     ("fsl_replay_base::limits::AccountingLimits::default", "C-4"),
     ("fsl_replay_base::shared_wire::write_safe_count", "C-1"),

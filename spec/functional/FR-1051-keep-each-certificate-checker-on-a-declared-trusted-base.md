@@ -192,11 +192,14 @@ inherits its containing producer file's class.
   methods of a checker subject are check entries, and producer code may name
   a subject constructor and its methods as it names a check entry.
 - These paths settle a proof as `proved`, `Uncertified` with no FR-282
-  checker: protocol analysis (`protocol_analysis/settle.rs`), the execute
+  checker: protocol analysis (`protocol_analysis/settle.rs`) and the streaming
+  protocol monitor session (`recording/session.rs`), the execute
   bounded shadow (`VerifiedShadowResult::Proved`),
   the operation-contract arm (from its case enumeration), an SMT outcome
   without a certificate (`model_check/settle.rs`), a held state-graph item
-  (`state_graph_item.rs`), a hybrid claim (`hybrid.rs`) and closed
+  on the untimed route (`state_graph_item.rs`, the `Exhaustive` proof; the timed
+  route settles `Proved{ZoneCertified, Certified}` only after the zone
+  certificate checker accepts, FR-235-AC-1), a hybrid claim (`hybrid.rs`) and closed
   event-position universal hyper outcomes (`HoldsClosed` and
   `HoldsReduced{ClosedExecutions}`). A vacuous operation-contract outcome
   settles `Inconclusive(KaniVacuousProof)`, never a native certified proof.
@@ -687,9 +690,10 @@ the shared storage does not grant a caller's readers or systems authority.
   derives a member value is in no codec class. A codec function may be
   named by both checker code and producer code: the one-type rule keeps it
   shared, and neither rule above counts it. That a codec function derives no member value is checked by the review of the change that records it.
-  The exact C-1 functions `product_action::Schedule::read_canonical` and
-  `product_action::Schedule::read_canonical_with_budget` read a supplied
-  schedule triple and check its canonical bytes and member shapes only. They
+  The exact C-1 functions `product_action::Schedule::read_canonical`,
+  `product_action::Schedule::read_canonical_with_budget`, and
+  `product_action::Schedule::read_transition` read a supplied schedule triple
+  or FR-181 transition and check its canonical bytes and member shapes only. They
   derive no operation, receiver, arguments, enabled choice or reset policy.
   A checker of a reset policy SHALL independently admit its Reset/Identity
   action form and retain the decoded native action; this codec grants no
@@ -710,7 +714,7 @@ the shared storage does not grant a caller's readers or systems authority.
   binding, the checker's limits and `&Cancel`.
 - A check entry SHALL NOT take, as a parameter, as `self`, or through a field
   of any type it takes, a value of a producer-built type: a `ModelSystem`,
-  `TimedSystem`, `ProtocolSystem`, `TaskProductSystem`,
+  `TimedSystem`, `ProtocolSystem`, `TaskProductSystem`, `ScheduleSubject`,
   `AbstractProtocolSystem`, `RefinementSystems` or `FiniteTracePopulation`;
   any implementation of `ModelLetters`, `TemporalLetters`, `HyperLetters`,
   `TupleLetters`, `StepMatch` or `ModelEvaluator`; a closure, function
@@ -869,7 +873,7 @@ observations returned by an independent checker.
   (cons-timed, with the admission table of QSL-3494), not to QSL-3499; this
   requirement records the ruling and its owner and carries no part of it.
 
-### Removal order and call-site counts
+### Removal order
 
 - Each exception row group (S, P and O) SHALL have its own removal ticket and
   a named owner; a row group with no owned ticket is a defect of this
@@ -914,12 +918,11 @@ observations returned by an independent checker.
   occurrence, binding, profile or activation from a checked claim. No S-1
   item may be named from `probability_certificate/**`; the check fails,
   naming the item and site, for any such reference. Other checkers retain
-  only the S-1 entries and counts recorded for them.
-- The check's data SHALL record, for each exception entry, the number of
-  call sites it covers, and the check SHALL fail, naming the entry, when a
-  count rises. A count that no longer equals the measured sites fails the check, so a count that falls is lowered in the same change; an entry
-  whose count reaches zero is stale (AC-7). The recorded sharing therefore
-  only shrinks. A call site is a distinct file and line that names the item
+  only the S-1 entries recorded for them.
+- An exception entry that no call site of the code it concerns names is stale
+  and fails the check (AC-7). The check records no count of call sites: a
+  number a change can update to pass guards nothing the stale check does not
+  already guard. A call site is a distinct file and line that names the item
   from the code the entry concerns (checker code for shared semantics,
   producer and settling code for a producer call, the check entry's
   parameters for a producer object).
@@ -932,9 +935,8 @@ each entry naming the row. The change that removes a sharing SHALL delete
 the row's entries, and the row when none is left, in the same change. No
 other exception is allowed.
 
-The check's data records items and, for each entry, a call-site count (see
-"Removal order and call-site counts"), not calling files. A new caller of an
-item a row already records raises the count and fails the check (AC-23).
+The check's data records items, not calling files, and no count of call
+sites (AC-23).
 
 | ID | Rule broken | Code it concerns | Sharing | Removed by |
 | --- | --- | --- | --- | --- |
@@ -1235,7 +1237,7 @@ answer, so that an empty or mislabelled export cannot agree by accident.
 | FR-1051-AC-20 | For each rule that has a source route and a package route, one checker-side function implements the rule and both routes call it. Over fixture crates, the arch-lint check fails, naming the rule and both sites, when the two routes of a check entry each define or inline the rule, and a request that violates the rule is rejected by the source route and by the package route with the same rule. | Test |
 | FR-1051-AC-21 | A route admits a form only when the checker derives the admission from the theorem's conditions: for each admission rule, a request outside the theorem is rejected by the check entry with the rule's name, and a request inside it is accepted, on both routes, with expected values written by hand. | Test |
 | FR-1051-AC-22 | `digital_closed_refusal` and the checker's closed-subject rule are one checker-side function that the producer calls and the checker applies: over fixture crates, the check fails, naming the function and both sites, when the producer defines its own refusal of a form that a checker rule also refuses. The FR-243-AC-6 declining of `always possible` and `unique path` under `digital-clocks` is carried by the timed consolidation (cons-timed), not by this criterion. | Test |
-| FR-1051-AC-23 | The arch-lint check's data records a call-site count for each exception entry; the check fails, naming the entry and both counts, when the number of call sites on the repository differs from the recorded count (a rise, or a fall the count does not follow), and fails as stale when an entry's count is zero. | Test |
+| FR-1051-AC-23 | The arch-lint check's data records no call-site count for an exception entry; the check fails as stale, naming the entry, when an exception entry matches no call site, and passes a recorded entry whatever number of sites name it. | Test |
 | FR-1051-AC-24 | On the source route (`from_checked`) and the package route (`from_package`), each check entry reached through `ProbabilityCheckSubject` gives the result its own rule states for the fixture's claim; an entry given a claim identity whose ordinal, node or owning model differs from the checked claim's, or a claim list other than the one the subject's system was built from, refuses it as an identity mismatch (`ClaimNotBound` on the reachability entry) and never checks the certificate over the subject. | Test |
 | FR-1051-AC-25 | For each member of an EN-5 certificate the checker derives with its own code (the objective's strictness, threshold, level and optimization, the ranks, the values, the binding reference and monitor context of every key, and the fairness records), a certificate the analyzer wrote, changed in that one member consistently in every row and key, is refused or rejected by the in-process check entry with the rule FR-201 or `ProbabilityDocumentError` names for it. | Test |
 | FR-1051-AC-26 | The producer's own subject readings (the expected-reward subject admission and the acyclicity reading) admit the fixture subjects with the profile written from their declarations, stop at the hand-counted state, edge and scalar ceilings with the typed limit, and refuse an identity ceiling and a cancellation with their typed causes. | Test |
@@ -1312,7 +1314,7 @@ the corpus, and the five timed, region and hyper reference procedures with
 their seeds and AC-16 route coverage are QSL-3550, a later commit of the
 block. AC-20 to AC-22 are implemented by the rule-owner call check, shared
 checker admissions and paired source/package controls.
-AC-23, the call-site count of the exception rows, is implemented. AC-24 to
+AC-23, the stale-entry check of the exception rows, is implemented; the call-site counts it once pinned were removed as a count pin that guarded nothing the stale check does not. AC-24 to
 AC-26, the runtime checks of the checker subject and of the producer's own
 derivations (QSL-3501), are implemented.
 
@@ -1323,8 +1325,7 @@ O-1 and O-7 with them; EN-5 is checked through `ProbabilityCheckSubject`.
 S-5's post-spec growth (five entries) is removed (QSL-3659), and so is P-6's
 and P-12's (five entries, QSL-3751). QSL-3656 removes P-2's remaining timed
 key encoding and decoding entries and S-15's entries. EN-5's S-1
-monitor group is removed (QSL-3896). The rows that remain are the rows of the exception table, at the counts the
-check's data records; S-2 is removed: the timed-product checker reads nested windows with its own
+monitor group is removed (QSL-3896). The rows that remain are the rows of the exception table; S-2 is removed: the timed-product checker reads nested windows with its own
 FR-196 window monitor (QSL-3324); the
 locked-run mapping of B-10 is on main (QSL-3494, FSL PR #4079); the simulation checker's `dyn` refinement request fields are already
 removed (QSL-3551 for the source route, QSL-3625 for the package route). The corpus holds six seeds with a forged certificate (QSL-923, QSL-3324, QSL-3414, QSL-3444, QSL-3445, QSL-3478), each rejected by the semantic rule its entry states and never settled `proved`.

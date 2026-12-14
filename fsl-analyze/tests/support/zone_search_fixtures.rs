@@ -384,7 +384,7 @@ pub(crate) fn check_over(
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                simulation.emit,
+                simulation.limits.emit,
             ))),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,

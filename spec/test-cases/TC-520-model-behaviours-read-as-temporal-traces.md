@@ -91,9 +91,9 @@ Scope: FR-125-AC-1 to FR-125-AC-5 and FR-125-AC-7 to FR-125-AC-18, FR-125-AC-23;
     retaining ordinary assembly refusals for unresolved or unsupported forms.
     Define an immutable `let`
     alias `y` of `x`, an identity helper that returns its reference argument,
-    a Boolean helper that performs the `animals`/`dogs` lookup disjunction
-    through that identity helper, and a property helper that reads the
-    reference's `age`. Check `always holds(isDog(y) implies ageOK(y))`, then
+    and a property helper that reads the reference's `age`. The rule body, not a
+    helper (FR-391-AC-8), performs the `animals`/`dogs` lookup disjunction `G`
+    at the identity helper's result. Check `always holds(G implies ageOK(y))`, then
     check the same property helper without the guard (FR-125-AC-17).
 17. Compile each `on each` clause of FR-125-AC-18 from source and check it
     through the production letter seam: the two false-extension clauses and
@@ -155,10 +155,10 @@ Tag the tests `#[trace("TC-520", "FR-125-AC-n")]`.
   typed `Lamp` and typed `Switch`; the `V::Lamp` parameter reads `absent-key`
   undefined.
 - Step 15: `refuted` in both orders; `[c, e]` reports `c` with no undefined cause, `[e, c]` reports `e` with `undefined-evaluation`; the request identities differ.
-- Step 16: the guarded property is `proved`; at `t`, the helper guard returns
-  false without `absent-key` and short-circuits the property helper, and at `k`
-  and `d` both helpers return true. The unguarded property helper refutes at
-  `t` with `undefined-evaluation`/`absent-key`.
+- Step 16: the guarded property is `proved`; the guard `G` is false at `t`,
+  with no `absent-key`, and short-circuits `ageOK`; `G` and `ageOK` are true
+  at `k` and `d`; `same` forwards the reference unchanged. The unguarded
+  property helper refutes at `t` with `undefined-evaluation`/`absent-key`.
 - Step 17: `Violated` with the prefix `0 -inc-> 1 -inc-> 2` and
   `Holds{Exhaustive}`; `Violated` with the prefix to value 3, which replays
   to `reproduced-with-evaluated-witness`; `Violated` with

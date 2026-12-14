@@ -214,6 +214,7 @@ pub(in super::super) fn control(
 }
 
 /// Compare borrowed bytes while charging only the prefix actually examined.
+#[implements("FR-237-AC-16")]
 pub(super) fn compare_bytes(
     funding: &dyn Funding,
     left: &[u8],
@@ -230,7 +231,8 @@ pub(super) fn compare_bytes(
     Ok(left.len().cmp(&right.len()))
 }
 
-fn same_transition(
+#[implements("FR-237-AC-16")]
+pub(super) fn same_transition(
     funding: &dyn Funding,
     left: &filament_semantic_value::model_transition::ModelTransition,
     right: &filament_semantic_value::model_transition::ModelTransition,

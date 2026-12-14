@@ -1752,7 +1752,7 @@ fn an_undefined_or_exhausted_predicate_is_never_read_as_false() {
     let at = at_join(&system, &reached, &[("a", Completed)]);
     assert!(join_step(&reached, at).is_some());
     let mut tight = case.subject("P");
-    tight.model.simulation.meter = filament_exact::ScalarLimits {
+    tight.model.simulation.limits.meter = filament_exact::ScalarLimits {
         work_units: 100,
         ..crate::counter::UNLIMITED
     };
@@ -3827,4 +3827,131 @@ fn a_replay_over_an_unbounded_protocol_subject_refuses_requires_bound() {
         (refusal.code(), refusal.cause()),
         (Code::InvalidRuntimeInput, "invalid-value")
     );
+}
+
+/// FR-215-AC-6: through `analyze_items`, a protocol item with an unbounded
+/// root beside an unbound symbolic capacity settles `unsupported` with the
+/// `RequiresBound` of `check_protocol` kept in the payload, its domains and
+/// capacities unchanged.
+#[trace("TC-660", "FR-215-AC-6")]
+#[test]
+fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
+    use crate::derived_request_support::items_of_kind;
+    use fsl_analyze::analyze::{
+        analyze_items, derived_protocol_item, AnalysisSettlement, DispositionKind, Engines,
+        Payload, ProtocolItem,
+    };
+
+    let case = Case::new(
+        &capacity_case("symbolic(Bound)", false)
+            .body
+            .replace("(d: Boolean) { d }", "(d: Integer) { d = 0 }"),
+        &[0],
+    );
+    let ModelCheckRefusal::RequiresBound(expected) = check_protocol(
+        ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject: case.subject("P"),
+            item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        },
+        &Cancel::new(),
+    )
+    .expect_err("an unbound capacity and an unbounded root are not explored") else {
+        panic!("requires-bound");
+    };
+    assert!(expected.domains.is_some(), "the Integer finish is unbounded");
+    assert_eq!(expected.capacities.len(), 1);
+
+    let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "P");
+    let occurrence = protocol_anchor(&case.checked, "P").1;
+    let subject = case.subject("P");
+    let models: Vec<_> = subject
+        .memory
+        .parallels()
+        .iter()
+        .map(|resolved| (resolved.parallel.clone(), resolved.model))
+        .collect();
+    let items = [ProtocolTemporalItem {
+        occurrence: &occurrence,
+        subject: &subject.protocol,
+        protocol,
+        facts: protocol_facts,
+        models: &models,
+        non_atomic_access: false,
+    }];
+    let written = protocol_request(&items);
+    let [(derived, obligation)] = &items_of_kind(&written, ItemKind::DeadlockFreedom)[..] else {
+        panic!("one deadlock-freedom item");
+    };
+    let item = ProtocolItem {
+        request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject: case.subject("P"),
+            item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("P"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
+        engines: Default::default(),
+        replay: Box::new(|_, _| panic!("a refused item has no counterexample")),
+    };
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let records = analyze_items(
+        &Engines::fsl().expect("the layer-A manifests register"),
+        vec![derived_protocol_item(derived, obligation, item).expect("the run")],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
+    let AnalysisSettlement::Disposed(disposed) = &records[0].settlement else {
+        panic!("expected a disposition");
+    };
+    assert_eq!(disposed.kind, DispositionKind::Unsupported);
+    assert_eq!(
+        disposed
+            .diagnostic
+            .as_ref()
+            .map(|diagnostic| diagnostic.code.to_string()),
+        Some("unsupported_projection/unbounded-extent".to_owned())
+    );
+    let Some(Payload::Unbounded {
+        bound: Some(actual),
+        ..
+    }) = disposed.diagnostic.as_ref().map(|diagnostic| &diagnostic.payload)
+    else {
+        panic!("the payload keeps the requires-bound: {disposed:?}");
+    };
+    assert_eq!(**actual, expected);
 }

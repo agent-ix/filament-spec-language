@@ -274,17 +274,28 @@ fn a_guarantee_of_another_subject_clause_kind_or_package_leaves_the_slot_undisch
     // package.
     let mut weaker = sends.clone();
     weaker["request"]["claim"] = counted["request"]["claim"].clone();
+    // Under AG-1 the dependency is discharged by its peer's own slot result
+    // alone, so a discharge naming any of these is refused at that entry.
     for supplied in [done, weaker, counted.clone(), third] {
         let mut request = chain.request(&|_| Value::Null);
         request["guarantees"] = json!([counted, supplied]);
-        let result = chain.settled(&request);
-        assert_eq!(result.value, PlannerValue::Inconclusive);
+        request["discharges"] = json!([{"slot": DEPENDS, "guarantee": 1}]);
         assert_eq!(
-            premise(&result).map(|(slot, _)| slot),
-            Some(DEPENDS as u64),
+            chain.refusal(&request),
+            invalid("/discharges/0"),
             "{supplied}"
         );
     }
+    // The peer's own slot unproved leaves the composition `inconclusive`,
+    // never `refuted`, naming that slot.
+    let mut unproved = chain.request(&|_| Value::Null);
+    unproved["slots"][SENDS]["result"]["result"] = chain.entry(
+        SENDS,
+        json!({"result": "inconclusive", "cause": {"type": "induction-not-closed", "depth": 3}}),
+    );
+    let result = chain.settled(&unproved);
+    assert_eq!(result.value, PlannerValue::Inconclusive);
+    assert_eq!(premise(&result).map(|(slot, _)| slot), Some(SENDS as u64));
 }
 
 // ---- FR-530-AC-4: cycles ---------------------------------------------------------
@@ -442,6 +453,10 @@ fn a_supplied_result_that_does_not_prove_a_declared_interface_is_not_a_mismatch(
     assert!(chain.declaration.mismatch().is_none());
     let mut request = positive(&chain);
     request["guarantees"] = json!([]);
+    request["slots"][SENDS]["result"]["result"] = chain.entry(
+        SENDS,
+        json!({"result": "inconclusive", "cause": {"type": "induction-not-closed", "depth": 3}}),
+    );
     let result = chain.settled(&request);
     assert_eq!(result.value, PlannerValue::Inconclusive);
     assert!(result.mismatch.is_none());
@@ -526,8 +541,11 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
     assert_eq!(settled.value, PlannerValue::Proved);
     assert_eq!(settled.certification, Some(Certification::Trusted));
 
-    // An assumption-only premise: the only discharger of the dependency is an
-    // environment record.
+    // An environment record beside the peer's own proved slot: under AG-1 the
+    // peer's result discharges the dependency, so the record is no premise
+    // and the composition proves. An assumption-only premise, a peer with no
+    // own slot, is the planner's
+    // `a_rely_slot_with_only_an_environment_discharger_is_premise_unproved_assumption`.
     let members = format!(
         "{CASE_ONE_MEMBERS}environment Net by \"network\" fair weak each M::Producer::send; "
     );
@@ -549,11 +567,7 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
     request["guarantees"] = json!([pool_entry(&assumed, COUNTED)]);
     request["discharges"] = json!([{"slot": DEPENDS, "environment": env}]);
     let result = assumed.settled(&request);
-    assert_eq!(result.value, PlannerValue::Inconclusive);
-    assert_eq!(
-        premise(&result),
-        Some((DEPENDS as u64, PremiseOutcome::Assumption))
-    );
+    assert_eq!(result.value, PlannerValue::Proved);
 
     // A failed component check leaves its slot undischarged.
     let mut failed = positive(&chain);
@@ -621,19 +635,20 @@ fn a_discharge_record_is_admitted_against_the_pool_and_discharges_only_a_proved_
     other["guarantees"] = json!([pool_entry(&chain, COUNTED), pool_entry(&chain, DONE)]);
     other["discharges"] = json!([{"slot": DEPENDS, "guarantee": 1}]);
     assert_eq!(chain.refusal(&other), invalid("/discharges/0"));
-    // An `inconclusive` result over the right subject is admitted and
-    // discharges nothing.
+    // An `inconclusive` result over the right subject, the peer slot's own
+    // result, is admitted and discharges nothing.
     let mut weak = chain.request(&|_| Value::Null);
     let mut sends = pool_entry(&chain, SENDS);
     sends["result"] = chain.entry(
         SENDS,
         json!({"result": "inconclusive", "cause": {"type": "induction-not-closed", "depth": 3}}),
     );
+    weak["slots"][SENDS]["result"] = sends.clone();
     weak["guarantees"] = json!([pool_entry(&chain, COUNTED), sends]);
     weak["discharges"] = json!([{"slot": DEPENDS, "guarantee": 1}]);
     let result = chain.settled(&weak);
     assert_eq!(result.value, PlannerValue::Inconclusive);
-    assert_eq!(premise(&result).map(|(slot, _)| slot), Some(DEPENDS as u64));
+    assert_eq!(premise(&result).map(|(slot, _)| slot), Some(SENDS as u64));
 }
 
 // ---- FR-530-AC-8: forged slots and foreign identities ---------------------------
@@ -657,4 +672,80 @@ fn a_forged_or_reordered_slot_and_a_result_for_another_identity_are_refused() {
     // declaration: its component-guarantee items are the only ones written.
     let written = RequestWriter::new().declaration_items(chain.package.checker_record());
     assert_eq!(written.len(), 3);
+}
+
+/// `PRODUCER`'s liveness guarantee, conditional on `weak whole` fairness.
+const PRODUCER_WEAK_WHOLE: &str =
+    "temporal Sends using t over (p: M::Producer) clock \"model-steps\" \
+     on origin { fair weak whole M::Producer::send; always eventually holds(p.sent) }\n\
+     temporal Counted using t over (p: M::Producer) clock \"model-steps\" \
+     on origin { always holds(p.sent_count >= 0) }\n";
+
+/// FSpec FR-176 "Fairness implication" in a composition: a `weak each`
+/// supply does not discharge a `weak whole` fairness premise, so the peer
+/// guarantee is `weaker` and the composition is refuted; a `strong each`
+/// supply discharges it and the composition settles `proved`.
+#[trace("FSpec-FR-489-AC-19", "FSpec-FR-362-AC-9")]
+#[test]
+fn a_weak_each_supply_does_not_discharge_a_weak_whole_fairness_premise() {
+    let world = World {
+        producer: dependency("test/producer", PRODUCER_WEAK_WHOLE),
+        consumer: dependency("test/consumer", CONSUMER),
+    };
+    let members = "guarantee Producer::Sends; guarantee Consumer::Done; \
+         guarantee Producer::Counted; rely Consumer::Done on Producer::Counted; \
+         depends Consumer::Done on Producer::Sends; ";
+    let chain_with = |supply: &str| {
+        let declaration = declare("assume-guarantee", &format!("{members}{supply}"));
+        let package = compile(&declaration, &[&world.producer, &world.consumer])
+            .unwrap_or_else(|failure| panic!("{declaration}: {failure:?}"));
+        let node = package.checker_record().compositions()[0].node().clone();
+        Chain::of(package, &node).expect("the composition derives")
+    };
+
+    let weak_each = chain_with("supplies fair weak each M::Producer::send; ");
+    let result = weak_each.settled(&weak_each.request(&|_| Value::Null));
+    assert_eq!(result.value, PlannerValue::Refuted);
+    let mismatch = result.mismatch.as_ref().expect("the mismatch");
+    assert_eq!(mismatch.reason, MismatchReason::Weaker);
+
+    let strong_each = chain_with("supplies fair strong each M::Producer::send; ");
+    assert!(strong_each.declaration.mismatch().is_none());
+    let result = strong_each.settled(&positive(&strong_each));
+    assert_eq!(result.value, PlannerValue::Proved);
+    let discharge = result.discharge.as_ref().expect("a discharge record");
+    assert!(discharge.entries.iter().any(|entry| entry.slot == FAIRNESS));
+}
+
+/// `PRODUCER` with a precondition on `send`, an effective operation contract
+/// `CONSUMER` does not hold.
+const PRODUCER_WITH_PRE: &str =
+    "temporal Sends using t over (p: M::Producer) clock \"model-steps\" \
+     on origin { fair weak each M::Producer::send; always eventually holds(p.sent) }\n\
+     temporal Counted using t over (p: M::Producer) clock \"model-steps\" \
+     on origin { always holds(p.sent_count >= 0) }\n\
+     pre CanSend using v on M::Producer::send { self.sent_count < 3 }\n";
+
+/// FSpec FR-176 "Shared subject" at the planner entry: when the component
+/// packages hold different `pre`/`post` contracts, the guarantees of an edge
+/// are not over one shared subject, so a request whose every slot is proved
+/// settles `unsupported`, reason `subject`, before any slot, never `proved`.
+#[trace("FSpec-FR-176-AC-10", "FSpec-FR-176-AC-9", "FR-1044-AC-17")]
+#[test]
+fn components_with_other_contracts_share_no_subject_at_the_planner_entry() {
+    let world = World {
+        producer: dependency("test/producer", PRODUCER_WITH_PRE),
+        consumer: dependency("test/consumer", CONSUMER),
+    };
+    let declaration = declare("assume-guarantee", CASE_ONE_MEMBERS);
+    let package = compile(&declaration, &[&world.producer, &world.consumer])
+        .unwrap_or_else(|failure| panic!("{declaration}: {failure:?}"));
+    let node = package.checker_record().compositions()[0].node().clone();
+    let chain = Chain::of(package, &node).expect("the composition derives");
+    let result = chain.settled(&positive(&chain));
+    assert_eq!(result.value, PlannerValue::Unsupported);
+    assert!(result.slots.is_empty());
+    let wire = result.to_wire().expect("wire");
+    assert_eq!(wire["diagnostic"]["detail"]["form"], "assume-guarantee");
+    assert_eq!(wire["diagnostic"]["detail"]["reason"], "subject");
 }

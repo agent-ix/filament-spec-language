@@ -1735,7 +1735,7 @@ fn application_operator(operator: Operator) -> ApplicationOperator {
 
 /// Contract IR FR-038-AC-644: the operation of an application, written from the typed
 /// form and read back through the IR's strict reader.
-#[implements("IR-FR-038-AC-644")]
+#[implements("IR-FR-038-AC-644", "FR-105-AC-20")]
 fn operation_term(
     ids: &StructuralIds,
     operation: &fsl_semantics::check::Operation,
@@ -1806,13 +1806,21 @@ fn operation_term(
             })
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
-    let (member, execution_point) = match operation.member() {
+    let (mut member, execution_point) = match operation.member() {
         Some(value) => {
             let (member, point) = member_value(ids, value)?;
             (Some(member), point)
         }
         None => (None, None),
     };
+    if let Some(ir::CheckedOperationMember::StateClause {
+        imported_operation, ..
+    }) = &mut member
+    {
+        *imported_operation = operation
+            .imported_operation_position()
+            .map(|position| ir::CheckedImportedOperationClause { position });
+    }
     ir::CheckedApplicationOperation::from_form(&ir::CheckedApplicationOperationForm {
         identity: operation.identity().into(),
         laws: laws(operation.laws())?,
@@ -1928,7 +1936,10 @@ fn member_value(
                 .and_then(ir::StateClauseKind::from_wire)
                 .ok_or_else(|| encoding("a state clause member has no checked wire kind"))?;
             point = execution_point.as_ref().map(|point| point.point().clone());
-            ir::CheckedOperationMember::StateClause { clause }
+            ir::CheckedOperationMember::StateClause {
+                clause,
+                imported_operation: None,
+            }
         }
         Member::TemporalInterval { interval } => ir::CheckedOperationMember::TemporalInterval {
             interval: interval.map(|interval| ir::CheckedOperationInterval::Integer {

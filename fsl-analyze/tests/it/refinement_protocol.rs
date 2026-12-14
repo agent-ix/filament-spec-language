@@ -240,7 +240,7 @@ fn a_one_byte_retention_allowance_stops_a_protocol_refinement_at_its_first_closu
         (outcome, retained)
     };
     let (stopped, retained) = run(Some(1));
-    assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), 0);
+    assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), Some(0));
     let SafetyOutcome::Stopped { cause, limit, .. } = &stopped else {
         panic!("expected a stop, got {stopped:?}");
     };
@@ -630,7 +630,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     assert_eq!(
         fsl_replay::refinement::protocol_replay_retained(protocol)
             .bound(fsl_foundation::Setting::AnalysisRetainedBytes),
-        4_294_967_296
+        Some(4_294_967_296)
     );
     assert_eq!(fsl_replay::value_check::DEFAULT_MAX_CASES, 1_048_576);
     fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
@@ -790,7 +790,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     assert_eq!(
         fsl_replay::refinement::protocol_replay_retained(protocol)
             .consumed(fsl_foundation::Setting::AnalysisRetainedBytes),
-        allowance
+        Some(allowance)
     );
     // Under the default allowance the closure is stored whole.
     fsl_replay::refinement::protocol_bound_replay_retained(protocol, 4_294_967_296);
@@ -1571,21 +1571,23 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
         .append(documents.packages.clone())
         .expect("the package provisions have unique identities");
     let concrete_request = fsl_eval::simulation::model::ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&checked),
         packages: &package_provision,
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![world.concrete_initial()],
         universes: vec![fsl_eval::simulation::model::PopulationUniverse {
             population: key(CAS, "counters"),
             keys: world.object_keys().to_vec(),
         }],
-        observation: fsl_semantics::model::observation::ObservationLimits::default(),
-        expansion: fsl_eval::simulation::model::ExpansionLimits {
-            max_candidates: 1_000_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            observation: fsl_semantics::model::observation::ObservationLimits::default(),
+            expansion: fsl_eval::simulation::model::ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: UNLIMITED,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: UNLIMITED,
     };
     let abstract_initial = vec![documents.initial.clone()];
     let abstract_over = fsl_eval::model_subject::ModelInstance {
@@ -2130,7 +2132,9 @@ fn refuted_and_replayed_with(
         ));
     }
     let checked = retained.map_or(0, |budget| {
-        budget.consumed(fsl_foundation::Setting::AnalysisRetainedBytes)
+        budget
+            .consumed(fsl_foundation::Setting::AnalysisRetainedBytes)
+            .expect("analysis.retained_bytes is a Budget row")
     });
     let native_replay_cancel = Cancel::new();
     let mut native_replay = replay_request(&world, &native_replay_cancel);
@@ -2178,7 +2182,9 @@ fn an_item_retained_allowance_bounds_the_check_and_the_counterexample_replay() {
             assert!(engines.set(Setting::AnalysisRetainedBytes, bound));
         }
         engines.item_budget(
-            AnalyzeLimits::published(DeadlineSupply::Unbounded).accounting,
+            AnalyzeLimits::published(DeadlineSupply::Unbounded)
+                .subject
+                .meter,
             &Cancel::new(),
         )
     };
@@ -2198,7 +2204,9 @@ fn an_item_retained_allowance_bounds_the_check_and_the_counterexample_replay() {
     };
     let measured = item(None);
     let (_, _, checked) = run(&measured);
-    let total = measured.consumed(Setting::AnalysisRetainedBytes);
+    let total = measured
+        .consumed(Setting::AnalysisRetainedBytes)
+        .expect("analysis.retained_bytes is a Budget row");
     assert!(
         total > checked,
         "the replay's closure retains bytes after the check's {checked}: {total}"

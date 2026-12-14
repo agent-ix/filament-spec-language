@@ -133,9 +133,9 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::ConstraintValue;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    any_affects, Bounded, Cut, Expansion, ExpansionLimit, ExpansionStop,
-    ExplorationLimits, Footprint, InitialStateRefusal, Limit, OfferedReductions, Outcome,
-    Permutation, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
+    any_affects, Bounded, Cut, Expansion, ExpansionLimit, ExpansionStop, ExplorationLimits,
+    Footprint, InitialStateRefusal, Limit, OfferedReductions, Outcome, Permutation, SubjectSystem,
+    SubjectTransition, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -218,7 +218,8 @@ pub(super) fn check<'a>(
     let simulation = &request.subject.simulation;
     let identity = match (simulation.source_package(), simulation.admitted_package()) {
         (Some(package), _) => ClauseIdentity::resolve_for_run(
-            fsl_package::provide_package, simulation,
+            fsl_package::provide_package,
+            simulation,
             package,
             clause,
             request.temporal_clock_selections,
@@ -234,8 +235,8 @@ pub(super) fn check<'a>(
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
         Err(refusal) => return Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))),
     };
-    let meter = request.subject.simulation.meter;
-    let max_candidates = request.subject.simulation.expansion.max_candidates;
+    let meter = request.subject.simulation.limits.meter;
+    let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let system = ModelSystem::new(request.subject.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let outcome = (|| {
@@ -304,7 +305,8 @@ pub(super) fn check<'a>(
                 certify: Certify {
                     instances: &|| {
                         request.item.instances_for_with_limits(
-                            fsl_package::provide_package, &request.subject,
+                            fsl_package::provide_package,
+                            &request.subject,
                             &system,
                             request.temporal_clock_selections,
                             cancel,
@@ -409,7 +411,8 @@ where
     // package-only protocol route has no source unit to consult.
     let identity = match (simulation.source_package(), simulation.admitted_package()) {
         (Some(package), _) => ClauseIdentity::resolve_for_run(
-            fsl_package::provide_package, simulation,
+            fsl_package::provide_package,
+            simulation,
             package,
             clause,
             temporal_clock_selections,
@@ -476,7 +479,8 @@ where
             certify: Certify {
                 instances: &|| {
                     item.instances_for_with_limits(
-                        fsl_package::provide_package, &subject.model,
+                        fsl_package::provide_package,
+                        &subject.model,
                         model,
                         temporal_clock_selections,
                         cancel,
@@ -494,8 +498,8 @@ where
             partial_order: options.partial_order,
             stutter_closure: false,
             limits: options.limits,
-            meter: simulation.meter,
-            max_candidates: simulation.expansion.max_candidates,
+            meter: simulation.limits.meter,
+            max_candidates: simulation.limits.expansion.max_candidates,
             #[cfg(feature = "engine-probe")]
             probe: None,
             #[cfg(not(feature = "engine-probe"))]
@@ -2061,7 +2065,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             }
             Err(BudgetStop::Limit(limit)) => Halt::RetainedBytes(limit.configured_bound()),
             Err(BudgetStop::Cancelled(source)) => Halt::Cancelled(source),
-            Err(BudgetStop::Accounting(_)) => {
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
                 Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))
             }
         };
@@ -2195,7 +2199,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 Err(self.record(Halt::RetainedBytes(limit.configured_bound())))
             }
             Err(BudgetStop::Cancelled(source)) => Err(self.record(Halt::Cancelled(source))),
-            Err(BudgetStop::Accounting(_)) => {
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
                 Err(self.record(Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))))
             }
         }
@@ -4079,7 +4083,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 allocation_requested: Some(requested),
                 ..
             }) => {
-                return Err(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into());
+                return Err(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into(),
+                );
             }
             Halt::Expansion(stop) => match stop.limit {
                 Some(ExpansionLimit::EvaluationMeter(counter)) => reached(

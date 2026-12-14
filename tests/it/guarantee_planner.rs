@@ -366,6 +366,35 @@ fn a_fair_strong_clause_with_a_weak_scheduling_premise_fails_the_fairness_slot()
     sibling_settles_unchanged(&source);
 }
 
+#[trace("FR-529-AC-3", "FSpec-FR-362-AC-9")]
+#[test]
+fn a_weak_each_environment_does_not_supply_weak_whole_fairness() {
+    let liveness = LIVENESS.replace("fair weak each", "fair weak whole");
+    let source = unit(
+        &format!("{liveness}{SAFETY}"),
+        RELATION,
+        &format!("{CASE_ONE}{SIBLING}"),
+    );
+    let chain = chain(&source, "G");
+    let result = chain.settled(&positive(&chain));
+    assert_eq!(result.value, PlannerValue::Inconclusive);
+    assert_eq!(
+        premise(&result).map(|(slot, _)| slot),
+        Some(FAIRNESS as u64)
+    );
+    let wire = result.to_wire().expect("planner result");
+    assert_eq!(
+        wire["slots"][FAIRNESS]["cause"]["type"],
+        "transfer-not-preserving"
+    );
+    assert_eq!(wire["slots"][FAIRNESS]["cause"]["reason"], "fairness");
+    assert_eq!(
+        wire["slots"][FAIRNESS]["cause"]["constraint"]["granularity"],
+        "whole"
+    );
+    sibling_settles_unchanged(&source);
+}
+
 // ---- FR-529-AC-4: an unbound element, no backend, an exhausted budget ---------
 
 /// FSpec TC-984 case 6: the relation does not bind `inc`'s frame, so the
@@ -571,6 +600,7 @@ fn registry_for(graph: &fsl_semantics::check::SourceCheckedGraph) -> Registry {
         let descriptor = descriptor_from_manifest(
             Candidate::new(BackendId::new(format!("backend-{kind}"))),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(Some(kind), Some("unbounded"))],
             ManifestMembers {
                 domains: None,
@@ -620,7 +650,7 @@ fn a_relation_with_no_guarantee_has_the_records_and_route_results_it_has_without
 #[trace("FSpec-TC-986", "FSpec-FR-492-AC-10")]
 #[test]
 fn a_plugin_entry_carrying_a_planner_only_cause_is_refused_unknown_cause() {
-    use fsl_replay::planner::{read_result_entry, EntryCause, EntryOrigin};
+    use fsl_replay::planner::{read_result_entry, EntryCause, ProviderParty};
     for cause in [
         json!({"type": "premise-unproved", "premise": 3, "result": "absent"}),
         json!({"type": "transfer-not-preserving", "reason": "fragment", "operator": "previous"}),
@@ -632,7 +662,7 @@ fn a_plugin_entry_carrying_a_planner_only_cause_is_refused_unknown_cause() {
             "result": "inconclusive",
             "cause": cause,
         });
-        let refusal = read_result_entry(&entry, 4, EntryOrigin::Plugin).expect_err("refused");
+        let refusal = read_result_entry(&entry, 4, ProviderParty::ThirdParty).expect_err("refused");
         assert_eq!(refusal.pointer, "/cause/type");
         assert_eq!(refusal.cause, EntryCause::UnknownCause);
     }

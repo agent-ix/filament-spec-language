@@ -624,22 +624,35 @@ fn package_export_uses_its_explicit_source_package_without_source_reads() {
 
 /// FR-1015: package export requires explicit source metadata before the
 /// package path is read; checked-package/v2 does not retain formal_revision.
+/// The request is admitted before its observer, so an observer with no
+/// backend (`apalache`) or one whose tool may be absent (`tlc`) leaves the
+/// request refusal unchanged.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-1")]
 #[trace("TC-3019", "FR-1039-AC-4")]
+#[trace("TC-3020", "FR-1015-AC-10")]
 fn package_export_without_source_package_refuses_before_package_read() {
-    let directory = tempfile::tempdir().unwrap();
-    let (exit, value) = run(
-        directory.path(),
-        json!({"models": [], "package": {"file": "absent.json"},
-            "export": {"profile": "filament.output.tla2/v1",
-                "obligations": ["not-a-claim"]}}),
-    );
-    assert_eq!(exit, 20, "{value}");
-    assert_eq!(value["stage"], "request", "{value}");
-    names(&value, "missing-member");
-    names(&value, "/request/package/source_package");
-    assert!(!value.to_string().contains("absent.json"), "{value}");
+    for observer in [None, Some("apalache"), Some("tlc")] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut export = json!({"profile": "filament.output.tla2/v1",
+            "obligations": ["not-a-claim"]});
+        if let Some(observer) = observer {
+            export["observer"] = json!(observer);
+        }
+        let (exit, value) = run(
+            directory.path(),
+            json!({"models": [], "package": {"file": "absent.json"}, "export": export}),
+        );
+        assert_eq!(exit, 20, "{observer:?}: {value}");
+        assert_eq!(value["stage"], "request", "{value}");
+        names(&value, "missing-member");
+        names(&value, "/request/package/source_package");
+        assert!(!value.to_string().contains("absent.json"), "{value}");
+        assert!(
+            !value.to_string().contains("unsupported_projection"),
+            "{value}"
+        );
+    }
 }
 
 /// FR-1015: package export reports a malformed source identity/version pair

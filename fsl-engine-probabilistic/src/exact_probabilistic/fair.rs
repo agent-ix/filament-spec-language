@@ -981,6 +981,7 @@ fn decide_fair_long_run_mdp_internal(
         policy: Some(deterministic_policy.clone()),
         component_policy: None,
         gain_bias,
+        zero_weight: Vec::new(),
     };
     let threshold = match bound {
         Bound::AtLeast(value) | Bound::AtMost(value) => value,

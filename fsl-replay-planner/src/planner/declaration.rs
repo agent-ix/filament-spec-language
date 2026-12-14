@@ -8,6 +8,7 @@ use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
 
@@ -267,7 +268,16 @@ pub struct PlannerDeclaration {
     /// "Interface mismatch"); `None` for a guarantee and for a composition
     /// whose interfaces meet every premise.
     pub(crate) mismatch: Option<InterfaceMismatch>,
+    /// The `pre` and `post` clauses of the component package of each
+    /// `component-guarantee` slot, by slot index, sorted by clause key: the
+    /// package's effective operation contracts (FSpec FR-176 "Shared
+    /// subject"). A slot whose package was not read has no entry.
+    pub(crate) contracts: Contracts,
 }
+
+/// The `pre` and `post` clauses of each `component-guarantee` slot's
+/// package, by slot index.
+pub(crate) type Contracts = std::collections::BTreeMap<usize, Vec<(StateClauseKind, NodeKey)>>;
 
 impl PlannerDeclaration {
     /// Which kind of item the declaration is.
@@ -307,9 +317,9 @@ impl EnvSupplies {
     /// implies `needed` on `operation` under FSpec FR-380 "Fairness
     /// implication": the same operation, a `strong` supplied constraint
     /// implies a `weak` or `strong` one and a `weak` one only a `weak` one,
-    /// and the granularity is equal or the needed constraint is the `whole`
-    /// form of a supplied `each` constraint.
-    #[implements("FR-529-AC-3")]
+    /// and the granularity is equal or a supplied `strong each` constraint
+    /// implies a needed `strong whole` or `weak whole` constraint.
+    #[implements("FR-529-AC-3", "FSpec-FR-362-AC-9")]
     pub(crate) fn implies(&self, operation: &OperationRef, needed: &FairnessConstraint) -> bool {
         let Self::Fairness(premise) = self else {
             return false;
@@ -326,9 +336,9 @@ impl EnvSupplies {
 /// FSpec FR-380 "Fairness implication", the kind and granularity half: a
 /// `strong` supplied constraint implies a `weak` or `strong` one and a `weak`
 /// one only a `weak` one, and the granularity is equal or the needed
-/// constraint is the `whole` form of a supplied `each` constraint. The
+/// constraint is the `whole` form of a supplied `strong each` constraint. The
 /// operation match is the caller's.
-#[implements("FR-529-AC-3", "FR-1030-AC-13")]
+#[implements("FR-529-AC-3", "FR-1030-AC-13", "FSpec-FR-362-AC-9")]
 pub(crate) fn strength_implies(
     (supplied_kind, supplied_granularity): (FairnessKind, FairnessGranularity),
     (needed_kind, needed_granularity): (FairnessKind, FairnessGranularity),
@@ -336,6 +346,7 @@ pub(crate) fn strength_implies(
     let kind_ok = supplied_kind == FairnessKind::Strong || needed_kind == FairnessKind::Weak;
     let granularity_ok = supplied_granularity == needed_granularity
         || (needed_granularity == FairnessGranularity::Whole
-            && supplied_granularity == FairnessGranularity::Each);
+            && supplied_granularity == FairnessGranularity::Each
+            && supplied_kind == FairnessKind::Strong);
     kind_ok && granularity_ok
 }

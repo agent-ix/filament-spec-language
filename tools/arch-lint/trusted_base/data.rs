@@ -171,6 +171,7 @@ const CLASSES: Classes = Classes {
         "limits/plan_search.rs",
         "limits/spine_limits.rs",
         "limits/statistical_limits.rs",
+        "limits/zone_check.rs",
         "model_check/counterexample.rs",
         "model_check/digital_state_graph.rs",
         "model_check/existential_outcome.rs",
@@ -777,6 +778,7 @@ pub(crate) const FSL: Policy = Policy {
         "TimedSystem",
         "ProtocolSystem",
         "TaskProductSystem",
+        "ScheduleSubject",
         "AbstractProtocolSystem",
         "RefinementSystems",
         "FiniteTracePopulation",
@@ -853,6 +855,18 @@ pub(crate) const FSL: Policy = Policy {
             "fsl_replay_certificate_check::model_check::graph_hyper::ExistentialCheckSubject::from_request",
             &["R-54"],
         )],
+    }, Subject {
+        item: "fsl_replay_certificate_check::certificate::closed_form::check::CheckedSchedule",
+        constructors: &[
+            (
+                "fsl_replay_certificate_check::certificate::closed_form::check::CheckedSchedule::from_checked",
+                &["R-45"],
+            ),
+            (
+                "fsl_replay_certificate_check::certificate::closed_form::check::CheckedSchedule::from_package",
+                &["R-45"],
+            ),
+        ],
     }, Subject {
         item: "fsl_replay_certificate_check::probability_certificate::subject::ProbabilityCheckSubject",
         constructors: &[

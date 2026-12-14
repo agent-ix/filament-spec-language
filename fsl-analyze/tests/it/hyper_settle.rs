@@ -735,6 +735,7 @@ fn routed_hp4_hyper_item_settles_unsupported_requested_capability() {
             BackendDescriptor::new(
                 Candidate::new(BackendId::new("en1")),
                 ProviderOrigin::Linked,
+                fsl_route::ProviderParty::FirstParty,
                 [(Capability::TemporalSatisfaction, Mode::Unbounded)],
                 None,
                 None,

@@ -15,6 +15,7 @@ use super::RequestRefusal;
 pub struct AccountingContext {
     pub(super) original: ReferenceBudget,
     pub(super) cancel: Cancel,
+    pub(super) documents: Option<super::ag1::RetainedDocuments>,
 }
 
 impl AccountingContext {
@@ -24,6 +25,7 @@ impl AccountingContext {
         Self {
             original: original.clone(),
             cancel: cancel.clone(),
+            documents: None,
         }
     }
 

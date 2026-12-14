@@ -24,6 +24,7 @@
 
 mod accounting;
 mod admitted_declaration;
+mod ag1;
 mod compose;
 mod composition_graph;
 mod declaration;
@@ -35,6 +36,7 @@ mod json;
 mod key;
 mod key_build;
 mod mismatch;
+mod native;
 mod request;
 mod result_pair;
 mod settle;
@@ -59,14 +61,18 @@ mod transfer_tests;
 
 pub use accounting::AccountingContext;
 pub use admitted_declaration::AdmittedDeclarationRefusal;
-pub use compose::{DischargeEntry, DischargeRecord, DischargeSource, Relation};
-pub use declaration::{
-    ClauseFacts, ClauseForm, DerivedSlot, EnvSupplies, EnvironmentMember,
-    ItemRole, PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
+pub use ag1::{
+    canonical_digest, content_digest, scope_of, DocumentDigest, RunBinding, ScopeAnswer,
+    ScopeReason,
 };
+pub use compose::{DischargeEntry, DischargeRecord, DischargeSource, Relation};
 pub(crate) use declaration::strength_implies;
+pub use declaration::{
+    ClauseFacts, ClauseForm, DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole,
+    PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
+};
 pub use entry::{
-    read_analyze_record, read_result_entry, EntryCause, EntryOrigin, LimitFacts, ResultEntry,
+    read_analyze_record, read_result_entry, EntryCause, LimitFacts, ProviderParty, ResultEntry,
     ResultEntryRefusal, TaskSearchEdge, TaskSearchEvidence, TaskSearchFrontier, TaskSearchNode,
 };
 pub use from_admitted::{
@@ -86,6 +92,7 @@ pub use mismatch::{
     interface_mismatch, interface_mismatch_over, InterfaceMismatch, MismatchClauseFairness,
     MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
 };
+pub use native::{settle_native, NativePremise, NATIVE_COMPOSITION_BACKEND};
 pub use request::{
     charge_original_json, dependency_graphs, read_context_dependency_graph,
     read_settlement_request, read_settlement_request_with_budget, DependencyGraphs,
@@ -101,6 +108,7 @@ pub use settle::{
 pub use step_for_step::StepForStep;
 pub(crate) use step_for_step::{StepArm, StepRow};
 pub use transfer::{
-    admit_transfer_subjects, read_supplied_transfer_premise, settle_transfer, AdmittedTransferSubjects,
-    SettledTransfer, SuppliedTransferPremise, TransferPremise, TransferSettlementRefusal,
+    admit_transfer_subjects, read_supplied_transfer_premise, settle_transfer,
+    AdmittedTransferSubjects, SettledTransfer, SuppliedTransferPremise, TransferPremise,
+    TransferSettlementRefusal,
 };

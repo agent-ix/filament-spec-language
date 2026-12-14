@@ -478,7 +478,9 @@ fn a_hundred_thousand_diagonals_refine_on_a_small_stack() {
             .regions(&zone);
             (
                 outcome(found),
-                budget.consumed(Setting::ZoneCheckMaxCheckWork),
+                budget
+                    .consumed(Setting::ZoneCheckMaxCheckWork)
+                    .expect("zone_check.max_check_work is a Budget row"),
             )
         };
         let (expected, _) = walk(&one, u64::MAX);

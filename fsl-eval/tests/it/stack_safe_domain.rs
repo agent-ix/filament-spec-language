@@ -102,29 +102,31 @@ fn a_deep_result_type_has_a_native_domain_on_a_small_stack() {
         let (package, packages) = counters();
         let snapshots = BTreeMap::new();
         let system = ModelSystem::new(ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::fixture(),
             input: ModelCheckInput::source(&package),
             packages: &packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &snapshots,
             initial: Vec::new(),
             universes: Vec::<PopulationUniverse>::new(),
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
-            },
-            meter: ScalarLimits {
-                integer_bits: 1 << 20,
-                decimal_digits: 1 << 20,
-                scale_expansion: 1 << 20,
-                text_input_bytes: 1 << 20,
-                text_scalars: 1 << 20,
-                normalized_scalars: 1 << 20,
-                unit_edges: 1 << 20,
-                value_occurrences: 1 << 20,
-                work_units: 1 << 30,
-                result_units: 1 << 30,
-                projection_bytes: 1 << 30,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: ScalarLimits {
+                    integer_bits: 1 << 20,
+                    decimal_digits: 1 << 20,
+                    scale_expansion: 1 << 20,
+                    text_input_bytes: 1 << 20,
+                    text_scalars: 1 << 20,
+                    normalized_scalars: 1 << 20,
+                    unit_edges: 1 << 20,
+                    value_occurrences: 1 << 20,
+                    work_units: 1 << 30,
+                    result_units: 1 << 30,
+                    projection_bytes: 1 << 30,
+                },
+                emit: fsl_package::EmitLimits::fixture(),
             },
         })
         .expect("the system admits");

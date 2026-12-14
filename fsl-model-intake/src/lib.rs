@@ -622,9 +622,10 @@ fn fcd_member_path(pointer: &str) -> fsl_semantics::model::normalize::MemberPath
     fsl_semantics::model::normalize::MemberPath::from_document_location(&path)
 }
 
+#[implements("FR-056-AC-33", "FR-105-AC-21")]
 fn located_span(
     diagnostic: &agent_ix_semantic_ir::diag::Located,
-) -> (Option<String>, Option<fsl_foundation::source::LocatedSpan>) {
+) -> (Option<String>, Option<fsl_foundation::SourceCoordinates>) {
     let Some(source) = &diagnostic.locus else {
         return (None, None);
     };
@@ -632,27 +633,25 @@ fn located_span(
         .get("sourceIdentity")
         .and_then(agent_ix_semantic_ir::json::Json::as_str)
         .map(str::to_owned);
-    let span = match (
-        source
-            .get("startLine")
-            .and_then(agent_ix_semantic_ir::json::Json::as_i64),
-        source
-            .get("startColumn")
-            .and_then(agent_ix_semantic_ir::json::Json::as_i64),
-    ) {
-        (Some(line), Some(column)) if line >= 0 && column >= 0 => {
-            let position = fsl_foundation::source::Position {
-                byte: 0,
-                line: line as usize,
-                column: column as usize,
-            };
-            Some(fsl_foundation::source::LocatedSpan {
-                start: position,
-                end: position,
-            })
-        }
-        _ => None,
+    let coordinate = |name| {
+        let integer = source.get(name)?.as_i64()?;
+        let Ok(value) = u64::try_from(integer) else {
+            return None;
+        };
+        core::num::NonZeroU64::new(value)
     };
+    let point = |line, column| {
+        Some(fsl_foundation::SourcePoint {
+            line: coordinate(line)?,
+            column: coordinate(column)?,
+        })
+    };
+    let span = point("startLine", "startColumn").map(|start| {
+        fsl_foundation::SourceCoordinates {
+            start,
+            end: point("endLine", "endColumn").unwrap_or(start),
+        }
+    });
     (artifact, span)
 }
 
@@ -665,7 +664,7 @@ fn located_span(
     "FR-512-AC-7",
     "FR-710-AC-4"
 )]
-#[implements("FSpec-FR-154-AC-41")]
+#[implements("FSpec-FR-154-AC-41", "FSpec-FR-154-AC-10")]
 #[ix_trace_rs::string_edge]
 #[implements("FR-056-AC-65")]
 fn fcd_refusal(
@@ -714,9 +713,11 @@ fn fcd_refusal(
             | agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF
             | agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF
             | agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
-    ) || (diagnostic.code
-        == agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
-        && package_type_is_absent(document, &package, reference.as_deref()));
+    ) || (matches!(
+        diagnostic.code,
+        agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
+            | agent_ix_semantic_ir::rules::UNRESOLVED_RELATIONSHIP_TARGET
+    ) && package_type_is_absent(document, &package, reference.as_deref()));
     let unresolved_reference = unresolved_reference && !existing_redefinition;
 
     let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {

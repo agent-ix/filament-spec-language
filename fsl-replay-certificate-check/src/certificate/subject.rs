@@ -26,10 +26,11 @@ use fsl_eval::simulation::protocol::StepReads;
 use fsl_foundation::bound::ProofBound;
 use ix_trace_rs::implements;
 
+pub use fsl_eval::simulation::model::SubjectRunLimits;
 use fsl_replay_base::certificate::subject::vocabulary;
 pub use vocabulary::{
     CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject,
-    SettlementClockSelection, SubjectBinding, SubjectPackage, SubjectRunLimits, TimedReplay,
+    SettlementClockSelection, SubjectBinding, SubjectPackage, TimedReplay,
 };
 
 use fsl_replay_base::model_check::identity::{node_occurrence, ClauseRootRefusal};
@@ -58,14 +59,10 @@ pub(crate) fn subject_simulation<'a>(subject: &CheckedSubject<'a>) -> ModelSimul
     ModelSimulationRequest {
         input,
         packages: subject.binding.packages,
-        normalization: subject.limits.normalization,
         snapshots: subject.binding.snapshots,
         initial: subject.binding.initial.clone(),
         universes: subject.binding.universes.clone(),
-        observation: subject.limits.observation,
-        expansion: subject.limits.expansion,
-        meter: subject.limits.meter,
-        emit: subject.limits.emit,
+        limits: subject.limits,
     }
 }
 
@@ -277,18 +274,6 @@ pub fn subject_binding<'a>(simulation: &ModelSimulationRequest<'a>) -> SubjectBi
     }
 }
 
-/// The limits a run's `simulation` request runs under, as plain data.
-#[implements("FR-1051-AC-4")]
-pub fn subject_run_limits(simulation: &ModelSimulationRequest<'_>) -> SubjectRunLimits {
-    SubjectRunLimits {
-        normalization: simulation.normalization,
-        observation: simulation.observation,
-        expansion: simulation.expansion,
-        meter: simulation.meter,
-        emit: simulation.emit,
-    }
-}
-
 /// The checked subject of a run's `simulation` request (FR-1051 "No
 /// producer objects"): the package its input names (the source package with
 /// the run's held read, or the package route's owner), its binding, its
@@ -311,7 +296,7 @@ pub fn checked_subject<'a>(
     Some(CheckedSubject {
         package,
         binding: subject_binding(simulation),
-        limits: subject_run_limits(simulation),
+        limits: simulation.limits,
         proof_bounds,
         reference_budget: input
             .reference_budget()

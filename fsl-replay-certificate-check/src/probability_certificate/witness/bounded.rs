@@ -9,6 +9,7 @@ use filament_checked::model::probabilistic::Event;
 use ix_trace_rs::implements;
 
 #[implements("FR-203-AC-32", "FR-1051-AC-25")]
+#[implements("FR-202-AC-50")]
 pub(super) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -157,6 +158,9 @@ pub(super) fn replay(
         let mut probability = rational(1);
         for step in &path.steps {
             poll_cancel(cancel)?;
+            if step.resolved.is_some() {
+                return Err(ProbabilityWitnessError::Refused);
+            }
             admit_state(&key, &mut seen, &mut storage, limits)?;
             if !matches!(
                 monitor.state(control).map_err(monitor_error)?,

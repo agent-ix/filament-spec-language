@@ -696,6 +696,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
     let descriptor = fsl_route::descriptor_from_manifest(
         test_a.clone(),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(
             Some(capability_wire(Capability::ValueValidity)),
             Some(Mode::Unbounded.to_wire()),

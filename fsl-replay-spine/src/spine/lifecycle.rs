@@ -1676,15 +1676,7 @@ fn parse_operation(
                 context,
             )
         });
-        let parsed = match parsed {
-            Ok(parsed) => parsed,
-            Err(mut error) => {
-                if let Some(report) = &mut error.parsed {
-                    report.work_units = work.s1;
-                }
-                return Err(error);
-            }
-        };
+        let parsed = parsed?;
         if !continue_protocol_refusals
             && parsed.protocol_results.iter().any(|result| {
                 matches!(
@@ -2748,7 +2740,7 @@ pub(crate) fn parse_unit(
                 let refusal = source_diagnostics_refusal(parsed.diagnostics())
                     .expect("a non-empty diagnostic slice builds a refusal");
                 let diagnostic = &parsed.diagnostics()[0];
-                let report = ParseReport::from_parsed(&parsed, 0);
+                let report = ParseReport::from_parsed(&parsed);
                 if let Some(results) =
                     bounded_protocol_results_around_nonprotocol_diagnostic(&parsed, diagnostic)
                 {
@@ -3426,13 +3418,21 @@ fn parse_type_invariants(
 /// parsed expressions to the assembler on the model. The first clause that
 /// does not parse refuses, located at the operation's `Operation.pre[k]` or
 /// `Operation.post[k]` member.
+#[implements("FR-103-AC-7", "FR-105-AC-21")]
 fn parse_operation_clauses(
     models: SelectedModels,
     limits: SourceLimits,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
     let parser_context = fsl_cst::ParserContext::new();
     models
-        .with_parsed_operation_clauses(|text| parse_clause_text(&parser_context, text, limits))
+        .with_parsed_operation_clauses(|text| {
+            fsl_forms::parse_clause_form(
+                &parser_context,
+                text,
+                limits,
+                &filament_exact::Cancel::new(),
+            )
+        })
         .map_err(|failure| {
             Box::new(CompileRefusal::OperationClause {
                 operation: failure.operation,

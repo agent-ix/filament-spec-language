@@ -18,18 +18,19 @@ pub struct ParseReport {
     pub tokens: usize,
     /// S1 CST node count.
     pub nodes: usize,
-    /// S1 work units charged.
-    pub work_units: u64,
+    /// The parser steps taken and step budgets applied, summed over every
+    /// parser engine run (FR-663). Lexer leaves are under `tokens`.
+    pub parser_work: fsl_cst::ParserWork,
 }
 
 /// Internal operations on [`ParseReport`] used by higher replay layers.
 #[doc(hidden)]
 pub trait ParseReportExt: Sized {
-    fn from_parsed(parsed: &fsl_cst::ParsedSource, work_units: u64) -> Self;
+    fn from_parsed(parsed: &fsl_cst::ParsedSource) -> Self;
 }
 
 impl ParseReportExt for ParseReport {
-    fn from_parsed(parsed: &fsl_cst::ParsedSource, work_units: u64) -> Self {
+    fn from_parsed(parsed: &fsl_cst::ParsedSource) -> Self {
         Self {
             source: parsed.source().reference().clone(),
             path: parsed.source().path().to_owned(),
@@ -37,7 +38,7 @@ impl ParseReportExt for ParseReport {
             limits: parsed.effective_limits(),
             tokens: parsed.cst().tokens().len(),
             nodes: parsed.cst().nodes().len(),
-            work_units,
+            parser_work: parsed.parser_work(),
         }
     }
 }

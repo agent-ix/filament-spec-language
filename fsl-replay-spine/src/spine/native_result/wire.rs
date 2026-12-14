@@ -832,12 +832,13 @@ pub struct OperationContract {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub span: Option<RunSpan>,
+    pub span: Option<fsl_foundation::SourceCoordinates>,
     pub location: CallLocation,
     pub member: String,
 }
 
 impl From<&crate::spine::run_vocabulary::OperationContractViolation> for OperationContract {
+    #[implements("FR-702-AC-1", "FR-702-AC-2")]
     fn from(value: &crate::spine::run_vocabulary::OperationContractViolation) -> Self {
         Self {
             operation: DeclarationKeyWire::from(&value.operation),
@@ -845,7 +846,7 @@ impl From<&crate::spine::run_vocabulary::OperationContractViolation> for Operati
             kind: OperationClause::from(value.kind),
             position: value.position,
             artifact: value.artifact.clone(),
-            span: value.span.map(RunSpan::from),
+            span: value.span,
             location: CallLocation::from(
                 &filament_semantic_value::location::ExpressionLocation::root(value.origin.clone()),
             ),

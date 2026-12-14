@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The shared canonical body of a deterministic or randomized scheduler entry.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::timed::{charge_work, reserve_storage};
 use super::*;
 use crate::ProbabilisticSchedulerChoice;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 
 #[derive(Deserialize, Serialize)]
@@ -40,6 +40,23 @@ pub(crate) fn read_scheduler_choice(
     cancel: &Cancel,
     accounting: (&mut filament_exact::Meter, &mut u64),
 ) -> Result<ProbabilisticSchedulerChoice, ProbabilityDocumentError> {
+    read_using(bytes, limits, cancel, accounting, |bytes, _| {
+        crate::ProductAction::parse(bytes)
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))
+    })
+}
+
+#[implements("FSpec-FR-412-AC-29")]
+pub(super) fn read_using(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    accounting: (&mut filament_exact::Meter, &mut u64),
+    action: impl Fn(
+        &[u8],
+        ProbabilityDocumentLimits,
+    ) -> Result<crate::ProductAction, ProbabilityDocumentError>,
+) -> Result<ProbabilisticSchedulerChoice, ProbabilityDocumentError> {
     let (meter, storage) = accounting;
     charge_work(meter, cancel, 1)?;
     reserve_storage(storage, bytes.len(), limits)?;
@@ -51,10 +68,11 @@ pub(crate) fn read_scheduler_choice(
     {
         return Err(ProbabilityDocumentError::Noncanonical);
     }
-    if matches!(parsed.root().node(), filament_canonical::Node::Array(_)) {
-        return crate::ProductAction::parse(bytes)
-            .map(ProbabilisticSchedulerChoice::Deterministic)
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"));
+    if !matches!(
+        parsed.root().get("type").map(|node| node.node()),
+        Some(filament_canonical::Node::String("randomized"))
+    ) {
+        return action(bytes, limits).map(ProbabilisticSchedulerChoice::Deterministic);
     }
     let wire: Randomized = serde_json::from_slice(bytes)
         .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
@@ -73,8 +91,7 @@ pub(crate) fn read_scheduler_choice(
     let mut total = rational(0);
     for row in wire.choices {
         charge_work(meter, cancel, 1)?;
-        let action = crate::ProductAction::parse(row.choice.get().as_bytes())
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+        let action = action(row.choice.get().as_bytes(), limits)?;
         let weight = ratio(row.probability, limits.scalar_bits, meter, cancel)?;
         reserve_storage(
             storage,
@@ -117,18 +134,34 @@ pub fn write_scheduler_choice(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let bytes = write_using(choice, limits, cancel, |action, _| {
+        action
+            .to_bytes()
+            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))
+    })?;
+    let mut meter = limits.accounting_meter(cancel);
+    read_scheduler_choice(&bytes, limits, cancel, (&mut meter, &mut 0))?;
+    Ok(bytes)
+}
+
+#[implements("FSpec-FR-412-AC-29")]
+pub(super) fn write_using(
+    choice: &ProbabilisticSchedulerChoice,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    action_bytes: impl Fn(
+        &crate::ProductAction,
+        ProbabilityDocumentLimits,
+    ) -> Result<Vec<u8>, ProbabilityDocumentError>,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
     poll(cancel)?;
     let bytes = match choice {
-        ProbabilisticSchedulerChoice::Deterministic(action) => action
-            .to_bytes()
-            .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
+        ProbabilisticSchedulerChoice::Deterministic(action) => action_bytes(action, limits)?,
         ProbabilisticSchedulerChoice::Randomized(distribution) => {
             let mut choices = Vec::with_capacity(distribution.len());
             for (action, weight) in distribution {
                 poll(cancel)?;
-                let action = action
-                    .to_bytes()
-                    .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+                let action = action_bytes(action, limits)?;
                 let action = String::from_utf8(action)
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
                 choices.push(Alternative {
@@ -149,8 +182,6 @@ pub fn write_scheduler_choice(
             )?
         }
     };
-    let mut meter = limits.accounting_meter(cancel);
-    read_scheduler_choice(&bytes, limits, cancel, (&mut meter, &mut 0))?;
     Ok(bytes)
 }
 

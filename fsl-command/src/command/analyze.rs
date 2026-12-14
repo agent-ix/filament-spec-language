@@ -27,6 +27,7 @@ use ix_trace_rs::implements;
 
 use crate::replay_request::RequestDefect;
 use deadline::with_deadline;
+use execution::normalize_then_bind;
 
 use super::limits::CommandLimits;
 use super::settle::Settle;
@@ -400,6 +401,7 @@ pub struct AnalyzeInput {
     pub certification_override: Option<CertificationPolicy>,
     /// The optional request-supplied integer-division law.
     integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    request: Vec<u8>,
 }
 
 impl PreparedAnalyze {
@@ -464,6 +466,7 @@ struct PackageSelection {
     certification_override: Option<CertificationPolicy>,
     boundary: Option<String>,
     diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
+    request: Vec<u8>,
 }
 
 /// FR-531 "Denial is its own typed refusal": a denied identity join names the
@@ -549,6 +552,7 @@ fn run_package_with<R>(
         certification_override,
         boundary: _,
         diagnostics: _,
+        request,
     } = selection;
     let AdmittedHandoff {
         package: admitted,
@@ -612,7 +616,7 @@ fn run_package_with<R>(
         engines: &engines,
         limits,
         budget,
-        certification: certification_from_profile_selections(
+        certification: CertificationPolicy::for_assurance_selections(
             certification_override,
             &admitted.lock().profile_selections,
         ),
@@ -625,7 +629,7 @@ fn run_package_with<R>(
                 result
                     .map_err(|failure| package_run_cause(failure, package.package().name()))
                     .and_then(|settled| {
-                        execution::normalize_then_bind(settled, operation, &items, &documents)
+                        normalize_then_bind(settled, operation, &items, &documents, &request)
                             .map_err(document_cause)
                     })
             }),
@@ -640,7 +644,7 @@ fn run_package_with<R>(
                 ),
                 documents: &documents,
                 limits,
-                effective_certification: certification_from_profile_selections(
+                effective_certification: CertificationPolicy::for_assurance_selections(
                     certification_override,
                     &admitted.lock().profile_selections,
                 ),
@@ -664,7 +668,7 @@ fn run_package_with<R>(
 }
 
 #[implements("FR-620-AC-21")]
-fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
+pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
         PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
@@ -1144,6 +1148,7 @@ fn read<'d>(
             certification_override: certification,
             boundary: request.boundary,
             diagnostics: request.diagnostics,
+            request: bytes.to_vec(),
         })));
     }
     let integer_division = request_integer_division(request.integer_division.take())?;
@@ -1204,6 +1209,7 @@ fn read<'d>(
             source_observation,
             boundary: request.boundary,
             diagnostics: request.diagnostics,
+            request: bytes.to_vec(),
         }),
         intake,
     ))
@@ -1506,99 +1512,6 @@ pub(super) fn read_certification_override(
             "require_certified",
             "require_certified must be a boolean",
         )),
-    }
-}
-
-/// The explicit request policy wins; otherwise the checked assurance role
-/// chooses the default.
-#[implements("FR-1052-AC-17")]
-pub(super) fn certification_from_profile_selections(
-    requested: Option<CertificationPolicy>,
-    selections: &[filament_contract_model::CheckedSelection],
-) -> CertificationPolicy {
-    certification_for_profile(
-        requested,
-        selections.iter().any(|selection| {
-            selection.role == filament_contract_model::CheckedSelectionRole::AssuranceProfile
-                && selection.definition.authority.as_ref() == "agent-ix"
-                && selection.definition.identity.as_ref()
-                    == fsl_semantics::check::AssuranceProfile::Certified.identity()
-        }),
-    )
-}
-
-/// Apply the request override or derive its default from the checked source.
-pub(super) fn certification_for_profile(
-    requested: Option<CertificationPolicy>,
-    profile_selected: bool,
-) -> CertificationPolicy {
-    requested.unwrap_or(if profile_selected {
-        CertificationPolicy::RequireCertified
-    } else {
-        CertificationPolicy::AdmitAny
-    })
-}
-
-#[cfg(test)]
-mod assurance_profile_policy_tests {
-    use super::{certification_for_profile, certification_from_profile_selections};
-    use filament_contract_model::{CheckedArtifactRef, CheckedSelection, CheckedSelectionRole};
-    use fsl_replay::CertificationPolicy;
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("TC-3240", "FR-1052-AC-17")]
-    fn profile_default_respects_explicit_overrides_and_exact_lock_identity() {
-        let selected = CheckedSelection {
-            role: CheckedSelectionRole::AssuranceProfile,
-            definition: CheckedArtifactRef {
-                authority: "agent-ix".into(),
-                identity: "filament.assurance.certified/v1".into(),
-            },
-        };
-        let other_authority = CheckedSelection {
-            definition: CheckedArtifactRef {
-                authority: "other".into(),
-                identity: "filament.assurance.certified/v1".into(),
-            },
-            ..selected.clone()
-        };
-        let other_identity = CheckedSelection {
-            definition: CheckedArtifactRef {
-                authority: "agent-ix".into(),
-                identity: "filament.assurance.other/v1".into(),
-            },
-            ..selected.clone()
-        };
-
-        assert_eq!(
-            certification_from_profile_selections(None, std::slice::from_ref(&selected)),
-            CertificationPolicy::RequireCertified
-        );
-        assert_eq!(
-            certification_from_profile_selections(
-                Some(CertificationPolicy::AdmitAny),
-                std::slice::from_ref(&selected)
-            ),
-            CertificationPolicy::AdmitAny
-        );
-        assert_eq!(
-            certification_from_profile_selections(
-                Some(CertificationPolicy::RequireCertified),
-                std::slice::from_ref(&selected)
-            ),
-            CertificationPolicy::RequireCertified
-        );
-        for non_profile in [&other_authority, &other_identity] {
-            assert_eq!(
-                certification_from_profile_selections(None, std::slice::from_ref(non_profile)),
-                CertificationPolicy::AdmitAny
-            );
-        }
-        assert_eq!(
-            certification_for_profile(None, false),
-            CertificationPolicy::AdmitAny
-        );
     }
 }
 
@@ -1971,7 +1884,7 @@ pub(super) fn apply_certification_override(
 #[implements("FR-964-AC-4")]
 pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) -> Result<Engines> {
     let linked = match options.engine_set {
-        EngineSet::Linked => Engines::fsl().map_err(|_| RunCause::AnalyzeFault)?,
+        EngineSet::Linked => crate::linked::linked_engines().map_err(|_| RunCause::AnalyzeFault)?,
         EngineSet::Empty => Engines::default(),
     };
     let mut engines = linked.under(*options);
@@ -2107,8 +2020,10 @@ fn run_input_with<R>(
         source_observation,
         boundary: _,
         diagnostics: _,
+        request,
     } = input;
     let routed = RoutedItems {
+        request,
         documents,
         subject,
         memory,
@@ -2184,6 +2099,7 @@ pub(super) struct RoutedItems {
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// The caller-selected source observation identity for function replay.
     pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
+    pub request: Vec<u8>,
 }
 
 /// The FR-620 settlement of `routed` over the compiled `package`: each item
@@ -2603,8 +2519,8 @@ fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
     }
 }
 
-/// The outcome of [`settle_over_admitted_package`].
-enum AdmittedAttempt<R> {
+/// The outcome of [`over_admitted_package`].
+pub(super) enum AdmittedAttempt<R> {
     /// The package settlement ran to its outcome.
     Settled(Result<R>),
     /// The package has no complete read-back or its forms do not cover the
@@ -2631,13 +2547,67 @@ fn settle_over_admitted_package<R>(
     settle: &Settle<'_>,
     visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
 ) -> AdmittedAttempt<R> {
-    let Some(read) = super::settle::admitted_read_of(
+    over_admitted_package(
         package,
-        selections,
         packages,
-        routed.limits,
-        settle.cancel,
-    ) else {
+        catalog,
+        routed,
+        settle,
+        super::settle::admitted_read_of(
+            package,
+            selections,
+            packages,
+            routed.limits,
+            settle.cancel,
+        ),
+        |run, protocol_ordinals| {
+            let name = run.package.package().name().to_owned();
+            let settled =
+                with_admitted_package_analyze(run, settle.negotiate, settle.cancel, |admitted| {
+                    let visit = visit.take().expect("the visitor runs once");
+                    visit(admitted.map_settlement(|result| {
+                        let mut settled =
+                            result.map_err(|failure| package_run_cause(failure, &name))?;
+                        settled
+                            .bind_effect_decisions(
+                                routed.items.as_deref().unwrap_or_default(),
+                                &routed.documents,
+                            )
+                            .map_err(document_cause)?;
+                        settled.bind_run(&routed.request).map_err(document_cause)?;
+                        Ok(settled)
+                    }))
+                });
+            match settled {
+                Ok(value) => AdmittedAttempt::Settled(Ok(value)),
+                Err(failure) if admitted_forms_do_not_cover(&failure) => {
+                    AdmittedAttempt::Fallback(protocol_ordinals)
+                }
+                Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),
+            }
+        },
+    )
+}
+
+/// The package run of `routed` over `read`, the strict read-back of
+/// `package`'s own emission, with one native allowance and the request's
+/// subject, documents, items and certification; `run` decides it. A read-back
+/// the package route cannot make, or a loop proof it cannot project, is a
+/// [`AdmittedAttempt::Fallback`] its caller decides.
+#[implements("FR-940-AC-65", "FR-644-AC-35")]
+pub(super) fn over_admitted_package<R>(
+    package: &fsl_package::CheckedPackage,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    routed: &RoutedItems,
+    settle: &Settle<'_>,
+    read: Option<fsl_package::AdmittedPackageRead<'_>>,
+    run: impl FnOnce(
+        PackageRun<'_>,
+        std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>>,
+    ) -> AdmittedAttempt<R>,
+) -> AdmittedAttempt<R> {
+    let Some(read) = read else {
         return AdmittedAttempt::Fallback(std::collections::BTreeMap::new());
     };
     let protocol_ordinals = source_protocol_control_ordinals(package, &read);
@@ -2663,49 +2633,31 @@ fn settle_over_admitted_package<R>(
     }
     let subject = routed.subject.clone();
     let binding = subject.binding(packages, &routed.documents);
-    let run = PackageRun {
-        package: &bare,
-        package_bytes: read.canonical_bytes(),
-        supply: fsl_replay::HandoffSupply {
-            dependencies: supply.dependencies(),
-            identities: supply.identity_bytes(),
-            equality: Some(&equality),
-            definition_catalog: catalog,
+    run(
+        PackageRun {
+            package: &bare,
+            package_bytes: read.canonical_bytes(),
+            supply: fsl_replay::HandoffSupply {
+                dependencies: supply.dependencies(),
+                identities: supply.identity_bytes(),
+                equality: Some(&equality),
+                definition_catalog: catalog,
+            },
+            subject,
+            binding,
+            items: routed.items.as_deref(),
+            engines: settle.engines,
+            limits: routed.limits,
+            budget,
+            certification: CertificationPolicy::for_profile_selected(
+                routed.certification,
+                package.checker_record().assurance_profile_selected(),
+            ),
+            invocation: routed.invocation.clone(),
+            source_observation: routed.source_observation.clone(),
         },
-        subject,
-        binding,
-        items: routed.items.as_deref(),
-        engines: settle.engines,
-        limits: routed.limits,
-        budget,
-        certification: certification_for_profile(
-            routed.certification,
-            package.checker_record().assurance_profile_selected(),
-        ),
-        invocation: routed.invocation.clone(),
-        source_observation: routed.source_observation.clone(),
-    };
-    let name = bare.package().name().to_owned();
-    let settled = with_admitted_package_analyze(run, settle.negotiate, settle.cancel, |admitted| {
-        let visit = visit.take().expect("the visitor runs once");
-        visit(admitted.map_settlement(|result| {
-            let mut settled = result.map_err(|failure| package_run_cause(failure, &name))?;
-            settled
-                .bind_effect_decisions(
-                    routed.items.as_deref().unwrap_or_default(),
-                    &routed.documents,
-                )
-                .map_err(document_cause)?;
-            Ok(settled)
-        }))
-    });
-    match settled {
-        Ok(value) => AdmittedAttempt::Settled(Ok(value)),
-        Err(failure) if admitted_forms_do_not_cover(&failure) => {
-            AdmittedAttempt::Fallback(protocol_ordinals)
-        }
-        Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),
-    }
+        protocol_ordinals,
+    )
 }
 
 /// Build the source-keyed ordinal map from the exact admitted package that
@@ -2944,7 +2896,7 @@ fn with_settled_items<'u, R>(
         items: resolved,
         engines: settle.engines,
         limits: routed.limits,
-        certification: certification_for_profile(
+        certification: CertificationPolicy::for_profile_selected(
             routed.certification,
             package.checker_record().assurance_profile_selected(),
         ),
@@ -2962,6 +2914,7 @@ fn with_settled_items<'u, R>(
                 &routed.documents,
             )
             .map_err(document_cause)?;
+        settled.bind_run(&routed.request).map_err(document_cause)?;
         return Ok(visit(AdmittedAnalyze::completed(&registry, settled)));
     }
     with_deadline(settle.cancel, remaining, || {
@@ -2979,6 +2932,7 @@ fn with_settled_items<'u, R>(
                             &routed.documents,
                         )
                         .map_err(document_cause)?;
+                    settled.bind_run(&routed.request).map_err(document_cause)?;
                     Ok(settled)
                 }))
             },
@@ -3719,13 +3673,13 @@ pub(super) fn analyze_limits(
     deadline_ms: Option<u64>,
 ) -> AnalyzeLimits {
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut accounting = fsl_replay::AccountingLimits(limits.accounting);
+    let mut accounting = fsl_replay::AccountingLimits(limits.subject.meter);
     for (setting, bound) in request.accounting.entries() {
         accounting.set_bound(setting, bound);
     }
-    limits.accounting = accounting.0;
-    limits.observation = request.observation.resolve();
-    limits.normalization = request.normalization.resolve();
+    limits.subject.meter = accounting.0;
+    limits.subject.observation = request.observation.resolve();
+    limits.subject.normalization = request.normalization.resolve();
     limits.deadline = deadline_ms.map_or(DeadlineSupply::Unbounded, DeadlineSupply::Milliseconds);
     limits
 }

@@ -102,7 +102,12 @@ fn checked() -> ring_queue::Checked {
     )
     .expect("actual native selected model")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&context, text, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_form(
+            &context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
     })
     .expect("actual imported requires/ensures parse");
     let graph = fsl_semantics::PackageDeclarations::assemble(

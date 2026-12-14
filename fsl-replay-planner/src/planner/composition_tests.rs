@@ -18,15 +18,15 @@ use super::tests::{
     settled, slot, weak_each, PACKAGE,
 };
 use super::*;
+use filament_exact::NodeKey;
+use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
+use fsl_foundation::RequestIndex;
 use fsl_replay_base::outcome::label::ItemLabel;
-use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome, ProofBasis,
     TerminalValue,
 };
-use filament_exact::NodeKey;
-use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
-use fsl_foundation::RequestIndex;
+use fsl_replay_settle::TerminalRecord;
 
 const PRODUCER: &str = "producer@1";
 const CONSUMER: &str = "consumer@1";
@@ -71,6 +71,12 @@ fn sends() -> ItemKey {
     guarantee_key(PRODUCER, "Sends", &[weak_each()])
 }
 
+/// The producer's own component guarantee: not the clause the consumer's
+/// premises name, so those premises are discharged from the pool.
+fn emits() -> ItemKey {
+    guarantee_key(PRODUCER, "Emits", &[weak_each()])
+}
+
 fn done() -> ItemKey {
     guarantee_key(CONSUMER, "Done", &[])
 }
@@ -107,6 +113,13 @@ fn pool_slot(
 }
 
 fn composition_shell(slots: Vec<DerivedSlot>) -> PlannerDeclaration {
+    // Every component package declares no `pre` or `post` clause.
+    let contracts = slots
+        .iter()
+        .enumerate()
+        .filter(|(_, derived)| derived.role == SlotRole::ComponentGuarantee)
+        .map(|(index, _)| (index, Vec::new()))
+        .collect();
     PlannerDeclaration {
         original_requests: Default::default(),
         public_original_requests: Default::default(),
@@ -129,6 +142,7 @@ fn composition_shell(slots: Vec<DerivedSlot>) -> PlannerDeclaration {
         slots,
         supplies: vec![weak_each()],
         mismatch: None,
+        contracts,
     }
 }
 
@@ -141,7 +155,7 @@ pub(super) fn declaration() -> PlannerDeclaration {
     composition_shell(vec![
         slot(
             SlotRole::ComponentGuarantee,
-            SlotKey::Item(sends()),
+            SlotKey::Item(emits()),
             SlotBacking::Item,
             0,
         ),
@@ -219,6 +233,7 @@ pub(super) fn request(declaration: &PlannerDeclaration, pool: &[ItemKey]) -> Val
         "package": PACKAGE,
         "item": {"role": "composition", "node": node_key_json(&declaration.node)},
         "slots": slots,
+        "documents": [],
         "guarantees": guarantees,
     })
 }
@@ -311,6 +326,7 @@ pub(super) fn selected_cycle_request(
         "package": &declaration.package,
         "item": {"role": "composition", "node": node_key_json(&declaration.node)},
         "slots": slots,
+        "documents": [],
         "guarantees": guarantees,
     })
 }
@@ -331,20 +347,32 @@ pub(super) fn cycle_candidate(key: &ItemKey, index: usize, result: &str) -> Valu
     json!({"request": item_json(key, index), "result": entry})
 }
 
-fn refuted_cycle_candidate(key: &ItemKey, index: usize, transcript: usize) -> Value {
+/// An FR-331 `counterexamples` entry carrying an FR-364 model-arm bad
+/// prefix: a reachable safety violation, a real counterexample on the shared
+/// subject (FSpec FR-176 "Failed component check"). `position` tells entries
+/// apart.
+pub(super) fn safety_counterexamples(index: usize, position: usize) -> Value {
+    json!({
+        "request_index": index,
+        "backend": "en-1",
+        "counterexample": {
+            "trace": "model", "kind": "formula", "initial_state": 0,
+            "prefix": [], "loop": [], "over_binding": null, "interval": null,
+            "fairness": [], "trace_position": position,
+        },
+    })
+}
+
+fn refuted_cycle_candidate(key: &ItemKey, index: usize, position: usize) -> Value {
     let entry = entry_of(
         key,
         index,
-        json!({"result": "refuted", "counterexample": transcript}),
+        json!({"result": "refuted", "counterexample": position}),
     );
     json!({
         "request": item_json(key, index),
         "result": entry,
-        "counterexamples": {
-            "request_index": index,
-            "backend": "verus",
-            "transcript": transcript,
-        },
+        "counterexamples": safety_counterexamples(index, position),
     })
 }
 
@@ -697,15 +725,16 @@ fn a_cyclic_round_refutation_wins_and_keeps_the_lowest_slot_counterexample() {
     assert_eq!(result.value, PlannerValue::Refuted);
     let wire = result.to_wire().expect("planner result");
     assert_eq!(wire["basis"], "decisive-counterexample");
+    assert_eq!(wire["counterexamples"]["counterexample"]["trace_position"], 21);
     let group = &wire["discharge"]["iterations"][0];
     assert_eq!(group["rounds"].as_array().unwrap().len(), 1);
     assert_eq!(group["rounds"][0]["results"][0]["slot"], 0);
     assert_eq!(
-        group["rounds"][0]["results"][0]["counterexamples"]["transcript"],
+        group["rounds"][0]["results"][0]["counterexamples"]["counterexample"]["trace_position"],
         21
     );
     assert_eq!(
-        group["rounds"][0]["results"][1]["counterexamples"]["transcript"],
+        group["rounds"][0]["results"][1]["counterexamples"]["counterexample"]["trace_position"],
         22
     );
     let SlotKey::Item(first) = &component_slots[0].1.key else {

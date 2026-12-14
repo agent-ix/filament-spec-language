@@ -81,6 +81,15 @@ limit names how to raise it, is FSpec's (ADR-030 D-1; FSpec FR-460 and
 FR-461). This requirement specifies how FSL's
 compiler, readers and engines carry it.
 
+### Resolved limit views
+
+The resolved bounds of one resource group SHALL have one declared data type
+shared by its callers and engines. An envelope may combine that type with
+other groups, but SHALL NOT copy its members or keep a positional array with
+the same bounds. Its defaults and setting-name mapping SHALL come from the
+shared type. Request overlays and independently checked resource allowances
+remain distinct from a resolved view.
+
 ## Setting names
 
 A setting name follows FSpec FR-461's naming rule. The table is the set of
@@ -206,6 +215,43 @@ ownership allowance of `i2.native_join_storage`. The FR-517 handoff request's
 `native_join` member states the same two ceilings; its work and storage are the
 values of `i2.work_units` and `i2.native_join_storage` respectively, and the
 request's configuration supplies them under those names.
+
+That `NativeJoinBudget` is the one authority for I2 native-join work and
+logical storage. It is configured from `i2.work_units` and
+`i2.native_join_storage`, it alone counts their charges, and every reported
+I2 native-join bound, consumed count and attempted count is read from it. The
+shared item `Budget` of FR-255 Behavior 1 holds no row for either setting: its
+bound and consumed reads return none for them, and a charge naming one is
+refused as a setting the budget does not hold, never as a reached limit. The
+setting ids and their refusal names are unchanged.
+
+For a native operation, the measured need for a resource is the cumulative
+charge on that pass's `NativeJoinBudget` through the operation with ample
+allowances. Hold the input fixed, fund earlier stages and leave the other
+limits sufficient. The operation succeeds at its measured need. One unit
+below a positive need the native budget denies the charge, naming the setting
+and configured bound. A refusal in an earlier stage gives no evidence about
+this boundary.
+
+The following routes use the caller's `i2.work_units` and
+`i2.native_join_storage` for native joins.
+
+- Package `run` and `call` settlement report `stage_limit_exceeded` naming
+  the setting on denial.
+- Package `analyze` admission reports `stage_limit_exceeded` naming the
+  setting. A denied engine read settles the item as `incomplete` with a
+  `limit-reached` diagnostic.
+- Source `analyze` applies the limits to the emitted package's read-back
+  and settlement when the source is eligible for admitted-package execution.
+- A value synthesis uses one allowance through checked-package admission,
+  witness construction and the supply join. A denied supply join refuses
+  the synthesis request.
+
+Replay re-reads take the run's two bounds from the replay request's
+`stage_limits` and settle as FR-255-AC-58 states. The checked compile
+handoff takes its work and storage bounds from the request's
+`handoff.native_join` members (FR-255-AC-16) and refuses the compile
+naming the denied setting.
 
 `V2ReadLimits.storage` is a required field with no `Default`. The published
 table default 16777216 applies only where the outer configuration (the compile
@@ -452,7 +498,7 @@ it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnos
 `library.dependency_edges`, `library.artifact_bytes`,
 `library.single_artifact_bytes`, `intake.input_bytes`,
 `monitor.max_window_values`, `monitor.retained_positions`,
-`monitor.retained_identities`, `monitor.preparation_work_units`, and
+`monitor.retained_identities`, `progress.covered_positions`, `monitor.preparation_work_units`, and
 `monitor.preparation_storage`. It SHALL also accept `monitor.max_activations`
 if and only if the request has `target`; a present target requires an
 effective value for that setting. Without a target, an explicit
@@ -855,7 +901,7 @@ these names through the same operand grammar as the stage settings
     or setting. No route SHALL ignore one. This holds for the `synthesis`,
     `model_based_test`, `refinement_transfer`, monitor, replay, `call`,
     `clause`, `tl_lowering`, items, verification-plan, compile, export,
-    export-evidence, `version` and `check` routes. A member the route never
+    export-evidence and `check` routes. A member the route never
     reads SHALL be refused. A member the route applies SHALL reach every part
     of the run that reads it. Only compile and export write the file an
     `output` override names, so every other route SHALL refuse that override.
@@ -904,8 +950,8 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-33 | A synthesis run given a clocks override both by its request and by its caller, and any run given one `--limit` setting twice, are refused before work starts. A `native-replay/1` run given a clocks override or an output override is refused `invalid-request` naming it. | Test |
 | FR-255-AC-34 | A synthesis request whose own accounting gives `work_units` 1, run with the caller override `accounting.work_units=1000000`, runs under 1000000 and does not stop on `work_units`; the same request with the caller naming only `accounting.value_occurrences` keeps `work_units` 1 and settles `incomplete` naming it. A `native-replay/1` run whose request's `stage_limits` gives `s1.tokens` 1, run with the caller setting `s1.tokens` at its published default 100000, runs under 100000. | Test |
 | FR-255-AC-35 | A `synthesis` request and a direct `model_based_test` request that each carry a non-empty `clocks` member are refused `invalid-request` naming `clocks`, exit 20; each request without the member, run with a caller `clocks` override, is refused the same way. A `clause` run over a selected package and an export, each given a `clocks` override, are refused naming `clocks`. | Test |
-| FR-255-AC-36 | Given a caller `output` override naming a new path, each of these runs is refused `invalid-request` naming `output`, exit 20, and no file exists at the path afterwards: `synthesis`, `model_based_test`, `refinement_transfer`, monitor, `native-replay/1`, `call` and `clause` (each from source and from a package), `tl_lowering`, an items run with a clause selection, an items run with only a `value_invariants` selection, a verification-plan run, `version` and `check`. | Test |
-| FR-255-AC-37 | A `call` run from source and a `clause` run from source, each given the caller setting `export.output_bytes` 1, are refused `invalid-request` naming `export.output_bytes`, exit 20. A `call` run over a package and a synthesis over a package, each given `s1.tokens` 1, are refused naming `s1.tokens`, since neither reads source text. A `version` run given any override member is refused naming it. | Test |
+| FR-255-AC-36 | Given a caller `output` override naming a new path, each of these runs is refused `invalid-request` naming `output`, exit 20, and no file exists at the path afterwards: `synthesis`, `model_based_test`, `refinement_transfer`, monitor, `native-replay/1`, `call` and `clause` (each from source and from a package), `tl_lowering`, an items run with a clause selection, an items run with only a `value_invariants` selection, a verification-plan run and `check`. | Test |
+| FR-255-AC-37 | A `call` run from source and a `clause` run from source, each given the caller setting `export.output_bytes` 1, are refused `invalid-request` naming `export.output_bytes`, exit 20. A `call` run over a package and a synthesis over a package, each given `s1.tokens` 1, are refused naming `s1.tokens`, since neither reads source text. | Test |
 | FR-255-AC-38 | An export and an export-evidence run, each given the caller override `accounting.work_units=5`, and a compile given `accounting.work_units=5` or an observation setting, are refused `invalid-request` naming the counter or setting. A `check` run given a `clocks` override or an accounting counter is refused naming it; given `s1.tokens` 1 over a source of more than one token, it either stops at that bound or is refused naming `s1.tokens`, and never reports the source as checked. | Test |
 | FR-255-AC-39 | A `clause` run over a selected package, given the caller setting `observation.input_bytes` one byte below the length of its observation file, stops at that bound naming `observation.input_bytes`, as the same run from source does. | Test |
 | FR-255-AC-40 | A deadlock-freedom analyze item over a model subject, decided by EN-1, run with `analysis.retained_bytes=1`, stops before it stores its first state, with `LimitReached{limit: retained_bytes, value: 1, setting: analysis.retained_bytes}`. The same item with no setting settles as it does at the published default. | Test |
@@ -929,6 +975,13 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-58 | If a replay re-read exhausts an `i2.*` budget, then the system shall settle the item `inconclusive` `replay_refused` naming the setting (such as `i2.work_units`), its configured bound and the attempted count, and shall not report the bare code `stage_limit_exceeded` alone (QSL-4020). | Test |
 | FR-255-AC-59 | The settings operation lists `export_evidence.max_wall_time`, `export_evidence.max_memory`, `export_evidence.max_output` and `export_evidence.max_artifact` with defaults 120, 2147483648, 4194304 and 16777216; an `export_evidence` run given each of them applies it and a run of every other route, the ordinary export included, given one is refused `invalid-request` naming it, exit 20; a `native-replay/1` request, `analyze` and `monitor` refuse them as unavailable settings. | Test (TC-2872) |
 | FR-255-AC-60 | The settings operation lists `generate.output_bytes=16777216` and `generate.work_units=16777216`; a native-generate run applies each limit, reports its setting and exact bound when reached, and the `generate.work_units` counter charges one unit per dispatched item-target call. Each setting is available to `generate` and refused as unavailable by unrelated operation limits. | Test |
+| FR-255-AC-61 | The caller's EN-6 `zone_check` limits and the zone search request use the same declared `ZoneCheckLimits`, whose four fields default to FR-239-AC-7's bounds from the setting table. | Test |
+| FR-255-AC-62 | A monitor caller sets `progress.covered_positions` to 2 and runs FR-993-AC-3's third fingerprinted sample. Batch monitoring returns its original progress-limit result naming `progress.covered_positions` with bound 2. A stepping session that already holds two fingerprints refuses the progress assertion that would cover a third and retains that ledger unchanged, including after a clause has settled. The command's resolved monitor limits carry the caller's 2 into the shared carried-clause limit view; absent the setting they carry its published default. | Test |
+| FR-255-AC-63 | An analyze request, a supplied-trace replay and a model simulation request carry the five resolved model-subject limits (normalization, observation, per-expansion candidates, evaluation meter and emission) as one declared `SubjectRunLimits`. A caller that sets a distinct value in each of the five sees all five unchanged in the limits the supplied-trace replay runs under. | Test |
+| FR-255-AC-64 | An analyze caller that sets `zone_check.max_symbolic_states`, `zone_check.max_symbolic_transitions`, `zone_check.max_automaton_states` and `zone_check.max_zone_bytes` to four distinct non-default values has all four reach the zone search limits unchanged. | Test |
+| FR-255-AC-65 | Setting a `model_check.*` value changes none of the four `zone_check` limits the zone search receives. | Test |
+| FR-255-AC-66 | For each native operation above, the system enforces the route's measured work and storage boundaries through its `NativeJoinBudget` alone, with no corresponding charge or size admission in the shared item `Budget`. | Test |
+| FR-255-AC-67 | When a package recording's original result is read back one unit below its measured storage need, the system reports the denial with `i2.native_join_storage`, its configured bound and a positive consumed storage count from that read-back's `NativeJoinBudget`. | Test |
 
 ## Status
 

@@ -115,10 +115,8 @@ fn stack_safe_window_deep() {
             snapshot,
         )]);
         let simulation = ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::fixture(),
             input: ModelCheckInput::source(&package),
             packages: &packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &snapshots,
             initial: vec![DocumentRef {
                 authority: "test".to_owned(),
@@ -131,11 +129,15 @@ fn stack_safe_window_deep() {
                 },
                 keys: vec!["c".to_owned()],
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: METER,
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            meter: METER,
         };
         let claim = crate::claims::claim_ref(package.checker_record(), "Probe");
         let outcome = check_statistical(

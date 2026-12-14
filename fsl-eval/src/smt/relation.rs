@@ -22,6 +22,7 @@ use std::rc::Rc;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::Value;
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 
 use crate::simulation::model::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 use crate::smt::expression::{Reader, Sym, Views};
@@ -37,17 +38,19 @@ pub(crate) struct Application<'s, 'a> {
 }
 
 /// Refuse `parameter-domain` for the first parameter, in object, operation
-/// and parameter order, or declared result, that has no finite domain.
+/// and parameter order, or declared result, that is not enumerated: it has no
+/// finite domain, or more values than FR-120 enumerates.
 ///
 /// # Errors
 ///
 /// [`Refusal::ParameterDomain`] naming the operation and the
 /// parameter, or `result`.
+#[implements("FR-315-AC-63")]
 pub(crate) fn check_domains(subject: &SymbolicSubject<'_>) -> Result<(), SmtEncodingRefusal> {
     for object in &subject.objects {
         for operation in &object.operations {
             for ((name, _), domain) in operation.parameters.iter().zip(&operation.domains) {
-                if matches!(domain, ParameterValues::Unbounded) {
+                if !is_enumerated(domain) {
                     return Err(Refusal::ParameterDomain {
                         operation: operation.name.clone(),
                         parameter: name.clone(),
@@ -55,19 +58,27 @@ pub(crate) fn check_domains(subject: &SymbolicSubject<'_>) -> Result<(), SmtEnco
                     .into());
                 }
             }
-            if let ResultValues::Declared(
-                ParameterValues::Unbounded | ParameterValues::TooMany(_),
-            ) = &operation.result
-            {
-                return Err(Refusal::ParameterDomain {
-                    operation: operation.name.clone(),
-                    parameter: "result".to_owned(),
+            if let ResultValues::Declared(domain) = &operation.result {
+                if !is_enumerated(domain) {
+                    return Err(Refusal::ParameterDomain {
+                        operation: operation.name.clone(),
+                        parameter: "result".to_owned(),
+                    }
+                    .into());
                 }
-                .into());
             }
         }
     }
     Ok(())
+}
+
+/// Whether `domain` is enumerated: its values are listed, not unbounded or
+/// more than FR-120 enumerates. The one place a domain is decided.
+fn is_enumerated(domain: &ParameterValues) -> bool {
+    match domain {
+        ParameterValues::Values(_) => true,
+        ParameterValues::TooMany(_) | ParameterValues::Unbounded => false,
+    }
 }
 
 /// The applications of one step: receivers times operations times argument

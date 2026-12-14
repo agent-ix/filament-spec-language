@@ -63,7 +63,12 @@ pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> Checked
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&context, text, fsl_cst::SyntaxLimits::default())
+        fsl_forms::parse_clause_form(
+            &context,
+            text,
+            fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
     })
     .expect("the operation clauses parse");
     let checking = CheckingLimits::new(u64::MAX)

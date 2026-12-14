@@ -44,11 +44,7 @@ use fsl_replay_base::shared_wire::{protocol_send_record_wire, protocol_transitio
 pub struct FiniteReplayLimits {
     /// Original effective model identity and checker ceilings.
     pub model_check: ModelCheckLimits,
-    pub accounting: ScalarLimits,
-    pub observation: fsl_semantics::model::observation::ObservationLimits,
-    pub normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    pub expansion: fsl_eval::simulation::model::ExpansionLimits,
-    pub emit: fsl_package_base::EmitLimits,
+    pub subject: fsl_eval::simulation::model::SubjectRunLimits,
     pub replay: fsl_replay_base::bounds::ReplayLimits,
     pub derived_target: Option<QualifiedName>,
 }
@@ -705,14 +701,10 @@ impl<'a> ReplaySubject<'a, '_> {
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: self.limits.expansion,
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
+            limits: self.limits.subject,
         }
     }
 
@@ -841,7 +833,7 @@ impl<'a> ReplaySubject<'a, '_> {
         let formula = Formula {
             required: &required,
             instance: &instance,
-            accounting: self.limits.accounting,
+            accounting: self.limits.subject.meter,
         };
         match SubjectMemory::of(&subject.memory, None, None) {
             SubjectMemory::Sc => replay_steps::<A, _>(
@@ -999,8 +991,6 @@ pub trait FiniteReplayEvaluator {
         >,
         (),
     >;
-
-
 }
 
 /// Admitted package facts and replay supply retained by a finite-replay item.
@@ -1026,14 +1016,10 @@ impl<'a> PackageFiniteReplay<'a> {
         ModelSimulationRequest {
             input: self.package.input(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: self.limits.expansion,
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
+            limits: self.limits.subject,
         }
     }
 
@@ -1046,45 +1032,20 @@ impl<'a> PackageFiniteReplay<'a> {
             .requirements()
             .iter()
             .map(|node| {
-                let key = self
-                    .package
-                    .package()
-                    .node_key(node)
-                    .ok_or(ReplayFault::Broken)?;
-                let temporal = self
-                    .package
-                    .package()
-                    .temporal_subject(node)
-                    .map_err(|_| ReplayFault::Broken)?;
-                let row = temporal.name_row().ok_or_else(|| {
-                    ReplayFault::PackageClause(Box::new(
-                        fsl_eval::simulation::model::PendingClauseForm::Read(
-                            fsl_package::BareClauseRefusal::Pending {
-                                fact: "required-temporal-occurrence",
-                                node: (*node).clone(),
-                            },
-                        ),
-                    ))
-                })?;
-                let occurrence = OccurrenceKey::new(
-                    key,
-                    filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-                );
-                let (clause, _) = self
-                    .package
-                    .temporal_run_clause_with_source(
-                        &occurrence,
-                        filament_semantic_value::checking::CheckingLimits::default().nodes(),
-                    )
-                    .map_err(|error| ReplayFault::PackageClause(Box::new(error)))?;
+                let required = super::recording_input::package_required_clause(self.package, node)
+                    .map_err(|refusal| match refusal {
+                        super::recording_input::RequiredRefusal::Broken => ReplayFault::Broken,
+                        super::recording_input::RequiredRefusal::Form(form) => {
+                            ReplayFault::PackageClause(form)
+                        }
+                    })?;
                 Ok(RequiredClause::Package {
-                    clause: Box::new(clause),
-                    occurrence,
+                    clause: required.clause,
+                    occurrence: required.occurrence,
                 })
             })
             .collect()
     }
-
 }
 
 /// Replay a supplied trace over admitted package facts, keeping analyzer
@@ -1101,7 +1062,9 @@ pub struct PackageReplayFinding<'a> {
 
 /// Evaluate a package trace and return raw native evidence for its owner.
 pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
-    run: &PackageFiniteReplay<'a>, protocol: &str, trace: &SuppliedTrace,
+    run: &PackageFiniteReplay<'a>,
+    protocol: &str,
+    trace: &SuppliedTrace,
 ) -> Result<PackageReplayFinding<'a>, ReplayFault<A::Error>> {
     let input = run.package.input();
     let binding = &run.binding;
@@ -1124,14 +1087,10 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
     let simulation = || ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: limits.expansion,
-        meter: limits.accounting,
-        emit: limits.emit,
+        limits: limits.subject,
     };
     let model = ModelSystem::new(simulation())
         .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
@@ -1140,7 +1099,11 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
         .map_err(ReplayFault::instancing)?
         .into_instances();
     if instances.is_empty() {
-        return Ok(PackageReplayFinding { verdict: ReplayVerdict::NoInitialState, subject: None, required: Vec::new() });
+        return Ok(PackageReplayFinding {
+            verdict: ReplayVerdict::NoInitialState,
+            subject: None,
+            required: Vec::new(),
+        });
     }
     let required = run.required::<A::Error>(&program.form)?;
     let selected = binding
@@ -1178,7 +1141,7 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
         let formula = Formula {
             required: &required,
             instance: &instance,
-            accounting: limits.accounting,
+            accounting: limits.subject.meter,
         };
         let verdict = match SubjectMemory::of(&subject.memory, None, None) {
             SubjectMemory::Sc => {
@@ -1216,11 +1179,18 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
                 furthest = Some(furthest.map_or(position, |held: usize| held.max(position)));
             }
             ReplayVerdict::NoInitialState => {}
-            verdict => return Ok(PackageReplayFinding { verdict, subject: Some(subject), required }),
+            verdict => {
+                return Ok(PackageReplayFinding {
+                    verdict,
+                    subject: Some(subject),
+                    required,
+                })
+            }
         }
     }
     Ok(PackageReplayFinding {
         verdict: furthest.map_or(ReplayVerdict::NoInitialState, ReplayVerdict::StaleStep),
-        subject: None, required,
+        subject: None,
+        required,
     })
 }

@@ -137,6 +137,7 @@ pub(crate) struct StateClauseInput<'a> {
     /// referenced `operation_anchor` body, so two clauses (or anchors) equal
     /// but for the point are distinct nodes.
     pub(crate) execution_point: Option<AcceptedPoint>,
+    pub(crate) imported_operation_position: Option<u64>,
 }
 
 /// Whether `point` is carryable by a `kind` clause whose operation is
@@ -283,6 +284,8 @@ impl Lowering<'_> {
     #[implements(
         "FR-531-AC-65",
         "FR-569-AC-12",
+        "FR-105-AC-20",
+        "FR-105-AC-21",
         "FSpec-FR-610-AC-5",
         "FSpec-FR-804-AC-9"
     )]
@@ -398,6 +401,7 @@ impl Lowering<'_> {
                         clause: clause.kind,
                         execution_point: clause.execution_point.clone(),
                     }),
+                    imported_operation_position: clause.imported_operation_position,
                     ..Operation::plain("filament.op.state.clause")
                 },
                 boolean.clone(),

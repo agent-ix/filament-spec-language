@@ -837,10 +837,8 @@ impl World {
     pub(crate) fn subject(&self) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
-                emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
                 packages: &self.documents.packages,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes: [(
@@ -856,11 +854,15 @@ impl World {
                     })
                 })
                 .collect(),
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: self.extra.max_candidates,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: self.extra.max_candidates,
+                    },
+                    meter: UNLIMITED,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter: UNLIMITED,
             },
             proof_bounds: Vec::new(),
         }
@@ -1324,6 +1326,18 @@ impl World {
         let cancel = Cancel::new();
         let mut request = self.replay_request(&cancel);
         request.max_witness_set = max_witness_set;
+        replay_hyper_trace_tuple(&request, counterexample)
+    }
+
+    /// Replay `counterexample` with replay's `identity.input_bytes` at `input_bytes`.
+    pub(crate) fn replay_under_identity(
+        &self,
+        counterexample: &HyperCounterexample,
+        input_bytes: u64,
+    ) -> Result<ModelTraceSettlement, ReplayRefusal> {
+        let cancel = Cancel::new();
+        let mut request = self.replay_request(&cancel);
+        request.identity.input_bytes = input_bytes;
         replay_hyper_trace_tuple(&request, counterexample)
     }
 

@@ -18,6 +18,8 @@ use fsl_replay::{Certification, OutcomeDocument, RenderLimits};
 use ix_trace_rs::implements;
 use serde::Serialize;
 
+mod result_value_text;
+
 use crate::fault::render as fault;
 use crate::{
     CounterexampleView, ModelCheckStateGraphView, OutcomeView, StateGraphView, TraceView, View,
@@ -293,7 +295,7 @@ fn render_outcome_observed(
 ///
 /// `T` must be canonically encodable so that the JSON form names a transition
 /// by its canonical identity rather than by its `Debug` text.
-pub fn render_view<S, T, F>(
+pub(crate) fn render_view<S, T, F>(
     view: &View<'_, S, T, F>,
     form: RenderForm,
     sources: &RenderSources,
@@ -402,6 +404,7 @@ fn packaged_result_lines(result: &serde_json::Value) -> Result<Vec<String>, Fail
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-865-AC-2")]
 fn outcome_text(
     writer: &mut Writer<'_>,
     document: &OutcomeDocument,
@@ -635,7 +638,13 @@ fn outcome_text(
             .cloned()
             .ok_or_else(|| fault("outcome result is not an object"))?;
         members.remove("kind");
-        let suffix = if members.is_empty() {
+        let value_text = match (kind, members.len(), members.get("value")) {
+            ("completed", 1, Some(value)) => result_value_text::value_text(value),
+            _ => None,
+        };
+        let suffix = if let Some(text) = value_text {
+            format!(" {text}")
+        } else if members.is_empty() {
             String::new()
         } else {
             format!(" {}", canonical_json(&serde_json::Value::Object(members)))
@@ -1747,8 +1756,17 @@ fn trace_dot(writer: &mut Writer<'_>, view: &TraceView<'_>) -> Step {
             writer.unit(|| format!("  n{} -> n{};\n", position.position, position.position + 1))?;
         }
     }
-    if let (Some(last), Some(loop_start)) = (view.positions.last(), view.loop_start) {
+    let represented = view
+        .shape
+        .represented()
+        .and_then(|count| usize::try_from(count).ok());
+    let complete = represented == Some(view.positions.len());
+    if let (Some(last), Some(loop_start), true) = (view.positions.last(), view.loop_start, complete)
+    {
         writer.unit(|| format!("  n{} -> n{};\n", last.position, loop_start))?;
+    } else if !complete {
+        writer
+            .unit(|| String::from("  // truncated: later positions and the loop edge omitted\n"))?;
     }
     writer.unit(|| String::from("}\n"))
 }
@@ -2739,7 +2757,7 @@ mod tests {
         assert!(matches!(failure, StageFailure::Fault(_)));
     }
 
-    #[trace("TC-783", "FR-298-AC-2", "FR-290-AC-4")]
+    #[trace("TC-783", "FR-298-AC-2", "FR-290-AC-4", "FR-1052-AC-18")]
     #[test]
     fn proved_item_text_shows_its_certification_beside_the_verdict_even_with_diagnostics() {
         let text = text_of(&proved_document(), &RenderSources::from_sources([]));

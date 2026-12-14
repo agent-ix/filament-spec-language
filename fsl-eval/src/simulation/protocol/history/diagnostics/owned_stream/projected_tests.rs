@@ -304,7 +304,9 @@ fn consuming_adverse_budget_records_restore_exact_driver_wrapper_and_point() {
                 assert_eq!(record.consumed, 3);
                 assert!(record.next_charge.is_negative());
             }
-            BudgetStop::Cancelled(_) => panic!("late cancellation cannot replace the original"),
+            BudgetStop::Cancelled(_) | BudgetStop::NotHeld(_) => {
+                panic!("late cancellation cannot replace the original")
+            }
         }
         assert_eq!(stream.usage().work_units, 0);
         assert_eq!(stream.usage().retained_bytes, 0);

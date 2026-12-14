@@ -11,11 +11,11 @@ use super::frame::identifier;
 use super::frame_replay::unit_for;
 use super::state_clause_replay;
 use super::*;
-use fsl_replay_spine::spine::{CallOutcome, CallRefusal, OperationName};
+use filament_exact::{Integer, ValueType};
+use fsl_foundation::QualifiedName;
 use fsl_replay_engine::spine::call_site;
 use fsl_replay_spine::spine::call_site::{CallSite, CallSiteRefusal, OperationSite};
-use fsl_foundation::QualifiedName;
-use filament_exact::{Integer, ValueType};
+use fsl_replay_spine::spine::{CallOutcome, CallRefusal, OperationName};
 
 const BANK: &str = "test/bank";
 
@@ -295,7 +295,11 @@ fn bank_site(bank: Bank, unit: &str) -> Result<CallSite<OperationSite>, Box<Call
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "bank.native", unit.as_bytes()),
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new(
+            "fixture".to_owned(),
+            "bank.native",
+            unit.as_bytes(),
+        ),
         &fsl_model_intake::package_input([bank.document().as_slice()])
             .expect("fixture model packages admit"),
         &DependencyInput::default(),
@@ -473,7 +477,11 @@ fn function_site(
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "function.native", unit.as_bytes()),
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new(
+            "fixture".to_owned(),
+            "function.native",
+            unit.as_bytes(),
+        ),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
@@ -977,7 +985,10 @@ fn a_replay_outside_the_precondition_refuses_integer_out_of_domain_and_is_inconc
     let result = state_clause_replay::replay(state_clause_replay::case(unit, "Debited", documents))
         .expect("the replay settles");
     let arm = state_clause_replay::witness_arm(&result);
-    assert_eq!(arm.settlement(), fsl_replay_base::result::WitnessSettlement::Inconclusive);
+    assert_eq!(
+        arm.settlement(),
+        fsl_replay_base::result::WitnessSettlement::Inconclusive
+    );
     assert_eq!(
         arm.category(),
         filament_semantic_value::catalog::Category::Refusal
@@ -1055,10 +1066,8 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
         bytes,
     )]);
     let simulation = ModelSimulationRequest {
-        emit: fsl_package_base::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&package),
         packages: &packages,
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![DocumentRef {
             authority: "test".to_owned(),
@@ -1068,22 +1077,26 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
             population: accounts.clone(),
             keys: vec!["a".to_owned()],
         }],
-        observation: fsl_semantics::model::observation::ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
-        },
-        meter: filament_exact::ScalarLimits {
-            integer_bits: 1 << 20,
-            decimal_digits: 1 << 20,
-            scale_expansion: 1 << 20,
-            text_input_bytes: 1 << 20,
-            text_scalars: 1 << 20,
-            normalized_scalars: 1 << 20,
-            unit_edges: 1 << 20,
-            value_occurrences: 1 << 20,
-            work_units: 1 << 30,
-            result_units: 1 << 30,
-            projection_bytes: 1 << 30,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            observation: fsl_semantics::model::observation::ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: filament_exact::ScalarLimits {
+                integer_bits: 1 << 20,
+                decimal_digits: 1 << 20,
+                scale_expansion: 1 << 20,
+                text_input_bytes: 1 << 20,
+                text_scalars: 1 << 20,
+                normalized_scalars: 1 << 20,
+                unit_edges: 1 << 20,
+                value_occurrences: 1 << 20,
+                work_units: 1 << 30,
+                result_units: 1 << 30,
+                projection_bytes: 1 << 30,
+            },
+            emit: fsl_package_base::EmitLimits::fixture(),
         },
     };
     let subject = ProtocolSubject {

@@ -63,7 +63,7 @@ use filament_exact::{
     TextType, ValueType,
 };
 use fsl_foundation::diagnostic::{Code, JsonPointer};
-use fsl_foundation::source::{LocatedSpan, Position};
+use fsl_foundation::source::SourceCoordinates;
 use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 
@@ -712,21 +712,16 @@ fn node_identity_label(value: &Value, at: &str) -> String {
         .unwrap_or_else(|| at.to_owned())
 }
 
-/// The node's `origin.source.sourceIdentity`/`startLine`/`startColumn`,
-/// mapped onto [`fsl_foundation::source::LocatedSpan`]'s own `{start, end}` shape.
-/// FCD's wire (matching its `extraction-frontend::diagnostics::Locus`)
-/// carries a start position only -- no byte offset and no end position --
-/// so both ends of the mapped span are that same point and its byte offset
-/// is `0`, a placeholder FSL does not treat as meaningful. `(None, None)`
-/// when the node's origin is `generated`, or is itself absent or not the
-/// expected shape.
-fn node_span(value: &Value) -> (Option<String>, Option<LocatedSpan>) {
+/// The original artifact and authored coordinates, without byte authority.
+#[implements("FR-105-AC-21", "FR-056-AC-33")]
+fn node_span(value: &Value) -> (Option<String>, Option<SourceCoordinates>) {
     value.get("origin").map_or((None, None), origin_locus)
 }
 
 /// [`node_span`] over the `origin` object itself, as
 /// [`crate::model::domain_package::OriginalDeclaration::origin`] retains it.
-pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<LocatedSpan>) {
+#[implements("FR-103-AC-13", "FR-105-AC-21", "FR-056-AC-33")]
+pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<SourceCoordinates>) {
     let Some(source) = origin.get("source") else {
         return (None, None);
     };
@@ -734,24 +729,27 @@ pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<LocatedSpa
         .get("sourceIdentity")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let span = match (
-        source.get("startLine").and_then(Value::as_u64),
-        source.get("startColumn").and_then(Value::as_u64),
-    ) {
-        (Some(start_line), Some(start_column)) => {
-            let position = Position {
-                byte: 0,
-                line: start_line as usize,
-                column: start_column as usize,
-            };
-            Some(LocatedSpan {
-                start: position,
-                end: position,
-            })
-        }
-        _ => None,
+    let point = |line, column| {
+        Some(fsl_foundation::SourcePoint {
+            line: core::num::NonZeroU64::new(source.get(line)?.as_u64()?)?,
+            column: core::num::NonZeroU64::new(source.get(column)?.as_u64()?)?,
+        })
     };
-    (artifact, span)
+    let coordinates = point("startLine", "startColumn").map(|start| SourceCoordinates {
+        start,
+        end: point("endLine", "endColumn").unwrap_or(start),
+    });
+    (artifact, coordinates)
+}
+
+/// The model's source position, retained as line/column metadata without bytes.
+#[implements("FR-056-AC-5", "FR-056-AC-26")]
+fn node_source_position(value: &Value) -> Option<(u64, u64)> {
+    let source = value.get("origin")?.get("source")?;
+    Some((
+        source.get("startLine")?.as_u64()?,
+        source.get("startColumn")?.as_u64()?,
+    ))
 }
 
 /// Whether a source URI obeys the admitted FCD semantic-identity grammar.
@@ -773,10 +771,11 @@ pub fn is_source_identity_uri(value: &str) -> bool {
 
 /// FR-154's `invalid_model_binding`/`malformed-declaration` refusal: the one
 /// constructor every intake malformed-declaration refusal goes through.
+#[implements("FR-056-AC-33")]
 fn malformed_declaration(
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     member: MemberPath,
     detail: String,
 ) -> ModelRefusal {
@@ -799,6 +798,7 @@ fn malformed_at(value: &Value, at: &str, reason: impl std::fmt::Display) -> Mode
 /// A malformed-declaration refusal that names `node`, the declaration owning
 /// `value`, rather than `value`'s own identity (a process step's member
 /// refuses against the process).
+#[implements("FR-056-AC-33")]
 pub(super) fn malformed_on(
     node: &str,
     value: &Value,
@@ -818,6 +818,7 @@ pub(super) fn malformed_on(
 
 /// [`malformed_at`] for a refusal whose member is not the node's own
 /// location (for example `constructs[].meaning`).
+#[implements("FR-056-AC-33")]
 pub(super) fn malformed_member(
     value: &Value,
     at: &str,
@@ -858,10 +859,11 @@ pub(super) fn unsupported_member(
 /// declaration of the operation's own domain package. `node`/`artifact`/
 /// `span` are the operation's own (`PendingFrame`'s own fields, read once
 /// at intake).
+#[implements("FR-103-AC-2")]
 fn missing_frame_declaration(
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     entry: &str,
     at: &str,
 ) -> ModelRefusal {
@@ -882,10 +884,11 @@ fn missing_frame_declaration(
 /// member (an object type for `modifies`, a field for `creates`/`deletes`,
 /// and so on). See [`missing_frame_declaration`] for `node`/`artifact`/
 /// `span`.
+#[implements("FR-103-AC-2")]
 fn malformed_frame_entry(
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     entry: &str,
     at: &str,
 ) -> ModelRefusal {
@@ -1263,7 +1266,7 @@ pub(super) struct PendingFrame {
     /// [`ModelRefusalCause::IntakeMalformedDeclaration`] carries).
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     /// Each member's entries, in document order, with the JSON path to
     /// report against.
     modifies: Vec<(String, String)>,
@@ -3293,6 +3296,7 @@ fn read_connection(
 /// `undirected`. This shape's own member is `direction`, not
 /// `flowDirection`; the two are never conflated.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-5")]
 fn read_relationship(
     package: &str,
     owner_identity: &str,
@@ -3321,8 +3325,7 @@ fn read_relationship(
     }
     // FR-056-AC-5's other half: "a relationship member with no ... source
     // span refuses `malformed-declaration`".
-    let (_, span) = node_span(relationship);
-    if span.is_none() {
+    if node_source_position(relationship).is_none() {
         return Err(ctx.malformed_in(
             "origin.source",
             "missing; a relationship member with no source span refuses (FR-056-AC-5)",
@@ -3605,7 +3608,7 @@ pub(super) fn read_variant_type(
                 format!("identity: {identity:?} is not the case's minted variant/<Name>-<value>"),
             ));
         }
-        if node_span(case).1.is_none() {
+        if node_source_position(case).is_none() {
             refusals.push(
                 ctx.malformed_member(
                     MemberPath::type_definition()

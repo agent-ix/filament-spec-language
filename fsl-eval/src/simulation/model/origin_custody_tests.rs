@@ -102,19 +102,21 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     let request = ModelSimulationRequest {
         input: ModelCheckInput::source(&source),
         packages: &models,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![initial],
         universes: vec![PopulationUniverse {
             population: population.clone(),
             keys: vec!["c1".to_owned(), "c2".to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100,
+        limits: crate::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100,
+            },
+            meter: LIMITS,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: LIMITS,
-        emit: fsl_package::EmitLimits::fixture(),
     };
     let original_source =
         ModelSystem::new(request.clone()).expect("actual original source initial reader");
@@ -162,7 +164,7 @@ fn population() -> DeclarationKey {
         node: "ix://example/config-version/config_history".to_owned(),
     }
 }
-fn cell(system: &ModelSystem<'_>, name: &str) -> Cell {
+pub(super) fn cell(system: &ModelSystem<'_>, name: &str) -> Cell {
     let population = population();
     let state = &system.initial_base[0];
     let object = &state.state().populations[&population]["c1"];
@@ -182,7 +184,7 @@ fn cell(system: &ModelSystem<'_>, name: &str) -> Cell {
         name: name.to_owned(),
     }
 }
-fn observe(system: &ModelSystem<'_>, state: &ModelSimState) -> Observation {
+pub(super) fn observe(system: &ModelSystem<'_>, state: &ModelSimState) -> Observation {
     let identity = DocumentRef {
         authority: "test".to_owned(),
         identity: "custody-read".to_owned(),
@@ -242,7 +244,7 @@ fn parent_origins(
     origins_for(system, state, observation, &population(), "c1", "parent")
 }
 
-fn parent_has_population(
+pub(super) fn parent_has_population(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     observation: &Observation,

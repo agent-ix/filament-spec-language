@@ -431,10 +431,11 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"))
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
+        fsl_forms::parse_clause_form(
             &qsl3309_parser_context,
             text,
             fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     })
     .unwrap_or_else(|failure| panic!("a kept operation clause does not parse: {failure:?}"));

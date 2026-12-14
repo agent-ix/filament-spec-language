@@ -8,8 +8,10 @@ use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use filament_semantic_value::catalog::Category;
 use fsl_engine_zone::schedulability::{analyze, ScheduleLimits};
+use fsl_engine_zone::task_admission::schedule::{
+    analysis as closed_form_analysis, subject as admit_schedule_subject, task_set as admit_task_set,
+};
 use fsl_replay::{
-    admit_schedule_subject, admit_task_set, closed_form_analysis, recompute, settle,
     task_set_refusal_cause, task_set_refusal_code, AmcEvidence, Certification, ClosedFormAnalysis,
     ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome,
     ClosedFormScheduleClaim, ClosedFormTask, Code, DisagreementCause, Identifier,
@@ -190,11 +192,14 @@ fn run(subject: &ScheduleSubject) -> ClosedFormOutcome {
 }
 
 fn check(subject: &ScheduleSubject, outcome: &ClosedFormOutcome) -> ClosedFormCheck {
-    recompute(subject, outcome, &Cancel::new())
+    crate::schedule_source::checked_schedule(subject).recompute(outcome, &Cancel::new())
 }
 
 fn settled(subject: &ScheduleSubject, outcome: ClosedFormOutcome) -> TerminalValue {
-    settle(subject, outcome, &Cancel::new())
+    crate::schedule_source::checked_schedule(subject)
+        .settle(outcome, &Cancel::new())
+        .into_parts()
+        .0
 }
 
 fn assert_closed_form_fields(actual: &ClosedFormOutcome, expected: &ClosedFormOutcome) {

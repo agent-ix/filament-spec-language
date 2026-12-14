@@ -1698,7 +1698,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
     for (subject, package_route) in [(&source, false), (&package, true)] {
         for cap in [0, 1_000_000] {
             let mut simulation = subject.model.simulation.clone();
-            simulation.expansion.max_candidates = cap;
+            simulation.limits.expansion.max_candidates = cap;
             let model = ModelSystem::new(simulation)
                 .expect("the original model admits before protocol classification");
             let root = model

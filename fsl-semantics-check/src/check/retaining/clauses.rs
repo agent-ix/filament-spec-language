@@ -327,6 +327,7 @@ fn type_state_clauses(
     })
 }
 
+#[implements("FR-103-AC-7", "FR-103-AC-8", "FR-105-AC-21")]
 fn type_operation_clauses(
     typing: &mut Typing<'_, '_>,
     forms: &[OperationClauseDeclaration],
@@ -340,8 +341,8 @@ fn type_operation_clauses(
     } = typing;
     // FR-103: each kept operation `requires`/`ensures`, checked as a
     // Boolean under the clause kind its position gives. A kept clause
-    // adds no checked state clause, claim or requirement record: it
-    // yields a refusal or nothing.
+    // retains its checked body and source facts without creating a unit
+    // clause, claim name or requirement record.
     let mut operation_clauses = Vec::with_capacity(forms.len());
     let mut operation_clause_facts = OperationFacts::new();
     for clause in forms {
@@ -379,11 +380,14 @@ fn type_operation_clauses(
                         &probabilistic::PreconditionSite::Requires(clause.clause.position),
                     ));
                 }
-                operation_clauses.push(operation_clause::checked_operation_clause(
+                match operation_clause::checked_operation_clause(
                     clause,
                     checked,
                     &mut operation_clause_facts,
-                ));
+                ) {
+                    Ok(clause) => operation_clauses.push(clause),
+                    Err(refusal) => refusals.push(refusal),
+                }
             }
             Err(refusal) => {
                 let exhausted = matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_));

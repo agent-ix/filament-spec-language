@@ -120,7 +120,7 @@ locus's pointer SHALL be an RFC 6901 JSON pointer.
   position is the operand itself, and, for a directory operand, the path of
   the member file relative to the operand, with `/` separators, as the
   directory's own layout names it (for example `selection.json` or
-  `sources/source:spine.native`). `pointer` SHALL be `None` when the
+  `sources/source/spine.native`). `pointer` SHALL be `None` when the
   position is the whole operand or member file (a missing or unreadable
   file, a directory that cannot be read, a file that does not parse), and
   otherwise the RFC 6901 pointer into the member file (or into the operand,

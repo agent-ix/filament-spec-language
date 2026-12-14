@@ -246,7 +246,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
                 }),
                 initial: request.initial.clone(),
                 universes: request.universes.clone(),
-                expansion: request.expansion,
+                expansion: request.limits.expansion,
                 stutter_closure: selected,
             },
             &crate::model_settle_support::envelope_at(

@@ -144,8 +144,8 @@ pub(crate) use state::{
 pub(crate) use state_graph::{LoweredStateGraphClaim, StateGraphClaimInput};
 pub(crate) use state_transition::TransitionClause;
 pub(crate) use synthesis::{
-    synthesis_location, synthesis_objective_location, synthesis_satisfies_location,
-    synthesis_site_declaration,
+    synthesis_location, synthesis_objective_location, synthesis_owner_declaration,
+    synthesis_satisfies_location, synthesis_site_declaration,
 };
 pub(crate) use temporal::{
     temporal_location, temporal_site, AggregatePart, LoweredTemporalClause, TemporalClauseInput,
@@ -8699,6 +8699,7 @@ fn is_map(content: &NodeContent) -> bool {
     "FSpec-FR-322-AC-659"
 )]
 #[ix_trace_rs::string_edge]
+#[implements("FR-105-AC-20")]
 fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
     use filament_exact::PathSegment;
     // The carrier is keyed by the protocol it names, not just by the
@@ -8765,6 +8766,10 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                 let mut operands = Vec::new();
                 if let Some(Member::StateClause { clause, .. }) = &application.operation.member {
                     operands.push(PathSegment::Text(format!("{clause:?}").to_lowercase()));
+                }
+                if let Some(position) = application.operation.imported_operation_position() {
+                    operands.push(PathSegment::Text("imported_operation".to_owned()));
+                    operands.push(PathSegment::Text(position.to_string()));
                 }
                 for argument in application.arguments.iter().skip(1) {
                     if let MemberTerm::Leaf(LeafTerm::Reference {
@@ -9625,6 +9630,7 @@ fn enum_members(graph: &SemanticGraph) -> HashMap<NodeKey, Vec<NodeKey>> {
 /// at the least declared type name that reaches it (a declared record,
 /// tuple or enum no function names, and the nodes only it names). A node
 /// no declaration reaches has no entry.
+#[implements("FR-096-AC-1", "FR-105-AC-21")]
 fn enclosing_declarations(
     graph: &SemanticGraph,
     occurrences: &DeclarationOccurrences<Location>,
@@ -9643,6 +9649,7 @@ fn enclosing_declarations(
                 Origin::Body { .. }
                     | Origin::Measure { .. }
                     | Origin::StateClause { .. }
+                    | Origin::ModelOperationClause { .. }
                     | Origin::ProtocolAttempt { .. }
             )
         }),

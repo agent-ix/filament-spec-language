@@ -400,16 +400,18 @@ impl<'a> ClauseSubject<'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: ExpansionLimits {
-                max_candidates: self.run.max_candidates,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.subject.normalization,
+                observation: self.limits.subject.observation,
+                expansion: ExpansionLimits {
+                    max_candidates: self.run.max_candidates,
+                },
+                meter: self.limits.subject.meter,
+                emit: self.limits.subject.emit,
             },
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
         }
     }
 
@@ -763,7 +765,7 @@ pub(super) fn replay_over(
         let emission = crate::provider::emit_selected(
             inputs.package,
             &clock_selections(inputs.package, inputs.provision),
-            inputs.limits.emit,
+            inputs.limits.subject.emit,
         )
         .map_err(|_| fault("package-emission"))?;
         let package = read_package(emission.package().bytes(), inputs.limits)?;
@@ -897,6 +899,62 @@ pub(crate) fn selected_model_subject_occurrence(
         })
 }
 
+/// The emission refusal a replay met, if any.
+pub(super) type UnavailableEmission =
+    std::cell::RefCell<Option<Box<fsl_package_base::EmitRefusal>>>;
+
+/// The replay's fault for an emission the emitter refused. A refusal that
+/// is an emit limit (`stage_limit_exceeded`) or a missing temporal
+/// clock selection is kept in `unavailable`: the item then settles the FR-621
+/// unavailable-graph disposition with that original refusal. Any other
+/// refusal is the replay's fault.
+#[implements("FR-255-AC-1")]
+#[implements("FR-621-AC-31")]
+pub(super) fn emission_fault(
+    refusal: fsl_package_base::EmitRefusal,
+    unavailable: &UnavailableEmission,
+) -> ReplayRefusal {
+    use fsl_package_base::EmitRefusal;
+    if refusal.code() == fsl_foundation::Code::StageLimitExceeded
+        || matches!(
+            refusal,
+            EmitRefusal::MissingTemporalClockSelection { .. } | EmitRefusal::ClockSelection(_)
+        )
+    {
+        unavailable.replace(Some(Box::new(refusal)));
+    }
+    ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission"))
+}
+
+/// `provision` when its root emission is complete; otherwise the replay's
+/// fault, keeping the emitter's typed refusal as [`emission_fault`] does.
+#[implements("FR-255-AC-1")]
+#[implements("FR-621-AC-31")]
+pub(super) fn complete_provision(
+    provision: Result<fsl_package_base::PackageProvision, fsl_package::ImportViewRefusal>,
+    unavailable: &UnavailableEmission,
+) -> Result<fsl_package_base::PackageProvision, ReplayRefusal> {
+    use fsl_package_base::AnalysisEmission;
+    let refusal = match provision {
+        Ok(provision) if matches!(provision.emission, AnalysisEmission::Complete(_)) => {
+            return Ok(provision)
+        }
+        Ok(provision) => match provision.emission {
+            AnalysisEmission::GraphOnly { refusal, .. } | AnalysisEmission::Refused(refusal) => {
+                Some(refusal)
+            }
+            AnalysisEmission::Complete(_) => None,
+        },
+        Err(fsl_package::ImportViewRefusal::RootEmission { refusal }) => Some(*refusal),
+        Err(fsl_package::ImportViewRefusal::Emission { refusal, .. }) => refusal.map(|r| *r),
+        Err(_) => None,
+    };
+    Err(refusal.map_or_else(
+        || ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission")),
+        |refusal| emission_fault(refusal, unavailable),
+    ))
+}
+
 /// Preserve the checked acquisition's selections, deriving only model-owned rows
 /// not already supplied by that acquisition.
 pub(crate) fn acquire_clock_selections(
@@ -955,7 +1013,7 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
     let emission = crate::provider::emit_selected(
         inputs.package,
         &clock_selections(inputs.package, inputs.provision),
-        inputs.limits.emit,
+        inputs.limits.subject.emit,
     )
     .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission")))?;
     replay_wire_over(inputs, &emission, shape, payload, output_owner)
@@ -1078,7 +1136,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         obligation_identity: ObligationIdentity::new(shape.node.clone(), None, 0),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits.accounting,
+        accounting_limits: limits.subject.meter,
         stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
@@ -1139,7 +1197,7 @@ pub(crate) fn request_and_envelope_model_subject<
         obligation_identity: identity.clone(),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits.accounting,
+        accounting_limits: limits.subject.meter,
         stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
@@ -1154,7 +1212,7 @@ pub(crate) fn request_and_envelope_model_subject<
             clause_node: Some(occurrence.node().clone()),
             replay_target: ReplayTargetMembers::default(),
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.accounting),
+            run_limits: Some(limits.subject.meter),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
@@ -1185,7 +1243,7 @@ fn replay_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
             clause_node: Some(shape.node.clone()),
             replay_target: shape.members.clone(),
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.accounting),
+            run_limits: Some(limits.subject.meter),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
@@ -1210,7 +1268,7 @@ fn retained_replay_envelope(
         crate::provider::emit_selected_for_analysis(
             inputs.package,
             &clock_selections(inputs.package, inputs.provision),
-            inputs.limits.emit,
+            inputs.limits.subject.emit,
         )
     else {
         return Ok(None);
@@ -1635,16 +1693,18 @@ impl<'a> PackageClauseSubject<'a> {
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: ExpansionLimits {
-                max_candidates: self.run.max_candidates,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.subject.normalization,
+                observation: self.limits.subject.observation,
+                expansion: ExpansionLimits {
+                    max_candidates: self.run.max_candidates,
+                },
+                meter: self.limits.subject.meter,
+                emit: self.limits.subject.emit,
             },
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
         }
     }
 
@@ -2171,16 +2231,18 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: ExpansionLimits {
-                max_candidates: self.form.max_candidates,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.subject.normalization,
+                observation: self.limits.subject.observation,
+                expansion: ExpansionLimits {
+                    max_candidates: self.form.max_candidates,
+                },
+                meter: self.limits.subject.meter,
+                emit: self.limits.subject.emit,
             },
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
         }
     }
 
@@ -2331,6 +2393,103 @@ mod tests {
         }
     }
 
+    /// FR-255-AC-1: a protocol replay whose package emission the output limit
+    /// refuses keeps that typed refusal for the item (the unavailable-graph
+    /// disposition), not a fault. Run-level graph replacement can mask this
+    /// branch, so the replay emission is driven directly.
+    #[trace("FR-255-AC-1")]
+    #[test]
+    fn protocol_replay_emission_keeps_the_output_limit_typed() {
+        use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+        let model = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/spine-model.semantic-ir.json"
+        ));
+        let packages = fsl_model_intake::package_input([model.as_slice()])
+            .expect("the existing Widget model admits");
+        let text = r#"language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "acme/orders";
+protocol Flow using p over (input: M::Widget) on origin {
+    role R on M::Widget;
+    run sequence Main {
+        event Started by R as (started: Boolean) { true };
+    }
+    finish End as (outcome: Boolean) { true };
+}
+"#;
+        let source = fsl_foundation::SourceIdentity::new("agent-ix", "replay-limit");
+        let cancel = filament_exact::Cancel::new();
+        let spine = SpineLimits::default();
+        let parsed = parse(
+            &ParseRequest {
+                source: &source,
+                path: "replay-limit.native",
+                bytes: text.as_bytes(),
+            },
+            spine.source,
+            &cancel,
+        )
+        .expect("the source parses")
+        .into_value();
+        let models = select(&parsed, &packages, spine.model, &cancel)
+            .expect("the fixture model is selected")
+            .into_value();
+        let checked = check(
+            &parsed,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "replay-limit".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
+        )
+        .expect("the real source passes checking")
+        .into_value();
+        let package = checked.package();
+        let provision = super::super::SourceProvision::single(
+            package.checker_record().source(),
+            text.as_bytes(),
+        );
+        let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
+        let binding = SubjectBinding {
+            universe_selectors: Vec::new(),
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: vec![],
+            universes: vec![],
+        };
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.subject.emit = limits.subject.emit.with_output_bytes(10);
+        let inputs = ReplayInputs {
+            cancel: &cancel,
+            reference_budget: None,
+            package,
+            binding: &binding,
+            limits: &limits,
+            provision: &provision,
+            max_candidates: 1024,
+            timed: None,
+            backend: en1::BACKEND_ID,
+            stutter_closure: false,
+            invocation: None,
+            source_observation: None,
+        };
+        let unavailable = UnavailableEmission::default();
+        let fault = super::super::protocol_item::replay_emission(&inputs, &unavailable)
+            .expect_err("a ten byte output limit refuses the package emission");
+        assert!(matches!(fault, ReplayRefusal::Fault(_)));
+        let kept = unavailable
+            .take()
+            .expect("the output limit stays typed for the item");
+        let limit = kept.limit().expect("an output limit refusal");
+        assert_eq!(limit.setting(), fsl_foundation::Setting::EmitOutputBytes);
+        assert_eq!(limit.configured_bound(), 10);
+        assert_eq!(limit.actual(), 11);
+    }
+
     /// Read the actual package produced at Source replay's emission seam. An
     /// untimed replay outcome alone cannot detect a substituted clock authority.
     #[trace("TC-2958", "FR-517-AC-33")]
@@ -2431,8 +2590,8 @@ protocol Flow using p over (input: M::Widget) on origin {
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut replay_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );
         let output_owner = &mut replay_owner;

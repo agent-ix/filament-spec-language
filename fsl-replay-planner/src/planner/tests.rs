@@ -17,12 +17,12 @@ use serde_json::{json, Value};
 
 use super::*;
 use fsl_replay_base::outcome::label::ItemLabel;
-use fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause;
-use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, FslOnlyCause, InconclusiveCause, PluginResultRefusal, PremiseOutcome,
     ProofBasis, RetainedUncertifiedProof, TerminalValue, TransferReason,
 };
+use fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause;
+use fsl_replay_settle::TerminalRecord;
 use std::sync::Arc;
 
 pub(super) const PACKAGE: &str = "app@1";
@@ -41,7 +41,10 @@ pub(super) fn constraint(
 ) -> FairnessConstraint {
     FairnessConstraint::new(
         kind,
-        FairnessOperation::new(fsl_replay_base::test_support::fixture_effective(7), "inc".to_owned()),
+        FairnessOperation::new(
+            fsl_replay_base::test_support::fixture_effective(7),
+            "inc".to_owned(),
+        ),
         granularity,
     )
 }
@@ -233,6 +236,7 @@ fn declaration_with(with_progress: bool, fp: &FairnessConstraint) -> PlannerDecl
         ],
         supplies: Vec::new(),
         mismatch: None,
+        contracts: Default::default(),
     }
 }
 
@@ -965,7 +969,7 @@ fn provider_answer_unconfirmed_is_refused_in_every_provider_entry() {
             "result": "inconclusive",
             "cause": cause,
         });
-        for origin in [EntryOrigin::FirstParty, EntryOrigin::Plugin] {
+        for origin in [ProviderParty::FirstParty, ProviderParty::ThirdParty] {
             let refusal = read_result_entry(&entry, 4, origin).expect_err("refused");
             assert_eq!(refusal.pointer, "/cause/type", "{kind}");
             assert_eq!(refusal.cause, EntryCause::UnknownCause, "{kind}");
@@ -992,8 +996,10 @@ fn provider_answer_unconfirmed_is_refused_in_every_provider_entry() {
         RequestIndex::new(0),
         TerminalValue::Inconclusive(unconfirmed),
     );
-    let item = serde_json::to_value(fsl_replay_outcome::outcome::OutcomeItem::from_terminal(&mut record))
-        .expect("the item serializes");
+    let item = serde_json::to_value(fsl_replay_outcome::outcome::OutcomeItem::from_terminal(
+        &mut record,
+    ))
+    .expect("the item serializes");
     assert_eq!(
         item["cause"],
         json!({"kind": "provider-answer-unconfirmed", "premise": 1})
@@ -1027,7 +1033,7 @@ fn planner_only_causes_are_refused_in_every_provider_entry_and_written_by_the_pl
             "result": "inconclusive",
             "cause": cause,
         });
-        for origin in [EntryOrigin::FirstParty, EntryOrigin::Plugin] {
+        for origin in [ProviderParty::FirstParty, ProviderParty::ThirdParty] {
             let refusal = read_result_entry(&entry, 4, origin).expect_err("refused");
             assert_eq!(refusal.item_index, 4);
             assert_eq!(refusal.pointer, "/cause/type");
@@ -1254,6 +1260,7 @@ fn a_constraint_stronger_than_every_scheduling_premise_fails_the_fairness_slot()
 
 #[trace("TC-1329", "FR-529-AC-3")]
 #[test]
+#[trace("FSpec-FR-362-AC-9")]
 fn fairness_implication_follows_the_kind_and_granularity_rule() {
     use FairnessGranularity::{Each, Whole};
     use FairnessKind::{Strong, Weak};
@@ -1265,15 +1272,22 @@ fn fairness_implication_follows_the_kind_and_granularity_rule() {
     };
     let cases = [
         // (supplied, needed, implied)
-        ((Strong, Each), (Strong, Each), true),
-        ((Strong, Each), (Weak, Each), true),
-        ((Weak, Each), (Weak, Each), true),
-        ((Weak, Each), (Strong, Each), false),
-        ((Weak, Whole), (Strong, Whole), false),
-        ((Weak, Each), (Weak, Whole), true),
-        ((Strong, Each), (Strong, Whole), true),
-        ((Weak, Each), (Strong, Whole), false),
+        ((Weak, Whole), (Weak, Whole), true),
         ((Weak, Whole), (Weak, Each), false),
+        ((Weak, Whole), (Strong, Whole), false),
+        ((Weak, Whole), (Strong, Each), false),
+        ((Weak, Each), (Weak, Whole), false),
+        ((Weak, Each), (Weak, Each), true),
+        ((Weak, Each), (Strong, Whole), false),
+        ((Weak, Each), (Strong, Each), false),
+        ((Strong, Whole), (Weak, Whole), true),
+        ((Strong, Whole), (Weak, Each), false),
+        ((Strong, Whole), (Strong, Whole), true),
+        ((Strong, Whole), (Strong, Each), false),
+        ((Strong, Each), (Weak, Whole), true),
+        ((Strong, Each), (Weak, Each), true),
+        ((Strong, Each), (Strong, Whole), true),
+        ((Strong, Each), (Strong, Each), true),
     ];
     for ((supplied_kind, supplied_granularity), (needed_kind, needed_granularity), implied) in cases
     {
@@ -1507,7 +1521,7 @@ fn a_malformed_slot_key_member_is_refused_and_other_members_are_skipped() {
     assert_eq!(fault.pointer, "/temporal/stutter_closure");
 }
 
-fn entry_defect(entry: &Value, origin: EntryOrigin) -> (String, EntryCause) {
+fn entry_defect(entry: &Value, origin: ProviderParty) -> (String, EntryCause) {
     let refusal = read_result_entry(entry, 0, origin).expect_err("the entry is refused");
     (refusal.pointer, refusal.cause)
 }
@@ -1558,7 +1572,7 @@ fn incomplete_schedulability_entries_read_and_bind_task_search_frontiers() {
             "task_search": search
         }),
     );
-    let read = read_result_entry(&entry, 0, EntryOrigin::FirstParty).expect("task search reads");
+    let read = read_result_entry(&entry, 0, ProviderParty::FirstParty).expect("task search reads");
     let evidence = read.task_search.expect("task search is retained");
     assert_eq!(evidence.nodes.len(), 1);
     assert_eq!(evidence.frontier[0].reason, "work-limit");
@@ -1567,14 +1581,14 @@ fn incomplete_schedulability_entries_read_and_bind_task_search_frontiers() {
     let mut mismatched = entry.clone();
     mismatched["task_search"]["limit"]["value"] = json!(2);
     assert_eq!(
-        entry_defect(&mismatched, EntryOrigin::FirstParty).0,
+        entry_defect(&mismatched, ProviderParty::FirstParty).0,
         "/task_search"
     );
 
     let mut unreachable = entry;
     unreachable["task_search"]["nodes"][0]["expanded"] = json!(true);
     assert_eq!(
-        entry_defect(&unreachable, EntryOrigin::FirstParty).0,
+        entry_defect(&unreachable, ProviderParty::FirstParty).0,
         "/task_search/frontier/node"
     );
 }
@@ -1607,9 +1621,9 @@ fn a_task_search_zone_bound_is_read_by_the_shared_dbm_entry() {
             }),
         )
     };
-    read_result_entry(&entry("-4"), 0, EntryOrigin::FirstParty).expect("a canonical bound reads");
+    read_result_entry(&entry("-4"), 0, ProviderParty::FirstParty).expect("a canonical bound reads");
     for bound in ["01", "-0"] {
-        let (pointer, cause) = entry_defect(&entry(bound), EntryOrigin::FirstParty);
+        let (pointer, cause) = entry_defect(&entry(bound), ProviderParty::FirstParty);
         assert!(pointer.ends_with("/bound"), "{bound}: {pointer}");
         assert_eq!(cause, EntryCause::InvalidValue, "{bound}");
     }
@@ -1639,7 +1653,7 @@ fn unresolved_task_search_requires_the_unresolved_dynamics_cause() {
         }),
     );
     let read =
-        read_result_entry(&entry, 0, EntryOrigin::FirstParty).expect("unresolved frontier reads");
+        read_result_entry(&entry, 0, ProviderParty::FirstParty).expect("unresolved frontier reads");
     assert!(read
         .task_search
         .expect("task search is retained")
@@ -1649,7 +1663,7 @@ fn unresolved_task_search_requires_the_unresolved_dynamics_cause() {
     let mut timed_out = entry;
     timed_out["cause"] = json!({"type": "timed-out"});
     assert_eq!(
-        entry_defect(&timed_out, EntryOrigin::FirstParty).0,
+        entry_defect(&timed_out, ProviderParty::FirstParty).0,
         "/task_search"
     );
 }
@@ -1657,7 +1671,7 @@ fn unresolved_task_search_requires_the_unresolved_dynamics_cause() {
 #[trace("TC-1329", "FR-529-AC-13")]
 #[test]
 fn a_result_entry_is_refused_at_its_first_defect_in_the_reading_order() {
-    let first = EntryOrigin::FirstParty;
+    let first = ProviderParty::FirstParty;
     // 1 to 2.
     assert_eq!(
         entry_defect(&json!(1), first),
@@ -1745,7 +1759,7 @@ fn a_result_entry_is_refused_at_its_first_defect_in_the_reading_order() {
     assert_eq!(
         entry_defect(
             &proved(json!("certified"), exhaustive.clone()),
-            EntryOrigin::Plugin
+            ProviderParty::ThirdParty
         ),
         (
             "/certification".to_owned(),
@@ -1873,7 +1887,7 @@ fn every_result_value_reads_into_its_terminal_value() {
             .expect("the entry reads")
             .record
     };
-    let first = EntryOrigin::FirstParty;
+    let first = ProviderParty::FirstParty;
     assert!(matches!(
         read(
             with(
@@ -1894,7 +1908,7 @@ fn every_result_value_reads_into_its_terminal_value() {
                 base("proved"),
                 json!({"basis": {"type": "exhaustive"}, "certification": "trusted"})
             ),
-            EntryOrigin::Plugin
+            ProviderParty::ThirdParty
         )
         .value(),
         TerminalValue::Proved {
@@ -2003,15 +2017,17 @@ fn task_search_state_keys_are_unpadded_base64url() {
             }),
         )
     };
-    let read = read_result_entry(&entry_with("_-8"), 0, EntryOrigin::FirstParty)
+    let read = read_result_entry(&entry_with("_-8"), 0, ProviderParty::FirstParty)
         .expect("an unpadded base64url key reads");
     assert!(matches!(
         read.record.value(),
-        fsl_replay_base::proof_result::TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::UnresolvedDynamics)
+        fsl_replay_base::proof_result::TerminalValue::Incomplete(
+            fsl_replay_base::result::terminal_data::IncompleteCause::UnresolvedDynamics
+        )
     ));
     for refused in ["AQ==", "AQ+/", "a", "AR"] {
         assert_eq!(
-            entry_defect(&entry_with(refused), EntryOrigin::FirstParty).0,
+            entry_defect(&entry_with(refused), ProviderParty::FirstParty).0,
             "/task_search/nodes/0/state/key",
             "{refused}"
         );
@@ -2028,10 +2044,12 @@ fn a_certificate_unchecked_cause_reads_without_task_search_evidence() {
             "cause": {"type": "bounded-search-incomplete", "reason": "certificate-unchecked"}
         }),
     );
-    let read = read_result_entry(&entry, 0, EntryOrigin::FirstParty).expect("the cause reads");
+    let read = read_result_entry(&entry, 0, ProviderParty::FirstParty).expect("the cause reads");
     assert!(matches!(
         read.record.value(),
-        TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::CertificateUnchecked)
+        TerminalValue::Incomplete(
+            fsl_replay_base::result::terminal_data::IncompleteCause::CertificateUnchecked
+        )
     ));
     assert!(read.task_search.is_none());
 }
@@ -2112,7 +2130,7 @@ fn a_not_stochastic_cause_names_exactly_one_of_identity_and_idle_tail() {
         }
         entry_defect(
             &with(base("unsupported"), json!({"cause": cause})),
-            EntryOrigin::FirstParty,
+            ProviderParty::FirstParty,
         )
     };
     let at = |pointer: &str| pointer.to_owned();
@@ -2136,7 +2154,7 @@ fn a_not_stochastic_cause_names_exactly_one_of_identity_and_idle_tail() {
 #[trace("FR-990-AC-16", "FR-990-AC-18")]
 #[test]
 fn planner_recording_entry_uses_shared_contract_and_preserves_other_kinds() {
-    use crate::planner::{read_result_entry, EntryCause, EntryOrigin};
+    use crate::planner::{read_result_entry, EntryCause, ProviderParty};
     use fsl_replay_base::test_support::recording_result_entry as entry;
     let mut value = entry();
     value["request_index"] = json!(0);
@@ -2147,19 +2165,19 @@ fn planner_recording_entry_uses_shared_contract_and_preserves_other_kinds() {
         .as_object_mut()
         .expect("item")
         .remove("unrelated_extension");
-    read_result_entry(&value, 4, EntryOrigin::FirstParty)
+    read_result_entry(&value, 4, ProviderParty::FirstParty)
         .expect("validated recording fields admitted");
     value["obligations"][0]
         .as_object_mut()
         .expect("row")
         .remove("witness");
-    let error =
-        read_result_entry(&value, 4, EntryOrigin::FirstParty).expect_err("shared missing witness");
+    let error = read_result_entry(&value, 4, ProviderParty::FirstParty)
+        .expect_err("shared missing witness");
     assert_eq!(error.item_index, 4);
     assert_eq!(error.cause, EntryCause::MissingMember);
     assert_eq!(error.pointer, "/obligations/0/witness");
     value["kind"] = json!("composition");
-    let error = read_result_entry(&value, 4, EntryOrigin::FirstParty)
+    let error = read_result_entry(&value, 4, ProviderParty::FirstParty)
         .expect_err("composition does not admit recording members");
     assert_eq!(error.cause, EntryCause::UnknownMember);
     assert_ne!(error.pointer, "/obligations/0/witness");

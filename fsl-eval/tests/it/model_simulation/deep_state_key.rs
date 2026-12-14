@@ -185,7 +185,7 @@ fn with_deep_state<R>(
         identity: "deep".to_owned(),
     };
     let mut request = request(&world, vec![reference], universe(&["c1"]), UNLIMITED, 1_000);
-    request.observation = ObservationLimits::default()
+    request.limits.observation = ObservationLimits::default()
         .with_document_bytes(1 << 30)
         .with_values_per_document(10_000_000);
     let system = ModelSystem::new(request).expect("the system admits the deep snapshot");

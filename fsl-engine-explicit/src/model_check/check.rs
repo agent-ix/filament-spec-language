@@ -924,7 +924,7 @@ pub fn check_model_with_probe_counters(
 
 /// The allowance of a run whose caller set no engine setting.
 fn published_budget(subject: &ModelSubject<'_>, cancel: &Cancel) -> Budget {
-    published_item_budget(subject.simulation.meter, cancel)
+    published_item_budget(subject.simulation.limits.meter, cancel)
 }
 
 /// A model outcome paired with the actual runtime selected by the instance
@@ -1330,13 +1330,13 @@ fn check_safety<'a>(
         max_automaton_states,
         Counting::Every,
         false,
-        Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+        Meter::new(request.subject.simulation.limits.meter).with_cancel(cancel.clone()),
     ) {
         Ok(prepared) => prepared,
         Err(refusal) => return prepare_stop(refusal).map(ModelCheckRun::without_system),
     };
-    let meter = request.subject.simulation.meter;
-    let max_candidates = request.subject.simulation.expansion.max_candidates;
+    let meter = request.subject.simulation.limits.meter;
+    let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system =
         read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
@@ -1852,8 +1852,8 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
     let max_automaton_states = request.limits.max_automaton_states;
     let subject = &request.subject;
     let simulation = subject.model.simulation.clone();
-    let meter = simulation.meter;
-    let max_candidates = simulation.expansion.max_candidates;
+    let meter = simulation.limits.meter;
+    let max_candidates = simulation.limits.expansion.max_candidates;
     let no_initial = simulation.initial.is_empty();
     let model = ModelSystem::new(simulation)
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?
@@ -1878,7 +1878,7 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
         max_automaton_states,
         Counting::ByKind,
         on_each,
-        Meter::new(request.subject.model.simulation.meter).with_cancel(cancel.clone()),
+        Meter::new(request.subject.model.simulation.limits.meter).with_cancel(cancel.clone()),
     ) {
         Ok(prepared) => prepared,
         Err(refusal) => return Ok(finalizer.model_prepared(prepare_stop(refusal), model)),
@@ -2192,8 +2192,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
 ) -> Result<F::Output, ModelCheckRefusal> {
     let SearchControl { cancel, retained } = control;
     let subject = &request.subject;
-    let meter = subject.model.simulation.meter;
-    let max_candidates = subject.model.simulation.expansion.max_candidates;
+    let meter = subject.model.simulation.limits.meter;
+    let max_candidates = subject.model.simulation.limits.expansion.max_candidates;
     let model = ModelSystem::new(subject.model.simulation.clone())
         .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let definition = subject
@@ -2292,8 +2292,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     let outcome = match outcome {
                         Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
                             refusal,
-                            &subject.model.simulation.meter,
-                            subject.model.simulation.expansion.max_candidates,
+                            &subject.model.simulation.limits.meter,
+                            subject.model.simulation.limits.expansion.max_candidates,
                         ),
                         outcome => outcome,
                     };
@@ -2342,8 +2342,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     let outcome = match outcome {
                         Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
                             refusal,
-                            &subject.model.simulation.meter,
-                            subject.model.simulation.expansion.max_candidates,
+                            &subject.model.simulation.limits.meter,
+                            subject.model.simulation.limits.expansion.max_candidates,
                         ),
                         outcome => outcome,
                     };
@@ -2387,8 +2387,8 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 let outcome = match outcome {
                     Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
                         refusal,
-                        &subject.model.simulation.meter,
-                        subject.model.simulation.expansion.max_candidates,
+                        &subject.model.simulation.limits.meter,
+                        subject.model.simulation.limits.expansion.max_candidates,
                     ),
                     outcome => outcome,
                 };
@@ -2731,12 +2731,12 @@ fn check_reduced<'a>(
         max_automaton_states,
         Counting::Every,
         false,
-        Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+        Meter::new(request.subject.simulation.limits.meter).with_cancel(cancel.clone()),
     ) {
         return prepare_stop(refusal).map(ModelCheckRun::without_system);
     }
-    let meter = request.subject.simulation.meter;
-    let max_candidates = request.subject.simulation.expansion.max_candidates;
+    let meter = request.subject.simulation.limits.meter;
+    let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system =
         read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
@@ -2817,7 +2817,7 @@ fn check_reduced<'a>(
                 max_automaton_states,
                 Counting::Every,
                 false,
-                Meter::new(request.subject.simulation.meter).with_cancel(cancel.clone()),
+                Meter::new(request.subject.simulation.limits.meter).with_cancel(cancel.clone()),
             ) {
                 Ok(prepared) => prepared,
                 Err(refusal) => return prepare_stop(refusal),
@@ -4619,9 +4619,9 @@ where
             Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
                 Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
             }
-            Err(AtomReadingCacheStop::Budget(BudgetStop::Accounting(_))) => {
-                Err(fault("a-byte-charge-is-no-kernel-charge").into())
-            }
+            Err(AtomReadingCacheStop::Budget(
+                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_),
+            )) => Err(fault("a-byte-charge-is-no-kernel-charge").into()),
             Err(AtomReadingCacheStop::MissingSlot) => {
                 Err(fault("a-clause-atom-has-a-cache-slot").into())
             }
@@ -5937,7 +5937,7 @@ where
             Err(BudgetStop::Cancelled(source)) => {
                 Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
             }
-            Err(BudgetStop::Accounting(_)) => {
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
                 Err(fault("a-byte-charge-is-no-kernel-charge").into())
             }
         }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-201's closed probability document profiles and strict JCS codec.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 pub(crate) use crate::limits::model_check_limits::ProbabilityDocumentIoLimits;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -82,8 +82,8 @@ pub use key::digital_probability_product_key_with_delay;
 pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
 mod scheduler_choice;
-use scheduler_choice::read_scheduler_choice;
 pub use self::scheduler_choice::write_scheduler_choice;
+pub(super) use mdp::read_probability_proof_document_in_scope;
 #[cfg(feature = "test-support")]
 pub use mdp::CyclicMdpProbabilityPhase;
 #[cfg(not(feature = "test-support"))]
@@ -93,12 +93,12 @@ pub use mdp::{
     write_probability_proof_document, write_probability_proof_document_with_work_scope,
     ProbabilityProofDocument, ProofProfile,
 };
-pub(super) use mdp::read_probability_proof_document_in_scope;
 #[cfg(feature = "test-support")]
 pub(crate) use mdp::{
     check_cyclic_mdp_probability_certificate_observing,
     check_cyclic_mdp_probability_certificate_with_identity,
 };
+use scheduler_choice::read_scheduler_choice;
 pub(super) mod long_run;
 pub(super) mod reset_long_run;
 pub use reset_long_run::{
@@ -119,8 +119,8 @@ pub(crate) use long_run::{
 pub use long_run::{
     read_long_run_probability_certificate, read_weighted_long_run_probability_certificate,
     write_long_run_probability_certificate, write_weighted_long_run_probability_certificate,
-    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
-    LongRunProbabilityDocument, WeightedLongRunProbabilityDocument,
+    LongRunClassPair, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
+    LongRunProbabilityComponent, LongRunProbabilityDocument, WeightedLongRunProbabilityDocument,
 };
 mod timed;
 pub(crate) use timed::digital_key_clocks;
@@ -136,18 +136,18 @@ pub(super) use timed::{
 };
 mod unit;
 mod value_bounds;
+pub use self::vocabulary::{
+    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
+    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, TimedProbabilityForm,
+    TimedProbabilityObjective, TimedProbabilityRoute, WorkloadFreeDelayRefusal,
+};
+pub(crate) use fsl_replay_base::probability_certificate::document::vocabulary;
 pub use value_bounds::{
     read_value_bounds_measure_certificate, read_value_bounds_probability_certificate,
     read_value_bounds_probability_proof_document, write_value_bounds_certificate,
     write_value_bounds_measure_certificate, write_value_bounds_proof_document, BoundMembers,
     ValueBoundsMeasureCertificate, ValueBoundsPolicyHint, ValueBoundsProbabilityCertificate,
     ValueBoundsProbabilityProofDocument,
-};
-pub(crate) use fsl_replay_base::probability_certificate::document::vocabulary;
-pub use self::vocabulary::{
-    ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
-    ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus, TimedProbabilityForm,
-    TimedProbabilityObjective, TimedProbabilityRoute, WorkloadFreeDelayRefusal,
 };
 mod writer;
 
@@ -2287,7 +2287,8 @@ fn check_document_with_control(
     check = super::initial_roots::retain(check, system, claims, item, limits, cancel, work)?;
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
         if let Some(bound) = &mut accepted.bound {
-            let roots = super::initial_roots::model_roots(system, claims, item, limits, cancel, work)?;
+            let roots =
+                super::initial_roots::model_roots(system, claims, item, limits, cancel, work)?;
             bound.settlement = Some(super::CheckedBoundSettlement {
                 role,
                 identity: item.clone(),

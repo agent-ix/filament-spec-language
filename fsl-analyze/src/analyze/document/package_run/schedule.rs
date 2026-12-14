@@ -18,7 +18,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{BarePackage, CheckedNodeId};
 use fsl_replay::{
-    ClosedFormScheduleClaim, ClosedFormTask, QualifiedName, ScheduleSubject, TaskSetRefusal,
+    CheckedSchedule, ClosedFormScheduleClaim, ClosedFormTask, QualifiedName, ScheduleSubject,
+    TaskSetRefusal,
 };
 use fsl_route::request::ExtentClassification;
 use ix_trace_rs::implements;
@@ -30,6 +31,7 @@ use super::{ClaimReads, PackageRunError, Resolution};
 /// What a package's rows hold for one schedulability claim.
 pub(super) struct ScheduleRoute {
     name: String,
+    admitted: Option<CheckedSchedule>,
     read: Result<(ScheduleSubject, String), TaskSetRefusal>,
 }
 
@@ -37,9 +39,14 @@ impl ScheduleRoute {
     /// The EN-7 item the source route builds over the same subject.
     pub(super) fn item<'a>(self, index: RequestIndex, max_demand_points: u64) -> AnalyzeItem<'a> {
         match self.read {
-            Ok((subject, unit)) => {
-                schedule_item::subject_item(index, subject, self.name, unit, max_demand_points)
-            }
+            Ok((subject, unit)) => schedule_item::subject_item(
+                index,
+                subject,
+                self.admitted,
+                self.name,
+                unit,
+                max_demand_points,
+            ),
             Err(refusal) => schedule_item::refused_item(index, refusal),
         }
     }
@@ -270,6 +277,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }),
             ScheduleRoute {
                 name: name.to_owned(),
+                admitted: CheckedSchedule::from_package(self.package, declaration, ordinal).ok(),
                 read,
             },
         ))

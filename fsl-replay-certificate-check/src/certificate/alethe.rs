@@ -41,6 +41,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
 
 mod fold;
 mod term;
@@ -2783,7 +2784,10 @@ fn floor(d: &Rational) -> Integer {
 }
 
 /// The `la_generic` check of `clause` with the coefficients `args`.
-/// `None` when a literal or coefficient cannot be read.
+/// A zero coefficient is refused: it would drop its literal from the sum
+/// while still lending it strictness. `None` when a literal or coefficient
+/// cannot be read.
+#[implements("FR-314-AC-24")]
 fn la_generic(clause: &[Rc<Term>], args: &[Rc<Term>], query: &Query) -> Option<bool> {
     if clause.len() != args.len() || clause.is_empty() {
         return Some(false);
@@ -2795,6 +2799,9 @@ fn la_generic(clause: &[Rc<Term>], args: &[Rc<Term>], query: &Query) -> Option<b
         let Term::Number { value: a, .. } = &**coefficient else {
             return None;
         };
+        if a.is_zero() {
+            return Some(false);
+        }
         let (mut s, mut relation) = normalized(literal)?;
         // Step 4: integer strengthening.
         if integer_sorted(&s, query) {
@@ -3439,6 +3446,29 @@ mod tests {
              (step t1 (cl true) :rule tautology :premises (t0))\
              (step t2 (cl false) :rule tautology :premises (a0))";
         assert_eq!(verdict(tautology), Err("invalid 3".to_owned()));
+    }
+
+    /// `la_generic` needs nonzero coefficients: a zero one drops its literal
+    /// from the sum yet keeps it strict, which would refute any query with
+    /// no assumption.
+    #[trace("TC-893", "FR-314-AC-24")]
+    #[test]
+    fn la_generic_refuses_a_zero_coefficient() {
+        let proof = "(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))\
+             (step t2 (cl (<= (abs 1) 1)) :rule la_generic :args (0))\
+             (step t3 (cl (not (>= (abs 1) 2)) (not (<= (abs 1) 1))) \
+             :rule la_generic :args (1 1))\
+             (step t4 (cl) :rule resolution :premises (t1 t3 t2))";
+        assert_eq!(verdict(proof), Err("invalid 0".to_owned()));
+        let valid = "(assume a0 (> x 0))(assume a1 (< x 1))\
+             (step t0 (cl (not (> x 0)) (not (< x 1))) :rule la_generic :args (1 1))\
+             (step t1 (cl) :rule resolution :premises (t0 a0 a1))";
+        assert_eq!(verdict(valid), Ok(ProofOutcome::Refutes));
+        // The `x` atoms cancel and the zero-weighted `y` literal adds nothing,
+        // so the zero coefficient is the only defect.
+        let zero = "(assume a0 (> x 0))(assume a1 (< x 1))\
+             (step t0 (cl (not (> x 0)) (not (< x 1)) (>= y 0)) :rule la_generic :args (1 1 0))";
+        assert_eq!(verdict(zero), Err("invalid 2".to_owned()));
     }
 
     /// `resolution` checks its conclusion exactly: named pivots are

@@ -50,6 +50,13 @@ fn index(at: usize) -> RequestIndex {
     RequestIndex::new(at)
 }
 
+/// The published limits with an unbounded evaluation meter.
+fn unmetered_limits() -> AnalyzeLimits {
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    limits.subject.meter = crate::prob_world::UNLIMITED;
+    limits
+}
+
 fn en1() -> Engines {
     let mut engines = Engines::default();
     engines
@@ -320,6 +327,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
     let descriptor = fsl_route::descriptor_from_manifest(
         backend.clone(),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [
             (
                 Some(capability_wire(Capability::ValueValidity)),
@@ -993,10 +1001,7 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
     assert!(!before.package().bytes().is_empty());
 
     let engines = Engines::fsl().expect("they register");
-    let limits = AnalyzeLimits {
-        accounting: prob_world::UNLIMITED,
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-    };
+    let limits = unmetered_limits();
     let analyzed = analyze_request(
         &world.package,
         &AnalyzeRequest {
@@ -1070,10 +1075,7 @@ fn provider_entry_settles_an_incomplete_binding_per_item() {
     let world = World::new(&prob_world::service(claim));
     let mut binding = world.binding();
     binding.initial[0].identity.push_str("-missing");
-    let limits = AnalyzeLimits {
-        accounting: prob_world::UNLIMITED,
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-    };
+    let limits = unmetered_limits();
     let records = fsl_analyze::provider::run(
         &world.package,
         &binding,
@@ -1143,10 +1145,7 @@ fn provider_entry_refuses_undeclared_population_before_running_items_in_input_or
         &world.extra.provision,
         &[second, first],
         &Engines::fsl().expect("they register"),
-        &AnalyzeLimits {
-            accounting: prob_world::UNLIMITED,
-            ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-        },
+        &unmetered_limits(),
         &cancel,
         Default::default(),
     )
@@ -1198,9 +1197,8 @@ fn provider_entry_settles_a_zero_millisecond_deadline_as_incomplete() {
         &[routed_service_item(&world)],
         &Engines::fsl().expect("they register"),
         &AnalyzeLimits {
-            accounting: prob_world::UNLIMITED,
             deadline: DeadlineSupply::Milliseconds(0),
-            ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
+            ..unmetered_limits()
         },
         &cancel,
         Default::default(),
@@ -1232,9 +1230,8 @@ fn finite_deadline_preserves_settled_records_and_cancels_each_open_item() {
     let world = World::new(&prob_world::service(claim));
     let items = routed_service_items(&world, 3);
     let limits = AnalyzeLimits {
-        accounting: prob_world::UNLIMITED,
         deadline: DeadlineSupply::Milliseconds(60_000),
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
+        ..unmetered_limits()
     };
     let (completed, charges_before_next_item) = run_one_observed_service_item(
         &world,
@@ -1278,9 +1275,8 @@ fn caller_cancellation_preserves_settled_records_and_cause_for_open_items() {
     let world = World::new(&prob_world::service(claim));
     let items = routed_service_items(&world, 3);
     let limits = AnalyzeLimits {
-        accounting: prob_world::UNLIMITED,
         deadline: DeadlineSupply::Milliseconds(60_000),
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
+        ..unmetered_limits()
     };
     let (completed, charges_before_next_item) = run_one_observed_service_item(
         &world,
@@ -1329,9 +1325,8 @@ fn engine_limit_before_deadline_keeps_its_typed_result() {
     };
     limits.max_draws = 0;
     let limits = AnalyzeLimits {
-        accounting: prob_world::UNLIMITED,
         deadline: DeadlineSupply::Milliseconds(60_000),
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
+        ..unmetered_limits()
     };
     let (limited, charges_before_next_item) = run_one_observed_service_item(
         &world,
@@ -1380,13 +1375,13 @@ fn accounting_limit_before_deadline_keeps_its_typed_result() {
     let world = World::new(&prob_world::service(claim));
     let items = routed_service_items(&world, 1);
     let cancel = Cancel::new();
-    let limits = AnalyzeLimits {
-        accounting: filament_exact::ScalarLimits {
-            work_units: 1,
-            ..prob_world::UNLIMITED
-        },
+    let mut limits = AnalyzeLimits {
         deadline: DeadlineSupply::Milliseconds(60_000),
         ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
+    };
+    limits.subject.meter = filament_exact::ScalarLimits {
+        work_units: 1,
+        ..prob_world::UNLIMITED
     };
 
     let records = run_provider(&world, &items, &limits, &cancel);
@@ -1420,10 +1415,7 @@ fn analyze_joins_required_items_to_the_aggregate() {
          { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
          until holds(s.phase = 2) within 10) <= 2 }\n";
     let world = World::new(&prob_world::service(claim));
-    let limits = AnalyzeLimits {
-        accounting: prob_world::UNLIMITED,
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-    };
+    let limits = unmetered_limits();
     let run = |engines: &Engines, required: &[bool], indices: &[usize]| {
         let items = indices
             .iter()
@@ -1485,7 +1477,7 @@ fn published_limits_hold_the_tabulated_defaults() {
     use fsl_eval::simulation::model::ExpansionLimits;
 
     let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    assert_eq!(published.expansion.max_candidates, 200_000);
+    assert_eq!(published.subject.expansion.max_candidates, 200_000);
     assert_eq!(
         published.simulation,
         SimulationLimits {
@@ -1495,13 +1487,11 @@ fn published_limits_hold_the_tabulated_defaults() {
         }
     );
     assert_eq!(published.position_limit, 10_000);
-    let replaced = AnalyzeLimits {
-        expansion: ExpansionLimits { max_candidates: 7 },
-        ..published
-    };
+    let mut replaced = published;
+    replaced.subject.expansion = ExpansionLimits { max_candidates: 7 };
     assert_eq!(replaced.simulation, published.simulation);
     assert_eq!(replaced.position_limit, published.position_limit);
-    assert_eq!(replaced.accounting, published.accounting);
+    assert_eq!(replaced.subject.meter, published.subject.meter);
     assert_eq!(replaced.engines, published.engines);
     assert_eq!(replaced.deadline, DeadlineSupply::Unbounded);
 }

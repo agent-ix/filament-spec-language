@@ -62,8 +62,8 @@ pub struct OperationContractViolation {
     pub position: usize,
     /// The kept clause's source artifact id, when its origin names one.
     pub artifact: Option<String>,
-    /// The kept clause's source span, when its origin carries one.
-    pub span: Option<fsl_foundation::source::LocatedSpan>,
+    /// The kept clause's authored coordinates, without asserted byte offsets.
+    pub span: Option<fsl_foundation::SourceCoordinates>,
     /// The FR-103 model-operation-clause origin.
     pub origin: filament_semantic_value::location::ExpressionOwner,
     /// The authored operation member, such as `Operation.post[0]`.

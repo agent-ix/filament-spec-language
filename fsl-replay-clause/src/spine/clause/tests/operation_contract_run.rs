@@ -8,6 +8,7 @@
 use super::frame::{frame_input, object, run};
 use super::*;
 use filament_semantic_value::catalog::Category;
+use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
 
 /// Declares `requires` and `ensures` as `quire` clauses of the type that owns
 /// `attemptUpdate`, found anywhere under `value`, and names them by clause id
@@ -68,12 +69,43 @@ fn contract_request(
     ensures: &[&str],
     selection: ClauseRunSelection,
 ) -> ClauseRunRequest {
+    contract_request_with_origin(requires, ensures, selection, None)
+}
+
+fn contract_request_with_origin(
+    requires: &[&str],
+    ensures: &[&str],
+    selection: ClauseRunSelection,
+    origin: Option<serde_json::Value>,
+) -> ClauseRunRequest {
     let mut document: serde_json::Value =
         serde_json::from_slice(&config_version_domain_document()).expect("the fixture is JSON");
     assert!(
         set_contract(&mut document, requires, ensures),
         "attemptUpdate is in the fixture"
     );
+    if let Some(origin) = origin {
+        fn replace(value: &mut serde_json::Value, origin: &serde_json::Value) {
+            match value {
+                serde_json::Value::Object(map) if map.contains_key("clauseId") => {
+                    map.insert("origin".into(), origin.clone());
+                    if let Some(source) = origin.get("source") {
+                        map.insert("sourceSpan".into(), source.clone());
+                    } else {
+                        map.remove("sourceSpan");
+                    }
+                }
+                serde_json::Value::Object(map) => {
+                    map.values_mut().for_each(|child| replace(child, origin))
+                }
+                serde_json::Value::Array(items) => {
+                    items.iter_mut().for_each(|child| replace(child, origin))
+                }
+                _ => {}
+            }
+        }
+        replace(&mut document, &origin);
+    }
     let (unit, packages) = config_version_unit_and_packages_for(document.to_string().into_bytes());
     config_version_request_for(unit, packages, "operation-contract.native", selection)
 }
@@ -149,7 +181,8 @@ fn assert_contract_violation(report: &super::super::ClauseRunReport, kind: &str)
         "the violation names the operation: {disposition:?}"
     );
 
-    let bytes = fsl_replay_spine::spine::write_clause_run_result(report).expect("the violation serializes");
+    let bytes =
+        fsl_replay_spine::spine::write_clause_run_result(report).expect("the violation serializes");
     let document: serde_json::Value = serde_json::from_slice(&bytes).expect("valid result JSON");
     let contract = &document["disposition"]["operation_contract"];
     let operation = format!("ix://{CONFIG_VERSION_PACKAGE_IDENTITY}/ConfigVersion/attemptUpdate");
@@ -165,6 +198,8 @@ fn assert_contract_violation(report: &super::super::ClauseRunReport, kind: &str)
     assert_eq!(contract["span"]["start"]["column"], 1);
     assert_eq!(contract["span"]["end"]["line"], 1);
     assert_eq!(contract["span"]["end"]["column"], 1);
+    assert!(contract["span"]["start"].get("byte").is_none());
+    assert!(contract["span"]["end"].get("byte").is_none());
     assert_eq!(contract["member"], format!("Operation.{member}[0]"));
     assert_eq!(
         contract["location"]["origin"]["kind"],
@@ -210,4 +245,218 @@ fn a_true_ensures_succeeds_when_post_exceeds_pre() {
 fn a_false_requires_is_reported_before_any_ensures() {
     assert_contract_violation(&changed_version_run(requires_above_five), "requires");
     assert_contract_violation(&changed_version_run(requires_below_five), "ensures");
+}
+
+fn ensures_with_original_coordinates(selection: ClauseRunSelection) -> ClauseRunRequest {
+    contract_request_with_origin(
+        &[],
+        &["false"],
+        selection,
+        Some(json!({"source": {
+            "sourceIdentity": format!("ix://{CONFIG_VERSION_PACKAGE_IDENTITY}/contracts"),
+            "path": "contracts.fspec", "startLine": 47, "startColumn": 9,
+            "endLine": 48, "endColumn": 12
+        }})),
+    )
+}
+
+fn generated_ensures(selection: ClauseRunSelection) -> ClauseRunRequest {
+    contract_request_with_origin(
+        &[],
+        &["false"],
+        selection,
+        Some(json!({"generated": {
+            "generatorIdentity": format!("ix://{CONFIG_VERSION_PACKAGE_IDENTITY}/generator"),
+            "generatorVersion": "1.0.0",
+            "inputIdentities": [format!("ix://{CONFIG_VERSION_PACKAGE_IDENTITY}/ConfigVersion")]
+        }})),
+    )
+}
+
+#[trace("FR-103-AC-13", "FR-702-AC-1", "FR-105-AC-21")]
+#[test]
+fn operation_contract_violation_preserves_original_coordinates_and_rejects_bytes() {
+    let report = changed_version_run(ensures_with_original_coordinates);
+    let ClauseDisposition::OperationContractViolation(witness) = &report.disposition else {
+        panic!("a false sourced clause violates: {:?}", report.disposition);
+    };
+    assert_eq!(
+        witness.artifact.as_deref(),
+        Some(format!("ix://{CONFIG_VERSION_PACKAGE_IDENTITY}/contracts").as_str())
+    );
+    let span = witness.span.unwrap();
+    assert_eq!((span.start.line.get(), span.start.column.get()), (47, 9));
+    assert_eq!((span.end.line.get(), span.end.column.get()), (48, 12));
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
+    fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let encoded = &document["disposition"]["operation_contract"]["span"];
+    assert_eq!(
+        encoded,
+        &json!({"start":{"line":47,"column":9},"end":{"line":48,"column":12}})
+    );
+    for endpoint in ["start", "end"] {
+        let mut wrong = document.clone();
+        wrong["disposition"]["operation_contract"]["span"][endpoint]["byte"] = json!(0);
+        let error = match fsl_replay_spine::spine::read_native_run_result(
+            &serde_json::to_vec(&wrong).unwrap(),
+        ) {
+            Ok(_) => panic!("the byte member must be refused"),
+            Err(error) => error,
+        };
+        let fsl_replay_spine::spine::NativeRunReadError::MalformedMember { member, source } = error
+        else {
+            panic!("the closed coordinate object rejects its byte member: {error:?}");
+        };
+        assert!(
+            member.starts_with("disposition.operation_contract.span"),
+            "{member}"
+        );
+        assert!(
+            source.to_string().contains("unknown field `byte`"),
+            "{source}"
+        );
+    }
+}
+
+#[trace("FR-103-AC-13", "FR-702-AC-1", "FR-105-AC-21")]
+#[test]
+fn generated_operation_contract_violation_has_no_original_artifact_or_coordinates() {
+    let report = changed_version_run(generated_ensures);
+    let ClauseDisposition::OperationContractViolation(witness) = &report.disposition else {
+        panic!(
+            "the generated clause still evaluates: {:?}",
+            report.disposition
+        );
+    };
+    assert!(witness.artifact.is_none());
+    assert!(witness.span.is_none());
+    let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(wire["disposition"]["operation_contract"]
+        .get("artifact")
+        .is_none());
+    assert!(wire["disposition"]["operation_contract"]
+        .get("span")
+        .is_none());
+    fsl_replay_spine::spine::read_native_run_result(&bytes).unwrap();
+}
+
+#[trace("FR-105-AC-21", "FR-096-AC-8")]
+#[test]
+fn imported_operation_refusal_uses_retained_compiled_clause_source() {
+    const BODY: &str = "true and // é\nself.versionNumber >= 0";
+    let input = frame_input(
+        |selection| contract_request(&[], &[BODY], selection),
+        "attemptUpdate",
+        &[object("root", 1, None), object("child", 2, Some("root"))],
+        &[object("root", 1, None), object("child", 3, Some("root"))],
+        |_| {},
+    );
+    let request = input.request;
+    let unit = request.source.unit();
+    let colliding_identity = fsl_foundation::SourceIdentity::new(
+        CONFIG_VERSION_PACKAGE_IDENTITY,
+        format!("ix://{CONFIG_VERSION_PACKAGE_IDENTITY}/ConfigVersion/ensures0"),
+    );
+    let compiled = crate::composition_fixture::compose(
+        colliding_identity,
+        unit.path,
+        unit.bytes,
+        &request.packages,
+        &request.dependencies,
+        request.limits,
+    )
+    .unwrap();
+    let sources = super::super::compiled_sources(&compiled.checked);
+    assert_eq!(sources[0].text().as_bytes(), unit.bytes);
+    let graph = compiled.package.checker_record();
+    let clause = &graph.checked().operation_clauses()[0];
+    let location = filament_semantic_value::location::ExpressionLocation::root(
+        fsl_semantics::source::operation_clause_origin(clause),
+    )
+    .child(1)
+    .child(0);
+    let region = graph
+        .region(&location)
+        .expect("the checked field has a captured region");
+    let start = BODY.find("self.versionNumber").unwrap();
+    let end = start + "self.versionNumber".len();
+    assert_eq!((region.start(), region.end()), (start as u64, end as u64));
+    let evaluation_at = |location| filament_eval::Evaluation {
+        outcome: FamilyOutcome::Evaluated(Outcome::Refused(
+            filament_exact::Refusal::IntegerOutOfDomain {
+                target: Box::new(filament_exact::IntegerInterval::spanning(
+                    filament_exact::Integer::from(0_i64),
+                    filament_exact::Integer::from(9_i64),
+                )),
+            },
+        )),
+        location: Some(location),
+        losses: Vec::new(),
+        frame_depth: 0,
+        peak_live_occurrences: 0,
+    };
+    let converted = super::super::convert_operation_outcome(
+        evaluation_at(location.clone()),
+        graph,
+        clause,
+        &sources,
+    )
+    .unwrap();
+    let fsl_replay_spine::spine::CallOutcome::Refused(
+        fsl_replay_spine::spine::CallRefusal::Record {
+            code,
+            fields,
+            locus: Some(locus),
+            location: Some(actual),
+        },
+    ) = converted
+    else {
+        panic!("the original record survives source rendering: {converted:?}");
+    };
+    assert_eq!(code.code(), "integer_out_of_domain");
+    assert_eq!(code.cause(), "outside-domain");
+    assert_eq!(
+        fields,
+        BTreeMap::from([("expected", "Int[0, 9]".to_owned())])
+    );
+    assert_eq!(actual, location);
+    assert_eq!(locus.file, region.source().identity());
+    assert_eq!((locus.span.start.byte, locus.span.end.byte), (start, end));
+    assert_eq!((locus.span.start.line, locus.span.start.column), (2, 1));
+    assert_eq!((locus.span.end.line, locus.span.end.column), (2, 19));
+
+    let function = &graph.checked().functions().functions()[0];
+    let ordinary = filament_semantic_value::location::ExpressionLocation::root(
+        filament_semantic_value::location::ExpressionOwner::Body {
+            function: function.name().to_owned(),
+            index: 0,
+        },
+    );
+    let ordinary_region = graph
+        .region(&ordinary)
+        .expect("the compiled unit body has a region");
+    assert_eq!(ordinary_region.source(), region.source());
+    let expected = sources[0].render(&ordinary_region).unwrap();
+    let converted = super::super::convert_operation_outcome(
+        evaluation_at(ordinary.clone()),
+        graph,
+        clause,
+        &sources,
+    )
+    .unwrap();
+    let fsl_replay_spine::spine::CallOutcome::Refused(
+        fsl_replay_spine::spine::CallRefusal::Record {
+            locus: Some(locus),
+            location: Some(actual),
+            ..
+        },
+    ) = converted
+    else {
+        panic!("the ordinary record survives: {converted:?}");
+    };
+    assert_eq!(actual, ordinary);
+    assert_eq!(locus.file, unit.path);
+    assert_eq!(locus.span, expected);
 }

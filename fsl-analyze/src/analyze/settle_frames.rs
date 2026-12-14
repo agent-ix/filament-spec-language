@@ -37,6 +37,7 @@ pub(super) fn terminal_by(record: impl FnOnce() -> TerminalRecord) -> AnalysisSe
 
 /// The record of a task-product search.
 #[implements("FR-356-AC-9")]
+#[implements("FR-237-AC-16")]
 #[inline(never)]
 pub(super) fn task_product(
     index: RequestIndex,
@@ -44,7 +45,19 @@ pub(super) fn task_product(
     report: Box<TaskProductReport>,
     proof_value: Option<TerminalValue>,
 ) -> AnalyzeRecord {
-    let settlement = if report.counterexample.is_some() {
+    let settlement = if let Some(stop) = &report.readmission_stop {
+        TerminalRecord::incomplete(
+            index,
+            backend.clone(),
+            IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: stop.limit_kind,
+                },
+                value: stop.limit,
+                required: None,
+            },
+        )
+    } else if report.counterexample.is_some() {
         TerminalRecord::of_model_settlement(
             index,
             backend.clone(),
@@ -169,6 +182,7 @@ pub(super) fn settle_reference_output_error(
 }
 
 /// The record of an identity encoding refusal.
+#[implements("FR-255-AC-1")]
 #[inline(never)]
 pub(super) fn identity_refusal(
     index: RequestIndex,
@@ -194,6 +208,7 @@ pub(super) fn identity_refusal(
                     required: None,
                 },
             )
+            .with_diagnostic(Some(limit.catalog_code()))
             .with_diagnostic_detail(detail)
         }
         EncodingRefusal::Allocation { requested } => {

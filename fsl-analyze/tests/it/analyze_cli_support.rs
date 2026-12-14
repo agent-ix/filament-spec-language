@@ -23,8 +23,8 @@ pub(crate) fn output_admission_for_limits(
     limits: &fsl_analyze::analyze::AnalyzeLimits,
 ) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: limits.accounting.work_units,
-        output_bytes: limits.emit.output_bytes,
+        work_units: limits.subject.meter.work_units,
+        output_bytes: limits.subject.emit.output_bytes,
     })
 }
 

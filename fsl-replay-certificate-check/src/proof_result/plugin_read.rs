@@ -19,10 +19,9 @@ use serde_json::{Map, Value};
 
 use super::plugin_refusal::read_plugin_cause_kind;
 use super::vocabulary::{PluginResultRefusal, ValueFault};
-use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use super::{
-    child, first_undefined, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember,
-    ProofBasis,
+    child, first_undefined, Certification, InconclusiveCause, InstanceBound, MemoryBound,
+    MemoryBoundMember, ProofBasis,
 };
 use crate::outcome::ItemLabel;
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon, SolverMethod};
@@ -30,6 +29,8 @@ use crate::witness::{CanonicalAssignment, WitnessValue};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_foundation::ReductionKind;
+use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
+use fsl_route::ProviderParty;
 
 mod trace;
 
@@ -527,22 +528,35 @@ fn read_class(value: &Value, pointer: String) -> Result<Vec<String>, PluginResul
 }
 
 /// Read a plugin's `proved` entry's `certification` member (FR-290,
-/// "Certification"). Only the string `trusted` is accepted, and it carries no
-/// value: an accepted entry's record carries `trusted`
-/// (`TerminalRecord::from_plugin_proof`). `None` is an absent member.
+/// "Certification"). Only the label of the registered `party` is accepted:
+/// `trusted` for a `ThirdParty` provider and `uncertified` for a `FirstParty`
+/// one. It carries no value: an accepted entry's record carries the party's
+/// label (`TerminalRecord::from_plugin_proof`). `None` is an absent member.
 ///
 /// # Errors
 ///
-/// `MissingMember` for an absent member, `Malformed` for a non-string and
-/// `CertificationNotTrusted` for any other string.
+/// `MissingMember` for an absent member, `Malformed` for a non-string or a
+/// string outside FR-331's three labels, and `CertificationMismatch` for any
+/// other of the three.
 #[ix_trace_rs::string_edge]
-pub fn read_plugin_certification(certification: Option<&Value>) -> Result<(), PluginResultRefusal> {
+#[implements("FR-290-AC-22")]
+pub fn read_plugin_certification(
+    certification: Option<&Value>,
+    party: ProviderParty,
+) -> Result<(), PluginResultRefusal> {
     const POINTER: &str = "/certification";
+    let expected = match party {
+        ProviderParty::ThirdParty => Certification::Trusted,
+        ProviderParty::FirstParty => Certification::Uncertified,
+    };
     match certification {
         None => Err(missing(POINTER.to_owned())),
-        Some(Value::String(label)) if label == "trusted" => Ok(()),
-        Some(Value::String(label)) if matches!(label.as_str(), "certified" | "uncertified") => {
-            Err(PluginResultRefusal::CertificationNotTrusted {
+        Some(Value::String(label)) if label == expected.as_str() => Ok(()),
+        Some(Value::String(label))
+            if matches!(label.as_str(), "certified" | "uncertified" | "trusted") =>
+        {
+            Err(PluginResultRefusal::CertificationMismatch {
+                expected,
                 received: label.clone(),
             })
         }

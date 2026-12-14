@@ -3,7 +3,8 @@
 
 use crate::evidence::{InitialSnapshot, ReplayDerivation};
 use crate::{
-    map_package, ClauseFact, EffectiveLimits, MapSelection, Mapped, PopulationBound, Result,
+    map_package, package_clauses, ClauseFact, EffectiveLimits, MapSelection, Mapped,
+    PopulationBound, Result,
 };
 use filament_contract_model::CheckedPackageV2;
 use fsl_replay::spine::CheckedUnit;
@@ -12,7 +13,7 @@ use serde_json::Value;
 
 /// Map a checked source compilation after the edge has admitted its emitted
 /// checked package and dependent model documents.
-#[implements("FR-1015-AC-7", "FR-1015-AC-8")]
+#[implements("FR-1015-AC-7", "FR-1015-AC-8", "FSpec-FR-121-AC-1")]
 pub fn map_compiled_package(
     checked: &CheckedUnit,
     admitted: &CheckedPackageV2,
@@ -73,6 +74,13 @@ pub fn map_compiled_package(
                 Vec::new(),
             )
         }))
+        // Hyperproperty claims come from the admitted package's name rows,
+        // as on the package route, so both routes classify them alike.
+        .chain(
+            package_clauses(admitted)?
+                .into_iter()
+                .filter(ClauseFact::is_hyperproperty),
+        )
         .collect::<Vec<_>>();
     map_package(
         admitted,

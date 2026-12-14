@@ -427,7 +427,12 @@ impl World {
             )
             .map_err(|e| refused("model selection", e))?
             .with_parsed_operation_clauses(|text| {
-                fsl_forms::parse_clause_text(parser, text, fsl_cst::SyntaxLimits::default())
+                fsl_forms::parse_clause_form(
+                    parser,
+                    text,
+                    fsl_cst::SyntaxLimits::default(),
+                    &filament_exact::Cancel::new(),
+                )
             })
             .map_err(|e| refused("operation clauses", e))?;
             if let Some(cache) = cache {
@@ -496,18 +501,20 @@ impl World {
     /// The simulation request over the initial snapshot.
     pub fn simulation(&self) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::new(1 << 32),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial: self.initial.clone(),
             universes: self.universes.clone(),
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: MAX_CANDIDATES,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: MAX_CANDIDATES,
+                },
+                meter: AMPLE,
+                emit: fsl_package::EmitLimits::new(1 << 32),
             },
-            meter: AMPLE,
         }
     }
 

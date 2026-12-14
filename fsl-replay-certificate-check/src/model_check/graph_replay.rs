@@ -226,14 +226,16 @@ pub fn check_graph(
     let simulation = ModelSimulationRequest {
         input: model_input,
         packages,
-        normalization: caller.spine.model,
         snapshots: &documents,
         initial: subject.initial.clone(),
         universes: subject.universes.clone(),
-        observation: caller.observation,
-        expansion: subject.expansion,
-        meter: request.accounting_limits(),
-        emit: caller.spine.package.emit().with_read(caller.spine.imports),
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: caller.spine.model,
+            observation: caller.observation,
+            expansion: subject.expansion,
+            meter: request.accounting_limits(),
+            emit: caller.spine.package.emit().with_read(caller.spine.imports),
+        },
     };
     let system = ModelSystem::new_with_cancel(simulation.clone(), cancel)
         .map_err(ReplayRefusal::Admission)?
@@ -470,14 +472,16 @@ pub fn replay_model_graph_from_package(
     let simulation = ModelSimulationRequest {
         input: input.input(),
         packages,
-        normalization: caller.spine.model,
         snapshots: &documents,
         initial: subject.initial.clone(),
         universes: subject.universes.clone(),
-        observation: caller.observation,
-        expansion: subject.expansion,
-        meter: request.accounting_limits(),
-        emit: caller.spine.package.emit().with_read(caller.spine.imports),
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: caller.spine.model,
+            observation: caller.observation,
+            expansion: subject.expansion,
+            meter: request.accounting_limits(),
+            emit: caller.spine.package.emit().with_read(caller.spine.imports),
+        },
     };
     let system = ModelSystem::new_with_cancel(simulation.clone(), cancel)
         .map_err(ReplayRefusal::Admission)?

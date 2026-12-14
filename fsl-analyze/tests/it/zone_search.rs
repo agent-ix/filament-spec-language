@@ -60,7 +60,7 @@ pub(crate) fn proof_inputs(
         subject: fsl_replay::checked_subject(&simulation, Vec::new()).expect("zone package"),
         package_provision: Ok(Some(crate::timed_world::package_provision(
             &world.package,
-            simulation.emit,
+            simulation.limits.emit,
         ))),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,

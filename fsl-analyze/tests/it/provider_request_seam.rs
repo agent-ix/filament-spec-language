@@ -79,6 +79,7 @@ fn provider_engine(
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(PROVIDER)),
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         vec![(
             Some(capability_wire(Capability::ValueValidity)),
             Some(fsl_route::Mode::Unbounded.to_wire()),
@@ -160,6 +161,7 @@ impl fsl_analyze::provider::ExternalProvider for AccountedProvider {
                         .expect("typed provider-owned metadata");
                     fsl_analyze::provider::ProviderAnswer::new(
                         item.index(),
+                        item.kind(),
                         fsl_analyze::provider::ProviderVerdict::Proved,
                     )
                     .expect("the actual local request index")

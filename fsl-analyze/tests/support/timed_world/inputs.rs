@@ -12,6 +12,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use super::{timed_fixture::Prepared, CheckedPackage, EmitLimits, V2ReadLimits};
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::key::DeclarationKey;
 use filament_exact::ScalarLimits;
@@ -19,14 +20,12 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
-use super::{timed_fixture::Prepared, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
 pub(crate) const PACKAGE: &str = "test/timed";
-
 
 pub(crate) fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
@@ -682,8 +681,7 @@ fn world_built_in_with_protocol_selection_and_source(
     };
     let initial = vec![documents.write("s0", package, vec![population])];
     World {
-        package: prepared.link()
-            .expect("the original prepared source owner"),
+        package: prepared.link().expect("the original prepared source owner"),
         documents,
         initial,
         extra: TimedExtra {
@@ -770,10 +768,8 @@ impl World {
     /// FR-120's request of [`Self::system`].
     pub(crate) fn request(&self) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
-            emit: EmitLimits::fixture(),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.documents.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &self.documents.snapshots,
             initial: self.initial.clone(),
             universes: vec![PopulationUniverse {
@@ -783,11 +779,15 @@ impl World {
                 },
                 keys: self.extra.keys.clone(),
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: METER,
+                emit: EmitLimits::fixture(),
             },
-            meter: METER,
         }
     }
 }
@@ -923,7 +923,12 @@ fn refining_from_units(
         )
         .expect("both units select admitted models")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(&context, text, fsl_cst::SyntaxLimits::default())
+            fsl_forms::parse_clause_form(
+                &context,
+                text,
+                fsl_cst::SyntaxLimits::default(),
+                &filament_exact::Cancel::new(),
+            )
         })
         .expect("the model operations parse");
         let declarations = fsl_semantics::check::PackageDeclarations::assemble_units(
@@ -1136,11 +1141,8 @@ impl Refining {
     /// FR-120's request of the concrete model `M` over the universe `{c}`.
     pub(crate) fn concrete_request(&self) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
-            emit: EmitLimits::fixture()
-                .with_read(V2ReadLimits::fixture()),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial: self.concrete_initials.clone(),
             universes: vec![PopulationUniverse {
@@ -1150,11 +1152,15 @@ impl Refining {
                 },
                 keys: vec!["c".to_owned()],
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: METER,
+                emit: EmitLimits::fixture().with_read(V2ReadLimits::fixture()),
             },
-            meter: METER,
         }
     }
 }

@@ -325,10 +325,11 @@ impl Fixture {
         )
         .expect("the model selection admits")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(
+            fsl_forms::parse_clause_form(
                 &qsl3309_parser_context,
                 text,
                 fsl_cst::SyntaxLimits::default(),
+                &filament_exact::Cancel::new(),
             )
         })
         .expect("the operation clauses parse");
@@ -429,18 +430,20 @@ impl Fixture {
     pub(crate) fn subject(&self) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
-                emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
                 packages: &self.packages,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.snapshots,
                 initial: self.initial.clone(),
                 universes: self.universes(),
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    meter: UNLIMITED,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter: UNLIMITED,
             },
             proof_bounds: Vec::new(),
         }

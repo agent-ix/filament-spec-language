@@ -90,7 +90,7 @@ mod trace_refusal;
 use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
 use crate::proof_result::claim_forms::{ProbabilisticSchedulerChoice, ProbabilityBoundSide};
 use crate::proof_result::closed_form_outcome::ClosedFormOutcome;
-use certificate::closed_form::recompute::{recompute, ClosedFormCheck};
+use certificate::closed_form::recompute::ClosedFormCheck;
 use certificate::closed_form::task_set::{
     ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSetRefusal,
 };
@@ -99,33 +99,27 @@ use certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage};
 use certificate::task_product::replay_task_product_trace;
 use certificate::zone_certificate::TaskReplayResourceRefusal;
 use certificate::CertificateRule;
-use probability_certificate::witness::ProbabilisticCounterexample;
-use exact_probabilistic::{
-    ExactProbBuildIssue, ProbabilityWitnessStep,
-};
+use exact_probabilistic::{ExactProbBuildIssue, ProbabilityWitnessStep};
 use filament_exact::Cancel;
 use fsl_foundation::QualifiedName;
+use fsl_replay_base::model_check::counterexample::refinement::{
+    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure, StepArgument,
+    StepRejection, TerminalSuccessDirection,
+};
 use fsl_replay_base::model_check::counterexample::{
     ClaimPredicate, Lasso, ModelStep, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
 };
 use fsl_replay_base::model_check::limits::meter_bound;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::model_check::replay::vocabulary::HandoffSupply;
-use model_check::replay::ModelTraceReplayResult;
 use fsl_replay_base::model_check::state_graph::StateGraphPropertyForm;
+use fsl_replay_base::probability_certificate_data::ExactProbabilityValue;
 use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
 use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
-use fsl_replay_base::model_check::counterexample::refinement::{
-    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure,
-    StepArgument, StepRejection, TerminalSuccessDirection,
-};
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
-use fsl_replay_base::proof_result::{
-    ExactEntry, ExactOrBounds, InconclusiveCause,
-};
-use fsl_replay_base::probability_certificate_data::ExactProbabilityValue;
+use fsl_replay_base::proof_result::{ExactEntry, ExactOrBounds, InconclusiveCause};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use hybrid_replay::CertificateRefusal as HybridCertificateRefusal;
 use identity::DefinitionSourceRef;
 use limits::model_check_limits::{ExactProbLimits, ModelCheckLimits};
@@ -133,6 +127,7 @@ use limits::spine_limits::StageLimits;
 use limits::{AccountingLimits, CertificateCheckLimits};
 use model_check::refinement_replay::{ProtocolAssumptionReplaySettlement, RefinementReplayRequest};
 use model_check::replay::read_native_protocol_node_key;
+use model_check::replay::ModelTraceReplayResult;
 use not_digitisable::{
     digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable,
 };
@@ -140,17 +135,18 @@ use outcome::counterexample::{
     task_source_transition_wire, CounterexampleWireError, ModelCounterexampleWire,
     ProtocolWireStep, TemporalCounterexampleReadRefusal,
 };
+use probability_certificate::witness::ProbabilisticCounterexample;
 use probability_certificate::{
-    digital_probability_product_key, ActivationPhase,
-    CertificateRole, ClaimClock, ClockPlace, Corner, DigitalProductKeyInput, DigitalTail,
-    ExactProbabilityCertificateCheck, GeneralLongRunControl, GeneralLongRunDocument,
-    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
-    MonitorMember, ProbabilityCertificateLocus, ProbabilityCertificatePart,
-    ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
-    ProbabilityDocumentLimit, ProbabilityKeyAdmission, ProbabilityLimitReading,
-    ProbabilityPackageRequest, ProbabilityProductKey, ProbabilitySourceError,
-    ProbabilitySourceLimits, ProbabilityWitnessError, ProbabilityWitnessReplay, RegionClock,
-    RegionKey, ReproducedProbabilityWitness,
+    digital_probability_product_key, ActivationPhase, CertificateRole, ClaimClock, ClockPlace,
+    Corner, DigitalProductKeyInput, DigitalTail, ExactProbabilityCertificateCheck,
+    GeneralLongRunControl, GeneralLongRunDocument, LongRunClassPair, LongRunOptimization,
+    LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent, MonitorMember,
+    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
+    ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentLimit,
+    ProbabilityKeyAdmission, ProbabilityLimitReading, ProbabilityPackageRequest,
+    ProbabilityProductKey, ProbabilitySourceError, ProbabilitySourceLimits,
+    ProbabilityWitnessError, ProbabilityWitnessReplay, RegionClock, RegionKey,
+    ReproducedProbabilityWitness,
 };
 use product_action::{
     ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, ProductAction, Schedule,

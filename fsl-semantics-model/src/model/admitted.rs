@@ -798,6 +798,6 @@ mod tests {
         };
         assert_eq!(artifact.as_deref(), Some("ix://test/orders/spec"));
         let span = span.expect("the retained position");
-        assert_eq!((span.start.line, span.start.column), (7, 3));
+        assert_eq!((span.start.line.get(), span.start.column.get()), (7, 3));
     }
 }

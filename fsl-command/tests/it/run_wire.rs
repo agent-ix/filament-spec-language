@@ -1605,6 +1605,7 @@ fn silent_provider(backend: &str) -> fsl_analyze::analyze::Engine {
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(backend)),
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         vec![(
             Some(capability_wire(
                 filament_checked::model::capability::Capability::ValueValidity,
@@ -2156,10 +2157,12 @@ fn provider_answers(
             output_admission.admit_output_materialization(std::mem::size_of::<
                 fsl_analyze::provider::ProviderAnswer,
             >())?;
-            Ok(
-                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
-                    .expect("a routed fixture index is an FR-331-safe count"),
+            Ok(fsl_analyze::provider::ProviderAnswer::new(
+                item.index(),
+                item.kind(),
+                verdict.clone(),
             )
+            .expect("a routed fixture index is an FR-331-safe count"))
         })
         .collect()
 }
@@ -2215,6 +2218,7 @@ impl Recorded {
         let descriptor = fsl_route::descriptor_from_manifest(
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(RECORDING)),
             fsl_route::ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             vec![(
                 Some(capability_wire(
                     filament_checked::model::capability::Capability::ValueValidity,
@@ -2256,6 +2260,7 @@ impl Recorded {
         let descriptor = fsl_route::descriptor_from_manifest(
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(RECORDING)),
             fsl_route::ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             vec![(
                 Some(capability_wire(
                     filament_checked::model::capability::Capability::ValueValidity,

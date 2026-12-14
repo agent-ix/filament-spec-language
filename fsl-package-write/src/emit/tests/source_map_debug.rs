@@ -192,9 +192,31 @@ fn source_package_for_debug(body: &str) -> CheckedPackage {
     CheckedPackage::link(graph)
 }
 
-/// Indexed I2 output, including the retained IR package, stays linear before
-/// the full FR-264 acceptance case is attempted.
-/// Provenance: QSL-1358, QSL-381; component scaling regression.
+/// Each doubling of the depth at most doubles `sizes`, with slack: a
+/// quadratic Debug quadruples and fails.
+fn assert_linear(what: &str, sizes: &[usize]) {
+    for pair in sizes.windows(2) {
+        assert!(pair[1] < pair[0] * 5 / 2, "{what} Debug sizes: {sizes:?}");
+    }
+}
+
+/// The package's Debug is the same text before and after the writer records
+/// its emission: writer state is the writer's own (QSL-4432) and never part
+/// of the package's output.
+fn assert_writer_state_absent(before: &str, after: &str) {
+    assert!(
+        before == after,
+        "package Debug must not show writer state: {} bytes before emission, {} after",
+        before.len(),
+        after.len()
+    );
+}
+
+/// Indexed I2 output stays linear before the full FR-264 acceptance case is
+/// attempted. The package's own Debug is unchanged by emission, since the
+/// retained emission is writer state (QSL-4432); the retained emission is
+/// measured at its owner, the writer's `remembered_emission`.
+/// Provenance: QSL-1358, QSL-381, QSL-4619; component scaling regression.
 #[test]
 fn the_indexed_v2_read_debug_output_grows_linearly_with_depth() {
     use std::fmt::Write;
@@ -205,17 +227,23 @@ fn the_indexed_v2_read_debug_output_grows_linearly_with_depth() {
                 .into_iter()
                 .map(|levels| {
                     let package = source_package_for_debug(&format!("x{}", " + x".repeat(levels)));
-                    let mut before = ByteCount(0);
-                    write!(&mut before, "{package:?}").unwrap();
+                    let before = format!("{package:?}");
                     let emission = emit_checked(&package).unwrap();
-                    let mut after = ByteCount(0);
                     let started = Instant::now();
-                    write!(&mut after, "{package:?}").unwrap();
+                    let after = format!("{package:?}");
                     let package_time = started.elapsed();
-                    assert!(
-                        after.0 > before.0,
-                        "the retained emission contributes to package Debug"
+                    assert_writer_state_absent(&before, &after);
+                    let retained = crate::remembered_emission(&package)
+                        .expect("the writer retains the package's emission");
+                    assert_eq!(
+                        retained.package().bytes(),
+                        emission.package().bytes(),
+                        "the writer retains the emission it returned"
                     );
+                    let mut retained_bytes = ByteCount(0);
+                    let started = Instant::now();
+                    write!(&mut retained_bytes, "{retained:?}").unwrap();
+                    let retained_time = started.elapsed();
                     let read = crate::read::read_checked_package_v2(
                         emission.package().bytes(),
                         library(),
@@ -228,27 +256,61 @@ fn the_indexed_v2_read_debug_output_grows_linearly_with_depth() {
                     let started = Instant::now();
                     write!(&mut count, "{read:?}").unwrap();
                     eprintln!(
-                        "depth {levels}: emitted-package Debug {package_time:?}, I2 Debug {:?}",
+                        "depth {levels}: emitted-package Debug {package_time:?}, \
+                         retained-emission Debug {retained_time:?}, I2 Debug {:?}",
                         started.elapsed()
                     );
-                    (before.0, after.0, count.0)
+                    (after.len(), retained_bytes.0, count.0)
                 })
                 .collect();
-            eprintln!("Debug bytes at depths 100/200/400 (before emit, after emit, I2): {sizes:?}");
-            for pair in sizes.windows(2) {
-                assert!(
-                    pair[1].0 < pair[0].0 * 5 / 2,
-                    "pre-emission Debug sizes: {sizes:?}"
-                );
-                assert!(
-                    pair[1].1 < pair[0].1 * 5 / 2,
-                    "retained-emission Debug sizes: {sizes:?}"
-                );
-                assert!(
-                    pair[1].2 < pair[0].2 * 5 / 2,
-                    "indexed I2 Debug sizes: {sizes:?}"
-                );
+            eprintln!(
+                "Debug bytes at depths 100/200/400 (package, retained emission, I2): {sizes:?}"
+            );
+            let column = |at: fn(&(usize, usize, usize)) -> usize| -> Vec<usize> {
+                sizes.iter().map(at).collect()
+            };
+            assert_linear("package", &column(|size| size.0));
+            assert_linear("retained-emission", &column(|size| size.1));
+            assert_linear("indexed I2", &column(|size| size.2));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Adverse control for the test above: a package Debug that leaks the
+/// writer's retained emission, and a Debug that grows quadratically, each
+/// fail its assertion.
+/// Provenance: QSL-4619.
+#[test]
+fn the_package_debug_checks_refuse_a_writer_state_leak_and_quadratic_growth() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            /// The package's Debug followed by the writer's retained emission,
+            /// as the pre-QSL-4432 `RetainedEmission` field printed it.
+            struct Leaking<'a>(&'a CheckedPackage);
+            impl std::fmt::Debug for Leaking<'_> {
+                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    write!(f, "{:?}", self.0)?;
+                    match crate::remembered_emission(self.0) {
+                        Some(emission) => write!(f, " Remembered({emission:?})"),
+                        None => write!(f, " Remembered(<none>)"),
+                    }
+                }
             }
+            let package = source_package_for_debug("x + x + x");
+            let before = format!("{:?}", Leaking(&package));
+            emit_checked(&package).unwrap();
+            let after = format!("{:?}", Leaking(&package));
+            let leak = std::panic::catch_unwind(|| assert_writer_state_absent(&before, &after));
+            assert!(leak.is_err(), "a leaked retained emission must fail");
+
+            let quadratic: Vec<usize> = [100, 200, 400].map(|depth| depth * depth).to_vec();
+            let linear: Vec<usize> = [100, 200, 400].map(|depth| 2_000 * depth + 31).to_vec();
+            assert_linear("linear", &linear);
+            let grows = std::panic::catch_unwind(|| assert_linear("quadratic", &quadratic));
+            assert!(grows.is_err(), "a quadratic Debug must fail");
         })
         .unwrap()
         .join()

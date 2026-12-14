@@ -264,7 +264,7 @@ mod worker_determinism_tests {
             &["a", "b", "c", "d"],
             counter::UNLIMITED,
         );
-        subject.simulation.expansion.max_candidates = max_candidates;
+        subject.simulation.limits.expansion.max_candidates = max_candidates;
         let cancel = Cancel::new();
         let worker_hook = hook(workers > 1, cancel_after_merged);
         WORKER_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&worker_hook)));
@@ -576,7 +576,7 @@ mod atom_reading_cache_tests {
                 if limit.setting() == Setting::AnalysisRetainedBytes
         ));
         assert!(readings.is_empty());
-        assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), 0);
+        assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), Some(0));
     }
 }
 

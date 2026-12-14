@@ -114,14 +114,16 @@ pub(super) fn recheck_model(
     let system = match ModelSystem::new(ModelSimulationRequest {
         input: ModelCheckInput::source(package),
         packages: item.packages,
-        normalization: limits.spine.model,
         snapshots: item.documents,
         initial: subject.initial.clone(),
         universes: subject.universes.clone(),
-        observation: limits.observation,
-        expansion: subject.expansion,
-        meter: limits.accounting.0,
-        emit: limits.spine.package.emit(),
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.spine.model,
+            observation: limits.observation,
+            expansion: subject.expansion,
+            meter: limits.accounting.0,
+            emit: limits.spine.package.emit(),
+        },
     }) {
         Ok(system) => system,
         Err(failure) => return from_refusal(&ReplayRefusal::Admission(failure)),

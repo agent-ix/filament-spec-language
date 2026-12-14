@@ -318,6 +318,38 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
         self.scope.same_wire(&written, supplied).map(Some)
     }
 
+    /// Compare the matched step's canonical FR-822 recommendation, in its
+    /// written wire spelling, with a supplied record. `None` when the step
+    /// recommends nothing.
+    #[implements("FSpec-FR-737-AC-16")]
+    pub fn recommendation_matches(
+        &self,
+        step: usize,
+        supplied: &Json,
+    ) -> Result<Option<bool>, NativeProtocolPrefixRefusal> {
+        self.scope.work(1)?;
+        let Some(transition) = self.transitions.get(step) else {
+            return Ok(None);
+        };
+        let Some(document) = transition
+            .recommendation_document()
+            .map_err(|_| NativeProtocolPrefixRefusal::Fault("canonical recommendation writer"))?
+        else {
+            return Ok(None);
+        };
+        self.scope.work(document.len().saturating_add(1))?;
+        let text = std::str::from_utf8(&document)
+            .map_err(|_| NativeProtocolPrefixRefusal::Fault("canonical recommendation is UTF-8"))?;
+        let written = fsl_replay_base::shared_wire::typed_value_wire(text)
+            .map_err(|_| NativeProtocolPrefixRefusal::Fault("written recommendation identities"))?;
+        let bytes = filament_canonical::to_vec(
+            &written,
+            filament_canonical::Limits::new(self.scope.original.1.input_bytes),
+        )
+        .map_err(|_| NativeProtocolPrefixRefusal::Fault("canonical written recommendation"))?;
+        self.scope.same_wire(&bytes, supplied).map(Some)
+    }
+
     /// Admit JSON ownership at the producer boundary before its authentic owner moves it.
     #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
     pub fn admit_json_ownership(&self, value: &Json) -> Result<(), NativeProtocolPrefixRefusal> {

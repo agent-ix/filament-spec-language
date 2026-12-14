@@ -1938,6 +1938,14 @@ fn refinement_origin(name: &str) -> String {
     format!("refinement {name}")
 }
 
+/// The refinement name of a [`refinement_origin`] key; `None` for any other
+/// origin name (a `refinement row` site key has spaces after the prefix).
+#[ix_trace_rs::string_edge]
+fn refinement_origin_declaration(site: &str) -> Option<&str> {
+    site.strip_prefix("refinement ")
+        .filter(|name| !name.is_empty() && !name.contains(' '))
+}
+
 /// Internal declared-span key for a timed source's qualified operation name.
 fn time_operation_origin(index: usize) -> String {
     format!("time source {index} operation")
@@ -3287,17 +3295,39 @@ impl SourceCheckedGraph {
         &self.extension_definitions
     }
 
-    /// FR-001: the canonical first `RawSourceRef` of the checked package,
-    /// retained for the single-source compatibility accessor. Multi-unit
-    /// consumers should use [`Self::sources`] and owner-aware regions.
+    /// FR-001: the checked package's primary native source unit. Consumers
+    /// of every contributing source should use [`Self::sources`] and
+    /// owner-aware regions.
     pub fn source(&self) -> &fsl_foundation::source::provenance::RawSourceRef {
         &self.source
     }
 
-    /// Every source reference contributing a declaration, in canonical
+    /// Every source reference contributing a declaration or imported clause body, in canonical
     /// `(authority, identity)` order.
+    #[implements("FR-105-AC-21")]
     pub fn sources(&self) -> Vec<&fsl_foundation::source::provenance::RawSourceRef> {
-        self.sources.iter().collect()
+        self.sources
+            .iter()
+            .chain(
+                self.operation_clause_facts
+                    .values()
+                    .filter_map(|facts| facts.source.as_ref()),
+            )
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// The retained decoded text of this checked operation, kind and authored position.
+    #[implements("FR-105-AC-21")]
+    pub fn operation_clause_source(
+        &self,
+        clause: &CheckedOperationClause,
+    ) -> Option<(&fsl_foundation::source::provenance::RawSourceRef, &str)> {
+        let facts = self
+            .operation_clause_facts
+            .get(&operation_clause::operation_clause_key(clause))?;
+        Some((facts.source.as_ref()?, facts.text.as_ref()))
     }
 
     /// The raw source document that declared a source-owned name.
@@ -3636,6 +3666,7 @@ impl SourceCheckedGraph {
 
     /// The source artifact identity of the kept operation clause, when
     /// supplied.
+    #[implements("FR-103-AC-13")]
     pub fn operation_clause_artifact(&self, clause: &CheckedOperationClause) -> Option<&str> {
         self.operation_clause_facts
             .get(&operation_clause::operation_clause_key(clause))?
@@ -3643,11 +3674,12 @@ impl SourceCheckedGraph {
             .as_deref()
     }
 
-    /// The kept operation clause's source span, when supplied.
+    /// The kept operation clause's authored coordinates, when supplied.
+    #[implements("FR-103-AC-13")]
     pub fn operation_clause_span(
         &self,
         clause: &CheckedOperationClause,
-    ) -> Option<fsl_foundation::source::LocatedSpan> {
+    ) -> Option<fsl_foundation::SourceCoordinates> {
         self.operation_clause_facts
             .get(&operation_clause::operation_clause_key(clause))?
             .span

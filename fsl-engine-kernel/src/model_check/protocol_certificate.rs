@@ -65,7 +65,7 @@ pub fn package_provision_for_subject(
     fsl_package::provide_package(
         package,
         temporal_clock_selections,
-        subject.simulation.emit,
+        subject.simulation.limits.emit,
         &filament_exact::Cancel::new(),
     )
     .map(Some)

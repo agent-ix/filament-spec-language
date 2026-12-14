@@ -957,7 +957,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
         2
     );
     let mut denied = subjects[0].simulation.clone();
-    denied.expansion.max_candidates = 2;
+    denied.limits.expansion.max_candidates = 2;
     let denied = ModelSystem::for_alias(denied, "V").expect("bounded result system");
     assert!(
         matches!(
@@ -1170,4 +1170,53 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
         ),
         Err(fsl_replay::ProductClosureRefusal::Input("execution-edges"))
     ));
+}
+
+/// FR-255-AC-1, FR-259-AC-7: the HP-1 relation checker under an
+/// `identity.input_bytes` bound refuses with the typed identity limit (never
+/// `Recompute`) at every bound below its need, with the bound, the setting and
+/// a count above the bound, and accepts at the bound equal to its largest key.
+#[trace("FR-255-AC-1", "FR-259-AC-7")]
+#[test]
+fn hp1_check_below_the_identity_bound_refuses_with_the_typed_limit() {
+    let fixture = Fixture::new(Vault::Secure, DETERMINISTIC);
+    let proof = fixture.proof(ModelCheckLimits::default());
+    let initial_need = fixture
+        .initial_keys()
+        .iter()
+        .map(|key| key.as_bytes().len())
+        .max()
+        .expect("an initial key");
+    let state_need = closure(&proof)
+        .iter()
+        .flat_map(|subject| subject.states.iter())
+        .map(|key| key.as_bytes().len())
+        .max()
+        .expect("a closure state");
+    let mut accepted_at = None;
+    for bound in 0..=4096_u64 {
+        let mut limits = ModelCheckLimits::default();
+        limits.identity.input_bytes = bound;
+        match fixture.check(&proof, limits) {
+            Err(fsl_replay::ProductClosureRefusal::Identity(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
+            )) => {
+                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(exceeded.configured_bound(), bound);
+                assert!(exceeded.actual() > u128::from(bound), "bound {bound}");
+            }
+            Ok(ProductClosureCheck::Accepted) => {
+                accepted_at = Some(bound);
+                break;
+            }
+            other => panic!("bound {bound}: expected the typed identity limit, got {other:?}"),
+        }
+    }
+    let accepted_at = accepted_at.expect("the check fits under 4096 bytes");
+    // The check refuses at every bound below the largest key and accepts at the
+    // bound equal to it (FR-259-AC-7). This fixture's keys are all the same
+    // size, so the initial, successor and transition encodings cannot be told
+    // apart by the bound alone.
+    assert_eq!(accepted_at as usize, state_need);
+    assert!(state_need >= initial_need);
 }

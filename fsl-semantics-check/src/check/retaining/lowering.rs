@@ -15,6 +15,7 @@ use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::CheckedBody;
 use filament_exact::{EffectiveId, NodeKey};
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 /// A probabilistic claim's node, its over-node and its statement.
 pub(in crate::check) type LoweredProbabilisticClaim =
@@ -333,6 +334,7 @@ pub(in crate::check) fn check(
 }
 
 /// Lower every declaration into `lowering`, step by step.
+#[implements("FR-105-AC-20", "FR-105-AC-21")]
 fn lower_all<'l>(
     lowering: &mut lowering::Lowering<'l>,
     work: &mut Work<'_>,
@@ -342,6 +344,7 @@ fn lower_all<'l>(
 ) -> Result<Nodes, Halt> {
     lower_model_roots(lowering, work);
     let mut ordered = lower_in_order(lowering, work, function_edges, locations);
+    lower_imported_operation_clauses(lowering, work)?;
     let sites = operation_sites(work);
     let hyper_align = lower_anchors(lowering, work, &sites);
     let clauses = lower_clauses_and_attempts(lowering, work, &sites);
@@ -362,8 +365,59 @@ fn lower_all<'l>(
     })
 }
 
+/// Lower retained imported bodies through the same state-clause binder,
+/// expression and capture machinery as unit clauses, without unit names or records.
+#[implements("FR-105-AC-20", "FR-105-AC-21")]
+fn lower_imported_operation_clauses(
+    lowering: &mut lowering::Lowering<'_>,
+    work: &mut Work<'_>,
+) -> Result<(), Halt> {
+    for clause in &work.clauses.operation_clauses {
+        let key = operation_clause::operation_clause_key(clause);
+        let Some(facts) = work.clauses.operation_clause_facts.get(&key) else {
+            return Err(Halt);
+        };
+        let location = Location::root(operation_clause::operation_clause_origin(clause));
+        let kind = match clause.kind() {
+            filament_semantic_value::location::OperationClauseKind::Requires => {
+                filament_semantic_value::temporal::StateClauseKind::Precondition
+            }
+            filament_semantic_value::location::OperationClauseKind::Ensures => {
+                filament_semantic_value::temporal::StateClauseKind::Postcondition
+            }
+        };
+        let Ok(position) = u64::try_from(clause.position()) else {
+            return Err(Halt);
+        };
+        let input = lowering::StateClauseInput {
+            kind,
+            location: &location,
+            name_location: &location,
+            context: clause.declaring().clone(),
+            anchor: Some(lowering::AnchorInput {
+                declaring: facts.operation.declaring().clone(),
+                operation: facts.operation.declaration(),
+                location: &location,
+                reference: &location,
+            }),
+            parameters: clause.parameters(),
+            body: clause.body().root(),
+            body_slots: &facts.slot_names,
+            population_types: &facts.population_types,
+            execution_point: None,
+            imported_operation_position: Some(position),
+        };
+        if let Err(refusal) = lowering.state_clause(&input) {
+            work.refusals.push(refusal);
+            return Err(Halt);
+        }
+    }
+    Ok(())
+}
+
 /// Refuse a function group that does not terminate, then form the package's
 /// units and each function's own.
+#[implements("FR-105-AC-20")]
 fn prepare(work: &mut Work<'_>) -> Result<Prepared, Vec<SemanticCheckRefusal>> {
     let Work {
         environment,
@@ -437,6 +491,9 @@ fn prepare(work: &mut Work<'_>) -> Result<Prepared, Vec<SemanticCheckRefusal>> {
     }
     for clause in typed_clauses.iter_mut() {
         units.append(std::mem::take(&mut clause.formed_units));
+    }
+    for facts in clauses.operation_clause_facts.values_mut() {
+        units.append(std::mem::take(&mut facts.formed_units));
     }
     for (_, _, conditions) in checked_temporal.iter_mut() {
         for condition in conditions.all_mut() {
@@ -1444,6 +1501,7 @@ fn lower_clauses_and_attempts(
                     body_slots: &typed.slot_names,
                     population_types: &typed.population_types,
                     execution_point: form.execution_point.clone(),
+                    imported_operation_position: None,
                 };
                 match lowering.state_clause(&input) {
                     Ok(lowered) => *slot = Some(lowered),

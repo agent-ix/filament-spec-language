@@ -509,7 +509,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     let run_with = |bound, two, workers| {
         let world = if two { &two_world } else { &one_world };
         let mut subject = world.subject();
-        subject.simulation.meter.work_units = bound;
+        subject.simulation.limits.meter.work_units = bound;
         check_statistical(
             StatisticalRequest {
                 workers,
@@ -1105,7 +1105,7 @@ fn timed_workers_keep_the_first_unpaid_work_unit_in_order() {
     let claim = crate::claims::claim_ref(world.package.checker_record(), "RareLate");
     let run_with = |workers| {
         let mut simulation = world.request();
-        simulation.meter.work_units = 1;
+        simulation.limits.meter.work_units = 1;
         check_statistical(
             StatisticalRequest {
                 workers,

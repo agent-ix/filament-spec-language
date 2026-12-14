@@ -121,11 +121,11 @@ fn bump_node() -> String {
     format!("ix://{PACKAGE_IDENTITY}/ConfigVersion/bump")
 }
 
-/// Clauses that check yield a package, add no state clause, and a clause in
+/// Clauses that check yield a package, add no unit clause, and a clause in
 /// another language is kept and neither parsed nor checked.
-#[trace("FR-103-AC-7", "FR-103-AC-8", "TC-993")]
+#[trace("FR-103-AC-7", "FR-103-AC-8", "FR-105-AC-20", "TC-993")]
 #[test]
-fn kept_operation_clauses_that_check_add_no_state_clause() {
+fn kept_operation_clauses_that_check_add_no_unit_clause() {
     let graph = check(
         &[
             ("filament", "self.versionNumber >= 0"),
@@ -136,8 +136,9 @@ fn kept_operation_clauses_that_check_add_no_state_clause() {
     .expect("a Boolean requires and an ensures that reads pre check");
     assert!(
         graph.checked().state_clauses().is_empty(),
-        "a kept clause adds no checked state clause"
+        "an imported clause creates no unit clause declaration"
     );
+    assert_eq!(graph.checked().operation_clauses().len(), 2);
 }
 
 /// A `requires` that reads `pre(e)` refuses `wrong_snapshot`/

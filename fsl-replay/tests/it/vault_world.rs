@@ -91,6 +91,9 @@ pub struct Build<'a> {
     pub post: &'a str,
     /// Further declarations of the unit.
     pub extra: &'a str,
+    /// Whether `Vault` also has the no-op `widen(n: Int[0, 70000])`, whose
+    /// parameter has more values than FR-120 enumerates.
+    pub wide: bool,
 }
 
 /// ADR-023 section 8's secure vault: `step(i)` sets `l` to `i`.
@@ -98,6 +101,7 @@ pub const SECURE: Build<'static> = Build {
     reset: false,
     post: "self.l = i",
     extra: "",
+    wide: false,
 };
 
 /// The `match` of `NonInterference`: equal operations with equal inputs.
@@ -154,6 +158,24 @@ fn wire_type(identity: &str, kind: &str, extra: Json) -> Json {
         node[name] = value.clone();
     }
     node
+}
+
+/// `Int[0, 70000]`.
+fn wide_type() -> Json {
+    let identity = ident("Wide");
+    let constraint = |keyword: &str, value: &str| {
+        json!({
+            "identity": format!("{identity}/constraints/{keyword}"), "keyword": keyword,
+            "operands": {"value": value}, "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": format!("bound.{keyword}"), "origin": origin(&identity),
+        })
+    };
+    wire_type(
+        &identity,
+        "value_type",
+        json!({"scalar": "integer",
+            "constraints": [constraint("min", "0"), constraint("max", "70000")]}),
+    )
 }
 
 /// `Int[0, 1]`.
@@ -215,7 +237,7 @@ fn operation(name: &str, input: bool, modifies: &[&str]) -> Json {
 /// The domain package, with the `busy` field and the `mix` operation when
 /// `busy`, and the population `docks` of the type `Dock`, which precedes
 /// `vaults` in declaration order, when `docks`.
-fn document(busy: bool, reset: bool, docks: bool) -> Vec<u8> {
+fn document(busy: bool, reset: bool, wide: bool, docks: bool) -> Vec<u8> {
     let vault = ident("Vault");
     let constructs: Vec<Json> = [
         ("object_type", meaning::OBJECT_TYPE),
@@ -237,6 +259,16 @@ fn document(busy: bool, reset: bool, docks: bool) -> Vec<u8> {
     if reset {
         operations.push(operation("reset", false, &["l"]));
     }
+    if wide {
+        let mut widen = operation("widen", false, &[]);
+        widen["params"] = json!([{
+            "identity": ident("Vault/widen/n"), "name": "n", "typeRef": ident("Wide"),
+            "presence": "required", "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": origin(&ident("Vault/widen/n")),
+        }]);
+        operations.push(widen);
+    }
     let mut fields = vec![field("h"), field("l")];
     if busy {
         operations.push(operation("mix", false, &["busy"]));
@@ -256,6 +288,9 @@ fn document(busy: bool, reset: bool, docks: bool) -> Vec<u8> {
             }),
         ),
     ];
+    if wide {
+        types.push(wide_type());
+    }
     let mut populations = vec![json!({
         "identity": vaults, "displayName": vaults,
         "kind": {"module": PACKAGE, "name": "population"},
@@ -318,10 +353,11 @@ fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
+        fsl_forms::parse_clause_form(
             &qsl3309_parser_context,
             text,
             fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     })
     .expect("the operation clauses parse");
@@ -494,6 +530,7 @@ impl World {
             reset: build.reset,
             post: build.post,
             extra: &extra,
+            wide: build.wide,
         };
         Self::assemble(
             universe,
@@ -532,7 +569,7 @@ impl World {
         docks: bool,
     ) -> Self {
         let second = other_universe.is_some();
-        let document = document(false, build.reset, docks);
+        let document = document(false, build.reset, build.wide, docks);
         let other = second.then(|| other_document(&document));
         let other = other.as_deref();
         let documents: Vec<&[u8]> = std::iter::once(document.as_slice()).chain(other).collect();
@@ -661,10 +698,8 @@ impl World {
     ) -> ModelSubject<'a> {
         ModelSubject {
             simulation: ModelSimulationRequest {
-                emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(package),
                 packages: &self.packages,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.snapshots,
                 initial: initial.to_vec(),
                 universes: [(key("vaults"), Some(universe))]
@@ -677,11 +712,15 @@ impl World {
                         })
                     })
                     .collect(),
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    meter: UNLIMITED,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter: UNLIMITED,
             },
             proof_bounds: bounds,
         }
@@ -721,13 +760,7 @@ impl World {
                 initial: simulation.initial,
                 universes: simulation.universes,
             },
-            limits: fsl_replay::SubjectRunLimits {
-                normalization: simulation.normalization,
-                observation: simulation.observation,
-                expansion: simulation.expansion,
-                meter: simulation.meter,
-                emit: simulation.emit,
-            },
+            limits: simulation.limits,
             proof_bounds,
         }
     }
@@ -887,7 +920,7 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
         .expect("the temporal clause checks");
     let mut subject = world.subject();
     subject.simulation.input.source_read = Some(held);
-    subject.simulation.emit = under;
+    subject.simulation.limits.emit = under;
     let refusal = ClauseIdentity::resolve_for_run(
         fsl_package::provide_package,
         &subject.simulation,
@@ -1079,6 +1112,100 @@ mod tp4 {
         }
         terms.push(body[start..].to_owned());
         terms
+    }
+
+    /// FR-315-AC-63: the vault's `widen(n: Int[0, 70000])` has more argument
+    /// values than FR-120 enumerates. `encode_smt_query` refuses
+    /// `parameter-domain` for it under the default limits and under a raised
+    /// `max_applications`, and the checker's independent encoder refuses the
+    /// same, so a certificate of the queries without the operation is rejected
+    /// `QueryMismatch` instead of verified.
+    #[ix_trace_rs::trace("TC-900", "FR-315-AC-63")]
+    #[test]
+    fn an_operation_over_a_too_large_domain_is_refused_by_the_producer_and_the_checker() {
+        let temporal = "temporal Invariant using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(v.l = v.l) }";
+        let world = World::build(
+            &["v"],
+            false,
+            &format!("{FORALL_EXISTS}\n{temporal}"),
+            &super::Build {
+                wide: true,
+                ..super::SECURE
+            },
+        );
+        let clause = world.temporal_clause.as_ref().expect("the clause checks");
+        let kind = SmtQueryKind::InductionStep { depth: 1 };
+        // A refutation of the queries of the same vault without `widen`: they are
+        // the queries a checker that dropped `widen` would rebuild, so such a
+        // checker would verify this certificate.
+        let narrow = World::build(
+            &["v"],
+            false,
+            &format!("{FORALL_EXISTS}\n{temporal}"),
+            &super::Build {
+                wide: false,
+                ..super::SECURE
+            },
+        );
+        let narrow_clause = narrow.temporal_clause.as_ref().expect("the clause checks");
+        let narrow_query = |kind| {
+            encode_smt_query(
+                &narrow.subject(),
+                SmtItem::Clause(narrow_clause),
+                kind,
+                &fsl_replay::SmtEncodingLimits::default(),
+            )
+            .expect("the vault without widen encodes")
+        };
+        let (base_query, step_query) = (
+            narrow_query(SmtQueryKind::InductionBase { depth: 1 }),
+            narrow_query(SmtQueryKind::InductionStep { depth: 1 }),
+        );
+        let narrow_certificate = SmtProofCertificate::Inductive {
+            format: ProofFormat::Alethe,
+            base: RefutedQuery {
+                proof: tautology_refutation(&base_query, &[0, 1]),
+                query: base_query,
+            },
+            step: RefutedQuery {
+                proof: tautology_refutation(&step_query, &[1]),
+                query: step_query,
+            },
+        };
+        let raised = fsl_replay::SmtEncodingLimits {
+            max_applications: 1 << 20,
+            ..fsl_replay::SmtEncodingLimits::default()
+        };
+        for limits in [fsl_replay::SmtEncodingLimits::default(), raised] {
+            let refused =
+                encode_smt_query(&world.subject(), SmtItem::Clause(clause), kind, &limits);
+            assert!(
+                matches!(
+                    &refused,
+                    Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
+                        fsl_eval::smt::Refusal::ParameterDomain { operation, parameter }
+                    )) if operation == "widen" && parameter == "n"
+                ),
+                "{:?}",
+                refused.err()
+            );
+            let request = fsl_replay::CertificateRequest {
+                smt_encoding: limits,
+                ..temporal_request(&world)
+            };
+            let certificate = narrow_certificate.clone();
+            let checked = check_smt_proof(
+                &request,
+                &SmtProofBasis::Inductive { depth: 1 },
+                &certificate,
+                &CertificateCheckLimits::default(),
+                &Cancel::new(),
+            );
+            assert!(
+                matches!(&checked, Err(rejection) if rejection.rule == CertificateRule::QueryMismatch),
+                "the checker must refuse the query, not verify it: {checked:?}"
+            );
+        }
     }
 
     /// FR-314-AC-1: checked base and step refutations rebuild through FR-315
@@ -2199,6 +2326,56 @@ mod tp4 {
                 rule,
                 at,
             }) if rule == CertificateRule::ProofStepInvalid && matches!(at, CertificateLocus::ProofStep { part: fsl_replay::QueryPart::Unrolling, index: 3 })
+        ));
+    }
+
+    /// FR-314-AC-24: a four-command proof with no `assume` whose `la_generic`
+    /// steps carry a zero coefficient is rejected at its first command and
+    /// the item settles inconclusive, never certified.
+    #[trace("TC-893", "FR-314-AC-24")]
+    #[test]
+    fn temporal_smt_zero_coefficient_la_generic_settles_rejected() {
+        let world = tp2_world();
+        let request = tp2_request(&world);
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
+        let query = encode_smt_query(
+            &world.subject(),
+            SmtItem::Clause(clause),
+            SmtQueryKind::Unrolling { depth: 3 },
+            &request.smt_encoding,
+        )
+        .expect("default encoding admits the query");
+        let proof = "(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))\n\
+             (step t2 (cl (<= (abs 1) 1)) :rule la_generic :args (0))\n\
+             (step t3 (cl (not (>= (abs 1) 2)) (not (<= (abs 1) 1))) \
+             :rule la_generic :args (1 1))\n\
+             (step t4 (cl) :rule resolution :premises (t1 t3 t2))";
+        let settled = settle_smt_proof(
+            &request,
+            &SmtProofOutcome {
+                basis: SmtProofBasis::BoundedComplete { depth: 3 },
+                certificate: Some(SmtProofCertificate::BoundedComplete {
+                    format: ProofFormat::Alethe,
+                    unrolling: RefutedQuery {
+                        query,
+                        proof: proof.as_bytes().to_vec(),
+                    },
+                }),
+            },
+            &CertificateCheckLimits::default(),
+            &mut super::settlement_output_owner(),
+            &Cancel::new(),
+        )
+        .expect("the fixture native construction succeeds");
+        assert!(matches!(
+            settled,
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
+                rule: CertificateRule::ProofStepInvalid,
+                at,
+            }) if matches!(at.as_locus(), CertificateLocus::ProofStep {
+                part: fsl_replay::QueryPart::Unrolling,
+                index: 0,
+            })
         ));
     }
 

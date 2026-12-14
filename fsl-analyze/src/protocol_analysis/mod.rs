@@ -6,6 +6,7 @@ pub(crate) mod finite_replay;
 mod item;
 mod project;
 mod realize;
+pub mod monitor_session;
 pub mod recording;
 pub mod recording_workflow_bindings;
 pub(crate) use fsl_engine_protocol::protocol_analysis::{

@@ -17,7 +17,7 @@ fn source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/spine-compile.native")
 }
 
-fn write_handoff(directory: &Path) {
+pub(crate) fn write_handoff(directory: &Path) {
     write_handoff_of(directory, &std::fs::read(source()).expect("source fixture"));
 }
 
@@ -243,4 +243,170 @@ fn a_changed_law_selection_gets_the_catalog_bound_refusal() {
             Some(&pointer),
         );
     }
+}
+
+const HEADER: &str =
+    "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
+const UNIT: &str =
+    "// checked unit\nimport \"test/a\" as a; function answer using v(): Integer pure { 7 + a::answer() }\n";
+const LIBRARY: &str = "// checked library\nfunction answer using v(): Integer pure { 21 }\n";
+
+/// FR-665-AC-1's request over `unit.native` and one library, the unit under
+/// source identity `unit_identity`, written to `directory/handoff`.
+fn compile_handoff(directory: &Path, unit_identity: &str) -> PathBuf {
+    std::fs::create_dir_all(directory).expect("request directory");
+    std::fs::write(directory.join("unit.native"), format!("{HEADER}{UNIT}")).unwrap();
+    std::fs::write(directory.join("lib.native"), format!("{HEADER}{LIBRARY}")).unwrap();
+    let label = |file: &str, identity: &str| {
+        json!({"file": file, "authority": "agent-ix", "identity": identity,
+            "document": "InspectHandoff", "formal_revision": 1})
+    };
+    let request = json!({
+        "models": [],
+        "program": {"source": label("unit.native", unit_identity)},
+        "libraries": [{"identity": "test/a", "source": label("lib.native", "test:lib:a")}],
+        "handoff": {"directory": "handoff", "package_name": "inspect-handoff",
+            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}
+    });
+    let path = directory.join("compile.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+    )
+    .unwrap();
+    command::compile(&command::CompileRequest::new(&path)).expect("AC-1's request exits 0");
+    directory.join("handoff")
+}
+
+/// `inspect --handoff` over `directory`: its exit code and outcome document.
+fn inspect_outcome(directory: &Path) -> (u8, Value) {
+    let document = command::inspect_handoff_with_operand(directory, "handoff");
+    let value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).expect("outcome bytes"),
+    )
+    .expect("outcome JSON");
+    (document.category().exit_code(), value)
+}
+
+fn assert_refused(directory: &Path, code: &str, member: &str) {
+    let (exit, outcome) = inspect_outcome(directory);
+    assert_eq!(exit, 20, "{outcome}");
+    assert_eq!(outcome["operation"], "inspect", "{outcome}");
+    assert_eq!(outcome["category"], "refusal", "{outcome}");
+    assert_eq!(outcome["diagnostics"].as_array().unwrap().len(), 1, "{outcome}");
+    assert_eq!(outcome["diagnostics"][0]["code"], code, "{outcome}");
+    assert_input_locus(&outcome, "handoff", Some(member), None);
+}
+
+fn assert_verified(directory: &Path) {
+    let (exit, outcome) = inspect_outcome(directory);
+    assert_eq!(exit, 0, "{outcome}");
+    assert_eq!(outcome["operation"], "inspect", "{outcome}");
+    assert_eq!(outcome["category"], "success", "{outcome}");
+}
+
+fn edit(file: &Path, from: &str, to: &str) {
+    let text = std::fs::read_to_string(file).expect("copied source");
+    assert_eq!(text.matches(from).count(), 1, "{from} occurs once in {file:?}");
+    std::fs::write(file, text.replace(from, to)).expect("edit the copied source");
+}
+
+fn sidecar_file(handoff: &Path, member: &str) -> PathBuf {
+    let selection: Value =
+        serde_json::from_slice(&std::fs::read(handoff.join("selection.json")).unwrap()).unwrap();
+    let relative = match member {
+        "unit" => selection["package"]["unit"].as_str().expect("unit file").to_owned(),
+        _ => selection["package"]["evidence"]["libraries"][0]["file"]
+            .as_str()
+            .expect("library file")
+            .to_owned(),
+    };
+    handoff.join(relative)
+}
+
+/// The sidecar records the SHA-256 of each copied file, fixed here from the
+/// files' known bytes rather than recomputed by the production helper.
+#[trace("TC-1748", "FR-665-AC-7")]
+#[test]
+fn the_sidecar_records_the_sha256_of_each_copied_source() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let handoff = compile_handoff(root.path(), "test:unit:a");
+    let selection: Value =
+        serde_json::from_slice(&std::fs::read(handoff.join("selection.json")).unwrap()).unwrap();
+    assert_eq!(
+        selection["package"]["unit_sha256"],
+        "76909be7bd1040aaad7639e6a90f93219a2e712804a4872d0dfa79070fd86db9"
+    );
+    assert_eq!(
+        selection["package"]["evidence"]["libraries"][0]["sha256"],
+        "83e6ced71d8f9d04cbb48c9c79b815c6d5067d96845a00a8ca1a246dc24650d2"
+    );
+}
+
+/// With `checked-package.json` deleted and the unit edited, the digest
+/// refusal is the one given: the sources are read and checked first.
+#[trace("TC-1748", "FR-665-AC-7")]
+#[test]
+fn a_digest_refusal_precedes_the_package_read() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let handoff = compile_handoff(root.path(), "test:unit:a");
+    let unit = sidecar_file(&handoff, "unit");
+    let member = unit
+        .strip_prefix(&handoff)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    edit(&unit, "{ 7 +", "{ 8 +");
+    std::fs::remove_file(handoff.join("checked-package.json")).unwrap();
+    assert_refused(&handoff, "handoff-source-digest-differs", &member);
+}
+
+/// An edit of a copied source is refused `handoff-source-digest-differs` at
+/// that file: the unit's `7` to `8`, a one-letter edit inside the unit's
+/// comment that keeps every offset, and an edit of the library. The unchanged
+/// directory is the control.
+#[trace("TC-1748", "FR-665-AC-7")]
+#[test]
+fn inspect_refuses_handoff_with_edited_source() {
+    for (file, from, to) in [
+        ("unit", "{ 7 +", "{ 8 +"),
+        ("unit", "// checked unit", "// khecked unit"),
+        ("library", "{ 21 }", "{ 22 }"),
+    ] {
+        let root = tempfile::tempdir().expect("temporary root");
+        let handoff = compile_handoff(root.path(), "test:unit:a");
+        assert_verified(&handoff);
+        let path = sidecar_file(&handoff, file);
+        let member = path
+            .strip_prefix(&handoff)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        edit(&path, from, to);
+        assert_refused(&handoff, "handoff-source-digest-differs", &member);
+    }
+}
+
+/// A `checked-package.json` written for the same unit under another source
+/// identity is refused `handoff-source-identity-differs`; a package whose region moved is
+/// still verified.
+#[trace("TC-1748", "FR-665-AC-7")]
+#[test]
+fn inspect_refuses_package_from_other_source_identity() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let handoff = compile_handoff(&root.path().join("first"), "test:unit:a");
+    let other = compile_handoff(&root.path().join("second"), "test:unit:b");
+    assert_verified(&handoff);
+    let package = handoff.join("checked-package.json");
+    let original = std::fs::read(&package).unwrap();
+    let foreign = std::fs::read(other.join("checked-package.json")).unwrap();
+    assert_ne!(foreign, original, "only the unit's source identity differs");
+    std::fs::write(&package, foreign).unwrap();
+    assert_refused(&handoff, "handoff-source-identity-differs", "checked-package.json");
+
+    let mut moved: Value = serde_json::from_slice(&original).unwrap();
+    let end = moved.pointer_mut("/source_map/0/regions/0/end").unwrap();
+    *end = json!(end.as_u64().unwrap() + 1);
+    std::fs::write(&package, serde_json::to_vec(&moved).unwrap()).unwrap();
+    assert_verified(&handoff);
 }

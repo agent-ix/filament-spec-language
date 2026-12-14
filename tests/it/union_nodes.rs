@@ -99,6 +99,7 @@ fn a_claim_inside_a_case_arm_is_requested_as_a_value_validity_item() {
     let descriptor = BackendDescriptor::new(
         Candidate::new(BackendId::new("kani")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Capability::ValueValidity, Mode::Bounded)],
         Some(BTreeSet::from([DomainKind::Collection])),
         None,

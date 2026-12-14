@@ -43,7 +43,7 @@ fn replay(
             timed: None,
             initial: world.initial.clone(),
             universes: world.unlimited().simulation.universes,
-            expansion: world.unlimited().simulation.expansion,
+            expansion: world.unlimited().simulation.limits.expansion,
             stutter_closure: false,
         },
         &envelope_at(payload, clause_node, occurrence),

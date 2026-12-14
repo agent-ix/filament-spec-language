@@ -36,6 +36,7 @@ use fsl_replay::spine::{
 };
 use fsl_replay::AccountingLimits;
 use fsl_semantics::model::observation::ObservationLimits;
+use ix_trace_rs::implements;
 use serde::Deserialize;
 
 use super::compare::{compare, CaseResult, SelectionKind, Side};
@@ -97,7 +98,7 @@ struct CaseFile {
 
 /// What is wrong with one pair. Rendered into the pair's tool-failure result.
 #[derive(Debug, thiserror::Error)]
-enum PairDefect {
+pub(crate) enum PairDefect {
     #[error("cannot read {path}: {source}")]
     Read { path: String, source: io::Error },
     #[error("{0}")]
@@ -127,15 +128,16 @@ enum PairDefect {
     Packages(String),
 }
 
-/// One revision of the specification: its unit.
-struct Revision {
-    identity: SourceIdentity,
-    path: String,
-    bytes: Vec<u8>,
-    reference: RawSourceRef,
+/// One revision of the specification as the gate receives it: the unit's
+/// identity labels, its path label and its bytes, held in memory (FSpec
+/// FR-452 "Inputs").
+pub(crate) struct SourceProvision {
+    pub(crate) identity: SourceIdentity,
+    pub(crate) path: String,
+    pub(crate) bytes: Vec<u8>,
 }
 
-impl Revision {
+impl SourceProvision {
     fn source(&self) -> ClauseRunSource {
         ClauseRunSource::Program {
             identity: self.identity.clone(),
@@ -145,15 +147,8 @@ impl Revision {
     }
 }
 
-/// One case: its requests against each revision, or why they cannot be
-/// formed.
-struct Case {
-    selection: SelectionName,
-    requests: Result<(ClauseRunRequest, ClauseRunRequest), CaseDefect>,
-}
-
 /// The case member a request cannot be formed from.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 #[error("cases[{index}].{member}: {reason}")]
 struct CaseDefect {
     index: usize,
@@ -167,11 +162,24 @@ struct Roots {
     repository: PathBuf,
 }
 
-/// A well-formed pair: its two references and every case ready to run.
-struct Pair {
-    prior: RawSourceRef,
-    superseding: RawSourceRef,
-    cases: Vec<Case>,
+/// One case as the gate receives it: the wire form of its selection and
+/// limits, and its observation documents read, or the member they cannot be
+/// read from.
+pub(crate) struct CaseProvision {
+    file: CaseFile,
+    observations: Result<BTreeMap<String, SuppliedObservation>, CaseDefect>,
+}
+
+/// The two source provisions of a revision pair, the packages and
+/// dependencies they are checked with, and its cases (FSpec FR-452
+/// "Inputs"). The directory reader builds it from `pair.json`;
+/// [`compare_pair`] consumes it and reads no file.
+pub(crate) struct RevisionPair {
+    pub(crate) prior: SourceProvision,
+    pub(crate) superseding: SourceProvision,
+    pub(crate) packages: Vec<Vec<u8>>,
+    pub(crate) dependencies: Vec<SuppliedLibrary>,
+    pub(crate) cases: Vec<CaseProvision>,
 }
 
 /// One side's run: the stage it settled at and its classification.
@@ -199,7 +207,10 @@ pub fn run(corpus: &Path, repository: &Path) -> Report {
     for directory in directories {
         let label = pair_label(&directory);
         match load_pair(&directory, repository) {
-            Ok(pair) => entries.extend(run_pair(pair)),
+            Ok(pair) => match compare_pair(pair) {
+                Ok(compared) => entries.extend(compared),
+                Err(defect) => failures.push(PairFailure::new(label, defect.to_string())),
+            },
             Err(defect) => failures.push(PairFailure::new(label, defect.to_string())),
         }
     }
@@ -233,21 +244,52 @@ fn pair_label(directory: &Path) -> String {
     Path::new(name).join(PAIR_FILE).display().to_string()
 }
 
-fn run_pair(pair: Pair) -> Vec<CaseEntry> {
-    let Pair {
+/// Run every case of one revision pair against both revisions and compare each
+/// with FR-343's table (FSpec FR-452-AC-1, AC-2, AC-7). The pair is in memory:
+/// a pair whose sources, packages or dependencies are refused is the pair's
+/// defect, and a case that cannot be formed is that case's.
+#[implements("FR-343-AC-1")]
+pub(crate) fn compare_pair(pair: RevisionPair) -> Result<Vec<CaseEntry>, PairDefect> {
+    let RevisionPair {
         prior,
         superseding,
+        packages,
+        dependencies,
         cases,
     } = pair;
-    cases
+    if prior.identity != superseding.identity {
+        return Err(PairDefect::IdentityMismatch {
+            prior_authority: prior.identity.authority,
+            prior_identity: prior.identity.identity,
+            superseding_authority: superseding.identity.authority,
+            superseding_identity: superseding.identity.identity,
+        });
+    }
+    if cases.is_empty() {
+        return Err(PairDefect::NoCases);
+    }
+    let prior_reference = reference_of(&prior)?;
+    let superseding_reference = reference_of(&superseding)?;
+    let packages = fsl_model_intake::package_input(packages.iter().map(Vec::as_slice))
+        .map_err(|refusal| PairDefect::Packages(format!("{refusal:?}")))?;
+    let dependencies = DependencyInput::new(dependencies)
+        .map_err(|error| PairDefect::Dependencies(error.to_string()))?;
+    Ok(cases
         .into_iter()
-        .map(|case| {
+        .enumerate()
+        .map(|(index, case)| {
             let name = CaseName {
-                prior: prior.clone(),
-                superseding: superseding.clone(),
-                selection: case.selection,
+                prior: prior_reference.clone(),
+                superseding: superseding_reference.clone(),
+                selection: selection_name(&case.file.selection),
             };
-            let (before_request, after_request) = match case.requests {
+            let (before_request, after_request) = match case_requests(
+                index,
+                &case,
+                &packages,
+                &dependencies,
+                [&prior, &superseding],
+            ) {
                 Ok(requests) => requests,
                 Err(defect) => {
                     return CaseEntry {
@@ -285,7 +327,22 @@ fn run_pair(pair: Pair) -> Vec<CaseEntry> {
                 result,
             }
         })
-        .collect()
+        .collect())
+}
+
+/// The source reference of one provision, read as FR-001 admits it.
+fn reference_of(provision: &SourceProvision) -> Result<RawSourceRef, PairDefect> {
+    Source::read_typed(
+        provision.identity.clone(),
+        provision.path.clone(),
+        &provision.bytes,
+        usize::MAX,
+    )
+    .map(|source| source.reference().clone())
+    .map_err(|refusal| PairDefect::Source {
+        path: provision.path.clone(),
+        message: refusal.error.message,
+    })
 }
 
 /// Run one request and classify it. A request that cannot be formed is a
@@ -312,7 +369,7 @@ fn observe(request: ClauseRunRequest) -> Observed {
 /// Read and check one pair. Nothing runs until `pair.json`, both units, the
 /// packages and the dependencies are well formed; a case that cannot be
 /// formed is a tool failure of that case alone.
-fn load_pair(directory: &Path, repository: &Path) -> Result<Pair, PairDefect> {
+fn load_pair(directory: &Path, repository: &Path) -> Result<RevisionPair, PairDefect> {
     let roots = Roots {
         pair: directory
             .canonicalize()
@@ -335,59 +392,43 @@ fn load_pair(directory: &Path, repository: &Path) -> Result<Pair, PairDefect> {
     if file.cases.is_empty() {
         return Err(PairDefect::NoCases);
     }
-    let prior = revision(&roots, &file.prior)?;
-    let superseding = revision(&roots, &file.superseding)?;
-    let package_files = file
+    let prior = provision(&roots, &file.prior)?;
+    let superseding = provision(&roots, &file.superseding)?;
+    let packages = file
         .packages
         .iter()
         .map(|path| read_in(&roots, path))
         .collect::<Result<Vec<_>, _>>()?;
-    let packages = fsl_model_intake::package_input(package_files.iter().map(Vec::as_slice))
-        .map_err(|refusal| PairDefect::Packages(format!("{refusal:?}")))?;
     let dependencies = dependencies(&roots, &file.dependencies)?;
     let mut documents = Documents::new(&roots);
     let mut cases = Vec::new();
-    for (index, case) in file.cases.iter().enumerate() {
-        let requests = case_requests(
-            index,
-            case,
-            &packages,
-            &dependencies,
-            &mut documents,
-            [&prior, &superseding],
-        )?;
-        cases.push(Case {
-            selection: selection_name(&case.selection),
-            requests,
+    for (index, case) in file.cases.into_iter().enumerate() {
+        let observations = observations_of(index, &case, &mut documents)?;
+        cases.push(CaseProvision {
+            file: case,
+            observations,
         });
     }
-    Ok(Pair {
-        prior: prior.reference,
-        superseding: superseding.reference,
+    Ok(RevisionPair {
+        prior,
+        superseding,
+        packages,
+        dependencies,
         cases,
     })
 }
 
-/// The requests of one case against both revisions. A path that is absolute
-/// or outside its directory is the pair's defect; any other defect is the
-/// case's.
-fn case_requests(
+/// The observation documents of one case. A path that is absolute or outside
+/// its directory is the pair's defect; any other defect is the case's. A case
+/// whose limits are refused reads no document: it is formed no further.
+fn observations_of(
     index: usize,
     case: &CaseFile,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    dependencies: &DependencyInput,
     documents: &mut Documents<'_>,
-    revisions: [&Revision; 2],
-) -> Result<Result<(ClauseRunRequest, ClauseRunRequest), CaseDefect>, PairDefect> {
-    let at = |member: &str, reason: String| CaseDefect {
-        index,
-        member: member.to_owned(),
-        reason,
-    };
-    let limits = match QualificationCaseLimits::of(case) {
-        Ok(limits) => limits,
-        Err(error) => return Ok(Err(at(&error.at, error.reason))),
-    };
+) -> Result<Result<BTreeMap<String, SuppliedObservation>, CaseDefect>, PairDefect> {
+    if QualificationCaseLimits::of(case).is_err() {
+        return Ok(Ok(BTreeMap::new()));
+    }
     let mut observations = BTreeMap::new();
     for (key, path) in &case.observations {
         match documents.read(key, path) {
@@ -397,10 +438,36 @@ fn case_requests(
             Err(defect @ (PairDefect::AbsolutePath { .. } | PairDefect::OutsidePair { .. })) => {
                 return Err(defect);
             }
-            Err(defect) => return Ok(Err(at(&format!("observations.{key}"), defect.to_string()))),
+            Err(defect) => {
+                return Ok(Err(CaseDefect {
+                    index,
+                    member: format!("observations.{key}"),
+                    reason: defect.to_string(),
+                }));
+            }
         }
     }
-    let build = |revision: &Revision| {
+    Ok(Ok(observations))
+}
+
+/// The requests of one case against both revisions, or the member the case
+/// cannot be formed from.
+fn case_requests(
+    index: usize,
+    case: &CaseProvision,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    dependencies: &DependencyInput,
+    revisions: [&SourceProvision; 2],
+) -> Result<(ClauseRunRequest, ClauseRunRequest), CaseDefect> {
+    let at = |member: &str, reason: String| CaseDefect {
+        index,
+        member: member.to_owned(),
+        reason,
+    };
+    let limits =
+        QualificationCaseLimits::of(&case.file).map_err(|error| at(&error.at, error.reason))?;
+    let observations = case.observations.clone()?;
+    let build = |revision: &SourceProvision| {
         read_clause_run_request(ClauseRequestParts {
             clocks: Default::default(),
             source: revision.source(),
@@ -409,6 +476,7 @@ fn case_requests(
             dependencies: dependencies.clone(),
             observations: observations.clone(),
             selection: case
+                .file
                 .selection
                 .into_parts()
                 .map_err(|error| at(&error.at, error.reason))?,
@@ -420,7 +488,7 @@ fn case_requests(
         .map_err(|error| at(&error.at, error.reason))
     };
     let [prior, superseding] = revisions;
-    Ok(build(prior).and_then(|before| Ok((before, build(superseding)?))))
+    Ok((build(prior)?, build(superseding)?))
 }
 
 fn read_error(path: &Path, source: io::Error) -> PairDefect {
@@ -471,24 +539,19 @@ fn read_in(roots: &Roots, path: &str) -> Result<Vec<u8>, PairDefect> {
     fs::read(&resolved).map_err(|source| read_error(Path::new(path), source))
 }
 
-fn revision(roots: &Roots, file: &SourceFile) -> Result<Revision, PairDefect> {
-    let bytes = read_in(roots, &file.path)?;
-    let identity = SourceIdentity::new(file.authority.clone(), file.identity.clone());
-    let source = Source::read_typed(identity.clone(), file.path.clone(), &bytes, usize::MAX)
-        .map_err(|refusal| PairDefect::Source {
-            path: file.path.clone(),
-            message: refusal.error.message,
-        })?;
-    Ok(Revision {
-        identity,
+fn provision(roots: &Roots, file: &SourceFile) -> Result<SourceProvision, PairDefect> {
+    Ok(SourceProvision {
+        identity: SourceIdentity::new(file.authority.clone(), file.identity.clone()),
         path: file.path.clone(),
-        bytes,
-        reference: source.reference().clone(),
+        bytes: read_in(roots, &file.path)?,
     })
 }
 
-fn dependencies(roots: &Roots, files: &[DependencyFile]) -> Result<DependencyInput, PairDefect> {
-    let libraries = files
+fn dependencies(
+    roots: &Roots,
+    files: &[DependencyFile],
+) -> Result<Vec<SuppliedLibrary>, PairDefect> {
+    files
         .iter()
         .map(|file| {
             Ok(SuppliedLibrary {
@@ -498,8 +561,7 @@ fn dependencies(roots: &Roots, files: &[DependencyFile]) -> Result<DependencyInp
                 bytes: read_in(roots, &file.path)?,
             })
         })
-        .collect::<Result<Vec<_>, PairDefect>>()?;
-    DependencyInput::new(libraries).map_err(|error| PairDefect::Dependencies(error.to_string()))
+        .collect()
 }
 
 /// The limit sets one case states, each resolved against the setting table.
@@ -634,4 +696,113 @@ fn selection_name(selection: &ClauseRunSelectionWire) -> SelectionName {
         };
     }
     SelectionName::Unselected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    const SNAPSHOT: &str = r#"{"format":"filament.state.snapshot/v1","identity":{"authority":"agent-ix","identity":"inputs/snapshot.json"},"observation":"current","anchor":{"kind":"handler","name":"validate"},"populations":[]}"#;
+
+    fn unit(comparison: &str) -> Vec<u8> {
+        format!(
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction test using v(x: Integer): Boolean pure {{ x {comparison} 0 }}\n"
+        )
+        .into_bytes()
+    }
+
+    fn source(path: &str, bytes: Vec<u8>) -> SourceProvision {
+        SourceProvision {
+            identity: SourceIdentity::new("agent-ix".to_owned(), "example/compat".to_owned()),
+            path: path.to_owned(),
+            bytes,
+        }
+    }
+
+    /// A `test(x)` function case over the empty snapshot.
+    fn case(argument: i64) -> CaseProvision {
+        let file: CaseFile = serde_json::from_value(json!({
+            "selection": {"function": {
+                "name": "test",
+                "arguments": [{"parameter": "x", "value": {"integer": argument.to_string()}}],
+                "snapshot": "empty",
+            }},
+            "observations": {"empty": "inputs/snapshot.json"},
+        }))
+        .unwrap();
+        let document =
+            SuppliedObservation::from_document("empty", SNAPSHOT.as_bytes().to_vec()).unwrap();
+        CaseProvision {
+            file,
+            observations: Ok(BTreeMap::from([("empty".to_owned(), document)])),
+        }
+    }
+
+    fn pair(prior: &str, superseding: &str, arguments: &[i64]) -> RevisionPair {
+        RevisionPair {
+            prior: source("inputs/prior.native", unit(prior)),
+            superseding: source("inputs/superseding.native", unit(superseding)),
+            packages: Vec::new(),
+            dependencies: Vec::new(),
+            cases: arguments.iter().map(|argument| case(*argument)).collect(),
+        }
+    }
+
+    fn report_of(pair: RevisionPair) -> Value {
+        let entries = compare_pair(pair).expect("the pair is well formed");
+        let text = Report::new(Vec::new(), Vec::new(), entries)
+            .to_json()
+            .unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// V1-TOOL-011, FSpec FR-452-AC-1, FR-343-AC-1: given the two source
+    /// provisions of `example/compat` in memory, the unchanged function holds,
+    /// the verdict is success with exit 0, and the report ends with its
+    /// scope; no file is read.
+    #[trace("FSpec-FR-452-AC-1", "FR-343-AC-1", "FR-344-AC-8")]
+    #[test]
+    fn two_in_memory_provisions_of_one_unit_hold() {
+        let report = report_of(pair(">=", ">=", &[0]));
+        assert_eq!(report["exit"], 0, "{report}");
+        assert_eq!(report["cases"][0]["result"], "holds", "{report}");
+        assert_eq!(report["scope"], "listed-cases", "{report}");
+    }
+
+    /// FSpec FR-452-AC-1, FR-343-AC-2: the same provisions with the
+    /// superseding `>` regress argument 0, name that case, and hold argument 1;
+    /// the verdict is violation, exit 10.
+    #[trace("FSpec-FR-452-AC-1", "FR-343-AC-2")]
+    #[test]
+    fn a_tightened_superseding_provision_regresses_exactly_the_changed_argument() {
+        let report = report_of(pair(">=", ">", &[0, 1]));
+        assert_eq!(report["exit"], 10, "{report}");
+        let results: Vec<_> = report["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["result"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(results, ["regression", "holds"], "{report}");
+    }
+
+    /// FSpec FR-452-AC-5: provisions of two units are a defect of the pair, and
+    /// a pair with no case is one too.
+    #[trace("FSpec-FR-452-AC-5")]
+    #[test]
+    fn provisions_of_two_units_or_no_case_are_the_pairs_defect() {
+        let mut other = pair(">=", ">=", &[0]);
+        other.superseding.identity =
+            SourceIdentity::new("agent-ix".to_owned(), "example/other".to_owned());
+        assert!(matches!(
+            compare_pair(other),
+            Err(PairDefect::IdentityMismatch { .. })
+        ));
+        assert!(matches!(
+            compare_pair(pair(">=", ">=", &[])),
+            Err(PairDefect::NoCases)
+        ));
+    }
 }

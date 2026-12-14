@@ -825,7 +825,7 @@ fn check_system<S: ClauseConstraints>(
     stutter_closure: bool,
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     refuse_unscoped_reads(item, bounds)?;
-    let meter = subject.simulation.meter;
+    let meter = subject.simulation.limits.meter;
     let budgets = Budgets::of(&subject.simulation);
     let prepared = (|| -> Result<_, ItemRefusal> {
         let (over, capture_nodes) = match (check_item, clause) {

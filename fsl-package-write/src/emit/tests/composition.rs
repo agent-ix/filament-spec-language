@@ -496,6 +496,31 @@ fn a_premise_that_does_not_fit_its_kind_refuses() {
     assert_eq!(member, "rely Producer::Sends on Producer::Counted");
 }
 
+/// FR-530-AC-19 (FSpec TC-2126 case 1): a composition with no `guarantee`
+/// member refuses `invalid_model_binding`/`malformed-declaration` at the
+/// declaration under every rule.
+#[trace("FR-530-AC-19", "FSpec-TC-2126", "FSpec-FR-491-AC-12")]
+#[test]
+fn a_composition_with_no_guarantee_refuses_under_every_rule() {
+    let world = World::new();
+    for rule in [
+        "assume-guarantee",
+        "protocol-refinement",
+        "refinement-transfer",
+        "interface",
+    ] {
+        let declaration = declare(rule, "");
+        let refusal = world.refused(&declaration);
+        assert_eq!(refusal.code(), fsl_foundation::Code::InvalidModelBinding, "{rule}");
+        assert_eq!(refusal.cause(), "malformed-declaration", "{rule}");
+        let CompositionRefusal::Malformed { reason, span, .. } = refusal else {
+            panic!("{rule}: a malformed declaration: {refusal:?}");
+        };
+        assert_eq!(reason, MalformedMember::NoGuarantee, "{rule}");
+        assert!(text(&unit(&declaration), span).starts_with("compose "), "{rule}");
+    }
+}
+
 /// FR-491-AC-4 (TC-985 case 4): a mutual `depends` pair is a cycle of the
 /// dependency graph: the declaration checks, lists the cycle's guarantees in
 /// edge order and derives no `fixed-point` slot (FSpec FR-489 "Cycles"; the
@@ -1184,7 +1209,8 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
     let world = World::new();
     let declaration = declare(
         "interface",
-        "environment Sched by \"scheduler\" fair weak each M::Producer::send; ",
+        "guarantee Producer::Sends; \
+         environment Sched by \"scheduler\" fair weak each M::Producer::send; ",
     );
     let package = world.compile(&declaration).expect("the source checks");
     let emission = emit_checked(&package).expect("the source emits");
@@ -1215,12 +1241,13 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
         .collect();
     assert_eq!(
         generated.len(),
-        3,
-        "only two components and one environment member"
+        4,
+        "only two components, one guarantee and one environment member"
     );
     for (ordinal, member) in (0_u64..).zip([
         "component Consumer from Q using M;",
         "component Producer from P using M;",
+        "guarantee Producer::Sends;",
         "environment Sched by \"scheduler\" fair weak each M::Producer::send;",
     ]) {
         let entry = generated
@@ -1255,7 +1282,7 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
         .iter()
         .position(|entry| {
             entry["role"] == "generated"
-                && entry["ordinal"] == 2
+                && entry["ordinal"] == 3
                 && entry["node_id"]
                     == serde_json::to_value(&named.declaration).expect("declaration key")
         })

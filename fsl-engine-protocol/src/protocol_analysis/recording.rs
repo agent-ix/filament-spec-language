@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use super::obligation_order::{Occurrence, PublicationKey, Subject};
 use super::recording_input::{
+    Requirement,
     Body, Input as CheckedPackage, Ordering, Protocol as CheckedProtocol,
 };
 use super::recording_request::{
@@ -20,7 +21,7 @@ use filament_checked::model::protocol::{
     CheckedControl, CheckedJoinPolicy, CheckedOutstanding, EdgeKind, ProtocolNodeId,
 };
 use filament_eval::FamilyOutcome;
-use filament_exact::{FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{Cancel, FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
@@ -41,9 +42,15 @@ use causal_prefix::{causal_prefix_order_admitted, causal_storage, recording_pref
 use causal_prefix::{charge_comparison, compared_units, key_units, observation_units};
 use causal_prefix::{offered_units, pair_units, value_bytes};
 mod inputs;
-use inputs::RecordingCharges;
-pub use inputs::{NativeSubject, RecordingSelection};
+use inputs::{RecordingCharges, RequirementEnv};
+pub use inputs::{
+    published_accounting, NativeSubject, RecordingSelection, RequirementMonitor, RequirementRoute,
+    RequirementRun,
+    RequirementVerdict,
+};
 mod lifecycle;
+mod session;
+pub use session::{ProtocolSession, SessionEvent, SessionLimit, SessionOpen, SessionRecord};
 pub use lifecycle::AdmittedRecording;
 pub use lifecycle::RecordingNativeFacts;
 
@@ -676,7 +683,7 @@ impl RecordingRefusal {
 
     /// A refusal for a bound the assessment keeps, never a defect of the
     /// recording; `cause` names the bound.
-    pub(super) fn limit(cause: &'static str, detail: impl Into<String>) -> Self {
+    pub fn limit(cause: &'static str, detail: impl Into<String>) -> Self {
         Self {
             cause,
             detail: detail.into(),
@@ -1135,6 +1142,7 @@ enum ObservationKind {
     Retire,
     Finish,
     Case,
+    Recommend,
 }
 
 impl ObservationKind {
@@ -1153,6 +1161,7 @@ impl ObservationKind {
             Self::Retire => "retire",
             Self::Finish => "finish",
             Self::Case => "case",
+            Self::Recommend => "recommend",
         }
     }
 
@@ -1166,6 +1175,8 @@ impl ObservationKind {
             | Self::Commit
             | Self::Finish
             | Self::Case => Some(self.label()),
+            // A checked `recommend` control has the event construct kind.
+            Self::Recommend => Some("event"),
             Self::CompensationAttempt
             | Self::Recovery
             | Self::Activate
@@ -1375,13 +1386,7 @@ pub fn assess_recording(
     bytes: &[u8],
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    monitor_requirement: RequirementMonitor,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     assess_recording_with_population(
         package,
@@ -1410,16 +1415,11 @@ pub fn assess_recording_incrementally(
     bytes: &[u8],
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    monitor_requirement: RequirementMonitor,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let source = CheckedPackage::Source(package);
     let tables = join_tables_of(&source, None, bytes)?;
+    let cancel = Cancel::new();
     let compensation_limits = RecordingCompensationLimits::default();
     assess_prefixes(bytes, |prefix, original_indices, original_count| {
         assess_with_input(
@@ -1433,6 +1433,8 @@ pub fn assess_recording_incrementally(
                 compensation_limits: &compensation_limits,
                 execution_instance: selected_execution_instance,
                 workflow_bindings: selected_workflow_bindings,
+                cancel: &cancel,
+                accounting: published_accounting(),
             },
             tables.as_ref(),
             Some((original_indices, original_count)),
@@ -1554,14 +1556,96 @@ mod bounded_input_tests {
             CatalogCode::new("invalid_runtime_input", "invalid-value")
         );
     }
+
+    /// Prefix admission reads a `recommend` observation's supplied member
+    /// names before typed defaults erase them.
+    #[test]
+    #[trace("FSpec-FR-737-AC-16")]
+    fn prefix_assessment_refuses_a_recommend_member_outside_its_closed_set() {
+        let honest = serde_json::json!({"kind":"recommend", "node":"P::Main::Advise",
+            "role":"r", "record":{}});
+        let mut cases = Vec::new();
+        for (member, value) in [
+            ("keys", serde_json::json!({})),
+            ("clocks", serde_json::json!({})),
+            ("outcome", serde_json::Value::Null),
+            ("occurrence", serde_json::Value::Null),
+            ("evidence", serde_json::Value::Null),
+            ("keys", serde_json::json!(5)),
+            ("fresh", serde_json::json!(1)),
+        ] {
+            let mut observation = honest.clone();
+            observation[member] = value;
+            cases.push((observation, "unknown-member", member));
+        }
+        for member in ["node", "role", "record"] {
+            let mut observation = honest.clone();
+            observation
+                .as_object_mut()
+                .expect("observation")
+                .remove(member);
+            cases.push((observation, "missing-member", member));
+        }
+        for (observation, cause, member) in cases {
+            let recording = serde_json::json!({
+                "format":"filament.protocol-recording/1", "protocol":"P",
+                "observations":[{"kind":"event", "node":"P::Main::Ready", "role":"r"}, observation],
+                "local_order":{}, "correlations":[],
+                "closure":{"state":"open", "premises":[]}
+            })
+            .to_string();
+            let refusal =
+                assess_prefixes(
+                    recording.as_bytes(),
+                    |_, _, _| Ok::<_, RecordingRefusal>(()),
+                )
+                .expect_err("a recommend observation's member set is closed");
+            assert_eq!(refusal.prefix, 0, "{member}");
+            assert_eq!(refusal.refusal.cause(), cause, "{member}");
+            assert_eq!(
+                refusal.refusal.pointer(),
+                Some(format!("/observations/1/{member}").as_str()),
+                "{member}"
+            );
+        }
+    }
+
+    /// A supplied member name is escaped as a JSON Pointer token.
+    #[test]
+    #[trace("FSpec-FR-737-AC-16")]
+    fn prefix_assessment_escapes_a_recommend_member_name_in_its_pointer() {
+        let recording = serde_json::json!({
+            "format":"filament.protocol-recording/1", "protocol":"P",
+            "observations":[
+                {"kind":"event", "node":"P::Main::Ready", "role":"r"},
+                {"kind":"recommend", "node":"P::Main::Advise", "role":"r", "record":{}, "a~/b":1}
+            ],
+            "local_order":{}, "correlations":[],
+            "closure":{"state":"open", "premises":[]}
+        })
+        .to_string();
+        let refusal = assess_prefixes(
+            recording.as_bytes(),
+            |_, _, _| Ok::<_, RecordingRefusal>(()),
+        )
+        .expect_err("a recommend observation's member set is closed");
+        assert_eq!(refusal.refusal.cause(), "unknown-member");
+        assert_eq!(refusal.refusal.pointer(), Some("/observations/1/a~0~1b"));
+    }
 }
 
 /// The assessment of each observation prefix, in causal order, of the
 /// recording `bytes`, by `assess` over the prefix's own document.
+#[implements("FSpec-FR-737-AC-16")]
 fn assess_prefixes<R>(
     bytes: &[u8],
     mut assess: impl FnMut(&serde_json::Value, &[usize], usize) -> Result<R, RecordingRefusal>,
 ) -> Result<Vec<R>, PrefixRefusal> {
+    // A `recommend` observation's member set, before typed defaults erase it.
+    if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(bytes) {
+        lifecycle::recommend_shape(&raw, |position| position)
+            .map_err(|refusal| PrefixRefusal { prefix: 0, refusal })?;
+    }
     serde_json::from_slice::<RecordingDocument>(bytes).map_err(|error| PrefixRefusal {
         prefix: 0,
         refusal: RecordingRefusal::new("invalid-value", error.to_string(), None),
@@ -1634,7 +1718,7 @@ fn assess_prefixes<R>(
     Ok(assessments)
 }
 
-#[implements("FSpec-FR-520-AC-22", "FSpec-FR-737-AC-4")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-737-AC-4", "FSpec-FR-737-AC-16")]
 fn admit_workflow_identity(
     protocol: &CheckedProtocol<'_>,
     document: &mut RecordingDocument,
@@ -1730,18 +1814,11 @@ fn admit_workflow_identity(
         )
         .at_recording("/execution_instance"));
     }
-    for (position, observation) in document.observations.iter().enumerate() {
-        if observation.instance.is_none() {
-            return Err(RecordingRefusal::new(
-                "missing-member",
-                "on-each observation requires instance",
-                Some(position),
-            )
-            .at_recording(format!("/observations/{position}/instance")));
-        }
-    }
-    // Carrier relationships are lifecycle evidence. They are checked only after
-    // ordinary raw rows are decided, so a contradiction retains those rows.
+    // An on-each observation without its own typed key is admitted: it leaves
+    // relationship authority unavailable, with no default binding (FSpec
+    // FR-737 "Execution binding"). Carrier relationships are lifecycle
+    // evidence. They are checked only after ordinary raw rows are decided, so
+    // a contradiction retains those rows.
     let _ = (selected_workflow_bindings, original_indices);
 
     Ok(())
@@ -1754,14 +1831,9 @@ pub fn assess_recording_with_population(
     population: Option<&[ActivatedRolePopulation]>,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    monitor_requirement: RequirementMonitor,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
+    let cancel = Cancel::new();
     let compensation_limits = RecordingCompensationLimits::default();
     assess_with_input(
         &CheckedPackage::Source(package),
@@ -1774,6 +1846,8 @@ pub fn assess_recording_with_population(
             compensation_limits: &compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
+            cancel: &cancel,
+            accounting: published_accounting(),
         },
         None,
         None,
@@ -2370,7 +2444,7 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
 }
 
 #[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
-#[implements("FR-895-AC-52", "FR-895-AC-58")]
+#[implements("FR-895-AC-52", "FR-895-AC-58", "FSpec-FR-737-AC-16")]
 fn assess_with_input_retained_by<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
@@ -2387,6 +2461,14 @@ fn assess_with_input_retained_by<'a>(
     })?;
     filament_canonical::read(bytes, extent)
         .map_err(|error| RecordingRefusal::new("invalid-value", error.to_string(), None))?;
+    // A `recommend` observation's member set, before typed defaults erase it.
+    if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(bytes) {
+        lifecycle::recommend_shape(&raw, |position| {
+            original_indices
+                .and_then(|(indices, _)| indices.get(position).copied())
+                .unwrap_or(position)
+        })?;
+    }
     let mut document: RecordingDocument = serde_json::from_slice(bytes)
         .map_err(|error| RecordingRefusal::new("invalid-value", error.to_string(), None))?;
     bind_evidence_ranges(&mut document, bytes)?;
@@ -2445,7 +2527,7 @@ fn assess_with_input_retained_by<'a>(
 #[implements("FR-990-AC-12")]
 #[implements("FR-895-AC-58")]
 #[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
-#[implements("FR-991-AC-4")]
+#[implements("FR-991-AC-4", "FSpec-FR-737-AC-16")]
 #[implements("FR-895-AC-52")]
 fn assess_admitted_input<'tables>(
     (package, protocol): (&CheckedPackage<'_, '_>, &CheckedProtocol<'_>),
@@ -2465,6 +2547,8 @@ fn assess_admitted_input<'tables>(
         population,
         capacities,
         compensation_limits,
+        cancel,
+        accounting,
         ..
     } = selection;
     document.join_tables = match join_tables {
@@ -2472,16 +2556,19 @@ fn assess_admitted_input<'tables>(
         None => Cow::Owned(predicate_join_tables(package, protocol)?),
     };
     let mut document = document;
-    if !matches!(
-        document.closure.state.as_str(),
-        "open" | "closed" | "incomplete" | "contradicted"
-    ) {
+    let Some(closed) = admitted_closure_closed(&document.closure.state) else {
         return Err(RecordingRefusal::new(
             "invalid-value",
             "closure state must be open, closed, incomplete or contradicted",
             None,
         ));
-    }
+    };
+    let requirement = RequirementEnv {
+        monitor: monitor_requirement,
+        cancel,
+        accounting,
+        closed,
+    };
     validate_population(protocol, &document, population)?;
     let closure_scope_complete = validate_closure_premises(protocol, &document, population)?;
 
@@ -2524,6 +2611,11 @@ fn assess_admitted_input<'tables>(
             }
         }
         let Some((expected_kind, checked_node)) = nodes.get(observation.node.as_str()) else {
+            if observation.kind == ObservationKind::Recommend {
+                return Err(lifecycle::unresolved_recommend_node(
+                    original_indices.map_or(position, |indices| indices[position]),
+                ));
+            }
             return Err(RecordingRefusal::new(
                 "missing-name",
                 format!("unknown protocol node `{}`", observation.node),
@@ -2531,6 +2623,13 @@ fn assess_admitted_input<'tables>(
             ));
         };
         observation.checked_node = Some(*checked_node);
+        if observation.kind == ObservationKind::Recommend {
+            lifecycle::admit_recommend(
+                protocol,
+                observation,
+                original_indices.map_or(position, |indices| indices[position]),
+            )?;
+        }
         if let Some(actual_kind) = observation.kind.protocol_node_kind() {
             if actual_kind != expected_kind {
                 return Err(RecordingRefusal::new(
@@ -2561,7 +2660,7 @@ fn assess_admitted_input<'tables>(
     check_recording_compensation_limits(protocol, &document, compensation_limits)?;
 
     let (mut obligations, finish_absence) = assess_obligations(
-        monitor_requirement,
+        requirement,
         package,
         protocol,
         &document,
@@ -3922,13 +4021,7 @@ pub fn edge_publication_key(
 #[implements("FR-991-AC-4")]
 #[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn assess_obligations(
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    requirement: RequirementEnv<'_>,
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -3948,7 +4041,7 @@ fn assess_obligations(
     await_window_obligations(protocol, document, &mut obligations, charge)?;
     compensation_registration_obligations(protocol, document, &mut obligations)?;
     requirement_obligations(
-        monitor_requirement,
+        requirement,
         package,
         protocol,
         document,
@@ -5047,59 +5140,32 @@ fn compensation_registration_obligations(
     Ok(())
 }
 
+/// The admitted closure record's state read once into the typed fact the
+/// assessment branches on: `Some(true)` for `closed`, `Some(false)` for
+/// `open`, `incomplete` or `contradicted`, `None` for any other spelling.
 #[ix_trace_rs::string_edge]
-#[implements("FR-895-AC-8")]
+#[implements("FR-895-AC-67")]
+fn admitted_closure_closed(state: &str) -> Option<bool> {
+    match state {
+        "closed" => Some(true),
+        "open" | "incomplete" | "contradicted" => Some(false),
+        _ => None,
+    }
+}
+
+#[implements("FR-895-AC-8", "FR-895-AC-67")]
 fn requirement_obligations(
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    requirement_env: RequirementEnv<'_>,
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     obligations: &mut Vec<RecordingObligation>,
 ) -> Result<(), RecordingRefusal> {
     for (requirement_index, requirement) in protocol.requirements.iter().enumerate() {
-        let source = match package {
-            CheckedPackage::Source(source) => Some(*source),
-            CheckedPackage::Package(_) | CheckedPackage::PackageBorrowed(_) => None,
-        };
-        let temporal = source.and_then(|package| {
-            package
-                .checked()
-                .temporal_clauses()
-                .get(requirement.temporal())
-        });
-        let result = temporal.and_then(|clause| {
-            let subject = clause.clause().over().1.clone();
-            let package = source?;
-            let types = package.checked().scope().types();
-            let samples = causal_topological_order(protocol, document)
-                .into_iter()
-                .filter_map(|position| {
-                    document.observations[position]
-                        .record
-                        .as_ref()
-                        .and_then(|record| recording_value(record, &subject, types))
-                })
-                .collect::<Vec<_>>();
-            if samples.is_empty() {
-                return None;
-            }
-            monitor_requirement(
-                package,
-                clause.clause().name(),
-                subject,
-                &samples,
-                document.closure.state == "closed",
-            )
-        });
+        let result = requirement_verdict(requirement_env, package, requirement, protocol, document)?;
         let (verdict, cause) = match result {
             Some(result) => result,
-            _ if document.closure.state == "closed" => {
+            _ if requirement_env.closed => {
                 (RecordingVerdict::Violated, Some(RecordingCause::Missing))
             }
             _ => (RecordingVerdict::Pending, None),
@@ -5124,6 +5190,128 @@ fn requirement_obligations(
         });
     }
     Ok(())
+}
+
+/// The verdict of one requirement clause over the recording's records, read
+/// through the route the package gives: the source package's checked clause, or
+/// the admitted package's own.
+#[implements("FR-895-AC-67")]
+fn requirement_verdict(
+    env: RequirementEnv<'_>,
+    package: &CheckedPackage,
+    requirement: &Requirement<'_>,
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+) -> Result<RequirementVerdict, RecordingRefusal> {
+    let closed = env.closed;
+    let ordered = causal_topological_order(protocol, document);
+    let (route, subject, name) = match (package, requirement) {
+        (CheckedPackage::Source(source), Requirement::Source(requirement)) => {
+            let Some(clause) = source
+                .checked()
+                .temporal_clauses()
+                .get(requirement.temporal())
+            else {
+                return Ok(None);
+            };
+            let subject = clause.clause().over().1.clone();
+            let types = source.checked().scope().types();
+            let samples: Vec<Value> = ordered
+                .iter()
+                .filter_map(|position| {
+                    document.observations[*position]
+                        .record
+                        .as_ref()
+                        .and_then(|record| recording_value(record, &subject, types))
+                })
+                .collect();
+            if samples.is_empty() {
+                return Ok(None);
+            }
+            (
+                RequirementRoute::Source {
+                    package: source,
+                    samples,
+                },
+                subject,
+                clause.clause().name(),
+            )
+        }
+        (
+            CheckedPackage::Package(_) | CheckedPackage::PackageBorrowed(_),
+            Requirement::Package {
+                clause, occurrence, ..
+            },
+        ) => {
+            let input = match package {
+                CheckedPackage::Package(input) => input.as_ref(),
+                CheckedPackage::PackageBorrowed(input) => *input,
+                CheckedPackage::Source(_) => return Ok(None),
+            };
+            let Some(owner) = input.package_owner() else {
+                return Ok(None);
+            };
+            let subject = clause.over().1.clone();
+            let mut records = Vec::new();
+            for position in &ordered {
+                let Some(record) = document.observations[*position].record.as_ref() else {
+                    continue;
+                };
+                // A record of another type is no sample of this clause; a typed
+                // sample the package form cannot carry is refused, never dropped.
+                let Some(value) = recording_value(record, &subject, input.types) else {
+                    continue;
+                };
+                let json = match input.enum_members {
+                    Some(members) => fsl_eval::simulation::model::typed_value_json_with_enum_members(
+                        &value,
+                        input.types,
+                        &[],
+                        members,
+                    ),
+                    None => fsl_eval::simulation::model::typed_value_json(
+                        &value,
+                        input.types,
+                        &[],
+                        &[],
+                    ),
+                };
+                let text = json.as_ref().and_then(sample_document_text);
+                let Some(text) = text else {
+                    return Err(RecordingRefusal::unavailable(
+                        "a requirement sample whose record has a nested or composite field is not carried by the package route",
+                    )
+                    .at_recording(format!("/observations/{position}/record")));
+                };
+                records.push(text);
+            }
+            if records.is_empty() {
+                return Ok(None);
+            }
+            (
+                RequirementRoute::Package {
+                    owner,
+                    clause,
+                    key: occurrence.node(),
+                    records,
+                    budget: input
+                        .reference_budget()
+                        .map(|(budget, _)| std::sync::Arc::clone(budget)),
+                },
+                subject,
+                clause.name(),
+            )
+        }
+        _ => return Ok(None),
+    };
+    (env.monitor)(RequirementRun {
+        route,
+        name,
+        subject,
+        closed,
+        cancel: env.cancel,
+        accounting: env.accounting,
+    })
 }
 
 #[ix_trace_rs::string_edge]
@@ -6430,13 +6618,8 @@ pub fn recording_assessment_package(
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     compensation_limits: &RecordingCompensationLimits,
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    cancel: &Cancel,
+    monitor_requirement: RequirementMonitor,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     if input.reference_budget().is_none() {
         return Err(RecordingRefusal::unavailable(
@@ -6454,6 +6637,8 @@ pub fn recording_assessment_package(
             compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
+            cancel,
+            accounting: published_accounting(),
         },
     )
 }
@@ -7116,7 +7301,7 @@ fn collect_predecessors(
         position,
         out,
     };
-    let Ok(()) = fold(&mut walk, Reach::Node(node, occurrence));
+    let Ok(()) = fold(&mut walk, Reach::Node(node, occurrence, true));
 }
 
 /// One branch of a `parallel`, as the step at some position sees it.
@@ -7133,8 +7318,10 @@ struct BranchSteps {
 #[derive(Clone, Copy)]
 enum Reach<'r> {
     /// The predecessors a control supplies, with the iteration of the
-    /// `repeat` the later step runs in or follows.
-    Node(ProtocolNodeId, Option<usize>),
+    /// `repeat` the later step runs in or follows, and whether the control is
+    /// a rule-1 `sequence` predecessor: an earlier sibling of the step's
+    /// sequence or reached from one through nested sequences only.
+    Node(ProtocolNodeId, Option<usize>, bool),
     /// A case a `choice` took, read without an iteration: its `case`
     /// observation, then its children's predecessors.
     Case(&'r CheckedControl),
@@ -7177,7 +7364,7 @@ impl<'r> Predecessors<'r, '_, '_, '_> {
     fn last_iteration(&self, repeat: &CheckedControl) -> Option<Reach<'r>> {
         let body = repeat.children().first()?;
         let iterations = iteration_count(self.protocol, self.document, self.position, *body);
-        (iterations > 0).then_some(Reach::Node(*body, Some(iterations)))
+        (iterations > 0).then_some(Reach::Node(*body, Some(iterations), false))
     }
 
     /// How many observations of the step `name` the instance holds.
@@ -7224,20 +7411,21 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
     type Err = core::convert::Infallible;
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-895-AC-70")]
     fn enter(
         &mut self,
         reach: Reach<'r>,
         kids: &mut Kids<'_, '_, Reach<'r>>,
     ) -> Result<Entered<Gather<'r>, ()>, Self::Err> {
         let protocol = self.protocol;
-        let (node, occurrence) = match reach {
+        let (node, occurrence, rule_one) = match reach {
             Reach::Case(case) => {
                 self.out
                     .push(Predecessor::Node(qualified_name(protocol, case)));
                 kids.extend(
                     case.children()
                         .iter()
-                        .map(|child| Reach::Node(*child, None)),
+                        .map(|child| Reach::Node(*child, None, false)),
                 );
                 return Ok(Entered::Open(Gather::Plain));
             }
@@ -7246,17 +7434,29 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                     branch
                         .children()
                         .iter()
-                        .map(|child| Reach::Node(*child, occurrence)),
+                        .map(|child| Reach::Node(*child, occurrence, false)),
                 );
                 return Ok(Entered::Open(Gather::Plain));
             }
-            Reach::Node(node, occurrence) => (node, occurrence),
+            Reach::Node(node, occurrence, rule_one) => (node, occurrence, rule_one),
         };
         let Some(control) = protocol.controls.control(node) else {
             return Ok(Entered::Done(()));
         };
         Ok(match control.kind().label() {
             "send" | "receive" | "event" | "attempt" | "effect" | "commit" => {
+                // Only a rule-1 sequence predecessor may be exempt: one under
+                // a choice, parallel or repeat keeps that control's rule.
+                if rule_one
+                    && lifecycle::unordered_recommendation(
+                        protocol,
+                        self.document,
+                        self.position,
+                        control.node(),
+                    )
+                {
+                    return Ok(Entered::Done(()));
+                }
                 let name = qualified_name(protocol, control);
                 self.out.push(match occurrence {
                     None => Predecessor::Node(name),
@@ -7269,7 +7469,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                     control
                         .children()
                         .iter()
-                        .map(|child| Reach::Node(*child, occurrence)),
+                        .map(|child| Reach::Node(*child, occurrence, rule_one)),
                 );
                 Entered::Open(Gather::Plain)
             }
@@ -7314,7 +7514,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                     kids.extend(
                         case.iter()
                             .flat_map(|case| case.children())
-                            .map(|child| Reach::Node(*child, Some(times))),
+                            .map(|child| Reach::Node(*child, Some(times), false)),
                     );
                     Entered::Open(Gather::Plain)
                 }
@@ -7347,7 +7547,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                         .children()
                         .iter()
                         .skip(1)
-                        .map(|child| Reach::Node(*child, None)),
+                        .map(|child| Reach::Node(*child, None, false)),
                 );
                 Entered::Open(Gather::Repeat {
                     body: body.is_some(),
@@ -8695,6 +8895,7 @@ mod walk_tests {
             requirements: Vec::new(),
             awaits: Vec::new(),
             parallels: Vec::new(),
+            recommendations: BTreeMap::new(),
         }
     }
 
@@ -9621,4 +9822,26 @@ fn recording_window_replayed(
         }
     }
     Ok(false)
+}
+
+/// The package evaluator's sample document of a record value: its field map,
+/// each field in the one-key form `{family: value}` (FR-181). `None` for a value
+/// that is not a record of scalar-family fields.
+fn sample_document_text(typed: &serde_json::Value) -> Option<String> {
+    let fields = typed.get("fields")?.as_array()?;
+    let mut document = serde_json::Map::new();
+    for field in fields {
+        let name = field.get("name")?.as_str()?;
+        let value = field.get("value")?;
+        let family = value.get("type")?.as_str()?;
+        let mut tagged = serde_json::Map::new();
+        tagged.insert(family.to_owned(), value.get("value")?.clone());
+        document.insert(name.to_owned(), serde_json::Value::Object(tagged));
+    }
+    let bytes = filament_canonical::to_vec(
+        &serde_json::Value::Object(document),
+        filament_canonical::Limits::new(1 << 24),
+    )
+    .ok()?;
+    String::from_utf8(bytes).ok()
 }

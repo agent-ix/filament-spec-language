@@ -72,7 +72,12 @@ pub(crate) fn over_for_run(
         ));
     }
     if let Some(held) = simulation.input.source_read.and_then(|read| {
-        read.admitted_for(package, simulation.packages, selections, simulation.emit)
+        read.admitted_for(
+            package,
+            simulation.packages,
+            selections,
+            simulation.limits.emit,
+        )
     }) {
         if let Some(cause) = cancel.poll().then(|| cancel.cause()).flatten() {
             return Err(ClauseRootRefusal::Cancelled(cause));
@@ -124,7 +129,7 @@ pub(crate) fn over_for_run(
         library.clone(),
         simulation.packages,
         &mut admitted,
-        simulation.emit.read_limits().with_storage(0),
+        simulation.limits.emit.read_limits().with_storage(0),
         &provision.closure,
     )
     .map_err(|error| match error {
