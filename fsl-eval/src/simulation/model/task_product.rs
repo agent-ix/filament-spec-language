@@ -1541,12 +1541,21 @@ impl<'a> TaskProductPlan<'a> {
             .iter()
             .find(|task_set| task_set.name() == claim.task_set())
             .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
+        let selected_model = timed
+            .system()
+            .input()
+            .model_identity(timed.model().model())
+            .ok_or(TaskProductPlanRefusal::UnknownTimedOperation)?;
         let releases = checked
             .releases()
             .iter()
             .filter(|release| {
                 release.task_set() == task_set.name()
-                    && release.operation().model() == timed.model().model()
+                    && timed
+                        .system()
+                        .input()
+                        .model_identity(release.operation().model())
+                        == Some(selected_model)
                     && release.operation().key().package == timed.model().model_node().package()
             })
             .map(|release| {
@@ -1577,7 +1586,11 @@ impl<'a> TaskProductPlan<'a> {
             .iter()
             .filter(|switch| {
                 switch.task_set() == task_set.name()
-                    && switch.operation().model() == timed.model().model()
+                    && timed
+                        .system()
+                        .input()
+                        .model_identity(switch.operation().model())
+                        == Some(selected_model)
                     && switch.operation().key().package == timed.model().model_node().package()
             })
             .map(|declaration| {

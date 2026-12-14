@@ -76,9 +76,10 @@ pub(in super::super) fn select<'a>(
             .saturating_add(declarations.mode_switches().len()),
     )?;
     let operations = timed.system().operations();
-    let selected_model = package
-        .checked()
-        .model_package_identity(timed.model().model())
+    let selected_model = timed
+        .system()
+        .input()
+        .model_identity(timed.model().model())
         .ok_or(TaskProductPlanRefusal::UnknownTimedOperation)?;
     let mut releases = Vec::new();
     for release in declarations.releases() {
@@ -95,9 +96,10 @@ pub(in super::super) fn select<'a>(
         if release.task_set() != task_set.name() {
             continue;
         }
-        if package
-            .checked()
-            .model_package_identity(release.operation().model())
+        if timed
+            .system()
+            .input()
+            .model_identity(release.operation().model())
             != Some(selected_model)
             || release.operation().key().package != timed.model().model_node().package()
         {
@@ -161,9 +163,10 @@ pub(in super::super) fn select<'a>(
         if declaration.task_set() != task_set.name() {
             continue;
         }
-        if package
-            .checked()
-            .model_package_identity(declaration.operation().model())
+        if timed
+            .system()
+            .input()
+            .model_identity(declaration.operation().model())
             != Some(selected_model)
             || declaration.operation().key().package != timed.model().model_node().package()
         {
