@@ -151,7 +151,7 @@ inherits its containing producer file's class.
   neither checker nor producer code.
 - The shared concrete-input universe admission in
   `fsl_replay_base::proof_result::subject_universes` belongs to the existing
-  settling extent. B-12 records only `bind_universes` and
+  settling extent. B-12 records only `check_universes`, `bind_universes` and
   `unique_source_population` as admission services; they resolve supplied
   snapshot populations and derive no certificate member or verdict.
 - A checker subject is a type of checker code that holds a `ModelSystem` the
