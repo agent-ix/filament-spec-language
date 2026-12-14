@@ -34,13 +34,13 @@ const TEMPORAL_CLAUSE: &str = "filament.op.temporal.clause";
 /// digits of the SHA-256 digest of `bytes`.
 #[implements("FSpec-FR-176-AC-10")]
 pub fn content_digest(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let digest = Sha256::digest(bytes);
-    let mut text = String::with_capacity(7 + 64);
+    // `sha256:` and two digits per byte.
+    let mut text = String::with_capacity(71);
     text.push_str("sha256:");
-    for byte in digest {
-        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        text.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    for nibble in digest.iter().flat_map(|byte| [byte >> 4, byte & 0x0f]) {
+        // A nibble is below 16, so it always has a hexadecimal digit.
+        text.push(char::from_digit(u32::from(nibble), 16).unwrap_or('0'));
     }
     text
 }
@@ -60,6 +60,7 @@ fn canonical_bytes(value: &Value) -> Result<Vec<u8>, KeyWireError> {
 }
 
 /// Whether `text` is a content digest as FR-176 spells it.
+#[ix_trace_rs::string_edge]
 fn is_content_digest(text: &str) -> bool {
     text.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
@@ -260,7 +261,7 @@ pub(super) fn read_used(
     let pointer = format!("{pointer}/assumptions_used");
     let allowed = match derived {
         Some(derived) => component_key(derived).map(|key| key.assumptions.as_slice()),
-        None => Some(&[][..]),
+        None => Some(&[] as &[u64]),
     };
     let Some(allowed) = allowed else {
         return Err(Fault::invalid(pointer));
@@ -398,6 +399,7 @@ pub struct ScopeAnswer {
 /// hold the same effective operation contracts, a fact of the component
 /// packages that no slot key carries (FR-176 "Shared subject").
 #[implements("FSpec-FR-176-AC-9", "FSpec-FR-176-AC-10", "FR-1044-AC-17")]
+#[ix_trace_rs::string_edge]
 pub fn scope_of(
     declaration: &PlannerDeclaration,
     same_contracts: &dyn Fn(&ItemKey, &ItemKey) -> bool,

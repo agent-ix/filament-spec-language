@@ -64,6 +64,18 @@ impl NativePlan {
     }
 }
 
+/// Bind the run's certification requirement to every native composition plan
+/// among `echoes`.
+pub(super) fn bind_policies(
+    mut echoes: BTreeMap<RequestIndex, Echo>,
+    policy: CertificationPolicy,
+) -> BTreeMap<RequestIndex, Echo> {
+    for plan in echoes.values_mut().filter_map(|echo| echo.native.as_mut()) {
+        plan.bind_policy(policy);
+    }
+    echoes
+}
+
 /// What the writer adds to a native composition item beside its record.
 pub(super) struct NativeMembers {
     /// `discharge` and `conditional_on`, as the item carries them.
@@ -240,6 +252,7 @@ fn deciding_record<'r>(
 }
 
 /// The composition's own record and the members written beside it.
+#[ix_trace_rs::string_edge]
 fn native_record(
     index: RequestIndex,
     result: &PlannerResult,

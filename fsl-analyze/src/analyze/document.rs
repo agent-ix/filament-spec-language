@@ -5166,10 +5166,7 @@ fn with_settlement<'a, R>(
             engines: limits.engines,
         },
     )?;
-    let mut echoes = echoes;
-    for plan in echoes.values_mut().filter_map(|echo| echo.native.as_mut()) {
-        plan.bind_policy(certification);
-    }
+    let echoes = composition_native::bind_policies(echoes, certification);
     let mut indexed_evidence = BTreeMap::new();
     for evidence in evidence {
         let index = evidence.request_index();
