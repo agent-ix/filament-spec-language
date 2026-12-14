@@ -3,17 +3,16 @@
 //! assessment"): the monitor command's protocol variant steps one record at a
 //! time and reads the assessment and terminal the stream stands at.
 
+use crate::analyze::request::RecordingCompensationLimits;
 use filament_exact::Cancel;
 use fsl_foundation::WorkflowInstanceKey;
 use fsl_replay::TerminalRecord;
 use ix_trace_rs::implements;
-use crate::analyze::request::RecordingCompensationLimits;
 use serde_json::Value;
 
 use super::recording::{
     monitor_requirement, published_accounting, ProtocolSession, RecordingAssessment,
-    RecordingObligation, RecordingRefusal, SessionEvent,
-    SessionLimit, SessionOpen, SessionRecord,
+    RecordingObligation, RecordingRefusal, SessionEvent, SessionLimit, SessionOpen, SessionRecord,
 };
 
 /// The bounds a stream is held to.
@@ -87,12 +86,16 @@ pub enum ProtocolEvent {
 
 /// Where a stream stands.
 pub struct ProtocolSummary {
-    /// The assessment of the evidence admitted so far.
+    /// The assessment the stream publishes: the finite item's when the stream
+    /// settled through it, else that of the evidence admitted so far.
     pub assessment: RecordingAssessment,
-    /// The terminal the stream publishes: never certified.
+    /// The terminal the stream publishes.
     pub terminal: TerminalRecord,
     /// The limit that settled the stream `incomplete`, if one did.
     pub limit: Option<SessionLimit>,
+    /// The FR-621 entry of the finite recording item the stream settled as:
+    /// its raw rows and typed record, as `native-analyze/1` writes them.
+    pub item: Option<Value>,
 }
 
 /// A protocol stream over an admitted package.
@@ -158,18 +161,21 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
             .collect())
     }
 
-    /// Where the stream stands.
-    #[implements("FR-895-AC-64")]
+    /// Where the stream stands before it settles through the finite item: a
+    /// retention limit's `incomplete`, or the admitted prefix of a cancelled
+    /// stream. No lifecycle is qualified here, so this summary never proves.
+    #[implements("FR-895-AC-69", "FR-644-AC-34")]
     pub fn summary(&self) -> ProtocolSummary {
         let assessment = self.session.assessment().clone();
         let limit = self.session.limit().cloned();
         let index = fsl_foundation::RequestIndex::new(0);
         let backend = fsl_foundation::BackendId::new(super::manifest::BACKEND_ID);
-        // A stream carries no native subject, so no lifecycle is ever qualified:
-        // a proof (or `Uncertified`) needs one, and the finite item publishes
-        // this incomplete-input decline instead.
         let terminal = if limit.is_some() {
-            TerminalRecord::incomplete(index, backend, fsl_replay::IncompleteCause::ResourceExhausted)
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                fsl_replay::IncompleteCause::ResourceExhausted,
+            )
         } else if assessment.global.label == "proved" {
             super::conformance::recording_incomplete_input(index)
         } else {
@@ -179,7 +185,46 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
             assessment,
             terminal,
             limit,
+            item: None,
         }
+    }
+
+    /// The recording document of the evidence admitted so far, which the
+    /// finite item settles over when the stream ends.
+    pub fn recording(&self) -> Vec<u8> {
+        self.session.recording()
+    }
+
+    /// The summary of a stream that settled through its package run's finite
+    /// recording item ([`AdmittedProtocolMonitor::settle`]): that item's
+    /// terminal, rows and FR-621 entry, so the stream publishes exactly what
+    /// the finite item publishes over the same recording. An item that
+    /// settled with no assessment (a decline before execution) keeps the
+    /// stream's own rows beside its terminal. `None` when the run holds no item.
+    ///
+    /// [`AdmittedProtocolMonitor::settle`]: crate::analyze::document::AdmittedProtocolMonitor::settle
+    #[implements("FR-644-AC-28", "FR-644-AC-30", "FR-895-AC-64")]
+    pub fn settled_summary(
+        &self,
+        settled: crate::analyze::document::SettledRun,
+    ) -> Option<ProtocolSummary> {
+        let crate::analyze::document::SettledRun {
+            recording_settlements,
+            records,
+            items,
+            ..
+        } = settled;
+        let terminal = records.into_iter().next()?;
+        let assessment = recording_settlements.first().map_or_else(
+            || self.session.assessment().clone(),
+            |settlement| settlement.assessment().clone(),
+        );
+        Some(ProtocolSummary {
+            assessment,
+            terminal,
+            limit: None,
+            item: items.into_iter().next(),
+        })
     }
 
     /// Whether a closure record has been admitted.

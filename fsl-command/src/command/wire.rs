@@ -2179,6 +2179,12 @@ where
 pub(super) struct MonitorProtocolWire {
     /// The selected protocol's name.
     pub name: String,
+    /// The identity the stream's recording is assessed under, as FR-896's
+    /// `recording` names a supplied recording document.
+    pub recording: fsl_analyze::analyze::document::DocumentSelection,
+    /// FSpec FR-331's `assessed_root`, read as FR-896 reads it.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub assessed_root: Option<serde_json::Value>,
     /// The selected execution instance (FR-896).
     #[serde(default)]
     pub execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,

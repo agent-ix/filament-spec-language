@@ -217,51 +217,13 @@ fn source_and_package_raw_selected_key_refusal_names_its_first_actual_member() {
 #[test]
 #[trace("FR-1052-AC-9", "FR-990-AC-19", "FR-895-AC-58")]
 fn genuine_source_and_package_complete_proof_withholding_keeps_global_and_prefix_views_aligned() {
-    const COMPLETE: &str = r#"language "ix:native" edition "1-draft";
-profile v = "filament.value.complete/v1";
-profile pp = "filament.protocol.finite-global/v1";
-model M = "test/fill";
-protocol Complete using pp over (k: M::Cell) on origin {
-role w on M::Cell;
-run sequence Main { event Work by w as (worked: Boolean) { worked }; }
-finish Done as (done: Boolean) { done };
-}
-"#;
     with_fixture_routes_for(
         COMPLETE,
         "Complete",
         FixtureModel::Fill,
         None,
         |route, ws, system, _, _, _| {
-            let (selector, initial) = system.initial_iter().enumerate().next().unwrap();
-            let initial = initial.unwrap();
-            let (work, after_work) = advance(system, &initial, |step| {
-                step.kind() == StepKind::Event
-                    && matches!(
-                        step.binder_record(),
-                        Some(filament_exact::Value::Boolean(true))
-                    )
-            });
-            let (finish, after_finish) = advance(system, &after_work, |step| {
-                step.kind() == StepKind::Finish
-                    && matches!(
-                        step.binder_record(),
-                        Some(filament_exact::Value::Boolean(true))
-                    )
-            });
-            let mut observed_work =
-                authored_observation("event", "Complete::Main::Work", json!({}));
-            observed_work["record"] = json!(true);
-            let mut observed_finish = authored_observation("finish", "Complete::Done", json!({}));
-            observed_finish["record"] = json!(true);
-            let recording = json!({"format":"filament.protocol-recording/1","protocol":"Complete",
-            "identity":{"authority":"test","identity":"recording"},
-            "execution_instance":{"authority":"test/workflow","kind":"workflow-instance","identity":EXECUTION_INSTANCE},
-            "observations":[observed_work,observed_finish],"local_order":{"w":[0,1]},"correlations":[],
-            "closure":{"state":"closed","premises":[{"kind":"execution","node":"Complete::Done"}]},
-            "lifecycle":{"initial_state":selector,"prefix":[raw_step(system,&work,&after_work),raw_step(system,&finish,&after_finish)],
-                "bindings":[{"observation":0,"transition":0},{"observation":1,"transition":1}],
-                "horizon":{"observations":2,"checkpoint":2}}});
+            let recording = complete_recording(system);
             let root = crate::recording_root_input::caller_root(
                 system.model(),
                 &crate::fill::key("Cell"),

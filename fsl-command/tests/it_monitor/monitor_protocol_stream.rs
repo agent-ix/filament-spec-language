@@ -51,7 +51,8 @@ impl Case {
                 "formal_revision": 1}}],
             "program": {"source": {"file": "program.fsl", "authority": "test",
                 "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}},
-            "protocol": {"name": "Flow", "execution_instance": key()}
+            "protocol": {"name": "Flow", "recording": recording_identity(),
+                "execution_instance": key()}
         });
         for (member, value) in extra.as_object().expect("extra members") {
             request[member] = value.clone();
@@ -63,6 +64,10 @@ impl Case {
                 .as_bytes(),
         )
     }
+}
+
+fn recording_identity() -> Value {
+    json!({"authority": "test", "identity": "recording"})
 }
 
 fn key() -> Value {
@@ -137,6 +142,93 @@ fn complete() -> Vec<Value> {
         json!({"closure": closure("closed")}),
         json!({"end": true}),
     ]
+}
+
+/// The FSpec FR-737 recording `records` stream: its observations in order,
+/// each role's local order, the correlations and the closure, `open` when
+/// the stream adds none.
+fn recording_of(records: &[Value]) -> Value {
+    let mut observations = Vec::new();
+    let mut local_order = serde_json::Map::new();
+    let mut correlations = Vec::new();
+    let mut closure = json!({"state": "open", "premises": []});
+    for record in records {
+        if let Some(observation) = record.get("observation") {
+            let at = observations.len();
+            let role = observation["role"].as_str().expect("a role").to_owned();
+            local_order
+                .entry(role)
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .expect("an order")
+                .push(json!(at));
+            if let Some(send) = record.get("correlates") {
+                correlations.push(json!({"send": send, "receive": at}));
+            }
+            observations.push(observation.clone());
+        } else if let Some(closed) = record.get("closure") {
+            closure = closed.clone();
+        }
+    }
+    json!({"format": "filament.protocol-recording/1", "protocol": "Flow",
+        "execution_instance": key(), "observations": observations,
+        "local_order": local_order, "correlations": correlations, "closure": closure})
+}
+
+/// The `native-analyze/1` package request's recording item over the
+/// recording `records` stream, compiled from the case's own program: its
+/// FR-621 entry and the request's exit code.
+fn finite(case: &Case, records: &[Value]) -> (Value, u8) {
+    let compile = json!({"format": "native-compile/1", "request": {
+        "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "model.json",
+            "authority": "test", "identity": "counter-model", "document": "Counter",
+            "formal_revision": 1}}],
+        "program": {"source": {"file": "program.fsl", "authority": "test",
+            "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}},
+        "handoff": {"directory": "handoff", "package_name": "analyze-unit",
+            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+    let path = case.write("compile.json", compile.to_string().as_bytes());
+    command::compile(&command::CompileRequest::new(&path)).expect("the program compiles");
+    case.write(
+        "recording.json",
+        recording_of(records).to_string().as_bytes(),
+    );
+    let analyze = json!({"format": "native-analyze/1", "request": {
+        "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "model.json",
+            "authority": "test", "identity": "counter-model", "document": "Counter",
+            "formal_revision": 1}}],
+        "package": {"directory": "handoff"},
+        "documents": [{"file": "recording.json", "identity": recording_identity()}],
+        "items": [{"claim": "Flow", "kind": "global-conformance",
+            "recording": recording_identity(), "execution_instance": key()}]}});
+    let path = case.write("analyze.json", analyze.to_string().as_bytes());
+    let result = command::analyze(&path, &crate::negotiation::Fr290, &Cancel::new())
+        .expect("the finite package request settles");
+    (
+        result.value.as_value()["items"][0].clone(),
+        result.exit_code,
+    )
+}
+
+/// The stream's summary and exit equal the finite item's over the same
+/// recording: exit code, record, closure and global label.
+fn equals_finite(case: &Case, records: &[Value], stream: &Stream) {
+    let (item, exit) = finite(case, records);
+    let (_, summary) = completed(stream, exit);
+    let streamed = &summary["protocol"]["item"];
+    for member in [
+        "record",
+        "global",
+        "obligations",
+        "closure",
+        "instance_recovery",
+    ] {
+        assert_eq!(
+            streamed.get(member),
+            item.get(member),
+            "{member}: {summary}\n{item}"
+        );
+    }
 }
 
 #[derive(Debug)]
@@ -284,7 +376,10 @@ fn the_protocol_member_excludes_the_temporal_members_and_declines_their_records(
         let stream = monitor(&path, &[]);
         let (exit, document) = refusal(&stream);
         assert_eq!(exit, 20, "{member}: {document}");
-        assert!(document.to_string().contains(member), "{member}: {document}");
+        assert!(
+            document.to_string().contains(member),
+            "{member}: {document}"
+        );
     }
     let path = case.request(json!({}));
     let mut records = vec![observe(send(), None)];
@@ -295,7 +390,7 @@ fn the_protocol_member_excludes_the_temporal_members_and_declines_their_records(
     ]);
     records.push(observe(receive(), Some(0)));
     let stream = monitor(&path, &records);
-    let (events, summary) = completed(&stream, 22);
+    let (events, summary) = completed(&stream, 20);
     let refused: Vec<&Value> = events
         .iter()
         .filter(|event| event.get("refusal").is_some())
@@ -314,15 +409,14 @@ fn the_protocol_member_excludes_the_temporal_members_and_declines_their_records(
 fn a_valid_prefix_gives_row_events_and_an_open_history_summary() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
-    let stream = monitor(
-        &path,
-        &[
-            observe(send(), None),
-            observe(receive(), Some(0)),
-            json!({"end": true}),
-        ],
-    );
-    let (events, summary) = completed(&stream, 22);
+    let records = [
+        observe(send(), None),
+        observe(receive(), Some(0)),
+        json!({"end": true}),
+    ];
+    let stream = monitor(&path, &records);
+    equals_finite(&case, &records, &stream);
+    let (events, summary) = completed(&stream, 20);
     assert!(!events.is_empty());
     assert!(events.iter().all(|event| event["protocol"] == "Flow"));
     assert!(events.iter().any(|event| event["record"] == 1));
@@ -332,18 +426,26 @@ fn a_valid_prefix_gives_row_events_and_an_open_history_summary() {
     assert_eq!(summary["records"], 3);
 }
 
-/// FR-644-AC-28: a stream with no qualified lifecycle publishes the finite item's incomplete-input decline, never a proof.
+/// FR-644-AC-28, FR-644-AC-36: a closed stream with no lifecycle and no
+/// `assessed_root` settles as the finite item does, declined `invalid-input`
+/// naming `assessed_root` (FR-896-AC-12), never a proof.
 #[test]
-#[trace("FR-644-AC-28", "FR-895-AC-64")]
-fn a_closure_and_lifecycle_stream_is_never_proved_without_qualified_lifecycle() {
+#[trace("FR-644-AC-28", "FR-644-AC-36", "FR-895-AC-64")]
+fn a_closure_stream_without_a_root_or_lifecycle_settles_as_the_finite_item() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
     let stream = monitor(&path, &complete());
+    equals_finite(&case, &complete(), &stream);
     let (events, summary) = completed(&stream, 20);
     assert_eq!(summary["protocol"]["global"]["label"], "proved");
     assert_eq!(summary["protocol"]["terminal"]["result"], "declined");
-    assert_eq!(summary["protocol"]["terminal"]["cause"], "incomplete-input");
-    assert!(summary["protocol"]["terminal"].get("certification").is_none());
+    assert_eq!(summary["protocol"]["terminal"]["cause"], "invalid-input");
+    let diagnostic = &summary["protocol"]["item"]["record"]["diagnostic"];
+    assert_eq!(diagnostic["cause"], "missing-member", "{summary}");
+    assert_eq!(diagnostic["detail"]["member"], "assessed_root", "{summary}");
+    assert!(summary["protocol"]["terminal"]
+        .get("certification")
+        .is_none());
     let last_closure = events
         .iter()
         .filter(|event| event["record"] == 4)
@@ -351,20 +453,25 @@ fn a_closure_and_lifecycle_stream_is_never_proved_without_qualified_lifecycle() 
     assert!(last_closure.iter().all(|event| event["settled"] == true));
 }
 
-// FR-644-AC-29: a node repeated outside a repeat settles violated on its record; exit 10.
+/// FR-644-AC-29: a node repeated outside a repeat settles violated on its
+/// record; the summary's terminal and exit are the finite item's.
 #[test]
 #[trace("FR-644-AC-29")]
-fn a_node_repeated_outside_a_repeat_is_a_settled_violation_and_exits_10() {
+fn a_node_repeated_outside_a_repeat_is_a_settled_violation_as_the_finite_item() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
-    let stream = monitor(
-        &path,
-        &[observe(send(), None), observe(second_send(), None), json!({"end": true})],
-    );
-    let (events, summary) = completed(&stream, 10);
+    let records = [
+        observe(send(), None),
+        observe(second_send(), None),
+        json!({"end": true}),
+    ];
+    let stream = monitor(&path, &records);
+    equals_finite(&case, &records, &stream);
+    let (events, summary) = completed(&stream, 20);
     assert!(
-        events.iter().any(|event| event["settled"] == true
-            && event["row"]["verdict"] == "violated"),
+        events
+            .iter()
+            .any(|event| event["settled"] == true && event["row"]["verdict"] == "violated"),
         "{events:?}"
     );
     assert_eq!(summary["protocol"]["global"]["label"], "refuted");
@@ -380,11 +487,15 @@ fn a_malformed_observation_is_one_refusal_event_and_changes_nothing() {
         "role": "Buyer", "instance": key(), "keys": {}}});
     let with = monitor(
         &path,
-        &[observe(send(), None), malformed, observe(receive(), Some(0))],
+        &[
+            observe(send(), None),
+            malformed,
+            observe(receive(), Some(0)),
+        ],
     );
     let without = monitor(&path, &[observe(send(), None), observe(receive(), Some(0))]);
-    let (with_events, with_summary) = completed(&with, 22);
-    let (without_events, without_summary) = completed(&without, 22);
+    let (with_events, with_summary) = completed(&with, 20);
+    let (without_events, without_summary) = completed(&without, 20);
     let refusals: Vec<&Value> = with_events
         .iter()
         .filter(|event| event.get("refusal").is_some())
@@ -413,12 +524,12 @@ fn a_malformed_observation_is_one_refusal_event_and_changes_nothing() {
 fn missing_evidence_is_pending_while_open_and_missing_once_closed() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
-    let open = monitor(
-        &path,
-        &[observe(send(), None), observe(receive(), Some(0))],
+    let open = monitor(&path, &[observe(send(), None), observe(receive(), Some(0))]);
+    let (_, summary) = completed(&open, 20);
+    assert!(
+        verdict_of(summary, "closure").contains(&"pending"),
+        "{summary}"
     );
-    let (_, summary) = completed(&open, 22);
-    assert!(verdict_of(summary, "closure").contains(&"pending"), "{summary}");
     let closed = monitor(
         &path,
         &[
@@ -427,8 +538,11 @@ fn missing_evidence_is_pending_while_open_and_missing_once_closed() {
             json!({"closure": closure("closed")}),
         ],
     );
-    let (events, summary) = completed(&closed, 10);
-    assert!(verdict_of(summary, "closure").contains(&"violated"), "{summary}");
+    let (events, summary) = completed(&closed, 20);
+    assert!(
+        verdict_of(summary, "closure").contains(&"violated"),
+        "{summary}"
+    );
     assert!(row_kinds(events).contains(&("closure".to_owned(), "violated".to_owned())));
     assert!(summary["protocol"]["obligations"]
         .as_array()
@@ -467,7 +581,8 @@ fn an_unemittable_or_unknown_protocol_is_refused_at_open() {
     let (exit, document) = refusal(&stream);
     assert_eq!(exit, 20, "{document}");
 
-    let clocks = case.request(json!({"clocks": {"events": {"kind": "timed", "unit": "no-such-unit"}}}));
+    let clocks =
+        case.request(json!({"clocks": {"events": {"kind": "timed", "unit": "no-such-unit"}}}));
     let stream = monitor(&clocks, &complete());
     let (exit, document) = refusal(&stream);
     assert_eq!(exit, 20, "{document}");
@@ -485,15 +600,22 @@ fn a_record_with_an_extra_or_repeated_member_is_refused_and_changes_nothing() {
     bytes.push(b'\n');
     bytes.extend(lines(&[json!({"end": true, "closure": {}})]));
     let stream = monitor_under(&path, &bytes, &Cancel::new());
-    let (events, summary) = completed(&stream, 22);
-    let refusals = events.iter().filter(|event| event.get("refusal").is_some()).count();
+    let (events, summary) = completed(&stream, 20);
+    let refusals = events
+        .iter()
+        .filter(|event| event.get("refusal").is_some())
+        .count();
     assert_eq!(refusals, 3, "{events:?}");
     assert_eq!(summary["refused"], 3);
     assert_eq!(summary["records"], 3, "{summary}");
 }
 
-fn run_with(path: &Path, records: impl Iterator<Item = std::io::Result<Vec<u8>>>, cancel: &Cancel,
-    sink: &mut dyn FnMut(&Value)) -> Result<Value, Box<command::RunError>> {
+fn run_with(
+    path: &Path,
+    records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
+    cancel: &Cancel,
+    sink: &mut dyn FnMut(&Value),
+) -> Result<Value, Box<command::RunError>> {
     command::monitor(
         path,
         records,
@@ -541,7 +663,9 @@ fn an_unreadable_record_ends_the_stream_with_an_error_and_consumes_nothing_more(
     let records = vec![
         Ok(observe(send(), None).to_string().into_bytes()),
         Err(std::io::Error::other("the record file failed")),
-        Ok(json!({"closure": closure("closed")}).to_string().into_bytes()),
+        Ok(json!({"closure": closure("closed")})
+            .to_string()
+            .into_bytes()),
     ]
     .into_iter()
     .inspect(move |_| {
@@ -592,13 +716,34 @@ fn a_refusal_names_the_record_pointer_and_a_second_closure_is_refused() {
             json!({"end": true}),
         ],
     );
-    let (events, _) = completed(&stream, 10);
+    let (events, _) = completed(&stream, 20);
     let members: Vec<(u64, &Value)> = events
         .iter()
         .filter(|event| event.get("refusal").is_some())
-        .map(|event| (event["record"].as_u64().unwrap(), &event["refusal"]["member"]))
+        .map(|event| {
+            (
+                event["record"].as_u64().unwrap(),
+                &event["refusal"]["member"],
+            )
+        })
         .collect();
     assert_eq!(members.len(), 2, "{events:?}");
     assert_eq!(members[0], (1, &json!("correlates")));
     assert_eq!(members[1], (3, &json!("closure")));
+}
+
+/// FR-644-AC-36: a protocol request without `recording` is refused before
+/// any record, naming the member.
+#[test]
+#[trace("FR-644-AC-36")]
+fn a_protocol_request_without_a_recording_is_refused_before_any_record() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({"protocol": {"name": "Flow", "execution_instance": key()}}));
+    let stream = monitor(&path, &complete());
+    let (exit, document) = refusal(&stream);
+    assert_eq!(exit, 20, "{document}");
+    assert!(
+        document.to_string().contains("/request/protocol/recording"),
+        "{document}"
+    );
 }

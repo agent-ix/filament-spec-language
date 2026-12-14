@@ -2603,8 +2603,8 @@ fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
     }
 }
 
-/// The outcome of [`settle_over_admitted_package`].
-enum AdmittedAttempt<R> {
+/// The outcome of [`over_admitted_package`].
+pub(super) enum AdmittedAttempt<R> {
     /// The package settlement ran to its outcome.
     Settled(Result<R>),
     /// The package has no complete read-back or its forms do not cover the
@@ -2631,13 +2631,66 @@ fn settle_over_admitted_package<R>(
     settle: &Settle<'_>,
     visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
 ) -> AdmittedAttempt<R> {
-    let Some(read) = super::settle::admitted_read_of(
+    over_admitted_package(
         package,
-        selections,
         packages,
-        routed.limits,
-        settle.cancel,
-    ) else {
+        catalog,
+        routed,
+        settle,
+        super::settle::admitted_read_of(
+            package,
+            selections,
+            packages,
+            routed.limits,
+            settle.cancel,
+        ),
+        |run, protocol_ordinals| {
+            let name = run.package.package().name().to_owned();
+            let settled =
+                with_admitted_package_analyze(run, settle.negotiate, settle.cancel, |admitted| {
+                    let visit = visit.take().expect("the visitor runs once");
+                    visit(admitted.map_settlement(|result| {
+                        let mut settled =
+                            result.map_err(|failure| package_run_cause(failure, &name))?;
+                        settled
+                            .bind_effect_decisions(
+                                routed.items.as_deref().unwrap_or_default(),
+                                &routed.documents,
+                            )
+                            .map_err(document_cause)?;
+                        Ok(settled)
+                    }))
+                });
+            match settled {
+                Ok(value) => AdmittedAttempt::Settled(Ok(value)),
+                Err(failure) if admitted_forms_do_not_cover(&failure) => {
+                    AdmittedAttempt::Fallback(protocol_ordinals)
+                }
+                Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),
+            }
+        },
+    )
+}
+
+/// The package run of `routed` over `read`, the strict read-back of
+/// `package`'s own emission, with one native allowance and the request's
+/// subject, documents, items and certification; `run` decides it. A read-back
+/// the package route cannot make, or a loop proof it cannot project, is a
+/// [`AdmittedAttempt::Fallback`] its caller decides.
+#[implements("FR-940-AC-65", "FR-644-AC-35")]
+pub(super) fn over_admitted_package<R>(
+    package: &fsl_package::CheckedPackage,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
+    routed: &RoutedItems,
+    settle: &Settle<'_>,
+    read: Option<fsl_package::AdmittedPackageRead<'_>>,
+    run: impl FnOnce(
+        PackageRun<'_>,
+        std::collections::BTreeMap<filament_exact::NodeKey, Option<u64>>,
+    ) -> AdmittedAttempt<R>,
+) -> AdmittedAttempt<R> {
+    let Some(read) = read else {
         return AdmittedAttempt::Fallback(std::collections::BTreeMap::new());
     };
     let protocol_ordinals = source_protocol_control_ordinals(package, &read);
@@ -2663,49 +2716,31 @@ fn settle_over_admitted_package<R>(
     }
     let subject = routed.subject.clone();
     let binding = subject.binding(packages, &routed.documents);
-    let run = PackageRun {
-        package: &bare,
-        package_bytes: read.canonical_bytes(),
-        supply: fsl_replay::HandoffSupply {
-            dependencies: supply.dependencies(),
-            identities: supply.identity_bytes(),
-            equality: Some(&equality),
-            definition_catalog: catalog,
+    run(
+        PackageRun {
+            package: &bare,
+            package_bytes: read.canonical_bytes(),
+            supply: fsl_replay::HandoffSupply {
+                dependencies: supply.dependencies(),
+                identities: supply.identity_bytes(),
+                equality: Some(&equality),
+                definition_catalog: catalog,
+            },
+            subject,
+            binding,
+            items: routed.items.as_deref(),
+            engines: settle.engines,
+            limits: routed.limits,
+            budget,
+            certification: certification_for_profile(
+                routed.certification,
+                package.checker_record().assurance_profile_selected(),
+            ),
+            invocation: routed.invocation.clone(),
+            source_observation: routed.source_observation.clone(),
         },
-        subject,
-        binding,
-        items: routed.items.as_deref(),
-        engines: settle.engines,
-        limits: routed.limits,
-        budget,
-        certification: certification_for_profile(
-            routed.certification,
-            package.checker_record().assurance_profile_selected(),
-        ),
-        invocation: routed.invocation.clone(),
-        source_observation: routed.source_observation.clone(),
-    };
-    let name = bare.package().name().to_owned();
-    let settled = with_admitted_package_analyze(run, settle.negotiate, settle.cancel, |admitted| {
-        let visit = visit.take().expect("the visitor runs once");
-        visit(admitted.map_settlement(|result| {
-            let mut settled = result.map_err(|failure| package_run_cause(failure, &name))?;
-            settled
-                .bind_effect_decisions(
-                    routed.items.as_deref().unwrap_or_default(),
-                    &routed.documents,
-                )
-                .map_err(document_cause)?;
-            Ok(settled)
-        }))
-    });
-    match settled {
-        Ok(value) => AdmittedAttempt::Settled(Ok(value)),
-        Err(failure) if admitted_forms_do_not_cover(&failure) => {
-            AdmittedAttempt::Fallback(protocol_ordinals)
-        }
-        Err(failure) => AdmittedAttempt::Settled(Err(package_run_cause(failure, &name))),
-    }
+        protocol_ordinals,
+    )
 }
 
 /// Build the source-keyed ordinal map from the exact admitted package that

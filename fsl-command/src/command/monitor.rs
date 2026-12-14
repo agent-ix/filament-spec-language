@@ -942,8 +942,12 @@ fn drive(
         integer_division,
         None,
         super::SourceClockSelections::Complete,
-        |intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
+        |intake, checked, selections, _, packages, libraries, _, _, _, catalog, _| {
             if let Some(protocol) = protocol {
+                // FR-644 "Protocol obligations": `documents` and `subject` are
+                // read as FR-620 reads them in a `native-analyze/1` request.
+                let documents = super::analyze::read_documents(intake, &request.documents, None)?;
+                let subject = super::analyze::read_subject(request.subject.take(), &documents)?;
                 let records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_> = match source {
                     Records::Batch => {
                         Box::new(file_lines(intake, records_file.as_deref())?.into_iter())
@@ -956,7 +960,11 @@ fn drive(
                         package: checked.package(),
                         packages: &packages,
                         selections,
+                        catalog,
+                        documents,
+                        subject,
                         caller,
+                        settle,
                     },
                     records,
                     sink,

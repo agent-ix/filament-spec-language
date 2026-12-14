@@ -431,15 +431,24 @@ const MONITOR_RUN: &[Entry] = &[
     libraries(),
 ];
 
+/// The `protocol` member: the protocol's name and the FR-896 `recording`
+/// selection the stream is assessed under. `assessed_root` and
+/// `execution_instance` are read as FR-896 reads them: a missing root
+/// settles the item declined, so no absence lists it.
+const PROTOCOL: &[Entry] = &[
+    required("name", Shape::Leaf("\"Flow\"")),
+    required(
+        "recording",
+        Shape::Leaf("{\"authority\":\"example\",\"identity\":\"recording\"}"),
+    ),
+];
+
 /// A monitor request that selects a `protocol` (FR-644 "Protocol obligations")
 /// reads it in place of `clauses` and `trace`.
 const MONITOR_PROTOCOL: &[Entry] = &[
     models(),
     required("program", Shape::Object(PROGRAM)),
-    required(
-        "protocol",
-        Shape::Object(&[required("name", Shape::Leaf("\"Flow\""))]),
-    ),
+    required("protocol", Shape::Object(PROTOCOL)),
     libraries(),
 ];
 
@@ -447,10 +456,7 @@ const MONITOR_PROTOCOL: &[Entry] = &[
 const MONITOR_RUN_PROTOCOL: &[Entry] = &[
     models(),
     required("program", Shape::Object(PROGRAM)),
-    required(
-        "protocol",
-        Shape::Object(&[required("name", Shape::Leaf("\"Flow\""))]),
-    ),
+    required("protocol", Shape::Object(PROTOCOL)),
     required("records", Shape::Leaf("\"records.jsonl\"")),
     libraries(),
 ];
@@ -535,9 +541,7 @@ fn shape(
             MONITOR_PROTOCOL
         }
         (WireFormat::MonitorRequest, Family::Monitor) => MONITOR,
-        (WireFormat::MonitorRequest, _) if request.contains_key("protocol") => {
-            MONITOR_RUN_PROTOCOL
-        }
+        (WireFormat::MonitorRequest, _) if request.contains_key("protocol") => MONITOR_RUN_PROTOCOL,
         (WireFormat::MonitorRequest, _) => MONITOR_RUN,
         _ => REPLAY,
     }

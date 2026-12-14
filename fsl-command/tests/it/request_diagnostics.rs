@@ -1297,13 +1297,13 @@ fn a_monitor_request_requires_a_trace_unless_it_selects_a_protocol() {
     assert_refusal(
         Entry::Monitor,
         &protocol,
-        "invalid request: missing required members /request/models, /request/program",
-        &json!({"missing": ["/request/models", "/request/program"]}),
+        "invalid request: missing required members /request/models, /request/program, /request/protocol/recording",
+        &json!({"missing": ["/request/models", "/request/program", "/request/protocol/recording"]}),
     );
     assert_refusal(
         Entry::Run,
         &protocol,
-        "invalid request: missing required members /request/models, /request/program, /request/records",
-        &json!({"missing": ["/request/models", "/request/program", "/request/records"]}),
+        "invalid request: missing required members /request/models, /request/program, /request/protocol/recording, /request/records",
+        &json!({"missing": ["/request/models", "/request/program", "/request/protocol/recording", "/request/records"]}),
     );
 }

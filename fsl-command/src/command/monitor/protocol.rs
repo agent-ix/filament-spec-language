@@ -1,30 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-644 "Protocol obligations": the monitor command over a `protocol`
 //! request streams recording records through one carried protocol session
-//! and decides them as FR-895 does.
+//! and decides them as FR-895 does. The stream settles through the package
+//! run's own FR-896 recording-mode `global-conformance` item over the
+//! stream's recording, so its terminal is the finite item's.
 
 use filament_exact::Cancel;
-use fsl_analyze::analyze::document::ProtocolMonitorAdmission;
+use fsl_analyze::analyze::document::{
+    admitted_analysis_read, with_admitted_package_protocol_monitor, AdmittedProtocolMonitor,
+    ItemSelection, SubjectSelection,
+};
 use fsl_analyze::protocol_analysis::monitor_session::{
     ProtocolEvent, ProtocolMonitor, ProtocolMonitorLimits, ProtocolMonitorOpen, ProtocolRecord,
     ProtocolSummary,
 };
 use fsl_analyze::protocol_analysis::recording::RecordingRefusal;
 use fsl_replay::{InconclusiveCause, TerminalValue};
+use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::{cancel_cause, invalid, MonitorEvent, MonitorSummary, EVENT_FORMAT, SUMMARY_FORMAT};
+use crate::command::analyze::{
+    over_admitted_package, package_run_cause, AdmittedAttempt, RoutedItems,
+};
+use crate::command::settle::Settle;
 use crate::command::wire;
-use crate::command::Result;
+use crate::command::{Result, RunCause};
 
-/// What a protocol stream needs besides the checked package.
+/// What a protocol stream needs besides its records.
 pub(super) struct Open<'a> {
     pub(super) protocol: wire::MonitorProtocolWire,
     pub(super) package: &'a fsl_package::CheckedPackage,
     pub(super) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     pub(super) selections: &'a [fsl_package_base::TemporalClockSelection],
+    pub(super) catalog: &'a fsl_semantics::library::bundle::DefinitionCatalog,
+    /// The request's `documents`, read as FR-620 reads them.
+    pub(super) documents: DocumentProvision,
+    /// The request's FR-1033 `subject`, read as FR-620 reads it.
+    pub(super) subject: SubjectSelection,
     pub(super) caller: &'a crate::command::limits::CommandLimits,
+    pub(super) settle: &'a Settle<'a>,
 }
 
 /// The members a protocol request does not read: the temporal request's.
@@ -38,8 +54,6 @@ pub(super) fn refuse_temporal_members(request: &wire::MonitorRequest) -> Result<
         ("target", request.target.is_some()),
         ("observations", request.observations.is_some()),
         ("items", request.items.is_some()),
-        ("subject", request.subject.is_some()),
-        ("documents", !request.documents.is_empty()),
         ("deadline_ms", request.deadline_ms.is_some()),
         ("require_certified", request.require_certified.is_some()),
     ];
@@ -75,7 +89,10 @@ fn read_record(line: &[u8], bound: u64) -> std::result::Result<Record, Declined>
         message: message.to_owned(),
     };
     if u64::try_from(line.len()).map_or(true, |length| length > bound) {
-        return Err(declined("record", "exceeds the observation input byte bound"));
+        return Err(declined(
+            "record",
+            "exceeds the observation input byte bound",
+        ));
     }
     // Inspect raw names before Value can discard a duplicate.
     if let Err(filament_canonical::ReadError::DuplicateName { .. }) =
@@ -99,9 +116,7 @@ fn read_record(line: &[u8], bound: u64) -> std::result::Result<Record, Declined>
         }
     }
     // Exactly one record: any member beside its own is refused.
-    let one = |record: Record, members: serde_json::Map<String, Value>| match members
-        .keys()
-        .next()
+    let one = |record: Record, members: serde_json::Map<String, Value>| match members.keys().next()
     {
         Some(extra) => Err(Declined {
             member: "record",
@@ -173,7 +188,9 @@ fn limit_value(limit: &fsl_analyze::protocol_analysis::recording::SessionLimit) 
 
 fn terminal_value(summary: &ProtocolSummary) -> Value {
     match summary.terminal.value() {
-        TerminalValue::Proved { .. } => json!({"result": "proved", "certification": "uncertified"}),
+        TerminalValue::Proved { certification, .. } => {
+            json!({"result": "proved", "certification": certification.as_str()})
+        }
         TerminalValue::Refuted => json!({"result": "refuted"}),
         TerminalValue::Inconclusive(cause) => {
             let cause = match cause {
@@ -192,10 +209,24 @@ fn terminal_value(summary: &ProtocolSummary) -> Value {
     }
 }
 
-/// Stream `records` through a protocol session over the admitted package and
-/// return the summary.
+/// The run's one item: FR-896's recording-mode `global-conformance` item over
+/// the selected protocol, with the request's recording selection members.
+#[implements("FR-644-AC-28", "FR-644-AC-36")]
+fn recording_item(protocol: &wire::MonitorProtocolWire) -> ItemSelection {
+    ItemSelection {
+        claim: Some(protocol.name.clone()),
+        kind: Some("global-conformance".to_owned()),
+        recording: Some(protocol.recording.clone()),
+        assessed_root: protocol.assessed_root.clone(),
+        execution_instance: protocol.execution_instance.clone(),
+        ..ItemSelection::default()
+    }
+}
+
+/// Stream `records` through a protocol session over the package run's own
+/// model input and settle the stream through the run's recording item.
 #[implements("FR-644-AC-27", "FR-644-AC-28", "FR-644-AC-29", "FR-644-AC-32")]
-#[implements("FR-644-AC-33", "FR-644-AC-34", "FR-644-AC-35")]
+#[implements("FR-644-AC-33", "FR-644-AC-34", "FR-644-AC-35", "FR-644-AC-36")]
 pub(super) fn run(
     open: Open<'_>,
     records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_>,
@@ -207,7 +238,11 @@ pub(super) fn run(
         package,
         packages,
         selections,
+        catalog,
+        documents,
+        subject,
         caller,
+        settle,
     } = open;
     let mut analyze = crate::command::analyze::analyze_limits(
         &wire::AnalyzeRequestLimitOverrides::default(),
@@ -220,68 +255,126 @@ pub(super) fn run(
         observation_input_bytes: limits.observation.document_bytes,
         accounting: limits.accounting,
     };
+    let routed = RoutedItems {
+        certification: None,
+        documents,
+        subject,
+        memory: Vec::new(),
+        items: Some(vec![recording_item(&protocol)]),
+        limits: analyze,
+        deadline_ms: None,
+        invocation: None,
+        source_observation: None,
+    };
     let name = protocol.name.clone();
-    let package_name = package.checked().package_name().to_owned();
-    fsl_analyze::analyze::document::with_admitted_package_protocol_monitor(
+    let read = admitted_analysis_read(package, selections, packages, &routed.limits);
+    let attempt = over_admitted_package(
         package,
         packages,
-        selections,
-        &analyze,
-        |input| {
-            let fresh = Cancel::new();
-            let open = |under| {
-                ProtocolMonitor::open(
-                    input,
-                    ProtocolMonitorOpen {
-                        protocol: &name,
-                        execution_instance: protocol.execution_instance.clone(),
-                        limits: monitor_limits,
-                    },
-                    under,
-                )
-            };
-            // FR-853: a tripped handle still opens the stream, so an open
-            // refusal wins over the cancellation; no record is then read.
-            let monitor = match open(cancel) {
-                Err(refusal) if refusal.native_prefix().is_some() => open(&fresh),
-                opened => opened,
-            }
-            .map_err(|refusal| invalid("protocol", refusal.to_string()))?;
-            stream(
-                monitor,
-                &name,
-                records,
-                sink,
-                cancel,
-                monitor_limits.observation_input_bytes,
-            )
+        catalog,
+        &routed,
+        settle,
+        read,
+        |run, _| {
+            let package_name = run.package.package().name().to_owned();
+            let streamed = with_admitted_package_protocol_monitor(
+                run,
+                settle.negotiate,
+                settle.cancel,
+                |admitted| {
+                    stream_admitted(admitted, &protocol, monitor_limits, records, sink, cancel)
+                },
+            );
+            AdmittedAttempt::Settled(match streamed {
+                Ok(summary) => summary,
+                Err(failure) => Err(package_run_cause(failure, &package_name)),
+            })
         },
-    )
-    .map_err(|failure| match failure {
-        ProtocolMonitorAdmission::PackageNotEmitted => invalid(
+    );
+    match attempt {
+        AdmittedAttempt::Settled(summary) => summary,
+        // FR-644-AC-35: a protocol stream never falls back to the source route.
+        AdmittedAttempt::Fallback(_) => Err(invalid(
             "protocol",
-            "package-not-emitted: the program's package could not be emitted",
-        ),
-        ProtocolMonitorAdmission::Supply(refusal) => {
-            crate::command::settle::supply_cause(refusal)
-        }
-        ProtocolMonitorAdmission::Join(refusal) => {
-            crate::command::analyze::dependency_join_cause(refusal)
-        }
-        ProtocolMonitorAdmission::Input(failure) => {
-            crate::command::analyze::package_run_cause(failure, &package_name)
-        }
-    })?
+            format!("package-not-emitted: the program's package does not carry `{name}`"),
+        )),
+    }
+}
+
+/// Open the stream over the admitted run's model input, stream the records,
+/// then settle: through the run's recording item unless a retention limit
+/// settled the stream or it was cancelled.
+fn stream_admitted(
+    admitted: AdmittedProtocolMonitor<'_>,
+    protocol: &wire::MonitorProtocolWire,
+    limits: ProtocolMonitorLimits,
+    records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_>,
+    sink: &mut dyn FnMut(&MonitorEvent),
+    cancel: &Cancel,
+) -> Result<MonitorSummary> {
+    let name = protocol.name.as_str();
+    let input = admitted.input().ok_or_else(|| {
+        invalid(
+            "protocol",
+            format!("protocol `{name}` is not held by the checked package"),
+        )
+    })?;
+    let fresh = Cancel::new();
+    let open = |under| {
+        ProtocolMonitor::open(
+            input,
+            ProtocolMonitorOpen {
+                protocol: name,
+                execution_instance: protocol.execution_instance.clone(),
+                limits,
+            },
+            under,
+        )
+    };
+    // FR-853: a tripped handle still opens the stream, so an open refusal
+    // wins over the cancellation; no record is then read.
+    let mut monitor = match open(cancel) {
+        Err(refusal) if refusal.native_prefix().is_some() => open(&fresh),
+        opened => opened,
+    }
+    .map_err(|refusal| invalid("protocol", refusal.to_string()))?;
+    let counts = stream(
+        &mut monitor,
+        name,
+        records,
+        sink,
+        cancel,
+        limits.observation_input_bytes,
+    )?;
+    let prefix = monitor.summary();
+    let summary = if prefix.limit.is_some() || counts.stopped.is_some() {
+        prefix
+    } else {
+        let settled = admitted
+            .settle(monitor.recording())
+            .map_err(|failure| package_run_cause(failure, name))?;
+        monitor
+            .settled_summary(settled)
+            .ok_or(RunCause::AnalyzeFault)?
+    };
+    Ok(written(&summary, name, &counts))
+}
+
+/// What a stream read.
+struct Counts {
+    read: u64,
+    refused: u64,
+    stopped: Option<filament_exact::CancelCause>,
 }
 
 fn stream(
-    mut monitor: ProtocolMonitor<'_, '_>,
+    monitor: &mut ProtocolMonitor<'_, '_>,
     name: &str,
     records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
     bound: u64,
-) -> Result<MonitorSummary> {
+) -> Result<Counts> {
     let mut emit = |value: Value| sink(&MonitorEvent { value });
     let mut read = 0_u64;
     let mut refused = 0_u64;
@@ -368,35 +461,37 @@ fn stream(
             }
         }
     }
-    Ok(summary(&monitor, name, read, refused, stopped))
+    Ok(Counts {
+        read,
+        refused,
+        stopped,
+    })
 }
 
 #[implements("FR-644-AC-28", "FR-644-AC-34")]
-fn summary(
-    monitor: &ProtocolMonitor<'_, '_>,
-    name: &str,
-    read: u64,
-    refused: u64,
-    stopped: Option<filament_exact::CancelCause>,
-) -> MonitorSummary {
-    let summary = monitor.summary();
+fn written(summary: &ProtocolSummary, name: &str, counts: &Counts) -> MonitorSummary {
     let mut protocol = json!({
         "name": name,
         "closure": summary.assessment.closure.state,
         "global": summary.assessment.global,
         "obligations": summary.assessment.obligations,
-        "terminal": terminal_value(&summary),
+        "terminal": terminal_value(summary),
     });
-    if let (Some(limit), Some(members)) = (&summary.limit, protocol.as_object_mut()) {
-        members.insert("limit".to_owned(), limit_value(limit));
+    if let Some(members) = protocol.as_object_mut() {
+        if let Some(limit) = &summary.limit {
+            members.insert("limit".to_owned(), limit_value(limit));
+        }
+        if let Some(item) = &summary.item {
+            members.insert("item".to_owned(), item.clone());
+        }
     }
     let mut value = json!({
         "format": SUMMARY_FORMAT,
         "protocol": protocol,
-        "records": read,
-        "refused": refused,
+        "records": counts.read,
+        "refused": counts.refused,
     });
-    if let (Some(cause), Some(members)) = (stopped, value.as_object_mut()) {
+    if let (Some(cause), Some(members)) = (counts.stopped, value.as_object_mut()) {
         members.insert("cancelled".to_owned(), json!(cancel_cause(cause)));
     }
     let category = summary.terminal.value().category();

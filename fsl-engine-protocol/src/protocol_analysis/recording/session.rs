@@ -192,6 +192,12 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         self.limit.as_ref()
     }
 
+    /// The FSpec FR-737 recording document of the evidence admitted so far:
+    /// the bytes the finite recording item reads for the same evidence.
+    pub fn recording(&self) -> Vec<u8> {
+        self.document(None, None, None).to_string().into_bytes()
+    }
+
     /// Whether a closure record has been admitted.
     pub fn is_closed(&self) -> bool {
         self.closure.is_some()
@@ -202,7 +208,13 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
     /// # Errors
     /// [`RecordingRefusal`] when the record is refused or the handle was
     /// cancelled.
-    #[implements("FR-895-AC-64", "FR-895-AC-65", "FR-895-AC-66", "FR-895-AC-68", "FR-895-AC-69")]
+    #[implements(
+        "FR-895-AC-64",
+        "FR-895-AC-65",
+        "FR-895-AC-66",
+        "FR-895-AC-68",
+        "FR-895-AC-69"
+    )]
     pub fn step(&mut self, record: SessionRecord) -> Result<Vec<SessionEvent>, RecordingRefusal> {
         if let Some(cause) = self.cancel.cause() {
             return Err(RecordingRefusal::native_prefix_failure(
