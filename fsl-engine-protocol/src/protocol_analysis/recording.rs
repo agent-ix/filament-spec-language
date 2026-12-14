@@ -8706,6 +8706,7 @@ mod walk_tests {
             requirements: Vec::new(),
             awaits: Vec::new(),
             parallels: Vec::new(),
+            recommendations: BTreeMap::new(),
         }
     }
 
