@@ -11,6 +11,8 @@ use crate::analyze_cli_support::{
 };
 use crate::litmus::{sb_run, sb_unit};
 
+mod package_input_work_charge;
+
 fn invocation() -> Value {
     json!({"authority": "test", "identity": "protocol-analysis",
         "revision_namespace": "test", "revision": "1"})
