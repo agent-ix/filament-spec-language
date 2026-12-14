@@ -1817,7 +1817,9 @@ fn operation_term(
         imported_operation, ..
     }) = &mut member
     {
-        *imported_operation = operation.imported_operation();
+        *imported_operation = operation
+            .imported_operation_position()
+            .map(|position| ir::CheckedImportedOperationClause { position });
     }
     ir::CheckedApplicationOperation::from_form(&ir::CheckedApplicationOperationForm {
         identity: operation.identity().into(),

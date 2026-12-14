@@ -8766,9 +8766,9 @@ fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
                 if let Some(Member::StateClause { clause, .. }) = &application.operation.member {
                     operands.push(PathSegment::Text(format!("{clause:?}").to_lowercase()));
                 }
-                if let Some(imported) = application.operation.imported_operation() {
+                if let Some(position) = application.operation.imported_operation_position() {
                     operands.push(PathSegment::Text("imported_operation".to_owned()));
-                    operands.push(PathSegment::Text(imported.position.to_string()));
+                    operands.push(PathSegment::Text(position.to_string()));
                 }
                 for argument in application.arguments.iter().skip(1) {
                     if let MemberTerm::Leaf(LeafTerm::Reference {

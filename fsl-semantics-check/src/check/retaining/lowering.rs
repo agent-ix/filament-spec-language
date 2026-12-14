@@ -405,9 +405,7 @@ fn lower_imported_operation_clauses(
             body_slots: &facts.slot_names,
             population_types: &facts.population_types,
             execution_point: None,
-            imported_operation: Some(filament_contract_model::CheckedImportedOperationClause {
-                position,
-            }),
+            imported_operation_position: Some(position),
         };
         if let Err(refusal) = lowering.state_clause(&input) {
             work.refusals.push(refusal);
@@ -1503,7 +1501,7 @@ fn lower_clauses_and_attempts(
                     body_slots: &typed.slot_names,
                     population_types: &typed.population_types,
                     execution_point: form.execution_point.clone(),
-                    imported_operation: None,
+                    imported_operation_position: None,
                 };
                 match lowering.state_clause(&input) {
                     Ok(lowered) => *slot = Some(lowered),
