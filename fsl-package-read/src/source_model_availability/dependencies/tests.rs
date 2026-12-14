@@ -8,37 +8,25 @@ use std::sync::{
 };
 
 fn fixture(check: impl FnOnce(&BarePackage<'_>)) {
-    let repeated = std::iter::repeat_n("n >= 0", 24)
-        .collect::<Vec<_>>()
-        .join(" and ");
-    let (checked, packages) = super::super::super::tests::owner_fixture(
-        "",
-        &format!("function Repeated using v(n: Int[0,9]): Boolean pure {{ {repeated} }}\n"),
-    );
-    let emission = fsl_package::emit(
-        &checked,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(16_777_216)),
+    let path = "proposals/checked-package-v2/fixtures/positive-timed-clause-nodes.json";
+    let (_, bytes) = filament_specification::published_files("proposals/")
+        .into_iter()
+        .find(|(name, _)| name == path)
+        .unwrap();
+    let envelope = serde_json::from_slice(&bytes).unwrap();
+    let admitted = crate::read::test_support::admitted_fixture(
+        "fixtures/positive-timed-clause-nodes.json",
+        &envelope,
     )
     .unwrap();
-    let read = fsl_package::read_evaluation_emission(
-        &checked,
-        &emission,
-        fsl_semantics::library::LibraryName::new(checked.checked().package_name().to_owned())
-            .unwrap(),
-        &packages,
-        fsl_package::V2ReadLimits::bounded(16_777_216),
-        fsl_package::EmitLimits::new(16_777_216),
-        fsl_package::SourceWitnessSupplier::new(&emission),
-    )
-    .unwrap();
-    check(&BarePackage::new(read.admitted()));
+    check(&BarePackage::new(&admitted));
 }
 
 fn edges(
     bare: &BarePackage<'_>,
     original: &mut NativeJoinBudget,
     cancel: &Cancel,
-) -> Result<usize, PendingPackageForm> {
+) -> Result<usize, SourceModelInputReadError> {
     let mut preparation = InputPreparation::new(Some(original), cancel, locus(0));
     let (positions, mut reverse) = indices(bare, &mut preparation)?;
     graph_edges(&positions, &mut reverse, &mut preparation)?;
@@ -88,7 +76,7 @@ fn repeated_source_dependency_references_keep_the_original_cumulative_boundary()
         let mut one_below = NativeJoinBudget::new(paid.work - 1, paid.storage);
         let failure = edges(bare, &mut one_below, &Cancel::new()).unwrap_err();
         assert!(
-            matches!(failure, PendingPackageForm::Preparation(_)),
+            matches!(failure, SourceModelInputReadError::Preparation(_)),
             "{failure:?}"
         );
         assert!(one_below.consumed().work < paid.work);
@@ -126,8 +114,8 @@ fn source_dependency_walk_observes_cancellation_after_projection() {
         assert!(
             matches!(
                 failure,
-                PendingPackageForm::Preparation(InputPreparationFailure::Stop(
-                    fsl_package_read::input_preparation::InputPreparationStop::Native(
+                SourceModelInputReadError::Preparation(InputPreparationFailure::Stop(
+                    crate::input_preparation::InputPreparationStop::Native(
                         filament_contract_model::CheckedTraversalBudgetError::Cancelled {
                             cause: CancelCause::Deadline,
                             ..

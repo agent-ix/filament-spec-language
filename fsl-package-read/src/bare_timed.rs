@@ -49,8 +49,11 @@ fn is_self_name(name: &str) -> bool {
 }
 
 /// Why one admitted dense timed model cannot be reconstructed.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum BareTimedModelFailure {
+    /// The original availability-index codec or preparation failure.
+    #[error(transparent)]
+    SourceInput(crate::source_model_read::SourceModelInputReadError),
     /// The original native preparation allowance or cancellation stopped the read.
     #[error(transparent)]
     Stopped(crate::input_preparation::InputPreparationStop),
@@ -276,10 +279,28 @@ impl BarePackage<'_> {
         ),
         BareTimedModelFailure,
     > {
+        self.direct_dense_tables_for_owner(state, operation_table, roots, keys, preparation, None)
+    }
+
+    pub(crate) fn direct_dense_tables_for_owner(
+        &self,
+        state: &StateModel,
+        operation_table: &OperationTable,
+        roots: &[TimedModelNodes],
+        keys: &fsl_package_base::wire_id::WireGraph,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+        owner: Option<&crate::source_model_availability::UnavailableSourceModels<'_>>,
+    ) -> Result<(Vec<(ProviderTimedModel, TimedModelFacts)>, Vec<ModelTimeSource>), BareTimedModelFailure> {
         preparation
             .work(1)
             .map_err(BareTimedModelFailure::Stopped)?;
         let Some(first) = roots.first().map(|root| &root.metadata.node_id) else {
+            for node in &self.package().resolved_graph().nodes {
+                preparation.work(1).map_err(BareTimedModelFailure::Stopped)?;
+                if matches!(self.package().node_kind(&node.node_id), Some(CheckedNodeKind::TimedModel(_))) {
+                    return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
+                }
+            }
             return Ok((Vec::new(), Vec::new()));
         };
         let failure = || BareTimedModelFailure::Unread(first.clone());
@@ -323,6 +344,13 @@ impl BarePackage<'_> {
                 .work(1)
                 .map_err(BareTimedModelFailure::Stopped)?;
             let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
+            if let Some(owner) = owner {
+                if owner.timed_root_unavailable(root, keys, preparation)
+                    .map_err(BareTimedModelFailure::SourceInput)? {
+                    owner.consume_timed_root(root, &mut consumed, preparation)?;
+                    continue;
+                }
+            }
             let model_node = keys.try_key_native(&root.model, preparation).map_err(|_| {
                 preparation
                     .first_stop()
