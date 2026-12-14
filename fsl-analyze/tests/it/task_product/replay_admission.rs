@@ -239,7 +239,11 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
         let mut payload = honest.clone();
         let (pointer, supplied, expected, omitted, charges) = if source_mismatch {
             payload.prefix.truncate(1);
-            payload.prefix[0].transition = TaskProductTransition::Source(sleep.source.clone());
+            payload.prefix[0].transition = sleep.transitions().remove(0);
+            assert!(matches!(
+                payload.prefix[0].transition,
+                TaskProductTransition::Source(_)
+            ));
             (
                 "/prefix/0/transition",
                 "transition",
