@@ -245,8 +245,13 @@ fn selection_run(
 
     let request = Cancel::new();
     let _counting = request.count_charges();
+    // A sufficient grant (FR-226-AC-13 "all other grants sufficient"); no
+    // figure is asserted against it. Each strict-package clause projection
+    // builds a caller-funded WireGraph whose map inserts prepay every entry as
+    // a collision at S * (S + T) work. This fixture's largest single prepay is
+    // 382 * (382 + 1134) * 20 = 11_582_240 work units, above a 10M grant.
     let mut limits = system.meter_limits();
-    limits.work_units = 10_000_000;
+    limits.work_units = 1_000_000_000;
     let owner = DiagnosticBudget::new(10_000_000, limits, &request);
     let system = system.for_diagnostics(
         &owner,
@@ -606,7 +611,6 @@ fn paid_source_optional_selection_preserves_all_empty_and_original_selected_cost
 
 #[trace("FR-226-AC-13", "FR-155-AC-2", "FR-155-AC-4")]
 #[test]
-#[ignore = "QSL-4352"]
 fn paid_strict_package_optional_selection_preserves_all_empty_and_original_selected_costs() {
     assert_selection_routes(true);
 }

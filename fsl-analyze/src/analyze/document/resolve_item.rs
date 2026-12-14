@@ -159,6 +159,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             );
             return ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(TerminalRecord::disposition_invalid_request(
                     index,
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -307,6 +308,7 @@ fn resolve_named_claim_request<'selection, 'binding>(
         }
         return Err(ResolvedItem::Settled {
             claim_name: None,
+            scoped: false,
             record: Box::new(TerminalRecord::disposition_unsupported(
                 index,
                 fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
@@ -432,6 +434,7 @@ impl RouteState<'_, '_> {
                 Err(()) => {
                     return Err(ResolvedItem::Settled {
                         claim_name: Some(name.to_owned()),
+                        scoped: false,
                         record: Box::new(TerminalRecord::disposition_failed(
                             index,
                             filament_semantic_value::catalog::InternalFault::new(

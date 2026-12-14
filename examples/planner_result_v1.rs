@@ -344,6 +344,7 @@ fn request(
         "package": package.checked().package_name(),
         "item": {"role": declaration.role().as_str(), "node": node_wire(declaration.node())},
         "slots": slot_values,
+        "documents": [],
     });
     if include_proved_pool {
         let guarantees: Vec<Value> = [2_usize, 0]
@@ -478,6 +479,12 @@ pub fn produce_require_certified_pair() -> Result<Value, Box<dyn std::error::Err
     for guarantee in guarantees {
         guarantee["result"]["certification"] = json!("trusted");
     }
+    // A pool entry equals the own slot result it stands for.
+    for slot in request["slots"].as_array_mut().into_iter().flatten() {
+        if let Some(result) = slot.get_mut("result") {
+            result["result"]["certification"] = json!("trusted");
+        }
+    }
     let request_bytes = serde_json::to_vec(&request)?;
     let pair = PlannerResultPair::settle_pair(
         &package,
@@ -558,12 +565,15 @@ pub fn produce_with_reordered_members(
     Ok((request_bytes, reordered, first, second))
 }
 
-/// Emit a pair whose first pool entry has a bounded extent with bounds.
+/// Emit a pair whose first pool entry has a bounded extent with bounds. No
+/// discharge selects it: under AG-1 the rely slot is discharged by its peer's
+/// own slot result, which a pool entry must equal.
 pub fn produce_bounded_pool_entry() -> Result<Value, Box<dyn std::error::Error>> {
     let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
     let mut request: Value = serde_json::from_slice(&request_bytes)?;
     request["guarantees"][0]["request"]["extent"] =
         json!({"classification": "bounded", "bounds": [{"max_depth": 3}]});
+    request["discharges"] = json!([{"slot": 4, "guarantee": 1}]);
     let pair = PlannerResultPair::settle_pair(
         &package,
         &dependencies,

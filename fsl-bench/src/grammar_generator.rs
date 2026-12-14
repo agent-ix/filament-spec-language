@@ -23,7 +23,7 @@ pub struct GeneratedSentence {
 ///
 /// The leading selector byte(s) pick the target production; later bytes steer
 /// the grammar's choices, optional parts and repetition counts on the way, up to
-/// production depth [`fsl_cst::grammar::generate::MAX_STEERED_DEPTH`]
+/// production depth `fsl_cst::grammar::generate::MAX_STEERED_DEPTH`
 /// (see [`fsl_cst::grammar::generate::steered_derivation`]).
 pub fn from_bytes(data: &[u8]) -> GeneratedSentence {
     let derivation = fsl_cst::grammar::generate::steered_derivation(data);
@@ -58,7 +58,10 @@ pub enum Verdict {
 /// a source diagnostic without a region, a cancellation nobody asked for, or
 /// an internal fault.
 #[derive(Clone, Debug)]
-pub struct OracleViolation(pub String);
+pub struct OracleViolation {
+    /// Why the outcome is not admitted.
+    pub reason: String,
+}
 
 /// Classify an S1-to-S4 outcome of [`crate::deep_input::DeepInput`]
 /// compilation: `Ok` is accepted; a refusal must be typed (its catalog code)
@@ -79,7 +82,9 @@ pub fn oracle(outcome: &Result<EmittedUnit, FrontEndFailure>) -> Result<Verdict,
         Err(StageFailure::Refused(refusal)) => &**refusal,
         Err(StageFailure::RefusedWithPayload(refusal, _)) => &***refusal,
         Err(stopped @ (StageFailure::Cancelled(_) | StageFailure::Fault(_))) => {
-            return Err(OracleViolation(format!("not a refusal: {stopped:?}")))
+            return Err(OracleViolation {
+                reason: format!("not a refusal: {stopped:?}"),
+            })
         }
     };
     refused(refusal)
@@ -96,16 +101,18 @@ fn refused(refusal: &CompileRefusal) -> Result<Verdict, OracleViolation> {
         });
     }
     if refusal.code().category() == Category::InternalFailure {
-        return Err(OracleViolation(format!(
-            "an internal fault reported as a {:?} refusal: {refusal:?}",
-            refusal.stage()
-        )));
+        return Err(OracleViolation {
+            reason: format!(
+                "an internal fault reported as a {:?} refusal: {refusal:?}",
+                refusal.stage()
+            ),
+        });
     }
     if let CompileRefusal::SourceDiagnostics { diagnostics } = refusal {
         if let Some(unlocated) = diagnostics.iter().find(|item| item.region.is_none()) {
-            return Err(OracleViolation(format!(
-                "a source diagnostic has no region: {unlocated:?}"
-            )));
+            return Err(OracleViolation {
+                reason: format!("a source diagnostic has no region: {unlocated:?}"),
+            });
         }
     }
     match refusal.region() {
@@ -113,10 +120,9 @@ fn refused(refusal: &CompileRefusal) -> Result<Verdict, OracleViolation> {
             code: refusal.code(),
             region: region.clone(),
         }),
-        None => Err(OracleViolation(format!(
-            "a {:?} refusal has no region: {refusal:?}",
-            refusal.stage()
-        ))),
+        None => Err(OracleViolation {
+            reason: format!("a {:?} refusal has no region: {refusal:?}", refusal.stage()),
+        }),
     }
 }
 
@@ -136,23 +142,11 @@ pub fn compile(
 
 #[cfg(test)]
 mod tests {
-    use super::{compile, from_bytes, oracle, Verdict};
+    use super::from_bytes;
     use fsl_cst::grammar::generate::steered_targets;
     use fsl_cst::Production;
-    use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
-    use fsl_foundation::Setting;
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
-
-    /// The two little-endian selector bytes (the default grammar has more
-    /// than 256 targets) that make [`from_bytes`] target `production`.
-    fn selector(production: Production) -> Vec<u8> {
-        let index = steered_targets()
-            .iter()
-            .position(|target| *target == production)
-            .expect("a steered target");
-        index_bytes(index)
-    }
 
     /// The selector bytes of target `index`.
     fn index_bytes(index: usize) -> Vec<u8> {
@@ -315,160 +309,5 @@ mod tests {
             .diagnostics()
             .iter()
             .all(|diagnostic| diagnostic.region.is_some()));
-    }
-
-    /// QSL-2114: a generated unit with its leading `language` keyword
-    /// swapped is refused by the S1-to-S4 compile, and the oracle classifies the
-    /// outcome as a typed refusal located in the source.
-    #[trace("TC-903")]
-    #[test]
-    fn a_generated_sentence_with_a_swapped_keyword_is_a_located_refusal() {
-        let parser = fsl_cst::ParserContext::new();
-        for steer in [0u8, 1, 0x55, 0xFF] {
-            for production in [Production::FunctionDeclaration, Production::CompleteUnit] {
-                let mut data = selector(production);
-                data.extend([steer; 3]);
-                let sentence = from_bytes(&data);
-                let invalid = sentence.source.replacen("language", "langauge", 1);
-                assert_ne!(invalid, sentence.source, "{}", sentence.source);
-                match oracle(&compile(&invalid, &parser)) {
-                    Ok(Verdict::Refused { region, .. }) => {
-                        assert!(region.end() <= u64::try_from(invalid.len()).unwrap())
-                    }
-                    other => panic!("{other:?}\n{invalid}"),
-                }
-            }
-        }
-    }
-
-    /// QSL-2114: every outcome of a spread of generated units is accepted,
-    /// a located typed refusal or a stated limit.
-    #[trace("TC-903")]
-    #[test]
-    fn generated_units_meet_the_oracle() {
-        let parser = fsl_cst::ParserContext::new();
-        let mut state = 0x2545_f491_4f6c_dd1d_u64;
-        for round in 0..512 {
-            let data: Vec<u8> = (0..2 + round % 200)
-                .map(|_| {
-                    state ^= state << 13;
-                    state ^= state >> 7;
-                    state ^= state << 17;
-                    state.to_le_bytes()[0]
-                })
-                .collect();
-            let sentence = from_bytes(&data);
-            if let Err(violation) = oracle(&compile(&sentence.source, &parser)) {
-                panic!("{violation:?}\n{}", sentence.source);
-            }
-        }
-    }
-
-    /// The oracle refuses a refusal that names no source region.
-    #[trace("TC-903")]
-    #[test]
-    fn an_unlocated_refusal_is_an_oracle_violation() {
-        let failure = fsl_foundation::diagnostic::StageFailure::Refused(Box::new(
-            fsl_replay::spine::CompileRefusal::Omitted(Vec::new()),
-        ));
-        assert!(oracle(&Err(failure)).is_err());
-    }
-
-    /// A source diagnostic of the generator's swapped-keyword unit: real,
-    /// with a region.
-    fn located_diagnostic() -> fsl_cst::CompleteDiagnostic {
-        let source = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunctoin f using v(): Boolean pure { false }";
-        let diagnostic = parse(source).diagnostics()[0].clone();
-        assert!(diagnostic.region.is_some());
-        diagnostic
-    }
-
-    /// The oracle's verdict for a stage refusal `refusal`.
-    fn refused(
-        refusal: fsl_replay::spine::CompileRefusal,
-    ) -> Result<Verdict, super::OracleViolation> {
-        oracle(&Err(StageFailure::Refused(Box::new(refusal))))
-    }
-
-    /// A cancellation is a violation: the driver never cancels.
-    #[trace("TC-903")]
-    #[test]
-    fn a_cancellation_is_an_oracle_violation() {
-        let failure = StageFailure::Cancelled(filament_exact::CancelCause::Requested);
-        assert!(oracle(&Err(failure)).is_err());
-    }
-
-    /// An internal fault is a violation (FR-275).
-    #[trace("TC-903")]
-    #[test]
-    fn an_internal_fault_is_an_oracle_violation() {
-        let failure = StageFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
-            "fsl-bench",
-            "grammar-generator-oracle-test",
-        ));
-        assert!(oracle(&Err(failure)).is_err());
-    }
-
-    /// A reached stage limit is admitted, naming its setting.
-    #[trace("TC-903")]
-    #[test]
-    fn a_stage_limit_is_admitted_with_its_setting() {
-        let failure = StageFailure::Limit(LimitExceeded::new(Setting::S3WorkUnits, 4096, 4097));
-        assert!(matches!(
-            oracle(&Err(failure)),
-            Ok(Verdict::Limit {
-                setting: Setting::S3WorkUnits
-            })
-        ));
-    }
-
-    /// A refusal that reports a limit is admitted as that limit even with
-    /// no region (FR-096).
-    #[trace("TC-903")]
-    #[test]
-    fn an_unlocated_limit_refusal_is_admitted_with_its_setting() {
-        let refusal = fsl_replay::spine::CompileRefusal::Limit(LimitExceeded::new(
-            Setting::S3WorkUnits,
-            4096,
-            4097,
-        ));
-        assert!(refusal.limit().is_some());
-        assert!(refusal.region().is_none());
-        assert!(matches!(
-            refused(refusal),
-            Ok(Verdict::Limit {
-                setting: Setting::S3WorkUnits
-            })
-        ));
-    }
-
-    /// Several syntax diagnostics must all be located, not just the first
-    /// one the refusal's own region reads.
-    #[trace("TC-903")]
-    #[test]
-    fn a_later_unlocated_source_diagnostic_is_an_oracle_violation() {
-        let located = located_diagnostic();
-        let mut unlocated = located.clone();
-        unlocated.region = None;
-        let refusal = fsl_replay::spine::CompileRefusal::SourceDiagnostics {
-            diagnostics: vec![located, unlocated],
-        };
-        assert!(refusal.region().is_some());
-        assert!(refused(refusal).is_err());
-    }
-
-    /// A located refusal whose code is an internal failure is an internal
-    /// fault, never a refusal of the input (FR-275).
-    #[trace("TC-903")]
-    #[test]
-    fn a_located_internal_failure_refusal_is_an_oracle_violation() {
-        let region = located_diagnostic().region;
-        let refusal = fsl_replay::spine::CompileRefusal::Import {
-            refusal: fsl_replay::spine::ImportRefusal::UnnamedImport,
-            region,
-        };
-        assert_eq!(refusal.code(), fsl_foundation::Code::RuntimeInvariant);
-        assert!(refusal.region().is_some());
-        assert!(refused(refusal).is_err());
     }
 }

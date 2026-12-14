@@ -86,7 +86,7 @@ fn f2_obligation_named_for_another_clause_is_rejected() {
                     .expect("the zone subject names its package"),
                 package_provision: Ok(Some(crate::timed_world::package_provision(
                     &world.package,
-                    world.request().emit,
+                    world.request().limits.emit,
                 ))),
                 model: "M",
                 max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,

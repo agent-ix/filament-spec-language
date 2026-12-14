@@ -282,6 +282,7 @@ fn hold_composition(
 ) -> Result<Value, HeldIdentityError> {
     let slots = component_slots(value, scope)?;
     let mut rest = value.clone();
+    let discharged = take_discharged_keys(&mut rest);
     let mut taken = Vec::with_capacity(slots.len());
     for (pointer, package, key) in slots {
         let Some(slot) = rest.pointer_mut(&pointer) else {
@@ -316,7 +317,45 @@ fn hold_composition(
             *slot = written;
         }
     }
+    for (entry, slot) in discharged {
+        let key = held
+            .pointer(&format!("/request/premises/{slot}/key"))
+            .cloned()
+            .ok_or_else(|| {
+                HeldIdentityError::NotInGraph(format!("a discharge names no premise slot {slot}"))
+            })?;
+        if let Some(written) =
+            held.pointer_mut(&format!("/discharge/discharges/{entry}/premise/key"))
+        {
+            *written = key;
+        }
+    }
     Ok(held)
+}
+
+/// Take the slot key of each `discharge` entry's `premise` out of `value`,
+/// returning each entry's position and slot. The key is the composition's
+/// own slot key, so it is written as that slot's held key.
+#[implements("FR-1044-AC-18", "FR-621-AC-17")]
+fn take_discharged_keys(value: &mut Value) -> Vec<(usize, usize)> {
+    let Some(entries) = value
+        .pointer_mut("/discharge/discharges")
+        .and_then(Value::as_array_mut)
+    else {
+        return Vec::new();
+    };
+    let mut discharged = Vec::new();
+    for (at, entry) in entries.iter_mut().enumerate() {
+        let slot = entry
+            .get("slot")
+            .and_then(Value::as_u64)
+            .and_then(|slot| usize::try_from(slot).ok());
+        if let (Some(slot), Some(key)) = (slot, entry.pointer_mut("/premise/key")) {
+            *key = Value::Null;
+            discharged.push((at, slot));
+        }
+    }
+    discharged
 }
 
 #[cfg(test)]

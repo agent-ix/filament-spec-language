@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_canonical::{Node, NodeRef};
-use filament_exact::{Cancel, ScalarLimits, Value, ValueType};
+use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category, InternalFault};
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure, Staged};
 use fsl_foundation::source::Source;
@@ -17,18 +17,17 @@ use fsl_foundation::{Setting, SourceIdentity};
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::spine::{
     authenticate_emission, authenticate_package_trace, run_package_temporal,
-    run_package_trace_subject, AuthenticationFailure, ClauseDisposition, ClauseRunStage,
-    OverObject, PackageAuthentication, PackageTemporalRequest, PackageTraceSubjectRequest,
-    PackagesStage, ProgressRefusal, RunRefusal, SpineLimits, TemporalBounds,
-    TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
-    TraceInput, TraceRefusal,
+    run_package_trace_subject, AuthenticationFailure, CarriedClauseLimits, ClauseDisposition,
+    ClauseRunStage, OverObject, PackageAuthentication, PackageTemporalRequest,
+    PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal, SpineLimits,
+    TemporalBounds, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
+    TemporalVerdict, TraceInput, TraceRefusal,
 };
 use fsl_replay::ClauseRunReport;
 use fsl_replay::{
     ClauseRunNotAnItem, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem, OutcomeStage,
 };
 
-use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, AdmissionFailure, AdmissionRecord, DocumentProvision, DocumentRef,
@@ -91,16 +90,9 @@ pub struct MonitorRequest<'a> {
 /// The limits a `monitor` request takes (FR-283 Inputs).
 #[derive(Clone, Copy, Debug)]
 pub struct MonitorLimits {
-    /// The observation limits; `document_bytes`, `objects_per_document` and
-    /// `values_per_document` also bound a trace document.
-    pub observation: ObservationLimits,
-    /// The model-normalization limits admission takes.
-    pub normalization: ModelNormalizationLimits,
-    /// The evaluator's accounting limits.
-    pub accounting: ScalarLimits,
-    /// FR-194's window limit, `monitor.max_window_values`, of every window
-    /// aggregate the run reads.
-    pub max_window_values: u64,
+    /// The one admission, accounting, window and progress view read by both
+    /// batch evaluation and the carried clause state.
+    pub clause: CarriedClauseLimits,
     /// FR-643's `monitor.retained_positions`: the most positions a stepping
     /// session keeps at once for one clause.
     pub retained_positions: u64,
@@ -568,6 +560,7 @@ pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>) -> ClauseRunRe
 /// routes supplied by the caller; [`monitor`] passes `run_package_temporal`.
 /// FR-283-AC-13 names a test trace evaluator that returns
 /// `TemporalRefusal::Fault`.
+#[implements("FR-255-AC-62")]
 pub fn monitor_with_evaluator(
     evaluator: TraceEvaluator,
     package: &CheckedPackage,
@@ -578,7 +571,7 @@ pub fn monitor_with_evaluator(
     let document;
     let input = match &request.trace {
         MonitorTrace::Document(bytes) => {
-            document = read_trace(bytes, limits.observation)
+            document = read_trace(bytes, limits.clause.observation)
                 .map_err(|defect| {
                     let TraceDefect { record, pointer } = *defect;
                     let record = Box::new(record);
@@ -773,10 +766,10 @@ impl Runs<'_> {
                     graph.model_inputs(),
                     graph.scope().types(),
                     self.request.packages,
-                    self.limits.normalization,
+                    self.limits.clause.model,
                     self.request.snapshots,
                     document,
-                    self.limits.observation,
+                    self.limits.clause.observation,
                     &named,
                 );
                 match admitted {
@@ -824,6 +817,7 @@ impl Runs<'_> {
 
     /// One clause over a `Document` or `Typed` trace.
     #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-641-AC-9")]
+    #[implements("FR-255-AC-62")]
     fn trace_run(
         &self,
         clause: &MonitorClause,
@@ -851,10 +845,10 @@ impl Runs<'_> {
         let report = (self.evaluator)(&PackageTemporalRequest {
             package: self.package,
             packages: self.request.packages,
-            model_limits: self.limits.normalization,
+            model_limits: self.limits.clause.model,
             snapshots: self.request.snapshots,
-            observation_limits: self.limits.observation,
-            accounting: self.limits.accounting,
+            observation_limits: self.limits.clause.observation,
+            accounting: self.limits.clause.accounting,
             name: &clause.name,
             trace: input,
             over,
@@ -862,8 +856,8 @@ impl Runs<'_> {
             sources: self.request.sources,
             authentication: authentication.map(PackageAuthentication::temporal),
             bounds: TemporalBounds {
-                max_window_values: self.limits.max_window_values,
-                ..TemporalBounds::default()
+                max_window_values: self.limits.clause.max_window_values,
+                covered_positions: self.limits.clause.covered_positions,
             },
             cancel: self.cancel,
         });
@@ -885,12 +879,12 @@ impl Runs<'_> {
             package: self.package,
             sources: self.request.sources,
             packages: self.request.packages,
-            model_limits: self.limits.normalization,
+            model_limits: self.limits.clause.model,
             name: &clause.name,
             subject,
             samples,
-            accounting: self.limits.accounting,
-            max_window_values: self.limits.max_window_values,
+            accounting: self.limits.clause.accounting,
+            max_window_values: self.limits.clause.max_window_values,
             cancel: self.cancel,
         });
         self.cancelled()?;

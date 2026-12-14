@@ -27,10 +27,13 @@ pub mod model_check_limits;
 pub mod plan_search;
 pub mod spine_limits;
 pub mod statistical_limits;
+mod zone_check;
+
+pub use zone_check::ZoneCheckLimits;
 
 use crate::bounds::ReplayLimits;
-use model_check_limits::{ExactProbLimits, ModelCheckLimits};
 use fsl_eval::smt::SmtEncodingLimits;
+use model_check_limits::{ExactProbLimits, ModelCheckLimits};
 use spine_limits::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
 use statistical_limits::{StatisticalLimits, TimedSampling};
 
@@ -49,7 +52,6 @@ impl Default for AccountingLimits {
 }
 
 impl AccountingLimits {
-
     /// The setting that raises `counter`'s bound (FR-255 Behavior 9).
     #[must_use]
     pub const fn setting_of(counter: Counter) -> Option<AccountingSetting> {
@@ -280,9 +282,8 @@ pub struct EngineLimits {
     pub statistical: StatisticalLimits,
     /// `statistical.max_sample_steps` (FR-254).
     pub statistical_max_sample_steps: u64,
-    /// `zone_check.max_symbolic_states`, `.max_symbolic_transitions`,
-    /// `.max_automaton_states` and `.max_zone_bytes` (FR-239), in that order.
-    pub zone_check: [u64; 4],
+    /// The zone search's resolved `zone_check.*` bounds (FR-239).
+    pub zone_check: ZoneCheckLimits,
     /// The certificate checkers' limits (FR-245): edges and bytes.
     pub certificate: CertificateCheckLimits,
     /// `certificate_check.max_rank` (FR-201).
@@ -318,7 +319,7 @@ impl Default for EngineLimits {
             exact_prob: ExactProbLimits::default(),
             statistical: StatisticalLimits::default(),
             statistical_max_sample_steps: TimedSampling::default().max_sample_steps,
-            zone_check: [1 << 20, 1 << 24, 1 << 20, 1 << 30],
+            zone_check: ZoneCheckLimits::default(),
             certificate: CertificateCheckLimits::default(),
             certificate_max_rank: DEFAULT_CERTIFICATE_MAX_RANK,
             analysis_retained_bytes: const {
@@ -415,10 +416,9 @@ impl SettingLimits for EngineLimits {
                 Setting::StatisticalMaxSampleSteps,
                 self.statistical_max_sample_steps,
             ),
-            (Setting::ZoneCheckMaxSymbolicStates, self.zone_check[0]),
-            (Setting::ZoneCheckMaxSymbolicTransitions, self.zone_check[1]),
-            (Setting::ZoneCheckMaxAutomatonStates, self.zone_check[2]),
-            (Setting::ZoneCheckMaxZoneBytes, self.zone_check[3]),
+        ];
+        bounds.extend(self.zone_check.bounds());
+        bounds.extend([
             (
                 Setting::ZoneCheckMaxCheckWork,
                 self.certificate.max_check_work,
@@ -460,7 +460,7 @@ impl SettingLimits for EngineLimits {
             ),
             (Setting::PlanSearchMaxCheckWork, self.plan_search[3]),
             (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[4]),
-        ];
+        ]);
         if let Some(expansion) = self.expansion {
             bounds.push((Setting::ExpansionMaxCandidates, expansion.max_candidates));
         }
@@ -505,10 +505,10 @@ impl SettingLimits for EngineLimits {
             Setting::StatisticalMaxDraws => self.statistical.max_draws = bound,
             Setting::StatisticalMaxCycleSteps => self.statistical.max_cycle_steps = bound,
             Setting::StatisticalMaxSampleSteps => self.statistical_max_sample_steps = bound,
-            Setting::ZoneCheckMaxSymbolicStates => self.zone_check[0] = bound,
-            Setting::ZoneCheckMaxSymbolicTransitions => self.zone_check[1] = bound,
-            Setting::ZoneCheckMaxAutomatonStates => self.zone_check[2] = bound,
-            Setting::ZoneCheckMaxZoneBytes => self.zone_check[3] = bound,
+            Setting::ZoneCheckMaxSymbolicStates
+            | Setting::ZoneCheckMaxSymbolicTransitions
+            | Setting::ZoneCheckMaxAutomatonStates
+            | Setting::ZoneCheckMaxZoneBytes => return self.zone_check.set_bound(setting, bound),
             Setting::ZoneCheckMaxCheckWork => self.certificate.max_check_work = bound,
             Setting::TaskProductMaxWork => self.task_product_max_work = bound,
             Setting::AnalysisRetainedBytes => self.analysis_retained_bytes = bound,
@@ -929,7 +929,8 @@ mod tests {
                 progress: crate::limits::spine_limits::ProgressLimits {
                     covered_positions: 42,
                 },
-                package: crate::limits::spine_limits::PackageEmissionLimits::default().with_output_bytes(44),
+                package: crate::limits::spine_limits::PackageEmissionLimits::default()
+                    .with_output_bytes(44),
                 ..SpineLimits::default()
             },
             library: LibraryLimits::default()

@@ -84,6 +84,31 @@ pub fn recording_assessment_package(
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     compensation_limits: &RecordingCompensationLimits,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
+    recording_assessment_package_cancellable(
+        input,
+        selected_protocol,
+        bytes,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        compensation_limits,
+        &filament_exact::Cancel::new(),
+    )
+}
+
+/// [`recording_assessment_package`] under the caller's cancellation handle.
+///
+/// # Errors
+/// A cancelled refusal when `cancel` fired; otherwise as the uncancellable entry.
+#[cfg(feature = "test-support")]
+pub fn recording_assessment_package_cancellable(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    selected_protocol: &str,
+    bytes: &[u8],
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    compensation_limits: &RecordingCompensationLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<RecordingAssessment, RecordingRefusal> {
     producer::recording_assessment_package(
         input,
         selected_protocol,
@@ -91,19 +116,104 @@ pub fn recording_assessment_package(
         selected_execution_instance,
         selected_workflow_bindings,
         compensation_limits,
+        cancel,
         monitor_requirement,
     )
 }
 
+/// The assessment of each causal-order prefix of a package-route recording.
+///
+/// # Errors
+/// The first refused prefix.
+#[cfg(feature = "test-support")]
+pub fn recording_prefixes_package(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    selected_protocol: &str,
+    bytes: &[u8],
+    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
+    compensation_limits: &RecordingCompensationLimits,
+) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
+    let cancel = filament_exact::Cancel::new();
+    producer::assess_selected_prefixes(
+        &CheckedPackage::PackageBorrowed(input),
+        selected_protocol,
+        bytes,
+        RecordingSelection {
+            monitor_requirement,
+            population: None,
+            capacities: &[],
+            compensation_limits,
+            execution_instance: selected_execution_instance,
+            workflow_bindings: None,
+            cancel: &cancel,
+            accounting: published_accounting(),
+        },
+    )
+}
+
 /// Run the original temporal requirement monitor at the recording's call point.
-#[implements("FR-895-AC-8")]
-pub(super) fn monitor_requirement(
+///
+/// The source route reads the checked source package's clause through the
+/// genuine temporal monitor; the package route reads the admitted package's
+/// own clause through the package evaluator. Both run under the caller's
+/// cancellation and accounting limits.
+///
+/// # Errors
+/// A cancelled [`RecordingRefusal`] when the caller's handle fired.
+#[implements("FR-895-AC-8", "FR-895-AC-68")]
+pub fn monitor_requirement(
+    run: RequirementRun<'_, '_>,
+) -> Result<RequirementVerdict, RecordingRefusal> {
+    let RequirementRun {
+        route,
+        name,
+        subject,
+        closed,
+        cancel,
+        accounting,
+    } = run;
+    let verdict = match route {
+        RequirementRoute::Source { package, samples } => {
+            source_requirement(package, name, subject, &samples, closed, cancel, accounting)?
+        }
+        RequirementRoute::Package {
+            owner,
+            clause,
+            key,
+            records,
+            budget,
+        } => package_requirement(
+            (owner, clause, key),
+            &records,
+            budget,
+            name,
+            closed,
+            cancel,
+            accounting,
+        )?,
+    };
+    match cancel.cause() {
+        Some(cause) => Err(cancelled(cause)),
+        None => Ok(verdict),
+    }
+}
+
+fn cancelled(cause: filament_exact::CancelCause) -> RecordingRefusal {
+    RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(
+        cause,
+    ))
+}
+
+#[implements("FR-895-AC-67")]
+fn source_requirement(
     package: &fsl_package::CheckedPackage,
     clause_name: &str,
     subject: filament_exact::ValueType,
     samples: &[filament_exact::Value],
     closed: bool,
-) -> Option<(RecordingVerdict, Option<RecordingCause>)> {
+    cancel: &filament_exact::Cancel,
+    accounting: filament_exact::ScalarLimits,
+) -> Result<RequirementVerdict, RecordingRefusal> {
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
     let sources = [];
@@ -119,40 +229,160 @@ pub(super) fn monitor_requirement(
         temporal_selections: &[],
     };
     let limits = fsl_monitor::monitor::MonitorLimits {
-        observation: fsl_semantics::model::observation::ObservationLimits::default(),
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        accounting: filament_exact::ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: u64::MAX,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
+        clause: fsl_replay::spine::CarriedClauseLimits {
+            observation: fsl_semantics::model::observation::ObservationLimits::default(),
+            model: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            accounting,
+            max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
+            covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         },
-        max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
         retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
     };
-    let outcome =
-        fsl_monitor::monitor::monitor(package, &request, &limits, &filament_exact::Cancel::new())
-            .ok()?
-            .into_value();
-    match outcome.records.first()?.verdict {
-        fsl_monitor::monitor::MonitorVerdict::Tested => Some((RecordingVerdict::Satisfied, None)),
-        fsl_monitor::monitor::MonitorVerdict::Violated
-        | fsl_monitor::monitor::MonitorVerdict::Undefined => {
-            Some((RecordingVerdict::Violated, Some(RecordingCause::Unexpected)))
+    let outcome = match fsl_monitor::monitor::monitor(package, &request, &limits, cancel) {
+        Ok(outcome) => outcome.into_value(),
+        Err(fsl_foundation::diagnostic::StageFailure::Cancelled(cause)) => {
+            return Err(cancelled(cause));
         }
-        fsl_monitor::monitor::MonitorVerdict::Inactive if closed => {
-            Some((RecordingVerdict::Satisfied, None))
+        Err(other) => {
+            return Err(RecordingRefusal::fault(
+                "requirement-evaluation",
+                format!("requirement `{clause_name}` could not be evaluated: {other:?}"),
+            ));
         }
-        fsl_monitor::monitor::MonitorVerdict::Inactive => Some((RecordingVerdict::Pending, None)),
-        _ => None,
+    };
+    let Some(record) = outcome.records.first() else {
+        return Err(RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!("requirement `{clause_name}` produced no record"),
+        ));
+    };
+    use fsl_monitor::monitor::MonitorVerdict as V;
+    match record.verdict {
+        V::Tested => Ok(Some((RecordingVerdict::Satisfied, None))),
+        V::Violated | V::Undefined => Ok(Some((
+            RecordingVerdict::Violated,
+            Some(RecordingCause::Unexpected),
+        ))),
+        V::Inactive if closed => Ok(Some((RecordingVerdict::Satisfied, None))),
+        V::Inactive => Ok(Some((RecordingVerdict::Pending, None))),
+        V::Pending | V::InsufficientData | V::Indeterminate | V::MissingFairnessPremise => {
+            Ok(None)
+        }
+        V::Incomplete | V::WindowLimitReached => Err(RecordingRefusal::limit(
+            "requirement-evaluation",
+            format!("requirement `{clause_name}` stopped at an evaluation limit"),
+        )),
+        V::FamilyIncomplete | V::ConditionRefused | V::TraceRefused => {
+            Err(RecordingRefusal::fault(
+                "requirement-evaluation",
+                format!("requirement `{clause_name}` could not be decided: {:?}", record.verdict),
+            ))
+        }
+    }
+}
+
+#[implements("FR-895-AC-67")]
+fn package_requirement(
+    (owner, clause, key): (
+        &fsl_eval::simulation::model::PackageModelInput<'_>,
+        &filament_checked::model::temporal::CheckedTemporalClause,
+        &filament_exact::NodeKey,
+    ),
+    records: &[String],
+    budget: Option<
+        std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    >,
+    name: &str,
+    closed: bool,
+    cancel: &filament_exact::Cancel,
+    accounting: filament_exact::ScalarLimits,
+) -> Result<RequirementVerdict, RecordingRefusal> {
+    use fsl_replay::spine::ClauseDisposition;
+    let bare = owner.package();
+    let trace = fsl_replay::spine::TraceInput::Finite(
+        records
+            .iter()
+            .map(|record| fsl_replay::spine::sample_position(record))
+            .collect(),
+    );
+    let input = owner.input();
+    let report = fsl_replay::spine::run_package_sampled(&fsl_replay::spine::PackageSampledRequest {
+        package: bare,
+        sources: &[],
+        ledger: None,
+        progress_capacity: fsl_replay::spine::SpineLimits::default()
+            .progress
+            .covered_positions,
+        evaluator: bare.into(),
+        name,
+        clause: Some((clause, key)),
+        types: input.types,
+        trace: &trace,
+        authenticated: None,
+        native_join_budget: budget,
+        cancel,
+        accounting,
+    });
+    let report = report.map_err(|error| {
+        if let Some(cause) = cancel.cause() {
+            return cancelled(cause);
+        }
+        RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!("requirement `{name}` could not be evaluated on the package route: {error:?}"),
+        )
+    })?;
+    match &report.disposition {
+        ClauseDisposition::Temporal(verdict) => temporal_verdict(name, verdict, closed, cancel),
+        other => Err(RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!("requirement `{name}` produced no temporal verdict: {other:?}"),
+        )),
+    }
+}
+
+/// The recording verdict of a package requirement's temporal verdict. A
+/// verdict still short of evidence is absence, never a failure; a failed or
+/// stopped evaluation is returned as its own refusal.
+fn temporal_verdict(
+    name: &str,
+    verdict: &fsl_replay::spine::TemporalVerdict,
+    closed: bool,
+    cancel: &filament_exact::Cancel,
+) -> Result<RequirementVerdict, RecordingRefusal> {
+    use fsl_replay::spine::TemporalVerdict as V;
+    // A tripped handle surfaces through the meter as a limit; it is the stop.
+    if let Some(cause) = cancel.cause() {
+        if !matches!(verdict, V::Holds | V::Violated { .. } | V::Inactive) {
+            return Err(cancelled(cause));
+        }
+    }
+    match verdict {
+        V::Holds => Ok(Some((RecordingVerdict::Satisfied, None))),
+        V::Violated { .. } | V::Undefined { .. } => Ok(Some((
+            RecordingVerdict::Violated,
+            Some(RecordingCause::Unexpected),
+        ))),
+        V::Inactive if closed => Ok(Some((RecordingVerdict::Satisfied, None))),
+        V::Inactive => Ok(Some((RecordingVerdict::Pending, None))),
+        V::Pending
+        | V::PendingWindow { .. }
+        | V::PendingNextEvent { .. }
+        | V::Indeterminate { .. }
+        | V::MissingFairnessPremise { .. } => Ok(None),
+        V::Cancelled(cause) => Err(cancelled(*cause)),
+        V::Incomplete(_)
+        | V::WindowLimitReached { .. }
+        | V::ProgressLimitReached(_)
+        | V::ExpansionLimitReached(_) => Err(RecordingRefusal::limit(
+            "requirement-evaluation",
+            format!("requirement `{name}` stopped at an evaluation limit: {verdict:?}"),
+        )),
+        other => Err(RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!("requirement `{name}` could not be decided: {other:?}"),
+        )),
     }
 }
 
@@ -357,6 +587,8 @@ pub fn recording_assessment_decision(
             compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
+            cancel,
+            accounting: published_accounting(),
         },
         expected,
         cancel,
@@ -477,6 +709,8 @@ mod tests {
                 compensation_limits: &limits,
                 execution_instance: None,
                 workflow_bindings: None,
+                cancel: &filament_exact::Cancel::new(),
+                accounting: super::published_accounting(),
             },
             None,
             later,

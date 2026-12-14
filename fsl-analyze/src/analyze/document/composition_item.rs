@@ -17,9 +17,11 @@
 //! ([`CompositionFront`]).
 //!
 //! No registered backend advertises `composition` by default, so a routed
-//! composition settles `unsupported` at negotiation. A declaration whose
-//! dependency graph holds a cycle settles `unsupported` before any premise is
-//! read or any request is written (FSpec FR-489 "Cycles").
+//! composition settles `unsupported` at negotiation. An `assume-guarantee`
+//! composition is never routed: the native backend settles it after its
+//! premise items (`composition_native`). A declaration whose dependency graph
+//! holds a cycle settles `unsupported` before any premise is read or any
+//! request is written (FSpec FR-489 "Cycles").
 
 use fsl_semantics::check::{capability_from_wire, capability_wire};
 use std::collections::{BTreeMap, HashMap};
@@ -35,13 +37,14 @@ use fsl_foundation::RequestIndex;
 use fsl_package::{BarePackage, CheckedPackage, CompositionMemberValue, CompositionView};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::planner::{
-    composition_premises, DerivedSlot, ItemKey, PackageComposition, PackageCompositionRefusal,
+    composition_premises, scope_of, AdmittedDeclarationRefusal, DerivedSlot, DocumentDigest,
+    ItemKey, PackageComposition, PackageCompositionRefusal, PlannerDeclaration, ScopeAnswer,
     SlotKey, SlotRole,
 };
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
 use fsl_route::request::ExtentClassification;
 use fsl_route::Registry;
-use fsl_semantics::check::{CheckedComposition, ComponentPackages};
+use fsl_semantics::check::{CheckedComposition, ComponentPackages, CompositionRule};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -76,6 +79,10 @@ pub struct CompositionClaim {
     /// of its component slots index (FSpec FR-322 "Scope"). Empty for every
     /// other claim.
     pub components: ComponentPackages,
+    /// For an `assume-guarantee` composition, what its native settlement
+    /// reads (FR-1044 "Native assume-guarantee settlement"); `None` for a
+    /// routed composition and every other claim.
+    pub(super) native: Option<Box<super::composition_native::NativePlan>>,
 }
 
 /// What negotiation and the writer read of the component package a premise
@@ -126,6 +133,23 @@ pub(super) struct CompositionFacts {
     /// The first interface mismatch the declaration gives, recomputed from
     /// checked or admitted facts for provider counterexample admission.
     pub(super) declared_mismatch: Option<fsl_replay::planner::InterfaceMismatch>,
+    /// How the composition settles: routed, or natively under its planner
+    /// declaration.
+    settlement: Settlement,
+}
+
+/// How a selected composition settles (FR-1044).
+pub(super) enum Settlement {
+    /// A `protocol-refinement`, `refinement-transfer` or `interface`
+    /// composition: the routed provider path.
+    Routed,
+    /// An acyclic `assume-guarantee` composition: the native backend, under
+    /// the planner declaration of the checked declaration.
+    Native(Box<PlannerDeclaration>),
+    /// An `assume-guarantee` composition with no planner declaration to settle
+    /// under: a cycle (answered before this is read), or a declaration this
+    /// route does not derive one for, settled as a broken invariant.
+    Unavailable,
 }
 
 /// One derived slot.
@@ -194,6 +218,15 @@ impl CompositionFacts {
             assumptions: composition.item().assumptions,
             components,
             declared_mismatch: None,
+            settlement: match composition.rule() {
+                CompositionRule::AssumeGuarantee => {
+                    PlannerDeclaration::from_package(package, composition.node())
+                        .map_or(Settlement::Unavailable, |declaration| {
+                            Settlement::Native(Box::new(declaration))
+                        })
+                }
+                _ => Settlement::Routed,
+            },
         }
     }
 
@@ -276,15 +309,32 @@ impl CompositionFacts {
                 Some((clause.node.clone(), package.clone()))
             })
             .collect();
+        let node = projected.node().clone();
+        let assumptions = projected.assumptions().to_vec();
+        let settlement = match projected.rule() {
+            CompositionRule::AssumeGuarantee if cycles.is_empty() => {
+                // The declaration moves the admitted facts; a native denial or
+                // an authenticated refusal refuses the request as the
+                // projection's own refusal does.
+                match PlannerDeclaration::from_admitted(projected, budget) {
+                    Ok(declaration) => Settlement::Native(Box::new(declaration)),
+                    Err(AdmittedDeclarationRefusal::Composition(refusal)) => return Err(refusal),
+                    Err(_) => Settlement::Unavailable,
+                }
+            }
+            CompositionRule::AssumeGuarantee => Settlement::Unavailable,
+            _ => Settlement::Routed,
+        };
         Ok(Self {
             // The row's declared name, as the source route names it.
             name: view.name().name.to_string(),
-            node: projected.node().clone(),
+            node,
             cycles,
             slots,
-            assumptions: projected.assumptions().to_vec(),
+            assumptions,
             components: ComponentPackages::new(by_name, by_clause),
             declared_mismatch,
+            settlement,
         })
     }
 
@@ -347,6 +397,10 @@ pub(super) trait CompositionFront {
         clause: &GuaranteeClause,
         identity: &str,
     ) -> Result<GuaranteeResolution, Self::Error>;
+
+    /// The content digest of each snapshot and universe document the
+    /// request's default subject names, each once, in subject order.
+    fn documents(&self) -> Vec<DocumentDigest>;
 }
 
 /// How a route resolved a component guarantee's clause over its component
@@ -387,9 +441,6 @@ enum PremiseKind {
         clause: GuaranteeClause,
         /// The component package's identity.
         identity: String,
-        /// Whether the guarantee is checked under peer guarantees, which no
-        /// registered engine reads.
-        assumed: bool,
     },
     /// A slot whose component or key the declaration does not resolve: an
     /// invariant break, settled as a typed `failed` record.
@@ -427,7 +478,7 @@ impl CompositionFront for Context<'_> {
         let graph = match crate::provider::read_package(
             &dependency,
             self.binding.packages,
-            self.limits.emit,
+            self.limits.subject.emit,
             self.limits.read,
         ) {
             Ok(read) => crate::analyze::DocumentGraphs::of_bytes(read.emission().package().bytes())
@@ -477,6 +528,31 @@ impl CompositionFront for Context<'_> {
             owning_model,
         })
     }
+
+    #[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
+    fn documents(&self) -> Vec<DocumentDigest> {
+        subject_documents(self.binding)
+    }
+}
+
+/// The content digest of each snapshot and universe document `binding`'s
+/// default subject names, each once, in subject order.
+#[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
+pub(super) fn subject_documents(binding: &SubjectBinding<'_>) -> Vec<DocumentDigest> {
+    let mut documents: Vec<DocumentDigest> = Vec::new();
+    for reference in binding.initial.iter().chain(&binding.universe_selectors) {
+        let wire = json!({"authority": reference.authority, "identity": reference.identity});
+        if documents.iter().any(|entry| entry.reference == wire) {
+            continue;
+        }
+        if let Some(bytes) = binding.snapshots.get(reference) {
+            documents.push(DocumentDigest {
+                reference: wire,
+                digest: fsl_replay::planner::content_digest(bytes),
+            });
+        }
+    }
+    documents
 }
 
 /// The selection a premise item of the guarantee `clause` is resolved from.
@@ -522,6 +598,7 @@ fn occurrence(node: &filament_exact::NodeKey) -> OccurrenceKey {
 pub(super) fn failed(index: RequestIndex, name: &str) -> ResolvedItem {
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: true,
         record: Box::new(TerminalRecord::disposition_failed(
             index,
             filament_semantic_value::catalog::InternalFault::new(
@@ -531,16 +608,6 @@ pub(super) fn failed(index: RequestIndex, name: &str) -> ResolvedItem {
             .catalog_code(),
         )),
     }
-}
-
-fn unsupported(index: RequestIndex, kind: Capability) -> TerminalRecord {
-    let mut detail = Map::new();
-    detail.insert("kind".to_owned(), json!(capability_wire(kind)));
-    TerminalRecord::disposition_unsupported(
-        index,
-        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-        detail,
-    )
 }
 
 /// The record of a composition whose dependency graph holds a cycle (FSpec
@@ -579,6 +646,9 @@ pub(super) fn resolve(
 }
 
 /// Resolve `selection` of the composition `facts` describe, on either route.
+/// A composition settled here has an activation scope, so it carries FR-622's
+/// `axes` though no request echo is written for it.
+#[implements("FR-622-AC-5", "FSpec-FR-521-AC-2")]
 pub(super) fn select<F: CompositionFront>(
     front: &F,
     facts: &CompositionFacts,
@@ -610,6 +680,7 @@ pub(super) fn select<F: CompositionFront>(
         };
         return settled(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: false,
             record: Box::new(TerminalRecord::disposition_invalid_request(
                 index,
                 diagnostic.code,
@@ -620,6 +691,7 @@ pub(super) fn select<F: CompositionFront>(
     if !facts.cycles.is_empty() {
         return settled(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: true,
             record: Box::new(cyclic(index, facts)),
         });
     }
@@ -643,6 +715,7 @@ pub(super) fn select<F: CompositionFront>(
             );
             return settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: true,
                 record: Box::new(TerminalRecord::disposition_invalid_request(
                     index,
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -651,9 +724,92 @@ pub(super) fn select<F: CompositionFront>(
             });
         }
     }
-    let premises = premises_of(facts, slots);
-    let item = routed(front, index, selection, facts, listed);
-    Selected { item, premises }
+    let declaration = match &facts.settlement {
+        Settlement::Routed => {
+            let item = routed(front, index, selection, facts, listed);
+            return Selected {
+                item,
+                premises: premises_of(facts, slots),
+            };
+        }
+        Settlement::Unavailable => return settled(failed(index, name)),
+        Settlement::Native(declaration) => declaration,
+    };
+    // No premise item has run yet, so no request item names extent bounds:
+    // the planner compares them when it settles the premise records.
+    if let Some(answer) = scope_of(declaration, &|_| None) {
+        return settled(ResolvedItem::Settled {
+            claim_name: Some(name.to_owned()),
+            scoped: true,
+            record: Box::new(out_of_scope(index, &clause_names(slots), answer)),
+        });
+    }
+    let mut item = routed(front, index, selection, facts, listed);
+    if let ResolvedItem::Composition(claim) = &mut item {
+        // The native backend is no negotiation candidate, and the item is
+        // never negotiated or sent to a provider.
+        claim.claim.item.candidates.clear();
+        claim.native = Some(Box::new(super::composition_native::NativePlan::new(
+            (**declaration).clone(),
+            front.documents(),
+            clause_names(slots),
+        )));
+    }
+    Selected {
+        item,
+        premises: premises_of(facts, slots),
+    }
+}
+
+/// The record of an `assume-guarantee` composition outside rule AG-1
+/// (FSpec FR-176 "Scope"): `unsupported` by disposition, naming the kind
+/// `composition`, the form `assume-guarantee`, the deciding slot and reason,
+/// and the guarantee (`item-kind`) or edge (`subject`, `extent`) it is about
+/// as `Component::Clause`.
+#[implements("FR-1044-AC-17", "FSpec-FR-176-AC-9")]
+pub(super) fn out_of_scope(
+    index: RequestIndex,
+    names: &[Option<String>],
+    answer: ScopeAnswer,
+) -> TerminalRecord {
+    let named = |at: usize| names.get(at).cloned().flatten();
+    let mut detail = Map::new();
+    detail.insert(
+        "kind".to_owned(),
+        json!(capability_wire(Capability::Composition)),
+    );
+    detail.insert("form".to_owned(), json!("assume-guarantee"));
+    detail.insert("slot".to_owned(), json!(answer.slot));
+    detail.insert("reason".to_owned(), json!(answer.reason.as_str()));
+    match answer.peer {
+        None => {
+            detail.insert("guarantee".to_owned(), json!(named(answer.guarantee)));
+        }
+        Some(peer) => {
+            detail.insert(
+                "edge".to_owned(),
+                json!([named(answer.guarantee), named(peer)]),
+            );
+        }
+    }
+    TerminalRecord::disposition_unsupported(
+        index,
+        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+        detail,
+    )
+}
+
+/// Each slot's guarantee as `Component::Clause`; `None` for a slot of
+/// another role.
+fn clause_names(slots: &[SlotFacts]) -> Vec<Option<String>> {
+    slots
+        .iter()
+        .map(|slot| {
+            slot.guarantee
+                .as_ref()
+                .map(|clause| format!("{}::{}", clause.component, clause.name))
+        })
+        .collect()
 }
 
 /// The derived slot list a request's `premises` member spells, as
@@ -771,6 +927,7 @@ fn claim_item<F: CompositionFront>(
         settled: None,
         required: Vec::new(),
         components,
+        native: None,
     }))
 }
 
@@ -780,18 +937,13 @@ fn premises_of(facts: &CompositionFacts, slots: &[SlotFacts]) -> Vec<Premise> {
     slots
         .iter()
         .enumerate()
-        .filter_map(|(at, slot)| premise_of(facts, slots, at, slot))
+        .filter_map(|(at, slot)| premise_of(facts, at, slot))
         .collect()
 }
 
 /// The premise item the slot at `at` derives, `None` for a slot no item
 /// backs.
-fn premise_of(
-    facts: &CompositionFacts,
-    slots: &[SlotFacts],
-    at: usize,
-    slot: &SlotFacts,
-) -> Option<Premise> {
+fn premise_of(facts: &CompositionFacts, at: usize, slot: &SlotFacts) -> Option<Premise> {
     let SlotKey::Item(key) = &slot.derived.key else {
         return None;
     };
@@ -812,7 +964,6 @@ fn premise_of(
                     owner: clause.owner.clone(),
                 },
                 identity: identity.to_owned(),
-                assumed: !facts.assumed_at(slots, at).is_empty(),
             })
         })
         .unwrap_or_else(|| PremiseKind::Unresolved {
@@ -827,15 +978,16 @@ fn premise_of(
 
 /// The premise items of `groups`, one group per selected composition at the
 /// request index it is paired with, each written once however many
-/// selections derive it and numbered after `resolved`. A composition's item
-/// in `resolved` records the request index of each of its component
-/// guarantees, which is the item its own slot key (assumptions included)
-/// identifies, so a guarantee checked under other peers is never read as
-/// this one.
+/// selections derive it and numbered after `resolved`. Every premise item
+/// runs under the empty assumption set (FR-1044 "Outputs"), so two slots
+/// whose keys differ only in `assumptions` share one item. A composition's
+/// item in `resolved` records the request index of the item each of its
+/// component guarantees is filled by.
 ///
 /// # Errors
 ///
 /// As `front` refuses a premise item's package form.
+#[implements("FR-1044-AC-8")]
 pub(super) fn premise_items<F: CompositionFront>(
     front: &mut F,
     groups: Vec<(RequestIndex, Vec<Premise>)>,
@@ -848,11 +1000,13 @@ pub(super) fn premise_items<F: CompositionFront>(
         let mut required = Vec::new();
         for premise in premises {
             let slot = premise.slot;
-            let index = match written.get(&premise.key) {
+            let mut run = premise.key.clone();
+            run.assumptions.clear();
+            let index = match written.get(&run) {
                 Some(index) => *index,
                 None => {
                     let index = RequestIndex::new(first + items.len());
-                    written.insert(premise.key.clone(), index);
+                    written.insert(run, index);
                     items.push(premise_item(front, index, premise)?);
                     index
                 }
@@ -869,7 +1023,7 @@ pub(super) fn premise_items<F: CompositionFront>(
     Ok(items)
 }
 
-#[implements("FR-1044-AC-4")]
+#[implements("FR-1044-AC-4", "FR-1044-AC-5")]
 fn premise_item<F: CompositionFront>(
     front: &mut F,
     index: RequestIndex,
@@ -877,26 +1031,14 @@ fn premise_item<F: CompositionFront>(
 ) -> Result<ResolvedItem, F::Error> {
     match premise.kind {
         PremiseKind::Unresolved { composition } => Ok(failed(index, &composition)),
-        PremiseKind::Guarantee {
-            clause,
-            identity,
-            assumed,
-        } => {
-            let (mut claim, owning_model) = match front.guarantee_item(index, &clause, &identity)? {
+        PremiseKind::Guarantee { clause, identity } => {
+            let (claim, owning_model) = match front.guarantee_item(index, &clause, &identity)? {
                 GuaranteeResolution::Settled(settled) => return Ok(settled),
                 GuaranteeResolution::Claim {
                     claim,
                     owning_model,
                 } => (claim, owning_model),
             };
-            let settled = assumed.then(|| {
-                // FSpec FR-491: the slot is checked under peer guarantees, an
-                // assumption set no registered engine reads. Running the
-                // clause alone would settle another obligation under this
-                // slot's key.
-                claim.item.candidates.clear();
-                Box::new(unsupported(index, Capability::TemporalSatisfaction))
-            });
             Ok(ResolvedItem::Composition(Box::new(CompositionClaim {
                 claim: *claim,
                 owner: Some(ComponentOwner {
@@ -907,9 +1049,10 @@ fn premise_item<F: CompositionFront>(
                     // family is `temporal-trace` on either route.
                     family: Some(DeclarationFamily::TemporalTrace),
                 }),
-                settled,
+                settled: None,
                 required: Vec::new(),
                 components: ComponentPackages::default(),
+                native: None,
             })))
         }
     }
@@ -1014,6 +1157,7 @@ fn unavailable(index: RequestIndex, name: &str, failure: &Unavailable) -> Box<Re
     };
     Box::new(ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: true,
         record: Box::new(record),
     })
 }
@@ -1054,6 +1198,7 @@ fn restate<F: CompositionFront>(
         detail.insert("pointer".to_owned(), json!(pointer));
         Box::new(ResolvedItem::Settled {
             claim_name: Some(facts.name.clone()),
+            scoped: true,
             record: Box::new(TerminalRecord::disposition_invalid_request(
                 index, code, detail,
             )),

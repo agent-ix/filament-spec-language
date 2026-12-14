@@ -82,7 +82,7 @@ impl PluginResultRefusal {
                 (INVALID, cause.as_str(), Some(pointer))
             }
             Self::UnknownMember { pointer } => (INVALID, "unknown-member", Some(pointer)),
-            Self::CertificationNotTrusted { .. } => {
+            Self::CertificationMismatch { .. } => {
                 (INVALID, "certification-mismatch", Some("/certification"))
             }
             Self::Unsupported { pointer, .. } => (
@@ -96,9 +96,8 @@ impl PluginResultRefusal {
     /// The outcome-document diagnostic for this refusal (FR-290
     /// "Diagnostics", ADR-029 CB-4), with the FR-272 code and cause the table
     /// gives. Every `invalid_result` cause names `document_pointer`, the
-    /// refusal's pointer, and `CertificationNotTrusted`
-    /// (`certification-mismatch`) also names `expected` `trusted` and
-    /// `actual`. `Unsupported` is `unknown_required_feature`/
+    /// refusal's pointer, and `CertificationMismatch`
+    /// (`certification-mismatch`) also names `expected` and `actual`. `Unsupported` is `unknown_required_feature`/
     /// `unsupported-feature`. `item_index` is the result item's index and
     /// `received` the spelling or JSON kind the plugin sent, which the driver
     /// holds as wire text.
@@ -122,10 +121,13 @@ impl PluginResultRefusal {
             Self::MissingCounterexample { pointer, cause } => invalid(cause.as_str(), pointer, ""),
             Self::UnknownMember { pointer } => invalid("unknown-member", pointer, ""),
             Self::Malformed { pointer, cause } => invalid(cause.as_str(), pointer, ""),
-            Self::CertificationNotTrusted { received: actual } => invalid(
+            Self::CertificationMismatch {
+                expected,
+                received: actual,
+            } => invalid(
                 "certification-mismatch",
                 "/certification",
-                &format!(", expected `trusted`, actual `{actual}`"),
+                &format!(", expected `{}`, actual `{actual}`", expected.as_str()),
             ),
             Self::Unsupported { pointer, feature } => OutcomeDiagnostic::new(
                 Some("unsupported-feature"),
@@ -142,7 +144,11 @@ impl PluginResultRefusal {
     /// The item's terminal record: `failed`, naming the plugin. The record
     /// carries no diagnostic; the driver carries the refusal in the outcome
     /// document (`OutcomeDiagnostic::new`).
-    pub fn record<A>(self, request_index: RequestIndex, plugin: BackendId) -> super::TerminalStorage<A> {
+    pub fn record<A>(
+        self,
+        request_index: RequestIndex,
+        plugin: BackendId,
+    ) -> super::TerminalStorage<A> {
         super::TerminalStorage::<A>::failed(request_index, plugin)
     }
 }
@@ -269,20 +275,19 @@ fn invalid(pointer: String) -> PluginResultRefusal {
 
 /// Resolve the FR-290 counterexample kind with the wire reader's pointer convention.
 #[doc(hidden)]
-pub fn read_hybrid_kind(kind_value: &Value, kind_pointer: &str, package: Option<&UndefinedPackage<'_>>) -> Result<HybridCounterexampleKind, PluginResultRefusal> {
+pub fn read_hybrid_kind(
+    kind_value: &Value,
+    kind_pointer: &str,
+    package: Option<&UndefinedPackage<'_>>,
+) -> Result<HybridCounterexampleKind, PluginResultRefusal> {
     // The `undefined-evaluation` envelope's pointers are rooted at the kind
     // (`/kind/where/locus`), the rest at the counterexample.
     let undefined = kind_value.get("type").and_then(Value::as_str) == Some("undefined-evaluation");
-    let kind_text = if undefined {
-        "/kind"
-    } else {
-        kind_pointer
-    };
+    let kind_text = if undefined { "/kind" } else { kind_pointer };
     let kind_at = kind_text
         .parse()
         .map_err(|_| invalid(kind_pointer.to_owned()))?;
-    HybridCounterexampleKind::from_wire(kind_value, &kind_at, package)
-        .map_err(refusal)
+    HybridCounterexampleKind::from_wire(kind_value, &kind_at, package).map_err(refusal)
 }
 
 /// A plugin refusal for a [`HybridWireRefusal`]: the one hybrid decoder's

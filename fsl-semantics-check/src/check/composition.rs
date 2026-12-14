@@ -95,6 +95,8 @@ pub enum MalformedMember {
     /// An `assumes` name that resolves to a declaration other than a
     /// `predicate`.
     AssumptionNotPredicate,
+    /// Check 2: a composition with no `guarantee` member claims nothing.
+    NoGuarantee,
 }
 
 /// Why S3 refused an authored `compose` declaration (FSpec FR-491 "Static
@@ -1010,6 +1012,20 @@ struct Members {
 }
 
 impl Members {
+    /// FSpec FR-491 "Static checks" 2: a composition with no `guarantee`
+    /// member is malformed at the declaration, under every rule.
+    #[implements("FR-530-AC-19", "FSpec-FR-491-AC-12")]
+    fn require_guarantee(&self, declaration: Span) -> Result<(), CompositionRefusal> {
+        if self.guarantees.is_empty() {
+            return Err(CompositionRefusal::Malformed {
+                reason: MalformedMember::NoGuarantee,
+                member: "compose".to_owned(),
+                span: declaration,
+            });
+        }
+        Ok(())
+    }
+
     fn facts(&self, reference: &ClauseRef) -> Option<&CompositionClauseFacts> {
         self.clauses
             .iter()
@@ -1718,6 +1734,7 @@ impl SourceCheckedGraph {
             liveness_dependencies,
             clauses,
         };
+        members.require_guarantee(form.span)?;
         // Checks 3 and 4.
         members.check_premises()?;
         // Check 5: the operations and predicates the members name.
@@ -2160,6 +2177,7 @@ impl SourceCheckedGraph {
             liveness_dependencies,
             clauses,
         };
+        members.require_guarantee(read.spans.declaration)?;
         // Checks 3 and 4.
         members.check_premises()?;
         // Check 5: every operation is one of a component subject's.

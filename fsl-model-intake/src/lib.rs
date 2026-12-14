@@ -664,7 +664,7 @@ fn located_span(
     "FR-512-AC-7",
     "FR-710-AC-4"
 )]
-#[implements("FSpec-FR-154-AC-41")]
+#[implements("FSpec-FR-154-AC-41", "FSpec-FR-154-AC-10")]
 #[ix_trace_rs::string_edge]
 #[implements("FR-056-AC-65")]
 fn fcd_refusal(
@@ -713,9 +713,11 @@ fn fcd_refusal(
             | agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF
             | agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF
             | agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
-    ) || (diagnostic.code
-        == agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
-        && package_type_is_absent(document, &package, reference.as_deref()));
+    ) || (matches!(
+        diagnostic.code,
+        agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
+            | agent_ix_semantic_ir::rules::UNRESOLVED_RELATIONSHIP_TARGET
+    ) && package_type_is_absent(document, &package, reference.as_deref()));
     let unresolved_reference = unresolved_reference && !existing_redefinition;
 
     let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {

@@ -106,6 +106,19 @@ mode.
    space and the canonical JSON of the result's other members, so a
    completed value reads `result: completed {"value":{"integer":"7"}}`
    and an undefined call `result: undefined {"reason":"sum-out-of-domain"}`.
+   A `completed` result whose value is in FR-120's typed canonical form is
+   written instead as `result: completed <value>`, `<value>` the value's
+   text: a record is `Name { field: value, ... }`, a tuple
+   `Name(value, ...)`, a union member `Name::member(value, ...)` (or
+   `Name::member` with no components) and an enum `Name::member`, `Name`
+   the declared name, the `node` of the value's `name` declaration identity
+   text, never that text itself; an option is `none` or `some(value)`, an
+   absent record field `none`, a sequence or ordered set `[value, ...]`, a
+   set or bag `{value, ...}`, a map `{key: value, ...}`, a Boolean or
+   integer its literal, a string or text its JSON string, and any other
+   kind its canonical JSON. So a call returning `Point{x: 0}` reads
+   `result: completed Point { x: 0 }`. The JSON document keeps the `name`
+   member unchanged (FR-120).
    A `format` outcome's text is the formatted source itself, as it is
    today (FR-003), and has no header. A `replay` outcome's `replayed` result is
    written as one line per entry, `result <index>: <arm> <settlement>`,
@@ -279,7 +292,7 @@ exit code of the document's category.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-865-AC-1 | The text of an outcome document with operation `check`, `last_stage` S3, category refusal and one `ill_typed` diagnostic with cause `type-mismatch` begins with the line `check: refusal (exit 20) at stage checking`, holds FR-298's diagnostic line, and follows it with `  cause: type-mismatch`; the text of a `package` document at S4 with category success and `result` `null` is the single line `package: success (exit 0) at stage packaging`. | Test (TC-2455) |
-| FR-865-AC-2 | The text of FR-286-AC-5's three `execute` documents ends with `result: completed {"value":{"integer":"7"}}`, `result: undefined {"reason":"sum-out-of-domain"}` and a `result: incomplete` line naming `accounting.work_units`; the text of FR-286-AC-11's monitor document holds `item 0: refuted (violation) clause <name>` and `  cause: undefined-evaluation (division-by-zero)`; the text of FR-286-AC-9's indeterminate document holds `(exit 11)` in its header. | Test (TC-2455) |
+| FR-865-AC-2 | The text of FR-286-AC-5's three `execute` documents ends with `result: completed {"value":{"integer":"7"}}`, `result: undefined {"reason":"sum-out-of-domain"}` and a `result: incomplete` line naming `accounting.work_units`; the text of FR-286-AC-11's monitor document holds `item 0: refuted (violation) clause <name>` and `  cause: undefined-evaluation (division-by-zero)`; the text of FR-286-AC-9's indeterminate document holds `(exit 11)` in its header. The text of the `execute` document of a call whose program declares `record Point { x: Int[0, 9]; }` and returns `Point{x: 0}` ends with `result: completed Point { x: 0 }` and holds no `{"node":` text, while its JSON `result.value.name` is the declaration identity text `{"node":"Point","package":<package>}`; a nested value spells each record and enum by its declared name and each sequence as `[value, ...]`, for example `Shape { corners: [Point { x: 0 }, Point { x: 2 }], color: Color::Green }`. | Test (TC-2455) |
 | FR-865-AC-3 | `fsl check <file>`, `fsl parse <authority> <identity> <file>`, `fsl compile <request>` and `fsl run <request>` without `--format`, each over a succeeding input and a refused input, write the text form of the document `--format json` writes for the same invocation, and exit with the same code. | Driver test (TC-2456): the `fsl` binary selects the format, so the code ticket adds the test in the filament-driver repository. |
 | FR-865-AC-4 | `fsl run nosuch.json` and `fsl compile nosuch.json` without `--format` refuse with the I/O failure's code and exit 20, as with `--format json`, never `unimplemented_capability` or exit 21; `--format text` is accepted on every verb; `--format bogus` refuses `invalid-request`, exit 20, naming `--format` and `bogus`, before any file is opened. | Driver test (TC-2456) |
 | FR-865-AC-5 | The text of AC-1's document rendered with a `RenderSources` holding its source admitted under path `src/rule.fsl` prints `src/rule.fsl:<line>:<column>`, and the same document rendered through the driver's text mode over a compile request prints the program source's path, because the compile outcome exposes the admitted sources. | Test (TC-2455) |

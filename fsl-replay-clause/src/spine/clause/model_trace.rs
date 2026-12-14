@@ -9,8 +9,8 @@
 //! clause over the reconstructed states on the one evaluator a replayed
 //! counterexample uses (FR-329 `Lasso::Model`).
 
-use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use fsl_replay_spine::replay_model_input::PackageModelCheckInputExt as _;
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
@@ -32,13 +32,15 @@ use super::temporal::{decisive_over, observed_disposition, refused};
 use super::trace_refusal::{ClauseSite, TraceSite};
 use super::NativeConstructionFailure;
 use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
-use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedSite,
 };
 use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-use fsl_replay_certificate_check::model_check::replay::{ModelTraceEnd, ModelTraceRefusal, ModelTraceRun};
+use fsl_replay_certificate_check::model_check::replay::{
+    ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
+};
+use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_engine::model_check::trace_engine::evaluate_model_trace;
 use fsl_replay_spine::spine::{OverObject, TemporalUndefinedCause, TemporalVerdict, TraceInput};
 
@@ -47,8 +49,14 @@ use fsl_replay_spine::spine::{OverObject, TemporalUndefinedCause, TemporalVerdic
 #[implements("FR-330-AC-21")]
 pub(super) fn undefined_evaluation(
     outcome: &Result<TemporalOutcome, TemporalRefusal>,
-    site: Option<(Vec<fsl_replay_base::model_check::counterexample::ModelStep>, UndefinedSite)>,
-) -> Option<(Vec<fsl_replay_base::model_check::counterexample::ModelStep>, UndefinedEvaluation)> {
+    site: Option<(
+        Vec<fsl_replay_base::model_check::counterexample::ModelStep>,
+        UndefinedSite,
+    )>,
+) -> Option<(
+    Vec<fsl_replay_base::model_check::counterexample::ModelStep>,
+    UndefinedEvaluation,
+)> {
     let Ok(TemporalOutcome::Undefined(undefined)) = outcome else {
         return None;
     };
@@ -62,7 +70,8 @@ pub(crate) struct ModelRun {
     pub(crate) disposition: ClauseDisposition,
     pub(crate) usage: ClauseRunUsage,
     pub(crate) decisive: Option<fsl_replay_base::result::TemporalDecisive>,
-    pub(crate) counterexample: Option<fsl_replay_base::model_check::counterexample::ModelClauseCounterexample>,
+    pub(crate) counterexample:
+        Option<fsl_replay_base::model_check::counterexample::ModelClauseCounterexample>,
 }
 
 /// The snapshot members the universes are read from.
@@ -241,16 +250,18 @@ pub(super) fn run_model(
     let request = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(run.package),
         packages: run.packages,
-        normalization: run.model_limits,
         snapshots: run.provisions.snapshots,
         initial: vec![initial.clone()],
         universes,
-        observation: run.observation_limits,
-        expansion: ExpansionLimits {
-            max_candidates: *max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: run.model_limits,
+            observation: run.observation_limits,
+            expansion: ExpansionLimits {
+                max_candidates: *max_candidates,
+            },
+            meter: run.accounting,
+            emit: run.emit,
         },
-        meter: run.accounting,
-        emit: run.emit,
     };
     let system = match ModelSystem::new(request) {
         Ok(system) => system,
@@ -379,7 +390,9 @@ pub(super) fn run_model(
             }
             Some(Err(DecisiveStop::Encoding(error))) => {
                 disposition = ClauseDisposition::TemporalRefusal(
-                    fsl_replay_spine::spine::temporal_verdict::trace_refusal(TemporalRefusal::Encoding(error)),
+                    fsl_replay_spine::spine::temporal_verdict::trace_refusal(
+                        TemporalRefusal::Encoding(error),
+                    ),
                 );
             }
             Some(Err(DecisiveStop::Fault(internal))) => {
@@ -451,16 +464,18 @@ pub(super) fn run_behaviours(
     let request = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(run.package),
         packages: run.packages,
-        normalization: run.model_limits,
         snapshots: run.provisions.snapshots,
         initial: vec![initial.clone()],
         universes,
-        observation: run.observation_limits,
-        expansion: ExpansionLimits {
-            max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: run.model_limits,
+            observation: run.observation_limits,
+            expansion: ExpansionLimits {
+                max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
+            },
+            meter: run.accounting,
+            emit: run.emit,
         },
-        meter: run.accounting,
-        emit: run.emit,
     };
     let system = match ModelSystem::new(request) {
         Ok(system) => system,
@@ -532,7 +547,10 @@ pub struct PackageBehaviours<'a> {
 /// broken invariant.
 pub fn run_package_behaviours(
     request: PackageBehaviours<'_>,
-) -> Result<fsl_replay_certificate_check::model_check::replay::BehaviourValuations, Box<ClauseDisposition>> {
+) -> Result<
+    fsl_replay_certificate_check::model_check::replay::BehaviourValuations,
+    Box<ClauseDisposition>,
+> {
     let PackageBehaviours {
         input,
         clause,
@@ -557,16 +575,18 @@ pub fn run_package_behaviours(
     let system = ModelSystem::new(ModelSimulationRequest {
         input: input.into_inner(),
         packages,
-        normalization: model_limits,
         snapshots,
         initial: vec![initial.clone()],
         universes,
-        observation: observation_limits,
-        expansion: ExpansionLimits {
-            max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: model_limits,
+            observation: observation_limits,
+            expansion: ExpansionLimits {
+                max_candidates: fsl_replay_spine::spine::DEFAULT_MODEL_MAX_CANDIDATES,
+            },
+            meter: accounting,
+            emit: emit,
         },
-        meter: accounting,
-        emit,
     })
     .map_err(|failure| Box::new(ClauseDisposition::Admit(failure)))?;
     // This route enumerates the complete package behavior set. It does not
@@ -635,8 +655,14 @@ pub(super) fn model_counterexample(
     mut behaviour: TemporalCounterexample,
     over: Option<filament_exact::ObjectReference>,
     terminal_state: fsl_eval::simulation::StateKey,
-    undefined: Option<(Vec<fsl_replay_base::model_check::counterexample::ModelStep>, UndefinedEvaluation)>,
-) -> (ClauseDisposition, Option<fsl_replay_base::model_check::counterexample::ModelClauseCounterexample>) {
+    undefined: Option<(
+        Vec<fsl_replay_base::model_check::counterexample::ModelStep>,
+        UndefinedEvaluation,
+    )>,
+) -> (
+    ClauseDisposition,
+    Option<fsl_replay_base::model_check::counterexample::ModelClauseCounterexample>,
+) {
     let (at, interval, built) = match &disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => {
             (*at, super::temporal::step_interval(clause), true)
@@ -661,13 +687,15 @@ pub(super) fn model_counterexample(
     match over.filter(|_| built) {
         Some(over) => (
             disposition,
-            Some(fsl_replay_base::model_check::counterexample::ModelClauseCounterexample {
-                behaviour,
-                over,
-                terminal_state,
-                trace_position: fsl_eval::temporal::TemporalPosition::new(at),
-                interval,
-            }),
+            Some(
+                fsl_replay_base::model_check::counterexample::ModelClauseCounterexample {
+                    behaviour,
+                    over,
+                    terminal_state,
+                    trace_position: fsl_eval::temporal::TemporalPosition::new(at),
+                    interval,
+                },
+            ),
         ),
         None => (
             faulted_run("violation-has-its-counterexample").disposition,
@@ -741,7 +769,11 @@ mod tests {
             limit: Some(ExpansionLimit::MaxCandidates),
         };
         let ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached)) =
-            expansion_stop(&stop, fsl_replay_base::limits::AccountingLimits::default().0, 7)
+            expansion_stop(
+                &stop,
+                fsl_replay_base::limits::AccountingLimits::default().0,
+                7,
+            )
         else {
             panic!("a stop at the candidate bound is a limit");
         };
@@ -759,7 +791,11 @@ mod tests {
             limit: None,
         };
         assert!(matches!(
-            expansion_stop(&stop, fsl_replay_base::limits::AccountingLimits::default().0, 7),
+            expansion_stop(
+                &stop,
+                fsl_replay_base::limits::AccountingLimits::default().0,
+                7
+            ),
             ClauseDisposition::EvaluateFault(_)
         ));
     }

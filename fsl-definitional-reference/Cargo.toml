@@ -16,7 +16,7 @@ fsl-semantics = { path = "../fsl-semantics" }
 filament-exact = { workspace = true }
 filament-checked = { workspace = true }
 filament-semantic-value = { workspace = true }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -929,7 +929,7 @@ fn prove<'a>(
             product.source().max_clocks().get(),
         )
     });
-    let budget = Budget::from_settings(&bounds, simulation.meter, cancel);
+    let budget = Budget::from_settings(&bounds, simulation.limits.meter, cancel);
     let automaton = fsl_eval::simulation::model::TaskAutomaton::new(product);
     let source = match crate::zone_check::no_release_task_product_certificate(
         product,

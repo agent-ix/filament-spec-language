@@ -201,8 +201,9 @@ pub enum PendingFamily {
     /// A value-validity parameter or body form has no package evaluator form.
     ValueShape,
     /// An operation contract whose admitted requirement row and record give
-    /// no item, or a named `pre` or `post` clause over a bounded extent routed
-    /// to the contract check, which has no package evaluator yet (QSL-2934).
+    /// no item. A named `pre` or `post` clause over a bounded extent routed to
+    /// the contract check is answered over a package as over its source; an
+    /// item naming a contract provider is not yet sent to it (QSL-2934).
     OperationContractRequirementRecord,
     /// A name the package carries no row for while it holds a claim whose
     /// name it does not carry ([`fsl_package::AnalysisView::unnamed_claims`]):
@@ -533,9 +534,15 @@ fn settle_package_run_inner(
     cancel: &Cancel,
     operation: fsl_replay::Operation,
 ) -> Result<SettledRun, PackageRunError> {
-    with_package_settlement(run, call, negotiate, cancel, operation, |admitted| {
-        admitted.execute().map(|(_, result)| result)
-    })?
+    with_package_settlement(
+        run,
+        call,
+        negotiate,
+        cancel,
+        operation,
+        None,
+        |admitted, _| admitted.execute().map(|(_, result)| result),
+    )?
 }
 
 /// Visit a package analyze operation after admission and negotiation, before execution.
@@ -559,7 +566,104 @@ pub fn with_admitted_package_analyze<R>(
         negotiate,
         cancel,
         fsl_replay::Operation::Analyze,
-        visit,
+        None,
+        |admitted, _| visit(admitted),
+    )
+}
+
+/// A protocol monitor stream's admitted package run (FR-644 "Protocol
+/// obligations"): the model input the run's own input owner built, under the
+/// run's subject, invocation authority and one cumulative native budget, and
+/// the run's one recording-mode `global-conformance` item, which settles over
+/// the stream's recording once the stream finishes.
+pub struct AdmittedProtocolMonitor<'v> {
+    input: Option<&'v fsl_eval::simulation::model::ModelCheckInput<'v>>,
+    recording: &'v std::cell::OnceCell<Vec<u8>>,
+    admitted: super::AdmittedAnalyze<'v, PackageRunError>,
+}
+
+impl<'v> AdmittedProtocolMonitor<'v> {
+    /// The run's model input; `None` when its item settled by name, so the
+    /// run built no input.
+    pub fn input(&self) -> Option<&'v fsl_eval::simulation::model::ModelCheckInput<'v>> {
+        self.input
+    }
+
+    /// Settle the run's item over the stream's `recording` bytes, exactly as
+    /// a `native-analyze/1` package request settles that item over a supplied
+    /// recording document.
+    ///
+    /// # Errors
+    /// The run's own settlement refusal.
+    #[implements("FR-644-AC-28", "FR-644-AC-30", "FR-895-AC-64")]
+    pub fn settle(self, recording: Vec<u8>) -> Result<SettledRun, PackageRunError> {
+        self.recording
+            .set(recording)
+            .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+        self.admitted.execute().map(|(_, settled)| settled)
+    }
+}
+
+/// The strict read-back of `package`'s own analysis emission under
+/// `selections`, the bytes a provider's package request carries: a protocol
+/// monitor stream's package run reads only these (FR-644 "Protocol
+/// obligations"). `None` when the emission or its read-back is refused.
+#[implements("FR-644-AC-35")]
+pub fn admitted_analysis_read<'p>(
+    package: &'p fsl_package::CheckedPackage,
+    selections: &[fsl_package_base::TemporalClockSelection],
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: &AnalyzeLimits,
+) -> Option<fsl_package::AdmittedPackageRead<'p>> {
+    let identity =
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).ok()?;
+    let fsl_package_base::AnalysisEmission::Complete(emission) =
+        crate::provider::emit_selected_for_analysis(package, selections, limits.subject.emit)
+    else {
+        return None;
+    };
+    fsl_package::read_evaluation_emission(
+        package,
+        &emission,
+        identity,
+        packages,
+        limits.read,
+        limits.subject.emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .ok()
+}
+
+/// Visit the package run a protocol monitor stream runs over (FR-644
+/// "Protocol obligations"). `run` selects exactly one recording-mode
+/// `global-conformance` item; the run is admitted and negotiated as an
+/// analyze run, and its item reads the recording the visitor settles it
+/// with rather than a supplied document.
+///
+/// # Errors
+/// Returns the original package, budget, subject or negotiation refusal.
+#[implements("FR-644-AC-28", "FR-644-AC-35")]
+pub fn with_admitted_package_protocol_monitor<R>(
+    run: PackageRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+    visit: impl FnOnce(AdmittedProtocolMonitor<'_>) -> R,
+) -> Result<R, PackageRunError> {
+    let recording = std::cell::OnceCell::new();
+    with_package_settlement(
+        run,
+        None,
+        negotiate,
+        cancel,
+        fsl_replay::Operation::Analyze,
+        Some(&recording),
+        |admitted, input| {
+            visit(AdmittedProtocolMonitor {
+                input,
+                recording: &recording,
+                admitted,
+            })
+        },
     )
 }
 
@@ -580,7 +684,8 @@ pub fn with_admitted_package_prove<R>(
         negotiate,
         cancel,
         fsl_replay::Operation::Prove,
-        visit,
+        None,
+        |admitted, _| visit(admitted),
     )
 }
 
@@ -598,7 +703,11 @@ fn with_package_settlement<R>(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
     operation: fsl_replay::Operation,
-    visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
+    streamed: Option<&std::cell::OnceCell<Vec<u8>>>,
+    visit: impl for<'v> FnOnce(
+        super::AdmittedAnalyze<'v, PackageRunError>,
+        Option<&'v fsl_eval::simulation::model::ModelCheckInput<'v>>,
+    ) -> R,
 ) -> Result<R, PackageRunError> {
     let PackageRun {
         package,
@@ -620,8 +729,12 @@ fn with_package_settlement<R>(
         .then(|| default_selections(package, &binding, &subject, &limits))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
-    let source_object_probability =
-        source_object_probability_route(package, binding.packages, limits.normalization, items)?;
+    let source_object_probability = source_object_probability_route(
+        package,
+        binding.packages,
+        limits.subject.normalization,
+        items,
+    )?;
     let named = if let Some((function, call_items)) = call {
         if call_items.len() != items.len() {
             return Err(AnalyzeDocumentError::Fault.into());
@@ -700,14 +813,14 @@ fn with_package_settlement<R>(
                     PackageModelInput::of_source_objects_with_native_budget(
                         package,
                         binding.packages,
-                        limits.normalization,
+                        limits.subject.normalization,
                         &mut budget,
                     )
                 } else {
                     PackageModelInput::of_source_objects(
                         package,
                         binding.packages,
-                        limits.normalization,
+                        limits.subject.normalization,
                     )
                 }
             } else if !protocol_refinements.is_empty() {
@@ -715,7 +828,7 @@ fn with_package_settlement<R>(
                     package,
                     &protocol_refinements,
                     binding.packages,
-                    limits.normalization,
+                    limits.subject.normalization,
                     cancel,
                     &mut budget,
                 )
@@ -723,11 +836,11 @@ fn with_package_settlement<R>(
                 PackageModelInput::of_with_native_budget(
                     package,
                     binding.packages,
-                    limits.normalization,
+                    limits.subject.normalization,
                     &mut budget,
                 )
             } else {
-                PackageModelInput::of(package, binding.packages, limits.normalization)
+                PackageModelInput::of(package, binding.packages, limits.subject.normalization)
             }
         })
         .transpose()
@@ -768,11 +881,15 @@ fn with_package_settlement<R>(
             PackageModelInput::of_with_native_budget(
                 component.package,
                 binding.packages,
-                limits.normalization,
+                limits.subject.normalization,
                 &mut budget,
             )
         } else {
-            PackageModelInput::of(component.package, binding.packages, limits.normalization)
+            PackageModelInput::of(
+                component.package,
+                binding.packages,
+                limits.subject.normalization,
+            )
         }
         .map_err(input_refusal)?
         .with_reference_budget(reference_budget.clone(), reference_identity);
@@ -1276,6 +1393,7 @@ fn with_package_settlement<R>(
             engines: limits.engines,
         },
     )?;
+    let echoes = super::composition_native::bind_policies(echoes, certification);
     if let Some(model) = model_input.as_ref() {
         // FR-624: the shared subject binding is admitted before any item
         // runs, as on the source route.
@@ -1363,6 +1481,7 @@ fn with_package_settlement<R>(
                 declared_mismatches: &declared_mismatches,
                 invocation: invocation.as_ref(),
                 source_observation: source_observation.as_ref(),
+                streamed,
             };
             for item in &negotiated {
                 let route = routes.remove(&item.item.request_index);
@@ -1371,8 +1490,8 @@ fn with_package_settlement<R>(
         }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
             },
         );
         let mut records = super::super::analyze_items_with_diagnostics(
@@ -1533,23 +1652,26 @@ fn with_package_settlement<R>(
             Some(cancel),
         )?)
     });
-    Ok(visit(super::AdmittedAnalyze::new(
-        super::AnalyzeSelection {
-            registry: &registry,
-            emission: None,
-            selected,
-            requests,
-            claim_names,
-            routes: admitted_routes,
-            required,
-            reference_budget: Some((reference_budget, reference_identity)),
-            cancel: Some(cancel.clone()),
-            source_owner: None,
-            admitted_owner: Some(package),
-            certification,
-        },
-        execute,
-    )))
+    Ok(visit(
+        super::AdmittedAnalyze::new(
+            super::AnalyzeSelection {
+                registry: &registry,
+                emission: None,
+                selected,
+                requests,
+                claim_names,
+                routes: admitted_routes,
+                required,
+                reference_budget: Some((reference_budget, reference_identity)),
+                cancel: Some(cancel.clone()),
+                source_owner: None,
+                admitted_owner: Some(package),
+                certification,
+            },
+            execute,
+        ),
+        model_input.as_ref(),
+    ))
 }
 
 /// The model package owning a temporal clause: its `over` object type's
@@ -1843,6 +1965,7 @@ fn resolve_names<'s>(
                         detail.insert("node".to_owned(), json!(node));
                         return Ok(Named::Settled(ResolvedItem::Settled {
                             claim_name: Some(name.to_owned()),
+                            scoped: false,
                             record: Box::new(TerminalRecord::disposition_unsupported(
                                 index,
                                 CatalogCode::new("unsupported_construct", "not-yet-implemented"),
@@ -2298,6 +2421,7 @@ fn model_alias(index: RequestIndex, name: &str, identities: &[String]) -> Resolv
     detail.insert("identities".to_owned(), json!(identities));
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_capability", "model-alias"),
@@ -3281,6 +3405,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             detail.insert("member".to_owned(), json!("temporal.subject.protocol"));
             return Ok(Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(
                     TerminalRecord::disposition_declined(
                         index,
@@ -3447,6 +3572,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         {
             return Ok(Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(TerminalRecord::disposition_unsupported(
                     index,
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
@@ -3589,6 +3715,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let settled = |record| {
             Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(record),
             })
         };
@@ -3948,6 +4075,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             detail.insert("member".to_owned(), json!("temporal.max_depth"));
             return Ok(Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(TerminalRecord::disposition_invalid_request(
                     index,
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -3994,6 +4122,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             _ => {
                 return Ok(Resolution::Settled(ResolvedItem::Settled {
                     claim_name: Some(name.to_owned()),
+                    scoped: false,
                     record: Box::new(TerminalRecord::disposition_unsupported(
                         index,
                         fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
@@ -4408,6 +4537,9 @@ struct WorkInputs<'w, 'a> {
     declared_mismatches: &'w BTreeMap<RequestIndex, Option<fsl_replay::planner::InterfaceMismatch>>,
     invocation: Option<&'w filament_semantic_value::value_path::InvocationDocumentRef>,
     source_observation: Option<&'w fsl_semantics::model::observation::DocumentRef>,
+    /// The recording a protocol monitor stream settles its one recording item
+    /// over, in place of a supplied document (FR-644 "Protocol obligations").
+    streamed: Option<&'w std::cell::OnceCell<Vec<u8>>>,
 }
 
 impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
@@ -4481,7 +4613,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                 family,
                                 packages: self.binding.packages,
                                 routed,
-                                emit: self.limits.emit,
+                                emit: self.limits.subject.emit,
                                 read: self.limits.read,
                                 target: crate::provider::CompositionTarget::new(
                                     item.claim.clone(),
@@ -4565,11 +4697,13 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             },
                             _ => None,
                         };
-                        let recording = self
-                            .binding
-                            .snapshots
-                            .get(recording_identity)
-                            .map(Vec::as_slice);
+                        // A protocol monitor stream's item reads the stream's
+                        // own recording; a request's item, its supplied document.
+                        let recording = match self.streamed {
+                            Some(streamed) => streamed.get(),
+                            None => self.binding.snapshots.get(recording_identity),
+                        }
+                        .map(Vec::as_slice);
                         crate::protocol_analysis::conformance::package_global_recording_item(
                             item.request_index,
                             crate::protocol_analysis::conformance::PackageRecordingRequest {
@@ -4781,7 +4915,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     record,
                 } = *value;
                 let target =
-                    target.with_limits(fsl_replay::AccountingLimits(self.limits.accounting));
+                    target.with_limits(fsl_replay::AccountingLimits(self.limits.subject.meter));
                 let backend = negotiated.disposition.target().filter(|backend| {
                     self.engines
                         .get(backend.id())
@@ -4811,7 +4945,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             family,
                             packages: self.binding.packages,
                             routed,
-                            emit: self.limits.emit,
+                            emit: self.limits.subject.emit,
                             read: self.limits.read,
                             target,
                         },
@@ -5034,6 +5168,14 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
                 })
             }
         }
+    }
+
+    #[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
+    fn documents(&self) -> Vec<fsl_replay::planner::DocumentDigest> {
+        let first = self.components.first();
+        first.map_or_else(Vec::new, |(_, reads)| {
+            super::composition_item::subject_documents(reads.binding)
+        })
     }
 }
 
@@ -5276,7 +5418,8 @@ fn package_non_atomic_access(
     use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, SubjectMemory};
 
     let classify = || {
-        let input = PackageModelInput::of(view, binding.packages, limits.normalization).ok()?;
+        let input =
+            PackageModelInput::of(view, binding.packages, limits.subject.normalization).ok()?;
         let protocol = protocol_binding(subject, &input).ok()??;
         if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
             return Some(false);

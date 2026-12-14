@@ -164,7 +164,7 @@ pub(crate) fn with_routes<'c>(
     let input = PackageModelInput::of(
         &bare,
         source.model.simulation.packages,
-        source.model.simulation.normalization,
+        source.model.simulation.limits.normalization,
     )
     .expect("package model input");
     let mut package = subject();

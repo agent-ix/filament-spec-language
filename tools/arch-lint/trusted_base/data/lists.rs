@@ -685,7 +685,6 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::model_check::item::CheckItemData::as_ref", "C-3"),
     ("fsl_replay_certificate_check::certificate::subject::checked_subject", "C-2"),
     ("fsl_replay_certificate_check::certificate::subject::subject_binding", "C-2"),
-    ("fsl_replay_certificate_check::certificate::subject::subject_run_limits", "C-2"),
     ("fsl_replay_certificate_check::probability_certificate::document::general_long_run::envelope::read_general_long_run_probability_certificate", "C-1"),
     ("fsl_replay_certificate_check::probability_certificate::document::general_long_run::envelope::write_general_long_run_probability_certificate", "C-1"),
     ("fsl_replay_certificate_check::probability_certificate::document::general_long_run::envelope::reset::read_general_long_run_reset_probability_certificate", "C-1"),

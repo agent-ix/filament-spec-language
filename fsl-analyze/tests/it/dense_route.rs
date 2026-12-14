@@ -200,7 +200,7 @@ fn analyzed(
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                world.request().emit,
+                world.request().limits.emit,
             ))),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,

@@ -32,7 +32,6 @@ use ix_trace_rs::implements;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::Lasso;
 use crate::model_check::graph_replay::{inconclusive, replay_path, result, Position};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     close_loop, fault, refused, unfair_constraint, LoopState, ModelTraceRefusal,
     Position as ReplayPosition,
@@ -41,6 +40,7 @@ use crate::model_check::state_graph::{
     GraphEvidence, ModelLasso, ModelPath, TrapClosure, WitnessPath,
 };
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use crate::certificate::product::{
     ProductClosureRefusal, ProductClosureRequest, ProductInputs as _,
@@ -77,7 +77,7 @@ impl<'a> ExistentialCheckSubject<'a> {
             .first()
             .ok_or(ProductClosureRefusal::Input("HP-5-subject"))?;
         let simulation = crate::certificate::subject::subject_simulation(subject);
-        let max_candidates = simulation.expansion.max_candidates;
+        let max_candidates = simulation.limits.expansion.max_candidates;
         let system = ModelSystem::for_hyper_alias(simulation, &clause, alias.as_str())
             .map_err(|_| ProductClosureRefusal::Input("HP-5-subject"))?;
         let package = match subject.package {

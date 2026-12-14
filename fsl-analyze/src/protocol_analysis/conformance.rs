@@ -454,6 +454,8 @@ fn recording_result(
             compensation_limits: &compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
+            cancel,
+            accounting: super::recording::published_accounting(),
         };
         let assessment = match super::recording::assess_selected_recording(
             package,
@@ -590,7 +592,7 @@ fn recording_result(
 }
 
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
-fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRecord {
+pub(super) fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRecord {
     TerminalRecord::declined_with(
         index,
         fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
@@ -743,6 +745,8 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         compensation_limits: limits,
         execution_instance: execution,
         workflow_bindings: bindings,
+        cancel,
+        accounting: super::recording::published_accounting(),
     };
     let native = NativeSubject {
         system,
@@ -1835,7 +1839,7 @@ fn recording_owner_refusal_terminal(
 }
 
 #[implements("FR-895-AC-1", "FR-895-AC-56")]
-fn recording_complete_terminal(
+pub(super) fn recording_complete_terminal(
     index: fsl_foundation::RequestIndex,
     assessment: &super::recording::RecordingAssessment,
     backend: fsl_foundation::BackendId,
@@ -2030,18 +2034,22 @@ pub(crate) fn package_global_behavior_item<'a>(
                 // when it selects a protocol subject, else the run's
                 // `expansion.max_candidates`, so both routes record one value.
                 let max_candidates = selected_protocol
-                    .map_or(limits.expansion.max_candidates, |_| temporal.max_candidates);
+                    .map_or(limits.subject.expansion.max_candidates, |_| {
+                        temporal.max_candidates
+                    });
                 let simulation = fsl_eval::simulation::model::ModelSimulationRequest {
                     input: input.clone(),
                     packages: binding.packages,
-                    normalization: limits.normalization,
                     snapshots: binding.snapshots,
                     initial: binding.initial.clone(),
                     universes: binding.universes.clone(),
-                    observation: limits.observation,
-                    expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
-                    meter: limits.accounting,
-                    emit: limits.emit,
+                    limits: fsl_eval::simulation::model::SubjectRunLimits {
+                        normalization: limits.subject.normalization,
+                        observation: limits.subject.observation,
+                        expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
+                        meter: limits.subject.meter,
+                        emit: limits.subject.emit,
+                    },
                 };
                 let model = match fsl_eval::simulation::model::ModelSystem::new(simulation) {
                     Ok(model) => model,
@@ -2576,14 +2584,16 @@ fn package_subject<'a>(
             simulation: fsl_eval::simulation::model::ModelSimulationRequest {
                 input: input.clone(),
                 packages: binding.packages,
-                normalization: limits.normalization,
                 snapshots: binding.snapshots,
                 initial: binding.initial.clone(),
                 universes: binding.universes.clone(),
-                observation: limits.observation,
-                expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
-                meter: limits.accounting,
-                emit: limits.emit,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: limits.subject.normalization,
+                    observation: limits.subject.observation,
+                    expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
+                    meter: limits.subject.meter,
+                    emit: limits.subject.emit,
+                },
             },
             proof_bounds: Vec::new(),
         },
@@ -2921,7 +2931,13 @@ fn every_behavior_result(
     crate::analyze::accounting::update(accounting, |record| {
         record.set_limit(
             "max_candidates",
-            request.subject.model.simulation.expansion.max_candidates,
+            request
+                .subject
+                .model
+                .simulation
+                .limits
+                .expansion
+                .max_candidates,
         )?;
         record.set_limit(
             "max_states",
@@ -3331,6 +3347,8 @@ fn replay_counterexample_in(
                         compensation_limits: &compensation_limits,
                         execution_instance: selected_execution_instance,
                         workflow_bindings: selected_workflow_bindings,
+                        cancel,
+                        accounting: super::recording::published_accounting(),
                     },
                     deciding_node,
                     cancel,

@@ -590,7 +590,7 @@ pub(super) fn run_bytes(
                             fsl_foundation::budget::OutputAdmissionLimits {
                                 work_units: request.accounting.work_units,
                                 output_bytes: fsl_package_base::internal::emit_limit_values(
-                                    &super::overrides::item_limits(overrides).emit,
+                                    &super::overrides::item_limits(overrides).subject.emit,
                                 )
                                 .0,
                             },
@@ -673,7 +673,7 @@ pub(super) fn run_bytes(
                                     &call_output.extension_catalog,
                                     *call_output.item_limits,
                                     settle,
-                                    super::analyze::certification_for_profile(
+                                    fsl_replay::CertificationPolicy::for_profile_selected(
                                         call_output.certification_override,
                                         batch
                                             .checked

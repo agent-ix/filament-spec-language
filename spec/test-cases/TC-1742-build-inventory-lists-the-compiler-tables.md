@@ -10,7 +10,7 @@ relationships:
 
 ## Description
 
-Verify the build inventory against the tables the compiler consults. Scope: FR-661-AC-1, FR-661-AC-2, FR-661-AC-3.
+Verify the build inventory against the tables the compiler consults. Scope: FR-661-AC-1 to FR-661-AC-9.
 
 ## Test Procedure
 

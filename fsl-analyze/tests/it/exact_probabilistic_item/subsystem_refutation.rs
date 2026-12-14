@@ -748,7 +748,7 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
             &mut join_budget,
         )
         .expect("the package owner supply joins");
-    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
+    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.limits.normalization)
         .expect("the owner input admits");
     let package_system = ModelSystem::new(ModelSimulationRequest {
         input: owner.input(),
@@ -1607,10 +1607,9 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
     let replay_under = |meter: filament_exact::ScalarLimits,
                         limits: &fsl_analyze::exact_probabilistic::ExactProbLimits,
                         cancel: &Cancel| {
-        let subject = world.checker_with(fsl_replay::ProbabilitySubjectInput {
-            meter,
-            ..world.subject_input()
-        });
+        let mut input = world.subject_input();
+        input.limits.meter = meter;
+        let subject = world.checker_with(input);
         subject.replay_witness(&found.item, &found, limits, cancel)
     };
     let defaults = fsl_analyze::exact_probabilistic::ExactProbLimits::default();

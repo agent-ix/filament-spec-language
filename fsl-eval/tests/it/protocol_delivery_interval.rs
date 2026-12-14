@@ -160,18 +160,20 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
         keys: vec!["g1".to_owned()],
     };
     let request = ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&fixture.package),
         packages: &fixture.packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &fixture.snapshots,
         initial: vec![fixture.initial.clone()],
         universes: vec![universe],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: fixture.max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: fixture.max_candidates,
+            },
+            meter: METER,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: METER,
     };
     let model = ModelSystem::new(request.clone()).expect("model subject built");
     let protocol = fixture

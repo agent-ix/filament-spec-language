@@ -43,6 +43,13 @@ manifest's `tool` member (FSpec FR-331) reaches it only through the manifest
 descriptor value. A descriptor
 also holds a `ProviderOrigin` (`Linked` or `Process`), a fact the host
 supplies when it builds the descriptor and that no manifest member states.
+A descriptor likewise holds a `ProviderParty` (`FirstParty` or `ThirdParty`),
+the author of the code: `FirstParty` for an FSL engine or a provider the
+producer runs as its own engine, linked or as a process, and `ThirdParty` for a
+plugin (FSpec FR-305). The host's registration call states it and no manifest
+member does. The origin decides transport, limits and failure handling only;
+the party decides the certification of a provider's `proved` that no core
+checker re-checked (FR-1052).
 
 ## Inputs
 
@@ -84,6 +91,7 @@ FR-331 provider manifests.
 | FR-288-AC-4 | For an item routed to a provider and settled with a replayed counterexample, the `BackendId` the registry's descriptor holds, the one the replay envelope records and the one the terminal record names are equal values. | Test (TC-772) |
 | FR-288-AC-5 | A descriptor holds the origin passed to `BackendDescriptor::new` or `descriptor_from_manifest`, whichever of `Linked` or `Process` it is, and the `BackendId` is the same for both; no manifest input reaches the origin. | Test (TC-772) |
 | FR-288-AC-6 | Registering `Linked` and `Process` descriptors of one `BackendId`, in either order, withdraws both and records the identity once as `duplicate-backend`, keyed by the `BackendId`; a registration equal in every member, origin included, is refused the same way. | Test (TC-772) |
+| FR-288-AC-7 | A descriptor holds the `ProviderParty` passed to `BackendDescriptor::new` or to any of the `descriptor_from_manifest` constructors, whichever of `FirstParty` or `ThirdParty` it is; no manifest input reaches it, and two descriptors built from one manifest that differ only in party are equal in every other member. | Test (TC-772) |
 
 FR-288-AC-4 withdrawn clause: two manifests differing only in `tool.version` giving different manifests, retired because the descriptor holds no manifest copy.
 

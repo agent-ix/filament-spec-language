@@ -1618,11 +1618,10 @@ pub(crate) fn check_declaration_body(
     .with_source_owner(input.source_owner.clone())
     .with_cancel(input.cancel)
     .with_complete_value(input.complete_value)
-    .with_context(cx.reborrow(input.scope));
+    .with_context(cx.reborrow(input.scope))
+    .with_model_family(input.derived_model_family);
     if let Some(model_scope) = &input.model_scope {
-        typer = typer
-            .with_model_family(input.derived_model_family)
-            .with_named_populations(model_scope.clone());
+        typer = typer.with_named_populations(model_scope.clone());
     }
     bind_parameters(&mut typer, parameters, input.location)?;
     // A population is a result type of FSL source at the top level only

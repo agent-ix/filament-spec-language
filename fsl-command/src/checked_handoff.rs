@@ -40,6 +40,8 @@
 mod corpus;
 mod inventory;
 mod selection;
+mod source_check;
+mod source_file;
 mod tree;
 
 use std::collections::BTreeMap;
@@ -153,6 +155,11 @@ pub enum ErrorCode {
     Read,
     /// A handoff directory's `selection.json` is not a sidecar of this format.
     Sidecar,
+    /// A copied source file's digest differs from its `selection.json` row.
+    SourceDigestDiffers,
+    /// The admitted package locates its nodes in other sources than the
+    /// ones the sidecar names.
+    SourceIdentityDiffers,
 }
 
 /// Why no directory was written.
@@ -214,7 +221,7 @@ pub enum Error {
         detail: String,
     },
     /// A file label cannot name a file inside the directory.
-    #[error("{label:?} cannot name a file inside the handoff directory")]
+    #[error("`{label}` cannot name a file inside the handoff directory")]
     Label {
         /// The label.
         label: String,
@@ -258,6 +265,17 @@ pub enum Error {
     /// The handoff directory's `selection.json` does not parse.
     #[error("{0}")]
     Sidecar(#[from] SelectionReadError),
+    /// A copied unit or library file does not have the digest its row records
+    /// (FR-665-AC-7).
+    #[error("{path} does not have the digest selection.json records")]
+    SourceDigestDiffers {
+        /// The file, relative to the handoff directory.
+        path: String,
+    },
+    /// The admitted package locates its occurrences in other sources than the
+    /// ones the sidecar names (FR-665-AC-7).
+    #[error("checked-package.json locates its occurrences in sources other than the listed ones")]
+    SourceIdentityDiffers,
 }
 
 impl Error {
@@ -272,6 +290,7 @@ impl Error {
 
 impl Error {
     /// The stable code of this error.
+    #[implements("FR-665-AC-7")]
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::Exists { .. } => ErrorCode::Exists,
@@ -290,10 +309,13 @@ impl Error {
             Self::NativeJoinExhausted(_) => ErrorCode::NativeJoinExhausted,
             Self::Read { .. } => ErrorCode::Read,
             Self::Sidecar(_) => ErrorCode::Sidecar,
+            Self::SourceDigestDiffers { .. } => ErrorCode::SourceDigestDiffers,
+            Self::SourceIdentityDiffers => ErrorCode::SourceIdentityDiffers,
         }
     }
 
     /// The wire-safe name used by `filament-outcome/1` inspect refusals.
+    #[implements("FR-665-AC-7")]
     pub fn code_name(&self) -> &'static str {
         match self.code() {
             ErrorCode::Exists => "handoff-exists",
@@ -310,6 +332,8 @@ impl Error {
             ErrorCode::NativeJoinExhausted => "handoff-native-join-exhausted",
             ErrorCode::Read => "handoff-read",
             ErrorCode::Sidecar => "handoff-sidecar",
+            ErrorCode::SourceDigestDiffers => "handoff-source-digest-differs",
+            ErrorCode::SourceIdentityDiffers => "handoff-source-identity-differs",
         }
     }
 }
@@ -444,7 +468,12 @@ fn write_compiled(
         })?;
     let mut files = tree::Files::new();
     files.insert("checked-package.json", bytes.clone())?;
-    insert_inputs(&mut files, &compiled, command_source_file)?;
+    insert_inputs(
+        &mut files,
+        &compiled,
+        &request.emit.source,
+        command_source_file,
+    )?;
     files.insert("selection.json", selection.to_bytes()?)?;
     files.insert("inventory.json", inventory_file(&compiled, &bytes)?)?;
     let mut budget = request.native_join.budget();
@@ -518,11 +547,11 @@ pub(super) fn admit(read: CheckedPackageDispatchResult) -> Result<Box<CheckedPac
         CheckedPackageDispatchResult::Refused(refusal) => {
             Err(Error::ReaderRefused(Box::new(refusal)))
         }
-        CheckedPackageDispatchResult::Incomplete(incomplete) => {
-            Err(Error::ReaderIncomplete(format!("{incomplete:?}")))
-        }
+        CheckedPackageDispatchResult::Incomplete(incomplete) => Err(Error::ReaderIncomplete(
+            fsl_package::refusal_text::checked_package_incomplete_text(&incomplete),
+        )),
         CheckedPackageDispatchResult::CatalogUnavailable(unavailable) => {
-            Err(Error::ReaderCatalogUnavailable(format!("{unavailable:?}")))
+            Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
         CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
             Err(Error::ReaderHostAllocationFailed(failure))
@@ -645,7 +674,7 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
 /// value retains the admitted package and the checked in-process package for
 /// callers that need them.
 #[ix_trace_rs::implements("NFR-141-AC-10")]
-#[implements("FR-665-AC-2", "FR-665-AC-6")]
+#[implements("FR-665-AC-2", "FR-665-AC-6", "FR-665-AC-7")]
 pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let parser = fsl_cst::ParserContext::new();
     let _ = std::fs::read_dir(directory).map_err(|source| Error::Read {
@@ -655,15 +684,17 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let package_ceiling = usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX);
     let selection =
         CheckedHandoffSelection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
-    let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
+    let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let compiled = package_inputs::compile_inputs(&parser, inputs)?;
     let evidence = read_evidence(&compiled)?;
     let admitted = read_catalog_bound(&bytes, &evidence)?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
+    let expected = read_catalog_bound(compiled.emitted.package().bytes(), &evidence)?;
+    source_check::check_sources(&admitted, &expected)?;
     Ok(admitted)
 }
 
@@ -688,13 +719,17 @@ fn read_catalog_bound(
     ) {
         Read::AdmittedV2(package) => Ok(package),
         Read::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
-        Read::BudgetIncomplete(incomplete) => {
-            Err(Error::ReaderIncomplete(format!("{incomplete:?}")))
-        }
-        Read::Exhausted(exhausted) => Err(Error::ReaderIncomplete(format!("{exhausted:?}"))),
-        Read::Incomplete(incomplete) => Err(Error::ReaderIncomplete(format!("{incomplete:?}"))),
+        Read::BudgetIncomplete(incomplete) => Err(Error::ReaderIncomplete(
+            fsl_package::refusal_text::checked_package_budget_incomplete_text(&incomplete),
+        )),
+        Read::Exhausted(exhausted) => Err(Error::ReaderIncomplete(
+            fsl_package::refusal_text::checked_package_read_exhausted_text(&exhausted),
+        )),
+        Read::Incomplete(incomplete) => Err(Error::ReaderIncomplete(
+            fsl_package::refusal_text::checked_package_incomplete_text(&incomplete),
+        )),
         Read::CatalogUnavailable(unavailable) => {
-            Err(Error::ReaderCatalogUnavailable(format!("{unavailable:?}")))
+            Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
         Read::HostAllocationFailed(failure) => Err(Error::ReaderHostAllocationFailed(failure)),
     }
@@ -781,19 +816,18 @@ fn emission_equality_file(
 }
 
 /// The exact input bytes under `sources/` and `models/`.
+#[implements("FR-517-AC-34", "FR-517-AC-35")]
 fn insert_inputs(
     files: &mut tree::Files,
     compiled: &EmittedPackageInputs,
+    source: &Path,
     command_source_file: Option<&str>,
 ) -> Result<(), Error> {
-    let unit_file = command_source_file.map_or_else(
-        || format!("sources/{}", compiled.checked.source().identity().identity),
-        |file| format!("sources/source:{file}"),
-    );
+    let unit_file = source_file::unit_file(source, command_source_file)?;
     files.insert(&unit_file, compiled.source.clone())?;
     for library in &compiled.libraries {
         files.insert(
-            &format!("sources/{}", library.source.identity),
+            &source_file::library_file(&library.path)?,
             library.bytes.clone(),
         )?;
     }
@@ -825,7 +859,10 @@ fn acquire_evidence(
         compiled.models.iter().map(Vec::as_slice),
     )
     .map_err(|refused| Error::Unnameable {
-        what: format!("domain package documents: {refused:?}"),
+        what: format!(
+            "domain package documents: {} ({}): {}",
+            refused.code, refused.cause, refused.detail
+        ),
     })?;
     let mut evidence = compiled.emitted.evidence().clone();
     supply_documents(&mut evidence, &documents, &original_bytes, "the unit")?;
@@ -834,13 +871,12 @@ fn acquire_evidence(
     // The root's closure, each library as the root linked it.
     for selected in root.dependency_selections().keys() {
         let identity = selected.as_str().to_owned();
-        let emission =
-            fsl_package::dependency_emission(root, selected)
-                .cloned()
-                .ok_or_else(|| Error::Dependency {
-                    identity: identity.clone(),
-                    detail: "the checked acquisition retained no library emission".to_owned(),
-                })?;
+        let emission = fsl_package::dependency_emission(root, selected)
+            .cloned()
+            .ok_or_else(|| Error::Dependency {
+                identity: identity.clone(),
+                detail: "the checked acquisition retained no library emission".to_owned(),
+            })?;
         let package = compiled
             .checked
             .admitted_libraries()
@@ -871,7 +907,7 @@ fn insert_direct_dependencies(
             .insert_dependency_package(identity.as_str(), Arc::clone(&artifact.package))
             .map_err(|conflict| Error::Dependency {
                 identity: identity.as_str().to_owned(),
-                detail: format!("{conflict:?}"),
+                detail: conflict.to_string(),
             })?;
     }
     Ok(())
@@ -893,7 +929,7 @@ fn supply_documents(
             .insert_domain_package_document(identity.as_str(), bytes)
             .map_err(|conflict| Error::Dependency {
                 identity: owner.to_owned(),
-                detail: format!("{conflict:?}"),
+                detail: conflict.to_string(),
             })?;
     }
     Ok(())

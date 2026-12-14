@@ -466,16 +466,18 @@ fn request<'a>(
     max_candidates: u64,
 ) -> ModelSimulationRequest<'a> {
     ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
         packages: &world.packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &world.snapshots,
         initial,
         universes,
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits { max_candidates },
-        meter,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits { max_candidates },
+            meter: meter,
+            emit: fsl_package::EmitLimits::fixture(),
+        },
     }
 }
 
@@ -1862,10 +1864,8 @@ impl OrdersWorld {
 
     fn system(&self) -> ModelSystem<'_> {
         ModelSystem::new(ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::fixture(),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial: vec![self.reference.clone()],
             universes: vec![PopulationUniverse {
@@ -1875,11 +1875,15 @@ impl OrdersWorld {
                 },
                 keys: vec!["t1".to_owned()],
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1000,
+                },
+                meter: UNLIMITED,
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            meter: UNLIMITED,
         })
         .expect("the dispatch model admits")
     }

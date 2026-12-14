@@ -517,6 +517,87 @@ impl ProtocolOrderKeys {
     }
 }
 
+
+/// One `requires temporal` clause of a protocol, in its route's form (the
+/// same pattern as [`Await`] and [`Parallel`]).
+pub enum Requirement<'a> {
+    /// The checked source protocol's requirement.
+    Source(&'a filament_checked::model::protocol::CheckedRequirement),
+    /// The admitted package's clause, resolved from its own nodes.
+    Package {
+        /// The clause's index among the package's temporal clauses.
+        temporal: usize,
+        /// The clause's package form.
+        clause: Box<filament_checked::model::temporal::CheckedTemporalClause>,
+        /// The clause occurrence the run reads.
+        occurrence: filament_semantic_value::provenance::OccurrenceKey,
+    },
+}
+
+impl Requirement<'_> {
+    /// The clause's index among the package's temporal clauses.
+    pub fn temporal(&self) -> usize {
+        match self {
+            Self::Source(requirement) => requirement.temporal(),
+            Self::Package { temporal, .. } => *temporal,
+        }
+    }
+}
+
+/// Why a package requirement clause could not be resolved.
+pub(super) enum RequiredRefusal {
+    /// The admitted package does not hold the node's key or subject.
+    Broken,
+    /// The package form the clause needs is not read.
+    Form(Box<fsl_eval::simulation::model::PendingClauseForm>),
+}
+
+/// A required clause resolved from the admitted package's own nodes.
+pub(super) struct PackageRequirement {
+    pub clause: Box<filament_checked::model::temporal::CheckedTemporalClause>,
+    pub occurrence: filament_semantic_value::provenance::OccurrenceKey,
+}
+
+/// Resolve the `requires temporal` clause `node` of an admitted package: its
+/// key, its name row, its occurrence and its run form. Finite replay and the
+/// recording assessment read a required clause through this one function.
+#[implements("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-2", "FR-850-AC-17")]
+pub(super) fn package_required_clause(
+    model: &fsl_eval::simulation::model::PackageModelInput<'_>,
+    node: &filament_contract_model::CheckedNodeId,
+) -> Result<PackageRequirement, RequiredRefusal> {
+    use fsl_package::AnalysisView;
+    let key = model
+        .package()
+        .node_key(node)
+        .ok_or(RequiredRefusal::Broken)?;
+    let temporal = model
+        .package()
+        .temporal_subject(node)
+        .map_err(|_| RequiredRefusal::Broken)?;
+    let row = temporal.name_row().ok_or_else(|| {
+        RequiredRefusal::Form(Box::new(fsl_eval::simulation::model::PendingClauseForm::Read(
+            fsl_package::BareClauseRefusal::Pending {
+                fact: "required-temporal-occurrence",
+                node: node.clone(),
+            },
+        )))
+    })?;
+    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+        key,
+        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
+    );
+    let (clause, _) = model
+        .temporal_run_clause_with_source(
+            &occurrence,
+            filament_semantic_value::checking::CheckingLimits::default().nodes(),
+        )
+        .map_err(|error| RequiredRefusal::Form(Box::new(error)))?;
+    Ok(PackageRequirement {
+        clause: Box::new(clause),
+        occurrence,
+    })
+}
 /// The assessment's metadata; this is never a rebuilt source protocol.
 pub struct Protocol<'a> {
     pub order_keys: ProtocolOrderKeys,
@@ -532,7 +613,7 @@ pub struct Protocol<'a> {
     pub finish: Option<(ProtocolNodeId, String)>,
     pub(super) slots: Slots<'a>,
     pub channels: Vec<Channel<'a>>,
-    pub requirements: Vec<&'a filament_checked::model::protocol::CheckedRequirement>,
+    pub requirements: Vec<Requirement<'a>>,
     pub awaits: Vec<Await<'a>>,
     pub(super) parallels: Vec<Parallel<'a>>,
     /// Each checked `recommend` control and the role that owns it.
@@ -632,7 +713,7 @@ impl<'a> Protocol<'a> {
                     overflow: channel.overflow(),
                 })
                 .collect(),
-            requirements: source.requirements().iter().collect(),
+            requirements: source.requirements().iter().map(Requirement::Source).collect(),
             awaits: source.awaits().iter().map(Await::Source).collect(),
             parallels: source.parallels().iter().map(Parallel::Source).collect(),
             recommendations: source
@@ -657,8 +738,7 @@ impl<'a> Protocol<'a> {
     ) -> Result<Option<Self>, RecordingRefusal> {
         let Some((program, admitted)) = (|| {
         let form = input.evaluator.package_protocol(name)?;
-        if !form.protocol.requirements().is_empty()
-            || form.roles.iter().any(|role| role.replicated)
+        if form.roles.iter().any(|role| role.replicated)
             || form.controls.iter().any(|control| {
                 !matches!(
                     control.operation,
@@ -749,6 +829,25 @@ impl<'a> Protocol<'a> {
             ..ProtocolOrderKeys::default()
         };
         let protocol = (|| {
+            let mut requirements = Vec::new();
+            for (index, node) in program.form.protocol.requirements().iter().enumerate() {
+                let owner = input.package_owner()?;
+                let required = package_required_clause(owner, node).ok()?;
+                let temporal = owner
+                    .package()
+                    .package()
+                    .temporal_clause_names()?
+                    .iter()
+                    .position(|row| row.declaration == **node)?;
+                order_keys
+                    .requirements
+                    .insert(index, required.occurrence.node().clone());
+                requirements.push(Requirement::Package {
+                    temporal,
+                    clause: required.clause,
+                    occurrence: required.occurrence,
+                });
+            }
             let mut controls = Vec::new();
             let mut ids = std::collections::BTreeMap::new();
             let mut bodies = Vec::new();
@@ -1180,7 +1279,7 @@ impl<'a> Protocol<'a> {
                     package_binders,
                 },
                 channels,
-                requirements: Vec::new(),
+                requirements,
                 awaits,
                 parallels,
                 // The package recording slice admits no `recommend` control.

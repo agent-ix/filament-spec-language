@@ -84,8 +84,8 @@ pub mod scalar_agreement;
 pub mod settling;
 pub mod solver_basis;
 pub mod state_graph_record;
-pub mod transfer_context;
 pub mod subject_universes;
+pub mod transfer_context;
 pub mod verdict_label;
 pub mod warning_retention;
 pub use warning_retention::RecordWarning;
@@ -455,6 +455,39 @@ pub enum CertificationPolicy {
 }
 
 impl CertificationPolicy {
+    /// FR-1052: the effective policy of a package-backed request. The explicit
+    /// request policy wins; otherwise the default is `RequireCertified` exactly
+    /// when a lock selection has role `assurance_profile`, authority `agent-ix`
+    /// and identity `filament.assurance.certified/v1`, and `AdmitAny` when none
+    /// has.
+    #[implements("FR-1052-AC-17", "FR-1052-AC-19", "FR-1069-AC-2")]
+    #[ix_trace_rs::string_edge]
+    pub fn for_assurance_selections(
+        requested: Option<Self>,
+        selections: &[filament_contract_model::CheckedSelection],
+    ) -> Self {
+        Self::for_profile_selected(
+            requested,
+            selections.iter().any(|selection| {
+                selection.role == filament_contract_model::CheckedSelectionRole::AssuranceProfile
+                    && selection.definition.authority.as_ref() == "agent-ix"
+                    && selection.definition.identity.as_ref()
+                        == fsl_semantics::check::AssuranceProfile::Certified.identity()
+            }),
+        )
+    }
+
+    /// FR-1052: the explicit request policy, or the default for whether the
+    /// checked source selected the certified assurance profile.
+    #[implements("FR-1052-AC-19", "FR-1069-AC-2")]
+    pub const fn for_profile_selected(requested: Option<Self>, selected: bool) -> Self {
+        match requested {
+            Some(policy) => policy,
+            None if selected => Self::RequireCertified,
+            None => Self::AdmitAny,
+        }
+    }
+
     /// Whether a proof of `certification` may not settle `proved`.
     pub const fn withholds(self, certification: Certification) -> bool {
         match (self, certification) {
@@ -2399,6 +2432,14 @@ impl<A> TerminalStorage<A> {
     /// mismatch recomputed from the checked declaration, so the record has no
     /// replay, no certification and no conclusion.
     pub fn refuted_by_interface_mismatch(request_index: RequestIndex, backend: BackendId) -> Self {
+        Self::with_backend(request_index, backend, TerminalValue::Refuted)
+    }
+
+    /// FSpec FR-176 "Failed component check": a `refuted` record for a
+    /// native composition whose premise item settled `refuted` with a real
+    /// counterexample. The evidence is that premise item's replayed
+    /// counterexample, which the caller writes beside this record.
+    pub fn refuted_by_component(request_index: RequestIndex, backend: BackendId) -> Self {
         Self::with_backend(request_index, backend, TerminalValue::Refuted)
     }
 

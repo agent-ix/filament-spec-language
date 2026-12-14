@@ -716,7 +716,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         crate::provider::read_package_with_graph(
             package,
             binding.packages,
-            limits.emit,
+            limits.subject.emit,
             limits.read,
             &selections,
         )
@@ -740,7 +740,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     };
     analysis
         .model
-        .prepare_normalized_models(binding.packages, limits.normalization)
+        .prepare_normalized_models(binding.packages, limits.subject.normalization)
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
     // Continuation users share the prepared owners and their spent meters.
     let source_input = analysis.model.clone();
@@ -791,7 +791,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         let (read, retained) = crate::provider::read_package_with_graph(
             dependency,
             binding.packages,
-            limits.emit,
+            limits.subject.emit,
             limits.read,
             &[],
         );
@@ -859,7 +859,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let execute = Box::new(|| {
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
+                work_units: limits.subject.meter.work_units,
                 output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
             },
         );
@@ -1112,14 +1112,10 @@ pub(crate) fn simulation<'a>(
     fsl_eval::simulation::model::ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: limits.expansion,
-        meter: limits.accounting,
-        emit: limits.emit,
+        limits: limits.subject,
     }
 }
 
@@ -1136,7 +1132,7 @@ pub(crate) fn probability_simulation<'a>(
     limits: &super::AnalyzeLimits,
 ) -> fsl_eval::simulation::model::ModelSimulationRequest<'a> {
     let mut request = simulation(input, binding, limits);
-    request.expansion.max_candidates = limits
+    request.limits.expansion.max_candidates = limits
         .engines
         .get(fsl_foundation::Setting::ExpansionMaxCandidates)
         .unwrap_or(PROBABILITY_MAX_CANDIDATES);
@@ -1699,7 +1695,7 @@ fn work<'a>(
                 item.request_index,
                 &item.claim,
                 form,
-                limits.accounting.work_units,
+                limits.subject.meter.work_units,
                 limits.deadline,
                 engines.options().provider_limits,
                 engines.manifest_wire(),
@@ -1709,7 +1705,7 @@ fn work<'a>(
                     .collect(),
                 super::hybrid_item::Spelling {
                     packages: binding.packages,
-                    emit: limits.emit,
+                    emit: limits.subject.emit,
                     read: limits.read,
                     shared,
                 },
@@ -1745,7 +1741,9 @@ fn work<'a>(
                     .ok()
                 })
                 .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm)
-                .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.accounting)));
+                .map(|target| {
+                    target.with_limits(fsl_replay::AccountingLimits(limits.subject.meter))
+                });
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines
                     .get(backend.id())
@@ -1767,7 +1765,7 @@ fn work<'a>(
                         packages: binding.packages,
                         claim: &item.claim,
                         routed,
-                        emit: limits.emit,
+                        emit: limits.subject.emit,
                         read: limits.read,
                         selection,
                     },
@@ -1890,7 +1888,7 @@ fn work<'a>(
                 package,
                 binding.packages,
                 routed,
-                (limits.emit, limits.read),
+                (limits.subject.emit, limits.read),
                 selection,
                 shared,
                 &item.claim,
@@ -1975,7 +1973,7 @@ fn work<'a>(
                         backend.id(),
                         package,
                         binding.packages,
-                        (routed, limits.emit, limits.read),
+                        (routed, limits.subject.emit, limits.read),
                         crate::provider::CompositionTarget::new(
                             item.claim.clone(),
                             form.premises.clone(),
@@ -2235,17 +2233,17 @@ mod tests {
         let limits =
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let preflight = super::simulation(&analysis.model, &binding, &limits);
-        assert_eq!(preflight.expansion.max_candidates, 200_000);
+        assert_eq!(preflight.limits.expansion.max_candidates, 200_000);
         fsl_eval::simulation::model::ModelSystem::new(preflight)
             .expect("the real native Link subject admits");
         let mut named = limits;
         named
             .engines
             .set(fsl_foundation::Setting::ExpansionMaxCandidates, 7);
-        named.accounting.work_units = 11;
+        named.subject.meter.work_units = 11;
         let supplied = super::probability_simulation(&analysis.model, &binding, &named);
-        assert_eq!(supplied.expansion.max_candidates, 7);
-        assert_eq!(supplied.meter.work_units, 11);
+        assert_eq!(supplied.limits.expansion.max_candidates, 7);
+        assert_eq!(supplied.limits.meter.work_units, 11);
         let claim = analysis
             .package
             .checked()
@@ -2300,8 +2298,8 @@ mod tests {
                 }
                 _ => panic!("the adapter must construct the requested evidence kind"),
             };
-            assert_eq!(simulation.expansion.max_candidates, 1_000_000);
-            assert_eq!(simulation.meter, limits.accounting);
+            assert_eq!(simulation.limits.expansion.max_candidates, 1_000_000);
+            assert_eq!(simulation.limits.meter, limits.subject.meter);
         }
     }
 
@@ -2381,8 +2379,8 @@ mod tests {
             super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         for backend in [
