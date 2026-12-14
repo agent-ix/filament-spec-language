@@ -32,7 +32,7 @@ fn both_case_with_probe(
 ) {
     both_subject_with_probe(
         &case.checked,
-        case.subject(name),
+        &case.subject(name),
         name,
         recording,
         check,
@@ -42,7 +42,7 @@ fn both_case_with_probe(
 
 fn both_subject_with_probe(
     checked: &fsl_package::CheckedPackage,
-    subject: fsl_eval::model_subject::ProtocolSubject<'_>,
+    subject: &fsl_eval::model_subject::ProtocolSubject<'_>,
     name: &str,
     recording: &Value,
     check: impl Fn(&RecordingAssessment),
@@ -87,29 +87,18 @@ pub(crate) fn with_package_input<R>(
         &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
     ) -> R,
 ) -> R {
-    with_subject_package_input(&case.checked, case.subject(name), name, visit)
+    with_subject_package_input(&case.checked, &case.subject(name), name, visit)
 }
 
 fn with_subject_package_input<R>(
     checked: &fsl_package::CheckedPackage,
-    mut source_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
+    source_subject: &fsl_eval::model_subject::ProtocolSubject<'_>,
     name: &str,
     visit: impl FnOnce(
         &fsl_eval::simulation::model::ModelCheckInput<'_>,
         &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
     ) -> R,
 ) -> R {
-    source_subject.roles = checked
-        .checked()
-        .protocol(name)
-        .unwrap()
-        .roles()
-        .iter()
-        .map(|role| fsl_eval::model_subject::RoleBinding {
-            role: role.name().to_owned(),
-            model: crate::fill::PACKAGE.to_owned(),
-        })
-        .collect();
     let graph = checked.checker_record();
     let clocks = graph
         .checked()
@@ -727,7 +716,7 @@ fn admitted_package_compensation_preserves_interleaved_attempts_and_recovery() {
             ]));
             both_subject_with_probe(
                 checked,
-                subject.clone(),
+                subject,
                 "Pay",
                 &recording,
                 |assessment| {
@@ -792,7 +781,7 @@ fn admitted_package_duplicate_effect_keeps_its_distinct_raw_fact() {
             ]));
             both_subject_with_probe(
                 checked,
-                subject.clone(),
+                subject,
                 "Pay",
                 &recording,
                 |assessment| {
