@@ -225,16 +225,14 @@ impl BarePackage<'_> {
                 .and_then(text)
                 .ok_or_else(|| fault("timed-predicate-binder-has-a-name"))?
                 .to_owned();
-            let Some(slot) = projected.projection().local_slot(binder) else {
-                continue;
-            };
-            // Timed evaluation supplies self and quantified element bindings,
-            // not unused operation parameters. Keep only locals the predicate
-            // actually reads in the runtime binding frame.
-            if projected.projection().reads_local(slot) {
-                parameters.push((name, value_type));
-                runtime_binders.push(binder.clone());
-            }
+            projected
+                .projection()
+                .local_slot(binder)
+                .ok_or_else(|| fault("timed-predicate-binder-has-a-runtime-slot"))?;
+            // Preserve the admitted runtime parameter positions even when a
+            // conjunct does not read self or one of its element bindings.
+            parameters.push((name, value_type));
+            runtime_binders.push(binder.clone());
         }
         let reads_self = binders
             .first()
@@ -361,7 +359,7 @@ impl BarePackage<'_> {
                         .ok_or_else(bad)?;
                     (
                         TimeSourceKind::Tick {
-                            operation: name,
+                            operation: operation.key().node.clone(),
                             period,
                         },
                         Some(operation.key().clone()),

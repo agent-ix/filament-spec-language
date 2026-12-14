@@ -4450,6 +4450,7 @@ impl ModelEvaluator for BarePackage<'_> {
         }
         let mut bindings = vec![None; projected.projection().frame_slots()];
         let values = over
+            .filter(|_| projected.parameters().len() == further.len() + 1)
             .map(Value::Reference)
             .into_iter()
             .chain(further)

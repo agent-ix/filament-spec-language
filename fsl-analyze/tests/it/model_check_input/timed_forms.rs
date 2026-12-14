@@ -40,14 +40,14 @@ fn admitted(world: &crate::timed_world::World) -> Handoff {
 #[test]
 fn admitted_timed_clauses_compose_all_preconditions_and_postconditions() {
     let world = crate::timed_world::world(
-        &crate::timed_world::document(&["x"], &[("send", &["x"])]),
+        &crate::timed_world::document(&["x", "y"], &[("send", &["x", "y"])]),
         "",
         &format!(
             "{DIRECT_DENSE}\n\
         pre Lower using v on M::Call::send {{ self.x >= 1 ms }}\n\
         pre Upper using v on M::Call::send {{ self.x <= 2 ms }}\n\
         post Reset using v on M::Call::send {{ self.x = 0 ms }}\n\
-        post Stable using v on M::Call::send {{ self.phase = pre(self.phase) }}\n"
+        post ResetOther using v on M::Call::send {{ self.y = 0 ms }}\n"
         ),
     );
     let handoff = admitted(&world);
@@ -71,11 +71,13 @@ fn admitted_timed_clauses_compose_all_preconditions_and_postconditions() {
                 .delay(&initial[0], &Rational::from_integer(Integer::from(delay)))
                 .expect("delay check")
                 .expect("no invariant restricts delay");
-            let steps = timed.steps(&state).expect("guard expansion");
+            let steps = timed
+                .steps(&state)
+                .unwrap_or_else(|error| panic!("{model} at {delay}: {error:?}"));
             assert_eq!(!steps.is_empty(), enabled, "{model} at {delay}");
             for (_, next) in steps {
                 assert!(
-                    next.clocks().values()[0].is_zero(),
+                    next.clocks().values().iter().all(Rational::is_zero),
                     "both postconditions compose"
                 );
             }
@@ -126,9 +128,9 @@ fn admitted_urgencies_preserve_the_source_delay_boundary() {
 #[test]
 fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
     let world = crate::timed_world::world_holding(
-        &crate::timed_world::timers_document(2, &[("send", &[])]),
+        &crate::timed_world::timers_document(2, &[("send", &["ts"])]),
         "",
-        &format!("{DIRECT_DENSE}pre Slot using v on M::Call::send {{ 1 < size(self.ts) and self.ts[1].x >= 1 ms }}\n"),
+        &format!("{DIRECT_DENSE}pre Slot using v on M::Call::send {{ 1 < size(self.ts) }}\npost ResetSlot using v on M::Call::send {{ self.ts = pre(self.ts) and self.ts[1].x = 0 ms }}\n"),
         &serde_json::json!({"ts": {"sequence": [
             {"record": {"type": crate::timed_world::ident("Timer"), "fields": {"n": {"integer": "0"}}}},
             {"record": {"type": crate::timed_world::ident("Timer"), "fields": {"n": {"integer": "1"}}}}
@@ -167,12 +169,19 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
     );
     for timed in [&source, &package] {
         let initial = timed.initial().expect("initial slot clocks");
-        assert!(timed.steps(&initial[0]).expect("initial guard").is_empty());
         let delayed = timed
             .delay(&initial[0], &Rational::from_integer(Integer::from(1_i64)))
             .expect("delay check")
             .expect("delay is admitted");
-        assert_eq!(timed.steps(&delayed).expect("fixed slot guard").len(), 1);
+        let steps = timed.steps(&delayed).expect("fixed slot reset");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(
+            steps[0].1.clocks().values(),
+            &[
+                Rational::from_integer(Integer::from(1_i64)),
+                Rational::from_integer(Integer::from(0_i64)),
+            ]
+        );
     }
 }
 

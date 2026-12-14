@@ -247,7 +247,15 @@ fn missing_task_selection_preserves_independent_required_and_optional_siblings()
         .as_array()
         .expect("ordered item settlements");
     assert_eq!(label(&items[0]), "proved", "{document}");
-    assert_eq!(label(&items[1]), "invalid-request", "{document}");
+    assert_eq!(items[1]["category"], "refusal", "{document}");
+    assert_eq!(
+        items[1]["record"]["diagnostic"]["code"], "invalid_capability",
+        "{document}"
+    );
+    assert_eq!(
+        items[1]["record"]["diagnostic"]["cause"], "unknown-claim",
+        "{document}"
+    );
     assert_eq!(label(&items[2]), "proved", "{document}");
 }
 
@@ -257,19 +265,50 @@ fn missing_task_population_preserves_its_cause_and_independent_siblings() {
     let mut snapshot: Value =
         serde_json::from_slice(&crate::analyze_family_support::rpc_snapshot())
             .expect("RPC snapshot");
+    let mut universe = snapshot.clone();
+    universe["identity"]["identity"] = json!("u0");
     snapshot["populations"] = json!([]);
-    let (document, exit) = paired_with_snapshots(
-        "task-input-missing-population",
-        1,
-        2,
-        json!([
+    let workspace = Workspace::new("task-input-missing-population");
+    let path = request_over(
+        &workspace,
+        &fixture::unit(1, 2),
+        &crate::zone_search::rpc_document(),
+        &[
+            serde_json::to_vec(&snapshot).expect("missing population initial snapshot"),
+            serde_json::to_vec(&universe).expect("complete finite RPC universe"),
+        ],
+        json!({"items": [
             {"claim": "IndependentClaim", "required": true},
             {"claim": "TaskClaim", "backend": "en-6", "required": true},
             {"claim": "IndependentClaim", "required": false}
-        ]),
-        &[serde_json::to_vec(&snapshot).expect("missing population snapshot")],
+        ], "subject": {
+            "initial_states": [{"authority": "test", "identity": "s0"}],
+            "universes": [{"authority": "test", "identity": "u0"}],
+            "proof_bounds": []
+        }}),
     );
-    assert_eq!(exit, 22, "{document}");
+    let source = analyze(&path);
+    let request: Value = serde_json::from_slice(&std::fs::read(&path).expect("source request"))
+        .expect("source request JSON");
+    let (selected, _) = package_selection(&workspace, &request["request"]);
+    std::fs::remove_file(workspace.path("program.fsl")).expect("remove source");
+    std::fs::remove_dir_all(workspace.path("handoff/sources")).expect("remove handoff sources");
+    let package = analyze(
+        &workspace.write(
+            "task-missing-population-package.json",
+            json!({"format": "native-analyze/1", "request": selected})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    let document = package.document();
+    assert_eq!(
+        document,
+        source.document(),
+        "equal missing-population item documents"
+    );
+    assert_eq!(package.exit, source.exit, "equal missing-population exits");
+    assert_eq!(package.exit, 22, "{document}");
     let items = document["items"]
         .as_array()
         .expect("ordered sibling settlements");
