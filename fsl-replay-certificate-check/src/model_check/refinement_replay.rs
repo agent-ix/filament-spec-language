@@ -829,9 +829,12 @@ pub fn replay_refinement_trace(
 
 /// Check the Base query's own concrete initial state against its original
 /// abstract subject. Later-step and lasso failures cannot decide this query.
+/// The original output owner funds the checked concrete hypothesis rows and
+/// their stable ordering. Only a defined, true antecedent admits the candidate.
 ///
 /// # Errors
-/// Preserves native admission, construction, cancellation and initial-index refusals.
+/// Preserves native admission, construction, cancellation, initial-index and
+/// original output-owner refusals.
 #[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 pub fn replay_initial_refinement_query(
     request: &crate::certificate::smt::RefinementSmtRequest<'_>,
