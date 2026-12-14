@@ -15,7 +15,7 @@ FR-315 encodes, both for an inductive proof, and rejects a query mismatch,
 an invalid proof step, a proof that does not refute and a
 certificate of the wrong shape.
 
-Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, and FR-314-AC-23.
+Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, FR-314-AC-23 and FR-314-AC-24.
 
 ## Test Procedure
 
@@ -81,6 +81,14 @@ Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, an
     result and the accepted Alethe certificate from step 1 through the
     `analyze` outcome writer. Inspect the resulting `filament-outcome/1` item
     and its certificate metadata.
+11. For FR-314-AC-24, use an `la_generic` step whose coefficients include a
+    zero. Run the four-command proof with no `assume`
+    (`(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))`,
+    `(step t2 (cl (<= (abs 1) 1)) :rule la_generic :args (0))`, the valid
+    `t3` with `:args (1 1)`, and `t4` by `resolution`) as a checker proof and
+    as the unrolling proof of a settled item. Also check a valid
+    positive-coefficient `la_generic` proof, and the same proof with one
+    coefficient changed to zero.
 
 Tag this output test `#[trace("TC-893", "FR-314-AC-23")]`; retain the
 existing `TC-893` and criterion tags on the checker and settlement tests.
@@ -135,3 +143,7 @@ existing `TC-893` and criterion tags on the checker and settlement tests.
   unsupported instances are `Unverifiable`.
 - Step 10: the Counter item is `proved`, `Certified`; its `certificate` member
   has `checker` exactly `smt-proof` and `accepted` `true`.
+- Step 11: the four-command proof is `ProofStepInvalid` at command 0 and its
+  item is `inconclusive`, `CertificateRejected`, never `Certified`; the
+  positive-coefficient `la_generic` proof is accepted; a clause that is
+  otherwise valid but carries one zero coefficient is invalid.

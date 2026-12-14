@@ -3464,8 +3464,11 @@ mod tests {
              (step t0 (cl (not (> x 0)) (not (< x 1))) :rule la_generic :args (1 1))\
              (step t1 (cl) :rule resolution :premises (t0 a0 a1))";
         assert_eq!(verdict(valid), Ok(ProofOutcome::Refutes));
-        let zero = valid.replace(":args (1 1)", ":args (1 0)");
-        assert_eq!(verdict(&zero), Err("invalid 2".to_owned()));
+        // The `x` atoms cancel and the zero-weighted `y` literal adds nothing,
+        // so the zero coefficient is the only defect.
+        let zero = "(assume a0 (> x 0))(assume a1 (< x 1))\
+             (step t0 (cl (not (> x 0)) (not (< x 1)) (>= y 0)) :rule la_generic :args (1 1 0))";
+        assert_eq!(verdict(zero), Err("invalid 2".to_owned()));
     }
 
     /// `resolution` checks its conclusion exactly: named pivots are
