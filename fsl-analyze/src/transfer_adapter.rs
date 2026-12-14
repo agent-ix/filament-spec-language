@@ -801,20 +801,10 @@ pub fn execute_transfer(
     )
     .map_err(TransferExecutionFailure::Selection)?;
     let refinement = selected.refinement;
-    admit_transfer_snapshots(
-        package,
-        packages,
-        documents,
-        (
-            abstract_subject,
-            &selected.source.facts().abstract_model_selection().identity,
-        ),
-        (
-            concrete_subject,
-            &selected.source.facts().concrete_model_selection().identity,
-        ),
-        limits,
-    )?;
+    let refinement_node = refinement
+        .identity()
+        .ok_or(TransferExecutionFailure::Fault)?
+        .clone();
 
     let mut registry = fsl_route::Registry::new();
     for descriptor in engines.registrations() {
@@ -828,6 +818,20 @@ pub fn execute_transfer(
     let concrete_binding = concrete_subject
         .binding_with_source_packages(packages, documents, graph.source_packages())
         .map_err(|_| TransferExecutionFailure::Fault)?;
+    let admitted_subjects: fsl_replay::planner::AdmittedTransferSubjects<'_, '_> =
+        fsl_replay::planner::admit_transfer_subjects(
+            package,
+            &refinement_node,
+            [&concrete_binding, &abstract_binding],
+            fsl_replay::SubjectRunLimits {
+                normalization: limits.normalization,
+                observation: limits.observation,
+                expansion: limits.expansion,
+                meter: limits.accounting,
+                emit: limits.emit,
+            },
+        )
+        .map_err(transfer_subject_refusal)?;
     let units = [checked.source().reference().clone()];
     let resolve =
         |subject: &SubjectSelection, binding: &SubjectBinding<'_>, selections: &[ItemSelection]| {
@@ -977,12 +981,6 @@ pub fn execute_transfer(
     };
     let mut analyzed = analyzed.into_iter();
 
-    let refinement_node = selected
-        .source
-        .refinement()
-        .identity()
-        .ok_or(TransferExecutionFailure::Fault)?
-        .clone();
     let budget = fsl_replay::planner::Budget {
         max_work: max_work.unwrap_or(fsl_replay::planner::DEFAULT_MAX_WORK),
     };
@@ -1026,7 +1024,7 @@ pub fn execute_transfer(
             &refinement_node,
             &claim_key.claim,
             [refinement_input, claim_input],
-            [&concrete_binding, &abstract_binding],
+            &admitted_subjects,
             budget,
             certification,
             None,
@@ -1075,78 +1073,51 @@ fn clone_transfer_claim(item: &ResolvedItem) -> Result<ResolvedItem, TransferExe
     }
 }
 
-#[implements("FR-480-AC-2")]
-fn admit_transfer_snapshots(
-    package: &fsl_package::CheckedPackage,
-    packages: &ModelPackageInput,
-    documents: &DocumentProvision,
-    (abstract_subject, abstract_model_identity): (&SubjectSelection, &str),
-    (concrete_subject, concrete_model_identity): (&SubjectSelection, &str),
-    limits: AnalyzeLimits,
-) -> Result<(), TransferExecutionFailure> {
-    for (side, subject, model) in [
-        ("abstract", abstract_subject, abstract_model_identity),
-        ("concrete", concrete_subject, concrete_model_identity),
-    ] {
-        let binding = subject
-            .binding_with_source_packages(
-                packages,
-                documents,
-                package.checker_record().source_packages(),
-            )
-            .map_err(|ambiguity| {
-                let record = ambiguity.admission_record();
+#[implements("FR-480-AC-2", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]
+fn transfer_subject_refusal(
+    refusal: fsl_replay::planner::TransferSettlementRefusal,
+) -> TransferExecutionFailure {
+    use fsl_replay::planner::TransferSettlementRefusal;
+    match refusal {
+        TransferSettlementRefusal::Model {
+            side,
+            index,
+            source,
+        } => match source {
+            AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
                 TransferExecutionFailure::Selection(TransferSelectionRefusal {
                     stage: "admit",
-                    member: format!("/refinement_transfer/{side}/initial"),
+                    member: format!("/refinement_transfer/{side}/initial/{index}"),
                     cause: record.catalog.cause(),
-                    code: Code::AmbiguousDeclaration,
-                    message: ambiguity.to_string(),
-                    details: record
-                        .fields
-                        .into_iter()
-                        .map(|(name, value)| (name.to_owned(), json!(value)))
-                        .collect(),
+                    code: Code::from_code(record.catalog.code())
+                        .unwrap_or(Code::InvalidRuntimeInput),
+                    message: format!(
+                        "snapshot admission refused: {}/{}",
+                        record.catalog.code(),
+                        record.catalog.cause()
+                    ),
+                    details: Map::new(),
                 })
-            })?;
-        for (index, initial) in binding.initial.iter().enumerate() {
-            let request = fsl_eval::simulation::model::ModelSimulationRequest {
-                input: fsl_eval::simulation::model::ModelCheckInput::source(package),
-                packages,
-                normalization: limits.normalization,
-                snapshots: documents,
-                initial: vec![initial.clone()],
-                universes: binding.universes.clone(),
-                observation: limits.observation,
-                expansion: limits.expansion,
-                meter: limits.accounting,
-                emit: limits.emit,
-            };
-            match fsl_eval::simulation::model::ModelSystem::over_model(request, model) {
-                Ok(_) => {}
-                Err(AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record)) => {
-                    let code =
-                        Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput);
-                    return Err(TransferExecutionFailure::Selection(
-                        TransferSelectionRefusal {
-                            stage: "admit",
-                            member: format!("/refinement_transfer/{side}/initial/{index}"),
-                            cause: record.catalog.cause(),
-                            code,
-                            message: format!(
-                                "snapshot admission refused: {}/{}",
-                                record.catalog.code(),
-                                record.catalog.cause()
-                            ),
-                            details: Map::new(),
-                        },
-                    ));
-                }
-                Err(AdmissionFailure::Fault(_)) => return Err(TransferExecutionFailure::Fault),
             }
+            AdmissionFailure::Fault(_) => TransferExecutionFailure::Fault,
+        },
+        TransferSettlementRefusal::SelectedUniverse { side, source } => {
+            TransferExecutionFailure::Selection(TransferSelectionRefusal {
+                stage: "admit",
+                member: format!("/refinement_transfer/{side}/universes"),
+                code: Code::InvalidRuntimeInput,
+                cause: match &source {
+                    fsl_replay::UniverseSelectionRefusal::Unprovisioned { .. } => "invalid-request",
+                    fsl_replay::UniverseSelectionRefusal::Incomplete { .. } => {
+                        "incomplete_population"
+                    }
+                },
+                message: source.to_string(),
+                details: Map::new(),
+            })
         }
+        refusal => TransferExecutionFailure::Settlement(refusal),
     }
-    Ok(())
 }
 
 /// Settle the native analyze items used as premises for one refinement transfer.

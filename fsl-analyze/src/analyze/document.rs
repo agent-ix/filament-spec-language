@@ -486,28 +486,18 @@ impl SubjectSelection {
     /// [`UniverseRefusal::Unprovisioned`] naming the first entry no
     /// provisioned snapshot answers, and [`UniverseRefusal::Incomplete`]
     /// naming the first population a referenced snapshot marks incomplete.
+    #[implements("FR-569-AC-9", "FR-1030-AC-13")]
     pub fn check_universes(&self, documents: &DocumentProvision) -> Result<(), UniverseRefusal> {
-        for (position, selection) in self.universes.iter().enumerate() {
-            let Some(read) = documents
-                .get(&selection.reference())
-                .and_then(|bytes| snapshot(bytes))
-            else {
-                return Err(UniverseRefusal::Unprovisioned {
-                    position,
-                    entry: selection.clone(),
-                });
-            };
-            if let Some(population) = read
-                .populations
-                .iter()
-                .find(|population| !population.complete)
-            {
-                return Err(UniverseRefusal::Incomplete {
-                    population: population.population.clone(),
-                });
-            }
-        }
-        Ok(())
+        use fsl_replay::{check_universes, SubjectDocuments, UniverseSelectionRefusal};
+        check_universes(self.universes.iter().map(DocumentSelection::reference), SubjectDocuments::from_provision(documents))
+            .map_err(|refusal| match refusal {
+                UniverseSelectionRefusal::Unprovisioned { position, entry } => UniverseRefusal::Unprovisioned {
+                    position, entry: DocumentSelection::of(&entry),
+                },
+                UniverseSelectionRefusal::Incomplete { population } => UniverseRefusal::Incomplete {
+                    population: PopulationKey::decode(population),
+                },
+            })
     }
 
     /// The binding `analyze` takes over this subject: the initial states,

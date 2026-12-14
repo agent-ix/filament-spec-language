@@ -41,6 +41,39 @@ impl<'a> SubjectDocuments<'a> {
         }
     }
 }
+
+/// The original explicit universe-selection admission refusal.
+#[derive(Debug, thiserror::Error)]
+pub enum UniverseSelectionRefusal {
+    /// A selected entry has no provisioned snapshot of the required shape.
+    #[error("universe entry {position} {entry:?} names no provisioned snapshot")]
+    Unprovisioned { position: usize, entry: DocumentRef },
+    /// A selected snapshot marks a population incomplete.
+    #[error("population {population} of a universe snapshot is incomplete")]
+    Incomplete { population: String },
+}
+
+/// Admit every explicit selector before population binding can filter rows.
+#[implements("FR-569-AC-9", "FR-1030-AC-13")]
+pub fn check_universes(
+    selections: impl IntoIterator<Item = DocumentRef>,
+    documents: SubjectDocuments<'_>,
+) -> Result<(), UniverseSelectionRefusal> {
+    for (position, entry) in selections.into_iter().enumerate() {
+        let read = snapshot(documents, &entry)
+            .ok_or(UniverseSelectionRefusal::Unprovisioned { position, entry })?;
+        if let Some(population) = read
+            .populations
+            .into_iter()
+            .find(|population| !population.complete)
+        {
+            return Err(UniverseSelectionRefusal::Incomplete {
+                population: population.population,
+            });
+        }
+    }
+    Ok(())
+}
 /// A scheme-less population matching more than one source declaration.
 #[derive(Debug, thiserror::Error)]
 #[error("source population {population} is ambiguous among {declarations:?}")]
@@ -83,11 +116,10 @@ pub fn bind_universes(
     source_packages: &[DomainPackage],
 ) -> Result<Vec<PopulationUniverse>, AmbiguousUniversePopulation> {
     let mut universes: BTreeMap<DeclarationKey, (Vec<String>, BTreeSet<String>)> = BTreeMap::new();
-    for read in selections.into_iter().filter_map(|selection| {
-        documents
-            .get(&selection)
-            .and_then(|bytes| serde_json::from_slice::<Snapshot>(bytes).ok())
-    }) {
+    for read in selections
+        .into_iter()
+        .filter_map(|selection| snapshot(documents, &selection))
+    {
         for population in read
             .populations
             .iter()
@@ -136,6 +168,13 @@ pub fn bind_universes(
         .into_iter()
         .map(|(population, (keys, _))| PopulationUniverse { population, keys })
         .collect())
+}
+
+#[implements("FR-569-AC-9", "FR-1030-AC-13")]
+fn snapshot(documents: SubjectDocuments<'_>, selection: &DocumentRef) -> Option<Snapshot> {
+    documents
+        .get(selection)
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
 }
 
 #[derive(Deserialize)]

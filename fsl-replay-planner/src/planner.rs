@@ -101,6 +101,6 @@ pub use settle::{
 pub use step_for_step::StepForStep;
 pub(crate) use step_for_step::{StepArm, StepRow};
 pub use transfer::{
-    read_supplied_transfer_premise, settle_transfer, SettledTransfer, SuppliedTransferPremise,
-    TransferPremise, TransferSettlementRefusal,
+    admit_transfer_subjects, read_supplied_transfer_premise, settle_transfer, AdmittedTransferSubjects,
+    SettledTransfer, SuppliedTransferPremise, TransferPremise, TransferSettlementRefusal,
 };

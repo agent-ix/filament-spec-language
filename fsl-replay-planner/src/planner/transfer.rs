@@ -16,7 +16,9 @@ use serde_json::{json, Value};
 
 mod facts;
 mod premise;
+mod subjects;
 pub use premise::{read_supplied_transfer_premise, SuppliedTransferPremise, TransferPremise};
+pub use subjects::{admit_transfer_subjects, AdmittedTransferSubjects};
 
 use super::settle::under_policy;
 use super::step_for_step::StepForStep;
@@ -225,6 +227,21 @@ pub(crate) fn settle_transfer_facts(
 /// The original refusal while binding checked transfer inputs.
 #[derive(Debug, thiserror::Error)]
 pub enum TransferSettlementRefusal {
+    /// Original initialization admission, including its stable catalog cause.
+    #[error("{side} initial {index}: {source}")]
+    Model {
+        side: &'static str,
+        index: usize,
+        #[source]
+        source: fsl_semantics::model::observation::AdmissionFailure,
+    },
+    /// Original strict explicit-universe admission.
+    #[error("{side} universe: {source}")]
+    SelectedUniverse {
+        side: &'static str,
+        #[source]
+        source: fsl_replay_base::proof_result::subject_universes::UniverseSelectionRefusal,
+    },
     /// The original retained obligation does not match its selected slot.
     #[error("transfer premise does not retain its original {0}")]
     Binding(&'static str),
@@ -284,17 +301,22 @@ pub fn settle_transfer(
     refinement: &NodeKey,
     clause: &OccurrenceKey,
     premises: [TransferPremise<'_>; 2],
-    subjects: [&SubjectBinding<'_>; 2],
+    subjects: &AdmittedTransferSubjects<'_, '_>,
     budget: Budget,
     policy: CertificationPolicy,
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
 ) -> Result<SettledTransfer, TransferSettlementRefusal> {
     let graph = package.checker_record();
+    if !std::sync::Arc::ptr_eq(&package.shared_graph(), &subjects.package.shared_graph())
+        || refinement != &subjects.refinement
+    {
+        return Err(TransferSettlementRefusal::Binding("selected subject owner"));
+    }
     for premise in premises {
         admit_identity(package, premise.parts().0)?;
     }
     let [refinement_premise, claim_premise] = premises;
-    let [concrete_binding, abstract_binding] = subjects;
+    let [concrete_binding, abstract_binding] = subjects.bindings;
     let (refinement_key, refinement_record) = refinement_premise.parts();
     let (claim_key, claim_record) = claim_premise.parts();
     let (declaration, refinement_facts) = graph
@@ -550,7 +572,11 @@ fn admit_record(
             }
             Ok((context.stutter_closure(), original_subject))
         }
-        None if !matches!(record.value(), TerminalValue::Proved { .. }) => {
+        None if matches!(
+            TransferPremiseValue::of(record.value()),
+            TransferPremiseValue::Other(_)
+        ) =>
+        {
             Ok((temporal.stutter_closure, selected_subject))
         }
         None => Err(TransferSettlementRefusal::Binding(
