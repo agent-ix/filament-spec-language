@@ -207,6 +207,30 @@ fn qsl4565_given_numeric_values_preserve_the_delay_law() {
     }
 }
 
+#[trace("FR-922-AC-15")]
+#[test]
+fn qsl4565_given_expected_elapsed_value_settlement_preserves_its_law() {
+    for (law, bound, expected) in [
+        (
+            "delay M::Call::step ~ discrete { 2 ms: 1 };",
+            ">= 2 ms",
+            ratio(2, 1),
+        ),
+        (
+            "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
+            ">= 2.5 ms",
+            ratio(5, 2),
+        ),
+    ] {
+        let world = declared_delay_world(law, bound);
+        let answer = routes::exact(&world, "Late");
+        assert!(
+            matches!(answer.verdict, Verdict::Proved(Some(ref value)) if *value == expected),
+            "{answer:?}"
+        );
+    }
+}
+
 #[trace("FR-922-AC-15", "FR-920-AC-16")]
 #[test]
 fn qsl4565_given_elapsed_comparison_preserves_atom_probabilities() {
