@@ -894,12 +894,29 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         }
     }
 
+    // An inferred member use resolves to the canonical member, so the
+    // re-exported path of a used member is a second path to it, not a new
+    // unused item.
+    for item in items.values() {
+        let Some(target) = item.alias_of.as_ref().filter(|target| {
+            item.key.kind == "reexport" && matches!(target.kind.as_str(), "method" | "field")
+        }) else {
+            continue;
+        };
+        if production_uses.contains(target) {
+            production_uses.insert(item.key.clone());
+        }
+        if test_uses.contains(target) {
+            test_uses.insert(item.key.clone());
+        }
+    }
+
     let mut unused = Unused::new();
     for item in items.values() {
         if item.key.kind == "wire" || production_uses.contains(&item.key) {
             continue;
         }
-        if item.test_support && test_uses.contains(&item.key) {
+        if gated_for_tests(&items, item) && test_uses.contains(&item.key) {
             continue;
         }
         let reason = if test_uses.contains(&item.key) {
@@ -935,13 +952,24 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     );
     unused.retain(|key, _| {
         !production_uses.contains(key)
-            && !(items.get(key).is_some_and(|item| item.test_support) && test_uses.contains(key))
+            && !(items.get(key).is_some_and(|item| gated_for_tests(&items, item))
+                && test_uses.contains(key))
     });
     Ok(PublicSurface {
         unused,
         items: items.into_keys().collect(),
         aliases: aliases.into_iter().collect(),
     })
+}
+
+/// An item is test-support gated when it is, or when the item it re-exports is.
+fn gated_for_tests(items: &BTreeMap<ApiKey, ApiItem>, item: &ApiItem) -> bool {
+    item.test_support
+        || item
+            .alias_of
+            .as_ref()
+            .and_then(|target| items.get(target))
+            .is_some_and(|target| target.test_support)
 }
 
 #[implements("FR-060-AC-11")]
@@ -5549,6 +5577,42 @@ mod tests {
                 scan.unused.contains_key(&key),
                 unused,
                 "gated policy for {kind} {name}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_gated_member_through_a_facade_crate_credits_its_reexport_rows() {
+        let root = facade_module_fixture("");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write("inner/Cargo.toml", "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\ntest-support = []\n");
+        write("inner/src/lib.rs", "pub mod sel { pub struct Holder; impl Holder { pub fn new() -> Self { Holder } #[cfg(feature = \"test-support\")] pub fn gated(&self) {} pub fn plain(&self) {} pub fn idle(&self) {} } }\npub use sel::Holder;\n");
+        write("facade/src/lib.rs", "pub use inner::Holder;\n");
+        write("consumer/Cargo.toml", "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nfacade = { path = \"../facade\" }\ninner = { path = \"../inner\", features = [\"test-support\"] }\n");
+        write("consumer/src/lib.rs", "pub fn run() { let holder = facade::Holder::new(); holder.plain(); }\n");
+        write("consumer/tests/it/main.rs", "fn exercise() { let holder = facade::Holder::new(); holder.gated(); }\n");
+        let scan = scan_public_surface(root.path()).expect("facade gated scan");
+        for (kind, name, unused) in [
+            ("method", "sel::Holder::gated", false),
+            ("reexport", "Holder::gated", false),
+            ("reexport", "Holder::plain", false),
+            ("reexport", "Holder::idle", true),
+        ] {
+            let key = ApiKey {
+                package: "inner".into(),
+                kind: kind.into(),
+                path: name.into(),
+            };
+            assert!(scan.items.contains(&key), "{kind} {name} is inventoried");
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "facade gated policy for {kind} {name}"
             );
         }
     }
