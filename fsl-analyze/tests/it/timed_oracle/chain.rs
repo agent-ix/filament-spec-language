@@ -16,9 +16,9 @@ use fsl_eval::simulation::model::TimedSystem;
 use fsl_foundation::RequestIndex;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    write_probability_certificate, ChainRefusal, ProbabilityCertificateDocument,
-    ProbabilityDocumentError, ProbabilityObjective, TimedChain, TimedChainBranch, TimedChainState,
-    TimedProbabilityForm, TimedProbabilityObjective,
+    read_value_bounds_probability_proof_document, write_probability_certificate, ChainRefusal,
+    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityObjective, TimedChain,
+    TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
 };
 use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use ix_trace_rs::trace;
@@ -97,6 +97,201 @@ fn verdict(
     chain: TimedChain,
 ) -> Result<Rational, ProbabilityDocumentError> {
     verdict_edited(world, optimization, chain, |_| {})
+}
+
+fn declared_delay_world(law: &str, bound: &str) -> World {
+    declared_delay_source(law, &claim(bound))
+}
+
+fn declared_delay_source(law: &str, declaration: &str) -> World {
+    crate::timed_world::world(
+        &crate::timed_world::document(&["x"], &[("step", &["phase", "late"])]),
+        models::PROFILES,
+        &format!(
+            "{}pre Step using v on M::Call::step {{ self.phase = 0 }}\n\
+             post Done using v on M::Call::step {{ self.phase = 1 and self.late = true }}\n\
+             time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
+             {law}\n{}",
+            crate::timed_world::DENSE,
+            declaration
+        ),
+    )
+}
+
+fn one_step_chain(world: &World, delay: Rational) -> TimedChain {
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").unwrap();
+    let start = timed.initial().unwrap().remove(0);
+    let delayed = timed.delay(&start, &delay).unwrap().unwrap();
+    let post = timed.steps(&delayed).unwrap().remove(0).1;
+    TimedChain {
+        initial: 0,
+        value: delay.clone(),
+        states: vec![
+            TimedChainState {
+                state: timed.state_key(&start).unwrap().hex(),
+                delay,
+                action: r#"{"node":"ix://test/timed/Call/step","package":"test/timed"}"#.to_owned(),
+                branches: vec![TimedChainBranch {
+                    target: 1,
+                    probability: ratio(1, 1),
+                }],
+                goal: false,
+            },
+            TimedChainState {
+                state: timed.state_key(&post).unwrap().hex(),
+                delay: ratio(0, 1),
+                action: String::new(),
+                branches: Vec::new(),
+                goal: true,
+            },
+        ],
+    }
+}
+
+#[trace("FR-922-AC-15")]
+#[test]
+fn qsl4565_given_numeric_values_preserve_the_delay_law() {
+    for (law, bound, expected) in [
+        (
+            "delay M::Call::step ~ discrete { 2 ms: 1 };",
+            ">= 2 ms",
+            ratio(2, 1),
+        ),
+        (
+            "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
+            ">= 2.5 ms",
+            ratio(5, 2),
+        ),
+    ] {
+        let world = declared_delay_world(law, bound);
+        let built = fsl_analyze::exact_probabilistic::build_product(
+            ProductRequest {
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim: crate::claims::claim_ref(world.package.checker_record(), "Late"),
+                limits: ExactProbLimits::default(),
+            },
+            &Cancel::new(),
+            crate::prob_world::native_operations::NativeProbabilityOperations,
+        )
+        .unwrap();
+        let fsl_analyze::exact_probabilistic::ProbBuild::Built(product) = built else {
+            panic!("the declared-delay value control has a complete product");
+        };
+        let targets = product
+            .labels
+            .iter()
+            .map(|labels| labels[0])
+            .collect::<Vec<_>>();
+        let numeric = fsl_analyze::exact_probabilistic::decide_expected_reward(
+            &product,
+            &targets,
+            fsl_analyze::exact_probabilistic::ELAPSED_REWARD,
+            fsl_analyze::exact_probabilistic::UnboundedObjective::Min,
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        );
+        assert!(numeric.is_ok(), "declared-delay value solver: {numeric:?}");
+        let numeric = numeric.unwrap();
+        for (_, _, initial) in &product.initial {
+            assert_eq!(
+                numeric.values[initial.index()],
+                fsl_analyze::exact_probabilistic::ExtRational::Finite(expected.clone())
+            );
+        }
+        // QSL-4600 separately tracks this MeanTime fixture's existing
+        // settlement failure, reproduced at v0.3.0 after the correct solve.
+    }
+}
+
+#[trace("FR-922-AC-15", "FR-920-AC-16")]
+#[test]
+fn qsl4565_given_elapsed_comparison_preserves_atom_probabilities() {
+    for (law, bound, expected) in [
+        (
+            "delay M::Call::step ~ discrete { 2 ms: 1 };",
+            ">= 0.9",
+            ratio(1, 1),
+        ),
+        (
+            "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
+            "<= rational(1,4)",
+            ratio(1, 4),
+        ),
+    ] {
+        let declaration = every("Late", &format!(
+            "probability {bound} [ elapsed from holds(not c.late) until holds(c.late) within 10 ms <= 2 ms ]"
+        ));
+        let world = declared_delay_source(law, &declaration);
+        let answer = routes::exact(&world, "Late");
+        assert!(
+            matches!(answer.verdict, Verdict::Proved(Some(ref value)) if *value == expected),
+            "{answer:?}"
+        );
+    }
+}
+
+#[trace("FR-922-AC-15")]
+#[test]
+fn qsl4565_chosen_delay_chains_refuse_declared_laws() {
+    for (law, bound, chosen, scale) in [
+        (
+            "delay M::Call::step ~ discrete { 2 ms: 1 };",
+            ">= 2 ms",
+            0,
+            1,
+        ),
+        (
+            "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
+            ">= 2.5 ms",
+            1,
+            2,
+        ),
+    ] {
+        let world = declared_delay_world(law, bound);
+        let chain = one_step_chain(&world, ratio(chosen, 1));
+        let refused = verdict_edited(&world, ProbabilityObjective::Minimum, chain, |document| {
+            document.timed.as_mut().unwrap().scale = scale;
+        });
+        assert!(
+            matches!(refused, Err(ProbabilityDocumentError::Unsupported)),
+            "{refused:?}"
+        );
+    }
+    let free = declared_delay_world("", ">= 2 ms");
+    let value = verdict_edited(
+        &free,
+        ProbabilityObjective::Minimum,
+        one_step_chain(&free, ratio(0, 1)),
+        |document| {
+            document.timed.as_mut().unwrap().scale = 1;
+        },
+    )
+    .expect("zero is an admitted scheduler delay on the free subject");
+    assert_eq!(value, ratio(0, 1));
+}
+
+#[trace("FR-922-AC-15")]
+#[test]
+fn qsl4565_given_source_does_not_search_for_a_chosen_delay_refutation() {
+    let world = declared_delay_world("delay M::Call::step ~ discrete { 2 ms: 1 };", ">= 3 ms");
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let observed = calls.clone();
+    let answer = routes::exact_chain_tampered(&world, "Late", move |_| {
+        observed.set(observed.get() + 1);
+    });
+    assert_eq!(
+        calls.get(),
+        0,
+        "Given delays cannot become scheduler choices"
+    );
+    assert!(
+        matches!(answer.verdict, Verdict::Declined(ref cause) if cause == "unsupported:not-yet-implemented"),
+        "{answer:?}"
+    );
 }
 
 /// [`verdict`] over a document `edit` has altered after it was built.
@@ -819,5 +1014,136 @@ fn row_half_loop_unattained_bound_off_a_whole_unit_stays_not_yet_implemented() {
     assert!(
         matches!(&answer.verdict, Verdict::Declined(text) if text == "unsupported:not-yet-implemented"),
         "{answer:?}"
+    );
+}
+
+/// The witness analysis refutes `claim` with.
+fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCounterexample {
+    let captured = std::cell::RefCell::new(None);
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let item = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
+        RequestIndex::new(0),
+        ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim: crate::claims::claim_ref(world.package.checker_record(), claim),
+            limits: ExactProbLimits {
+                max_clock_cap: 2,
+                ..Default::default()
+            },
+        },
+        |witness| *captured.borrow_mut() = Some(witness.clone()),
+    );
+    let mut admission = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut admission,
+    )
+    .expect("the declared analysis output allowance admits this request")
+    .remove(0);
+    let terminal = record
+        .terminal()
+        .unwrap_or_else(|| panic!("the claim settles: {record:#?}"));
+    assert!(
+        matches!(terminal.value(), TerminalValue::Refuted),
+        "{:?}",
+        terminal.value()
+    );
+    captured.into_inner().expect("a refutation has a witness")
+}
+
+/// FR-922-AC-15: a mean-policy subsystem replays under free delays but not
+/// against a subject whose delays are declared laws. The same witness, with
+/// its identity, binding, initial state and `lower` admission intact, is
+/// reproduced (so it is `lower`) on the free subject and refused by the delay-class gate of the
+/// mean-policy replay on the declared-law subject: the refusal is the plain
+/// `Refused`, not a certificate rejection, a limit or a graph error that a
+/// later check would give.
+#[trace("FR-922-AC-15")]
+#[test]
+fn qsl4565_a_mean_policy_subsystem_does_not_replay_on_a_declared_law_subject() {
+    use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
+    // The one operation is never enabled, so the cap-two no-operation oracle
+    // applies on both subjects; only the declared law differs.
+    let subject = |law: &str| {
+        crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("step", &["phase"])]),
+            models::PROFILES,
+            &format!(
+                "{}pre Step using v on M::Call::step {{ false }}\n\
+                 post Done using v on M::Call::step {{ true }}\n{law}\n{}",
+                crate::timed_world::DENSE,
+                every(
+                    "MeanTime",
+                    "expected elapsed until holds(c.x >= 1 ms) <= 3 ms"
+                )
+            ),
+        )
+    };
+    let free = subject("");
+    let given = subject("delay M::Call::step ~ discrete { 1 ms: 1 };");
+    let witness = refuting_witness(&free, "MeanTime");
+    let exact = ExactProbLimits::default();
+    let replay = |world: &World, witness: &fsl_replay::ProbabilisticCounterexample| {
+        world
+            .checker()
+            .replay_witness(&witness.item, witness, &exact, &Cancel::new())
+    };
+    assert!(
+        matches!(
+            replay(&free, &witness),
+            Ok(ProbabilityWitnessReplay::Reproduced(_))
+        ),
+        "free control"
+    );
+    // The identity of a claim names its delay law, so the declared-law
+    // subject owns another identity. Carry the same evidence to it under that
+    // identity, in the witness and in the document, leaving every other member
+    // (binding, initial state, `lower` side, route, scale and values) as it
+    // was: only the delay class differs from the control.
+    let given_identity = fsl_analyze::analyze::claim_identity(crate::claims::claim_ref(
+        given.package.checker_record(),
+        "MeanTime",
+    ))
+    .expect("the declared-law claim has an identity");
+    let mut carried: serde_json::Value =
+        serde_json::from_slice(witness.subsystem.as_ref().unwrap().as_bytes()).unwrap();
+    let mut base = read_value_bounds_probability_proof_document(
+        witness.subsystem.as_ref().unwrap().as_bytes(),
+        limits(),
+        &Cancel::new(),
+    )
+    .expect("the control subsystem is a value-bounds document")
+    .document
+    .document()
+    .clone();
+    base.identity = given_identity.clone();
+    let base: serde_json::Value = serde_json::from_slice(
+        &write_probability_certificate(&base, limits(), &Cancel::new()).unwrap(),
+    )
+    .unwrap();
+    carried["identity"] = base["identity"].clone();
+    let mut carried_witness = witness.clone();
+    carried_witness.item = given_identity;
+    carried_witness.subsystem = Some(Box::new(
+        fsl_replay::subsystem_from_bytes(
+            &serde_json::to_vec(&carried).unwrap(),
+            limits(),
+            &Cancel::new(),
+        )
+        .expect("the carried subsystem is admitted"),
+    ));
+    let refused = replay(&given, &carried_witness);
+    assert!(
+        matches!(refused, Err(ProbabilityWitnessError::Refused)),
+        "{refused:?}"
     );
 }

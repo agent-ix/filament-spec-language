@@ -2436,7 +2436,7 @@ fn valid_mean_bounds_on_the_threshold_and_wrong_bound_roles_are_rejected() {
     }
 }
 
-#[trace("FR-1043-AC-2", "FR-1043-AC-7", "FR-202-AC-10")]
+#[trace("FR-1043-AC-2", "FR-1043-AC-7", "FR-202-AC-10", "FR-202-AC-50")]
 #[test]
 fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_posts() {
     let claims = claim(
