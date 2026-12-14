@@ -179,6 +179,7 @@ impl Budget {
     /// kernel meters and their cumulative work; `cancel` is polled at every
     /// charge.
     #[must_use]
+    #[implements("FR-255-AC-66")]
     pub fn from_settings(
         limits: &dyn SettingLimits,
         accounting: ScalarLimits,
@@ -286,6 +287,7 @@ impl Budget {
     }
 
     /// The row and bound of a setting this budget holds.
+    #[implements("FR-255-AC-66")]
     fn held(&self, setting: Setting) -> Result<(usize, u64), BudgetStop> {
         row(setting)
             .map(|row| (row, self.counters.bounds[row]))
