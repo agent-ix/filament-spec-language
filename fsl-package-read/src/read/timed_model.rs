@@ -15,6 +15,8 @@ mod error;
 mod funding;
 #[cfg(test)]
 mod input_preparation_tests;
+#[cfg(test)]
+mod owned_guard_tests;
 pub use funding::TimedModelReadFailure;
 
 pub(crate) use error::ClockPlaces;
@@ -212,69 +214,158 @@ impl Drop for CheckedGuardPart {
 impl Clone for CheckedGuardPart {
     #[implements("FR-356-AC-11")]
     fn clone(&self) -> Self {
-        let mut pending = vec![(self, false)];
-        let mut built: Vec<Self> = Vec::new();
-        while let Some((part, finish)) = pending.pop() {
-            if !finish {
-                pending.push((part, true));
-                pending.extend(
-                    part.families
-                        .iter()
-                        .rev()
-                        .flat_map(|family| family.parts.iter().rev())
-                        .map(|part| (part, false)),
-                );
-                continue;
-            }
-            let count = part
-                .families
-                .iter()
-                .map(|family| family.parts.len())
-                .sum::<usize>();
-            let mut children = built.split_off(built.len() - count).into_iter();
-            built.push(Self {
-                predicate: part.predicate.clone(),
-                binders: part.binders.clone(),
-                quantifier: part.quantifier,
-                constraints: part.constraints.clone(),
-                families: part
-                    .families
-                    .iter()
-                    .map(|family| CheckedGuardFamily {
-                        domain: family.domain.clone(),
-                        binders: family.binders.clone(),
-                        quantifier: family.quantifier,
-                        parts: children.by_ref().take(family.parts.len()).collect(),
-                    })
-                    .collect(),
-            });
+        self.clone_in_order(|_, _| {})
+    }
+}
+
+impl CheckedGuardPart {
+    fn clone_in_order(&self, mut visit: impl FnMut(&'static str, &CheckedNodeId)) -> Self {
+        enum Step<'a> {
+            Part(&'a CheckedGuardPart),
+            Family(&'a CheckedGuardFamily),
+            FinishPart(CheckedGuardPart, &'a CheckedGuardPart),
+            FinishFamily(CheckedGuardFamily, usize),
         }
-        built.pop().expect("one root was cloned")
+        let mut pending = vec![Step::Part(self)];
+        let mut parts = Vec::new();
+        let mut families = Vec::new();
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Part(part) => {
+                    visit("predicate", &part.predicate);
+                    let predicate = part.predicate.clone();
+                    visit("binders", &part.predicate);
+                    let binders = part.binders.clone();
+                    visit("quantifier", &part.predicate);
+                    let header = Self {
+                        predicate,
+                        binders,
+                        quantifier: part.quantifier,
+                        families: Vec::new(),
+                        constraints: Vec::new(),
+                    };
+                    pending.push(Step::FinishPart(header, part));
+                    pending.extend(part.families.iter().rev().map(Step::Family));
+                }
+                Step::Family(family) => {
+                    visit("domain", &family.domain);
+                    let domain = family.domain.clone();
+                    visit("binders", &family.domain);
+                    let binders = family.binders.clone();
+                    visit("quantifier", &family.domain);
+                    let header = CheckedGuardFamily {
+                        domain,
+                        binders,
+                        quantifier: family.quantifier,
+                        parts: Vec::new(),
+                    };
+                    pending.push(Step::FinishFamily(header, family.parts.len()));
+                    pending.extend(family.parts.iter().rev().map(Step::Part));
+                }
+                Step::FinishFamily(mut family, count) => {
+                    family.parts = parts.split_off(parts.len() - count);
+                    families.push(family);
+                }
+                Step::FinishPart(mut part, source) => {
+                    part.families = families.split_off(families.len() - source.families.len());
+                    visit("constraints", &source.predicate);
+                    part.constraints = source.constraints.clone();
+                    parts.push(part);
+                }
+            }
+        }
+        parts.pop().expect("one root was cloned")
     }
 }
 
 impl PartialEq for CheckedGuardPart {
     #[implements("FR-356-AC-11")]
     fn eq(&self, other: &Self) -> bool {
-        let mut pending = vec![(self, other)];
-        while let Some((left, right)) = pending.pop() {
-            if left.predicate != right.predicate
-                || left.binders != right.binders
-                || left.quantifier != right.quantifier
-                || left.constraints != right.constraints
-                || left.families.len() != right.families.len()
-            {
-                return false;
-            }
-            for (left, right) in left.families.iter().zip(&right.families) {
-                if left.domain != right.domain
-                    || left.binders != right.binders
-                    || left.quantifier != right.quantifier
-                    || left.parts.len() != right.parts.len()
-                {
-                    return false;
+        self.eq_in_order(other, |_, _| {})
+    }
+}
+
+impl CheckedGuardPart {
+    fn eq_in_order(
+        &self,
+        other: &Self,
+        mut visit: impl FnMut(&'static str, &CheckedNodeId),
+    ) -> bool {
+        enum Step<'a> {
+            Part(&'a CheckedGuardPart, &'a CheckedGuardPart),
+            Family(&'a CheckedGuardFamily, &'a CheckedGuardFamily),
+            Parts(
+                std::iter::Zip<
+                    std::slice::Iter<'a, CheckedGuardPart>,
+                    std::slice::Iter<'a, CheckedGuardPart>,
+                >,
+            ),
+            Families(
+                std::iter::Zip<
+                    std::slice::Iter<'a, CheckedGuardFamily>,
+                    std::slice::Iter<'a, CheckedGuardFamily>,
+                >,
+            ),
+            Constraints(&'a CheckedGuardPart, &'a CheckedGuardPart),
+        }
+        let mut pending = vec![Step::Part(self, other)];
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Part(left, right) => {
+                    visit("predicate", &left.predicate);
+                    if left.predicate != right.predicate {
+                        return false;
+                    }
+                    visit("binders", &left.predicate);
+                    if left.binders != right.binders {
+                        return false;
+                    }
+                    visit("quantifier", &left.predicate);
+                    if left.quantifier != right.quantifier {
+                        return false;
+                    }
+                    if left.families.len() != right.families.len() {
+                        return false;
+                    }
+                    pending.push(Step::Constraints(left, right));
+                    pending.push(Step::Families(left.families.iter().zip(&right.families)));
                 }
-                pending.extend(left.parts.iter().zip(&right.parts));
+                Step::Family(left, right) => {
+                    visit("domain", &left.domain);
+                    if left.domain != right.domain {
+                        return false;
+                    }
+                    visit("binders", &left.domain);
+                    if left.binders != right.binders {
+                        return false;
+                    }
+                    visit("quantifier", &left.domain);
+                    if left.quantifier != right.quantifier {
+                        return false;
+                    }
+                    if left.parts.len() != right.parts.len() {
+                        return false;
+                    }
+                    pending.push(Step::Parts(left.parts.iter().zip(&right.parts)));
+                }
+                Step::Parts(mut rest) => {
+                    if let Some((left, right)) = rest.next() {
+                        pending.push(Step::Parts(rest));
+                        pending.push(Step::Part(left, right));
+                    }
+                }
+                Step::Families(mut rest) => {
+                    if let Some((left, right)) = rest.next() {
+                        pending.push(Step::Families(rest));
+                        pending.push(Step::Family(left, right));
+                    }
+                }
+                Step::Constraints(left, right) => {
+                    visit("constraints", &left.predicate);
+                    if left.constraints != right.constraints {
+                        return false;
+                    }
+                }
             }
         }
         true

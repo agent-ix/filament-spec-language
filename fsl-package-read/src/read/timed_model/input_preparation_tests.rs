@@ -89,7 +89,12 @@ fn guard_families_projection_preserves_exact_work_storage_and_cancellation() {
             filament_contract_model::NativeJoinChargeKind::Work => paid.work,
             filament_contract_model::NativeJoinChargeKind::Storage => paid.storage,
         };
-        assert!(u128::from(admitted) + denied.amount > u128::from(bound));
+        let (configured, measured) = match kind {
+            filament_contract_model::NativeJoinChargeKind::Work => (work, required.work),
+            filament_contract_model::NativeJoinChargeKind::Storage => (storage, required.storage),
+        };
+        assert_eq!(bound, configured);
+        assert_eq!(u128::from(admitted) + denied.amount, u128::from(measured));
     }
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Deadline);

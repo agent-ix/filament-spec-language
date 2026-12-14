@@ -676,7 +676,116 @@ mod family_tests {
     }
 
     #[test]
-    #[trace("FR-356-AC-8", "FR-356-AC-11")]
+    #[trace("FSpec-FR-322-AC-570")]
+    fn guard_families_mixed_outer_parts_have_one_prefix_and_ordered_atomic_suffix() {
+        use filament_exact::NodeTag;
+        use fsl_package_read::internal::test_support::reader_fixtures::admitted_guard_family_witness;
+        let admitted = admitted_guard_family_witness().unwrap();
+        let id = |name: &str| CheckedNodeId {
+            package: "p".into(),
+            path: vec![filament_contract_model::CheckedNodePathSegment::Name(
+                name.into(),
+            )],
+            ordinal: 0,
+        };
+        let op = id("operation");
+        let p0 = id("predicate0");
+        let p1 = id("predicate1");
+        let c0 = id("constraint0");
+        let c1 = id("constraint1");
+        let domain = id("domain");
+        let binder = id("selector");
+        let child = id("child");
+        let anchor = id("anchor");
+        let types = TimedLiteralTypes {
+            text: id("text"),
+            integer: None,
+        };
+        for family_outer in [0usize, 1] {
+            let atomic_outer = 1 - family_outer;
+            let mut parts: Vec<_> = [(p0.clone(), c0.clone()), (p1.clone(), c1.clone())]
+                .into_iter()
+                .map(|(predicate, constraint)| CheckedGuardPart {
+                    predicate,
+                    binders: Vec::new(),
+                    quantifier: None,
+                    families: Vec::new(),
+                    constraints: vec![constraint],
+                })
+                .collect();
+            parts[atomic_outer].binders = vec![binder.clone()];
+            parts[atomic_outer].quantifier = Some(CheckedGuardQuantifier::Some);
+            parts[family_outer].families = vec![CheckedGuardFamily {
+                domain: domain.clone(),
+                binders: vec![binder.clone()],
+                quantifier: CheckedGuardQuantifier::Each,
+                parts: vec![CheckedGuardPart {
+                    predicate: child.clone(),
+                    binders: Vec::new(),
+                    quantifier: None,
+                    families: Vec::new(),
+                    constraints: Vec::new(),
+                }],
+            }];
+            let mut node = admitted.resolved_graph().nodes[94].clone();
+            node.node_id = id("unrelated-original-key");
+            node.body = aggregate_term(vec![
+                binding_term("operation", reference_term(&op)),
+                binding_term("parts", aggregate_term(write_guard_parts(&parts, &types))),
+                binding_term("point_anchor", reference_term(&anchor)),
+            ]);
+            let ids = StructuralIds::default();
+            let mut keys = ids.key_reader();
+            let word = |s: &str| PathSegment::Text(s.to_owned());
+            let operand = |id: &CheckedNodeId| PathSegment::Node(ids.key_reader().key(id).unwrap());
+            let expected = fsl_semantics::check::derived_node_key(
+                "p",
+                NodeTag::TimedModel,
+                "clock_guard",
+                vec![
+                    word("operation"),
+                    operand(&op),
+                    word("parts"),
+                    word("predicate"),
+                    operand(&p0),
+                    operand(&c0),
+                    operand(&p1),
+                    operand(&c1),
+                    word("point_anchor"),
+                    operand(&anchor),
+                    word("quantifier"),
+                    word(&atomic_outer.to_string()),
+                    word("some"),
+                    word("families"),
+                    word("part"),
+                    word(&family_outer.to_string()),
+                    word("family"),
+                    word("0"),
+                    word("domain"),
+                    operand(&domain),
+                    word("binders"),
+                    operand(&binder),
+                    word("quantifier"),
+                    word("each"),
+                    word("parts"),
+                    word("part"),
+                    word("0"),
+                    word("predicate"),
+                    operand(&child),
+                    word("constraints"),
+                    word("end_part"),
+                    word("end_family"),
+                ],
+                fsl_semantics::check::timed_node_ordinal("clock_guard", 0),
+            )
+            .unwrap();
+            let actual = super::super::timed_model_node_id(&ids, &mut keys, &node).unwrap();
+            assert_eq!(keys.key(&actual).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    #[trace("FR-356-AC-14", "FSpec-FR-322-AC-570")]
     fn guard_families_deep_writer_and_identity_use_heap_walks() {
         std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
             let node = CheckedNodeId { package: "p".into(), path: vec![filament_contract_model::CheckedNodePathSegment::Name("n".into())], ordinal: 0 };
@@ -692,6 +801,15 @@ mod family_tests {
             let mut keys = ids.key_reader();
             let mut operands = Vec::new();
             assert!(super::super::scoped_guard_operands(&mut keys, &body, &mut operands).unwrap());
+            let text = |value: &str| PathSegment::Text(value.to_owned());
+            let reference = PathSegment::Node(ids.key_reader().key(&node).unwrap());
+            let mut expected = vec![text("operation"), reference.clone(), text("parts"), text("predicate"), reference.clone(), text("families"), text("part"), text("0")];
+            for depth in 0..100_000 {
+                expected.extend([text("family"), text("0"), text("domain"), reference.clone(), text("binders"), reference.clone(), text("quantifier"), text("each"), text("parts"), text("part"), text("0"), text("predicate"), reference.clone(), text("constraints")]);
+                if depth != 99_999 { expected.push(text("families")); }
+            }
+            for _ in 0..100_000 { expected.extend([text("end_part"), text("end_family")]); }
+            assert_eq!(operands, expected, "complete deep key operands, including every index and terminator");
             assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_family")).count(), 100_000);
             assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_part")).count(), 100_000);
             crate::term_scan::deep::dismantle(body);

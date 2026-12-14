@@ -32,6 +32,7 @@ fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
             .join("guard-family-vectors.json"),
     );
     let mut qualified = 0;
+    let mut child_zero_keys = std::collections::BTreeSet::new();
     for case in vectors["reader_cases"]
         .as_array()
         .unwrap()
@@ -55,9 +56,29 @@ fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
         )
         .unwrap();
         assert_timed_reference_correspondence(&admitted, &reread);
+        if matches!(
+            case["id"].as_str(),
+            Some("GF-R18" | "GF-R19" | "GF-R20" | "GF-R21")
+        ) {
+            let key = crate::wire_id::WireGraph::new(
+                reread
+                    .resolved_graph()
+                    .nodes
+                    .iter()
+                    .map(|node| &node.node_id),
+            )
+            .unwrap()
+            .key(&reread.resolved_graph().nodes[94].node_id)
+            .unwrap();
+            assert!(
+                child_zero_keys.insert(key),
+                "each family's nested child-zero quantifier changes the complete key"
+            );
+        }
         qualified += 1;
     }
     assert_eq!(qualified, 9);
+    assert_eq!(child_zero_keys.len(), 4);
 }
 
 #[test]
@@ -171,6 +192,20 @@ fn assert_timed_reference_correspondence(
         .collect();
     let keys = crate::wire_id::WireGraph::new(written.iter().map(|node| &node.node_id)).unwrap();
     for (index, (old, new)) in original.iter().zip(written).enumerate() {
+        if old.semantic_form.as_ref() == "clock_guard"
+            && old.node_id.path.iter().any(|segment| matches!(segment,
+                filament_contract_model::CheckedNodePathSegment::Name(name) if name.as_ref() == "families"))
+        {
+            // The publisher's complete key is the independent oracle. Only
+            // operand references may follow the writer's node rekeying.
+            let mut expected_key = old.node_id.clone();
+            for segment in &mut expected_key.path {
+                if let filament_contract_model::CheckedNodePathSegment::Node(operand) = segment {
+                    *operand = std::sync::Arc::new(renames.get(operand.as_ref()).unwrap().clone());
+                }
+            }
+            assert_eq!(expected_key, new.node_id, "complete authored scoped key at node {index}");
+        }
         assert_eq!(
             (&old.node_tag, &old.semantic_form),
             (&new.node_tag, &new.semantic_form)

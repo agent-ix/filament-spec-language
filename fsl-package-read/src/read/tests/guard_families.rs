@@ -350,7 +350,12 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
                     NativeJoinChargeKind::Work => paid.work,
                     NativeJoinChargeKind::Storage => paid.storage,
                 };
-                assert!(u128::from(admitted) + denied.amount > u128::from(bound));
+                let (configured, measured) = match kind {
+                    NativeJoinChargeKind::Work => (work, required.work),
+                    NativeJoinChargeKind::Storage => (storage, required.storage),
+                };
+                assert_eq!(bound, configured);
+                assert_eq!(u128::from(admitted) + denied.amount, u128::from(measured));
             }
         }
         checked += 1;
@@ -386,7 +391,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
 }
 
 #[test]
-#[trace("FR-356-AC-8", "FR-356-AC-11")]
+#[trace("FR-356-AC-14")]
 fn guard_families_deep_clone_compare_debug_and_drop_use_heap_walks() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)

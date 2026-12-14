@@ -6987,9 +6987,10 @@ fn scoped_guard_operands(
         word("operation"),
         operand(keys, bound(body, "operation")?)?,
         word("parts"),
+        word("predicate"),
     ]);
     for part in parts {
-        operands.extend([word("predicate"), operand(keys, bound(part, "predicate")?)?]);
+        operands.push(operand(keys, bound(part, "predicate")?)?);
         for constraint in members(part)?
             .iter()
             .filter(|term| matches!(term, CheckedTerm::Reference { .. }))
