@@ -846,7 +846,7 @@ struct Subject {
 }
 
 struct Context<'a> {
-    ordinary_operations: Option<crate::OperationIdentities>,
+    ordinary_operations: Option<crate::written_operation::OperationIdentities>,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
     meter: filament_exact::Meter,
@@ -2869,6 +2869,7 @@ fn check_mdp(
 /// FR-412-AC-27: a refutation document's component policy rows are the
 /// witness scheduler's rows (and a terminal stutter at a state with none), one
 /// per state of the component.
+#[implements("FSpec-FR-412-AC-27", "FR-201-AC-92")]
 fn policy_matches_scheduler(
     document: &LongRunProbabilityDocument,
     scheduler: &[(ProbabilityProductKey, LongRunPolicyChoice)],

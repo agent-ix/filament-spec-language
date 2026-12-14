@@ -88,10 +88,15 @@ pub(super) fn restore(
         let mut texts = Vec::new();
         for text in system.operation_identity_texts() {
             cx.work(1)?;
-            cx.reserve(text.len().saturating_add(std::mem::size_of::<&str>()))?;
+            cx.reserve(
+                text.len()
+                    .saturating_mul(2)
+                    .saturating_add(std::mem::size_of::<(&str, String, Option<String>)>()),
+            )?;
             texts.push(text);
         }
-        cx.ordinary_operations = Some(crate::OperationIdentities::from_identity_texts(texts));
+        cx.ordinary_operations =
+            Some(crate::written_operation::OperationIdentities::from_identity_texts(texts));
     }
     let mut action = |action: &crate::ProductAction| {
         cx.work(1)?;
@@ -111,7 +116,12 @@ pub(super) fn restore(
         let bytes = transition
             .canonical_bytes(limits)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
-        cx.reserve(bytes.len())?;
+        cx.reserve(
+            bytes
+                .len()
+                .saturating_mul(2)
+                .saturating_add(std::mem::size_of::<crate::Schedule>()),
+        )?;
         crate::Schedule::read_transition(&bytes, limits)
             .map(crate::ProductAction::Identity)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))

@@ -482,6 +482,42 @@ fn scalar_zero_pair_native_policy_wire_matches_the_owned_schema() {
         &serde_json::from_slice(&bytes).unwrap(),
         "native scalar weighted certificate",
     );
+    let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let choice = &encoded["components"][0]["policy"][0]["choice"];
+    assert_eq!(choice["type"], "transition");
+    assert!(choice["operation"]
+        .as_str()
+        .unwrap()
+        .starts_with("ix://test/scalar-zero-pairs/Node/"));
+    assert_eq!(choice["receiver"]["identity"], "hex'73'");
+    let identity = claim_identity(world.claim("Min")).unwrap();
+    for incorrect in ["native-body", "unknown-operation", "untyped-receiver"] {
+        let mut changed = encoded.clone();
+        let choice = &mut changed["components"][0]["policy"][0]["choice"];
+        match incorrect {
+            "native-body" => *choice = serde_json::json!(["identity", []]),
+            "unknown-operation" => {
+                choice["operation"] = serde_json::json!("ix://unknown/operation")
+            }
+            _ => choice["receiver"]["identity"] = serde_json::json!("s"),
+        }
+        let checked = world
+            .checker()
+            .check_document_as(
+                world.package.checked().probabilistic_model().claims(),
+                &identity,
+                &serde_json::to_vec(&changed).unwrap(),
+                CertificateRole::Claim,
+                limits(),
+                &Cancel::new(),
+            )
+            .unwrap();
+        assert!(
+            matches!(checked, ExactProbabilityCertificateCheck::Rejected(ref r)
+            if r.rule == ProbabilityCertificateRule::Malformed && r.at == ProbabilityCertificateLocus::Member("policy")),
+            "{incorrect}: {checked:?}"
+        );
+    }
 }
 
 #[trace(
