@@ -572,8 +572,8 @@ fn items_program_syntax_error_refuses_without_an_items_document() {
     );
 }
 
-/// FR-651-AC-5: a declaration-resolution failure is settled as a request
-/// refusal and never becomes an item result.
+/// FR-651-AC-5: a check refusal is the whole request's refusal at its
+/// refusing stage and never becomes an item result.
 #[test]
 #[trace("TC-1712", "FR-651-AC-5")]
 fn items_compile_refusal_has_no_items_document() {
@@ -593,9 +593,8 @@ fn items_compile_refusal_has_no_items_document() {
     assert_eq!(output.status.code(), Some(20), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let refusal: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(refusal["stage"], "request", "{refusal}");
-    assert_eq!(refusal["code"], "invalid-request", "{refusal}");
-    assert!(refusal.to_string().contains("compilation"), "{refusal}");
+    assert_eq!(refusal["stage"], "check", "{refusal}");
+    assert_eq!(refusal["code"], "ill_typed", "{refusal}");
 }
 
 /// FR-651: a program that fails checking refuses the whole request at its
