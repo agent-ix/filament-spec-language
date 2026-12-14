@@ -16,7 +16,7 @@ fn read_raw(envelope: &Value) -> Read {
 }
 
 fn dense_failure(
-    admitted: &CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackageV2,
     state: &fsl_semantics::model::state::StateModel,
 ) -> crate::BareTimedModelFailure {
     let cancel = filament_exact::Cancel::new();

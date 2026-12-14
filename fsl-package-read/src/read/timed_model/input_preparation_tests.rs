@@ -97,8 +97,11 @@ fn guard_families_projection_preserves_exact_work_storage_and_cancellation() {
     assert!(matches!(
         project(&mut budget, &cancelled),
         Err(TimedModelReadFailure::Stopped(
-            InputPreparationStop::Cancelled(CancelCause::Deadline)
+            InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+                cause: CancelCause::Deadline, locus: actual_locus,
+            })
         ))
+        if actual_locus == locus()
     ));
     assert_eq!(
         budget.consumed(),
