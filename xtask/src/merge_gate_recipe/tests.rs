@@ -1816,8 +1816,8 @@ fn preflight_output_is_stable_and_builds_once_per_package() {
             "cargo test --locked -p fsl-analyze --test it -- beta\n",
             "cargo test --locked -p fsl-command --test it -- command\n",
             "cargo fmt --all -- --check\n",
-            "cargo run --locked -p xtask -- string-edge\n",
-            "cargo run --locked -p xtask -- canonical-types\n",
+            "cargo run --locked -p arch-lint -- string-edge --fsl .\n",
+            "cargo run --locked -p arch-lint -- canonical-types --fsl .\n",
             "cargo check --locked --workspace --all-targets\n",
         )
     );
@@ -1907,8 +1907,8 @@ fn local_module_without_tests_keeps_its_preflight_note() {
             "OVERLAP: none\n",
             "VERDICT: ACCEPT (recipe paths do not overlap main changes)\n",
             "cargo fmt --all -- --check\n",
-            "cargo run --locked -p xtask -- string-edge\n",
-            "cargo run --locked -p xtask -- canonical-types\n",
+            "cargo run --locked -p arch-lint -- string-edge --fsl .\n",
+            "cargo run --locked -p arch-lint -- canonical-types --fsl .\n",
             "NOTE: no named tests match the local module filter Some(\"missing_local_module::\") in fsl-analyze\n",
             "cargo check --locked --workspace --all-targets\n",
         )
@@ -2432,8 +2432,8 @@ fn non_crate_changes_emit_static_checks_and_final_workspace_check() {
             .collect::<Vec<_>>(),
         [
             "cargo fmt --all -- --check",
-            "cargo run --locked -p xtask -- string-edge",
-            "cargo run --locked -p xtask -- canonical-types",
+            "cargo run --locked -p arch-lint -- string-edge --fsl .",
+            "cargo run --locked -p arch-lint -- canonical-types --fsl .",
             "cargo check --locked --workspace --all-targets"
         ]
     );

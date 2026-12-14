@@ -8,7 +8,13 @@
     "capability_table": {"from":"regex","path":"fsl-semantics-library/src/library/bundle.rs","pattern":"(?s)const COMPLETE_CAPABILITY_FAMILIES(.*?)\\];"},
     "capability_codes": {"from":"expr","value":"findall(capability_table, '\\(\"([A-Z]+)\",\\s*\\d+\\)')"},
     "capability_counts": {"from":"expr","value":"findall(capability_table, '\\(\"[A-Z]+\",\\s*(\\d+)\\)')"},
-    "capability_total": {"from":"expr","value":"sum(capability_counts)"}
+    "capability_total": {"from":"expr","value":"sum(capability_counts)"},
+    "workspace_members": {"from":"regex","path":"Cargo.toml","pattern":"(?m)^members = \\[(.*)\\]$"},
+    "semantics_members": {"from":"expr","value":"findall(workspace_members, '\"fsl-semantics-([a-z]+)\"')"},
+    "package_members": {"from":"expr","value":"findall(workspace_members, '\"fsl-package-([a-z]+)\"')"},
+    "replay_members": {"from":"expr","value":"findall(workspace_members, '\"fsl-replay-([a-z-]+)\"')"},
+    "engine_members": {"from":"expr","value":"drop(findall(workspace_members, '\"fsl-engine-([a-z]+)\"'), '^kernel$')"},
+    "layers_members_check": {"from":"expr","value":"ensure(len(semantics_members) == 4 and len(package_members) == 3 and len(replay_members) == 8 and len(engine_members) == 7 and contains(findall(workspace_members, '\"([^\"]+)\"'), 'fsl-engine-kernel'), 'layers figure: workspace members changed; redraw it')"}
   },
   "figures": [
     {
@@ -147,24 +153,63 @@
     {"id":"ecosystem","construct":{"name":"ecosystem","here":"filament-spec-language"}},
     {
       "id": "layers",
-      "width": 980, "height": 420,
+      "width": 980, "height": 960,
       "let": {
-        "bands": [
-          {"b":"COMMAND LINE","r":"logic","c":[["fsl-replay","replay counterexamples"],["fsl-analyze","model checking"],["filament-driver","the command line"]]},
-          {"b":"EXECUTE","r":"logic","c":[["fsl-eval","reference evaluator"],["fsl-route","backend routing"]]},
-          {"b":"PACKAGE","r":"model","c":[["fsl-package","checked-package/v2"]]},
-          {"b":"CHECK","r":"logic","c":[["fsl-semantics","names · types · definedness"]]},
-          {"b":"PARSE","r":"logic","c":[["fsl-forms","parsed forms"],["fsl-cst","syntax tree · formatter"],["fsl-source","Markdown intake (optional)"]]},
-          {"b":"FOUNDATION","r":"logic","c":[["fsl-foundation","identity · diagnostics"]]},
-          {"b":"SHARED","r":"ink","c":[["filament-exact","exact values"],["filament-semantic-value","semantic values"],["filament-walk","heap-stack walker"],["filament-canonical","canonical JSON"]]}
+        "replay_ranks": [0, 1, 2, 3, 4, 4, 5, 6],
+        "products_top": [["fsl-command","the fsl verbs library"],["fsl-export","TLA+ and Lean export"],["fsl-inspect","package and result views"],["fsl-qualification","qualification APIs"]],
+        "products_low": [["fsl-hybrid-reference","reference hybrid provider"],["fsl-jit","Cranelift JIT backend"],["fsl-model-intake","model document adapter"]],
+        "single": [
+          {"l":"A1","y":236,"r":"logic","c":[["fsl-monitor","runtime monitor engine"]]},
+          {"l":"A0","y":290,"r":"logic","c":[["fsl-engine-kernel","shared engine machinery"]]},
+          {"l":"5","y":494,"r":"logic","c":[["fsl-eval-kernel","source-free evaluation kernels"],["fsl-eval","reference evaluator · simulation"]]},
+          {"l":"R","y":548,"r":"logic","c":[["fsl-route","capability-backend registry and router"]]},
+          {"l":"I3","y":750,"r":"code","c":[["fsl-source","Markdown intake (optional)"]]},
+          {"l":"2","y":804,"r":"logic","c":[["fsl-forms","parsed, unchecked forms"]]},
+          {"l":"1","y":858,"r":"logic","c":[["fsl-cst","lossless syntax tree · parser · formatter"]]},
+          {"l":"F","y":912,"r":"logic","c":[["fsl-foundation","source identity · source maps · diagnostics"]]}
+        ],
+        "families": [
+          {"l":"4","y":602,"r":"model","f":"fsl-package","s":"facade · package bytes","m":"=package_members"},
+          {"l":"3","y":676,"r":"logic","f":"fsl-semantics","s":"facade · checked graph","m":"=semantics_members"}
         ]
       },
-      "label": "The FSL workspace in layers, bottom to top: the shared no_std libraries filament-exact, filament-semantic-value, filament-walk and filament-canonical; fsl-foundation; fsl-cst; fsl-forms; fsl-semantics; fsl-package; then fsl-eval and fsl-route; and at the top fsl-replay, fsl-analyze and the filament-driver command line.",
+      "label": "The FSL workspace in layers, bottom to top: fsl-foundation, fsl-cst, fsl-forms, the optional Markdown intake fsl-source, the fsl-semantics facade over its value, model, library and check crates, the fsl-package facade over its base, read and write crates, fsl-route, fsl-eval-kernel and fsl-eval, and the fsl-replay facade over its eight ranked crates form the qualified core. Above it sit the engines (fsl-engine-kernel, fsl-monitor, the seven fsl-engine crates and fsl-analyze) and the products fsl-hybrid-reference, fsl-jit, fsl-model-intake, fsl-inspect, fsl-export, fsl-command and fsl-qualification.",
       "items": [
-        {"k":"repeat","over":"bands","let":{"y":"=i * 60","n":"=len(row.c)","w":"=(980 - 130 - 12 * (len(row.c) - 1)) / len(row.c)"},"items":[
-          {"k":"text","at":[0,"=y + 30"],"text":"=row.b","role":"muted","size":12},
+        {"k":"text","at":[0,58],"text":"PRODUCTS","role":"muted","size":12},
+        {"k":"repeat","over":"products_top","as":"crate","index":"j","items":[
+          {"k":"box","at":["=80 + j * 228",0,216,46],"role":"ink","title":"=crate[0]","subs":["=crate[1]"]}
+        ]},
+        {"k":"repeat","over":"products_low","as":"crate","index":"j","items":[
+          {"k":"box","at":["=80 + j * 304",54,292,46],"role":"ink","title":"=crate[0]","subs":["=crate[1]"]}
+        ]},
+        {"k":"text","at":[0,136],"text":"A","role":"muted","size":12},
+        {"k":"box","at":[80,108,900,46],"role":"logic","title":"fsl-analyze","subs":["analysis entry points over the engines below"]},
+        {"k":"text","at":[0,200],"text":"A2","role":"muted","size":12},
+        {"k":"rect","at":[80,162,900,66],"role":"faint","rx":8},
+        {"k":"text","at":[92,177],"text":"fsl-engine-*","role":"muted","font":"mono","size":11},
+        {"k":"repeat","over":"engine_members","as":"m","index":"j","items":[
+          {"k":"box","at":["=round(90 + j * 126.5)",182,118,38],"role":"logic","title":"=m"}
+        ]},
+        {"k":"repeat","over":"single","items":[
+          {"k":"text","at":[0,"=row.y + 28"],"text":"=row.l","role":"muted","size":12},
           {"k":"repeat","over":"=row.c","as":"crate","index":"j","items":[
-            {"k":"box","at":["=round(130 + j * (w + 12))","=y","=round(w)",50],"role":"=row.r","title":"=crate[0]","subs":["=crate[1]"],"dashed":"=crate[0] == 'fsl-source'"}
+            {"k":"box","at":["=round(80 + j * (900 + 12) / len(row.c))","=row.y","=round((900 - 12 * (len(row.c) - 1)) / len(row.c))",46],"role":"=row.r","title":"=crate[0]","subs":["=crate[1]"],"dashed":"=crate[0] == 'fsl-source'"}
+          ]}
+        ]},
+        {"k":"line","points":[[0,358],[980,358]],"role":"faint","dashed":true,"arrow":false},
+        {"k":"text","at":[980,352],"text":"qualified core below","role":"muted","size":11,"anchor":"end"},
+        {"k":"text","at":[0,430],"text":"6","role":"muted","size":12},
+        {"k":"rect","at":[80,366,900,120],"role":"faint","rx":8},
+        {"k":"box","at":[90,376,200,100],"role":"evidence","title":"fsl-replay","subs":["facade","compile · replay"]},
+        {"k":"repeat","over":"=range(8)","as":"k","items":[
+          {"k":"box","at":["=round(300 + (k % 4) * 169)","=if(k < 4, 430, 376)",161,46],"role":"evidence","title":"=replay_members[k]","subs":["rank {replay_ranks[k]}"]}
+        ]},
+        {"k":"repeat","over":"families","as":"fam","items":[
+          {"k":"text","at":[0,"=fam.y + 38"],"text":"=fam.l","role":"muted","size":12},
+          {"k":"rect","at":[80,"=fam.y",900,66],"role":"faint","rx":8},
+          {"k":"box","at":[90,"=fam.y + 10",200,46],"role":"=fam.r","title":"=fam.f","subs":["=fam.s"]},
+          {"k":"repeat","over":"=fam.m","as":"m","index":"j","items":[
+            {"k":"box","at":["=round(300 + j * (670 + 8) / len(fam.m))","=fam.y + 10","=round((670 - 8 * (len(fam.m) - 1)) / len(fam.m))",46],"role":"=fam.r","title":"=m","subs":["rank {j}"]}
           ]}
         ]}
       ]
