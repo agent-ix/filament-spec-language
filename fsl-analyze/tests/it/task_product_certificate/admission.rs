@@ -50,7 +50,7 @@ fn certificate_for_selection(world: &World, finite: bool) -> Certificate {
     certificate
 }
 
-#[trace("FR-249-AC-6", "FR-249-AC-7", "FR-249-AC-18")]
+#[trace("FR-249-AC-18")]
 #[test]
 fn a_foreign_model_alias_cannot_hide_every_task_release() {
     for mixed in [false, true] {
@@ -70,7 +70,7 @@ fn a_foreign_model_alias_cannot_hide_every_task_release() {
     }
 }
 
-#[trace("FR-249-AC-13", "FR-249-AC-18")]
+#[trace("FR-249-AC-18")]
 #[test]
 fn an_unrelated_model_mode_switch_is_outside_the_selected_product() {
     let no_switch = mode_product(None);
@@ -143,7 +143,7 @@ fn mode_product(binding: Option<&str>) -> World {
     )
 }
 
-#[trace("FR-249-AC-7", "FR-249-AC-13", "FR-249-AC-18")]
+#[trace("FR-249-AC-18")]
 #[test]
 fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() {
     for mode in [false, true] {
@@ -253,7 +253,7 @@ fn a_complete_product_certificate_accepts_same_identity_release_aliases() {
     }
 }
 
-#[trace("FR-249-AC-6", "FR-249-AC-7", "FR-249-AC-18")]
+#[trace("FR-249-AC-6", "FR-249-AC-18")]
 #[test]
 fn a_wrong_model_no_release_producer_certificate_is_refused_at_checker_admission() {
     let doc = document(&[], &[("fire", &["phase"])]);
