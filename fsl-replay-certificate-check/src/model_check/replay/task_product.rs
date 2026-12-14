@@ -28,13 +28,14 @@ pub fn replay_task_product_counterexample(
     claim: &OccurrenceKey,
     max_clocks: NonZeroU64,
     payload: &TemporalCounterexample<TaskProductTransition>,
+    resources: &mut crate::certificate::zone_certificate::TaskReplayResources<'_>,
 ) -> Result<ModelTraceSettlement, TaskProductTraceReplayRefusal> {
+    replay_task_product_trace(subject, claim, max_clocks, payload, resources)?;
     let Some(miss) = decisive_miss(payload) else {
         return Ok(ModelTraceSettlement::Inconclusive(disagreement(
             Category::Success,
         )));
     };
-    replay_task_product_trace(subject, claim, max_clocks, payload)?;
     Ok(ModelTraceSettlement::Reproduced {
         value: ModelTraceValue::Truth(false),
         trace_position: u64::try_from(miss).ok(),

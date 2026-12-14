@@ -2044,6 +2044,12 @@ fn retention_invariant_document(operation: Operation, message: String) -> Outcom
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// Independent concrete task replay retained its original native refusal.
+    #[error(transparent)]
+    TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
+    /// Automatic task counterexample readmission refused its native wire.
+    #[error(transparent)]
+    TaskCounterexampleWire(Box<fsl_replay::TemporalCounterexampleReadRefusal>),
     /// The originating request's output owner refused provider query, model,
     /// or result preparation; preserve the original funding fields.
     #[error("external provider output admission refused: {0:?}")]
@@ -2491,6 +2497,25 @@ impl AnalyzeRefusal {
     #[implements("FSpec-FR-331-AC-87")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
+            Self::TaskReplay(error) => {
+                use fsl_replay::outcome::TaskProductTraceReplayRefusal as Replay;
+                use fsl_replay::TaskReplayResourceRefusal as Resource;
+                let code = match error.as_ref() {
+                    Replay::Resources(Resource::Cancelled(_)) => fsl_foundation::Code::Cancelled,
+                    Replay::Resources(Resource::Accounting(_)) => fsl_foundation::Code::StageLimitExceeded,
+                    Replay::Resources(Resource::Allocation | Resource::SizeOverflow) => fsl_foundation::Code::ResourceExhausted,
+                    Replay::Resources(Resource::Fault(_) | Resource::CancellationHandle) => fsl_foundation::Code::RuntimeInvariant,
+                    Replay::Resources(Resource::Identity(_)) | Replay::TaskKey(_) | Replay::StateKey(_) => fsl_foundation::Code::InvalidRuntimeInput,
+                    Replay::Claim | Replay::Admission(_) | Replay::Timed(_) | Replay::Plan(_) | Replay::Lowering(_) | Replay::TraceAlphabet { .. } | Replay::MissingDelay { .. } | Replay::Product(_) | Replay::InvalidRuntimeInput { .. } => fsl_foundation::Code::InvalidRuntimeInput,
+                };
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string())])
+            }
+            Self::TaskCounterexampleWire(error) => {
+                let code = fsl_foundation::Code::InvalidRuntimeInput;
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string())])
+            }
             Self::ProtocolComparison(refusal) => {
                 let native = OutcomeDocument::from_replay_refusal(refusal);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
@@ -3556,6 +3581,10 @@ impl EngineReport {
 
 /// The FR-281 "Engine refusals" table's rows.
 pub(crate) enum Refusal {
+    /// Original independent task replay failure, retained through readmission.
+    TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
+    /// Original typed task counterexample wire refusal.
+    TaskCounterexampleWire(Box<fsl_replay::TemporalCounterexampleReadRefusal>),
     /// Transport an actual replay byte materialization failure without a terminal stand-in.
     ReplayMaterialization(Box<fsl_replay::ReplayRefusal>),
     /// Canonical identity resource refusal, preserved through provider settlement.
@@ -6573,6 +6602,8 @@ fn settle(
                 Refusal::ReferenceOutput(error) => {
                     settle_reference_output_error(index, backend, error)
                 }
+                Refusal::TaskReplay(error) => return Err(AnalyzeRefusal::TaskReplay(error)),
+                Refusal::TaskCounterexampleWire(error) => return Err(AnalyzeRefusal::TaskCounterexampleWire(error)),
                 Refusal::ReplayMaterialization(original) => {
                     return Err(AnalyzeRefusal::ReplayMaterialization(original))
                 }

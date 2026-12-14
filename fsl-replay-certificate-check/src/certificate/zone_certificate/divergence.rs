@@ -163,10 +163,103 @@ impl<O> Checker<'_, '_, O> {
                 *node == at && self.timed.tick_period().is_some() && self.idles(at)?
             }
             super::DivergentTarget::Cycle(cycle) => {
-                self.advancing_cycle(at, cycle)? && self.repeats(cycle, &zone)?
+                self.advancing_cycle(at, cycle)? && self.recurrent_cycle(cycle, &zone)?
             }
         };
         Ok(if holds { Ok(()) } else { Err(at) })
+    }
+
+    /// At a cycle boundary, recurrent progress is a greatest fixed point of
+    /// finite, nonempty sequences of whole laps. A fresh observer measures
+    /// their total delay; it is reset only after at least one scaled unit.
+    /// Neither idling without a lap nor an escape outside the named cycle
+    /// can satisfy this obligation.
+    pub(super) fn recurrent_cycle(&self, cycle: &[usize], reached: &Zone) -> Step<bool, O> {
+        if self.timed.tick_period().is_some() {
+            return self.repeats(cycle, reached);
+        }
+        let Some(&first) = cycle.first() else {
+            return Ok(false);
+        };
+        let start = self.state(self.certificate.edges[first].from)?;
+        let invariants = self.invariants(start)?;
+        let observer = self.dim();
+        let mut universe = Zone::universe(observer);
+        self.constrain(&mut universe, &invariants)?;
+        let mut outer = Federation(vec![universe]);
+        loop {
+            self.charge(1)?;
+            // Reset only the observer at the recurrent boundary. Model
+            // valuations stay in outer and may drift on every lap.
+            let mut goals = Vec::new();
+            for zone in &outer.0 {
+                self.charge(1)?;
+                let mut goal = super::extend_with_zero_observer(zone)?;
+                goal.free(observer)?;
+                goal.constrain(0, observer, &self.certificate.scale.neg(), false)?;
+                goals.push(goal);
+            }
+            let mut inner = Federation::default();
+            let mut frontier = goals;
+            loop {
+                self.charge(1)?;
+                let mut next = Vec::new();
+                for mut back in frontier {
+                    self.charge(u64::try_from(cycle.len()).unwrap_or(u64::MAX))?;
+                    for &edge in cycle.iter().rev() {
+                        back = self.pre(edge, &back)?;
+                        if back.is_empty() {
+                            break;
+                        }
+                    }
+                    self.constrain(&mut back, &invariants)?;
+                    if self.elapses(start)? && !back.is_empty() {
+                        back.down();
+                        self.constrain(&mut back, &invariants)?;
+                    }
+                    self.charge(u64::try_from(inner.0.len()).unwrap_or(u64::MAX))?;
+                    if inner.add(back.clone())? {
+                        next.push(back);
+                    }
+                }
+                if next.is_empty() {
+                    break;
+                }
+                frontier = next;
+            }
+            let mut held = Federation::default();
+            for mut zone in inner.0 {
+                self.charge(1)?;
+                zone.constrain(observer, 0, &Integer::zero(), false)?;
+                zone.constrain(0, observer, &Integer::zero(), false)?;
+                if zone.is_empty() {
+                    continue;
+                }
+                let mut projected = Zone::universe(observer);
+                for i in 0..observer {
+                    for j in 0..observer {
+                        if let Some((value, strict)) = zone.bound(i, j)? {
+                            projected.constrain(i, j, &value, strict)?;
+                        }
+                    }
+                }
+                held.add(projected)?;
+            }
+            self.charge(
+                u64::try_from(held.0.len().saturating_mul(outer.0.len())).unwrap_or(u64::MAX),
+            )?;
+            if held.covers_all(&outer)? {
+                for zone in held.0 {
+                    let mut common = zone;
+                    super::intersect(&mut common, reached)?;
+                    if !common.is_empty() {
+                        return Ok(true);
+                    }
+                }
+                return Ok(false);
+            }
+            outer = held;
+        }
     }
 
     /// The valuations of each model state the certificate reaches with a

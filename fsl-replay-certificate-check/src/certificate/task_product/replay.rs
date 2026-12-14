@@ -8,9 +8,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
-use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
 use crate::outcome::counterexample::Spelling;
 use crate::TaskProductTransition;
+use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
 
 /// Why a typed task-product counterexample could not be replayed against its
 /// rebuilt product.
@@ -68,34 +68,32 @@ pub enum TaskProductTraceReplayRefusal {
     },
 }
 
-/// Replay a typed temporal trace against a rebuilt task product.
+/// Replay a typed temporal trace with the caller's existing resource scope.
+/// The independent task executor reconstructs every selected binding and
+/// compares the recorded state keys. The producer's task plan is never read.
 ///
-/// The transition alphabet is checked before product expansion. Every delay,
-/// enabled transition, post-state key and positive-time lasso closure is then
-/// checked by the product's FR-237 replay path.
-#[allow(private_bounds)] // Only FR-364 subject transitions with canonical spelling are accepted.
+/// # Errors
+/// Retains native admission, resource, binding, step and continuation refusals.
+#[allow(private_bounds)]
 #[implements("FR-1051-AC-4", "FR-237-AC-11", "FR-237-AC-12")]
 pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     subject: &CheckedSubject<'_>,
     claim: &OccurrenceKey,
     max_clocks: std::num::NonZeroU64,
     counterexample: &TemporalCounterexample<T>,
+    resources: &mut crate::certificate::zone_certificate::TaskReplayResources<'_>,
 ) -> Result<(), TaskProductTraceReplayRefusal> {
+    use crate::certificate::resources::Scope;
+    use TaskProductTraceReplayRefusal as Refused;
+    let scope = Scope::borrow(resources).map_err(Refused::Resources)?;
+    scope.work(1).map_err(Refused::Resources)?;
     if TypeId::of::<T>() != TypeId::of::<TaskProductTransition>() {
-        return Err(TaskProductTraceReplayRefusal::TraceAlphabet {
+        return Err(Refused::TraceAlphabet {
             pointer: "/prefix/0/transition/type".to_owned(),
         });
     }
-    // The task alphabet has no `closure-stutter` step (FSpec FR-364): a
-    // listed one is refused at its `/transition/type`, before the product
-    // expands.
-    if let Some(step) = counterexample.closure_stutters.first() {
-        return Err(TaskProductTraceReplayRefusal::TraceAlphabet {
-            pointer: format!("{}/transition/type", step.site.pointer()),
-        });
-    }
     let SubjectPackage::Source { package, .. } = subject.package else {
-        return Err(TaskProductTraceReplayRefusal::Claim);
+        return Err(Refused::Claim);
     };
     let tasks = package.checked().task_sets();
     let checked_claim = tasks
@@ -108,72 +106,85 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
                     filament_checked::model::task::ScheduleClaim::Schedulable(_)
                 )
         })
-        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
-    let task_set = tasks
-        .task_set_of(checked_claim)
-        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
-    let mut releases = tasks
+        .ok_or(Refused::Claim)?;
+    let task_set = tasks.task_set_of(checked_claim).ok_or(Refused::Claim)?;
+    let first = tasks
         .releases()
         .iter()
-        .filter(|release| release.task_set() == task_set.name());
-    let first = releases
-        .next()
-        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
-    let model = first.operation().model();
-    let package_identity = &first.operation().key().package;
-    if releases.any(|release| {
-        release.operation().model() != model
-            || &release.operation().key().package != package_identity
-    }) {
-        return Err(TaskProductTraceReplayRefusal::Claim);
-    }
+        .find(|release| release.task_set() == task_set.name())
+        .ok_or(Refused::Claim)?;
     let system = fsl_eval::simulation::model::ModelSystem::new(
         crate::certificate::subject::subject_simulation(subject),
     )?
-    .with_proof_bounds(&subject.proof_bounds);
+    .with_proof_bounds(&subject.proof_bounds)
+    .with_identity_limits(scope.identity());
     let timed = fsl_eval::simulation::model::TimedSystem::in_package_with_max_clocks(
         &system,
-        model,
-        package_identity,
+        first.operation().model(),
+        &first.operation().key().package,
         max_clocks,
     )?;
-    let product = fsl_eval::simulation::model::TaskProductSystem::new(timed, checked_claim.name())?;
-    let mut steps = Vec::with_capacity(counterexample.prefix.len());
+    let mut steps = Vec::new();
+    let mut keys = Vec::new();
+    let count = counterexample
+        .prefix
+        .len()
+        .checked_add(1)
+        .ok_or(Refused::Resources(
+            crate::certificate::zone_certificate::TaskReplayResourceRefusal::SizeOverflow,
+        ))?;
+    let bytes = count
+        .checked_mul(
+            size_of::<fsl_eval::simulation::model::TaskProductTraceStep>()
+                + size_of::<&fsl_eval::simulation::StateKey>(),
+        )
+        .ok_or(Refused::Resources(
+            crate::certificate::zone_certificate::TaskReplayResourceRefusal::SizeOverflow,
+        ))?;
+    scope.retain(bytes).map_err(Refused::Resources)?;
+    steps.try_reserve_exact(count).map_err(|_| {
+        Refused::Resources(
+            crate::certificate::zone_certificate::TaskReplayResourceRefusal::Allocation,
+        )
+    })?;
+    keys.try_reserve_exact(count).map_err(|_| {
+        Refused::Resources(
+            crate::certificate::zone_certificate::TaskReplayResourceRefusal::Allocation,
+        )
+    })?;
     for (index, step) in counterexample.prefix.iter().enumerate() {
-        let Some(delay) = step.delay.clone() else {
-            return Err(TaskProductTraceReplayRefusal::MissingDelay {
-                pointer: format!("/prefix/{index}/delay"),
-            });
-        };
-        let Some(transition) = (&step.transition as &dyn Any)
+        scope.work(1).map_err(Refused::Resources)?;
+        let delay = step.delay.as_ref().ok_or_else(|| Refused::MissingDelay {
+            pointer: format!("/prefix/{index}/delay"),
+        })?;
+        let transition = (&step.transition as &dyn Any)
             .downcast_ref::<TaskProductTransition>()
-            .cloned()
-        else {
-            return Err(TaskProductTraceReplayRefusal::TraceAlphabet {
+            .ok_or_else(|| Refused::TraceAlphabet {
                 pointer: format!("/prefix/{index}/transition/type"),
-            });
-        };
+            })?;
+        // Charge native identity storage before cloning the supplied step.
         steps.push(fsl_eval::simulation::model::TaskProductTraceStep {
-            delay,
-            transition: transition.into(),
+            delay: scope.copy_rational(delay).map_err(Refused::Resources)?,
+            transition: scope
+                .copy_task_transition(transition)
+                .map_err(Refused::Resources)?
+                .into(),
         });
+        keys.push(&step.post_state);
     }
-    if counterexample
+    if let Some(lasso) = counterexample
         .lasso
         .as_ref()
-        .is_some_and(|lasso| lasso.terminal_stutter)
+        .filter(|lasso| lasso.terminal_stutter)
     {
-        let Some(delay) = counterexample
-            .lasso
+        let delay = lasso
+            .terminal_stutter_delay
             .as_ref()
-            .and_then(|lasso| lasso.terminal_stutter_delay.clone())
-        else {
-            return Err(TaskProductTraceReplayRefusal::MissingDelay {
+            .ok_or_else(|| Refused::MissingDelay {
                 pointer: "/loop/0/delay".to_owned(),
-            });
-        };
+            })?;
         steps.push(fsl_eval::simulation::model::TaskProductTraceStep {
-            delay,
+            delay: scope.copy_rational(delay).map_err(Refused::Resources)?,
             transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
         });
     }
@@ -182,57 +193,25 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         steps,
         lasso_entry: counterexample.lasso.as_ref().map(|lasso| lasso.entry),
     };
-    let entry = counterexample.lasso.as_ref().map(|lasso| lasso.entry);
-    // A refusal names the step on the wire: steps from the lasso entry are
-    // the `loop`, the rest are the `prefix` (FSpec FR-364).
-    let step_pointer = |index: usize| match entry {
-        Some(entry) if index >= entry => format!("/loop/{}", index - entry),
-        _ => format!("/prefix/{index}"),
-    };
-    let mut key_refusal = None;
-    let replayed = product.replay_trace_observed(&trace, |index, state| {
-        let Some(step) = counterexample.prefix.get(index) else {
-            return Ok(());
-        };
-        match product.state_key(state) {
-            Ok(bytes) => {
-                let recomputed = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
-                if step.post_state == recomputed {
-                    return Ok(());
-                }
-                Err(
-                    fsl_eval::simulation::model::TaskProductReplayRefusal::Member {
-                        step: Some(index),
-                        member: "/post_state".to_owned(),
-                        supplied: step.post_state.hex(),
-                        recomputed: recomputed.hex(),
+    scope
+        .replay(&timed, checked_claim, &trace, &keys)
+        .map_err(|error| match error {
+            Refused::Product(fsl_eval::simulation::model::TaskProductReplayRefusal::Member {
+                step,
+                member,
+                supplied,
+                recomputed,
+            }) => Refused::InvalidRuntimeInput {
+                pointer: match step {
+                    Some(index) => match trace.lasso_entry {
+                        Some(entry) if index >= entry => format!("/loop/{}{member}", index - entry),
+                        _ => format!("/prefix/{index}{member}"),
                     },
-                )
-            }
-            Err(error) => {
-                key_refusal = Some(error);
-                Err(fsl_eval::simulation::model::TaskProductReplayRefusal::Transition)
-            }
-        }
-    });
-    if let Some(error) = key_refusal {
-        return Err(error.into());
-    }
-    match replayed {
-        Ok(_) => Ok(()),
-        Err(fsl_eval::simulation::model::TaskProductReplayRefusal::Member {
-            step,
-            member,
-            supplied,
-            recomputed,
-        }) => Err(TaskProductTraceReplayRefusal::InvalidRuntimeInput {
-            pointer: match step {
-                Some(index) => format!("{}{member}", step_pointer(index)),
-                None => member,
+                    None => member,
+                },
+                supplied,
+                recomputed,
             },
-            supplied,
-            recomputed,
-        }),
-        Err(other) => Err(other.into()),
-    }
+            other => other,
+        })
 }

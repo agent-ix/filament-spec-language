@@ -149,14 +149,14 @@ use super::simulation::{
 use super::subject::{own_clause, CheckedSubject};
 use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 use crate::refinement::read::vocabulary::RefinementRead;
 use crate::refinement::{
     check_initial, check_step, open_systems, CandidateStep, ConcreteStep, RefinementPosition,
     StepVerdict, SubjectRefusal, Taken,
 };
 use crate::timed::{clock_constraints, follow_carries};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 #[cfg(test)]
 mod byte_pin_tests;
@@ -557,9 +557,13 @@ fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError) -> Code {
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
         ModelKeyError::Fault(_) => Code::RuntimeInvariant,
         ModelKeyError::Encoding(error) => match error {
-            fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
+                Code::ResourceExhausted
+            }
             fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
-            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => Code::UnknownRequiredFeature,
+            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => {
+                Code::UnknownRequiredFeature
+            }
         },
         ModelKeyError::Origins(error) => match error {
             OriginError::Denied | OriginError::Allocation { .. } | OriginError::SizeOverflow => {
@@ -1120,6 +1124,24 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         TimedSystem::with_max_clocks(concrete, request.model, request.max_clocks)
     }
     .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?;
+    if let CertifiedItem::StateGraph { claim, .. } = &request.item {
+        let initial_count = timed.initial()?.len();
+        if let Some(parameter) = claim.over() {
+            let instances =
+                concrete.claim_instances(&ValueType::Reference(parameter.object().clone()));
+            claim_start(initial_count, instances)
+                .map_err(|refusal| {
+                    ZoneCertificateRefusal::TimedSubject(Box::new(
+                        TimedSubjectRefusal::NotSimulated(refusal),
+                    ))
+                })?
+                .map_err(ZoneCertificateRefusal::Vacuous)?;
+        } else if initial_count == 0 {
+            return Err(ZoneCertificateRefusal::Vacuous(
+                TimedVacuity::NoInitialState,
+            ));
+        }
+    }
     let mut release_ops = None;
     if let CertifiedItem::Schedulability { claim } = request.item.clone() {
         match task_check::route(&timed, claim, certificate, limits, cancel)? {
@@ -4243,7 +4265,7 @@ impl<O> Checker<'_, '_, O> {
                 *node == at && self.timed.tick_period().is_some() && self.idles(at)?
             }
             DivergentTarget::Cycle(cycle) => {
-                self.advancing_cycle(at, cycle)? && self.repeats(cycle, &zone)?
+                self.advancing_cycle(at, cycle)? && self.recurrent_cycle(cycle, &zone)?
             }
         };
         if holds {
@@ -4469,41 +4491,10 @@ impl<O> Checker<'_, '_, O> {
                 if met.is_empty() {
                     return Ok(false);
                 }
-                return if self.timed.tick_period().is_some() {
-                    Ok(true)
-                } else {
-                    self.positive_total_delay(cycle, &met)
-                };
+                return Ok(true);
             }
             held = next;
         }
-    }
-
-    /// Whether one feasible, repeatable cycle iteration has positive total
-    /// elapsed time. A fresh observer clock starts at zero, advances with
-    /// every delay in the cycle, and is constrained positive at the end;
-    /// the model clocks must also return to the repeating set.
-    fn positive_total_delay(&self, cycle: &[usize], repeating: &Zone) -> Step<bool, O> {
-        let mut reached = extend_with_zero_observer(repeating)?;
-        let observer = repeating.dim();
-        for &index in cycle {
-            let source = self.state(self.certificate.edges[index].from)?;
-            if self.elapses(source)? && !reached.is_empty() {
-                self.up_zone(&mut reached)?;
-                self.constrain(&mut reached, &self.invariants(source)?)?;
-            }
-            reached = self.post(index, &reached, false)?;
-            if reached.is_empty() {
-                return Ok(false);
-            }
-        }
-        reached.constrain(0, observer, &Integer::zero(), true)?;
-        // repeats has already established that the cycle returns to its
-        // greatest repeatable zone. The forward pass checks the same guards,
-        // resets and invariants while adding the positive-delay witness.
-        // Requiring the final clock valuation to equal the source would
-        // wrongly reject cycles whose unreset clocks drift each turn.
-        Ok(!reached.is_empty())
     }
 
     /// Whether `cycle` is a cycle of valid edges from and back to `at`
@@ -4538,63 +4529,7 @@ impl<O> Checker<'_, '_, O> {
             }
             return Ok(false);
         }
-        let mut steps = Vec::with_capacity(cycle.len());
-        for &index in cycle {
-            let successor = self.covered(index)?;
-            steps.push((successor.step.as_ref(), successor.part));
-        }
-        let length = steps.len();
-        for (position, (step, part)) in steps.iter().enumerate() {
-            // An enabled reset can support a time-divergent cycle even when
-            // its guard has no lower bound: a positive delay may fit under
-            // the source state's invariant before the reset on every turn.
-            // `repeats` independently checks that the complete cycle remains
-            // feasible, so this only establishes that one turn can advance.
-            let edge = &self.certificate.edges[cycle[position]];
-            let source = self.state(edge.from)?;
-            let invariants = self.invariants(source)?;
-            if let Some(step) = step {
-                for (place, reset) in step.resets() {
-                    if invariants.iter().any(|invariant| {
-                        invariant.place() == *place
-                            && matches!(invariant.op(), ClockOp::Less | ClockOp::LessOrEqual)
-                            && invariant.bound() > reset
-                    }) {
-                        return Ok(true);
-                    }
-                }
-            }
-            let Some(constraints) = step
-                .zip(*part)
-                .and_then(|(step, part)| step.parts().get(part))
-            else {
-                continue;
-            };
-            for constraint in constraints {
-                if matches!(constraint.op(), ClockOp::Less | ClockOp::LessOrEqual) {
-                    continue;
-                }
-                // The last reset of the clock before this guard, going back
-                // around the cycle; this edge's own resets come after it.
-                let reset = (1..=length).find_map(|back| {
-                    let (earlier, _) = steps[(position + length - back) % length];
-                    earlier?
-                        .resets()
-                        .iter()
-                        .rev()
-                        .find(|(place, _)| *place == constraint.place())
-                        .map(|(_, value)| value.clone())
-                });
-                let Some(reset) = reset else {
-                    continue;
-                };
-                let bound = constraint.bound();
-                if bound > &reset {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
+        Ok(true)
     }
 }
 

@@ -31,8 +31,29 @@ pub(in super::super) enum Diagnostic<'a> {
 }
 
 impl Scope<'_, '_> {
+    /// Admit the native storage of one supplied task step before cloning it.
+    pub(crate) fn copy_task_transition(
+        &self,
+        transition: &TaskProductTransition,
+    ) -> Result<TaskProductTransition, TaskReplayResourceRefusal> {
+        self.task_diagnostic(Diagnostic::Step(transition))?;
+        match transition {
+            TaskProductTransition::Source(source) => {
+                self.canonical_text(source)?;
+            }
+            TaskProductTransition::Task(task) => {
+                if let Some(source) = &task.source_transition {
+                    self.canonical_text(source)?;
+                }
+                self.canonical_text(&task.release)?;
+            }
+            TaskProductTransition::TerminalStutter => {}
+        }
+        Ok(transition.clone())
+    }
+
     #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
-    pub(in super::super) fn replay(
+    pub(crate) fn replay(
         &self,
         source: &TimedSystem<'_, '_>,
         claim: &filament_checked::model::task::CheckedScheduleClaim,

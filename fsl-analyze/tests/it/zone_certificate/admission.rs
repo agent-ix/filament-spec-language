@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Independent scope and recurrent-progress obligations.
+
+use super::*;
+use fsl_eval::simulation::model::{TimedVacuity, DEFAULT_MAX_CLOCKS};
+use fsl_replay::{CertifiedItem, DivergenceWitness, ZoneCertificateRequest};
+
+fn bounded_ping(guard_expires: bool) -> World {
+    let invariant = if guard_expires {
+        ""
+    } else {
+        "time invariant Bounded when { true } { self.x <= 1 ms }\n"
+    };
+    let guard = if guard_expires {
+        "self.x < 1 ms and self.y > 0 ms"
+    } else {
+        "self.y > 0 ms"
+    };
+    quiet(&["x", "y"], &[("ping", &["y"]), ("go", &["phase"]), ("tock", &["phase", "x", "y"])], "", DENSE, &format!(
+        "pre Ping using v on M::Call::ping {{ self.phase = 0 and {guard} }}\n\
+         post Pinged using v on M::Call::ping {{ self.y = 0 ms }}\n\
+         pre Go using v on M::Call::go {{ self.phase = 0 }}\n\
+         post Gone using v on M::Call::go {{ self.phase = 1 }}\n\
+         pre Tock using v on M::Call::tock {{ self.phase = 1 and self.x >= 1 ms }}\n\
+         post Tocked using v on M::Call::tock {{ self.phase = 0 and self.x = 0 ms and self.y = 0 ms }}\n{invariant}"
+    ))
+}
+
+fn ping_witness(certificate: &Certificate) -> (DivergenceWitness, usize) {
+    let ping = certificate
+        .edges
+        .iter()
+        .position(|edge| {
+            edge.from == edge.to
+                && edge
+                    .transition
+                    .as_ref()
+                    .is_some_and(|step| step.operation().contains("Call/ping\""))
+        })
+        .expect("a ping self-loop");
+    let start = certificate.initials[0];
+    let goal = certificate.edges[ping].from;
+    let mut paths = std::collections::BTreeMap::from([(start, Vec::new())]);
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(node) = queue.pop_front() {
+        for (index, edge) in certificate.edges.iter().enumerate() {
+            if edge.from == node && !paths.contains_key(&edge.to) {
+                let mut path = paths[&node].clone();
+                path.push(index);
+                paths.insert(edge.to, path);
+                queue.push_back(edge.to);
+            }
+        }
+    }
+    (
+        DivergenceWitness {
+            start,
+            path: paths.remove(&goal).expect("reachable ping"),
+            target: DivergentTarget::Cycle(vec![ping]),
+        },
+        goal,
+    )
+}
+
+#[trace("FR-245-AC-2", "FR-245-AC-7", "FR-245-AC-18")]
+#[test]
+fn a_bounded_total_time_cycle_is_not_an_admitted_divergent_witness() {
+    for expires in [false, true] {
+        let world = bounded_ping(expires);
+        let mut certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
+        assert_verdict(
+            &verdict(&world, &certificate),
+            &ZoneCertificateVerdict::Accepted,
+        );
+        let (witness, endpoint) = ping_witness(&certificate);
+        certificate.admitted = Some(witness);
+        assert_verdict(
+            &verdict(&world, &certificate),
+            &rejected(
+                CertificateRule::WitnessFails,
+                CertificateLocus::ZoneNode {
+                    node: endpoint as u64,
+                },
+            ),
+        );
+    }
+}
+
+#[trace("FR-245-AC-2", "FR-245-AC-18", "FSpec-FR-418-AC-5")]
+#[test]
+fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
+    let world = bounded_ping(false);
+    let mut certificate = proved(crate::zone_search::time_lock_item(&world));
+    let obligation = ItemObligation {
+        subject: (),
+        kind: ObligationKind::TimeLockFreedom,
+        reductions: Default::default(),
+    };
+    let check = |certificate: &Certificate| {
+        fsl_replay::check_zone_certificate(
+            ZoneCertificateRequest {
+                subject: fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap(),
+                package_provision: Ok(None),
+                model: "M",
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: CertifiedItem::TimeLockFreedom,
+            },
+            &obligation,
+            certificate,
+            CertificateCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("a valid subject")
+    };
+    assert_verdict(&check(&certificate), &ZoneCertificateVerdict::Accepted);
+    let (mut witness, reporting) = ping_witness(&certificate);
+    witness.start = reporting;
+    witness.path.clear();
+    certificate.divergence.as_mut().expect("node witnesses")[reporting] = witness;
+    assert_verdict(
+        &check(&certificate),
+        &rejected(
+            CertificateRule::WitnessFails,
+            CertificateLocus::ZoneNode {
+                node: reporting as u64,
+            },
+        ),
+    );
+}
+
+#[trace("FR-245-AC-2", "FR-245-AC-18")]
+#[test]
+fn several_short_whole_laps_can_accumulate_recurrent_progress() {
+    let world = quiet(
+        &["x"],
+        &[("ping", &["x"])],
+        "",
+        DENSE,
+        "pre Ping using v on M::Call::ping { self.x > 0 ms }\n\
+         post Pinged using v on M::Call::ping { self.x = 0 ms }\n\
+         time invariant Short when { true } { self.x < 1 ms }\n",
+    );
+    let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
+    assert_verdict(
+        &verdict(&world, &certificate),
+        &ZoneCertificateVerdict::Accepted,
+    );
+}
+
+fn graph_world() -> World {
+    quiet(
+        &[],
+        &[],
+        "",
+        DENSE,
+        "possible P using v { true }\n\
+         always possible A using v { true }\n\
+         unique path U using v from (true) to (true);\n\
+         possible PO using v over (c: M::Call) { c.phase = 0 }\n\
+         always possible AO using v over (c: M::Call) { c.phase = 0 }\n\
+         unique path UO using v over (c: M::Call) from (true) to (c.phase = 0);\n",
+    )
+}
+
+#[trace("FR-125-AC-4", "FR-125-AC-13", "FR-125-AC-23", "FR-245-AC-18")]
+#[test]
+fn possible_with_no_admitted_initial_point_is_not_certified() {
+    let world = graph_world();
+    let honest = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
+    for graph_claim in world.package.checked().state_graph_claims() {
+        let mut certificate = honest.clone();
+        certificate.obligation.kind =
+            ObligationKind::StateGraphAuthored(graph_claim.occurrence().unwrap().clone());
+        certificate.admitted = None;
+        certificate.state_graph = matches!(
+            graph_claim.form().view(),
+            filament_checked::model::state_graph::StateGraphFormView::AlwaysPossible { .. }
+        )
+        .then(|| fsl_replay::StateGraphPart {
+            form: fsl_replay::StateGraphCertificateForm::AlwaysPossible,
+            ef_nodes: (0..certificate.nodes.len()).collect(),
+        });
+        let reference = world.reference("c");
+        let checked = |empty: bool, bounded: bool| {
+            let mut simulation = world.request();
+            if empty {
+                simulation.initial.clear();
+            }
+            if !bounded {
+                simulation.universes.clear();
+            }
+            fsl_replay::check_state_graph_certificate(
+                ZoneCertificateRequest {
+                    subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
+                    package_provision: Ok(None),
+                    model: "M",
+                    max_clocks: DEFAULT_MAX_CLOCKS,
+                    item: CertifiedItem::StateGraph {
+                        claim: graph_claim,
+                        over: graph_claim.over().map(|_| &reference),
+                    },
+                },
+                &certificate.obligation,
+                &certificate,
+                CertificateCheckLimits::default(),
+                &Cancel::new(),
+            )
+        };
+        let valid = checked(false, true).expect("the honest subject");
+        assert!(
+            matches!(valid.0, ZoneCertificateVerdict::Accepted),
+            "{}: {valid:?}",
+            graph_claim.name()
+        );
+        let empty = checked(true, true);
+        assert!(
+            matches!(
+                empty,
+                Err(ZoneCertificateRefusal::Vacuous(
+                    TimedVacuity::NoInitialState
+                ))
+            ),
+            "{}: {empty:?}",
+            graph_claim.name()
+        );
+        if graph_claim.over().is_some() {
+            let unbounded = checked(true, false);
+            assert!(
+                matches!(unbounded, Err(ZoneCertificateRefusal::TimedSubject(_))),
+                "RequiresBound precedes empty scope: {unbounded:?}"
+            );
+        }
+    }
+}
