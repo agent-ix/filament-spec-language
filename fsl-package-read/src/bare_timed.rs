@@ -288,16 +288,30 @@ impl BarePackage<'_> {
         };
         let failure = || BareTimedModelFailure::Unread(first.clone());
         for root in roots {
+            preparation
+                .work(1)
+                .map_err(BareTimedModelFailure::Stopped)?;
             for guard in &root.guards {
-                preparation.work(1).map_err(BareTimedModelFailure::Stopped)?;
+                preparation
+                    .work(1)
+                    .map_err(BareTimedModelFailure::Stopped)?;
                 for part in &guard.parts {
-                    preparation.work(1).map_err(BareTimedModelFailure::Stopped)?;
+                    preparation
+                        .work(1)
+                        .map_err(BareTimedModelFailure::Stopped)?;
                     if !part.families.is_empty() {
-                        preparation.storage(1, std::mem::size_of::<CheckedNodeId>() as u128)
+                        preparation
+                            .storage(1, std::mem::size_of::<CheckedNodeId>() as u128)
                             .map_err(BareTimedModelFailure::Stopped)?;
                         for _ in &guard.metadata.node_id.path {
-                            preparation.work(1).map_err(BareTimedModelFailure::Stopped)?;
-                            preparation.storage(1, std::mem::size_of::<filament_contract_model::CheckedNodePathSegment>() as u128)
+                            preparation
+                                .work(1)
+                                .map_err(BareTimedModelFailure::Stopped)?;
+                            preparation
+                                .storage(
+                                    1,
+                                    std::mem::size_of::<filament_contract_model::CheckedNodePathSegment>() as u128,
+                                )
                                 .map_err(BareTimedModelFailure::Stopped)?;
                         }
                         return Err(BareTimedModelFailure::GuardFamilies(

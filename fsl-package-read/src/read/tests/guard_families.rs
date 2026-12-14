@@ -18,10 +18,11 @@ fn read_raw(envelope: &Value) -> Read {
 fn dense_failure(
     admitted: &filament_contract_model::CheckedPackageV2,
     state: &fsl_semantics::model::state::StateModel,
+    budget: Option<&mut filament_contract_model::NativeJoinBudget>,
 ) -> crate::BareTimedModelFailure {
     let cancel = filament_exact::Cancel::new();
     let mut preparation = crate::input_preparation::InputPreparation::new(
-        None,
+        budget,
         &cancel,
         filament_contract_model::NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
@@ -265,7 +266,7 @@ fn guard_families_reader_preserves_authored_scopes_and_refusals() {
 }
 
 #[test]
-#[trace("FR-940-AC-80")]
+#[trace("FR-940-AC-80", "FR-940-AC-67")]
 fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
     let base = read_fixture(&directory.join("positive-guard-families.json"));
@@ -291,7 +292,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         let Read::Verified { admitted, .. } = outcome else {
             panic!("{}: {outcome:?}", case["id"])
         };
-        let failure = dense_failure(&admitted, &state);
+        let failure = dense_failure(&admitted, &state, None);
         assert_eq!(
             failure,
             crate::BareTimedModelFailure::GuardFamilies(
@@ -301,6 +302,56 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
             case["id"]
         );
         assert!(failure.to_string().contains("timed guard families"));
+        if checked == 0 {
+            use filament_contract_model::{
+                CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind,
+            };
+            let mut full = NativeJoinBudget::new(u64::MAX, u64::MAX);
+            assert_eq!(dense_failure(&admitted, &state, Some(&mut full)), failure);
+            let required = full.consumed();
+            let mut exact = NativeJoinBudget::new(required.work, required.storage);
+            assert_eq!(dense_failure(&admitted, &state, Some(&mut exact)), failure);
+            assert_eq!(exact.consumed(), required);
+            for (work, storage, kind) in [
+                (
+                    required.work - 1,
+                    required.storage,
+                    NativeJoinChargeKind::Work,
+                ),
+                (
+                    required.work,
+                    required.storage - 1,
+                    NativeJoinChargeKind::Storage,
+                ),
+            ] {
+                let mut bounded = NativeJoinBudget::new(work, storage);
+                let crate::BareTimedModelFailure::Stopped(
+                    crate::input_preparation::InputPreparationStop::Native(
+                        CheckedTraversalBudgetError::Exhausted {
+                            bound,
+                            paid,
+                            denied,
+                            locus,
+                        },
+                    ),
+                ) = dense_failure(&admitted, &state, Some(&mut bounded))
+                else {
+                    panic!("original first unpaid dense family gate charge");
+                };
+                assert_eq!(denied.kind, kind);
+                assert_eq!(paid, bounded.consumed());
+                assert_eq!(locus.form, "timed-model-input");
+                assert_eq!(
+                    locus.source,
+                    filament_contract_model::NativeJoinLocusSource::Package
+                );
+                let admitted = match kind {
+                    NativeJoinChargeKind::Work => paid.work,
+                    NativeJoinChargeKind::Storage => paid.storage,
+                };
+                assert!(u128::from(admitted) + denied.amount > u128::from(bound));
+            }
+        }
         checked += 1;
     }
     assert_eq!(checked, 10);
@@ -320,16 +371,12 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
     let Read::Verified { admitted, .. } = outcome else {
         panic!("legacy fixture admits: {outcome:?}")
     };
-    let first = admitted
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| node.node_tag.as_ref() == "timed_model")
-        .unwrap();
+    let root = &admitted.resolved_graph().nodes[52];
+    assert_eq!(root.semantic_form.as_ref(), "timed_model");
     assert_eq!(
-        dense_failure(&admitted, &state),
-        crate::BareTimedModelFailure::Unread(first.node_id.clone()),
-        "without family scopes, the original first timed-node refusal is retained"
+        dense_failure(&admitted, &state, None),
+        crate::BareTimedModelFailure::Unread(root.node_id.clone()),
+        "the incoming core route refuses this root's absent dense state model"
     );
 }
 

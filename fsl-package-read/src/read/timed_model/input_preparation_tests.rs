@@ -99,6 +99,7 @@ fn guard_families_projection_preserves_exact_work_storage_and_cancellation() {
         Err(TimedModelReadFailure::Stopped(
             InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
                 cause: CancelCause::Deadline, locus: actual_locus,
+                ..
             })
         ))
         if actual_locus == locus()
