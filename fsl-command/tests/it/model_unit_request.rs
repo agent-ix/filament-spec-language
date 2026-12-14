@@ -1279,7 +1279,13 @@ fn canonical_relationship_candidates_refuse_without_order_or_kind_precedence() {
 }
 
 #[test]
-#[trace("FR-056-AC-5", "FR-218-AC-14", "FR-218-AC-49", "FR-710-AC-7")]
+#[trace(
+    "FR-056-AC-5",
+    "FR-218-AC-14",
+    "FR-218-AC-24",
+    "FR-218-AC-49",
+    "FR-710-AC-7"
+)]
 fn canonical_relationship_selection_uses_its_protocol_unit_and_source_role() {
     let declarations =
         "object Cell { relationship owns: Item [0, 2] inverse ownedBy [0, 2]; }\nobject Item {}";
@@ -1350,7 +1356,7 @@ fn canonical_relationship_selection_uses_its_protocol_unit_and_source_role() {
 
         let wrong_role =
             RELATIONSHIP_PROTOCOL.replace("role Owner on M::Cell;", "role Owner on M::owns;");
-        std::fs::write(directory.path().join("protocol.fsl"), wrong_role).unwrap();
+        std::fs::write(directory.path().join("protocol.fsl"), &wrong_role).unwrap();
         let error = command::compile(&command::CompileRequest::new(&path))
             .err()
             .expect("the declared relationship exists but cannot be a role context");
@@ -1367,6 +1373,17 @@ fn canonical_relationship_selection_uses_its_protocol_unit_and_source_role() {
         assert_eq!(outcome["last_stage"], "S3", "{outcome}");
         assert_eq!(diagnostic["code"], "invalid_model_binding", "{outcome}");
         assert_eq!(diagnostic["cause"], "malformed-declaration", "{outcome}");
+        assert_eq!(
+            diagnostic["locus"]["source"]["identity"], "test:protocol.fsl",
+            "{outcome}"
+        );
+        let start = wrong_role.find("M::owns").unwrap();
+        assert_eq!(diagnostic["locus"]["start"], start, "{outcome}");
+        assert_eq!(
+            diagnostic["locus"]["end"],
+            start + "M::owns".len(),
+            "{outcome}"
+        );
     }
 }
 

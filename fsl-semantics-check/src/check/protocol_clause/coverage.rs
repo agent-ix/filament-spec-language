@@ -5,6 +5,9 @@
 
 use std::collections::BTreeMap;
 
+use filament_semantic_value::location::{
+    ExpressionLocation as Location, ExpressionOwner as Origin,
+};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_forms::{ProtocolConstructKind, ProtocolDeclarationForm};
 use fsl_foundation::Span;
@@ -97,6 +100,13 @@ pub(crate) fn content(
     scope: &Scope,
     models: &[crate::check::lowering::AdmittedModel],
 ) -> Vec<SemanticCheckRefusal> {
+    let refusal = |cause| {
+        let mut found = super::refusal(cause);
+        found.location = Location::root(Origin::TypeDeclaration {
+            name: protocol.name.name.clone(),
+        });
+        found
+    };
     let uncovered = protocol
         .declarations
         .iter()
