@@ -5,14 +5,15 @@ use alloc::{string::String, vec::Vec};
 use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::{
-    diagnostic::{StageFailure, Staged},
-    source::provenance::SourceRegion,
-};
+use fsl_foundation::{diagnostic::StageFailure, source::provenance::SourceRegion};
 use fsl_package_base::Emission;
 
 use crate::query::OmittedEntry;
-use crate::{check_cancel, EntryBudget, InspectCause, InspectLimits, View};
+use crate::{check_cancel, EntryBudget, InspectCause};
+#[cfg(test)]
+use crate::{InspectLimits, View};
+#[cfg(test)]
+use fsl_foundation::diagnostic::Staged;
 
 /// An outcome document and source loci resolved from its producing values.
 #[derive(Clone, Debug)]
@@ -24,7 +25,8 @@ pub struct OutcomeView<'a> {
 }
 
 /// Inspect an outcome while retaining loci from its typed document.
-pub fn inspect_outcome<'a>(
+#[cfg(test)]
+pub(crate) fn inspect_outcome<'a>(
     document: &'a fsl_replay::OutcomeDocument,
     occurrence_keys: &[Option<OccurrenceKey>],
     emission: Option<&'a fsl_package_base::Emission>,
@@ -156,7 +158,8 @@ pub struct CounterexampleView<'a> {
 }
 
 /// Inspect scalar assignments against a checked function signature.
-pub fn inspect_counterexample<'a>(
+#[cfg(test)]
+pub(crate) fn inspect_counterexample<'a>(
     function: &'a fsl_replay::QualifiedName,
     site: &'a fsl_replay::FunctionSite,
     assignments: &'a [fsl_replay::CanonicalAssignment],
@@ -241,7 +244,8 @@ pub struct TraceView<'a> {
 }
 
 /// Inspect a supplied trace without executing or monitoring it.
-pub fn inspect_trace<'a>(
+#[cfg(test)]
+pub(crate) fn inspect_trace<'a>(
     shape: fsl_eval::temporal::TemporalTrace,
     states: &'a [fsl_semantics::model::observation::DocumentRef],
     deciding_position: Option<fsl_eval::temporal::TemporalPosition>,
@@ -326,7 +330,8 @@ pub struct RetainedNodeView<'a, S, F> {
 }
 
 /// Inspect a graph retained by an exploration; no exploration is rerun.
-pub fn inspect_state_graph<'a, S, T, F, R>(
+#[cfg(test)]
+pub(crate) fn inspect_state_graph<'a, S, T, F, R>(
     exploration: Option<&'a fsl_analyze::model_check::GraphExploration<S, T, F, R>>,
     limits: InspectLimits,
     cancel: &Cancel,
@@ -402,17 +407,6 @@ pub struct ModelCheckStateGraphView<'a> {
     pub end: &'a fsl_replay::RunEnd,
     /// Whether the producer left any graph frontier open.
     pub partial: bool,
-}
-
-/// Inspect a model-check graph retained by EN-1 without rerunning the checker.
-pub fn inspect_model_check_graph<'a>(
-    run: Option<&'a fsl_analyze::model_check::StateGraphRun>,
-    limits: InspectLimits,
-    cancel: &Cancel,
-) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
-    let mut budget = EntryBudget::new(limits);
-    model_check_graph_view(run, &mut budget, cancel)
-        .map(|view| Staged::new(View::ModelCheckStateGraph(view)))
 }
 
 /// The model-check graph view; states, then transitions, past the bound of
