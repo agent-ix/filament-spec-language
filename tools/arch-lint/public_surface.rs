@@ -3421,6 +3421,7 @@ impl UseVisitor<'_> {
     /// The inferred shape of a declared type: a workspace struct, enum or
     /// union named `Option` or `Result` is a provider type; any other
     /// `Option`/`Result` path is the std wrapper around its first argument.
+    #[implements("FR-060-AC-11")]
     fn shape_of_type(&self, ty: &syn::Type) -> Inferred {
         let Some(path) = outer_type_path(ty) else {
             return self
@@ -3618,6 +3619,7 @@ impl UseVisitor<'_> {
     /// (`unwrap`, `expect`, `ok_or`, `ok_or_else`, `map_err`, `?`) act on the
     /// wrapper; on a provider type every method is an ordinary call whose
     /// declared return type decides the result.
+    #[implements("FR-060-AC-11")]
     fn infer(&self, expression: &syn::Expr) -> Inferred {
         match expression {
             syn::Expr::Path(path) if path.path.segments.len() == 1 => {
