@@ -2610,3 +2610,45 @@ fn a_cycle_under_a_selected_composition_profile_settles_as_any_cycle() {
     );
     assert_eq!(run.exit, 21, "{document}");
 }
+
+/// The FSpec FR-521 `axes` object: `activation`, `execution`, `truth` and
+/// `settlement`, `None` written as `null`.
+fn axes(activation: &str, execution: Option<&str>, truth: Option<&str>, settlement: &str) -> Value {
+    json!({
+        "activation": activation,
+        "execution": execution,
+        "truth": truth,
+        "settlement": settlement,
+    })
+}
+
+/// FSpec FR-521-AC-2: a composition item has an activation scope, so the
+/// `unsupported` cycle answer carries the disposition row's axes
+/// `unavailable`/`null`/`null`/`unavailable`, which FSpec FR-489's cycle row
+/// (basis `unavailable`) and FR-520 (`axes.settlement` is the basis) agree on.
+#[trace("FR-622-AC-3", "FSpec-FR-521-AC-2")]
+#[test]
+fn a_cycle_composition_item_carries_unavailable_axes() {
+    let ws = Workspace::new("compose-axes-cycle");
+    let run = analyze(&request(&ws, &system(), json!([composition("SysCycleAG")])));
+    let item = &run.document()["items"][0];
+    assert_cycle_answer(item, "SysCycleAG");
+    assert_eq!(
+        item["axes"],
+        axes("unavailable", None, None, "unavailable"),
+        "{item}"
+    );
+}
+
+/// FSpec FR-176-AC-8 and FR-489's `Settlement` table: a composition proved
+/// by rule AG-1 settles by `decisive-witness`, its premise discharge record,
+/// not by a closed scope of its own.
+#[trace("FSpec-FR-176-AC-8", "FSpec-FR-489-AC-3")]
+#[test]
+fn a_proved_composition_settles_by_decisive_witness() {
+    let ws = Workspace::new("compose-axes-proved");
+    let run = analyze(&request(&ws, &system(), json!([composition("SysAGRely")])));
+    let item = &run.document()["items"][0];
+    assert_native_proved(item);
+    assert_eq!(item["axes"]["settlement"], "decisive-witness", "{item}");
+}
