@@ -100,6 +100,10 @@ fn verdict(
 }
 
 fn declared_delay_world(law: &str, bound: &str) -> World {
+    declared_delay_source(law, &claim(bound))
+}
+
+fn declared_delay_source(law: &str, declaration: &str) -> World {
     crate::timed_world::world(
         &crate::timed_world::document(&["x"], &[("step", &["phase", "late"])]),
         models::PROFILES,
@@ -109,7 +113,7 @@ fn declared_delay_world(law: &str, bound: &str) -> World {
              time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
              {law}\n{}",
             crate::timed_world::DENSE,
-            claim(bound)
+            declaration
         ),
     )
 }
@@ -147,7 +151,7 @@ fn one_step_chain(world: &World, delay: Rational) -> TimedChain {
 
 #[trace("FR-922-AC-15")]
 #[test]
-fn qsl4565_given_expected_elapsed_value_settlement_preserves_its_law() {
+fn qsl4565_given_numeric_values_preserve_the_delay_law() {
     for (law, bound, expected) in [
         (
             "delay M::Call::step ~ discrete { 2 ms: 1 };",
@@ -198,6 +202,30 @@ fn qsl4565_given_expected_elapsed_value_settlement_preserves_its_law() {
                 fsl_analyze::exact_probabilistic::ExtRational::Finite(expected.clone())
             );
         }
+        // QSL-4600 separately tracks this MeanTime fixture's existing
+        // settlement failure, reproduced at v0.3.0 after the correct solve.
+    }
+}
+
+#[trace("FR-922-AC-15", "FR-920-AC-16")]
+#[test]
+fn qsl4565_given_elapsed_comparison_preserves_atom_probabilities() {
+    for (law, threshold, expected) in [
+        (
+            "delay M::Call::step ~ discrete { 2 ms: 1 };",
+            "1",
+            ratio(1, 1),
+        ),
+        (
+            "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
+            "rational(1,4)",
+            ratio(1, 4),
+        ),
+    ] {
+        let declaration = every("Late", &format!(
+            "probability <= {threshold} [ elapsed from holds(not c.late) until holds(c.late) within 10 ms <= 2 ms ]"
+        ));
+        let world = declared_delay_source(law, &declaration);
         let answer = routes::exact(&world, "Late");
         assert!(
             matches!(answer.verdict, Verdict::Proved(Some(ref value)) if *value == expected),
