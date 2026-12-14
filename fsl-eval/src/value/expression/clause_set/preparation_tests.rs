@@ -232,7 +232,7 @@ impl ClauseSetPolicy for Host<'_> {
             self.package,
             name,
             observations,
-            self.package.scope().types(),
+            self.package.checker_record().scope().types(),
         )
     }
     fn clause_using(
