@@ -493,7 +493,10 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
             );
         } else {
             assert_eq!(label(&item), "declined", "{item}");
-            assert_eq!(item["cause"], "incomplete-input", "{item}");
+            assert_eq!(
+                item["record"]["cause"]["kind"], "incomplete-input",
+                "{item}"
+            );
             assert_eq!(
                 item["record"]["diagnostic"]["code"], "missing_declaration",
                 "{item}"
