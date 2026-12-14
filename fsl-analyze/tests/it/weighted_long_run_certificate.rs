@@ -154,6 +154,10 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         .iter()
         .find(|action| action.identity.operation.contains("stay_b"))
         .unwrap();
+    let action_to_a = actions_b
+        .iter()
+        .find(|action| action.identity.operation.contains("to_a"))
+        .unwrap();
 
     let component = &mut forged.certificate.components[0];
     component.value = ratio(0, 1);
@@ -181,20 +185,55 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
     row_b.choice = LongRunPolicyChoice::Deterministic(ProductAction::Identity(
         Schedule::of(&system, &action_b.identity).unwrap(),
     ));
+    // Supply a correct independent zero pair, so this control reaches the
+    // combination of the zero optimum with the incorrect primary value.
+    let zero = component.zero_weight.as_mut().unwrap();
+    zero.value = ratio(1, 1);
+    zero.gain = ratio(0, 1);
+    for row in &mut zero.bias {
+        row.value = if row.state == a_key {
+            ratio(0, 1)
+        } else {
+            ratio(-1, 1)
+        };
+    }
+    for row in &mut zero.policy {
+        row.choice = LongRunPolicyChoice::Deterministic(ProductAction::Identity(
+            Schedule::of(
+                &system,
+                if row.state == a_key {
+                    &action_a.identity
+                } else {
+                    &action_to_a.identity
+                },
+            )
+            .unwrap(),
+        ));
+    }
 
     let encoded =
         write_weighted_long_run_probability_certificate(&forged, limits(), &Cancel::new())
             .expect("the false proof remains structurally encodable");
     let result = check(&world, "Maximum", &encoded, &Cancel::new(), limits()).unwrap();
+    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Maximum"))
+        .unwrap()
+        .unwrap()
+        .reference;
+    let b_key = fsl_replay::model_state_product_key(
+        Some(&binding),
+        &system.state_key(&state_b, Default::default()).unwrap().0,
+    )
+    .unwrap();
+    let first = a_key.min(b_key);
     assert!(
         matches!(
             &result,
             ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
                 rule: ProbabilityCertificateRule::InequalityFails,
                 at: ProbabilityCertificateLocus::ProductState(key),
-            }) if *key == a_key
+            }) if *key == first
         ),
-        "false weighted maximum must fail at the zero-weight accepting product state: {result:?}"
+        "the zero optimum must reject the combined value at the least component key: {result:?}"
     );
 }
 

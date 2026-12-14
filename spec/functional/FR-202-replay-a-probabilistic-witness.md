@@ -332,6 +332,12 @@ change the existing certificate document shapes.
 
 #### Checked-subject mean-certificate replay entry
 
+The producer and checker SHALL restrict ordinary expected-elapsed chosen-delay
+chain and mean-policy refutations to free-delay subjects (FR-922-AC-15). A declared Given or mixed
+delay law is not a scheduler's choice of a delay. This evidence-role
+restriction does not remove their source admission or their numerical and
+law-preserving value/certificate routes.
+
 Layer 6 SHALL expose a checked-subject mean-certificate replay entry taking
 `CheckedPackage`, its admitted `ModelSystem`, the claim occurrence and
 binding, typed subsystem certificate evidence and witness scheduler,
@@ -735,6 +741,7 @@ timed enumerator.
 | FR-202-AC-47 | A witness or undefined counterexample whose `binding` is not the claim's checked binding, or that names an `instance` for a claim with no `on each`, is refused and yields no token. This holds for every witness shape, the timed deadline witness included, and for replay over the source subject and over the package subject, of each claim the route reads. | Test (TC-637) |
 | FR-202-AC-48 | For a checked-subject `probability <= 1/2 [eventually holds(m.delivered)]` claim with two admitted initial states, the producer's evidence for one initial state whose replayed path-set mass exceeds `1/2` is reproduced from that initial state and settles `refuted`; the other initial state's paths are not combined into its witness. Evidence whose initial state and complete product key do not match any admitted initial state yields no token. Multiple claim bindings remain unsupported. This follows FR-203's maximum-across-initial-states aggregation for `<=`. | Test (TC-637) |
 | FR-202-AC-49 | Two admitted initial states with expected costs 40 and 10, in both orders, under a workload and over every scheduler: `expected total >= 15` is refuted by a witness naming the state of cost 10 and `<= 15` by one naming the state of cost 40, and each replays `refuted` from that state alone. The `<= 15` witness with its initial state and complete product key changed to the state of cost 10 yields no token and settles `inconclusive`. Long-run fractions 1/2 and 3/4 split by `>= 3/5` and `<= 3/5` behave the same way. | Test (TC-637) |
+| FR-202-AC-50 | A bounded-profile witness with one truthful path replays with its actual mass when no step carries a resolution marker. Marking its existing post key as `resolved` refuses that unsupported evidence with no reproduced token. Two actual distinct draws ending at the same post keep their disjoint cylinder masses, including total mass 1. The measure profile's independently checked pending PostState route remains admitted. | Test |
 
 ## Dependencies
 
