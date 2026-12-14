@@ -272,10 +272,11 @@ fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
     population["displayName"] = json!("derived_calls");
     population["members"] = json!(["ix://test/timed/DerivedCall"]);
     doc["populations"].as_array_mut().unwrap().push(population);
+    let time = DENSE.replace("time M dense unit ms;", "time M::Call dense unit ms;");
     let mut world = crate::timed_world::world(
         &serde_json::to_vec(&doc).unwrap(),
         INFINITE,
-        &format!("{DENSE}possible PO using v over (c: M::Call) {{ c.phase = 0 }}\n"),
+        &format!("{time}possible PO using v over (c: M::Call) {{ c.phase = 0 }}\n"),
     );
     let mut snapshot: serde_json::Value =
         serde_json::from_slice(world.documents.snapshots.values().next().unwrap()).unwrap();
@@ -392,8 +393,19 @@ fn state_graph_scope_admission_precedes_the_written_reference_check() {
         let missing = world.reference("missing");
         for no_instance in [false, true] {
             let mut simulation = world.request();
+            let mut empty_snapshots = std::collections::BTreeMap::new();
             if no_instance {
                 simulation.universes[0].keys.clear();
+                let mut snapshot: serde_json::Value =
+                    serde_json::from_slice(world.documents.snapshots.values().next().unwrap())
+                        .unwrap();
+                snapshot["populations"][0]["objects"] = serde_json::json!([]);
+                let bytes = serde_json::to_vec(&snapshot).unwrap();
+                let initial =
+                    fsl_semantics::model::observation::document_reference(&bytes).unwrap();
+                empty_snapshots.insert(initial.clone(), bytes);
+                simulation.initial = vec![initial];
+                simulation.snapshots = &empty_snapshots;
             }
             let result = fsl_replay::check_state_graph_certificate(
                 ZoneCertificateRequest {
