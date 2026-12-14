@@ -65,6 +65,24 @@ fn repair_is_admitted_from_only_printed_predecessor_values() {
     let (exit, original) = printed(directory.path(), "original.json", &request(0));
     assert_eq!(exit, 10, "{original}");
     assert_eq!(original["format"], "filament-outcome/1");
+    for member in [
+        "result_identity",
+        "input_identity",
+        "relation",
+        "lineage",
+        "evidence_ledger",
+    ] {
+        assert!(
+            original.get(member).is_none(),
+            "{member} belongs only to the clause item"
+        );
+    }
+    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+    let schema = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .unwrap();
+    assert!(schema.is_valid(&original), "{original}");
     let predecessor = &original["items"][0];
     let identity = predecessor["result_identity"]
         .as_str()
@@ -84,6 +102,7 @@ fn repair_is_admitted_from_only_printed_predecessor_values() {
     selection["evidence_ledger"] = json!("ledger.json");
     let (exit, repaired) = printed(directory.path(), "repair.json", &repair);
     assert_eq!(exit, 0, "{repaired}");
+    assert!(schema.is_valid(&repaired), "{repaired}");
     let item = &repaired["items"][0];
     assert_eq!(item["result"], "tested");
     assert_eq!(item["relation"], json!({"superseding":identity}));
