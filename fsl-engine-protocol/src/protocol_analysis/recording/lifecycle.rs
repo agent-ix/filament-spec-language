@@ -3830,6 +3830,7 @@ pub(super) fn deciding_key<'a>(
 /// The allocation-free borrowed lookup used by legacy raw source evaluation.
 /// This does not claim native funding or native recording authority.
 #[implements("FR-991-AC-4")]
+#[implements("FR-990-AC-21")]
 pub(super) fn deciding_key_legacy<'a>(
     assessment: &'a super::RecordingAssessment,
     protocol: &'a super::CheckedProtocol<'_>,
@@ -3860,6 +3861,7 @@ pub(super) fn deciding_key_legacy<'a>(
 /// Remap original assessment references in place once, before its funded safe view.
 /// The admitted document's relations remain local to its compact input owner.
 #[implements("FR-895-AC-61", "FR-895-AC-58")]
+#[implements("FR-895-AC-71", "FSpec-FR-059-AC-16")]
 pub(super) fn remap_assessment_to_original(
     assessment: &mut super::RecordingAssessment,
     indices: &[usize],

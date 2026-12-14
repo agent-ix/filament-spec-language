@@ -183,6 +183,7 @@ pub struct RecordingObligation {
 
 impl RecordingObligation {
     #[implements("FR-990-AC-16")]
+    #[implements("FR-990-AC-21")]
     pub fn witness_output(&self) -> Option<&[usize]> {
         let required = matches!(
             self.obligation.kind.as_str(),
@@ -2284,6 +2285,7 @@ fn join_tables_of(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-71")]
 fn assess_with_input(
     package: &CheckedPackage<'_, '_>,
     selected_protocol: Option<&str>,
@@ -2537,6 +2539,7 @@ fn assess_with_input_retained_by<'a>(
 #[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
 #[implements("FR-991-AC-4", "FSpec-FR-737-AC-16")]
 #[implements("FR-895-AC-52")]
+#[implements("FR-895-AC-71", "FR-990-AC-21", "FSpec-FR-059-AC-16")]
 fn assess_admitted_input<'tables>(
     (package, protocol): (&CheckedPackage<'_, '_>, &CheckedProtocol<'_>),
     mut document: RecordingDocument<'tables>,
@@ -3486,6 +3489,7 @@ fn classify_forward_replays(
     Ok(())
 }
 
+#[implements("FR-894-AC-3", "FR-894-AC-5")]
 fn recording_facts(protocol: &CheckedProtocol, document: &RecordingDocument) -> Vec<RecordingFact> {
     let mut facts = Vec::new();
 

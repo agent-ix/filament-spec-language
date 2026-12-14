@@ -57,6 +57,7 @@ pub enum Subject {
 }
 
 impl Subject {
+    #[implements("FR-990-AC-14", "FR-990-AC-21")]
     fn anchor(&self) -> Option<&NodeKey> {
         match self {
             Self::Communication { source, .. } | Self::CompiledEdge { source, .. } => {
@@ -100,6 +101,7 @@ pub enum Occurrence {
 
 impl Occurrence {
     /// Remap only observation references. The extension rank stays unchanged.
+    #[implements("FR-895-AC-61", "FR-895-AC-71")]
     pub(super) fn remap<E>(
         &mut self,
         mut index: impl FnMut(&mut usize) -> Result<(), E>,

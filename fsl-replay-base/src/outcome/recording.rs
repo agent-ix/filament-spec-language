@@ -843,6 +843,7 @@ pub fn accounting_may_be_absent(
 }
 
 #[implements("FR-990-AC-15", "FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
+#[implements("FR-990-AC-21", "FSpec-FR-059-AC-16")]
 fn read_row(value: &Value, pointer: &str, is_closed: bool) -> Result<(), OutcomeReadError> {
     let row = object(value, pointer)?;
     let obligation_pointer = child(pointer, "obligation");

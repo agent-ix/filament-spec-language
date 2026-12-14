@@ -8,6 +8,7 @@ use super::{
     Subject,
 };
 use filament_contract_model::NativeJoinChargeKind::{self as Charge, Work};
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -29,6 +30,7 @@ enum EffectKey<'a> {
 /// Drain every ready nonmember before choosing the least ready effect.
 /// This projects causality through intermediate observations (including
 /// replay aliases) without letting their array positions decide a tie.
+#[implements("FR-895-AC-71", "FSpec-FR-059-AC-16")]
 fn effect_extension(
     document: &RecordingDocument,
     members: &BTreeMap<usize, EffectKey<'_>>,
@@ -54,6 +56,8 @@ fn effect_extension(
     Ok(extension)
 }
 
+#[implements("FR-894-AC-2", "FR-894-AC-4", "FR-895-AC-71")]
+#[implements("FR-990-AC-21", "FSpec-FR-059-AC-16")]
 pub(super) fn assess(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,

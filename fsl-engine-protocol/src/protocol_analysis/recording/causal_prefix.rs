@@ -285,6 +285,7 @@ pub(super) fn causal_prefix_order_core(
 
 /// Return the acyclic prefix and its membership. Only prefix replay appends
 /// the blocked remainder. Each caller owns its own order on ready nodes.
+#[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-71")]
 pub(super) fn causal_extension(
     count: usize,
     mut edges: impl FnMut(
