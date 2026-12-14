@@ -7500,7 +7500,6 @@ baseline	fsl-export	method	evidence::outcome::EvidenceOutcome::into_document
 baseline	fsl-export	method	evidence::settle::SettleContext::new
 baseline	fsl-export	method	map::ClauseFact::new
 baseline	fsl-export	method	map::PopulationBound::new
-baseline	fsl-export	method	outcome::ComposedOutcome::into_parts
 baseline	fsl-export	method	outcome::CompositionDiagnostic::into_parts
 baseline	fsl-export	method	tools::EvidenceBudget::new
 baseline	fsl-export	method	tools::HostTools::lean_environment
