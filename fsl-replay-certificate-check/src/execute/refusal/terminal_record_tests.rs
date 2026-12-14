@@ -81,6 +81,32 @@ fn package_wire_read_preserves_native_limits_loci_and_allocation() {
         TerminalValue::Inconclusive(_)
     ));
 
+    for native in [
+        filament_canonical::read(b"{", 1_000).unwrap_err(),
+        filament_canonical::ReadError::ReservationDenied { requested: 234_569 },
+        filament_canonical::ReadError::AdmissionDenied {
+            request: filament_canonical::ReservationRequest::Capacity { bytes: 345_679 },
+        },
+    ] {
+        let refused = ReplayRefusal::PackageWireRead(native.clone());
+        assert!(
+            matches!(&refused, ReplayRefusal::PackageWireRead(retained) if retained == &native)
+        );
+        match native {
+            filament_canonical::ReadError::Malformed { .. } => {
+                assert_eq!(refused.code(), Code::InvalidPackage);
+            }
+            filament_canonical::ReadError::ReservationDenied { .. } => {
+                assert_eq!(refused.code(), Code::ResourceExhausted);
+                assert_eq!(refused.native_allocation_requested(), None);
+            }
+            _ => {
+                assert_eq!(refused.code(), Code::RuntimeInvariant);
+                assert_eq!(refused.cause(), Some("established-invariant-broken"));
+            }
+        }
+    }
+
     for bytes in [
         b"{\"member\":1e400}".as_slice(),
         b"{\"member\":0,\"member\":1}",
