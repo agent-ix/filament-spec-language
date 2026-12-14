@@ -22,26 +22,25 @@ pub(crate) use fsl_replay_base::refinement::vocabulary;
 
 #[cfg(feature = "test-support")]
 pub use self::protocol_system::{
-    protocol_binder_record_bytes, protocol_bound_replay_retained,
-    protocol_initial, protocol_new, protocol_replay_retained,
-    protocol_replay_transitions, protocol_state_key, protocol_successors,
+    protocol_binder_record_bytes, protocol_bound_replay_retained, protocol_initial, protocol_new,
+    protocol_replay_retained, protocol_replay_transitions, protocol_state_key, protocol_successors,
 };
 pub(crate) use clock_enabled::ClockReadError;
 pub use clock_enabled::{loop_segments, Segment};
 pub use clock_rows::{row_clock_step, InvariantReading, RowClockStep};
 // The values the base crate owns keep their `refinement` paths through the root.
-pub use fsl_replay_base::proof_result::assumption_witness::{
-    AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
-    AssumptionTarget, PairedAssumptionPath, PairedAssumptionStep, ProtocolAssumptionReason,
-    ProtocolAssumptionWitness, ProtocolClassKey,
+pub use failure::{
+    CandidateStep, ProtocolPathNode, ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict,
+    Taken, Undetermined,
 };
 pub use fsl_replay_base::model_check::counterexample::refinement::{
     MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure, StepArgument,
     StepRejection, TerminalSuccessDirection,
 };
-pub use failure::{
-    CandidateStep, ProtocolPathNode, ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict,
-    Taken, Undetermined,
+pub use fsl_replay_base::proof_result::assumption_witness::{
+    AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
+    AssumptionTarget, PairedAssumptionPath, PairedAssumptionStep, ProtocolAssumptionReason,
+    ProtocolAssumptionWitness, ProtocolClassKey,
 };
 pub use history::{initial_history, step_history, HistoryValues};
 #[cfg(feature = "test-support")]
@@ -50,7 +49,6 @@ pub use liveness::abstract_class_decisions;
 pub use liveness::{
     abstract_class_covers, abstract_class_is_enabled_in, abstract_class_is_taken_along,
     abstract_class_is_taken_by, abstract_classes, candidate_edge_target_ordinal,
-
     candidate_stutter_target_ordinal, AbstractClass,
 };
 pub use map::{
@@ -84,15 +82,16 @@ use read::vocabulary::{
     RefinementRead, RefinementWorld, StepMapping,
 };
 
+pub use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 pub use subject::{
     open_protocol_systems, open_protocol_systems_with_initial_limit, open_systems,
     open_systems_with_initial_limit, with_protocol_systems_with_initial_limit, RefinementSystems,
 };
 pub use vocabulary::{
     AbstractInitial, AbstractProtocolBinding, CandidateFairHop, CandidateFairState,
-    CandidateFairStep, CandidateLivenessError, ProtocolAssumptionFairness, ProtocolCandidate,
-    ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
-    RequiredTemporalFairness, StateIndex, StepViewRefusal, SubjectRefusal, UnsteppedConstruct,
+    CandidateFairStep, CandidateLivenessError, ProtocolAssumptionFairness, ProtocolStep,
+    ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal, RequiredTemporalFairness, StateIndex,
+    StepViewRefusal, SubjectRefusal, UnsteppedConstruct,
 };
 
 pub(crate) use step::stop_verdict;

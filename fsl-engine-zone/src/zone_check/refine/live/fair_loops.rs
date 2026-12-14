@@ -24,8 +24,8 @@ use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::model_check::refinement_kernel::AbstractClass;
 use fsl_eval::fairness::{EdgeLabel, Identity, Vertex};
+use fsl_replay_base::certificate::simulation::vocabulary::CandidateStep;
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
-use fsl_replay_base::refinement::failure::vocabulary::CandidateStep;
 
 use super::{Decided, FairScope, Live};
 use crate::zone_check::refine::Product;
@@ -37,7 +37,7 @@ use fsl_engine_kernel::model_check::fair_summary::{
     FairLabel, FairMark, WalkSummary,
 };
 use fsl_engine_kernel::model_check::fair_walk::FairModel;
-use fsl_replay_base::refinement::failure::vocabulary::Taken;
+use fsl_replay_base::certificate::simulation::vocabulary::Taken;
 
 /// A fair component as the search reads it.
 pub(super) struct ComponentView<'a> {

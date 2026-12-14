@@ -1584,7 +1584,7 @@
     },
     {
       "kind": "recursive-type",
-      "item_path": "fsl_replay_base::refinement::failure::vocabulary::ProtocolPathNode",
+      "item_path": "fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathNode",
       "source": "fsl-replay-base/src/refinement/failure/vocabulary.rs",
       "reason_code": "tail_or_iterative_equivalent",
       "evidence": "iterative:ProtocolPathNode::drop"

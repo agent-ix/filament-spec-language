@@ -11,8 +11,8 @@ use fsl_eval::fairness::{FairnessError, Identity};
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    CapacityRefusal, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
-    ProtocolTransition, Ra, Sc, StepKind, Tso, UnboundCapacity, Unsupported,
+    CapacityRefusal, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolTransition,
+    StepKind, UnboundCapacity, Unsupported,
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -171,18 +171,6 @@ pub struct ProtocolAssumptionFairness {
     pub fairness: ProtocolFairness,
     /// The directly required temporal clause source, when authored there.
     pub required_temporal: Option<RequiredTemporalFairness>,
-}
-
-/// One state of the checked protocol system. The enum tag records which
-/// selected memory model owns its state component.
-#[derive(Clone, Debug)]
-pub enum ProtocolCandidate {
-    /// Sequential consistency.
-    Sc(ProtocolState<Sc>),
-    /// Total store order.
-    Tso(ProtocolState<Tso>),
-    /// Release-acquire.
-    Ra(ProtocolState<Ra>),
 }
 
 /// Request-owned binding for the selected abstract protocol subject.
