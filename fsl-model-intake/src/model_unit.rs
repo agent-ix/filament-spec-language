@@ -3058,6 +3058,7 @@ fn read_member_type_ref(
 
 /// Keep valid interchange paths verbatim; a local locator outside that contract
 /// contributes its filename without changing the retained authored source.
+#[implements("FR-710-AC-14")]
 fn source_path(source: &Source) -> &str {
     use agent_ix_semantic_ir::diag::is_relative_wire_path;
 
@@ -3072,6 +3073,7 @@ fn source_path(source: &Source) -> &str {
         .unwrap_or("model-unit.fsl")
 }
 
+#[implements("FR-710-AC-14")]
 fn source_origin(parsed: &FormsSource, span: Span) -> Value {
     let source = parsed.source();
     let position = source.locate(Span {
@@ -3087,6 +3089,7 @@ fn source_origin(parsed: &FormsSource, span: Span) -> Value {
     }})
 }
 
+#[implements("FR-710-AC-14")]
 fn source_span(parsed: &FormsSource, span: Span) -> Value {
     let source = parsed.source();
     let position = source.locate(Span {
