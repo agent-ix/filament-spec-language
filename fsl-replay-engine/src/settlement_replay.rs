@@ -704,6 +704,7 @@ impl<'a> TraceReplayData<'a> {
 
 /// Bind the same selected settings after acquisition, including retained routes.
 /// Acquisition and clock refusals keep their existing precedence.
+#[implements("FR-1051-AC-43")]
 fn bind_trace_limits(
     stage: std::collections::BTreeMap<String, u64>,
     subject: fsl_eval::simulation::model::SubjectRunLimits,
