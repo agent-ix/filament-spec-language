@@ -1048,7 +1048,10 @@ fn admit_binding_as(
             meter,
             values_of,
             super::observation::population_document::elements_equal,
-            |value| format!("{value:?}"),
+            |value| match value {
+                Value::Reference(reference) => reference.object().as_str().to_owned(),
+                value => format!("{value:?}"),
+            },
         ) {
             Ok(None) => {}
             Ok(Some(outcome)) => return outcome,
