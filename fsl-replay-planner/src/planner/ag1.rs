@@ -22,7 +22,7 @@ use super::key::{ClaimKind, ExtentClass, ItemKey, KeyWireError, SlotKey, Tempora
 use super::settle::fairness_value;
 
 /// The temporal profile rule AG-1 governs (FR-176 "Scope").
-pub const INFINITE_TRACE: &str = "filament.temporal.infinite-trace/v1";
+const INFINITE_TRACE: &str = "filament.temporal.infinite-trace/v1";
 
 /// The operation identity that heads a temporal clause node's path.
 const TEMPORAL_CLAUSE: &str = "filament.op.temporal.clause";
@@ -79,7 +79,8 @@ pub struct DocumentDigest {
 
 impl DocumentDigest {
     /// The entry as FR-492 writes it.
-    pub fn to_wire(&self) -> Value {
+    #[implements("FSpec-FR-489-AC-17", "FSpec-FR-492-AC-26")]
+    fn to_wire(&self) -> Value {
         json!({"reference": self.reference, "digest": self.digest})
     }
 }
@@ -88,20 +89,9 @@ impl DocumentDigest {
 /// by the canonical text of each document reference: what a context-bound
 /// settlement compares a supplied `documents` digest with.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct RetainedDocuments(BTreeMap<Vec<u8>, String>);
+pub(super) struct RetainedDocuments(BTreeMap<Vec<u8>, String>);
 
 impl RetainedDocuments {
-    /// Retain `digest` as the content digest of the document `reference`
-    /// names.
-    ///
-    /// # Errors
-    ///
-    /// [`KeyWireError`] when `reference` has no canonical form.
-    pub fn insert(&mut self, reference: &Value, digest: String) -> Result<(), KeyWireError> {
-        self.0.insert(canonical_bytes(reference)?, digest);
-        Ok(())
-    }
-
     fn digest(&self, reference: &[u8]) -> Option<&str> {
         self.0.get(reference).map(String::as_str)
     }
@@ -120,7 +110,8 @@ pub struct RunBinding {
 impl RunBinding {
     /// The entries of the documents a subject text names, in `documents`
     /// order.
-    pub fn of_subject(&self, subject: &str) -> Vec<DocumentDigest> {
+    #[implements("FSpec-FR-492-AC-26", "FSpec-FR-489-AC-17")]
+    pub(super) fn of_subject(&self, subject: &str) -> Vec<DocumentDigest> {
         let names: Vec<Value> = subject_references(subject);
         self.documents
             .iter()
@@ -132,7 +123,8 @@ impl RunBinding {
 
 /// The snapshot and universe references a request item's `subject` member
 /// names (its `initial_states` and `universes`), without duplicates.
-pub fn subject_references(subject: &str) -> Vec<Value> {
+#[implements("FSpec-FR-492-AC-24")]
+fn subject_references(subject: &str) -> Vec<Value> {
     let Ok(Value::Object(members)) = serde_json::from_str::<Value>(subject) else {
         return Vec::new();
     };
@@ -359,7 +351,8 @@ impl ScopeReason {
 }
 
 /// The temporal profile a temporal clause node names, when the node is one.
-pub fn clause_profile(node: &NodeKey) -> Option<String> {
+#[implements("FSpec-FR-176-AC-9")]
+fn clause_profile(node: &NodeKey) -> Option<String> {
     let path = node.path();
     let at = path.iter().position(
         |segment| matches!(segment, PathSegment::Text(text) if text == TEMPORAL_CLAUSE),
@@ -537,7 +530,8 @@ fn guarantees_on(declaration: &PlannerDeclaration, peer: usize) -> Vec<usize> {
 }
 
 /// The scope answer's FR-331 diagnostic.
-pub fn scope_diagnostic(slot: usize, reason: ScopeReason) -> Value {
+#[implements("FSpec-FR-492-AC-27")]
+pub(super) fn scope_diagnostic(slot: usize, reason: ScopeReason) -> Value {
     json!({
         "code": "unsupported_projection",
         "cause": "unsupported-requested-capability",
@@ -553,7 +547,8 @@ pub fn scope_diagnostic(slot: usize, reason: ScopeReason) -> Value {
 /// The `component-guarantee` slot indices in topological order of the
 /// assumption graph, a guarantee after every peer it assumes; ties by slot
 /// index.
-pub fn topological_order(declaration: &PlannerDeclaration) -> Vec<usize> {
+#[implements("FSpec-FR-492-AC-26")]
+pub(super) fn topological_order(declaration: &PlannerDeclaration) -> Vec<usize> {
     let guarantees: BTreeMap<usize, BTreeSet<usize>> = declaration
         .slots
         .iter()
@@ -588,16 +583,17 @@ pub fn topological_order(declaration: &PlannerDeclaration) -> Vec<usize> {
 /// One environment record used as an assumption: its name and the digest of
 /// its canonical bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EnvironmentDigest {
+pub(super) struct EnvironmentDigest {
     /// The record's name.
-    pub name: String,
+    pub(super) name: String,
     /// The content digest of its canonical RFC 8785 bytes.
-    pub digest: String,
+    pub(super) digest: String,
 }
 
 impl EnvironmentDigest {
     /// The entry as the discharge record and `conditional_on` write it.
-    pub fn to_wire(&self) -> Value {
+    #[implements("FSpec-FR-492-AC-28")]
+    pub(super) fn to_wire(&self) -> Value {
         json!({"name": self.name, "digest": self.digest})
     }
 }
@@ -605,20 +601,21 @@ impl EnvironmentDigest {
 /// The run members of an `assume-guarantee` discharge record (FSpec FR-489
 /// "Outputs").
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct RunRecord {
+pub(super) struct RunRecord {
     /// The content digest of the request the composition was settled from.
-    pub run: String,
+    pub(super) run: String,
     /// The `component-guarantee` slots in the order AG-1 discharged them.
-    pub order: Vec<usize>,
+    pub(super) order: Vec<usize>,
     /// The conclusion fairness, in FR-490's scheduling shape.
-    pub fairness: Vec<Value>,
+    pub(super) fairness: Vec<Value>,
     /// The environment records used as assumptions.
-    pub environment: Vec<EnvironmentDigest>,
+    pub(super) environment: Vec<EnvironmentDigest>,
 }
 
 impl RunRecord {
     /// The record's run members, written into `record`.
-    pub fn write(&self, record: &mut Map<String, Value>) {
+    #[implements("FSpec-FR-489-AC-17", "FSpec-FR-492-AC-26")]
+    pub(super) fn write(&self, record: &mut Map<String, Value>) {
         record.insert("rule".to_owned(), json!("assume-guarantee"));
         record.insert("run".to_owned(), json!({"digest": self.run}));
         record.insert("order".to_owned(), json!(self.order));
@@ -642,7 +639,9 @@ impl RunRecord {
 ///
 /// [`KeyWireError`] when a constraint cannot be written.
 #[implements("FSpec-FR-489-AC-17")]
-pub fn conclusion_fairness(declaration: &PlannerDeclaration) -> Result<Vec<Value>, KeyWireError> {
+pub(super) fn conclusion_fairness(
+    declaration: &PlannerDeclaration,
+) -> Result<Vec<Value>, KeyWireError> {
     let mut fairness = Vec::new();
     for constraint in &declaration.supplies {
         fairness.push(fairness_value(constraint)?);
@@ -658,24 +657,25 @@ pub fn conclusion_fairness(declaration: &PlannerDeclaration) -> Result<Vec<Value
 /// The per-slot members of a `component-guarantee` discharge entry (FSpec
 /// FR-489 "Outputs").
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ComponentDischarge {
+pub(super) struct ComponentDischarge {
     /// The slot key's assumption set `A(G)`.
-    pub assumptions: Vec<u64>,
+    pub(super) assumptions: Vec<u64>,
     /// The used set `U(G)`.
-    pub assumptions_used: Vec<u64>,
+    pub(super) assumptions_used: Vec<u64>,
     /// The premise's FR-331 request position in the run.
-    pub request_index: u64,
+    pub(super) request_index: u64,
     /// The slot key, as written.
-    pub key: Value,
+    pub(super) key: Value,
     /// The premise subject's snapshot and universe digests.
-    pub documents: Vec<DocumentDigest>,
+    pub(super) documents: Vec<DocumentDigest>,
     /// The digest of the premise certificate's bytes, when it carries one.
-    pub certificate: Option<String>,
+    pub(super) certificate: Option<String>,
 }
 
 impl ComponentDischarge {
     /// The members, written into a discharge entry.
-    pub fn write(&self, entry: &mut Map<String, Value>) {
+    #[implements("FSpec-FR-489-AC-17", "FSpec-FR-492-AC-26")]
+    pub(super) fn write(&self, entry: &mut Map<String, Value>) {
         entry.insert("assumptions".to_owned(), json!(self.assumptions));
         entry.insert("assumptions_used".to_owned(), json!(self.assumptions_used));
         entry.insert(

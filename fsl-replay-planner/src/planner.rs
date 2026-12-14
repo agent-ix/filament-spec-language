@@ -23,8 +23,8 @@
 //!   [`PlannerResult::discharge`].
 
 mod accounting;
-mod ag1;
 mod admitted_declaration;
+mod ag1;
 mod compose;
 mod composition_graph;
 mod declaration;
@@ -60,11 +60,11 @@ mod tests;
 mod transfer_tests;
 
 pub use accounting::AccountingContext;
-pub use ag1::{
-    canonical_digest, content_digest, scope_of, ComponentDischarge, DocumentDigest, EnvironmentDigest,
-    RetainedDocuments, RunBinding, RunRecord, ScopeAnswer, ScopeReason,
-};
 pub use admitted_declaration::AdmittedDeclarationRefusal;
+pub use ag1::{
+    canonical_digest, content_digest, scope_of, DocumentDigest, RunBinding, ScopeAnswer,
+    ScopeReason,
+};
 pub use compose::{DischargeEntry, DischargeRecord, DischargeSource, Relation};
 pub(crate) use declaration::strength_implies;
 pub use declaration::{
@@ -88,11 +88,11 @@ pub use key::{
     ClaimKind, Correspondence, CorrespondenceRole, FairnessKey, ItemKey, KeyWireError, LocalKey,
     OperationRef, PremiseKey, SlotKey, TemporalItemKind, TemporalKey,
 };
-pub use native::{settle_native, NativePremise, NATIVE_COMPOSITION_BACKEND};
 pub use mismatch::{
     interface_mismatch, interface_mismatch_over, InterfaceMismatch, MismatchClauseFairness,
     MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
 };
+pub use native::{settle_native, NativePremise, NATIVE_COMPOSITION_BACKEND};
 pub use request::{
     charge_original_json, dependency_graphs, read_context_dependency_graph,
     read_settlement_request, read_settlement_request_with_budget, DependencyGraphs,
