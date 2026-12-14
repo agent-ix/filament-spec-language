@@ -670,6 +670,7 @@ pub enum ReplayRefusal {
 /// refused it (FR-940-AC-22).
 impl From<&ReplayRefusal> for InconclusiveCause {
     #[implements("FR-940-AC-22")]
+    #[implements("FR-255-AC-1")]
     fn from(refusal: &ReplayRefusal) -> Self {
         match refusal {
             ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(exceeded)) => {
@@ -694,6 +695,15 @@ impl From<&ReplayRefusal> for InconclusiveCause {
                 refusal: compile, ..
             } => match &**compile {
                 CompileRefusal::Limit(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit.clone()),
+                },
+                _ => Self::ReplayRefused(refusal.code()),
+            },
+            ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
+                crate::trace_refusal::ModelTraceRefusal::Identity(
+                    fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+                ) => Self::ReplayRefusedAtLimit {
                     code: refusal.code(),
                     limit: Box::new(limit.clone()),
                 },
