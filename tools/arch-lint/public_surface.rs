@@ -3942,7 +3942,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
             local
                 .init
                 .as_ref()
-                .and_then(|init| self.local_type_from_expr(&init.expr))
+                .and_then(|init| self.binding_value(&init.expr).local_type)
         });
         self.bind_local_type(&local.pat, local_type.clone());
         let reference = match &local.pat {
