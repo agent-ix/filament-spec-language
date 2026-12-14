@@ -247,6 +247,37 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         checked += 1;
     }
     assert_eq!(checked, 10);
+    let legacy = read_fixture(&directory.join("positive-timed-model-nodes.json"));
+    let evidence = fixture_evidence(
+        Some("fixtures/positive-timed-model-nodes.json"),
+        &legacy,
+        &legacy,
+        &[],
+    );
+    let outcome = read_v2(
+        &serde_json::to_vec(&legacy).unwrap(),
+        identity(legacy["name"].as_str().unwrap()),
+        V2ReadLimits::fixture(),
+        &evidence,
+    );
+    let Read::Verified { admitted, .. } = outcome else {
+        panic!("legacy fixture admits: {outcome:?}")
+    };
+    let root = admitted
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| {
+            node.node_tag.as_ref() == "timed_model" && node.semantic_form.as_ref() == "timed_model"
+        })
+        .unwrap();
+    assert_eq!(
+        crate::BarePackage::new(&admitted)
+            .direct_dense_tables(&state)
+            .unwrap_err(),
+        crate::BareTimedModelFailure::Unread(root.node_id.clone()),
+        "without family scopes, the legacy root retains its original unread refusal"
+    );
 }
 
 #[test]

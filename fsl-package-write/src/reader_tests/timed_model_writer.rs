@@ -110,6 +110,7 @@ fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
         2,
         "both alternatives of [3ms,9ms] survive"
     );
+    let mut legacy = 0;
     for guard in models
         .iter()
         .flat_map(|model| &model.guards)
@@ -128,7 +129,9 @@ fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
             serde_json::to_vec(output).unwrap(),
             "legacy node bytes unchanged"
         );
+        legacy += 1;
     }
+    assert_eq!(legacy, 2, "both published legacy guard rows were compared");
 }
 
 fn fspec_v2_fixtures() -> (tempfile::TempDir, PathBuf) {
