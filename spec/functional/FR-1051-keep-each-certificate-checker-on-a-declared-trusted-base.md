@@ -127,7 +127,7 @@ without claiming a certificate route:
 | `fsl_replay_settle::model_check::step_safety::settle_step_records` | Initial evidence bound to the original SMT Base query. |
 | `fsl_replay_settle::model_check::settle::settle_smt_proof` | Original SMT request and independently checked certificate. |
 | `fsl_replay_settle::model_check::settle::settle_smt_proof_with_evidence` | The same SMT boundary with checker evidence. |
-| `fsl_replay_settle::model_check::hyper_settle::settle_hyper_smt` | Original hyper query and independently checked witness. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_hyper_smt` | Original checked hyper settlement request, exact resource overlaps and independently checked witness/product binding. |
 | `fsl_replay_settle::model_check::existential_settle::settle_existential` | Original existential product request and native certificate. |
 | `fsl_replay_settle::model_check::existential_settle::settle_package_existential` | Original admitted existential package request. |
 
