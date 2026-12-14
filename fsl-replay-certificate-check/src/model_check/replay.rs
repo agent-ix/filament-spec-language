@@ -3913,6 +3913,7 @@ pub(super) fn hints_of(
     hints
 }
 
+#[implements("FR-1051-AC-43", "FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn state_key_of<S: SubjectSystem>(
     system: &S,
     state: &S::State,

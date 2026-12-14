@@ -4438,6 +4438,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         }
     }
 
+    #[implements("FR-1051-AC-43", "FR-259-AC-6", "FR-259-AC-7")]
     fn transition_key(&self, transition: &ProtocolTransition) -> Result<Vec<u8>, EncodingRefusal> {
         key::canonical_bytes(transition, self.identity_limits())
     }
@@ -4579,6 +4580,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// The RFC 8785 bytes of `state`'s key ([`TransitionSystem::key`]),
     /// written without the event writer: the members through the model's
     /// canonical writer, the memory member through [`MemoryModel::key_bytes`].
+    #[implements("FR-1051-AC-43", "FR-259-AC-6", "FR-259-AC-7")]
     fn key_bytes(&self, state: &ProtocolState<M>) -> Result<Vec<u8>, EncodingRefusal> {
         let identity = self.identity_limits();
         let limits = filament_canonical::Limits::new(identity.input_bytes);
