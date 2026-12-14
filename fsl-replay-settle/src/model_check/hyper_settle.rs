@@ -1115,6 +1115,41 @@ mod replay_refusal_tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-182-AC-1")]
+    fn checker_fault_row_has_no_refuting_evidence() {
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        });
+        let settled = settle_hyper_check_with(
+            HyperOutcome::Violated {
+                counterexample: Box::new(HyperCounterexample {
+                    kind: HyperCounterexampleKind::Projected,
+                    instance: Vec::new(),
+                    traces: Vec::new(),
+                    trace_position: 0,
+                }),
+                stats: Default::default(),
+            },
+            &ModelCheckLimits::default(),
+            &[],
+            None,
+            &mut output,
+            &Cancel::new(),
+            |_, _| {
+                Err(ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new("test", "replay-faults"),
+                ))
+            },
+        )
+        .expect("the private mapper retains a checker fault row")
+        .into_record();
+        assert!(matches!(settled.value, TerminalValue::Failed));
+        assert_eq!(settled.label, ResultLabel::Failed);
+        assert!(settled.counterexample.is_none());
+    }
+
+    #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn hyper_replay_owner_denial_returns_the_original_refusal() {
         let first = HyperTrace {
