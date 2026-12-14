@@ -83,16 +83,19 @@ item.
     `invalid_runtime_input`/`invalid-value`, naming the name (FSpec FR-382).
   - A selection that no candidate advertises: negotiation settles the item
     `unsupported` with `unsupported-requested-capability` (FR-159 RV-6).
-- **Result.** A proof under a symmetry or partial-order reduction has proof
-  basis `reduced{reductions}` with certification `uncertified`. A proof under
-  a state constraint that reached no boundary state has proof basis
-  `exhaustive`. Its certification is `certified` exactly when a core checker
-  accepted a closure or component certificate for it, and `uncertified` when
-  the route produced no certificate: today a safety item settled from
-  `HoldsReduced`, and a state-graph item (FSpec FR-331, FR-385). The checker
-  re-derives the certificate over the unconstrained transition relation, so
-  an accepted certificate holds every reachable state and the proof covers
-  the whole model. The item's accounting records the constraint.
+- **Result.** A proof under a symmetry or partial-order reduction, with or
+  without a state constraint beside it, has proof basis `reduced{reductions}`
+  with certification `uncertified`. A constraint-only proof, one under a
+  state constraint and no symmetry or partial-order reduction whose run
+  reached no boundary state, has proof basis `exhaustive`. Its certification
+  is `certified` exactly when a core checker accepted a closure or component
+  certificate for it, and `uncertified` when the route produced no
+  certificate: today a safety item settled from `HoldsReduced`, and a
+  state-graph item (FSpec FR-331, FR-385). The checker re-derives the
+  certificate over the unconstrained transition relation, so an accepted
+  certificate holds every reachable state and the proof covers the whole
+  model. Under every selection that includes a constraint, the item's
+  accounting records the constraint.
 
 ## Acceptance Criteria
 
