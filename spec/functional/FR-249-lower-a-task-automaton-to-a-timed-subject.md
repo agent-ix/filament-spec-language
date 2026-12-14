@@ -281,6 +281,20 @@ replay.
 
 ## Dependencies
 
+### Checked task-product binding
+
+The independent certificate and task-trace readers SHALL resolve every release
+and mode switch of the selected task set against the selected checked model
+identity and declaring operation. Aliases of the same model identity denote the
+same product. A selected task-set binding to a different model SHALL refuse as
+`UnknownTimedOperation`, before either finite-product or no-release closure can
+discard it. Declarations of other task sets do not constrain this selection.
+This does not require a release to be reachable, or a task set to have releases.
+
+| ID | Criteria | Verification |
+|----|----------|--------------|
+| FR-249-AC-18 | Independent task-product certificate and trace selection retain releases and mode switches under aliases of the same checked model identity, and refuse `UnknownTimedOperation` when any binding of the selected task set belongs to another model, including a matching binding followed by a foreign binding. This holds before finite-product and no-release certificate closure. Unrelated task-set declarations, a task set with no releases and an unreachable release remain admitted. | Test |
+
 - ADR-026 §12 RT-8 and §8 EZ-3 to EZ-5.
 - [FR-230](FR-230-check-time-declarations-clocks-and-clock-constraints.md),
   [FR-237](FR-237-replay-a-timed-counterexample.md),
