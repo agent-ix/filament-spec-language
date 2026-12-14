@@ -155,6 +155,9 @@ impl super::ReplayAllocation for ReplayRefusal {
                 crate::trace_refusal::ModelTraceRefusal::NotSimulated(refusal) => {
                     refusal.allocation_requested()
                 }
+                crate::trace_refusal::ModelTraceRefusal::Identity(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                ) => Some(*requested),
                 _ => None,
             },
             _ => None,

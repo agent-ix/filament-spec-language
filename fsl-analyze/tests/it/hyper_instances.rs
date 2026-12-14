@@ -891,6 +891,15 @@ fn run_universal(
     package: &CheckedPackage,
     listed: &[(&str, &[&str])],
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    run_universal_under(held, package, listed, ModelCheckLimits::default())
+}
+
+fn run_universal_under(
+    held: &World,
+    package: &CheckedPackage,
+    listed: &[(&str, &[&str])],
+    limits: ModelCheckLimits,
+) -> Result<HyperOutcome, ModelCheckRefusal> {
     let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
@@ -910,7 +919,7 @@ fn run_universal(
             subjects: vec![subject()],
             letters: &letters,
             matcher: &matcher,
-            limits: ModelCheckLimits::default(),
+            limits,
             meter: UNLIMITED,
             reductions: Default::default(),
             retained: None,
@@ -2083,6 +2092,40 @@ fn product_closure_check_below_the_identity_bound_refuses_with_the_typed_limit()
         }
         bound = bound.max(1) * 2;
         assert!(bound < 1 << 20, "the check never fit");
+    }
+    assert!(refused > 0, "a zero-byte bound must refuse");
+}
+
+/// FR-255-AC-1, FR-259-AC-7: the certificate producer under an
+/// `identity.input_bytes` bound below its product-key need refuses with the
+/// typed identity limit (`ModelCheckRefusal::Encoding`, which settlement maps to
+/// the incomplete `stage_limit_exceeded` record), not a producer fault, and
+/// holds at the first bound that fits.
+#[trace("FR-255-AC-1", "FR-259-AC-7")]
+#[test]
+fn certificate_production_below_the_identity_bound_refuses_with_the_typed_limit() {
+    let held = Pets::LAMP.initial();
+    let package = checked(&held, &universal("Thing", &always(GUARD)));
+    let listed: &[(&str, &[&str])] = &[("pets", &["l", "m"])];
+    let mut refused = 0;
+    let mut bound = 0_u64;
+    loop {
+        let mut limits = ModelCheckLimits::default();
+        limits.identity.input_bytes = bound;
+        match run_universal_under(&held, &package, listed, limits) {
+            Err(ModelCheckRefusal::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
+            )) => {
+                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(exceeded.configured_bound(), bound);
+                assert!(exceeded.actual() > u128::from(bound));
+                refused += 1;
+            }
+            Ok(HyperOutcome::Holds { .. }) => break,
+            other => panic!("bound {bound}: expected the typed identity limit, got {other:?}"),
+        }
+        bound = bound.max(1) * 2;
+        assert!(bound < 1 << 20, "the producer never fit");
     }
     assert!(refused > 0, "a zero-byte bound must refuse");
 }

@@ -50,8 +50,9 @@ fn encode_product_key(
     key: &fsl_eval::hyper::HyperKey,
     identity: IdentityLimits,
 ) -> Result<fsl_replay::ProductStateKey, ModelCheckRefusal> {
-    fsl_replay::product_state_key(key, identity).map_err(|_| {
-        fsl_engine_kernel::model_check::refusal::fault("hyper-product-certificate-key")
+    fsl_replay::product_state_key(key, identity).map_err(|refusal| match refusal {
+        fsl_replay::ProductClosureRefusal::Identity(error) => ModelCheckRefusal::Encoding(error),
+        _ => fsl_engine_kernel::model_check::refusal::fault("hyper-product-certificate-key"),
     })
 }
 

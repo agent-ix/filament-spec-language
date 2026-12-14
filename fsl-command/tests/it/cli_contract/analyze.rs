@@ -2048,7 +2048,16 @@ fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_f
             "kind": "limit-reached", "limit": "input_bytes",
             "setting": "identity.input_bytes", "value": bound
         });
-        for other in document["items"].as_array().into_iter().flatten() {
+        // Exactly the two request items, each once: the authored claim and the
+        // generated deadlock-freedom item.
+        let items = document["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no items: {document}"));
+        assert_eq!(items.len(), 2, "bound {bound}: {document}");
+        for (index, name) in [(0, "CanReachThree"), (1, "")] {
+            let other = &items[index];
+            assert_eq!(other["request_index"], index, "{other}");
+            assert_eq!(other["claim_name"], name, "{other}");
             assert_ne!(other["category"], "internal-failure", "{other}");
             assert_eq!(other["record"]["result"], "incomplete", "{other}");
             assert_eq!(other["record"]["cause"], expected, "{other}");

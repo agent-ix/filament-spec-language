@@ -1746,7 +1746,7 @@ fn closed_found_key(
     system
         .state_key(state, identity)
         .map(|(_, key)| Some(key))
-        .map_err(|_| fault("an-undefined-position-is-a-state"))
+        .map_err(|error| refused(ModelTraceRefusal::Identity(error)))
 }
 
 /// `found` as the payload spells it: the joint position, the state keys of the

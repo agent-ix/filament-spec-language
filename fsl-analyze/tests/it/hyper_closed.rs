@@ -637,6 +637,54 @@ fn an_undefined_guard_of_an_align_skip_clause_refutes_and_replays() {
     assert_eq!(settled(&world, outcome).0, ResultLabel::Refuted);
 }
 
+/// FR-255-AC-1, FR-259-AC-7: the closed undefined replay re-encodes the
+/// component state key under replay's `identity.input_bytes`. At every bound
+/// below the need the replay refuses with the typed byte limit (setting, bound
+/// and a count above it), never a fault; at a fitting bound it replays.
+#[trace("FR-255-AC-1", "FR-259-AC-7")]
+#[test]
+fn a_closed_undefined_replay_below_the_identity_bound_refuses_with_the_typed_limit() {
+    let world = World::busy_with_kernel_function(
+        Vault::BusyUndefined,
+        &crate::hyper_projected_support::IDLE,
+        &aligned("always [0, 2] holds(v.l @ a = v.l @ b)"),
+        "function quotient using v(x: Integer): Integer pure { 1 div x }\n",
+    );
+    let outcome = world
+        .run(ModelCheckLimits::default(), &Cancel::new())
+        .expect("the run is not refused");
+    let counterexample = counterexample(&outcome);
+    let mut refused = 0;
+    let mut bound = 0_u64;
+    loop {
+        match world.replay_under_identity(counterexample, bound) {
+            Err(fsl_replay::ReplayRefusal::ModelTrace(refusal)) => {
+                let fsl_replay::ModelTraceRefusal::Identity(
+                    fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
+                ) = *refusal
+                else {
+                    panic!("bound {bound}: expected the typed identity limit, got {refusal:?}");
+                };
+                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(exceeded.configured_bound(), bound);
+                assert!(exceeded.actual() > u128::from(bound));
+                refused += 1;
+            }
+            Ok(settlement) => {
+                assert!(
+                    matches!(settlement, ModelTraceSettlement::Reproduced { .. }),
+                    "{settlement:?}"
+                );
+                break;
+            }
+            other => panic!("bound {bound}: expected the typed identity limit, got {other:?}"),
+        }
+        bound = bound.max(1) * 2;
+        assert!(bound < 1 << 20, "the replay never fit");
+    }
+    assert!(refused > 0, "a zero-byte bound must refuse");
+}
+
 /// FR-183 "Undefined evaluation" and "Projected (HP-6)": an `align skip`
 /// clause whose body atom has no value on the projected tuple (the two vaults
 /// are equal at position 0, so the divisor is zero) refutes with the atom as
