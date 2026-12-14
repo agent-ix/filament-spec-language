@@ -430,7 +430,7 @@ pub struct Report {
     /// FR-344 exit code.
     pub exit: u8,
     /// What the report is evidence of: always the listed cases (FR-344-AC-8).
-    pub scope: super::report::Scope,
+    scope: super::report::Scope,
 }
 
 impl Report {

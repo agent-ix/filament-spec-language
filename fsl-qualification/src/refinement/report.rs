@@ -21,7 +21,7 @@ use super::compare::CaseResult;
 /// claim settlement or a `proved`; a `success` verdict means that no listed
 /// case regressed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-pub enum Scope {
+pub(crate) enum Scope {
     /// The listed cases of one corpus.
     #[serde(rename = "listed-cases")]
     ListedCases,
@@ -399,7 +399,7 @@ pub struct Report {
     /// The verdict's exit code.
     pub exit: u8,
     /// What the report is evidence of: always the listed cases.
-    pub scope: Scope,
+    scope: Scope,
 }
 
 impl Report {

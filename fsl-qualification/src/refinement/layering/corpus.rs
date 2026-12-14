@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-345 "Where it runs": the real profile-layering corpus, generated at run
 //! time. Every unit selects a model by its package identity, so the corpus is
-//! derived from the model files. It is not committed: `make
-//! refinement-layering` calls [`generate`], which reads
-//! `examples/config-version/model.semantic-ir.json`, builds the timed model
-//! the temporal entries select, and writes every entry into a directory the
-//! gate reads.
+//! derived from the untimed model's bytes. It is not committed: `make
+//! refinement-layering` runs the developer CLI, which reads
+//! `examples/config-version/model.semantic-ir.json` and passes its bytes to
+//! `generate_corpus`; that builds the timed model the temporal entries
+//! select and writes every entry into a directory the gate reads. It reads
+//! no file itself.
 //!
 //! The corpus holds, for each of FSpec FR-453's edges E1 to E6, a `case`
 //! both layers refuse with a typed refusal, a `case` over the edge's
