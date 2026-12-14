@@ -820,6 +820,7 @@ fn parameter_presence_cause(
         return None;
     }
     let parameter = value_at_tokens(document, &tokens[..6])?;
+    parameter.as_object()?;
     // Missing required members share their container pointer. Preserve the
     // shared reader mapping when that pointer has several possible causes.
     let at_presence = matches!(rest, [presence] if presence == "presence")

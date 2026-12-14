@@ -593,6 +593,17 @@ fn model_intake_boundary_refuses_double_optional_parameters_through_package_inpu
             "{refusal:?}"
         );
     }
+    document["types"][0]["operations"][0]["params"][1] = Value::Null;
+    let malformed =
+        parse_document_with_causes(document.to_string().as_bytes(), IntakeLimits::default())
+            .expect_err("a non-object parameter keeps its binder refusal");
+    assert_eq!(malformed.iter().count(), 1, "{malformed:?}");
+    assert!(
+        malformed.iter().all(|refusal| matches!(&refusal.cause,
+        ModelRefusalCause::IntakeMalformedDeclaration {member,..}
+            if member.to_string()=="TypeDefinition.operations[0].params[1]")),
+        "{malformed:?}"
+    );
 }
 
 fn assert_operation_parameter_presence(refusal: &ModelRefusal) {
