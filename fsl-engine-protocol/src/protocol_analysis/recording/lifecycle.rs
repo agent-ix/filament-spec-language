@@ -366,6 +366,20 @@ fn atomic_candidate(
     })
 }
 
+/// The binding entry of the first duplicate, in supplied binding order, of
+/// the observations bound to `step`: its second entry.
+#[implements("FSpec-FR-737-AC-17")]
+fn first_duplicate_entry(prepared: &PreparedLifecycle, step: usize) -> Option<usize> {
+    let mut entries: Vec<usize> = prepared
+        .by_observation
+        .iter()
+        .zip(&prepared.binding_positions)
+        .filter_map(|(bound, entry)| entry.filter(|_| *bound == Some(step)))
+        .collect();
+    entries.sort_unstable();
+    entries.get(1).copied()
+}
+
 /// Preserve each raw causal edge; equal-step contraction is only a candidate until native roles prove it.
 #[implements("FSpec-FR-737-AC-17")]
 pub(super) fn preserve_causality(
@@ -411,8 +425,18 @@ pub(super) fn preserve_causality(
             };
             // A reversed edge names the later observation's binding; two
             // observations of one step name the later supplied binding entry,
-            // whatever the observations' order (FSpec FR-737-AC-17).
-            let position = if a == b {
+            // whatever the observations' order. For a `recommend` step it is
+            // the first duplicate among all its entries, in supplied binding
+            // order (FSpec FR-737-AC-17).
+            let position = if a == b && left.kind == ObservationKind::Recommend {
+                charge(ChargeKind::Work, prepared.by_observation.len() as u128 + 1)?;
+                first_duplicate_entry(prepared, a).ok_or_else(|| {
+                    RecordingRefusal::fault(
+                        "recording-lifecycle-binding",
+                        "a duplicate binding lost its entries",
+                    )
+                })?
+            } else if a == b {
                 entry(original_left)?.max(entry(original_right)?)
             } else {
                 entry(original_right)?
@@ -557,6 +581,7 @@ fn binding_difference<'a>(
 
 /// Shape-valid selections do not supply workflow-start or lifecycle coverage.
 /// Missing entries await authority; contradictory supplied entries have typed blame.
+#[implements("FSpec-FR-737-AC-11", "FSpec-FR-737-AC-16")]
 pub(super) fn admit_carrier_with(
     document: &AdmittedRecording,
     original_indices: &[usize],
@@ -597,7 +622,13 @@ pub(super) fn admit_carrier_with(
             complete = false;
             continue;
         };
-        let supplied = observation.instance.as_ref();
+        // An observation without its own typed key leaves relationship
+        // authority unavailable; no entry binds it by default.
+        let Some(supplied) = observation.instance.as_ref() else {
+            complete = false;
+            continue;
+        };
+        let supplied = Some(supplied);
         charge(
             ChargeKind::Work,
             (binding.instance().authority().len()
@@ -797,6 +828,23 @@ mod tests {
         assert!(!admit_carrier(&document, &[7], 9, None, None).unwrap());
         let carrier = serde_json::from_value(json!({"authority":"A","entries":[]})).unwrap();
         assert!(!admit_carrier(&document, &[7], 9, Some(&carrier), None).unwrap());
+    }
+
+    /// An on-each observation without its own typed key, even with a
+    /// selected entry, leaves relationship authority unavailable rather than
+    /// refusing (FSpec FR-737 "Execution binding", AC-16).
+    #[test]
+    #[trace("FSpec-FR-737-AC-11", "FSpec-FR-737-AC-16")]
+    fn an_observation_without_its_typed_key_leaves_the_relationship_unavailable() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"recommend","node":"Advise","role":"R",
+            "record":{}}]);
+        let document = admitted(value);
+        let carrier = serde_json::from_value(json!({"authority":"A","entries":[
+            {"observation":0,"instance":{"authority":"A","kind":"workflow-instance","identity":[1]},"activation":0}
+        ]}))
+        .unwrap();
+        assert!(!admit_carrier(&document, &[0], 1, Some(&carrier), None).unwrap());
     }
 
     #[test]
@@ -1266,7 +1314,7 @@ pub(super) fn recommend_shape(
         let refuse = |cause: &'static str, member: &str| {
             Err(ordinary_failure(
                 cause,
-                format!("/observations/{original}/{member}"),
+                format!("/observations/{original}/{}", token(member)),
                 original,
             ))
         };
@@ -2078,15 +2126,23 @@ fn inspect_origin<'p, M: MemoryModel>(
                     )
                 {
                     // The later supplied binding entry is the duplicate,
-                    // whatever the observations' order.
+                    // whatever the observations' order; for a `recommend`
+                    // step, the first duplicate in supplied binding order.
                     let entry = |position: usize| {
                         prepared.binding_positions[original_indices[position]]
                             .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))
                     };
+                    let duplicate = if a.kind == ObservationKind::Recommend {
+                        prefix.admit_work(prepared.by_observation.len() as u128 + 1)?;
+                        first_duplicate_entry(prepared, step)
+                            .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?
+                    } else {
+                        entry(*left)?.max(entry(*right)?)
+                    };
                     return evidence_invalid_at(
                         prefix,
                         "/lifecycle/bindings",
-                        entry(*left)?.max(entry(*right)?),
+                        duplicate,
                         "transition",
                     );
                 }
@@ -2884,7 +2940,13 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
     Ok(matched)
 }
 
-#[implements("FR-896-AC-6", "FR-990-AC-7", "FR-990-AC-8", "FR-990-AC-12")]
+#[implements(
+    "FR-896-AC-6",
+    "FR-990-AC-7",
+    "FR-990-AC-8",
+    "FR-990-AC-12",
+    "FSpec-FR-737-AC-16"
+)]
 fn inspect_on_each<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
@@ -2919,6 +2981,10 @@ fn inspect_on_each<M: MemoryModel>(
         else {
             return Ok(incomplete());
         };
+        // No typed key of its own: relationship authority is unavailable.
+        if observation.instance.is_none() {
+            return Ok(incomplete());
+        }
         let Some(activation) = prefix.transition(binding.activation()) else {
             return selected_invalid(prefix, entry, "activation");
         };

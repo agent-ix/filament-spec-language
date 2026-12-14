@@ -14,7 +14,9 @@ use fsl_analyze::protocol_analysis::recording::{
     RecordingRefusal, RecordingVerdict,
 };
 use fsl_eval::simulation::model::ReferenceBudget;
-use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, StepKind};
+use fsl_eval::simulation::protocol::{
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
+};
 use fsl_eval::simulation::{SubjectSystem as _, TransitionSystem as _};
 use fsl_foundation::WorkflowInstanceKey;
 use fsl_replay::{
@@ -827,23 +829,26 @@ fn only_a_channel_in_the_steps_instance_keeps_a_cross_role_recommendation() {
             "{route}: a channel in Apply's instance keeps Advise a predecessor"
         );
 
-        // SR-014 FND-003: an `on each` recommendation with no instance keeps
-        // the ordinary `on each` admission refusal, so no relationship or
-        // lifecycle authority follows.
-        let mut missing = recording(b"w-2");
-        missing["observations"][0]
-            .as_object_mut()
-            .expect("observation")
-            .remove("instance");
-        let error = assess_in(system, budget, cancel, &missing, None)
-            .err()
-            .unwrap_or_else(|| panic!("{route}: an on-each observation names its instance"));
-        assert_eq!(error.cause(), "missing-member", "{route}: {error}");
-        assert_eq!(
-            error.pointer(),
-            Some("/observations/0/instance"),
-            "{route}: {error}"
-        );
+        // SR-014 FND-003 (FSpec FR-737 "Execution binding", AC-16): an `on
+        // each` observation with no typed instance, a recommendation or any
+        // other kind, is admitted with its raw rows and leaves relationship
+        // authority unavailable; it is never refused `missing-member`.
+        for position in [0, 1] {
+            let mut missing = recording(b"w-2");
+            missing["observations"][position]
+                .as_object_mut()
+                .expect("observation")
+                .remove("instance");
+            let assessed = assess(&missing);
+            enabledness(&assessed, position);
+            assert!(
+                assessed
+                    .native_facts()
+                    .is_none_or(|native| native.instance_recovery().is_none()),
+                "{route}: observation {position}: no relationship authority"
+            );
+            assert_ne!(assessed.global.label, "proved", "{route}");
+        }
     });
 }
 #[test]
@@ -925,6 +930,27 @@ fn recording_whose_recommendation_the_protocol_does_not_offer_there_is_a_mismatc
             );
         }
 
+        // SR-012 FND-004: a supplied member name is escaped as a pointer
+        // token, here at observation 1.
+        let mut escaped = advise_by("Buyer");
+        escaped["a~/b"] = json!(1);
+        let recording = document(
+            vec![apply_observation(), escaped],
+            json!({"Seller": [0], "Buyer": [1]}),
+            0,
+            Vec::new(),
+            json!([]),
+        );
+        let error = assess(system, budget, cancel, &recording)
+            .err()
+            .unwrap_or_else(|| panic!("{route}: `a~/b` is not a recommend member"));
+        assert_eq!(error.cause(), "unknown-member", "{route}: {error}");
+        assert_eq!(
+            error.pointer(),
+            Some("/observations/1/a~0~1b"),
+            "{route}: {error}"
+        );
+
         // SR-012 FND-004: a node that names no protocol node is refused at
         // its `node`, like a wrong control.
         let mut recording = honest.clone();
@@ -997,6 +1023,115 @@ fn recommend_observation_with_an_explicit_origin_instance_matches_like_one_that_
                 .is_some_and(|native| native.instance_recovery().is_none())),
             "{route}: another workflow instance is never matched"
         );
+    });
+}
+
+/// The genuine native path from `state` to the first transition `select`
+/// accepts, breadth first: its raw steps, its post-state and that transition.
+fn path_to(
+    system: &ProtocolSystem<'_, Sc>,
+    state: ProtocolState<Sc>,
+    select: impl Fn(&ProtocolTransition) -> bool,
+) -> (Vec<Value>, ProtocolState<Sc>, ProtocolTransition) {
+    let mut queue = std::collections::VecDeque::from([(state, Vec::<Value>::new())]);
+    let mut visited = 0usize;
+    while let Some((state, path)) = queue.pop_front() {
+        visited += 1;
+        assert!(visited <= 10_000, "the authored route is reachable");
+        let expansion = system.successors(&state).expect("genuine expansion");
+        for (transition, next) in expansion.successors {
+            let mut path = path.clone();
+            path.push(raw_step(system, &transition, &next));
+            if select(&transition) {
+                return (path, next, transition);
+            }
+            queue.push_back((next, path));
+        }
+    }
+    panic!("the authored transition is genuinely reachable")
+}
+
+/// SR-014 FND-003: a live replicated member's actor-bearing recommendation,
+/// matched natively with an explicit and with an inherited origin instance;
+/// a changed actor refuses at the record.
+#[test]
+#[trace("FSpec-FR-737-AC-15", "FSpec-FR-737-AC-16")]
+fn live_member_recommendation_matches_with_an_explicit_or_an_inherited_origin_instance() {
+    let source = REVIEW.replace(
+        "observe role Buyer on M::Cell;",
+        "observe role Buyer each M::Cell from cells max 1 lifetime workflow;",
+    );
+    with_review(&source, |route, system, budget, cancel| {
+        let (selector, initial) = system
+            .initial_iter()
+            .enumerate()
+            .next()
+            .map(|(selector, state)| (selector, state.expect("authentic initial state")))
+            .expect("one initial selector");
+        let (mut prefix, state, spawn) =
+            path_to(system, initial, |step| step.kind() == StepKind::Spawn);
+        let spawned: Value = serde_json::from_slice(
+            &system
+                .transition_key(&spawn)
+                .expect("the original transition identity"),
+        )
+        .expect("the transition identity is JSON");
+        let member = json!({"authority": "test", "identity": spawned["object"]["identity"]});
+        let (path, state, _) = path_to(system, state, |step| step.kind() == StepKind::Recommend);
+        prefix.extend(path);
+        let advise_step = prefix.len() - 1;
+        let record = prefix[advise_step]["transition"]["recommendation"].clone();
+        assert!(
+            record.get("actor").is_some_and(|actor| !actor.is_null()),
+            "{route}: the member's recommendation names its actor: {record}"
+        );
+        let (path, _, _) = path_to(system, state, |step| step.kind() == StepKind::Attempt);
+        prefix.extend(path);
+        let apply_step = prefix.len() - 1;
+        let advise = json!({"kind": "recommend", "node": ADVISE, "role": "Buyer",
+            "role_instance": member, "record": record});
+        let recording = |advise: Value| {
+            document(
+                vec![advise, apply_observation()],
+                json!({"Buyer": [0], "Seller": [1]}),
+                selector,
+                prefix.clone(),
+                json!([
+                    {"observation": 0, "transition": advise_step},
+                    {"observation": 1, "transition": apply_step}
+                ]),
+            )
+        };
+        let inherited = admitted(route, system, budget, cancel, &recording(advise.clone()));
+        let mut explicit_advise = advise.clone();
+        explicit_advise["instance"] = execution_instance();
+        let explicit = admitted(route, system, budget, cancel, &recording(explicit_advise));
+        assert_eq!(
+            settled_outcome(route, &inherited),
+            settled_outcome(route, &explicit),
+            "{route}"
+        );
+        assert_eq!(inherited.global, explicit.global, "{route}");
+        assert_eq!(
+            inherited
+                .obligations
+                .iter()
+                .map(|entry| row(entry, 0))
+                .collect::<Vec<_>>(),
+            explicit
+                .obligations
+                .iter()
+                .map(|entry| row(entry, 0))
+                .collect::<Vec<_>>(),
+            "{route}"
+        );
+
+        // A changed actor: the record no longer equals the member's own.
+        let mut changed = advise;
+        changed["record"]["actor"]["identity"] = json!("79");
+        assert_ne!(changed["record"]["actor"], record["actor"], "{route}");
+        let assessed = admitted(route, system, budget, cancel, &recording(changed));
+        refused_at(route, &assessed, "/observations/0/record", &[ADVISE, APPLY]);
     });
 }
 
@@ -1116,6 +1251,34 @@ fn recommend_step_with_two_bound_observations_refuses_at_bindings() {
             &assessed,
             "/lifecycle/bindings/1/transition",
             &[ADVISE, ADVISE, APPLY],
+        );
+
+        // SR-012 FND-005 round 2: three Advise observations in Buyer order
+        // [0, 1, 2], bound in the order [1, 2, 0]: entry 1 already binds a
+        // second observation.
+        let three = document(
+            vec![
+                recommend_observation(&native),
+                recommend_observation(&native),
+                recommend_observation(&native),
+                apply_observation(),
+            ],
+            json!({"Buyer": [0, 1, 2], "Seller": [3]}),
+            native.selector,
+            vec![native.advise.clone(), native.apply.clone()],
+            json!([
+                {"observation": 1, "transition": 0},
+                {"observation": 2, "transition": 0},
+                {"observation": 0, "transition": 0},
+                {"observation": 3, "transition": 1}
+            ]),
+        );
+        let assessed = admitted(route, system, budget, cancel, &three);
+        refused_at(
+            route,
+            &assessed,
+            "/lifecycle/bindings/1/transition",
+            &[ADVISE, ADVISE, ADVISE, APPLY],
         );
     });
 }

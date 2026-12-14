@@ -1611,10 +1611,34 @@ mod bounded_input_tests {
             );
         }
     }
+
+    /// A supplied member name is escaped as a JSON Pointer token.
+    #[test]
+    #[trace("FSpec-FR-737-AC-16")]
+    fn prefix_assessment_escapes_a_recommend_member_name_in_its_pointer() {
+        let recording = serde_json::json!({
+            "format":"filament.protocol-recording/1", "protocol":"P",
+            "observations":[
+                {"kind":"event", "node":"P::Main::Ready", "role":"r"},
+                {"kind":"recommend", "node":"P::Main::Advise", "role":"r", "record":{}, "a~/b":1}
+            ],
+            "local_order":{}, "correlations":[],
+            "closure":{"state":"open", "premises":[]}
+        })
+        .to_string();
+        let refusal = assess_prefixes(
+            recording.as_bytes(),
+            |_, _, _| Ok::<_, RecordingRefusal>(()),
+        )
+        .expect_err("a recommend observation's member set is closed");
+        assert_eq!(refusal.refusal.cause(), "unknown-member");
+        assert_eq!(refusal.refusal.pointer(), Some("/observations/1/a~0~1b"));
+    }
 }
 
 /// The assessment of each observation prefix, in causal order, of the
 /// recording `bytes`, by `assess` over the prefix's own document.
+#[implements("FSpec-FR-737-AC-16")]
 fn assess_prefixes<R>(
     bytes: &[u8],
     mut assess: impl FnMut(&serde_json::Value, &[usize], usize) -> Result<R, RecordingRefusal>,
@@ -1696,7 +1720,7 @@ fn assess_prefixes<R>(
     Ok(assessments)
 }
 
-#[implements("FSpec-FR-520-AC-22", "FSpec-FR-737-AC-4")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-737-AC-4", "FSpec-FR-737-AC-16")]
 fn admit_workflow_identity(
     protocol: &CheckedProtocol<'_>,
     document: &mut RecordingDocument,
@@ -1792,18 +1816,11 @@ fn admit_workflow_identity(
         )
         .at_recording("/execution_instance"));
     }
-    for (position, observation) in document.observations.iter().enumerate() {
-        if observation.instance.is_none() {
-            return Err(RecordingRefusal::new(
-                "missing-member",
-                "on-each observation requires instance",
-                Some(position),
-            )
-            .at_recording(format!("/observations/{position}/instance")));
-        }
-    }
-    // Carrier relationships are lifecycle evidence. They are checked only after
-    // ordinary raw rows are decided, so a contradiction retains those rows.
+    // An on-each observation without its own typed key is admitted: it leaves
+    // relationship authority unavailable, with no default binding (FSpec
+    // FR-737 "Execution binding"). Carrier relationships are lifecycle
+    // evidence. They are checked only after ordinary raw rows are decided, so
+    // a contradiction retains those rows.
     let _ = (selected_workflow_bindings, original_indices);
 
     Ok(())
@@ -2432,7 +2449,7 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
 }
 
 #[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
-#[implements("FR-895-AC-52", "FR-895-AC-58")]
+#[implements("FR-895-AC-52", "FR-895-AC-58", "FSpec-FR-737-AC-16")]
 fn assess_with_input_retained_by<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
