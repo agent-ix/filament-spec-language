@@ -191,15 +191,35 @@ admits for an FSL clause and the block's expression text. A population
 without `open` has extent `closed`. The document's `contractVersion` is
 `2.0.0` and its `package` is the `domain` string.
 
-The compiled bytes SHALL be a function of the model unit's source bytes and
-source identity alone: compiling one source twice gives equal bytes.
+The compiled bytes SHALL be a function of the model unit's source bytes,
+source identity and projected origin path. Equal values of these three
+inputs SHALL give equal compiled bytes. A locator enters those bytes only
+through its projected origin path; it never supplies or changes source
+identity (FR-001).
 
 A request's model-unit file operand SHALL resolve under FR-026's local-file
 rules, including parent-relative operands. The compiler SHALL retain the
 offered source authority, identity and authored display path. A generated IR
 origin's path SHALL satisfy the IR wire-path contract; that interchange path
 is not a restriction on the file operand or a replacement for the retained
-authored display path.
+authored display path. The compiler SHALL project the locator without
+filesystem access or working-directory resolution, in this order:
+
+1. Convert backslashes to forward slashes, then normalize lexically under
+   the host's `std::path::Path` component semantics: drop `.` components and
+   resolve each normal-name/`..` pair. Preserve a root or prefix and every
+   unresolved leading `..`; write separators as forward slashes.
+2. If that result satisfies the IR relative wire-path contract, use it.
+   An already normalized valid relative path is unchanged.
+3. Otherwise use the original locator's final filename under the host's
+   `std::path::Path::file_name` semantics, if it satisfies that wire-path
+   contract; otherwise use `model-unit.fsl`.
+
+Thus `models/shop.fsl` and `sub/../models/shop.fsl` project to the same
+origin path and, with fixed source bytes and identity, equal compiled bytes.
+Different projected paths change only the generated origin and source-span
+path members. This projection adds no file-permission boundary: the request
+layer still decides whether an absolute or parent-relative operand is read.
 
 For an inline bounded Integer field type, the compiler SHALL generate the
 existing [FSpec FR-154](ix://agent-ix/filament-specification/FR-154)
@@ -378,7 +398,7 @@ checked package (FR-810).
 | FR-710-AC-11 | TC-3013's source model compiles and its selected model records retain Parts `SysPump` and `SysTank`, their owner `Sys`, declared types and multiplicity, Ports `PumpOut` and `TankIn` with their owning Parts, directions, interface `Flow` and multiplicity, and Connection `Pipe` whose ends are those two Port keys, with source-to-target direction and `[1, 1]` unordered unique end multiplicities. Replacing `->` with `<->` and both Port directions with `inout` produces a bidirectional Connection admitted by FR-086. | Test |
 | FR-710-AC-12 | In TC-3013's source model, replacing `SysPump.PumpOut` by `Missing.PumpOut` or `SysPump.Missing` refuses `missing_declaration`/`missing-name` at `Missing`; `Sys.PumpOut` refuses `invalid_model_binding`/`wrong-export` at `Sys` requiring Part; `SysPump.Flow` refuses the same at `Flow` requiring Port; and `SysTank.PumpOut` refuses `invalid_model_binding`/`malformed-declaration` at `SysTank`, retaining `PumpOut`, written owner `SysTank` and declared owner `SysPump`. The equivalent mutations of the target end refuse at that end. Each refusal is located in the model source and produces no document. | Test |
 | FR-710-AC-13 | A model unit declaring `abstract object Shape { }`, `object Circle extends Shape { }` and `population shapes: Shape;` compiles to a document whose `Shape` type carries `abstract` `true` and whose `Circle` type carries no `abstract` member. A `native-run/1` clause request over a snapshot of `shapes` with an object of type `ix://<domain>/Shape` refuses `invalid_runtime_input`/`abstract-instance` (exit `20`); the same snapshot with an object of type `Circle` admits (exit `0`). | Test |
-| FR-710-AC-14 | A `native-run/1` request selecting the AC-1 model unit with file `sub/../shop.fsl`, where `sub` exists and the file resolves inside the request directory, returns the same successful call result as `shop.fsl` and the compiled `semantic-ir/2.0.0` document. Invoking that request from different process working directories gives equal results. The admitted source retains the offered authority and identity and the authored display path `sub/../shop.fsl`; its generated IR origins satisfy the IR wire-path contract. | Test |
+| FR-710-AC-14 | A `native-run/1` request selecting the AC-1 model unit with file `sub/../shop.fsl`, where `sub` exists and the file resolves inside the request directory, returns the same successful call result as `shop.fsl` and the compiled `semantic-ir/2.0.0` document. Invoking that request from different process working directories gives equal results. Fixed source bytes and labels at the same-file locators `models/shop.fsl` and `sub/../models/shop.fsl` give equal compiled bytes with origin path `models/shop.fsl`, retaining both offered display paths. With those bytes and labels at `other/shop.fsl`, only the origin and source-span path members differ. `models/./shop.fsl` and a backslash spelling normalize to `models/shop.fsl`; `../x.fsl` and an absolute local operand take the filename fallback, preserving root/leading-parent status until that step, and are read exactly as the request layer permits. Every case retains the offered authority, identity, exact source bytes and raw authored display path. | Test |
 
 ## Dependencies
 
