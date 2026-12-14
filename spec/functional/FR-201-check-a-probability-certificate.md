@@ -1486,13 +1486,15 @@ not from that set, values, component rows or a producer's graph.
   admission and verdicts. No upstream budget API is claimed delivered by
   this specification.
 
-### Closed weighted DTMC long-run document profile
+### Closed weighted long-run document profile
 
 For a checked `long-run fraction holds(P) weighted by R` claim under an
-authored workload in the untimed infinite-trace profile, the codec SHALL admit the separate objective profile
+authored workload or over every scheduler with no fairness in the untimed
+infinite-trace profile, the codec SHALL admit the separate objective profile
 `"filament.probability-objective/dtmc-weighted-long-run/v1"`. Its objective
 SHALL have exactly `profile`, `predicate_states`, `weight`, `unit`,
-`optimization` and `fairness`. `optimization` SHALL be `"workload"` and
+`optimization` and `fairness`. `optimization` SHALL be `"workload"` for a
+workload, `"minimum"` for Every AtLeast or `"maximum"` for Every AtMost, and
 `fairness` SHALL be empty. `predicate_states` retains the unweighted
 profile's independently rederived complete original-graph key set.
 `weight` SHALL be FR-196's actual `[model_node,identifier]` for checked R;
@@ -1501,12 +1503,12 @@ The checker SHALL resolve both under the checked model and compare them
 with the objective before accepting evidence. A display-name alias or
 another same-dimension UnitId SHALL NOT substitute for that identity.
 
-- This profile SHALL retain the unweighted profile's untimed, finite,
-  one-initial/at-most-one-binding DTMC admission, fully resolving workload,
-  complete original graph, positive-support BSCC partition, canonical
-  component ordering, bias normalization, strict transport and independent
-  threshold checks. Predicate-true states SHALL NOT absorb their outgoing
-  transitions. General MDP/every-scheduler, fairness, timed, multi-post
+- This profile SHALL retain the untimed finite one-initial/at-most-one-binding
+  admission, complete original graph, canonical component ordering, strict
+  transport and independent threshold checks. Workloads fully resolve their
+  action distribution and use positive-support BSCCs. Every-scheduler claims
+  preserve all actions and independently derive MECs. Predicate-true states
+  SHALL NOT absorb their outgoing transitions. Fairness, timed, multi-post
   and interval proof documents, including shared FR-413 wire, remain
   outside this profile. Long-run refutations use FR-202's separate
   subsystem counterexample role without widening this proof profile.
@@ -1537,7 +1539,7 @@ another same-dimension UnitId SHALL NOT substitute for that identity.
   neither `[P(to(e))]` nor an unweighted indicator. Implicit terminal
   stutter retains the original key and P label, contributes named reward
   zero and invents no reward-bearing operation.
-- Before checking component evidence, the checker SHALL establish that
+- Under a workload, before checking component evidence the checker SHALL establish that
   every independently rederived reachable BSCC has at least one state
   with `w(s) > 0`. For a finite positive-support irreducible chain with
   nonnegative weights this is exactly positive stationary denominator;

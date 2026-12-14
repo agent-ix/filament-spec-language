@@ -93,8 +93,8 @@ the zero centered mean does not replace the transported ratio by zero.
 - In a reward-weighted MEC with both positive-weight internal actions and
   zero-action end components, the positive-denominator optimization SHALL
   retain a positive recurrent attainer independently of zero-denominator
-  policies. EN-5 SHALL also optimize each maximal zero-action end component
-  by its unweighted fraction and combine their extremum with the positive
+  policies. EN-5 SHALL also compute each maximal zero-action end component's
+  exact minimum or maximum unweighted fraction and combine their extremum with the positive
   optimum by the item's minimum or maximum. It SHALL retain the primary
   proof policy separately from the scheduler attaining the combined result
   used for a refutation (FSpec FR-412-AC-33, AC-46 and AC-47).

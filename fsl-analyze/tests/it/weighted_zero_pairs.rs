@@ -357,6 +357,30 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
             ProbabilityCertificateLocus::Member("policy"),
         );
     }
+    {
+        let mut changed = encoded.clone();
+        let primary = encoded["components"][0]["policy"].as_array().unwrap();
+        let witness = changed["components"][0]["zero_weight"]["policy"]
+            .as_array_mut()
+            .unwrap();
+        let (row, replacement) = witness
+            .iter_mut()
+            .find_map(|row| {
+                primary
+                    .iter()
+                    .find(|primary| {
+                        primary["state"] == row["state"] && primary["choice"] != row["choice"]
+                    })
+                    .map(|primary| (row, primary["choice"].clone()))
+            })
+            .expect("each fixture has a positive primary action at a zero witness state");
+        row["choice"] = replacement;
+        rejected(
+            &changed,
+            ProbabilityCertificateRule::Malformed,
+            ProbabilityCertificateLocus::Member("policy"),
+        );
+    }
     if golden.positive == (1, 3) {
         // The true-weight equations can hold for this policy although its
         // sole recurrent class has zero denominator. Positive recurrence is
@@ -379,6 +403,40 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
             &value,
             ProbabilityCertificateRule::InequalityFails,
             ProbabilityCertificateLocus::ProductState(keys.values().min().unwrap().clone()),
+        );
+    }
+    if keys.len() == 2 && golden.witness.len() == 1 {
+        let mut changed = encoded.clone();
+        changed["components"][0]["zero_weight"]["value"] =
+            serde_json::json!({"numerator":"1","denominator":"2"});
+        rejected(
+            &changed,
+            ProbabilityCertificateRule::InequalityFails,
+            ProbabilityCertificateLocus::ProductState(
+                keys[&if name == "Min" { 0 } else { 1 }].clone(),
+            ),
+        );
+        let mut changed = document.clone();
+        changed.certificate.components[0]
+            .zero_weight
+            .as_mut()
+            .unwrap()
+            .policy = policy(&[if name == "Min" { (1, "b0") } else { (0, "a0") }]);
+        let value = serde_json::from_slice(
+            &fsl_replay::write_weighted_long_run_probability_certificate(
+                &changed,
+                limits(),
+                &Cancel::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        rejected(
+            &value,
+            ProbabilityCertificateRule::InequalityFails,
+            ProbabilityCertificateLocus::ProductState(
+                keys[&if name == "Min" { 1 } else { 0 }].clone(),
+            ),
         );
     }
 }
