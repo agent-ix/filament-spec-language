@@ -2299,10 +2299,15 @@ fn insert_reexport(
         kind: "reexport".to_owned(),
         path: path.join("::"),
     };
+    let test_support = reexport.test_support
+        || alias_of
+            .as_ref()
+            .and_then(|target| items.get(target))
+            .is_some_and(|target| target.test_support);
     items.entry(key.clone()).or_insert(ApiItem {
         key,
         path,
-        test_support: reexport.test_support,
+        test_support,
         alias_of,
         namespaces: BindingNamespaces::ALL,
         resolution: reexport.resolution,
@@ -5512,6 +5517,38 @@ mod tests {
                 scan.unused.contains_key(&key),
                 unused,
                 "variant policy for {name}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_gated_member_reexport_rows_follow_their_gated_target() {
+        let root = workspace_use_fixture(
+            "",
+            "fn exercise(holder: &provider::Holder) { holder.gated(); }\n",
+        );
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "pub mod inner { pub struct Holder; impl Holder { #[cfg(feature = \"test-support\")] pub fn gated(&self) {} pub fn plain(&self) {} } }\npub use inner::Holder;\n",
+        )
+        .expect("gated provider");
+        let scan = scan_public_surface(root.path()).expect("gated scan");
+        for (kind, name, unused) in [
+            ("method", "inner::Holder::gated", false),
+            ("reexport", "Holder::gated", false),
+            ("reexport", "Holder::plain", true),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: name.into(),
+            };
+            assert!(scan.items.contains(&key), "{kind} {name} is inventoried");
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "gated policy for {kind} {name}"
             );
         }
     }
