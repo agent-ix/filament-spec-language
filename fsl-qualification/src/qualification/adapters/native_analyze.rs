@@ -194,7 +194,6 @@ mod tests {
 
     #[test]
     #[trace("FR-350-AC-27")]
-    #[ignore = "QSL-4360: added required claim and kind to the package request fixture after the full run; rerun deferred beyond alpha"]
     fn package_request_reaches_public_analyze_with_its_listed_handoff_files() {
         let bytes = serde_json::to_vec(&json!({
             "format":"native-analyze/1",
