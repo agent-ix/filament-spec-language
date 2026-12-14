@@ -18,7 +18,7 @@ fn fixture(name: &str) -> (Workspace, Run, Value, Value) {
     let ws = Workspace::new(name);
     let unit = format!(
         r#"{LINK}
-        object O {{ n: Int[0, 3]; population os; operation step(k: Int[1, 3]) modifies self.n; }}
+        object O {{ n: Int[1, 3]; population os; operation step(k: Int[1, 3]) modifies self.n; }}
         random O::step(k) ~ {{ 1: 1, 3: 3 }};
         workload W on O {{ weight O::step = 1; }}
         post SourceStep using v on O::step {{ self.n = k }}
