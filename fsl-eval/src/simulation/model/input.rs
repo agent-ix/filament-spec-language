@@ -15,6 +15,7 @@
 //! available prepared owners.
 
 mod package_preparation;
+mod prepared_facts;
 mod source_models;
 mod task_selection;
 use source_models::UnavailableSourceModels;
@@ -1116,6 +1117,7 @@ pub struct PackageModelInput<'p> {
     operations: OperationTable,
     probabilistic: CheckedProbabilisticModel,
     source_probabilistic: SourceProbabilisticModel,
+    probability_facts: fsl_semantics::source::ProbabilisticModelFacts,
     rewards: PackageRewards,
     terminals: Vec<fsl_package_read::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
@@ -1136,15 +1138,6 @@ pub struct PackageModelInput<'p> {
 }
 
 impl<'p> PackageModelInput<'p> {
-    /// Resolve an occurrence to its original unavailable source-model fact.
-    ///
-    #[implements("FR-940-AC-76", "FR-940-AC-77")]
-    pub fn source_model_refusal_for_occurrence(
-        &self,
-        occurrence: &OccurrenceKey,
-    ) -> Option<(&str, &fsl_package_read::source_model_read::SourceModelFault)> {
-        self.unavailable_sources.occurrence_refusal(occurrence)
-    }
     /// The one admitted timed projection retained by the original input owner.
     #[cfg(feature = "test-support")]
     pub fn timed_model_nodes(&self) -> &[fsl_package_read::TimedModelNodes] {
@@ -1691,7 +1684,7 @@ impl<'p> PackageModelInput<'p> {
             native_budget.as_deref_mut(),
             cancel,
         )?;
-        let (source_probabilistic, _) =
+        let (source_probabilistic, probability_facts) =
             package_probabilistic_model(&model, &operations, &probabilistic_nodes, claim_forms)
                 .map_err(PendingPackageForm::Probabilistic)?;
         let (timed_models, time_sources) = if timed_trace {
@@ -1848,6 +1841,7 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic,
             source_probabilistic,
+            probability_facts,
             rewards,
             state_clauses,
             terminals,

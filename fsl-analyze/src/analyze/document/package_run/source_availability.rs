@@ -9,14 +9,17 @@ use super::*;
 fn record(
     input: &PackageModelInput<'_>,
     claim: &super::super::ResolvedClaim,
-) -> Option<TerminalRecord> {
-    let (model, failure) = input.source_model_refusal_for_occurrence(&claim.item.claim)?;
+) -> Result<Option<TerminalRecord>, fsl_eval::simulation::model::PendingPackageForm> {
+    let Some((model, failure)) = input.source_model_refusal_for_occurrence(&claim.item.claim)?
+    else {
+        return Ok(None);
+    };
     let detail = serde_json::Map::from_iter([
         ("model".to_owned(), json!(model)),
         ("source_node".to_owned(), json!(failure.node())),
         ("message".to_owned(), json!(failure.to_string())),
     ]);
-    Some(match failure.operation_effect_cause() {
+    Ok(Some(match failure.operation_effect_cause() {
         Some(cause) => TerminalRecord::disposition_invalid_request(
             claim.item.request_index,
             CatalogCode::new("invalid_package", cause),
@@ -27,7 +30,7 @@ fn record(
             CatalogCode::new("unsupported_construct", "not-yet-implemented"),
             detail,
         ),
-    })
+    }))
 }
 
 #[implements("FR-940-AC-77")]
@@ -36,33 +39,35 @@ pub(super) fn settle(
     routes: &BTreeMap<RequestIndex, Route<'_>>,
     input: Option<&PackageModelInput<'_>>,
     inputs: &BTreeMap<RequestIndex, &PackageModelInput<'_>>,
-) -> Vec<ResolvedItem> {
+) -> Result<Vec<ResolvedItem>, fsl_eval::simulation::model::PendingPackageForm> {
     let settlement = |claim: &super::super::ResolvedClaim| {
         if matches!(routes.get(&claim.item.request_index), Some(Route::Value(_))) {
-            return None;
+            return Ok(None);
         }
-        record(
-            inputs.get(&claim.item.request_index).copied().or(input)?,
-            claim,
-        )
+        let Some(input) = inputs.get(&claim.item.request_index).copied().or(input) else {
+            return Ok(None);
+        };
+        record(input, claim)
     };
     resolved
         .into_iter()
-        .map(|item| match item {
-            ResolvedItem::Claim(claim) => match settlement(&claim) {
-                Some(record) => ResolvedItem::SettledClaim {
-                    claim,
-                    record: Box::new(record),
+        .map(|item| {
+            Ok(match item {
+                ResolvedItem::Claim(claim) => match settlement(&claim)? {
+                    Some(record) => ResolvedItem::SettledClaim {
+                        claim,
+                        record: Box::new(record),
+                    },
+                    None => ResolvedItem::Claim(claim),
                 },
-                None => ResolvedItem::Claim(claim),
-            },
-            ResolvedItem::Composition(mut composition) => {
-                if composition.settled.is_none() {
-                    composition.settled = settlement(&composition.claim).map(Box::new);
+                ResolvedItem::Composition(mut composition) => {
+                    if composition.settled.is_none() {
+                        composition.settled = settlement(&composition.claim)?.map(Box::new);
+                    }
+                    ResolvedItem::Composition(composition)
                 }
-                ResolvedItem::Composition(composition)
-            }
-            other => other,
+                other => other,
+            })
         })
         .collect()
 }

@@ -14,7 +14,7 @@ impl<'a> ModelCheckInput<'a> {
         match self.task_sets_for_funded(
             occurrence,
             &mut |_| Ok::<_, core::convert::Infallible>(()),
-            &mut |_| Ok(()),
+            &mut |left, right| Ok(left == right),
         ) {
             Ok(found) => found,
             Err(never) => match never {},
@@ -31,14 +31,14 @@ impl<'a> ModelCheckInput<'a> {
         &self,
         occurrence: &OccurrenceKey,
         fund: &mut impl FnMut(usize) -> Result<(), E>,
-        admit_key: &mut impl FnMut(&NodeKey) -> Result<(), E>,
+        compare_keys: &mut impl FnMut(&NodeKey, &NodeKey) -> Result<bool, E>,
     ) -> Result<Option<&'a filament_checked::model::task::CheckedTaskSets>, E> {
         self.task_sets_for_identity_funded(
             occurrence.node(),
             occurrence.origin().ordinal(),
             occurrence.origin().role().as_str(),
             fund,
-            admit_key,
+            compare_keys,
         )
     }
 
@@ -53,7 +53,7 @@ impl<'a> ModelCheckInput<'a> {
         ordinal: u64,
         role: &str,
         fund: &mut impl FnMut(usize) -> Result<(), E>,
-        admit_key: &mut impl FnMut(&NodeKey) -> Result<(), E>,
+        compare_keys: &mut impl FnMut(&NodeKey, &NodeKey) -> Result<bool, E>,
     ) -> Result<Option<&'a filament_checked::model::task::CheckedTaskSets>, E> {
         let mut found = None;
         for sets in self.task_sets {
@@ -71,9 +71,7 @@ impl<'a> ModelCheckInput<'a> {
                 let Some(candidate) = claim.node() else {
                     continue;
                 };
-                admit_key(candidate)?;
-                admit_key(node)?;
-                if candidate == node {
+                if compare_keys(candidate, node)? {
                     matches = true;
                     break;
                 }
@@ -116,13 +114,13 @@ impl<'a> ModelCheckInput<'a> {
                 let Some(node) = claim.node() else {
                     continue;
                 };
-                fsl_package_base::wire_id::admit_node_key_comparisons_native(node, 1, context)?;
-                fsl_package_base::wire_id::admit_node_key_comparisons_native(
+                if !fsl_package_base::wire_id::compare_node_keys_native(
+                    node,
                     occurrence.node(),
-                    1,
                     context,
-                )?;
-                if node != occurrence.node() {
+                )?
+                .is_eq()
+                {
                     continue;
                 }
                 context.work(1)?;

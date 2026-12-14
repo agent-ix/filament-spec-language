@@ -1160,7 +1160,8 @@ fn with_package_settlement<R>(
     } = compositions;
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
-    let resolved = source_availability::settle(resolved, &routes, input.as_ref(), &premise_inputs);
+    let resolved = source_availability::settle(resolved, &routes, input.as_ref(), &premise_inputs)
+        .map_err(input_refusal)?;
     let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
         ItemKind::Formula if composition_claims.contains(claim) => {
             Some(DeclarationFamily::Protocol)

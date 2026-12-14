@@ -315,37 +315,31 @@ pub(super) fn read(
         let key = keys
             .try_key_native(node, preparation)
             .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
-        charge(preparation, row, NativeJoinChargeKind::Storage, 2)?;
+        charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
         for original in output.dependents.keys() {
             for _ in 0..2 {
                 fsl_package_base::wire_id::compare_node_ids_native(original, node, preparation)
                     .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
             }
         }
-        fsl_package_base::wire_id::admit_node_key_comparisons_native(
-            &key,
-            output.keys.len(),
-            preparation,
-        )
-        .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
         output
             .dependents
             .insert(copy_id(preparation, row, node)?, *index);
-        output.keys.insert(key, *index);
+        key_index::insert(&mut output.keys, key, *index, preparation, row)?;
     }
     task_edges(output, &positions, &affected, preparation)?;
     for (row, ((node, ordinal), index)) in output.task_dependents.iter().enumerate() {
         let key = keys
             .try_key_native(node, preparation)
             .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
-        charge(preparation, row, NativeJoinChargeKind::Storage, 1)?;
-        fsl_package_base::wire_id::admit_node_key_comparisons_native(
-            &key,
-            output.task_keys.len(),
+        key_index::insert_task(
+            &mut output.task_keys,
+            key,
+            *ordinal,
+            *index,
             preparation,
-        )
-        .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
-        output.task_keys.insert((key, *ordinal), *index);
+            row,
+        )?;
     }
     Ok(())
 }

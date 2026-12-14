@@ -83,24 +83,38 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 note: None,
             }));
         }
-        let form = input
-            .probability_claim_form(&occurrence)
-            .map_err(|failure| match failure {
-                fsl_package::ProbabilityReadFailure::Form(
-                    fsl_package::BareClauseRefusal::Pending { fact, node },
-                ) => PackageRunError::Pending(super::PendingPackageFamily {
-                    request_index: Some(index),
-                    family: super::PendingFamily::ProbabilityForm(fact),
-                    node: Some(node),
-                    note: None,
-                }),
-                fsl_package::ProbabilityReadFailure::Form(
-                    fsl_package::BareClauseRefusal::Selection(_),
-                ) => fault(),
-                fsl_package::ProbabilityReadFailure::Preparation(original) => super::input_refusal(
+        let prepared = input
+            .prepared_probability_claim(&occurrence)
+            .map_err(|original| {
+                super::input_refusal(
                     fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
-                ),
+                )
             })?;
+        if prepared.is_none() {
+            input
+                .probability_claim_form(&occurrence)
+                .map_err(|failure| match failure {
+                    fsl_package::ProbabilityReadFailure::Form(
+                        fsl_package::BareClauseRefusal::Pending { fact, node },
+                    ) => PackageRunError::Pending(super::PendingPackageFamily {
+                        request_index: Some(index),
+                        family: super::PendingFamily::ProbabilityForm(fact),
+                        node: Some(node),
+                        note: None,
+                    }),
+                    fsl_package::ProbabilityReadFailure::Form(
+                        fsl_package::BareClauseRefusal::Selection(_),
+                    ) => fault(),
+                    fsl_package::ProbabilityReadFailure::Preparation(original) => {
+                        super::input_refusal(
+                            fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+                        )
+                    }
+                })?;
+            // A readable form must already have its original prepared pair.
+            // Pending forms above keep their existing typed refusal.
+            return Err(fault());
+        }
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
         if capability_applies_to_declaration(
@@ -125,7 +139,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let own_subject = self.own_subject(index, selection)?;
         let item = super::ClaimItem {
             request_index: index,
-            claim: form.occurrence,
+            claim: occurrence,
             kind,
             extent: ExtentClassification::Unbounded {
                 finite_bound_available: false,
@@ -158,6 +172,7 @@ fn package_probabilistic_input<'a>(
     super::super::decoded_probabilistic_input(index, name, selection).map_err(Resolution::Settled)
 }
 
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
 pub(super) fn item<'a>(
     input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     binding: &super::SubjectBinding<'a>,
@@ -186,32 +201,17 @@ pub(super) fn item<'a>(
         crate::exact_probabilistic::manifest::BACKEND_ID,
         move |cancel| {
             let model = input.input();
-            let Some(probabilistic) = model.source_probabilistic else {
-                return super::super::super::EngineReport::Refused(
-                    super::super::super::Refusal::Failed(super::super::super::items::BROKEN),
-                );
-            };
-            // The facts beside the claim are the checker's, built from the
-            // same admitted form the input built the claim from.
-            let facts = match input.probability_claim_form(&occurrence) {
-                Ok(form) => Some(fsl_semantics::check::package_claim(form).1),
-                Err(fsl_package::ProbabilityReadFailure::Form(
-                    fsl_package::BareClauseRefusal::Selection(_)
-                    | fsl_package::BareClauseRefusal::Pending { .. },
-                )) => None,
-                Err(fsl_package::ProbabilityReadFailure::Preparation(original)) => {
+            // Borrow the original claim and the checker facts prepared beside
+            // it, without repeating the admitted-form projection.
+            let claim = match input.prepared_probability_claim(&occurrence) {
+                Ok(claim) => claim,
+                Err(original) => {
                     return super::super::super::EngineReport::Refused(
                         super::super::super::items::preparation_refusal(&original),
                     )
                 }
             };
-            let Some(claim) = probabilistic
-                .claims()
-                .iter()
-                .find(|claim| claim.occurrence() == Some(&occurrence))
-                .zip(facts.as_ref())
-                .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
-            else {
+            let Some(claim) = claim else {
                 return super::super::super::EngineReport::Refused(
                     super::super::super::Refusal::Failed(super::super::super::items::BROKEN),
                 );

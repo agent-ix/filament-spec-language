@@ -19,7 +19,7 @@ fn fixture(
     ),
 ) {
     let prefix = "TaskAvailabilityLongSharedPrefix".repeat(8);
-    let mut source = String::from("dimension Time; unit ms : Time = rational(1,1);\nobject O { n: Int[0,9]; operation step() modifies self.n; }\ntaskset Tasks { task command periodic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }\nrelease Tasks.command on O::step;\n");
+    let mut source = String::from("dimension Time; unit ms : Time = rational(1,1);\nobject O { n: Int[0,9]; operation step() modifies self.n; }\ntaskset Tasks { task command periodic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }\nrelease Tasks.command on O::step;\ntime O dense unit ms;\n");
     for suffix in ["A", "B", "C"] {
         source.push_str(&format!(
             "schedulable {prefix}{suffix} on Tasks under fixed_priority;\n"

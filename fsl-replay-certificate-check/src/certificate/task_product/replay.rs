@@ -38,6 +38,9 @@ pub enum TaskProductTraceReplayRefusal {
     /// Original caller accounting, cancellation or identity admission stopped.
     #[error("task-product replay resources stopped: {0}")]
     Resources(crate::TaskReplayResourceRefusal),
+    /// Exact's original native key-comparison allocation or capacity refusal.
+    #[error("task-product replay identity comparison refused: {0:?}")]
+    IdentityCopy(filament_exact::IdentityCopyError<core::convert::Infallible>),
     /// The supplied typed counterexample uses the model transition alphabet.
     #[error("task-product replay received another trace alphabet at {pointer}")]
     TraceAlphabet {
@@ -77,7 +80,8 @@ impl TaskProductTraceReplayRefusal {
         match self {
             Self::Resources(Resource::Cancelled(_)) => Code::Cancelled,
             Self::Resources(Resource::Accounting(_)) => Code::StageLimitExceeded,
-            Self::Resources(Resource::Allocation | Resource::SizeOverflow) => {
+            Self::IdentityCopy(_)
+            | Self::Resources(Resource::Allocation | Resource::SizeOverflow) => {
                 Code::ResourceExhausted
             }
             Self::Resources(Resource::Fault(_) | Resource::CancellationHandle) => {
@@ -181,19 +185,45 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         });
     }
     let simulation = crate::certificate::subject::subject_simulation(subject);
-    let admit_key = |node: &filament_exact::NodeKey| {
-        let result = fsl_package_base::wire_id::admit_node_key_comparisons_with(
-            node,
-            1,
-            &mut scope.budget(),
-        );
-        result.map_err(|original| {
-            Refused::Resources(match original {
-                fsl_package_base::wire_id::WireGraphPreparationError::Denied => scope.denied(),
-                fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow => {
-                    scope.stop(crate::TaskReplayResourceRefusal::SizeOverflow)
+    let compare_keys = |left: &filament_exact::NodeKey, right: &filament_exact::NodeKey| {
+        left.compare_with_funding(right, &mut |request| {
+            use filament_exact::ValueFundingRequest;
+            match request {
+                ValueFundingRequest::Work { units } => scope.work(units),
+                ValueFundingRequest::InitializePayload { initialized_bytes } => {
+                    scope.retain(initialized_bytes)
                 }
-                _ => scope.stop(crate::TaskReplayResourceRefusal::Allocation),
+                ValueFundingRequest::Reserve { .. } => scope.poll(),
+                ValueFundingRequest::InitializeInteger {
+                    previous_limbs32,
+                    initialized_limbs32,
+                } => {
+                    let after = previous_limbs32
+                        .checked_add(initialized_limbs32)
+                        .ok_or(crate::TaskReplayResourceRefusal::SizeOverflow)?;
+                    let bytes = after
+                        .div_ceil(2)
+                        .checked_sub(previous_limbs32.div_ceil(2))
+                        .and_then(|units| units.checked_mul(8))
+                        .ok_or(crate::TaskReplayResourceRefusal::SizeOverflow)?;
+                    scope.retain(bytes)
+                }
+            }
+        })
+        .map(|order| order.is_eq())
+        .map_err(|original| {
+            Refused::Resources(match original {
+                filament_exact::ValueFundingError::Policy(original) => original,
+                filament_exact::ValueFundingError::Allocation { requested } => {
+                    return Refused::IdentityCopy(filament_exact::IdentityCopyError::Allocation {
+                        requested,
+                    })
+                }
+                filament_exact::ValueFundingError::Capacity { requested } => {
+                    return Refused::IdentityCopy(filament_exact::IdentityCopyError::Capacity {
+                        requested,
+                    })
+                }
             })
         })
     };
@@ -207,7 +237,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
                 }
                 Ok::<_, TaskProductTraceReplayRefusal>(())
             },
-            &mut |node| admit_key(node),
+            &mut |left, right| compare_keys(left, right),
         )?
         .ok_or(TaskProductTraceReplayRefusal::Claim)?;
     let mut checked_claim = None;
@@ -220,13 +250,13 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
                 )?,
             )
             .map_err(Refused::Resources)?;
-        if let Some(node) = selected.node() {
-            admit_key(node)?;
-        }
-        admit_key(claim.node())?;
+        let same_node = match selected.node() {
+            Some(node) => compare_keys(node, claim.node())?,
+            None => false,
+        };
         if selected.occurrence() == claim.origin().ordinal()
             && claim.origin().role().as_str() == "claim"
-            && selected.node() == Some(claim.node())
+            && same_node
             && matches!(
                 selected.claim(),
                 filament_checked::model::task::ScheduleClaim::Schedulable(_)

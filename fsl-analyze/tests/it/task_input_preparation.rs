@@ -151,7 +151,7 @@ fn task_occurrence_lookup_funds_unmatched_collections_before_the_matched_slice()
                     used += units;
                     Ok::<_, ()>(())
                 },
-                &mut |_| Ok(()),
+                &mut |left, right| Ok(left == right),
             )
             .unwrap();
         assert!(selected.is_some());
@@ -169,7 +169,7 @@ fn task_occurrence_lookup_funds_unmatched_collections_before_the_matched_slice()
                 paid += units;
                 Ok(())
             },
-            &mut |_| Ok(()),
+            &mut |left, right| Ok(left == right),
         );
         assert_eq!(result, Err("first-unpaid-lookup"));
         assert!(paid <= used - 1);
@@ -186,7 +186,7 @@ fn task_occurrence_lookup_funds_unmatched_collections_before_the_matched_slice()
                     first = false;
                     Err::<(), _>("unpaid-before-miss")
                 },
-                &mut |_| Ok(())
+                &mut |left, right| Ok(left == right)
             ),
             Err("unpaid-before-miss")
         );

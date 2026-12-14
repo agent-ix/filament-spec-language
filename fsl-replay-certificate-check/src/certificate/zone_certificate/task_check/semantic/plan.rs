@@ -35,7 +35,7 @@ pub(in super::super) fn select<'a>(
             authored.occurrence(),
             "claim",
             &mut |units| funding::spend(funding, units),
-            &mut |node| funding::key(funding, node),
+            &mut |left, right| funding::same_key(funding, left, right),
         )?
         .ok_or(TaskProductPlanRefusal::MissingClaim)?;
     let mut claim = None;
@@ -57,9 +57,7 @@ pub(in super::super) fn select<'a>(
             continue;
         }
         if let Some(candidate_node) = candidate.node() {
-            funding::key(funding, candidate_node)?;
-            funding::key(funding, authored_node)?;
-            if candidate_node == authored_node {
+            if funding::same_key(funding, candidate_node, authored_node)? {
                 claim = Some(candidate);
                 break;
             }

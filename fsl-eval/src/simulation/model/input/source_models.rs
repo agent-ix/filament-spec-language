@@ -26,11 +26,12 @@ pub(super) struct UnavailableSourceModels {
     models: Vec<UnavailableModel>,
     dependents: BTreeMap<CheckedNodeId, usize>,
     task_dependents: BTreeMap<(CheckedNodeId, u64), usize>,
-    keys: BTreeMap<NodeKey, usize>,
-    task_keys: BTreeMap<(NodeKey, u64), usize>,
+    keys: Vec<(NodeKey, usize)>,
+    task_keys: Vec<((NodeKey, u64), usize)>,
 }
 
 mod dependencies;
+mod key_index;
 
 use filament_contract_model::{
     CheckedTraversalBudget, CheckedTraversalCharge, CheckedTraversalFootprint,
@@ -147,17 +148,6 @@ fn copy_id(
     let output = value.clone();
     charge(preparation, row, NativeJoinChargeKind::Work, 0)?;
     Ok(output)
-}
-
-// Prepay the complete borrowed key stream before the existing native equality.
-// This visits every nested segment under the original cancellation source.
-#[implements("FR-940-AC-67", "FR-940-AC-77")]
-fn fund_key_comparison(
-    preparation: &mut InputPreparation<'_>,
-    key: &NodeKey,
-) -> Result<(), PendingPackageForm> {
-    fsl_package_base::wire_id::admit_node_key_comparisons_native(key, 1, preparation)
-        .map_err(|original| PendingPackageForm::Preparation(original.into()))
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -345,17 +335,7 @@ impl UnavailableSourceModels {
         preparation: &mut InputPreparation<'_>,
     ) -> Result<bool, PendingPackageForm> {
         charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
-        for original in self.keys.keys() {
-            fund_key_comparison(preparation, original)?;
-            fund_key_comparison(preparation, key)?;
-            charge(preparation, 0, NativeJoinChargeKind::Work, 0)?;
-            let equal = original == key;
-            charge(preparation, 0, NativeJoinChargeKind::Work, 0)?;
-            if equal {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        key_index::key(&self.keys, key, preparation).map(|position| position.is_ok())
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -461,15 +441,35 @@ impl UnavailableSourceModels {
     pub(super) fn occurrence_refusal(
         &self,
         occurrence: &OccurrenceKey,
-    ) -> Option<(&str, &SourceModelFault)> {
-        let index = self
-            .task_keys
-            .get(&(occurrence.node().clone(), occurrence.origin().ordinal()))
-            .or_else(|| self.keys.get(occurrence.node()))?;
-        let model = self.models.get(*index)?;
-        Some((&model.identity, &model.fault))
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<Option<(&str, &SourceModelFault)>, PendingPackageForm> {
+        if self.models.is_empty() {
+            return Ok(None);
+        }
+        let exact = key_index::task_key(
+            &self.task_keys,
+            occurrence.node(),
+            occurrence.origin().ordinal(),
+            preparation,
+        )?;
+        let index = match exact {
+            Ok(at) => self.task_keys[at].1,
+            Err(_) => match key_index::key(&self.keys, occurrence.node(), preparation)? {
+                Ok(at) => self.keys[at].1,
+                Err(_) => return Ok(None),
+            },
+        };
+        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        let Some(model) = self.models.get(index) else {
+            return Ok(None);
+        };
+        charge(preparation, 0, NativeJoinChargeKind::Storage, 2)?;
+        Ok(Some((&model.identity, &model.fault)))
     }
 }
 
 #[cfg(test)]
 mod task_lookup_tests;
+
+#[cfg(test)]
+mod key_index_tests;

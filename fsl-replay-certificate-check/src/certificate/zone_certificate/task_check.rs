@@ -120,6 +120,13 @@ impl Funding for Work<'_> {
         // charges; it has no separate scalar result-unit policy.
         true
     }
+    fn poll(&self) -> bool {
+        if self.cancel.poll() {
+            self.cancelled.set(true);
+            return false;
+        }
+        self.used.get() <= self.limit
+    }
 }
 
 /// Funds the permitted B6 source-metadata walk from the same checker meter.
@@ -182,9 +189,9 @@ fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
 fn semantic_halt<O>(stop: SemanticStop, work: &Work<'_>) -> Halt<O> {
     match stop {
         SemanticStop::Work => work.stop(),
-        SemanticStop::Allocation => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::ResourceExhausted,
-        )),
+        SemanticStop::Allocation | SemanticStop::IdentityCopy(_) => Halt::Verdict(
+            ZoneCertificateVerdict::Stopped(IncompleteCause::ResourceExhausted),
+        ),
         SemanticStop::Plan(refusal) => {
             Halt::Refusal(ZoneCertificateRefusal::TaskProductPlan(Box::new(refusal)))
         }
@@ -232,7 +239,7 @@ impl From<SemanticStop> for QuotientStop {
     fn from(stop: SemanticStop) -> Self {
         match stop {
             SemanticStop::Work => Self::Work,
-            SemanticStop::Allocation => Self::Resource,
+            SemanticStop::Allocation | SemanticStop::IdentityCopy(_) => Self::Resource,
             SemanticStop::Automaton(refusal) => refusal.into(),
             SemanticStop::Plan(_) | SemanticStop::Key(_) => Self::Fault(CheckerFault::Automaton),
         }
