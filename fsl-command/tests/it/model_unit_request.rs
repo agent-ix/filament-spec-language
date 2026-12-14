@@ -1677,3 +1677,199 @@ fn model_unit_locator_aliases_keep_equal_bytes_and_authored_paths() {
         "a leading parent remains a permitted request operand"
     );
 }
+
+#[test]
+#[trace("FR-710-AC-15")]
+fn model_unit_operation_bounded_int_parameter() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let model = "language \"ix:native\" edition \"1-draft\";\n\
+        domain \"example/shop\";\n\
+        object Order {\n\
+          total: Integer;\n\
+          operation set(n: Int[0,9]) modifies self.total;\n\
+          operation get(): Int[0,9];\n\
+        }\n\
+        population orders: Order;\n";
+    let program = format!(
+        "{}pre Before using P on M::Order::set {{ n >= 0 }}\n",
+        program("example/shop")
+    );
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:bounded:pre"},
+        "observation": "pre", "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "example/shop"},
+        "populations": [{"population": "ix://example/shop/orders", "complete": true,
+            "objects": [{"key": "o1", "type": "ix://example/shop/Order",
+                "fields": {"total": {"integer": "0"}}}]}],
+    });
+    std::fs::write(dir.join("pre.json"), serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    std::fs::write(dir.join("program.fsl"), program).unwrap();
+    let mut request = json!({
+        "models": [{"format": "native-model-unit/1", "source": source("shop.fsl")}],
+        "program": {"source": source("program.fsl")},
+        "clause": {"observations": {"pre": "pre.json"}, "selection": {"clause": {
+            "name": "Before", "observation": "pre", "parameters": {"n": {"integer": "4"}},
+            "self": {"population": "ix://example/shop/orders", "key": "o1"}}}},
+    });
+    let execute = |request: &Value| {
+        let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
+        command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290)).unwrap_or_else(
+            |error| {
+                panic!(
+                    "bounded-operation run refused: {}",
+                    String::from_utf8(
+                        fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(Operation::Execute),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap()
+                )
+            },
+        )
+    };
+    std::fs::write(dir.join("shop.fsl"), model.replace("Int[0,9]", "Integer")).unwrap();
+    let unbounded = execute(&request);
+    assert_eq!(unbounded.exit_code, 0, "{:?}", unbounded.value);
+    assert_eq!(unbounded.value.as_value()["disposition"]["truth"], true);
+
+    std::fs::write(dir.join("shop.fsl"), model).unwrap();
+    let bounded = execute(&request);
+    assert_eq!(bounded.exit_code, 0, "{:?}", bounded.value);
+    assert_eq!(bounded.value.as_value()["disposition"]["truth"], true);
+    let parser = fsl_cst::ParserContext::new();
+    let parsed = fsl_forms::cst::parse(
+        &parser,
+        SourceIdentity::new("agent-ix", "test:shop.fsl"),
+        "shop.fsl",
+        model.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .unwrap();
+    let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+    assert_eq!(
+        compiled.bytes(),
+        compile_model_unit(&parsed, ModelNormalizationLimits::default())
+            .unwrap()
+            .bytes()
+    );
+    let document: Value = serde_json::from_slice(compiled.bytes()).unwrap();
+    let types = document["types"].as_array().unwrap();
+    let order = types
+        .iter()
+        .find(|node| node["identity"] == "ix://example/shop/Order")
+        .unwrap();
+    assert_eq!(
+        order["operations"][0]["params"][0]["typeRef"],
+        "ix://example/shop/OrderSetParameterN"
+    );
+    assert_eq!(
+        order["operations"][1]["returns"]["typeRef"],
+        "ix://example/shop/OrderGetResult"
+    );
+    for (identity, start) in [
+        (
+            "ix://example/shop/OrderSetParameterN",
+            model.find("Int[0,9]").unwrap(),
+        ),
+        (
+            "ix://example/shop/OrderGetResult",
+            model.rfind("Int[0,9]").unwrap(),
+        ),
+    ] {
+        let scalar = types
+            .iter()
+            .find(|node| node["identity"] == identity)
+            .unwrap();
+        assert_eq!(scalar["scalar"], "integer", "{scalar}");
+        let constraints = scalar["constraints"].as_array().unwrap();
+        assert_eq!(constraints.len(), 2, "{scalar}");
+        for (constraint, keyword, value) in
+            [(&constraints[0], "min", "0"), (&constraints[1], "max", "9")]
+        {
+            assert_eq!(constraint["keyword"], keyword, "{constraint}");
+            assert_eq!(constraint["operands"]["value"], value, "{constraint}");
+            assert_eq!(constraint["origin"], scalar["origin"]);
+        }
+        let at = parsed
+            .source()
+            .locate(fsl_foundation::Span {
+                start,
+                end: start + "Int[0,9]".len(),
+            })
+            .unwrap();
+        assert_eq!(
+            scalar["origin"]["source"]["sourceIdentity"],
+            "ix://agent-ix/test:shop.fsl"
+        );
+        assert_eq!(scalar["origin"]["source"]["startLine"], at.start.line);
+        assert_eq!(scalar["origin"]["source"]["startColumn"], at.start.column);
+        assert_eq!(scalar["origin"]["source"]["endLine"], at.end.line);
+        assert_eq!(scalar["origin"]["source"]["endColumn"], at.end.column);
+    }
+    std::fs::write(dir.join("shop.semantic-ir.json"), compiled.bytes()).unwrap();
+    request["models"] =
+        json!([{"format": "semantic-ir/2.0.0", "source": source("shop.semantic-ir.json")}]);
+    let from_document = execute(&request);
+    assert_eq!(from_document.value.as_value(), bounded.value.as_value());
+    for format in ["native-model-unit/1", "semantic-ir/2.0.0"] {
+        request["models"] = json!([{"format": format, "source": source(if format == "native-model-unit/1" { "shop.fsl" } else { "shop.semantic-ir.json" })}]);
+        request["clause"]["selection"]["clause"]["parameters"]["n"]["integer"] = json!("10");
+        let refused = execute(&request);
+        assert_eq!(refused.exit_code, 20, "{:?}", refused.value);
+        let disposition = &refused.value.as_value()["disposition"];
+        assert_eq!(disposition["stage"], "admit", "{disposition}");
+        assert_eq!(
+            disposition["refusal"]["code"], "invalid_runtime_input",
+            "{disposition}"
+        );
+        assert_eq!(
+            disposition["refusal"]["cause"], "invalid-value",
+            "{disposition}"
+        );
+    }
+    for (name, parameter) in [("OrderSetParameterN", true), ("OrderGetResult", false)] {
+        for declaration in [
+            format!("object {name} {{}}"),
+            format!("population {name}: Order;"),
+        ] {
+            for before in [true, false] {
+                let collision = if before {
+                    model.replacen("object Order", &format!("{declaration}\nobject Order"), 1)
+                } else {
+                    format!("{model}\n{declaration}\n")
+                };
+                let inline = if parameter {
+                    collision.find("Int[0,9]").unwrap()
+                } else {
+                    collision.rfind("Int[0,9]").unwrap()
+                };
+                let parsed = fsl_forms::cst::parse(
+                    &parser,
+                    SourceIdentity::new("agent-ix", "test:shop.fsl"),
+                    "shop.fsl",
+                    collision.as_bytes(),
+                    fsl_cst::SyntaxLimits::default(),
+                )
+                .unwrap();
+                let errors = fsl_model_intake::compile_model_unit_with_causes(
+                    &parsed,
+                    ModelNormalizationLimits::default(),
+                )
+                .expect_err("generated types cannot collide with authored declarations");
+                assert_eq!(errors.len(), 1, "{errors:?}");
+                assert_eq!(errors[0].code, CompleteCode::AmbiguousDeclaration);
+                assert_eq!(errors[0].cause(), CompleteCause::AmbiguousName);
+                assert_eq!(
+                    errors[0].byte_span(),
+                    Some(fsl_foundation::Span {
+                        start: inline,
+                        end: inline + "Int[0,9]".len()
+                    })
+                );
+            }
+        }
+    }
+}
