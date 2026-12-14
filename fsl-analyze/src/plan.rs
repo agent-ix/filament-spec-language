@@ -194,6 +194,8 @@ impl PlanStatus {
 /// A step's native result, without converting simulation runs into a proof.
 #[derive(Debug)]
 pub enum PlanResult {
+    /// Original tester input failure, consumed once by the request writer.
+    ModelTestRefused(Option<Box<fsl_eval::simulation::model::ModelBasedTestRefusal>>),
     /// Original package adapter failure, consumed once by the command writer.
     PackageRefused(Option<Box<crate::analyze::document::PackageRunError>>),
     /// The negotiated item's FR-331 terminal record.
@@ -667,6 +669,20 @@ fn model_based_test(
     let record = match run_model_based_test(plan.tester(), &request, &NativeAdmission, cancel) {
         Ok(record) => record,
         Err(refusal) => {
+            if refusal.original.is_some() {
+                let category = fsl_foundation::Code::from_code(refusal.code)
+                    .map_or(filament_semantic_value::catalog::Category::InternalFailure, |code| code.category());
+                return Ok(PlanDisposition {
+                    status: match category {
+                        filament_semantic_value::catalog::Category::Incomplete => PlanStatus::Incomplete,
+                        filament_semantic_value::catalog::Category::Unsupported => PlanStatus::Unsupported,
+                        filament_semantic_value::catalog::Category::Refusal => PlanStatus::Declined,
+                        _ => PlanStatus::Failed,
+                    },
+                    method: node.method.name.clone(), evidence: None, blocked_by: None,
+                    result: Some(PlanResult::ModelTestRefused(Some(Box::new(refusal)))),
+                });
+            }
             // The entry refused the request before any case ran: a refusal
             // as it is outside a plan, never an internal failure.
             let mut settled = not_run(refusal.code, refusal.cause, refusal.member);

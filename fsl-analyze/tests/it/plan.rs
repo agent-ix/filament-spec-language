@@ -79,8 +79,7 @@ fn plan(world: &World, steps: &[(&str, &str)], edges: &[(&str, &str)]) -> Verifi
                     "node": fsl_package::wire_id::structural_id(&clause.identity()),
                     "occurrence": {"role": "claim", "ordinal": clause.claim().ordinal()},
                 },
-                "method": {"name": method, "kind": "temporal-satisfaction", "extent": "bounded",
-                    "evidence_kind": ["proof", "refutation"]},
+                "method": fsl_package::VerificationPlanMethod::named(method, true).expect("closed fixture method"),
                 "domain": {"package": "test/counter", "node": "ix://test/counter/Counter"},
                 "bound": "5",
             })
@@ -113,7 +112,7 @@ fn inputs<'a>(world: &'a World, plan: &VerificationPlan) -> PlanInputs<'a> {
 }
 
 #[test]
-#[trace("FR-753-AC-5", "FR-356-AC-14")]
+#[trace("FR-753-AC-5", "FR-753-AC-8", "FR-356-AC-14")]
 fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_order() {
     use fsl_package::verification_plan::{
         read_verification_plan, VerificationPlanNodeIdentity, VerificationPlanPathSegment,
@@ -151,7 +150,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
             };
             let engines = Engines::fsl().expect("real registry");
             let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-            let outcome = execute_plan(
+            let failure = execute_plan(
                 &world.package,
                 &document,
                 &inputs(&world, &document),
@@ -160,17 +159,13 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
                 &limits,
                 &Cancel::new(),
             )
-            .expect("native deep identity completes coordinator preflight")
-            .into_value();
-            assert_eq!(*negotiate.calls.borrow(), [0]);
-            assert_eq!(outcome.dispositions[0].1.status, PlanStatus::Unsupported);
-            assert_eq!(outcome.dispositions[1].1.status, PlanStatus::Blocked);
-            assert_eq!(
-                outcome.dispositions[1].1.blocked_by.as_deref(),
-                Some("safe")
-            );
-            assert!(outcome.dispositions[1].1.result.is_none());
-            document.nodes[1].method.name = "model_based_test".into();
+            .expect_err("every node is resolved before a prerequisite can block it");
+            let StageFailure::Refused(PlanRefusal::InvalidMember { pointer, .. }) = failure else {
+                panic!("the absent deep claim is a typed document refusal");
+            };
+            assert_eq!(pointer, "/nodes/1/claim/occurrence/ordinal");
+            assert!(negotiate.calls.borrow().is_empty());
+            document.nodes[1].method = fsl_package::VerificationPlanMethod::named("model_based_test", true).unwrap();
             let calls = negotiate.calls.borrow().len();
             let failure = execute_plan(
                 &world.package,
@@ -182,11 +177,10 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
                 &Cancel::new(),
             )
             .expect_err("an unknown model-based-test claim still fails consumer preflight");
-            let StageFailure::Fault(failure) = failure else {
-                panic!("unknown claim keeps its typed internal fault");
+            let StageFailure::Refused(PlanRefusal::InvalidMember { pointer, .. }) = failure else {
+                panic!("the tester uses that same resolved-document refusal");
             };
-            assert_eq!(failure.stage(), "verification-plan");
-            assert_eq!(failure.invariant(), "unknown-plan-claim");
+            assert_eq!(pointer, "/nodes/1/claim/occurrence/ordinal");
             assert_eq!(negotiate.calls.borrow().len(), calls);
             document.format = "invalid".into();
             document.package = "different-package".into();
@@ -254,6 +248,37 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
         .expect("coordinator and normal owner teardown fit the small stack");
 }
 
+#[trace("FR-753-AC-8")]
+#[test]
+fn a_malformed_later_step_refuses_before_any_negotiation_even_when_blocked() {
+    let world = holding_world();
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    for (mutation, pointer) in [
+        (0, "/nodes/1/claim/occurrence/ordinal"),
+        (1, "/nodes/1/domain/node"),
+        (2, "/nodes/1/method/kind"),
+        (3, "/nodes/1/bound"),
+    ] {
+        let mut document = plan(&world, &[("safe", "model_check"), ("later", "model_check")], &[("later", "safe")]);
+        match mutation {
+            0 => document.nodes[1].claim.occurrence.ordinal = u64::MAX,
+            1 => document.nodes[1].domain.node = "ix://absent/Counter".into(),
+            2 => document.nodes[1].method.kind = "value-validity".into(),
+            3 => document.nodes[1].bound = Some("0".into()),
+            _ => unreachable!(),
+        }
+        let negotiation = Recording { refuse: true, ..Recording::default() };
+        let failure = execute_plan(&world.package, &document, &inputs(&world, &document),
+            &Engines::default(), &negotiation, &limits, &Cancel::new()).expect_err("complete preflight refuses the later node");
+        let StageFailure::Refused(refusal @ PlanRefusal::InvalidMember { .. }) = failure else { panic!("a located plan refusal") };
+        assert_eq!(refusal.catalog_code(), CatalogCode::new("invalid_runtime_input", "invalid-value"));
+        let PlanRefusal::InvalidMember { pointer: actual, .. } = refusal else { unreachable!() };
+        assert_eq!(actual, pointer);
+        assert!(negotiation.calls.borrow().is_empty());
+        assert!(negotiation.items.borrow().is_empty());
+    }
+}
+
 fn value_world(parameter: &str) -> World {
     World::with_kernel_functions(
         crate::model_world::counter(),
@@ -294,7 +319,7 @@ fn select_value_claim(
     .expect("plan identity");
     node.claim.occurrence.role = filament_contract_model::CheckedOccurrenceRole::Declaration;
     node.claim.occurrence.ordinal = origin.ordinal();
-    node.method.kind = "value-validity".into();
+    node.method = fsl_package::VerificationPlanMethod::named(&node.method.name, node.bound.is_some()).unwrap();
 }
 
 #[trace("FR-753-AC-4", "TC-2103")]

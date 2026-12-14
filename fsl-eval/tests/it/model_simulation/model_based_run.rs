@@ -21,6 +21,63 @@ const RESET: &str = "pre CanReset using v on M::Counter::reset { self.value = 5 
 const JAM: &str = "pre CanJam using v on M::Counter::jam { self.value > 5 }\n\
                    post Jam using v on M::Counter::jam { self.value = 0 }";
 
+#[trace("FR-752-AC-24")]
+#[test]
+fn source_model_input_refuses_foreign_authority_before_root_admission() {
+    use fsl_eval::simulation::model::{ModelBasedTestInput, ModelCheckInput};
+    struct CountAdmission(std::cell::Cell<u64>);
+    impl RootAdmission for CountAdmission {
+        fn parameter(&self, value_type: &ValueType, value: &Value) -> bool {
+            self.0.set(self.0.get() + 1);
+            NativeAdmission.parameter(value_type, value)
+        }
+        fn value(&self, value_type: &ValueType, value: &Value) -> bool {
+            self.0.set(self.0.get() + 1);
+            NativeAdmission.value(value_type, value)
+        }
+    }
+    let make = || world_with_level_bound(
+        vec![operation("observe", &[], None, frame(&[], false, false))],
+        "function Bounded using v(x: Int[0, 5]): Boolean pure { x <= 5 }", 5,
+    );
+    let world = make();
+    let foreign = make();
+    let request = ModelBasedTestRequest {
+        clause: Some(world.package.checker_record().function_identity("Bounded").unwrap()),
+        profile: sampler(), seed: 7, max_cases: 8, max_trace_length: None,
+        max_steps: u64::MAX, max_value_bits: None, subject: None,
+        expansion: ExpansionLimits { max_candidates: 1_000_000 },
+        accounting: UNLIMITED, normalization: ModelNormalizationLimits::default(),
+        observation: ObservationLimits::default(), emit: fsl_package::EmitLimits::fixture(),
+        exploration: ExplorationLimits::default(), position_limit: 10_000,
+    };
+    let admission = CountAdmission(std::cell::Cell::new(0));
+    for mutation in 0..4 {
+        let mut input = ModelCheckInput::source(&world.package);
+        match mutation {
+            0 => input.source = None,
+            1 => input.source = Some(&foreign.package),
+            2 => input.types = foreign.package.checked().scope().types(),
+            3 => input.evaluator = &foreign.package,
+            _ => unreachable!(),
+        }
+        let refusal = fsl_eval::simulation::model::run_model_based_test(
+            ModelBasedTestInput::Source(input), &request, &admission, &filament_exact::Cancel::new(),
+        ).expect_err("foreign authority refuses before generation");
+        assert_eq!((refusal.code, refusal.cause, refusal.member),
+            ("invalid_model_binding", "malformed-declaration", "package"));
+        assert_eq!(admission.0.get(), 0);
+    }
+    let input = ModelCheckInput::source(&world.package);
+    assert!(input.reference_budget().is_none());
+    let result = fsl_eval::simulation::model::run_model_based_test(
+        ModelBasedTestInput::Source(input), &request, &admission, &filament_exact::Cancel::new(),
+    ).expect("the genuine source remains eligible");
+    assert_eq!(result.result, ModelBasedTestEvidence::Tested);
+    assert_eq!(result.counts.generated, 8);
+    assert!(admission.0.get() > 0);
+}
+
 /// FSpec FR-190's typed evidence retains FR-301's exit code for every result
 /// category, including unsupported and internal-failure outcomes.
 #[test]
@@ -2766,6 +2823,51 @@ fn kernel_counter_world(clauses: &str) -> World {
 }
 
 /// Run the clause `name` of `world` from `value` 0.
+#[trace("FR-752-AC-24", "FR-752-AC-23")]
+#[test]
+fn source_model_input_rejects_a_changed_claim_and_keeps_intact_contract_evidence() {
+    use fsl_eval::simulation::model::{ModelBasedTestInput, ModelCheckInput};
+    let mut world = kernel_counter_world(
+        "pre Ratio using v on M::Counter::inc { quotient(self.value) >= 0 }\n\
+         post Inc using v on M::Counter::inc { self.value >= 0 }",
+    );
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let mut input = ModelCheckInput::source(&world.package);
+    let intact = input.state_clauses.iter().find(|row| row.name == "Ratio").unwrap().clone();
+    let other_claim = input.state_clauses.iter().find(|row| row.name == "Inc").unwrap().claim.clone();
+    assert_ne!(intact.claim, other_claim);
+    let (context, operation) = intact.operation.as_ref().unwrap();
+    let anchor = input.contract_operation(context, operation).unwrap().unwrap().0;
+    input.state_clauses.iter_mut().find(|row| row.name == "Ratio").unwrap().claim = other_claim;
+    assert!(input.reference_source_owner().is_some(), "reference authority alone leaves owned rows unchecked");
+    let mut request = ModelBasedTestRequest {
+        clause: None, profile: sampler(), seed: 7, max_cases: 40,
+        max_trace_length: Some(8), max_steps: u64::MAX, max_value_bits: None,
+        subject: None, expansion: ExpansionLimits { max_candidates: 1_000_000 },
+        accounting: UNLIMITED, normalization: ModelNormalizationLimits::default(),
+        observation: ObservationLimits::default(), emit: fsl_package::EmitLimits::fixture(),
+        exploration: ExplorationLimits::default(), position_limit: 10_000,
+    };
+    let refusal = fsl_eval::simulation::model::run_model_based_test(
+        ModelBasedTestInput::Source(input), &request, &NativeAdmission, &filament_exact::Cancel::new(),
+    ).expect_err("the mixed claim refuses before the missing clause and subject");
+    assert_eq!((refusal.code, refusal.cause, refusal.member),
+        ("invalid_model_binding", "malformed-declaration", "package"));
+    request.clause = Some(intact.identity);
+    request.subject = Some(ModelBasedTestSubject {
+        packages: &world.packages, snapshots: &world.snapshots,
+        initial: vec![initial], universes: universe(&["c1"]),
+    });
+    let result = fsl_eval::simulation::model::run_model_based_test(
+        ModelBasedTestInput::Source(ModelCheckInput::source(&world.package)),
+        &request, &NativeAdmission, &filament_exact::Cancel::new(),
+    ).expect("the intact original contract settles normally");
+    assert_eq!(result.evidence, ModelBasedTestEvidence::Refuted);
+    let contract = result.trace_evidence.unwrap().contract.unwrap();
+    assert_eq!(contract.claim, Some(intact.claim));
+    assert_eq!(contract.operation_anchor, Some(anchor));
+}
+
 fn kernel_run(
     world: &mut World,
     identity: fn(&World) -> filament_exact::NodeKey,

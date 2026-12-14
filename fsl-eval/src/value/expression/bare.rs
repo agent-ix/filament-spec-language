@@ -9,6 +9,8 @@
 //! `CheckedBody`, a source graph) reaches any step.
 
 mod join;
+mod prepared_function;
+pub(crate) use prepared_function::call_prepared_package_function;
 pub(crate) use join::{
     evaluate_join_predicate, evaluate_prepared_package_join_with_points_diagnostic,
 };
@@ -2463,34 +2465,8 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
         let projection = function_projection(self, function)?;
-        let selected = projection.selected_function().ok_or_else(|| {
-            CallFailure::Fault(InternalFault::new(
-                "FR-945",
-                "bare-call-has-selected-function",
-            ))
-        })?;
-        let parameters = selected
-            .parameters
-            .iter()
-            .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
-            .collect::<Vec<_>>();
-        let body_location = selected
-            .body_location
-            .or_else(|| projection.location(selected.body));
         let world = self.world().map_err(|failure| refusal(self, failure))?;
-        super::admit_arguments(&parameters, &arguments, objects, world.types(), run)?;
-        if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::FunctionCall)) {
-            return Ok(Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)),
-                location: body_location.cloned(),
-                losses: Vec::new(),
-                frame_depth: 0,
-                peak_live_occurrences: 0,
-            });
-        }
-        Machine::from_bare_package(&world, objects, meter)
-            .run(ReaderNode::root(&projection), selected.slots, arguments)
-            .map_err(CallFailure::Fault)
+        prepared_function::call(&world, &projection, arguments, objects, meter, run)
     }
 
     fn evaluate(

@@ -767,6 +767,7 @@ impl<'p> BarePackage<'p> {
             Some(&identities),
             Some(&declarations),
             true,
+            None,
         )?
         .ok_or_else(|| SlotSelectionFailure::MissingNode(node.clone()).into())
     }
@@ -1535,6 +1536,25 @@ impl<'p> BarePackage<'p> {
         self.project_selected_function(FunctionSelector::Node(&key))
     }
 
+    /// Project the selected value function using this owner's retained world.
+    /// No world or native allowance is constructed by this preparation.
+    ///
+    /// # Errors
+    /// A foreign world or the existing typed function projection refusal.
+    pub fn project_value_function_in_world(
+        &self,
+        function: &crate::ValueFunction,
+        world: &crate::BareWorld,
+    ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
+        if !world.belongs_to(self) {
+            return Err(fault("value-function-world-belongs-to-selected-package"));
+        }
+        let Some(key) = self.node_key(&function.node) else { return Ok(None) };
+        self.project_selected_function_with_source_objects(
+            FunctionSelector::Node(&key), None, None, false, Some(world),
+        )
+    }
+
     /// The body expression node of the named pure function and the
     /// occurrences the package records at it (FR-940 "Package forms of the
     /// source-checked evaluators"): what the source route reads as the
@@ -1607,7 +1627,7 @@ impl<'p> BarePackage<'p> {
         &self,
         function: FunctionSelector<'_>,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
-        self.project_selected_function_with_source_objects(function, None, None, false)
+        self.project_selected_function_with_source_objects(function, None, None, false, None)
     }
 
     fn project_selected_function_with_source_objects(
@@ -1620,6 +1640,7 @@ impl<'p> BarePackage<'p> {
             &[filament_semantic_value::declaration::ObjectTypeDeclaration],
         >,
         include_source_objects_in_world: bool,
+        prepared_world: Option<&crate::BareWorld>,
     ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
         let (_, identities) = self.witness()?;
         let walker = BareWalker::new(
@@ -1632,10 +1653,13 @@ impl<'p> BarePackage<'p> {
         .map_err(SlotSelectionFailure::Fault)?
         .with_source_objects(source_object_ids, source_object_declarations);
         let world = || {
+            if let Some(world) = prepared_world {
+                return Ok(std::borrow::Cow::Borrowed(world));
+            }
             if include_source_objects_in_world {
-                self.world_with_source_objects()
+                self.world_with_source_objects().map(std::borrow::Cow::Owned)
             } else {
-                self.world()
+                self.world().map(std::borrow::Cow::Owned)
             }
         };
         if let Some(result) =

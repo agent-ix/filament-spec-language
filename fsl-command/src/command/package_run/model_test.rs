@@ -2,6 +2,7 @@
 //! The direct model-test adapter over admitted package inputs.
 
 use super::*;
+use fsl_package::AnalysisView;
 use fsl_eval::simulation::model::{
     ModelBasedTestInput, ModelBasedTestRequest, ModelBasedTestSubject, PackageModelInput,
 };
@@ -113,6 +114,7 @@ pub(super) fn execute(
             .iter()
             .find(|clause| clause.name == *name)
             .map(|clause| clause.identity.clone())
+            .or_else(|| bare.value_function(name).and_then(|function| bare.node_key(&function.node)))
             .ok_or_else(|| super::super::model_based_test::refuse("clause", "invalid-value"))?,
     };
     let initial = work

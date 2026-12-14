@@ -45,23 +45,7 @@ impl ReferenceOutputError {
         }
         let (code, cause) = match self {
             Self::UseSource(_) => unreachable!("handled above"),
-            Self::UseForm(cause) => {
-                use fsl_package_read::BareClauseFormRefusal as Form;
-                match cause.as_ref() {
-                    Form::Use(error) => return error.catalog_code(),
-                    Form::Native(error) => {
-                        return fsl_package_read::occurrence_source::UseSourceRefusal::Native(*error)
-                            .catalog_code()
-                    }
-                    Form::Allocation(_) | Form::NativeAllocation { .. } => (
-                        fsl_foundation::Code::ResourceExhausted,
-                        Some("allocation-failed"),
-                    ),
-                    Form::Form(_) | Form::View(_) => {
-                        (fsl_foundation::Code::InvalidPackage, Some("invalid-value"))
-                    }
-                }
-            }
+            Self::UseForm(cause) => return cause.catalog_code(),
             Self::BudgetUnavailable => (
                 fsl_foundation::Code::RuntimeInvariant,
                 Some("invocation-ledger-unavailable"),

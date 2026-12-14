@@ -50,9 +50,13 @@ fn fixture() -> tempfile::TempDir {
 }
 
 fn fixture_with_program(program: &str) -> tempfile::TempDir {
+    fixture_with_model_and_program(MODEL, program)
+}
+
+fn fixture_with_model_and_program(model: &str, program: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    std::fs::write(root.join("model.native"), MODEL).unwrap();
+    std::fs::write(root.join("model.native"), model).unwrap();
     std::fs::write(root.join("program.native"), program).unwrap();
     std::fs::write(root.join("initial.json"), serde_json::to_vec(&json!({
         "format":"filament.state.snapshot/v1",
@@ -79,6 +83,11 @@ fn fixture_with_program(program: &str) -> tempfile::TempDir {
 }
 
 fn run(root: &Path, package: bool, member: Value, limits: &BTreeMap<Setting, u64>) -> (u8, Value) {
+    run_with_negotiation(root, package, member, limits, &crate::negotiation::Fr290)
+}
+
+fn run_with_negotiation(root: &Path, package: bool, member: Value, limits: &BTreeMap<Setting, u64>,
+    negotiation: &dyn fsl_analyze::analyze::document::Negotiate) -> (u8, Value) {
     let mut body = member;
     body["models"] = models();
     if package {
@@ -97,7 +106,7 @@ fn run(root: &Path, package: bool, member: Value, limits: &BTreeMap<Setting, u64
             limits: Some(limits),
             ..Default::default()
         },
-        ..RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..RunRequest::new(&path, negotiation)
     };
     match command::run(&request) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
@@ -135,6 +144,107 @@ fn emitted_plan(root: &Path) -> Value {
 fn package_plan(mut request: Value) -> Value {
     request["verification_plan"]["document"] = json!({"file":"plan.json"});
     request
+}
+
+#[trace("FR-1038-AC-2", "FSpec-FR-824-AC-9", "FR-1039-AC-20")]
+#[test]
+fn a_model_check_plan_rejects_a_universe_before_reading_its_missing_file() {
+    let declarations = PROGRAM.split("verify Release").next().unwrap();
+    let program = format!("{declarations}\nverify Only using v {{ check safe claim Safe method model_check domain M::Counter bound 6; }}\n");
+    let directory = fixture_with_program(&program);
+    let root = directory.path();
+    let request = json!({"verification_plan":{"plan":"Only","universe_snapshot":"absent.json"}});
+    let expected = run(root, false, request.clone(), &BTreeMap::new());
+    assert_eq!(expected.0, 20, "{expected:?}");
+    assert_eq!(expected.1["code"], "invalid_runtime_input");
+    assert_eq!(expected.1["cause"], "unknown-member");
+    assert!(expected.1.to_string().contains("/request/verification_plan/universe_snapshot"));
+    std::fs::copy(root.join("handoff/verification-plans/0.json"), root.join("plan.json")).unwrap();
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    assert_eq!(run(root, true, package_plan(request), &BTreeMap::new()), expected);
+}
+
+#[trace("FR-1038-AC-2", "FSpec-FR-824-AC-9", "FR-752-AC-12", "FR-1039-AC-20")]
+#[test]
+fn state_tester_plans_share_complete_universes_and_exact_unbounded_roots_without_initial() {
+    let declarations = PROGRAM.split("verify Release").next().unwrap();
+    let program = format!("{declarations}\nverify Universe using v {{ check tested claim Ready method model_based_test domain M::Counter bound 20; }}\n");
+    for incomplete in [false, true] {
+        let model = if incomplete { format!("{MODEL}\nobject UnboundedCell {{ n: Int[0, 1]; }}\npopulation unbounded_cells: UnboundedCell;\n") } else { MODEL.to_owned() };
+        let directory = fixture_with_model_and_program(&model, &program);
+        let root = directory.path();
+        if incomplete {
+            let mut snapshot: Value = serde_json::from_slice(&std::fs::read(root.join("initial.json")).unwrap()).unwrap();
+            snapshot["populations"].as_array_mut().unwrap().push(json!({
+                "population":"ix://test/workflows/unbounded_cells", "complete":false, "objects":[],
+            }));
+            std::fs::write(root.join("initial.json"), serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        }
+        let request = json!({"verification_plan":{"plan":"Universe","universe_snapshot":"initial.json","seed":7,"max_trace_length":8}});
+        let expected = run(root, false, request.clone(), &BTreeMap::new());
+        let tested = &expected.1["verification_plan"]["dispositions"]["tested"];
+        if incomplete {
+            assert_eq!(expected.0, 20, "{expected:?}");
+            assert_eq!(tested["status"], "declined");
+            assert_eq!(tested["result"]["refusal"]["code"], "requires_bound");
+            assert_eq!(tested["result"]["refusal"]["details"]["domains"], json!([{
+                "key":{"kind":"population","member_type":{"package":"test/workflows","path":["model","object_type","ix://test/workflows/UnboundedCell"],"ordinal":0},"ordinal":1},
+                "kind":"population",
+            }]));
+            assert!(tested["result"].get("cases").is_none());
+        } else {
+            assert_eq!(expected.0, 0, "{expected:?}");
+            assert_eq!(tested["status"], "tested");
+            assert_eq!(tested["result"]["cases"]["generated"], 20);
+        }
+        std::fs::copy(root.join("handoff/verification-plans/0.json"), root.join("plan.json")).unwrap();
+        std::fs::remove_file(root.join("program.native")).unwrap();
+        let actual = run(root, true, package_plan(request.clone()), &BTreeMap::new());
+        assert_eq!(actual, expected);
+        assert_eq!(run(root, true, package_plan(request), &BTreeMap::new()), actual);
+    }
+}
+
+#[trace("FR-753-AC-8", "FR-1039-AC-20")]
+#[test]
+fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
+    use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
+    use fsl_route::{CandidateOutcome, routing::RouteDisposition};
+    struct Count(std::cell::Cell<u64>);
+    impl fsl_analyze::analyze::document::Negotiate for Count {
+        fn negotiate(&self, _: &ClaimItem, _: &CandidateOutcome) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+            self.0.set(self.0.get() + 1);
+            (RouteDisposition::Unsupported, None)
+        }
+    }
+    let directory = fixture();
+    let root = directory.path();
+    let emitted = emitted_plan(root);
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    for (index, suffix, replacement) in [
+        (1, "/claim/occurrence/ordinal", json!(9_007_199_254_740_991_u64)),
+        (2, "/claim/occurrence/ordinal", json!(9_007_199_254_740_991_u64)),
+        (2, "/domain/node", json!("ix://absent/Counter")),
+        (2, "/method/kind", json!("value-validity")),
+        (2, "/bound", json!("0")),
+    ] {
+        let mut document = emitted.clone();
+        let at = format!("/nodes/{index}{suffix}");
+        if suffix == "/bound" {
+            document["nodes"][index]["bound"] = replacement;
+            document["nodes"][index]["method"]["extent"] = json!("bounded");
+        } else {
+            *document.pointer_mut(&at).unwrap() = replacement;
+        }
+        std::fs::write(root.join("plan.json"), serde_json::to_vec(&document).unwrap()).unwrap();
+        let count = Count(std::cell::Cell::new(0));
+        let actual = run_with_negotiation(root, true, package_plan(plan_request()), &BTreeMap::new(), &count);
+        assert_eq!(actual.0, 20, "{actual:?}");
+        assert_eq!(actual.1["code"], "invalid_runtime_input");
+        assert_eq!(actual.1["cause"], "invalid-value");
+        assert!(actual.1.to_string().contains(&format!("/request/verification_plan/document{at}")), "{actual:?}");
+        assert_eq!(count.0.get(), 0);
+    }
 }
 
 #[trace("FR-517-AC-36", "FR-1039-AC-20", "FR-1038-AC-1")]
@@ -187,6 +297,25 @@ fn matching_model_test_retains_the_source_record_without_source() {
     assert_eq!(actual.1["model_based_test"], expected.1["model_based_test"]);
     let repeated = run(root, true, request, &BTreeMap::new());
     assert_eq!(repeated.1["model_based_test"], actual.1["model_based_test"]);
+}
+
+#[trace("FR-1039-AC-20", "FR-752-AC-23", "FSpec-FR-190-AC-10")]
+#[test]
+fn value_model_tests_share_generation_shrinking_and_replayable_assignments() {
+    let program = format!("{PROGRAM}\npredicate Bounded using v (x: Int[0, 5]): Boolean {{ x <= 3 }}\n");
+    let directory = fixture_with_program(&program);
+    let root = directory.path();
+    let request = json!({"model_based_test":{"clause":"Bounded","seed":7,"max_cases":20}});
+    let expected = run(root, false, request.clone(), &BTreeMap::new());
+    assert_eq!(expected.0, 10, "{expected:?}");
+    assert_eq!(expected.1["model_based_test"]["result"], "refuted");
+    assert!(expected.1["model_based_test"]["counterexample"].is_object(), "{expected:?}");
+    assert_eq!(expected.1["model_based_test"]["counterexample"]["values"][0]["value"], json!({"type":"integer","value":"4"}));
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    let actual = run(root, true, request.clone(), &BTreeMap::new());
+    assert_eq!(actual.0, expected.0, "{actual:?}");
+    assert_eq!(actual.1["model_based_test"], expected.1["model_based_test"]);
+    assert_eq!(run(root, true, request, &BTreeMap::new()).1["model_based_test"], actual.1["model_based_test"]);
 }
 
 #[trace(

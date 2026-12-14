@@ -6,7 +6,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
-use filament_checked::model::function::CallableFunction;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
@@ -22,6 +21,12 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use serde::{Deserialize, Serialize};
 
 mod graph_reads;
+mod value_target;
+use value_target::ValueTarget;
+mod temporal_target;
+use temporal_target::TemporalTarget;
+mod input_failure;
+use input_failure::package_failure_catalog;
 use graph_reads::{frame_by_anchor, function_name, state_clause_of};
 
 use crate::simulation::order::Expanded;
@@ -595,7 +600,7 @@ impl RootAdmission for NativeAdmission {
 }
 
 /// A whole-request refusal from the FR-752 entry, before any case runs.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[error("invalid model-based test request member {member}: {cause}")]
 pub struct ModelBasedTestRefusal {
     /// The request member at fault.
@@ -606,6 +611,8 @@ pub struct ModelBasedTestRefusal {
     pub cause: &'static str,
     /// Original unbounded roots, when admission requires finite universes.
     pub details: Option<crate::simulation::RequiresBound>,
+    /// The original native input failure, retained for its existing output adapter.
+    pub original: Option<Box<ModelBasedTestError>>,
 }
 
 const INVALID_RUNTIME_INPUT: &str = "invalid_runtime_input";
@@ -616,6 +623,7 @@ fn refuse(member: &'static str, cause: &'static str) -> ModelBasedTestRefusal {
         code: INVALID_RUNTIME_INPUT,
         cause,
         details: None,
+        original: None,
     }
 }
 
@@ -626,6 +634,7 @@ fn refuse_binding(member: &'static str) -> ModelBasedTestRefusal {
         code: "invalid_model_binding",
         cause: "malformed-declaration",
         details: None,
+        original: None,
     }
 }
 
@@ -636,11 +645,18 @@ fn refuse_fault() -> ModelBasedTestRefusal {
         code: "runtime_invariant",
         cause: "runtime-invariant",
         details: None,
+        original: None,
     }
 }
 
 #[implements("FR-752-AC-12")]
 fn refusal_of(error: ModelBasedTestError) -> ModelBasedTestRefusal {
+    if let Some(catalog) = package_failure_catalog(&error) {
+        return ModelBasedTestRefusal {
+            member: "clause", code: catalog.code(), cause: catalog.cause(),
+            details: None, original: Some(Box::new(error)),
+        };
+    }
     match error {
         ModelBasedTestError::NotSimulated(crate::simulation::NotSimulated::RequiresBound(
             bounds,
@@ -652,6 +668,7 @@ fn refusal_of(error: ModelBasedTestError) -> ModelBasedTestRefusal {
             code: "requires_bound",
             cause: "requires-bound",
             details: Some(bounds),
+            original: None,
         },
         ModelBasedTestError::InvalidClause { .. } => refuse("clause", "unknown-member"),
         ModelBasedTestError::InvalidLimit { member } => refuse(member, "invalid-value"),
@@ -759,6 +776,20 @@ fn run_selected_package_clause(
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
     let identity = request_identity(request)?;
+    if let Some(target) = ValueTarget::package(package, identity).map_err(refusal_of)? {
+        if request.subject.is_some() {
+            return Err(refuse("subject", "unknown-member"));
+        }
+        if cancel.cause().is_some() {
+            return Err(cancelled());
+        }
+        return run_model_based_value_function_entry(
+            &target, identity, &request.profile, request.seed, request.max_cases,
+            request.max_trace_length.map(|length| length.min(request.max_steps)),
+            request.max_value_bits, request.accounting, request.expansion,
+            request.exploration, request.position_limit, admission,
+        ).map_err(refusal_of);
+    }
     let bare = package.package();
     let frame = bare.package().resolved_graph().nodes.iter().find(|node| {
         bare.node_key(&node.node_id).as_ref() == Some(identity)
@@ -766,7 +797,9 @@ fn run_selected_package_clause(
                 filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame),
             )
     }).map(|_| bare.frame_operation(identity).map_err(|_| refuse_fault())).transpose()?;
-    if package.state_clause_at(identity).is_none() && frame.is_none() {
+    use fsl_package_read::AnalysisView;
+    let temporal = bare.clause_names().iter().any(|row| bare.node_key(&row.declaration).as_ref() == Some(identity));
+    if package.state_clause_at(identity).is_none() && frame.is_none() && !temporal {
         return Err(refuse("clause", "unknown-member"));
     }
     if request.max_trace_length.is_none() {
@@ -844,8 +877,9 @@ fn run_selected_clause(
         if cancel.cause().is_some() {
             return Err(cancelled());
         }
+        let target = ValueTarget::source(declaring, identity).ok_or_else(|| refuse("clause", "unknown-member"))?;
         return run_model_based_value_function_entry(
-            declaring,
+            &target,
             identity,
             &request.profile,
             request.seed,
@@ -1016,6 +1050,7 @@ fn cancelled() -> ModelBasedTestRefusal {
         code: "cancelled",
         cause: "cancelled",
         details: None,
+        original: None,
     }
 }
 
@@ -1028,6 +1063,7 @@ fn subject_refusal(failure: AdmissionFailure) -> ModelBasedTestRefusal {
                 code: record.catalog.code(),
                 cause: record.catalog.cause(),
                 details: None,
+                original: None,
             }
         }
         AdmissionFailure::Fault(_) => refuse_fault(),
@@ -1045,6 +1081,30 @@ impl ModelBasedTestResult {
 /// A model-based run could not complete.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelBasedTestError {
+    /// Original package temporal preparation failed before the trace oracle.
+    #[error("package temporal clause {node:?}: {failure}")]
+    PackageClause {
+        /// The selected clause's original identity.
+        node: NodeKey,
+        /// The original preparation refusal.
+        failure: Box<super::PendingClauseForm>,
+    },
+    /// The selected temporal atom's original consuming-use projection refused.
+    #[error("package temporal projection {node:?}: {failure}")]
+    PackageProjection {
+        /// The selected clause's original identity.
+        node: NodeKey,
+        /// The original consuming-use refusal.
+        failure: Box<fsl_package_read::BareUseProjectionRefusal>,
+    },
+    /// Original selected value-world preparation stopped.
+    #[error("package value clause {node:?}: {failure}")]
+    PackageValueInput {
+        /// The selected function's original identity.
+        node: NodeKey,
+        /// The original world preparation refusal.
+        failure: Box<super::PendingPackageForm>,
+    },
     /// Admission of the complete initial domain stopped.
     #[error(transparent)]
     InitialStates(#[from] crate::simulation::InitialStateRefusal),
@@ -1435,6 +1495,13 @@ fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
     {
         return Some(clause.name.clone());
     }
+    if let Some(package) = system.input().package_owner() {
+        use fsl_package_read::AnalysisView;
+        if let Some(row) = package.package().clause_names().iter()
+            .find(|row| package.package().node_key(&row.declaration).as_ref() == Some(identity)) {
+            return Some(row.name.to_string());
+        }
+    }
     let graph = system.source_package()?.checked();
     state_clause_of(graph, identity)
         .map(|clause| clause.name().to_owned())
@@ -1511,22 +1578,18 @@ fn dispatch_model_based_test(
             admission,
         );
     }
-    let package = system
-        .source_package()
-        .ok_or_else(|| ModelBasedTestError::InvalidClause {
-            clause: format!("{identity:?}"),
-        })?;
-    let graph = package.checked();
-    if let Some(clause) = graph
-        .temporal_clauses()
-        .iter()
-        .find(|clause| *clause.identity() == *identity)
-    {
+    let temporal = if let Some(package) = system.input().package_owner() {
+        TemporalTarget::package(package, identity, position_limit)?
+    } else {
+        system.source_package().and_then(|package| package.checked().temporal_clauses().iter()
+            .find(|clause| *clause.identity() == *identity)).map(TemporalTarget::Source)
+    };
+    if let Some(clause) = temporal {
         validate_limits(max_cases, max_trace_length)?;
         let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
         return run_model_based_temporal_clause(
             system,
-            clause,
+            &clause,
             sampler,
             seed,
             max_cases,
@@ -1537,7 +1600,10 @@ fn dispatch_model_based_test(
             step_cut,
         );
     }
-    if let Some(function) = graph.functions().callable_by_identity(identity) {
+    let package = system.source_package().ok_or_else(|| ModelBasedTestError::InvalidClause {
+        clause: format!("{identity:?}"),
+    })?;
+    if let Some(function) = ValueTarget::source(package, identity) {
         validate_case_limit(max_cases)?;
         let parameter_types: Vec<ValueType> = function
             .parameters()
@@ -1546,7 +1612,6 @@ fn dispatch_model_based_test(
             .collect();
         let _value_bits = install_value_bits(system, max_value_bits, &parameter_types, false)?;
         return run_model_based_value_function(
-            package,
             identity,
             &function,
             sampler,
@@ -1924,7 +1989,7 @@ fn model_size_bounded_roots(
 )]
 #[implements("FR-752-AC-15", "FR-752-AC-9", "FR-752-AC-10")]
 fn run_model_based_value_function_entry(
-    package: &fsl_package_base::CheckedPackage,
+    function: &ValueTarget<'_>,
     identity: &NodeKey,
     sampler: &DefinitionRef,
     seed: u64,
@@ -1938,17 +2003,7 @@ fn run_model_based_value_function_entry(
     admission: &dyn RootAdmission,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     validate_case_limit(max_cases)?;
-    let function = package
-        .checked()
-        .functions()
-        .callable_by_identity(identity)
-        .ok_or_else(|| ModelBasedTestError::InvalidClause {
-            clause: format!("{identity:?}"),
-        })?;
-    let name =
-        function_name(package, identity).ok_or_else(|| ModelBasedTestError::InvalidClause {
-            clause: format!("{identity:?}"),
-        })?;
+    let name = function.name().to_owned();
     let requires_value_bits = function
         .parameters()
         .iter()
@@ -1993,9 +2048,8 @@ fn run_model_based_value_function_entry(
         ));
     }
     match run_model_based_value_function(
-        package,
         identity,
-        &function,
+        function,
         sampler,
         seed,
         max_cases,
@@ -2040,9 +2094,8 @@ fn run_model_based_value_function_entry(
 )]
 #[implements("FR-752-AC-9", "FR-752-AC-10")]
 fn run_model_based_value_function(
-    package: &fsl_package_base::CheckedPackage,
     identity: &NodeKey,
-    function: &CallableFunction<'_>,
+    function: &ValueTarget<'_>,
     sampler: &DefinitionRef,
     seed: u64,
     max_cases: u64,
@@ -2052,10 +2105,7 @@ fn run_model_based_value_function(
     run_limits: ModelBasedRunLimits,
     admission: &dyn RootAdmission,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
-    let name =
-        function_name(package, identity).ok_or_else(|| ModelBasedTestError::InvalidClause {
-            clause: format!("{identity:?}"),
-        })?;
+    let name = function.name().to_owned();
     let qualified_name = QualifiedName::unqualified(name.clone()).map_err(|_| {
         ModelBasedTestError::InvalidClause {
             clause: name.clone(),
@@ -2063,7 +2113,7 @@ fn run_model_based_value_function(
     })?;
     let mut domains = Vec::with_capacity(function.parameters().len());
     let mut text_cache = super::domain::TextCache::default();
-    let types = package.checked().scope().types();
+    let types = function.types();
     let orders = BTreeMap::new();
     let mut partitions = Vec::new();
     for (index, (parameter, value_type)) in function.parameters().iter().enumerate() {
@@ -2302,7 +2352,7 @@ fn run_model_based_value_function(
                     });
                 }
                 let outcome =
-                    value_function_result(package, &qualified_name, &assignment, meter_limits)?;
+                    value_function_result(function, &qualified_name, &assignment, meter_limits)?;
                 checks.evaluated += 1;
                 if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
                     cover_value_partitions(
@@ -2322,7 +2372,7 @@ fn run_model_based_value_function(
                         counterexample_disposition = Some(disposition);
                         counterexample = Some(ModelBasedCounterexample::ValueAssignment(
                             shrink_value_assignment(
-                                package,
+                                function,
                                 &qualified_name,
                                 meter_limits,
                                 &domains,
@@ -2375,7 +2425,7 @@ fn run_model_based_value_function(
             assignment: Some(assignment.clone()),
             max_value_bits,
         });
-        let outcome = value_function_result(package, &qualified_name, &assignment, meter_limits)?;
+        let outcome = value_function_result(function, &qualified_name, &assignment, meter_limits)?;
         if matches!(outcome, CaseResult::Pass | CaseResult::Fail(_)) {
             cover_value_partitions(
                 meter_limits,
@@ -2394,7 +2444,7 @@ fn run_model_based_value_function(
                 counterexample_disposition = Some(disposition);
                 counterexample = Some(ModelBasedCounterexample::ValueAssignment(
                     shrink_value_assignment(
-                        package,
+                        function,
                         &qualified_name,
                         meter_limits,
                         &domains,
@@ -2438,7 +2488,7 @@ fn run_model_based_value_function(
             if counterexample_disposition == Some(CaseFailure::UndefinedEvaluation) =>
         {
             Some(value_undefined(
-                package,
+                function,
                 &qualified_name,
                 values,
                 meter_limits,
@@ -2448,7 +2498,7 @@ fn run_model_based_value_function(
     };
     let assignment = match &counterexample {
         Some(ModelBasedCounterexample::ValueAssignment(values)) => {
-            Some(typed_assignment(package, identity, values)?)
+            Some(function.typed_assignment(values)?)
         }
         _ => None,
     };
@@ -2499,17 +2549,12 @@ fn record_discard(
 }
 
 fn value_function_result(
-    package: &fsl_package_base::CheckedPackage,
+    target: &ValueTarget<'_>,
     function: &QualifiedName,
     assignment: &[Value],
     meter_limits: filament_exact::ScalarLimits,
 ) -> Result<CaseResult, ModelBasedTestError> {
-    let evaluation = package.call(
-        function,
-        assignment.to_vec(),
-        &ObjectEnvironment::default(),
-        &mut Meter::new(meter_limits),
-    )?;
+    let evaluation = target.evaluate(function, assignment, meter_limits)?;
     Ok(match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))) => CaseResult::Pass,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => {
@@ -2533,17 +2578,12 @@ fn value_function_result(
 
 /// Where `function` has no value at `assignment`, and why.
 fn value_undefined(
-    package: &fsl_package_base::CheckedPackage,
+    target: &ValueTarget<'_>,
     function: &QualifiedName,
     assignment: &[Value],
     meter_limits: filament_exact::ScalarLimits,
 ) -> Result<ModelBasedUndefined, ModelBasedTestError> {
-    let evaluation = package.call(
-        function,
-        assignment.to_vec(),
-        &ObjectEnvironment::default(),
-        &mut Meter::new(meter_limits),
-    )?;
+    let evaluation = target.evaluate(function, assignment, meter_limits)?;
     let cause = match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Undefined(reason)) => {
             crate::temporal::UndefinedCause::Kernel(reason)
@@ -2557,47 +2597,15 @@ fn value_undefined(
         locus: evaluation
             .location
             .as_ref()
-            .and_then(|location| expression_locus(package, location))
+            .and_then(|location| target.locus(location))
             .ok_or(ModelBasedTestError::Unspelled)?,
         cause,
     })
 }
 
-/// FR-331's `Assignments` members of a retained value counterexample: each
-/// parameter's node with its value in FR-181 typed canonical form, so no
-/// implementation text stands for a value.
-fn typed_assignment(
-    package: &fsl_package_base::CheckedPackage,
-    identity: &NodeKey,
-    values: &[Value],
-) -> Result<Vec<ModelBasedAssignedValue>, ModelBasedTestError> {
-    let parameters = package
-        .checked()
-        .semantic_graph()
-        .node(identity)
-        .and_then(|node| node.function_parameters())
-        .ok_or(ModelBasedTestError::Unspelled)?;
-    if parameters.len() != values.len() {
-        return Err(ModelBasedTestError::Unspelled);
-    }
-    let types = package.checked().scope().types();
-    parameters
-        .iter()
-        .cloned()
-        .zip(values)
-        .map(|(parameter, value)| {
-            Ok(ModelBasedAssignedValue {
-                parameter,
-                value: super::typed_value_json(value, types, &[], &[])
-                    .ok_or(ModelBasedTestError::Unspelled)?,
-            })
-        })
-        .collect()
-}
-
 #[implements("FR-752-AC-9", "FR-752-AC-10")]
 fn shrink_value_assignment(
-    package: &fsl_package_base::CheckedPackage,
+    target: &ValueTarget<'_>,
     function: &QualifiedName,
     meter_limits: filament_exact::ScalarLimits,
     domains: &[Domain],
@@ -2605,7 +2613,7 @@ fn shrink_value_assignment(
     text_cache: &mut super::domain::TextCache,
 ) -> Result<Vec<Value>, ModelBasedTestError> {
     let CaseResult::Fail(disposition) =
-        value_function_result(package, function, assignment, meter_limits)?
+        value_function_result(target, function, assignment, meter_limits)?
     else {
         return Err(ModelBasedTestError::Shrink(
             ModelShrinkError::NotCounterexample,
@@ -2628,7 +2636,7 @@ fn shrink_value_assignment(
                         })?;
                 let mut reduced = minimized.clone();
                 reduced[parameter] = candidate;
-                match value_function_result(package, function, &reduced, meter_limits)? {
+                match value_function_result(target, function, &reduced, meter_limits)? {
                     CaseResult::Fail(candidate_disposition)
                         if candidate_disposition == disposition =>
                     {
@@ -2652,7 +2660,7 @@ fn shrink_value_assignment(
 )]
 fn run_model_based_temporal_clause(
     system: &ModelSystem<'_>,
-    clause: &CheckedTemporalClauseNode,
+    clause: &TemporalTarget<'_>,
     sampler: &DefinitionRef,
     seed: u64,
     max_cases: u64,
@@ -4862,7 +4870,7 @@ fn initial_state_index(
 #[implements("FR-752-AC-22")]
 fn temporal_result(
     system: &ModelSystem<'_>,
-    node: &CheckedTemporalClauseNode,
+    node: &TemporalTarget<'_>,
     trace: &ModelTrace,
     truncated: bool,
     detail: &RefCell<Option<ModelBasedTraceEvidence>>,
@@ -4914,7 +4922,7 @@ fn temporal_result(
         };
     let open = truncated || (infinite && !terminal);
     for instance in instances {
-        let mut letters = system.clause_letters(node)?;
+        let mut letters = node.letters(system)?;
         let mut temporal_letters = ModelTemporalLetters {
             letters: &mut letters,
             instance: instance.clone(),
@@ -5052,6 +5060,13 @@ pub fn read_clause(
     closed: bool,
     meter: &mut Meter,
 ) -> Result<ClauseReading, ModelBasedTestError> {
+    read_temporal_target(system, &TemporalTarget::Source(node), states, closed, meter)
+}
+
+fn read_temporal_target(
+    system: &ModelSystem<'_>, node: &TemporalTarget<'_>, states: &[super::ModelSimState],
+    closed: bool, meter: &mut Meter,
+) -> Result<ClauseReading, ModelBasedTestError> {
     let undetermined = |outcome: String| ModelBasedTestError::ClauseUndetermined {
         clause: node.clause().name().to_owned(),
         outcome,
@@ -5060,7 +5075,7 @@ pub fn read_clause(
     let instances = system.instances(&node.clause().over().1)?;
     let mut reading = ClauseReading::Holds;
     for instance in instances {
-        let mut letters = system.clause_letters(node)?;
+        let mut letters = node.letters(system)?;
         let mut temporal_letters = ModelTemporalLetters {
             letters: &mut letters,
             instance,
@@ -5111,18 +5126,18 @@ pub fn read_clause(
     Ok(reading)
 }
 
-struct ModelTemporalLetters<'l, 's, 'a> {
+struct ModelTemporalLetters<'l, 's, 'a, 'n> {
     letters: &'l mut super::ClauseLetters<'s, 'a>,
     instance: crate::model_subject::ModelInstance,
     states: &'l [super::ModelSimState],
-    node: &'l CheckedTemporalClauseNode,
+    node: &'l TemporalTarget<'n>,
     /// Capture values fixed at each origin or activating position.
     capture_values: BTreeMap<u64, Vec<Value>>,
     /// The on-each activation whose captures subsequent atoms read.
     selected_activation: Option<u64>,
 }
 
-impl ModelTemporalLetters<'_, '_, '_> {
+impl ModelTemporalLetters<'_, '_, '_ , '_> {
     fn state(
         &self,
         position: crate::temporal::TemporalPosition,
@@ -5146,7 +5161,7 @@ impl ModelTemporalLetters<'_, '_, '_> {
     }
 }
 
-impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
+impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_ , '_> {
     fn atom(
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,
@@ -5215,7 +5230,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     }
 
     fn reads_captures(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
-        self.node.atom_reads_captures(
+        self.node.reads_captures(
             filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index()),
         )
     }

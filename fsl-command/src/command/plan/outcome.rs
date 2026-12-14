@@ -309,6 +309,10 @@ fn result_value(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Value, Box<NativeRunResultError>> {
     Ok(match result {
+        PlanResult::ModelTestRefused(original) => {
+            let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the tester failure has one result owner"))?;
+            super::super::RunError::new(super::super::model_based_test::model_test_error(*failure), crate::Sources::default()).value()?
+        }
         PlanResult::PackageRefused(original) => {
             let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the package failure has one result owner"))?;
             super::super::RunError::new(super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value()?

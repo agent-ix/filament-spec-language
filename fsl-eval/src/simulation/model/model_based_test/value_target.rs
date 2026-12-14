@@ -74,7 +74,7 @@ impl<'a> ValueTarget<'a> {
                 return Ok(None);
             };
             let projection = bare
-                .project_value_function(&function)
+                .project_value_function_in_world(&function, input.refinement_world())
                 .map_err(|_| ModelBasedTestError::Unspelled)?
                 .ok_or(ModelBasedTestError::Unspelled)?;
             let selected = projection

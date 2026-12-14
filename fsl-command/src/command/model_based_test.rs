@@ -207,10 +207,39 @@ struct SnapshotObject {
 }
 
 pub(super) fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTestRefusal) -> RunCause {
+    if let Some(original) = error.original {
+        return model_input_error(*original);
+    }
     RunCause::ModelBasedTestRequest {
         code: Code::from_code(error.code).unwrap_or(Code::RuntimeInvariant),
         path: format!("/model_based_test/{}", error.member),
         cause: error.cause,
+    }
+}
+
+fn model_input_error(original: fsl_eval::simulation::model::ModelBasedTestError) -> RunCause {
+    use fsl_analyze::analyze::document::{AnalyzeDocumentError, PackageRunError, PendingFamily, PendingPackageFamily};
+    use fsl_eval::simulation::model::{ModelBasedTestError as E, PendingClauseForm, PendingPackageForm};
+    use fsl_replay::ReferenceOutputError;
+    let reference = |error| super::analyze::analyze_document_cause(AnalyzeDocumentError::ReferenceOutput(Box::new(error)));
+    match original {
+        E::PackageValueInput { node, failure } => super::analyze::package_input_refusal(*failure, node.package()),
+        E::PackageProjection { node, failure } => match *failure {
+            fsl_package::BareUseProjectionRefusal::Use(original) => reference(ReferenceOutputError::UseSource(Box::new(original))),
+            fsl_package::BareUseProjectionRefusal::Selection(original) => super::analyze::package_input_refusal(PendingPackageForm::World(original), node.package()),
+        },
+        E::PackageClause { node, failure } => match *failure {
+            PendingClauseForm::Use(original) => reference(ReferenceOutputError::UseForm(Box::new(original))),
+            PendingClauseForm::BudgetUnavailable => reference(ReferenceOutputError::BudgetUnavailable),
+            PendingClauseForm::Build(refusal) => super::analyze::package_run_cause(PackageRunError::ClauseBuild {
+                node: fsl_package::wire_id::structural_id(&node), refusal,
+            }, node.package()),
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(original)) => super::analyze::package_input_refusal(PendingPackageForm::World(original), node.package()),
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending { fact, node: selected }) => super::analyze::package_run_cause(PackageRunError::Pending(PendingPackageFamily {
+                request_index: None, family: PendingFamily::ClauseFact(fact), node: Some(selected), note: None,
+            }), node.package()),
+        },
+        _ => RunCause::AnalyzeFault,
     }
 }
 
