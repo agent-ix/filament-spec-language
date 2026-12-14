@@ -3236,7 +3236,7 @@ struct UseVisitor<'a> {
     value_types: &'a BTreeMap<Reference, Vec<Reference>>,
     resolver: &'a WorkspaceResolver<'a>,
     generic_types: Vec<BTreeSet<String>>,
-    bindings: Vec<BTreeMap<String, Reference>>,
+    bindings: Vec<BTreeMap<String, Option<Reference>>>,
     field_bindings: Vec<BTreeMap<String, BTreeMap<String, Reference>>>,
     local_types: Vec<BTreeMap<String, String>>,
     local_struct_fields: BTreeMap<String, BTreeMap<String, Reference>>,
@@ -3446,9 +3446,6 @@ impl UseVisitor<'_> {
 
     #[implements("FR-060-AC-11")]
     fn bind_pattern(&mut self, pattern: &syn::Pat, reference: Option<Reference>) {
-        let Some(reference) = reference else {
-            return;
-        };
         let Some(name) = pattern_name(pattern) else {
             return;
         };
@@ -3465,7 +3462,9 @@ impl UseVisitor<'_> {
                 self.bindings
                     .iter()
                     .rev()
-                    .find_map(|scope| scope.get(&name).cloned())
+                    .find_map(|scope| scope.get(&name))
+                    .cloned()
+                    .flatten()
             }
             syn::Expr::Field(field) => {
                 let syn::Member::Named(member) = &field.member else {
@@ -3498,7 +3497,8 @@ impl UseVisitor<'_> {
                             .bindings
                             .iter()
                             .rev()
-                            .find_map(|scope| scope.get(&name))?;
+                            .find_map(|scope| scope.get(&name))?
+                            .as_ref()?;
                         self.projected_type(owner, &member.to_string())
                     })
             }
@@ -5188,7 +5188,7 @@ mod tests {
                         local_type: None,
                     },
                 );
-                assert_eq!(uses.bindings[0].get("value"), Some(&target));
+                assert_eq!(uses.bindings[0].get("value"), Some(&Some(target)));
                 while let syn::Pat::Reference(reference) = pattern {
                     pattern = *reference.pat;
                 }
@@ -5262,14 +5262,15 @@ mod tests {
     #[test]
     #[trace("FR-060-AC-11")]
     fn workspace_enum_payload_patterns_resolve_only_the_actual_receiver_methods() {
-        let root = workspace_use_fixture("use provider::Decision::Accepted; fn inspect(a: &provider::Decision, b: &provider::Decision, wrong: &provider::WrongDecision) { let (Accepted(a), Accepted(b)) = (a,b) else { return; }; a.bound(); b.counterpart(a); if let provider::WrongDecision::Accepted(value) = wrong { value.bound(); } match wrong { provider::WrongDecision::Accepted(value) => { value.other(); }, _ => {} } }", "");
-        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Token; impl Token { pub fn bound(&self) {} pub fn counterpart(&self, _: &Self) {} pub fn other(&self) {} pub fn unused(&self) {} } pub enum Decision { Accepted(Token), Rejected } pub struct Wrong; impl Wrong { pub fn bound(&self) {} pub fn other(&self) {} pub fn counterpart(&self, _: &Self) {} } pub enum WrongDecision { Accepted(Wrong), Rejected }").expect("payload provider");
+        let root = workspace_use_fixture("use provider::Decision::Accepted; fn inspect(a: &provider::Decision, b: &provider::Decision, wrong: &provider::WrongDecision) { let (Accepted(a), Accepted(b)) = (a,b) else { return; }; a.bound(); b.counterpart(a); { let a = 1u8; let _ = a.count_ones(); } if let provider::WrongDecision::Accepted(value) = wrong { value.bound(); } match wrong { provider::WrongDecision::Accepted(value) => { value.other(); }, _ => {} } }", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Token; impl Token { pub fn bound(&self) {} pub fn counterpart(&self, _: &Self) {} pub fn other(&self) {} pub fn unused(&self) {} pub fn count_ones(&self) -> u32 { 0 } } pub enum Decision { Accepted(Token), Rejected } pub struct Wrong; impl Wrong { pub fn bound(&self) {} pub fn other(&self) {} pub fn counterpart(&self, _: &Self) {} } pub enum WrongDecision { Accepted(Wrong), Rejected }").expect("payload provider");
         let scan = scan_public_surface(root.path()).expect("payload method scan");
         for (path, unused) in [
             ("Token::bound", false),
             ("Token::counterpart", false),
             ("Token::other", true),
             ("Token::unused", true),
+            ("Token::count_ones", true),
             ("Wrong::bound", false),
             ("Wrong::other", false),
             ("Wrong::counterpart", true),
