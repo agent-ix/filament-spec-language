@@ -1210,7 +1210,6 @@ baseline	fsl-bench	function	prop::unit::whole_model_role_names
 baseline	fsl-bench	function	protocol_source::fuzz_protocol_source
 baseline	fsl-bench	function	recursion::self_recursive
 baseline	fsl-bench	function	rss::peak_rss_kib
-baseline	fsl-bench	function	snapshot_json::mutated_snapshot
 baseline	fsl-bench	function	snapshot_json::run
 baseline	fsl-bench	function	temporal_trace::fuzz
 baseline	fsl-bench	function	text_cluster::deep_wide
@@ -1333,11 +1332,6 @@ baseline	fsl-bench	variant	model::IntakeFailure::Read
 baseline	fsl-bench	variant	parse::ParseOutcome::Admitted
 baseline	fsl-bench	variant	parse::ParseOutcome::Recovered
 baseline	fsl-bench	variant	parse::ParseOutcome::Refused
-baseline	fsl-bench	variant	snapshot_json::SnapshotRunError::Clause
-baseline	fsl-bench	variant	snapshot_json::SnapshotRunError::MissingSeedObject
-baseline	fsl-bench	variant	snapshot_json::SnapshotRunError::MissingSeedSnapshot
-baseline	fsl-bench	variant	snapshot_json::SnapshotRunError::SeedJson
-baseline	fsl-bench	variant	snapshot_json::SnapshotRunError::World
 baseline	fsl-bench	variant	timed_idle::TimedIdleError::ClaimNotChecked
 baseline	fsl-bench	variant	timed_idle::TimedIdleError::SamplerIdentity
 baseline	fsl-bench	variant	timed_idle::TimedIdleError::Statistical
@@ -5467,7 +5461,6 @@ baseline	fsl-eval	variant	simulation::model::clock_domain::ClockDomainRefusal::U
 baseline	fsl-eval	variant	simulation::model::footprints::WithinStop::Expansion
 baseline	fsl-eval	variant	simulation::model::footprints::WithinStop::Footprint
 baseline	fsl-eval	variant	simulation::model::footprints::WithinStop::Violation
-baseline	fsl-eval	variant	simulation::model::key_budget::ModelKeyPurpose::Emitted
 baseline	fsl-eval	variant	simulation::model::operation_coverage::ModelOperationCoverageLimit::Accounting
 baseline	fsl-eval	variant	simulation::model::operation_coverage::ModelOperationCoverageLimit::Cancelled
 baseline	fsl-eval	variant	simulation::model::operation_coverage::ModelOperationCoverageLimit::Candidates
@@ -10292,7 +10285,6 @@ baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClaus
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::samples
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::source
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::subject
-baseline	fsl-replay-clause	method	spine::clause::ClauseDisposition::category
 baseline	fsl-replay-clause	method	spine::clause::ClauseDisposition::category_label
 baseline	fsl-replay-clause	method	spine::clause::ClauseDisposition::into_compile_refusal
 baseline	fsl-replay-clause	method	spine::clause::ClauseDisposition::into_evaluation_fault
