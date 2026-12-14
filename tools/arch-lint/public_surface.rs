@@ -3857,6 +3857,10 @@ enum LookupNode {
         query: MemberQuery,
         count: usize,
     },
+    AfterGlobGroup {
+        query: MemberQuery,
+        count: usize,
+    },
     Glob {
         export: Reexport,
         alias: ApiKey,
@@ -4171,18 +4175,6 @@ impl Walk for LookupWalk<'_, '_> {
                 let explicit = self.take(count);
                 if explicit.hidden || !explicit.value.targets.is_empty() {
                     self.results.push(explicit);
-                } else if query.3 == UseNamespace::Type
-                    && self.resolver.impl_owners.contains(&(
-                        query.0.clone(),
-                        query.1.iter().cloned().chain([query.2.clone()]).collect(),
-                    ))
-                {
-                    let mut owner = Self::alias(&query);
-                    owner.kind = "type".to_owned();
-                    self.push(ResolvedUse {
-                        targets: BTreeSet::from([owner]),
-                        used: BTreeSet::new(),
-                    });
                 } else {
                     let mut count = 0;
                     if let Some(scope) = self
@@ -4204,8 +4196,23 @@ impl Walk for LookupWalk<'_, '_> {
                             count += 1;
                         }
                     }
-                    children.push(LookupNode::Group(count));
+                    children.push(LookupNode::AfterGlobGroup { query, count });
                 }
+            }
+            LookupNode::AfterGlobGroup { query, count } => {
+                let mut result = self.take(count);
+                if result.value.targets.is_empty()
+                    && query.3 == UseNamespace::Type
+                    && self.resolver.impl_owners.contains(&(
+                        query.0.clone(),
+                        query.1.iter().cloned().chain([query.2.clone()]).collect(),
+                    ))
+                {
+                    let mut owner = Self::alias(&query);
+                    owner.kind = "type".to_owned();
+                    result.value.targets.insert(owner);
+                }
+                self.results.push(result);
             }
             LookupNode::Glob {
                 export,
@@ -4614,14 +4621,16 @@ mod tests {
     #[trace("FR-060-AC-11")]
     fn workspace_associated_members_follow_canonical_and_opaque_type_owners() {
         let root = workspace_use_fixture(
-            "fn consume() { provider::Record::new(); provider::Opaque::used(); }",
+            "fn consume() { provider::Record::new(); provider::GlobRecord::new(); provider::Opaque::used(); }",
             "",
         );
-        fs::write(root.path().join("provider/src/lib.rs"), "mod defs { pub struct Record; } mod implementation { use crate::defs::Record; impl Record { pub fn new() -> Self { Self } pub fn unused() {} } } pub use defs::Record; macro_rules! opaque { () => { pub struct Opaque; } } opaque!(); impl Opaque { pub fn used() {} pub fn unused() {} }").expect("associated member provider");
+        fs::write(root.path().join("provider/src/lib.rs"), "mod defs { pub struct Record; pub struct GlobRecord; } mod implementation { use crate::defs::Record; impl Record { pub fn new() -> Self { Self } pub fn unused() {} } } mod glob_implementation { use crate::defs::*; impl GlobRecord { pub fn new() -> Self { Self } pub fn unused() {} } } pub use defs::{Record, GlobRecord}; macro_rules! opaque { () => { pub struct Opaque; } } opaque!(); impl Opaque { pub fn used() {} pub fn unused() {} }").expect("associated member provider");
         let scan = scan_public_surface(root.path()).expect("associated member scan");
         for (path, used) in [
             ("implementation::Record::new", true),
             ("implementation::Record::unused", false),
+            ("glob_implementation::GlobRecord::new", true),
+            ("glob_implementation::GlobRecord::unused", false),
             ("Opaque::used", true),
             ("Opaque::unused", false),
         ] {
