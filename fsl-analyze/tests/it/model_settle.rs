@@ -42,6 +42,107 @@ use crate::counter::{subject, CONTRACT, UNLIMITED};
 #[path = "model_settle/replay_contracts.rs"]
 mod replay_contracts;
 
+#[trace("FR-1051-AC-42", "FR-1051-AC-43", "FR-128-AC-1")]
+#[test]
+fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_routes() {
+    let case = case(CONTRACT, &[0]);
+    let payload = counterexample(&case);
+    let handoff =
+        crate::terminal_two_models::handoff_package(case.checked(), &case.documents.packages);
+    let bare = handoff.bare();
+    let cancel = Cancel::new();
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    let mut original = case.request();
+    original.subject.limits.normalization.work_units = 1_000_000_007;
+    original.subject.limits.observation.document_bytes = 8_000_011;
+    let input = fsl_eval::simulation::model::PackageModelInput::of_with_native_budget(
+        &bare,
+        &case.documents.packages,
+        original.subject.limits.normalization,
+        &cancel,
+        None,
+    )
+    .unwrap();
+    for packaged in [false, true] {
+        for variant in [
+            "genuine",
+            "identity-conflict",
+            "normalization-conflict",
+            "observation-conflict",
+            "identity-denial",
+            "observation-denial",
+        ] {
+            let mut request = case.request();
+            request.subject.limits = original.subject.limits;
+            if packaged {
+                request.subject.package = fsl_replay::SubjectPackage::Package(&input);
+            }
+            if variant == "observation-denial" {
+                request.subject.limits.observation.document_bytes = 0;
+            }
+            let mut method = ModelCheckLimits::default();
+            method.identity.input_bytes = if variant == "identity-denial" {
+                0
+            } else {
+                1_000_003
+            };
+            let source = case.replay_data();
+            let mut data = fsl_replay::TraceReplayData {
+                route: if packaged {
+                    fsl_replay::TraceReplayRoute::Package {
+                        bytes: &handoff.bytes,
+                        supply: handoff.supply(),
+                    }
+                } else {
+                    source.route
+                },
+                ..source
+            };
+            match variant {
+                "identity-conflict" => {
+                    data.stage_limits
+                        .insert(Setting::IdentityInputBytes.name().to_owned(), 1_000_019);
+                }
+                "normalization-conflict" => {
+                    data.stage_limits
+                        .insert(Setting::ModelWorkUnits.name().to_owned(), 1_000_000_009);
+                }
+                "observation-conflict" => {
+                    data.stage_limits
+                        .insert(Setting::ObservationInputBytes.name().to_owned(), 8_000_013);
+                }
+                _ => {}
+            }
+            let result = data.model(
+                &request,
+                &method,
+                &fsl_replay::SettlementClockSelection::RetainedNative,
+                None,
+                &payload,
+                false,
+                &mut owner,
+                &cancel,
+            );
+            match variant {
+                "genuine" => assert!(matches!(result.unwrap().settlement(), ModelTraceObservation::Reproduced { value: ModelTraceValue::Truth(false), .. }), "package={packaged}"),
+                "identity-conflict" | "normalization-conflict" | "observation-conflict" => assert!(matches!(result, Err(ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::AdmissionMismatch))), "{variant}, package={packaged}: {result:?}"),
+                "identity-denial" => {
+                    let error = result.expect_err("the original identity bound stops the independent replay");
+                    assert_eq!(error.code(), Code::StageLimitExceeded, "package={packaged}: {error:?}");
+                    let InconclusiveCause::ReplayRefusedAtLimit { limit, .. } = InconclusiveCause::from(&error) else { panic!("the native identity bound remains typed: {error:?}"); };
+                    assert_eq!(limit.setting(), Setting::IdentityInputBytes);
+                    assert_eq!(limit.configured_bound(), 0);
+                    if packaged {
+                        assert!(matches!(error, ReplayRefusal::ModelTrace(ref native) if matches!(native.as_ref(), ModelTraceRefusal::Encoding(_))), "byte-only replay reaches its native state-key bound, not a source compiler: {error:?}");
+                    }
+                }
+                _ => assert!(matches!(result, Err(ReplayRefusal::Admission(_))), "the original observation denial remains native, package={packaged}: {result:?}"),
+            }
+        }
+    }
+}
+
 #[test]
 #[trace("FR-1046-AC-7")]
 fn a_model_replay_acquisition_allocation_keeps_the_actual_item_resource_evidence() {
