@@ -14,7 +14,7 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::{
     CheckedClockAlternative, CheckedClockConstraint, CheckedClockGuard, CheckedClockGuardPart,
     CheckedClockReset, CheckedClockResets, CheckedTimeInvariant, CheckedTimedPredicate,
-    ClockElementBinding, ClockId, ClockPlaceStep, ClockSlotRef,
+    CheckedUrgency, ClockElementBinding, ClockId, ClockPlaceStep, ClockSlotRef,
 };
 use filament_exact::{EffectiveId, NodeKey, Rational, ValueType};
 use fsl_foundation::Span;
@@ -22,8 +22,49 @@ use ix_trace_rs::implements;
 
 use crate::check::source_facts::{
     GuardFacts, InvariantFacts, PartFacts, PredicateFacts, ResetFacts, ResetsFacts, TimedSite,
+    UrgencyFacts,
 };
 use crate::value::member::AcceptedPoint;
+
+/// An admitted urgency predicate and its original captured source span.
+#[implements("FR-940-AC-6", "FR-230-AC-53")]
+pub fn package_urgency_when(
+    name: String,
+    context: EffectiveId,
+    alternatives: Vec<AlternativeEntry>,
+    span: Span,
+) -> (CheckedUrgency, UrgencyFacts) {
+    let (alternatives, facts) = alternatives
+        .into_iter()
+        .map(|entry| (entry.alternative, entry.facts))
+        .unzip();
+    (
+        CheckedUrgency::When {
+            name,
+            context,
+            alternatives,
+        },
+        UrgencyFacts::new(span, facts),
+    )
+}
+
+/// An admitted operation urgency and its original captured source span.
+#[implements("FR-940-AC-6", "FR-230-AC-53")]
+pub fn package_urgency_operation(
+    name: String,
+    operation: filament_checked::key::DeclarationKey,
+    operation_name: String,
+    span: Span,
+) -> (CheckedUrgency, UrgencyFacts) {
+    (
+        CheckedUrgency::Operation {
+            name,
+            operation,
+            operation_name,
+        },
+        UrgencyFacts::new(span, Vec::new()),
+    )
+}
 
 /// A constraint read from an admitted package and the node it came from.
 #[derive(Clone, Debug, Eq, PartialEq)]

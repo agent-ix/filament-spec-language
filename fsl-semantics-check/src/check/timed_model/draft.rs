@@ -257,14 +257,6 @@ impl TimedModelDraft {
         model_node: NodeKey,
     ) -> Option<Self> {
         let clocks = super::clock_fields(model);
-        if clocks.iter().any(|clock| {
-            clock
-                .path
-                .iter()
-                .any(|step| matches!(step, ClockPlaceStep::Slot(_)))
-        }) {
-            return None;
-        }
         let dimensions = model
             .object_types()
             .map(|(_, object)| {
@@ -334,7 +326,10 @@ impl TimedModelDraft {
                             .any(|(clock, _, _)| clock.index() >= clock_count)
                 })
         }) || resets.iter().any(|(table, _)| {
-            table.drops().iter().any(|clock| clock.index() >= clock_count)
+            table
+                .drops()
+                .iter()
+                .any(|clock| clock.index() >= clock_count)
                 || table
                     .requires()
                     .iter()
@@ -360,6 +355,14 @@ impl TimedModelDraft {
         (self.resets, self.facts.resets) = resets.into_iter().unzip();
         (self.invariants, self.facts.invariants) = invariants.into_iter().unzip();
         Some(self)
+    }
+
+    /// Attach the urgency declarations projected from the same admitted model.
+    #[implements("FR-940-AC-6", "FR-230-AC-53")]
+    pub fn with_package_urgencies(mut self, entries: Vec<(CheckedUrgency, UrgencyFacts)>) -> Self {
+        (self.urgency, self.facts.urgency) = entries.into_iter().unzip();
+        self.facts.urgency_predicates = self.urgency.iter().map(|_| None).collect();
+        self
     }
 
     /// The model alias.
@@ -555,13 +558,14 @@ impl TimedModelDraft {
                         .unwrap_or_else(|| facts.site.clone());
                     return Some((Excluded(ExcludedClauseForm::DataOnlyDisjunct), site));
                 }
-                if let Some(found) = part
-                    .clocks()
-                    .iter()
-                    .zip(&part_facts.clocks)
-                    .find_map(|(constraint, site)| {
-                        unwritten_constraint(constraint).map(|member| (Unwritten(member), site.clone()))
-                    })
+                if let Some(found) =
+                    part.clocks()
+                        .iter()
+                        .zip(&part_facts.clocks)
+                        .find_map(|(constraint, site)| {
+                            unwritten_constraint(constraint)
+                                .map(|member| (Unwritten(member), site.clone()))
+                        })
                 {
                     return Some(found);
                 }
@@ -638,7 +642,12 @@ impl TimedModelDraft {
             .find(|((urgency, predicate), _)| {
                 matches!(urgency, CheckedUrgency::When { .. }) && predicate.is_none()
             })
-            .map(|(_, facts)| (Unwritten(Member::ElementPresence), TimedSite::Source(facts.span)))
+            .map(|(_, facts)| {
+                (
+                    Unwritten(Member::ElementPresence),
+                    TimedSite::Source(facts.span),
+                )
+            })
     }
 }
 
@@ -655,7 +664,10 @@ fn unwritten_constraint(constraint: &CheckedClockConstraint) -> Option<Unwritten
 }
 
 impl UrgencyFacts {
-    pub(super) fn when(span: Span, alternatives: Vec<crate::check::source_facts::PredicateFacts>) -> Self {
+    pub(super) fn when(
+        span: Span,
+        alternatives: Vec<crate::check::source_facts::PredicateFacts>,
+    ) -> Self {
         Self::new(span, alternatives)
     }
 }

@@ -333,13 +333,17 @@ pub(super) fn prepared_item<'a>(
                 let certificate_simulation = simulation.clone();
                 let system = match fsl_eval::simulation::model::ModelSystem::new(simulation) {
                     Ok(system) => system,
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    Err(failure) => {
+                        return EngineReport::Refused(super::items::admission(&failure))
+                    }
                 };
                 let timed = match fsl_eval::simulation::model::TimedSystem::in_package(
                     &system, &model, &package,
                 ) {
                     Ok(timed) => timed,
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    Err(refusal) => {
+                        return EngineReport::Refused(super::timed_item::subject_refusal(&refusal))
+                    }
                 };
                 let product =
                     match fsl_eval::simulation::model::TaskProductSystem::new(timed, claim_name) {

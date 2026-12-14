@@ -1585,118 +1585,6 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
     }
 }
 
-/// Select the complete source-object model input only for a request consisting
-/// of probabilistic claims. Other source-object item families keep the
-/// existing located refusal until their own route is admitted.
-#[implements("FR-940-AC-39")]
-fn source_object_probability_route(
-    package: &BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    items: &[ItemSelection],
-) -> Result<bool, PackageRunError> {
-    if !matches!(
-        package.first_unread_model_form(),
-        Some((UnreadModelForm::SourceObject, _))
-    ) {
-        return Ok(false);
-    }
-    let view: &dyn AnalysisView = package;
-    let declared = view.declared_names();
-    let mut claims = Vec::new();
-    for (position, item) in items.iter().enumerate() {
-        let Some(name) = item.claim.as_deref() else {
-            continue;
-        };
-        let node = declared
-            .iter()
-            .find(|(declared, _)| declared == name)
-            .map(|(_, node)| (*node).clone())
-            .or_else(|| view.claim_name(name).map(|found| found.declaration));
-        let Some(node) = node else {
-            continue;
-        };
-        let probabilistic = view
-            .package()
-            .probabilistic_claims()
-            .iter()
-            .any(|claim| same_claim_node(&claim.node, &node));
-        if probabilistic {
-            claims.push((RequestIndex::new(position), name, node));
-        }
-    }
-    let Some((index, name, node)) = claims.first().cloned() else {
-        return Ok(false);
-    };
-    if claims.len() != items.len() {
-        return Err(PackageRunError::Pending(PendingPackageFamily {
-            request_index: Some(index),
-            note: Some(format!("`{name}`")),
-            family: PendingFamily::ProbabilisticSourceModel,
-            node: Some(node),
-        }));
-    }
-    match PackageModelInput::source_object_probabilistic_model(package, packages, normalization) {
-        Ok(_) => Ok(true),
-        Err(PendingPackageForm::SourceModel(fault)) if fault.operation_effect_cause().is_some() => {
-            Err(PackageRunError::SourceOperationEffect(fault))
-        }
-        Err(refusal) => match unresolved_reason(&refusal) {
-            Some(reason) => Err(PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
-                note: Some(format!("`{name}` ({reason})")),
-                family: PendingFamily::ProbabilisticClaimUnresolved,
-                node: Some(node),
-            })),
-            // The same faults `PackageModelInput::of` gives settle as a
-            // fault, not as a gap of the route.
-            None => Err(PackageRunError::Document(AnalyzeDocumentError::Fault)),
-        },
-    }
-}
-
-/// Whether two ids name one claim node: the read of a node's path spells its
-/// operands by index in one place and by node in another, so ids compare by
-/// the package, ordinal and the leading `claim/probabilistic_claim/<name>`
-/// segments, which no operand spelling reaches.
-fn same_claim_node(left: &CheckedNodeId, right: &CheckedNodeId) -> bool {
-    left.package == right.package
-        && left.ordinal == right.ordinal
-        && left.path.iter().take(3).eq(right.path.iter().take(3))
-}
-
-/// Why a package's probabilistic model does not rebuild, in words, for a
-/// refusal that is a gap of the route; `None` for a fault of the package
-/// (an unreadable environment, domain packages not admitted as a model,
-/// untyped operations or unreadable probabilistic nodes), which
-/// [`settle_package_run`] settles as a fault as it does for `of`.
-fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
-    match refusal {
-        PendingPackageForm::Form { .. } => {
-            Some("the package holds a form its model-check input does not read yet".to_owned())
-        }
-        PendingPackageForm::MultipleTimedPreconditions { node, count } => Some(format!(
-            "the timed operation at {node:?} has {count} matching preconditions"
-        )),
-        PendingPackageForm::MultipleTimedPostconditions { node, count } => Some(format!(
-            "the timed operation at {node:?} has {count} matching postconditions"
-        )),
-        PendingPackageForm::SourceModel(fault) => Some(fault.to_string()),
-        PendingPackageForm::Task(fault) => Some(fault.to_string()),
-        PendingPackageForm::Probabilistic(_) => Some(
-            "the package's random parameters and workloads do not rebuild against its model"
-                .to_owned(),
-        ),
-        PendingPackageForm::Reward(_) => {
-            Some("a reward's clause function does not project from the package".to_owned())
-        }
-        PendingPackageForm::World(_)
-        | PendingPackageForm::Model(_)
-        | PendingPackageForm::Operations(_)
-        | PendingPackageForm::ProbabilisticNodes(_) => None,
-    }
-}
-
 /// FR-850 "Building the analysis input": each item resolved by name against
 /// the package, read only through the view (FR-940). A temporal clause is
 /// named by its `temporal_clause_names` row; a derived deadlock-freedom item
@@ -4745,9 +4633,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     super::super::request::simulation(
                         &self.input.input(),
                         self.binding,
-                        self.limits,
+                        &self.limits,
                     ),
-                    self.limits.engines,
+                    self.limits,
                     &item.options,
                     &item.claim,
                     item.request_index,
@@ -5305,19 +5193,15 @@ fn package_non_atomic_access(
 
 /// Whether the model `identity` declares `terminal any`, which opts its
 /// subject out of the deadlock-freedom item (FR-124).
-#[implements("FR-124-AC-12")]
+#[implements("FR-124-AC-12", "FR-940-AC-75")]
 fn model_opts_out(view: &BarePackage<'_>, identity: &str) -> Result<bool, PackageRunError> {
-    Ok(view
-        .terminal_declarations()
-        .map_err(|_| AnalyzeDocumentError::Fault)?
-        .iter()
-        .any(|terminal| {
-            terminal.model == identity
-                && matches!(
-                    terminal.declaration,
-                    fsl_package::BareTerminalDeclaration::Any
-                )
-        }))
+    Ok(view.package().terminal_rows().iter().any(|terminal| {
+        terminal.model.package.as_ref() == identity
+            && matches!(
+                terminal.declaration,
+                filament_contract_model::TerminalDeclaration::Any
+            )
+    }))
 }
 
 /// The selected model identities whose populations the subject's universes

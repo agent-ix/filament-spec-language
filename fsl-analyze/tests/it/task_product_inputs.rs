@@ -10,12 +10,28 @@ use crate::analyze_cli_support::{analyze, label, package_selection, request_over
 mod fixture;
 
 fn paired(name: &str, work: u32, deadline: u32, items: Value) -> (Value, i32) {
+    paired_with_snapshots(
+        name,
+        work,
+        deadline,
+        items,
+        &[crate::analyze_family_support::rpc_snapshot()],
+    )
+}
+
+fn paired_with_snapshots(
+    name: &str,
+    work: u32,
+    deadline: u32,
+    items: Value,
+    snapshots: &[Vec<u8>],
+) -> (Value, i32) {
     let workspace = Workspace::new(name);
     let path = request_over(
         &workspace,
         &fixture::unit(work, deadline),
         &crate::zone_search::rpc_document(),
-        &[crate::analyze_family_support::rpc_snapshot()],
+        snapshots,
         json!({"items": items}),
     );
     let source = analyze(&path);
@@ -107,4 +123,140 @@ fn admitted_task_product_retains_original_exhausted_work_bounds() {
     );
     assert_eq!(exit, 22, "{document}");
     assert_eq!(label(&document["items"][0]), "incomplete", "{document}");
+}
+
+#[trace("FR-940-AC-76")]
+#[test]
+fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    let world = crate::timed_world::world(
+        &crate::zone_search::rpc_document(),
+        crate::zone_search::TIMED,
+        &fixture::body(1, 2),
+    );
+    let source = world.request();
+    let emission = fsl_package::original_source_operation(&world.package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest::new(EmitLimits::fixture()))
+        })
+        .expect("emit authentic task package");
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        source.packages,
+        V2ReadLimits::fixture(),
+    )
+    .expect("admit emitted task package");
+    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut original)
+        .expect("admitted identity rows");
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut original)
+        .expect("admitted equality rows");
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut original,
+        )
+        .expect("authentic task identity supply");
+    let owner = PackageModelInput::of(&bare, source.packages, ModelNormalizationLimits::default())
+        .expect("task model input");
+    let input = owner.input();
+    for cause in [
+        filament_exact::CancelCause::Requested,
+        filament_exact::CancelCause::Deadline,
+    ] {
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(cause);
+        let before = original.consumed();
+        let refusal = bare.task_product_input(
+            owner.refinement_model(),
+            input.operations,
+            Some(&mut original),
+            &cancel,
+        );
+        assert!(
+            matches!(refusal, Err(fsl_package::TaskInputRefusal::Cancelled(actual)) if actual == cause)
+        );
+        assert_eq!(
+            original.consumed(),
+            before,
+            "cancelled input grants or consumes no new allowance"
+        );
+    }
+    let before = original.consumed();
+    let tasks = bare
+        .task_product_input(
+            owner.refinement_model(),
+            input.operations,
+            Some(&mut original),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("same retained task input under the original allowance");
+    assert_eq!(tasks, *input.task_sets());
+    assert!(
+        original.consumed().work > before.work,
+        "task preparation advances the original cumulative meter"
+    );
+}
+
+#[trace("FR-940-AC-76")]
+#[test]
+fn missing_task_selection_preserves_independent_required_and_optional_siblings() {
+    let (document, exit) = paired(
+        "task-input-missing-selection",
+        1,
+        2,
+        json!([
+            {"claim": "IndependentClaim", "required": true},
+            {"claim": "AbsentTaskClaim", "backend": "en-6", "required": true},
+            {"claim": "IndependentClaim", "required": false}
+        ]),
+    );
+    assert_eq!(exit, 20, "{document}");
+    let items = document["items"]
+        .as_array()
+        .expect("ordered item settlements");
+    assert_eq!(label(&items[0]), "proved", "{document}");
+    assert_eq!(label(&items[1]), "invalid-request", "{document}");
+    assert_eq!(label(&items[2]), "proved", "{document}");
+}
+
+#[trace("FR-940-AC-76")]
+#[test]
+fn missing_task_population_preserves_its_cause_and_independent_siblings() {
+    let mut snapshot: Value =
+        serde_json::from_slice(&crate::analyze_family_support::rpc_snapshot())
+            .expect("RPC snapshot");
+    snapshot["populations"] = json!([]);
+    let (document, exit) = paired_with_snapshots(
+        "task-input-missing-population",
+        1,
+        2,
+        json!([
+            {"claim": "IndependentClaim", "required": true},
+            {"claim": "TaskClaim", "backend": "en-6", "required": true},
+            {"claim": "IndependentClaim", "required": false}
+        ]),
+        &[serde_json::to_vec(&snapshot).expect("missing population snapshot")],
+    );
+    assert_eq!(exit, 22, "{document}");
+    let items = document["items"]
+        .as_array()
+        .expect("ordered sibling settlements");
+    assert_eq!(label(&items[0]), "proved", "{document}");
+    assert_eq!(label(&items[1]), "declined", "{document}");
+    assert_eq!(
+        items[1]["record"]["cause"]["kind"], "incomplete-input",
+        "{document}"
+    );
+    assert_eq!(label(&items[2]), "proved", "{document}");
+    assert_eq!(
+        items[1]["record"]["diagnostic"]["code"], "incomplete_population",
+        "the original population diagnostic is retained: {document}"
+    );
 }

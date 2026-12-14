@@ -27,6 +27,7 @@ pub enum PackageTaskRefusal {
     Response,
 }
 
+#[implements("FR-940-AC-76")]
 fn rational(read: CheckedLiteralRead<'_>) -> Result<Rational, PackageTaskRefusal> {
     match read.value {
         CheckedLiteralValue::Integer(value) => Ok(Rational::from_integer(value)),

@@ -39,6 +39,7 @@ pub enum TaskInputRefusal {
     Cancelled(filament_exact::CancelCause),
 }
 
+#[implements("FR-940-AC-76")]
 fn charge(
     budget: &mut Option<&mut NativeJoinBudget>,
     row: usize,

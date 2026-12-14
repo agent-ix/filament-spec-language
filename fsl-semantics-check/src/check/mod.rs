@@ -71,17 +71,17 @@
 use crate::check::node_walk::NodeWalk;
 pub use crate::value::node_path;
 
-#[cfg(test)]
-#[path = "../value/node_path/tests.rs"]
-mod node_path_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod clock_reference_tests;
-#[cfg(all(test, not(feature = "test-heavy")))]
-mod model_state_tests;
 #[cfg(test)]
 mod document_admission_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod model_owned_operation_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod model_state_tests;
+#[cfg(test)]
+#[path = "../value/node_path/tests.rs"]
+mod node_path_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_debug_tests;
 use filament_checked::model::protocol::ProtocolNodeId;
@@ -186,9 +186,7 @@ pub(crate) use observations::observations_of;
 /// Establish and retain the selected population domains once for later model
 /// reads. Runtime lookup still chooses domains using its evaluation-time type.
 #[implements("FR-104-AC-5", "FR-336-AC-7")]
-pub fn retain_model_population_domains(
-    model: &mut fsl_semantics_model::model::state::StateModel,
-) {
+pub fn retain_model_population_domains(model: &mut fsl_semantics_model::model::state::StateModel) {
     let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
     let mut package_roots = std::collections::BTreeSet::new();
     let domains = tables
@@ -399,16 +397,16 @@ pub use probabilistic::{
     claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
     claim_over_location, claim_reads, claim_reads_clock, claim_reward_read, declaration_location,
     delay_node_key, formula_member_path, package_claim, package_probabilistic_model,
-    package_probabilistic_operation,
-    package_temporal_formula, probabilistic_claim_requirements, probabilistic_declaration_location,
-    random_parameter_node_key, reward_node_key, timed_form_member_path, weighting_reward,
-    workload_model_node_key, workload_node_key, ClaimMemberPath, ClaimNormalForm, ClaimReadFault,
-    ClaimReads, ConfidenceFault, DelayFault, FairnessRead, OverBinding, PackageDelay,
-    PackageDelayFamily, PackageEachActivation, PackageLiteral, PackageProbabilistic,
-    PackageProbabilisticRefusal, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
-    PackageRandomParameter, PackageReward, PackageSupport, PackageWeight, PackageWorkload,
-    PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
-    QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason, WeightOwner,
+    package_probabilistic_operation, package_temporal_formula, probabilistic_claim_requirements,
+    probabilistic_declaration_location, random_parameter_node_key, reward_node_key,
+    timed_form_member_path, weighting_reward, workload_model_node_key, workload_node_key,
+    ClaimMemberPath, ClaimNormalForm, ClaimReadFault, ClaimReads, ConfidenceFault, DelayFault,
+    FairnessRead, OverBinding, PackageDelay, PackageDelayFamily, PackageEachActivation,
+    PackageLiteral, PackageProbabilistic, PackageProbabilisticRefusal, PackageProbabilityClaimBody,
+    PackageProbabilityClaimForm, PackageRandomParameter, PackageReward, PackageSupport,
+    PackageWeight, PackageWorkload, PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration,
+    ProbabilisticFeature, QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason,
+    WeightOwner,
 };
 pub(crate) use probabilistic::{
     ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
@@ -419,8 +417,8 @@ pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
     package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
-    package_task_sets, PackageTaskRefusal,
-    schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work, TaskSetDeclaration,
+    package_task_sets, schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work,
+    PackageTaskRefusal, TaskSetDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub mod stratum;
@@ -840,9 +838,9 @@ pub use lowering::{
 };
 pub use package_terms::{
     package_aggregate, package_atom_slot, package_clause_operation, package_clock_collection_shape,
-    package_copy_generator, package_copy_group, package_duration_window, package_fraction_measure,
-    package_clocked_probabilistic_predicate,
-    package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
+    package_clocked_probabilistic_predicate, package_copy_generator, package_copy_group,
+    package_duration_window, package_fraction_measure, package_predicate_node,
+    package_probabilistic_predicate, package_protocol_fairness,
 };
 pub use temporal_clause::{
     claim_domain_kinds, claim_requirements, claim_requirements_over, duration_window_model_nodes,
@@ -859,11 +857,11 @@ pub use temporal_clause::{
 pub(crate) use timed_model::guard_covered;
 pub use timed_model::{
     invariant_site, package_alternative, package_constraint, package_guard, package_invariant,
-    package_part, package_predicate, package_reset, package_resets, timed_by, written_of_pre_state,
-    AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, ConstraintNodes,
-    ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes, PartEntry,
-    PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
-    TimedClauseNodes, TimedModelDraft, TimedSite,
+    package_part, package_predicate, package_reset, package_resets, package_urgency_operation,
+    package_urgency_when, timed_by, written_of_pre_state, AlternativeEntry, ClockConstraintDraft,
+    ClockFieldDraft, ConstraintEntry, ConstraintNodes, ConstraintTargetNodes, GuardEntry,
+    GuardNodes, InvariantEntry, InvariantNodes, PartEntry, PartNodes, PredicateEntry, ResetEntry,
+    ResetNodes, ResetTargetNodes, ResetsEntry, TimedClauseNodes, TimedModelDraft, TimedSite,
 };
 
 /// The signature and identity index of a checked package's functions, whose

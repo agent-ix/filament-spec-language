@@ -69,6 +69,19 @@ impl BarePackage<'_> {
     /// do not read.
     #[implements("FR-940-AC-75")]
     pub fn terminal_declarations(&self) -> Result<Vec<BareTerminal>, BareSelectionFailure> {
+        if self.package().terminal_rows().is_empty() {
+            return Ok(Vec::new());
+        }
+        self.terminal_declarations_in(&self.world()?)
+    }
+
+    /// Read terminal predicates against the original prepared model world,
+    /// including data fields restored beside its clock places.
+    #[implements("FR-940-AC-75", "FR-940-AC-67")]
+    pub fn terminal_declarations_in(
+        &self,
+        world: &crate::BareWorld,
+    ) -> Result<Vec<BareTerminal>, BareSelectionFailure> {
         let package = self.package();
         let rows = package.terminal_rows();
         if rows.is_empty() {
@@ -91,7 +104,6 @@ impl BarePackage<'_> {
         )
         .map_err(crate::protocol_selection::SlotSelectionFailure::Fault)?
         .with_populations(self);
-        let world = self.world()?;
         let mut terminals = Vec::with_capacity(rows.len());
         for row in rows {
             let model_key = key(&row.model)?;

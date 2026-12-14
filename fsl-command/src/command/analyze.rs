@@ -699,6 +699,20 @@ fn package_input_refusal(
         PendingPackageForm::Task(fsl_package::TaskInputRefusal::Native(failure)) => {
             native_join_cause(fsl_package_base::NativeJoinFailure::Rows(failure))
         }
+        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Cancelled(cause)) => {
+            RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::Cancelled,
+                cause: Some(
+                    match cause {
+                        filament_exact::CancelCause::Requested => "requested",
+                        filament_exact::CancelCause::Deadline => "deadline",
+                    }
+                    .to_owned(),
+                ),
+                pointer: None,
+                message,
+            }
+        }
         PendingPackageForm::Task(failure) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidRuntimeInput,
             cause: Some("invalid-value".to_owned()),

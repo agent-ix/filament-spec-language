@@ -1459,7 +1459,7 @@ impl<'p> PackageModelInput<'p> {
             .collect();
         // FR-411, FR-940: the `terminal` declarations by their admitted rows.
         let terminals = package
-            .terminal_declarations()
+            .terminal_declarations_in(&world)
             .map_err(PendingPackageForm::World)?;
         Ok(Self {
             package,

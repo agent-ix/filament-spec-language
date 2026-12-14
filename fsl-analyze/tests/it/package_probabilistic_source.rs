@@ -21,6 +21,47 @@ const SOURCE_OBJECT: &str =
                              random O::step(k) ~ { 1: 1, 3: 3 };\n\
                              workload W on O { weight O::step = 1; }\n";
 
+#[trace("FR-940-AC-6", "FR-940-AC-39")]
+#[test]
+fn mixed_source_object_probability_requests_preserve_independent_siblings() {
+    let declarations =
+        format!("{SOURCE_OBJECT}{CLAIM}\nfunction Healthy using v(): Boolean pure {{ true }}\n");
+    let (source, package) = routes(
+        "prob-source-independent-siblings",
+        &declarations,
+        json!([
+            {"claim": "Healthy", "required": true},
+            {"claim": "Z", "required": false},
+            {"claim": "Healthy", "required": false}
+        ]),
+    );
+    assert_eq!(
+        source.document()["items"]
+            .as_array()
+            .expect("source siblings")
+            .len(),
+        3
+    );
+    assert_eq!(package.document()["items"], source.document()["items"]);
+    assert_eq!(package.exit, source.exit);
+    assert_eq!(
+        crate::analyze_cli_support::label(&package.item(0)),
+        "proved"
+    );
+    assert_eq!(
+        crate::analyze_cli_support::label(&package.item(1)),
+        "unsupported"
+    );
+    assert_eq!(
+        crate::analyze_cli_support::label(&package.item(2)),
+        "proved"
+    );
+    assert_eq!(
+        package.item(1)["record"]["diagnostic"]["cause"],
+        "unbounded-extent"
+    );
+}
+
 /// The package of the coin model with `extra` after its declarations,
 /// analyzed over `items`.
 fn run(name: &str, extra: &str, items: Value) -> Run {

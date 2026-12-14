@@ -30,7 +30,7 @@ use crate::{
     protocol_view::{group_member, text},
     reader_protocol_projection::BareWalker,
     BarePackage, CheckedConstraintTarget, CheckedResetTarget, CheckedTimeSourceKind,
-    ClockComparison, ClockPathStep, TimedModelNodes,
+    ClockComparison, TimedModelNodes,
 };
 use ix_trace_rs::implements;
 
@@ -67,6 +67,57 @@ pub enum BareTimedModelFailure {
 }
 
 impl BarePackage<'_> {
+    /// Project an admitted model predicate using only its actual self binder.
+    #[implements("FR-940-AC-39")]
+    fn timed_self_predicate(
+        &self,
+        expression: &CheckedNodeId,
+        context: &filament_exact::EffectiveId,
+    ) -> Result<PredicateEntry, BareSelectionFailure> {
+        let mut pending = vec![expression.clone()];
+        let mut visited = BTreeSet::new();
+        let mut binders = Vec::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id.clone()) {
+                continue;
+            }
+            let key = self
+                .node_key(&id)
+                .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?;
+            let node = self
+                .node_by_key(&key)?
+                .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?;
+            if self.package().node_kind(&id) == Some(CheckedNodeKind::Value(ValueForm::Parameter)) {
+                if group_member(&node.body, "name")
+                    .and_then(text)
+                    .is_some_and(is_self_name)
+                {
+                    if self.protocol_parameter_type(&id)? != ValueType::Reference(context.clone()) {
+                        return Err(fault("timed-predicate-self-has-model-context"));
+                    }
+                    binders.push(key);
+                }
+                continue;
+            }
+            pending.extend(node.body.reference_targets().into_iter().cloned());
+        }
+        if binders.len() > 1 {
+            return Err(fault("timed-predicate-has-one-self-binder"));
+        }
+        let types = binders
+            .iter()
+            .map(|_| ValueType::Reference(context.clone()))
+            .collect();
+        self.checked_timed_predicate(
+            self.node_key(expression)
+                .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?,
+            binders,
+            types,
+            None,
+            None,
+        )
+    }
+
     #[implements("FR-940-AC-29", "FR-940-AC-39")]
     fn timed_model_nodes(&self) -> Vec<&CheckedNodeId> {
         self.package()
@@ -240,9 +291,6 @@ impl BarePackage<'_> {
         let mut sources = Vec::new();
         for root in roots {
             let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
-            if root.source.kind != CheckedTimeSourceKind::Dense || !root.urgencies.is_empty() {
-                return Err(bad());
-            }
             let model_node = self.node_key(&root.model).ok_or_else(bad)?;
             let model = state.direct_dense_model(&model_node).ok_or_else(bad)?;
             if !selections.insert(model.model().to_owned()) {
@@ -280,6 +328,36 @@ impl BarePackage<'_> {
             {
                 return Err(bad());
             }
+            let (source_kind, tick_key, tick_anchor) = match root.source.kind {
+                CheckedTimeSourceKind::Dense => (TimeSourceKind::Dense, None, None),
+                CheckedTimeSourceKind::Tick => {
+                    if root.source.model.as_ref() != Some(&root.model) {
+                        return Err(bad());
+                    }
+                    let anchor = root.source.operation.as_ref().ok_or_else(bad)?;
+                    let (declaring, name) = self.operation_anchor(anchor).ok_or_else(bad)?;
+                    let operation = fsl_semantics::source::package_probabilistic_operation(
+                        state,
+                        &operation_table,
+                        &self.node_key(declaring).ok_or_else(bad)?,
+                        &name,
+                    )
+                    .map_err(|_| bad())?;
+                    if operation.model() != model.model() {
+                        return Err(bad());
+                    }
+                    let period = package_rational(root.source.period.as_deref().ok_or_else(bad)?)
+                        .ok_or_else(bad)?;
+                    (
+                        TimeSourceKind::Tick {
+                            operation: name,
+                            period,
+                        },
+                        Some(operation.key().clone()),
+                        Some(self.node_key(anchor).ok_or_else(bad)?),
+                    )
+                }
+            };
             let source = ModelTimeSource {
                 model: model.model().to_owned(),
                 model_node: model_node.clone(),
@@ -288,10 +366,10 @@ impl BarePackage<'_> {
                     end: usize::try_from(region.end()).map_err(|_| bad())?,
                 },
                 declared_in: Some(region.source().clone()),
-                tick_operation_key: None,
+                tick_operation_key: tick_key,
                 tick_operation_span: None,
-                tick_operation_anchor: None,
-                source: TimeSourceKind::Dense,
+                tick_operation_anchor: tick_anchor,
+                source: source_kind,
                 unit,
                 unit_node,
                 time_dimension,
@@ -311,12 +389,7 @@ impl BarePackage<'_> {
                     .map_err(|_| bad())?;
                 let mut matching = Vec::new();
                 for place in &root.clock_places {
-                    if place.model != root.model
-                        || place
-                            .path
-                            .iter()
-                            .any(|step| matches!(step, ClockPathStep::Slot { .. }))
-                    {
+                    if place.model != root.model {
                         return Err(BareTimedModelFailure::Unread(
                             place.metadata.node_id.clone(),
                         ));
@@ -403,7 +476,10 @@ impl BarePackage<'_> {
                 let Some((index, clause)) = matching.first() else {
                     return Err(bad());
                 };
-                if matching.iter().any(|(_, other)| other.context != clause.context) {
+                if matching
+                    .iter()
+                    .any(|(_, other)| other.context != clause.context)
+                {
                     return Err(bad());
                 }
                 let declaration = operation_table
@@ -589,83 +665,9 @@ impl BarePackage<'_> {
                 if !invariant.binders.is_empty() {
                     return Err(bad());
                 }
-                let expression = self.node_key(&invariant.predicate).ok_or_else(bad)?;
-                // Resolve the invariant's implicit self binder from the
-                // predicate's own references. State-clause binders have
-                // unrelated identities and cannot stand in for this one.
-                let predicate = self
-                    .package()
-                    .resolved_graph()
-                    .nodes
-                    .iter()
-                    .find(|node| node.node_id == invariant.predicate)
-                    .ok_or_else(bad)?;
-                let mut pending = predicate
-                    .body
-                    .reference_targets()
-                    .into_iter()
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let mut visited = BTreeSet::new();
-                let mut referenced_parameters = Vec::new();
-                while let Some(reference) = pending.pop() {
-                    if !visited.insert(reference.clone()) {
-                        continue;
-                    }
-                    if self.package().node_kind(&reference)
-                        == Some(CheckedNodeKind::Value(ValueForm::Parameter))
-                    {
-                        referenced_parameters.push(reference);
-                        continue;
-                    }
-                    if let Some(node) = self
-                        .package()
-                        .resolved_graph()
-                        .nodes
-                        .iter()
-                        .find(|node| node.node_id == reference)
-                    {
-                        pending.extend(node.body.reference_targets().into_iter().cloned());
-                    }
-                }
-                let mut self_binders = referenced_parameters
-                    .into_iter()
-                    .filter_map(|id| {
-                        let node = self
-                            .package()
-                            .resolved_graph()
-                            .nodes
-                            .iter()
-                            .find(|node| node.node_id == id)?;
-                        let name = group_member(&node.body, "name").and_then(text)?;
-                        if !is_self_name(name) {
-                            return None;
-                        }
-                        let parameter_type = self.protocol_parameter_type(&id).ok()?;
-                        let ValueType::Reference(context) = &parameter_type else {
-                            return None;
-                        };
-                        Some((id.clone(), context.clone()))
-                    })
-                    .collect::<Vec<_>>();
-                self_binders.sort_by(|left, right| left.0.cmp(&right.0));
-                self_binders.dedup_by(|left, right| left.0 == right.0);
-                let [(self_binder, context)] = self_binders.as_slice() else {
-                    return Err(bad());
-                };
-                if context != &invariant_context {
-                    return Err(bad());
-                }
-                let context = context.clone();
-                let self_binder = self.node_key(self_binder).ok_or_else(bad)?;
+                let context = invariant_context.clone();
                 let data = self
-                    .checked_timed_predicate(
-                        expression,
-                        vec![self_binder],
-                        vec![ValueType::Reference(context.clone())],
-                        None,
-                        None,
-                    )
+                    .timed_self_predicate(&invariant.predicate, &context)
                     .map_err(|_| bad())?;
                 let bounds = invariant
                     .bounds
@@ -683,6 +685,68 @@ impl BarePackage<'_> {
                     )
                     .ok_or_else(bad)?,
                 );
+            }
+            let mut urgencies = Vec::new();
+            let mut urgency_nodes = Vec::new();
+            for urgency in &root.urgencies {
+                let metadata = match urgency {
+                    crate::UrgencyNode::When { metadata, .. }
+                    | crate::UrgencyNode::Operation { metadata, .. } => metadata,
+                };
+                let region = self
+                    .package()
+                    .source_map()
+                    .iter()
+                    .find(|entry| {
+                        entry.node_id == metadata.node_id
+                            && entry.role == CheckedOccurrenceRole::Expression
+                    })
+                    .and_then(|entry| entry.regions.first())
+                    .ok_or_else(bad)?;
+                let span = fsl_foundation::Span {
+                    start: usize::try_from(region.start).map_err(|_| bad())?,
+                    end: usize::try_from(region.end).map_err(|_| bad())?,
+                };
+                let projected = match urgency {
+                    crate::UrgencyNode::When { predicate, .. } => {
+                        let data = self
+                            .timed_self_predicate(predicate, &invariant_context)
+                            .map_err(|_| bad())?;
+                        fsl_semantics::source::package_urgency_when(
+                            "urgent when".to_owned(),
+                            invariant_context.clone(),
+                            vec![package_alternative(Vec::new(), data)],
+                            span,
+                        )
+                    }
+                    crate::UrgencyNode::Operation {
+                        model: selected,
+                        operation_name,
+                        ..
+                    } => {
+                        if selected != &root.model {
+                            return Err(bad());
+                        }
+                        let context = invariant_context.original();
+                        let operation = state
+                            .operation_declaration(
+                                &filament_checked::key::DeclarationKey {
+                                    package: context.package().to_owned(),
+                                    node: context.node().to_owned(),
+                                },
+                                operation_name,
+                            )
+                            .ok_or_else(bad)?;
+                        fsl_semantics::source::package_urgency_operation(
+                            "urgent operation".to_owned(),
+                            operation.key.clone(),
+                            operation_name.clone(),
+                            span,
+                        )
+                    }
+                };
+                urgencies.push(projected);
+                urgency_nodes.push(metadata.node_id.clone());
             }
             let consumed_model_nodes = std::iter::once(root.metadata.node_id.clone())
                 .chain(std::iter::once(root.source.metadata.node_id.clone()))
@@ -706,6 +770,7 @@ impl BarePackage<'_> {
                         .iter()
                         .map(|constraint| constraint.metadata.node_id.clone()),
                 )
+                .chain(urgency_nodes)
                 .chain(joined);
             for id in consumed_model_nodes {
                 if !consumed.insert(id) {
@@ -730,6 +795,7 @@ impl BarePackage<'_> {
                             .collect(),
                     )
                     .ok_or_else(bad)?
+                    .with_package_urgencies(urgencies)
                     .publish(),
             );
             sources.push(source);
