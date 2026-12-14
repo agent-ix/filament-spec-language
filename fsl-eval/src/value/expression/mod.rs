@@ -2694,7 +2694,7 @@ pub fn expression_locus(
 
 /// `call` and `evaluate` over a
 /// [`CheckedPackage`] (ADR-011 §4, ADR-013 T-1, AD-016 Owner decision 6).
-/// Once `CheckedPackage` is `fsl-package`'s own foreign type (X-7), an
+/// Once `CheckedPackage` is `fsl-package-base`'s own foreign type (X-7), an
 /// inherent `impl CheckedPackage` here is E0116, so layer 5 exposes its
 /// evaluator over layer 4's typestate through this trait. Both
 /// `pkg.call(..)` and `CheckedPackage::call(&pkg, ..)` resolve through it.

@@ -866,37 +866,65 @@ fn a_leaf_walk_charges_the_node_limit() {
     }
 }
 
+/// Walk `union U { M(Text[0, 8; nfc]), Empty }` on its own work meter.
+fn walk_one_union_text_leaf(work: u64) -> (Result<(), SemanticCheckRefusal>, u64, usize) {
+    let types = TypeEnvironment::new(
+        vec![union_declaration(
+            "U",
+            vec![("M", vec![text(8, TextProfile::Nfc)]), ("Empty", vec![])],
+        )],
+        [],
+    )
+    .expect("the union is well formed");
+    let location = Location::root(filament_semantic_value::location::ExpressionOwner::Expression);
+    let mut meter = Meter::new(ScalarLimits {
+        work_units: work,
+        ..crate::check::family::SCALAR_LIMITS_UNLIMITED
+    });
+    let mut reach = HashMap::new();
+    let compared = ValueType::Composite(handle("U"));
+    let (result, leaves) = {
+        let mut walk = LeafWalk {
+            types: &types,
+            location: &location,
+            meter: &mut meter,
+            reach: &mut reach,
+            stack: Vec::new(),
+            prefixes: Vec::new(),
+            leaves: Vec::new(),
+            open: Vec::new(),
+            entered_at: HashMap::new(),
+            budget: 1,
+            limit: 1,
+        };
+        let result = walk.run(&compared);
+        (result, walk.leaves.len())
+    };
+    (result, meter.consumed(MeterLimitKind::WorkUnits), leaves)
+}
+
 #[trace("FR-093-AC-25", "TC-415")]
 #[test]
 fn an_union_leaf_walk_charges_its_composite_and_full_path_bytes() {
-    let union = || {
-        union_declaration(
-            "U",
-            vec![("M", vec![text(8, TextProfile::Nfc)]), ("Empty", vec![])],
-        )
-    };
-    package(vec![union()], vec![equality("eq", ("a", "b"), named("U"))])
-        .check(
-            CheckMode::Linked,
-            work_limit(52),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("52 units admit the composite and full leaf path");
-    let refusals = package(vec![union()], vec![equality("eq", ("a", "b"), named("U"))])
-        .check(
-            CheckMode::Linked,
-            work_limit(51),
-            &crate::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect_err("the union composite and text leaf path each charge work");
-    assert_eq!(refusals[0].cause.code().as_str(), "stage_limit_exceeded");
-    assert_eq!(refusals[0].cause.cause(), Some("work-budget-exceeded"));
+    // One entered union, then the 8-byte `member:M` and 10-byte `position:0`.
+    let (admitted, consumed, leaves) = walk_one_union_text_leaf(19);
+    admitted.expect("19 units admit the composite and full leaf path");
+    assert_eq!(consumed, 19);
+    assert_eq!(leaves, 1, "the nullary member adds no leaf");
+
+    let (denied, consumed, leaves) = walk_one_union_text_leaf(18);
+    let refusal = denied.expect_err("the union composite and text leaf path each charge work");
+    assert_eq!(consumed, 1, "only the composite charge fits");
+    assert_eq!(leaves, 0, "the denied leaf is not appended");
+    assert_eq!(refusal.cause.code().as_str(), "stage_limit_exceeded");
+    assert_eq!(refusal.cause.cause(), Some("work-budget-exceeded"));
     assert!(matches!(
-        refusals[0].cause.as_ref(),
+        refusal.cause.as_ref(),
         CheckCause::ResourceExhausted(ref limit)
-            if limit.kind == CheckingLimitKind::WorkBudget
-                && limit.limit == 51
-                && limit.actual == 52
+            if limit.stage == CheckingStage::Typing
+                && limit.kind == CheckingLimitKind::WorkBudget
+                && limit.limit == 18
+                && limit.actual == 19
     ));
 }
 

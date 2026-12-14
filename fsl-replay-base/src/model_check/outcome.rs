@@ -20,7 +20,7 @@ use fsl_foundation::ReductionKind;
 use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 
-/// One reduction a [`ProofBasis::Reduced`] proof applied (FR-160).
+/// One reduction a `ProofBasis::Reduced` proof applied (FR-160).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum AppliedReduction {

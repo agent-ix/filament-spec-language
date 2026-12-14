@@ -5,7 +5,7 @@ publish = false
 edition = "2021"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
-description = "Workspace developer tooling: cargo xtask seam-probe / string-edge."
+description = "Workspace developer gates and release tools, run as cargo xtask."
 
 [dependencies]
 filament-specification = { workspace = true }

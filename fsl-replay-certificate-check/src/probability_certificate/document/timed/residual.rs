@@ -5,7 +5,7 @@
 //!
 //! Written from FR-196 "Timed window monitor key", FR-204 "Form shapes" and
 //! FSpec FR-416 "Pointwise meaning" alone. It shares no function with the
-//! producer's monitor in `fsl-analyze` and calls none (FR-1051): the
+//! producer's monitor in `fsl-engine-probabilistic` and calls none (FR-1051): the
 //! negation normal form, the reading of a position, the delay, the normal
 //! form with its JCS order, the encoder, the reader and the tail search are
 //! all this file's. Only the wire type [`ClockPlace`] and the checker's own

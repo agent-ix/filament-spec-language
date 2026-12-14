@@ -520,7 +520,7 @@ fn verify(
                 values: document.values,
             },
             document: Some(bytes.into()),
-            bound: Some(super::super::super::SubsystemBoundKind::Lower),
+            bound: Some(super::super::super::SubsystemBoundKind::Lower.into()),
             policy: Vec::new(),
         }),
         initial,

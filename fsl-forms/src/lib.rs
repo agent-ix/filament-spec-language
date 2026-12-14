@@ -5,11 +5,9 @@
 //!
 //! This crate is the `forms` core (ADR-011 §6.1 layer 2) — the closed,
 //! family-keyed dispatch entry table over the closed leading-token-kind
-//! enum, and the shared parsed-form contract — and the family form
-//! builders that have migrated onto it: the `Value` family's (`value`,
-//! FR-091, M-3b for `Value`) and the `TemporalTrace` family's
-//! (`temporal_clause`, FR-325, M-3b for `TemporalTrace`). Each other family's own migration ticket adds
-//! its production function and its variants when it migrates.
+//! enum, and the shared parsed-form contract — and one form builder per
+//! declaration family (`value`, `temporal_clause`, `protocol_clause`,
+//! `hybrid_declaration`, `state_model` and the rest).
 //!
 //! The `Expression` arena, its `ExprNode` enum and their sibling
 //! parsed-form types are defined exactly once, in `syntax`, and re-exported

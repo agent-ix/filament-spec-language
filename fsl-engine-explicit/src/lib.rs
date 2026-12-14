@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
+//! `fsl-engine-explicit`: ADR-040 layer A2's explicit-state engine.
+//!
+//! # Compile contracts
+//!
 //! A consumed record cannot be reassembled with a different verdict.
 //!
 //! ```compile_fail
@@ -12,8 +16,6 @@
 //!         .into_parts().0.with_value(TerminalValue::Refuted);
 //! }
 //! ```
-//!
-//! `fsl-engine-explicit`: ADR-040 layer A2's explicit-state engine.
 //!
 //! Producers cannot manufacture retained evidence or bypass the accounting owner.
 //!

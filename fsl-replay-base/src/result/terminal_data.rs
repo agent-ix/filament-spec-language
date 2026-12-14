@@ -6,7 +6,7 @@ use crate::limits::statistical_limits::StatisticalLimit;
 use ix_trace_rs::implements;
 
 /// The limit a stopped EN-1, EN-2, EN-3 or EN-5 run reached, by the request
-/// member that raises it: a member of [`ModelCheckLimits`], or a run-specific
+/// member that raises it: a member of `ModelCheckLimits`, or a run-specific
 /// solver or encoding setting.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[implements("FR-127-AC-19")]

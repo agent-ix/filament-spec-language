@@ -19,9 +19,9 @@
 //! checker's stage output, produced by [`PackageDeclarations::check`].
 //! `CheckedPackage` (the S4 in-process link step's output, `SourceCheckedGraph`
 //! plus the checked dependency closure) is a *different*, canonical type,
-//! defined in the layer-4 crate `fsl-package`, not here -- `check` defines
+//! defined in the layer-4 crate `fsl-package-base`, not here -- `check` defines
 //! no `CheckedPackage` type, method or field, and this crate cannot import
-//! `fsl-package`, which depends on it (FR-087-AC-9/TC-256): the
+//! the package crates, which depend on it (FR-087-AC-9/TC-256): the
 //! `CheckedPackage::call`/`CheckedPackage::evaluate` references in this
 //! module's own doc comments name the layer-5 `CheckedPackageEvaluation`
 //! methods on `fsl_package::CheckedPackage`, which reach this module's state
@@ -2253,6 +2253,7 @@ impl PackageDeclarations {
     #[implements(
         "FR-503-AC-5",
         "FR-503-AC-6",
+        "FR-503-AC-8",
         "FR-531-AC-65",
         "FR-1048-AC-1",
         "FR-1048-AC-8",
@@ -2301,72 +2302,82 @@ impl PackageDeclarations {
             &run,
             protocol_check_refusals,
         )?;
-        let claimed = retaining::claim_drafts::check(
-            &remaining.declarations,
-            environment,
-            task_sets,
-            retaining::claim_drafts::Earlier {
-                functions: &functions,
-                clauses: &checked.clauses,
-                protocols: &checked.protocols,
-            },
-            &mut budget,
-            &run,
-            checked.refusals,
-        )?;
-        let (remaining, time_sources) = remaining.hand_over_time_sources();
-        let lowered = retaining::lowering::check(
-            retaining::lowering::Earlier {
-                unit: &remaining.declarations,
-                regions: &remaining.regions,
-                environment: &claimed.environment,
-                functions: &mut functions,
-                spans: &mut spans,
-            },
-            retaining::lowering::Rewritten {
-                clauses: checked.clauses,
-                protocols: checked.protocols,
-                claims: claimed.claims,
-                time_sources,
-            },
-            &mut budget,
-            &run,
-            protocol_check_refusals,
-        )?;
-        let (value_claims, functions) = functions.split_claims();
-        let recorded = retaining::records::check(
-            retaining::records::Earlier {
-                unit: &remaining.declarations,
-                time_sources: &lowered.time_sources,
-                environment: &claimed.environment,
-                lowered: &lowered.lowered,
-                spans: &mut spans,
-            },
-            retaining::records::Rewritten {
-                value_claims,
-                inputs: lowered.record_inputs,
-                clauses: lowered.clauses,
-                protocols: lowered.protocols,
-                claims: lowered.claims,
-            },
-            &run,
-        )?;
-        retaining::assembly::assemble(
-            retaining::assembly::Input {
-                remaining,
-                environment: claimed.environment,
-                spans,
-                functions,
-                budget,
-                task_sets: claimed.task_sets,
-                lowered: lowered.lowered,
-                time_sources: lowered.time_sources,
-                recorded,
-                unit_refusals: checked.unit_refusals,
-            },
-            &run,
-            protocol_check_refusals,
-        )
+        let mut unit_refusals = checked.unit_refusals;
+        let later_stages = || {
+            let claimed = retaining::claim_drafts::check(
+                &remaining.declarations,
+                environment,
+                task_sets,
+                retaining::claim_drafts::Earlier {
+                    functions: &functions,
+                    clauses: &checked.clauses,
+                    protocols: &checked.protocols,
+                },
+                &mut budget,
+                &run,
+                checked.refusals,
+            )?;
+            let (remaining, time_sources) = remaining.hand_over_time_sources();
+            let lowered = retaining::lowering::check(
+                retaining::lowering::Earlier {
+                    unit: &remaining.declarations,
+                    regions: &remaining.regions,
+                    environment: &claimed.environment,
+                    functions: &mut functions,
+                    spans: &mut spans,
+                },
+                retaining::lowering::Rewritten {
+                    clauses: checked.clauses,
+                    protocols: checked.protocols,
+                    claims: claimed.claims,
+                    time_sources,
+                },
+                &mut budget,
+                &run,
+                protocol_check_refusals,
+            )?;
+            let (value_claims, functions) = functions.split_claims();
+            let recorded = retaining::records::check(
+                retaining::records::Earlier {
+                    unit: &remaining.declarations,
+                    time_sources: &lowered.time_sources,
+                    environment: &claimed.environment,
+                    lowered: &lowered.lowered,
+                    spans: &mut spans,
+                },
+                retaining::records::Rewritten {
+                    value_claims,
+                    inputs: lowered.record_inputs,
+                    clauses: lowered.clauses,
+                    protocols: lowered.protocols,
+                    claims: lowered.claims,
+                },
+                &run,
+            )?;
+            retaining::assembly::assemble(
+                retaining::assembly::Input {
+                    remaining,
+                    environment: claimed.environment,
+                    spans,
+                    functions,
+                    budget,
+                    task_sets: claimed.task_sets,
+                    lowered: lowered.lowered,
+                    time_sources: lowered.time_sources,
+                    recorded,
+                    unit_refusals: &unit_refusals,
+                },
+                &run,
+                protocol_check_refusals,
+            )
+        };
+        match later_stages() {
+            Ok(graph) => Ok(graph.with_unit_refusals(unit_refusals, None)),
+            Err(found) => {
+                unit_refusals.extend(found);
+                Err(unit_refusals)
+            }
+        }
     }
 }
 

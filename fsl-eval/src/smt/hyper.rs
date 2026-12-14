@@ -11,7 +11,7 @@
 //! the last; the negated property; `(check-sat)`.
 //!
 //! The identity checks of `encode_hyper_query` (hyper-form, subject-binding,
-//! instance-binding, product-identity) are `fsl-replay`'s; this entry runs
+//! instance-binding, product-identity) are `fsl-replay-engine`'s; this entry runs
 //! the stages after them.
 
 use std::collections::{BTreeMap, BTreeSet};
