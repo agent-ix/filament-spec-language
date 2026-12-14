@@ -36,6 +36,9 @@ fn package_wire_read_catalog(error: &filament_canonical::ReadError) -> (Code, Op
         ReadError::Limit(_) | ReadError::AdmissionDenied { .. } => {
             (Code::RuntimeInvariant, Some("established-invariant-broken"))
         }
+        // The native error is non-exhaustive; retain future payloads without
+        // interpreting an unknown denial as malformed input or exhaustion.
+        _ => (Code::RuntimeInvariant, Some("established-invariant-broken")),
     }
 }
 
