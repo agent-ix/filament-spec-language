@@ -230,7 +230,71 @@ pub(super) fn admitted(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<C
     }
 }
 
-const SOURCE_LABEL: &str = "sources/source:examples/checked-handoff/unit-event-position.native";
+const SOURCE_LABEL: &str = "sources/source/examples/checked-handoff/unit-event-position.native";
+
+/// Whether `segment` is a file name Windows accepts.
+fn windows_portable(segment: &str) -> bool {
+    const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    let numbered = ["COM", "LPT"].iter().any(|device| {
+        stem.strip_prefix(device)
+            .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+    });
+    !segment.is_empty()
+        && !segment
+            .chars()
+            .any(|c| "<>:\"\\|?*".contains(c) || c.is_control())
+        && !segment.ends_with(['.', ' '])
+        && !RESERVED.contains(&stem.as_str())
+        && !numbered
+}
+
+/// FR-517-AC-34: no path under the handoff directory holds a character, a
+/// name or an ending Windows refuses, and the directory reads back.
+#[trace("FR-517-AC-34", "FR-665-AC-1")]
+#[test]
+fn handoff_file_names_are_portable() {
+    let (_holder, out) = written("event_position", Corpus::None, &Double::default());
+    for path in tree(&out).keys() {
+        assert!(
+            path.split('/').all(windows_portable),
+            "{path} is not a Windows file name"
+        );
+    }
+
+    let holder = tempfile::tempdir().unwrap();
+    let directory = holder.path().join("a:b?.").join("100%");
+    std::fs::create_dir_all(&directory).unwrap();
+    let unit = directory.join("CON.native");
+    std::fs::copy(format!("{DIR}/unit-event-position.native"), &unit).unwrap();
+    let mut request = request("event_position", Corpus::None);
+    request.emit.source = unit.clone();
+    let out = holder.path().join("handoff");
+    write(&request, &out).expect("the handoff is written");
+    let files = tree(&out);
+    for path in files.keys() {
+        assert!(
+            path.split('/').all(windows_portable),
+            "{path} is not a Windows file name"
+        );
+    }
+    let sidecar: Value = serde_json::from_slice(&files["selection.json"]).unwrap();
+    let unit_file = sidecar["package"]["unit"].as_str().unwrap();
+    assert_eq!(files[unit_file], std::fs::read(&unit).unwrap());
+    compile(&out).expect("the directory reads back");
+
+    let foreign = holder.path().join("foreign");
+    copy_tree(&out, &foreign);
+    edit_sidecar(&foreign, |sidecar| {
+        sidecar["package"]["unit"] = "sources/source:unit.native".into();
+    });
+    assert_eq!(compile(&foreign).unwrap_err().code(), ErrorCode::Label);
+}
 
 /// FR-517-AC-1: every path of the Outputs table, `inventory.json` included, and
 /// no `mutations/` for a `None` corpus. The package bytes are those
@@ -254,7 +318,7 @@ fn the_directory_holds_the_outputs_table() {
             "inventory.json",
             "models/0.json",
             "selection.json",
-            "sources/library:examples/checked-handoff/library.native",
+            "sources/library/examples/checked-handoff/library.native",
             SOURCE_LABEL,
         ]
     );
@@ -2910,7 +2974,7 @@ fn a_written_directory_compiles_back_and_a_changed_one_refuses() {
     assert_eq!(sidecar["package"]["package_name"], "switch");
     assert_eq!(
         sidecar["package"]["unit"],
-        "sources/source:examples/switch-transition/switch.native"
+        "sources/source/examples/switch-transition/switch.native"
     );
     assert_eq!(
         sidecar["package"]["execution_points"],
