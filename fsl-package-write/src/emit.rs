@@ -8001,6 +8001,7 @@ fn declared_forms_for_emission(graph: &SourceCheckedGraph) -> Vec<(SemanticNode,
 )]
 #[implements("FR-530-AC-11")]
 #[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
+#[implements("FSpec-FR-322-AC-120")]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -8953,6 +8954,7 @@ struct TimedGraphParts<'a> {
 /// FSpec FR-322 "Timed-model nodes": writes every time source's timed model,
 /// then rekeys, merges and orders the timed aggregates. Returns the key
 /// substitutions the rekeying made.
+#[implements("FSpec-FR-322-AC-120")]
 fn emit_time_source_models(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,
