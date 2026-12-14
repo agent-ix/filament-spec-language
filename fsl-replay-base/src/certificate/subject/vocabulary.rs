@@ -2,18 +2,16 @@
 //! Plain replay subject records shared by the certificate checker and engine
 //! crates (FR-1051, ADR-039).
 
-use filament_exact::ScalarLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ProtocolSubjectData;
 use fsl_eval::simulation::model::{
-    ExpansionLimits, PackageModelInput, PopulationUniverse, ReferenceBudget,
+    ExpansionLimits, PackageModelInput, PopulationUniverse, ReferenceBudget, SubjectRunLimits,
 };
 use fsl_foundation::bound::ProofBound;
-use fsl_package_base::{CheckedPackage, EmitLimits};
+use fsl_package_base::CheckedPackage;
 use fsl_package_read::source_read::SourceRead;
-use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
+use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 
 /// The subject members FR-128's request names beside FR-098's: the initial
@@ -74,24 +72,6 @@ pub struct SubjectBinding<'a> {
     pub universe_selectors: Vec<DocumentRef>,
     /// The finite key sets for the subject's populations.
     pub universes: Vec<PopulationUniverse>,
-}
-
-/// The limits a checked subject's model system runs under: FR-106's
-/// normalization and document limits, the per-expansion candidate bound,
-/// the evaluation meter and the emission ceiling.
-#[derive(Clone, Copy, Debug)]
-pub struct SubjectRunLimits {
-    /// The normalization limits FR-106 admission takes.
-    pub normalization: ModelNormalizationLimits,
-    /// FR-106's document limits.
-    pub observation: ObservationLimits,
-    /// The per-expansion candidate bound.
-    pub expansion: ExpansionLimits,
-    /// The evaluation meter budget; each clause evaluation gets a fresh meter.
-    pub meter: ScalarLimits,
-    /// The ceiling on the canonical bytes of each package emission the
-    /// subject's analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
-    pub emit: EmitLimits,
 }
 
 /// The checked package a subject is over, by route.

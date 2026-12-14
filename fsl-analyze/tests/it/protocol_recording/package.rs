@@ -169,7 +169,7 @@ pub(crate) fn with_package_input<R>(
     let owner = PackageModelInput::of_with_native_budget(
         &bare,
         source_subject.model.simulation.packages,
-        source_subject.model.simulation.normalization,
+        source_subject.model.simulation.limits.normalization,
         &mut original.lock().unwrap(),
     )
     .unwrap();

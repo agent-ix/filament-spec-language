@@ -16,7 +16,7 @@ fsl-replay-base = { workspace = true }
 fsl-replay-outcome = { workspace = true }
 fsl-replay-settle = { workspace = true }
 fsl-replay-certificate-check = { workspace = true }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 filament-exact = { workspace = true }
 filament-canonical = { workspace = true }
 filament-checked = { workspace = true }
@@ -34,6 +34,7 @@ thiserror = "2.0.20"
 num-bigint = "0.4.8"
 num-integer = "0.1.47"
 num-traits = "0.2.19"
+sha2 = "0.10.9"
 
 [dev-dependencies]
 fsl-package = { path = "../fsl-package", features = ["test-support"] }

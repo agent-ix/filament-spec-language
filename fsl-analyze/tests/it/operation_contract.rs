@@ -679,7 +679,7 @@ fn a_step_counterexample_replays_its_recorded_application_alone() {
     let mut subject = world.subject(&keys, UNLIMITED).simulation;
     // One application's argument vector and candidate post-states fit; the
     // applications at all four receivers do not.
-    subject.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 8 };
+    subject.limits.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 8 };
     let subject_for_replay = subject;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
@@ -766,7 +766,7 @@ fn a_precondition_counterexample_replays_its_recorded_application_alone() {
     let selected = select_contract(&world.package, &clause(&world, "Ratio")).expect("selects");
     let mut subject = world.subject(&keys, UNLIMITED).simulation;
     // One argument vector fits; the vectors at all four receivers do not.
-    subject.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 };
+    subject.limits.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 };
     let subject_for_replay = subject;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");

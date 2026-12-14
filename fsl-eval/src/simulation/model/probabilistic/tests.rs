@@ -904,8 +904,8 @@ fn probability_reward_admission_preserves_owner_incomplete_and_cancellation() {
         let mut first_denial = None;
         for bound in [0, prefix] {
             let mut request = two.request_input(input.clone(), 1_000_000);
-            request.meter.work_units = bound;
-            let scope = WorkScope::new(request.meter);
+            request.limits.meter.work_units = bound;
+            let scope = WorkScope::new(request.limits.meter);
             let failed = ModelSystem::new_with_work_scope(request, scope.clone(), &Cancel::new());
             let ProbabilityAdmissionFailure::Evaluation(denied) =
                 failed.err().expect("reward admission stops")
@@ -928,7 +928,7 @@ fn probability_reward_admission_preserves_owner_incomplete_and_cancellation() {
             }
         }
         let request = two.request_input(input.clone(), 1_000_000);
-        let scope = WorkScope::new(request.meter);
+        let scope = WorkScope::new(request.limits.meter);
         let observed = scope.clone();
         let slot = Arc::new(OnceLock::<Cancel>::new());
         let weak = Arc::downgrade(&slot);
@@ -957,7 +957,7 @@ fn probability_reward_admission_preserves_owner_incomplete_and_cancellation() {
         );
         assert_eq!(scope.consumed_work(), prefix);
         let mut ordinary = two.request_input(input, 1_000_000);
-        ordinary.meter.work_units = 0;
+        ordinary.limits.meter.work_units = 0;
         assert!(
             matches!(
                 ModelSystem::new(ordinary),

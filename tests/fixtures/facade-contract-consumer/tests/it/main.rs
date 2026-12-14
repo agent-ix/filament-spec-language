@@ -369,13 +369,14 @@ function f using v(x: Integer): Integer pure { x }\n";
             )
             .expect("nonzero denominator")
         };
-        let subject = fsl_replay::admit_schedule_subject(
-            fsl_replay::admit_task_set(
-                fsl_replay::QualifiedName::new(vec![
+        // EN-7's input record: the checker admits its own subject from the package.
+        let subject = fsl_replay::ScheduleSubject {
+            task_set: fsl_replay::TaskSet {
+                name: fsl_replay::QualifiedName::new(vec![
                     filament_exact::Identifier::new("Ctl").expect("task-set name")
                 ])
                 .expect("qualified task-set name"),
-                vec![fsl_replay::ClosedFormTask {
+                tasks: vec![fsl_replay::ClosedFormTask {
                     name: filament_exact::Identifier::new("a").expect("task name"),
                     arrival: filament_checked::model::task::Arrival::Periodic {
                         period: rational(4),
@@ -387,13 +388,11 @@ function f using v(x: Integer): Integer pure { x }\n";
                     jitter: rational(0),
                     blocking: rational(0),
                 }],
-            )
-            .expect("task set is admitted"),
-            fsl_replay::ClosedFormScheduleClaim::Schedulable(
+            },
+            claim: fsl_replay::ClosedFormScheduleClaim::Schedulable(
                 filament_checked::model::task::SchedulingPolicy::FixedPriority,
             ),
-        )
-        .expect("schedulability claim is admitted");
+        };
         let cancel = filament_exact::Cancel::new();
         let outcome = fsl_analyze::schedulability::analyze(
             &subject,

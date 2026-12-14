@@ -154,19 +154,21 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64) {
     let model = ModelSimulationRequest {
         input: ModelCheckInput::source(&package),
         packages: &packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![start],
         universes: vec![PopulationUniverse {
             population,
             keys: vec!["c".to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: limits,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: limits,
-        emit: fsl_package::EmitLimits::fixture(),
     };
     let subject = fsl_replay::checked_subject(&model, Vec::new()).expect("checked subject");
     let system = ModelSystem::new(model).expect("the checked counter subject admits");

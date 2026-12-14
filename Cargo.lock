@@ -155,7 +155,7 @@ dependencies = [
  "filament-walk",
  "fsl-string-edge",
  "glob",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "proc-macro2",
  "quire-rs",
  "quote",
@@ -361,7 +361,7 @@ dependencies = [
  "filament-semantic-value",
  "fsl-cst",
  "fsl-replay",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
 ]
 
 [[package]]
@@ -875,7 +875,7 @@ dependencies = [
  "fsl-package",
  "fsl-replay",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde_json",
 ]
 
@@ -950,7 +950,7 @@ dependencies = [
  "filament-canonical",
  "filament-exact",
  "filament-semantic-value",
- "filament-verification-contracts 0.2.1 (git+https://github.com/agent-ix/filament-verification-contracts?rev=ed348066f72daa4ab05582b7ee71fafa4c59fb77)",
+ "filament-verification-contracts",
  "filament-walk",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "jsonschema 0.17.1",
@@ -1086,7 +1086,7 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "logos",
  "num-bigint",
@@ -1105,27 +1105,10 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-specification?rev=8359477b02b47138cd29945cbfc0b163e5c56862#8359477b02b47138cd29945cbfc0b163e5c56862"
+source = "git+https://github.com/agent-ix/filament-specification?rev=45b47fdca9d82dbd99530faaa734cca63ddb6e21#45b47fdca9d82dbd99530faaa734cca63ddb6e21"
 dependencies = [
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde_json",
-]
-
-[[package]]
-name = "filament-verification-contracts"
-version = "0.2.1"
-source = "git+https://github.com/agent-ix/filament-verification-contracts?rev=e8167ac733a57bc01c90592b8afa41ceed8ca210#e8167ac733a57bc01c90592b8afa41ceed8ca210"
-dependencies = [
- "filament-canonical",
- "jsonschema 0.55.1",
- "regress",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "time",
- "typify",
 ]
 
 [[package]]
@@ -1247,7 +1230,7 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "num-bigint",
  "num-integer",
@@ -1289,7 +1272,7 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "nix",
  "proptest",
  "regex",
@@ -1304,7 +1287,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "filament-canonical",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde",
  "serde_json",
  "thiserror",
@@ -1340,7 +1323,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "fsl-source",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "libproc",
  "nix",
@@ -1365,7 +1348,7 @@ dependencies = [
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
- "filament-verification-contracts 0.2.1 (git+https://github.com/agent-ix/filament-verification-contracts?rev=e8167ac733a57bc01c90592b8afa41ceed8ca210)",
+ "filament-verification-contracts",
  "fsl-analyze",
  "fsl-command",
  "fsl-conformance",
@@ -1379,7 +1362,7 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "serde",
  "serde_json",
@@ -1396,7 +1379,7 @@ dependencies = [
  "fsl-cst",
  "fsl-foundation",
  "fsl-proptest-policy",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "logos",
  "proptest",
  "serde_json",
@@ -1411,7 +1394,7 @@ dependencies = [
  "filament-semantic-value",
  "fsl-foundation",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
 ]
 
 [[package]]
@@ -1428,7 +1411,7 @@ dependencies = [
  "fsl-replay-base",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde_json",
 ]
 
@@ -1454,7 +1437,7 @@ dependencies = [
  "fsl-replay-base",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -1484,7 +1467,7 @@ dependencies = [
  "fsl-replay-base",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -1511,7 +1494,7 @@ dependencies = [
  "fsl-package",
  "fsl-replay-base",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde_json",
  "thiserror",
 ]
@@ -1535,7 +1518,7 @@ dependencies = [
  "fsl-replay-base",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -1567,7 +1550,7 @@ dependencies = [
  "fsl-replay-base",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde",
  "serde_json",
  "thiserror",
@@ -1588,7 +1571,7 @@ dependencies = [
  "fsl-replay-base",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -1617,7 +1600,7 @@ dependencies = [
  "fsl-replay-base",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -1649,8 +1632,8 @@ dependencies = [
  "fsl-package-read",
  "fsl-proptest-policy",
  "fsl-semantics",
- "fsv-failing-allocator 0.0.0 (git+https://github.com/agent-ix/filament-semantic-value?rev=4cd56e1cca7f5ecdf72bbb17e48737b458c3313f)",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "fsv-failing-allocator",
+ "ix-trace-rs 0.1.3",
  "proc-macro2",
  "proptest",
  "serde",
@@ -1672,7 +1655,7 @@ dependencies = [
  "filament-semantic-value",
  "filament-walk",
  "fsl-foundation",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde",
  "serde_json",
  "tempfile",
@@ -1694,7 +1677,7 @@ dependencies = [
  "fsl-package",
  "fsl-replay",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "libproc",
  "nix",
  "olean-export",
@@ -1713,7 +1696,7 @@ dependencies = [
  "filament-walk",
  "fsl-cst",
  "fsl-foundation",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "proc-macro2",
  "syn 2.0.119",
 ]
@@ -1728,7 +1711,7 @@ dependencies = [
  "filament-walk",
  "fsl-proptest-policy",
  "hashbrown 0.17.1",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "proptest",
  "serde",
  "serde_json",
@@ -1747,7 +1730,7 @@ dependencies = [
  "fsl-foundation",
  "fsl-replay",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde_json",
 ]
 
@@ -1763,7 +1746,7 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde_json",
 ]
 
@@ -1785,7 +1768,7 @@ dependencies = [
  "fsl-package-base",
  "fsl-replay",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde",
  "serde_json",
 ]
@@ -1811,7 +1794,7 @@ dependencies = [
  "fsl-package",
  "fsl-qualification",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "tempfile",
 ]
 
@@ -1829,7 +1812,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde",
  "serde_json",
  "thiserror",
@@ -1857,7 +1840,7 @@ dependencies = [
  "fsl-package-base",
  "fsl-replay",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -1892,7 +1875,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde",
  "serde_json",
  "thiserror",
@@ -1915,7 +1898,7 @@ dependencies = [
  "fsl-model-intake",
  "fsl-package-base",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "serde",
  "serde_json",
@@ -1942,7 +1925,7 @@ dependencies = [
  "fsl-package-base",
  "fsl-package-read",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "serde",
  "serde_json",
@@ -1973,7 +1956,7 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "serde",
  "serde_json",
@@ -2011,7 +1994,7 @@ dependencies = [
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "logos",
  "serde",
@@ -2056,8 +2039,8 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "fsl-source",
- "fsv-failing-allocator 0.0.0 (git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3)",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "fsv-failing-allocator",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "num-bigint",
  "num-integer",
@@ -2093,7 +2076,7 @@ dependencies = [
  "fsl-package-read",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "serde",
  "serde_json",
@@ -2124,7 +2107,7 @@ dependencies = [
  "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "num-bigint",
  "num-integer",
@@ -2162,7 +2145,7 @@ dependencies = [
  "fsl-replay-spine",
  "fsl-semantics",
  "fsl-source",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "quire-rs",
  "serde",
  "serde_json",
@@ -2194,7 +2177,7 @@ dependencies = [
  "fsl-replay-certificate-check",
  "fsl-replay-spine",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "nix",
  "num-bigint",
@@ -2229,7 +2212,7 @@ dependencies = [
  "fsl-replay-settle",
  "fsl-replay-spine",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "serde",
  "serde_json",
@@ -2259,12 +2242,13 @@ dependencies = [
  "fsl-replay-outcome",
  "fsl-replay-settle",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "num-bigint",
  "num-integer",
  "num-traits",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
 ]
 
@@ -2289,7 +2273,7 @@ dependencies = [
  "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde",
  "serde_json",
  "sha2",
@@ -2321,7 +2305,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "fsl-source",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "quire-rs",
  "serde",
@@ -2339,7 +2323,7 @@ dependencies = [
  "filament-semantic-value",
  "fsl-foundation",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -2365,8 +2349,8 @@ dependencies = [
  "fsl-semantics-library",
  "fsl-semantics-model",
  "fsl-semantics-value",
- "fsv-failing-allocator 0.0.0 (git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3)",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "fsv-failing-allocator",
+ "ix-trace-rs 0.1.3",
  "num-bigint",
  "num-traits",
  "proc-macro2",
@@ -2394,8 +2378,8 @@ dependencies = [
  "fsl-semantics-library",
  "fsl-semantics-model",
  "fsl-semantics-value",
- "fsv-failing-allocator 0.0.0 (git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3)",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "fsv-failing-allocator",
+ "ix-trace-rs 0.1.3",
  "proc-macro2",
  "serde",
  "serde_json",
@@ -2416,7 +2400,7 @@ dependencies = [
  "fsl-foundation",
  "fsl-semantics-model",
  "fsl-semantics-value",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde_json",
  "serde_path_to_error",
  "thiserror",
@@ -2435,8 +2419,8 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-semantics-value",
- "fsv-failing-allocator 0.0.0 (git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3)",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "fsv-failing-allocator",
+ "ix-trace-rs 0.1.3",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -2455,7 +2439,7 @@ dependencies = [
  "filament-exact",
  "filament-semantic-value",
  "fsl-foundation",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "serde",
  "serde_json",
  "thiserror",
@@ -2466,7 +2450,7 @@ name = "fsl-source"
 version = "0.1.0"
 dependencies = [
  "fsl-foundation",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "quire-rs",
  "serde",
  "serde_json",
@@ -2478,7 +2462,7 @@ name = "fsl-string-edge"
 version = "0.1.0"
 dependencies = [
  "filament-walk",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "proc-macro2",
  "serde",
  "serde_json",
@@ -2491,11 +2475,6 @@ dependencies = [
 name = "fsv-failing-allocator"
 version = "0.0.0"
 source = "git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3#39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3"
-
-[[package]]
-name = "fsv-failing-allocator"
-version = "0.0.0"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=4cd56e1cca7f5ecdf72bbb17e48737b458c3313f#4cd56e1cca7f5ecdf72bbb17e48737b458c3313f"
 
 [[package]]
 name = "futures-core"
@@ -2661,7 +2640,7 @@ version = "0.1.0"
 dependencies = [
  "filament-exact",
  "fsl-replay",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
 ]
 
 [[package]]
@@ -2853,6 +2832,11 @@ source = "git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2#e29cc07f70394ff
 name = "ix-trace-rs"
 version = "0.1.2"
 source = "git+https://github.com/agent-ix/ix-trace-rs?branch=main#4d2747f82a155a2d4cdae060f1f29b2c6a3bf206"
+
+[[package]]
+name = "ix-trace-rs"
+version = "0.1.3"
+source = "git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.3#9eef9db8656726039e56b185b4905a9b832e290d"
 
 [[package]]
 name = "js-sys"
@@ -3507,7 +3491,7 @@ dependencies = [
  "filament-semantic-value",
  "fsl-foundation",
  "fsl-semantics",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
 ]
 
 [[package]]
@@ -4772,7 +4756,7 @@ dependencies = [
  "fsl-semantics",
  "fsl-string-edge",
  "glob",
- "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "ix-trace-rs 0.1.3",
  "jsonschema 0.17.1",
  "logos",
  "proc-macro2",

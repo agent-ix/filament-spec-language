@@ -253,9 +253,10 @@ fn registry_of(engines: &fsl_analyze::analyze::Engines) -> Registry {
 fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalValue) {
     use filament_checked::model::task::{Arrival, Criticality, Wcet};
     use filament_exact::{Identifier, Integer, Rational};
-    use fsl_replay::{
-        admit_schedule_subject, admit_task_set, ClosedFormTask, QualifiedName, ScheduleSubject,
+    use fsl_engine_zone::task_admission::schedule::{
+        subject as admit_schedule_subject, task_set as admit_task_set,
     };
+    use fsl_replay::{ClosedFormTask, QualifiedName};
     let n = |value: i64| {
         Rational::new(Integer::from(value), Integer::from(1_i64)).expect("a nonzero divisor")
     };
@@ -289,7 +290,10 @@ fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalVal
         &fsl_analyze::schedulability::ScheduleLimits::default(),
         &cancel,
     );
-    let value = fsl_replay::settle(&subject, outcome, &cancel);
+    let value = crate::schedule_source::checked_schedule(&subject)
+        .settle(outcome, &cancel)
+        .into_parts()
+        .0;
     let outcome = fsl_analyze::schedulability::analyze(
         &subject,
         &fsl_analyze::schedulability::ScheduleLimits::default(),

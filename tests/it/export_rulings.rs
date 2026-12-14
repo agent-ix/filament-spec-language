@@ -825,7 +825,7 @@ fn an_observer_the_build_cannot_run_is_unsupported() {
     member["minimum_fidelity"] = json!("any");
     let (exit, value) = export(BRAKING, false, member.clone());
     assert_eq!(exit, 0, "{value}");
-    member["observer"] = json!("tlc");
+    member["observer"] = json!("apalache");
     member["output"] = json!({"file": "m.tla"});
     let directory = tempfile::tempdir().unwrap();
     let path = braking_request(directory.path(), member);
@@ -838,7 +838,7 @@ fn an_observer_the_build_cannot_run_is_unsupported() {
     let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
     names(&value, "unsupported_projection");
     names(&value, "unsupported-requested-capability");
-    names(&value, "tlc");
+    names(&value, "apalache");
     assert!(!value.to_string().contains("invalid-request"), "{value}");
     assert!(value["export"].get("target_text").is_none(), "{value}");
     assert!(value["export"].get("package").is_none(), "{value}");
@@ -849,7 +849,7 @@ fn an_observer_the_build_cannot_run_is_unsupported() {
     assert_eq!(
         refusal,
         &json!({"code": "unsupported_projection", "cause": "unsupported-requested-capability",
-            "capability": "observer", "observer": "tlc", "reason": reason,
+            "capability": "observer", "observer": "apalache", "reason": reason,
             "details": {"path": "/request/export/observer"}}),
         "{refusal}"
     );
@@ -879,7 +879,7 @@ fn an_observer_the_build_cannot_run_is_unsupported() {
 fn member_with_observer() -> Value {
     let mut member = tla(json!(["SlowEnough"]));
     member["minimum_fidelity"] = json!("any");
-    member["observer"] = json!("tlc");
+    member["observer"] = json!("apalache");
     member
 }
 

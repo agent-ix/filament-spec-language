@@ -127,7 +127,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
                 .expect("unique built-in backend");
         }
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        limits.normalization.work_units = 0;
+        limits.subject.normalization.work_units = 0;
         let binding = SubjectBinding {
             universe_selectors: Vec::new(),
             packages: &supplied,
@@ -228,7 +228,9 @@ fn the_document_graph_of_a_package_the_reader_refuses_is_the_readers_refusal() {
     let refusal = fsl_analyze::analyze::DocumentGraphs::of_package(
         &checked,
         &ModelPackageInput::new(),
-        AnalyzeLimits::published(DeadlineSupply::Unbounded).emit,
+        AnalyzeLimits::published(DeadlineSupply::Unbounded)
+            .subject
+            .emit,
         AnalyzeLimits::published(DeadlineSupply::Unbounded).read,
     )
     .expect_err("the reader refuses the package");

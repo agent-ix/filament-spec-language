@@ -11,7 +11,7 @@ description = "Workspace developer gates and release tools, run as cargo xtask."
 filament-specification = { workspace = true }
 # FR-059's `graph::classify` (ecosystem packages, ADR-032 DT-4).
 arch-lint = { path = "../tools/arch-lint" }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 # FR-356: every walk over input-sized data runs on the shared walker.
 filament-walk = { workspace = true }
 # FR-340: the refinement gate runs cases through `fsl_replay::spine::run_clause`

@@ -14,11 +14,11 @@ use crate::execute::refusal::ReplayRefusal;
 use crate::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
-use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 use crate::refinement::{
     open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,
     AbstractProtocolBinding, ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal,
 };
+use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 
 /// The native claim and bindings from which refinement replay opens both
 /// subjects. The simulation request is the same plain claim-and-subject
@@ -167,11 +167,14 @@ fn with_world_accounted<R: ReplayCompletion>(
             let reached = match stop.limit {
                 Some(ExpansionLimit::EvaluationMeter(counter)) => ReachedLimit {
                     limit: ModelCheckLimit::EvaluationMeter { counter },
-                    value: fsl_replay_base::model_check::limits::meter_bound(&concrete.meter, counter),
+                    value: fsl_replay_base::model_check::limits::meter_bound(
+                        &concrete.limits.meter,
+                        counter,
+                    ),
                 },
                 Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
                     limit: ModelCheckLimit::MaxCandidates,
-                    value: concrete.expansion.max_candidates,
+                    value: concrete.limits.expansion.max_candidates,
                 },
                 None => {
                     return Err(ReplayRefusal::RefinementSubject(Box::new(
@@ -402,7 +405,7 @@ mod cancellation_tests {
                 |_, _| {
                     let mut simulation =
                         crate::certificate::subject::subject_simulation(&request.subject.concrete);
-                    simulation.observation.document_bytes = 0;
+                    simulation.limits.observation.document_bytes = 0;
                     let failure = match fsl_eval::simulation::model::ModelSystem::new_with_cancel(
                         simulation, &cancel,
                     ) {

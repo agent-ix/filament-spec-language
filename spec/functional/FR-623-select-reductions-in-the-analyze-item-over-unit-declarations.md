@@ -83,11 +83,19 @@ item.
     `invalid_runtime_input`/`invalid-value`, naming the name (FSpec FR-382).
   - A selection that no candidate advertises: negotiation settles the item
     `unsupported` with `unsupported-requested-capability` (FR-159 RV-6).
-- **Result.** A proof under a reduction has proof basis
-  `reduced{reductions}` with certification `uncertified` for a symmetry or
-  partial-order reduction, and `exhaustive` with certification `uncertified`
-  under a state constraint (FSpec FR-331, FR-385). The item's accounting
-  records the constraint.
+- **Result.** A proof under a symmetry or partial-order reduction, with or
+  without a state constraint beside it, has proof basis `reduced{reductions}`
+  with certification `uncertified`. A constraint-only proof, one under a
+  state constraint and no symmetry or partial-order reduction whose run
+  reached no boundary state, has proof basis `exhaustive`. Its certification
+  is `certified` exactly when a core checker accepted a closure or component
+  certificate for it, and `uncertified` when the route produced no
+  certificate: today a safety item settled from `HoldsReduced`, and a
+  state-graph item (FSpec FR-331, FR-385). The checker re-derives the
+  certificate over the unconstrained transition relation, so an accepted
+  certificate holds every reachable state and the proof covers the whole
+  model. Under every selection that includes a constraint, the item's
+  accounting records the constraint.
 
 ## Acceptance Criteria
 
@@ -102,6 +110,7 @@ annotated `symmetric`, each `inc` up to 2, and the clause
 | FR-623-AC-3 | `partial_order` `true` on a bounded MLTL clause settles `inconclusive` with `reduction-not-preserving` naming `partial-order`, exit 22, and a second item in the same request settles as it does alone. | Test (TC-1583) |
 | FR-623-AC-4 | `constraint` naming no constraint clause settles `invalid_runtime_input`/`invalid-value` naming it; `symmetry` `"declared"` over a unit with no `symmetric` population settles `declined` `invalid-input`. | Test (TC-1583) |
 | FR-623-AC-5 | The proved item under `symmetry` has proof basis `reduced` listing `symmetry` and certification `uncertified`. | Test (TC-1583) |
+| FR-623-AC-6 | Over the Counter from `value = 0` (`inc` up to 3) with `constraint` naming `self.value <= 3`, which no reachable state violates: `eventually holds(c.value = 3)` with no fairness settles `proved`, proof basis `exhaustive`, certification `certified`, with its accepted `scc-ranking` certificate and the constraint in its accounting, and `always holds(c.value <= 3)` settles `proved`, `exhaustive`, `uncertified`. With `constraint` naming `self.value <= 1`, the liveness item settles `inconclusive`, `constraint-reached`, never `proved`. That liveness proof's component certificate with the `value = 2` product states removed, the successors of the `value = 1` state where `self.value <= 0` is false, is refused `SuccessorMissing`. | Test (TC-1583) |
 
 ## Dependencies
 

@@ -14,7 +14,7 @@ use std::{
 };
 
 mod observer;
-pub(crate) use observer::{observe_tlc, tlc_distinct_states};
+pub(crate) use observer::{observe_tlc, probe_tlc, tlc_distinct_states};
 
 /// One optional observer executable family.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

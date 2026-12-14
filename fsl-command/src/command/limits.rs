@@ -259,6 +259,7 @@ const MONITOR_ONLY: &[Setting] = &[
     Setting::MonitorMaxWindowValues,
     Setting::MonitorRetainedPositions,
     Setting::MonitorRetainedIdentities,
+    Setting::ProgressCoveredPositions,
     Setting::MonitorMaxActivations,
     Setting::MonitorPreparationWorkUnits,
     Setting::MonitorPreparationStorage,
@@ -368,6 +369,7 @@ impl CommandLimits {
     /// Whether the operation exposes the stage `setting`.
     #[must_use]
     #[implements("FR-255-AC-24")]
+    #[implements("FR-255-AC-62")]
     pub fn exposes(&self, setting: Setting) -> bool {
         COMMON.contains(&setting)
             || match self.operation {
@@ -505,31 +507,31 @@ impl CommandLimits {
     #[implements("FR-281-AC-26")]
     pub(super) fn apply_to_analyze(&self, limits: &mut AnalyzeLimits) {
         let mut caller = CallerLimits {
-            accounting: AccountingLimits(limits.accounting),
-            observation: limits.observation,
+            accounting: AccountingLimits(limits.subject.meter),
+            observation: limits.subject.observation,
             replay: limits.replay,
             ..CallerLimits::default()
         };
-        caller.spine.model = limits.normalization;
+        caller.spine.model = limits.subject.normalization;
         caller.spine.imports = limits.read;
         self.apply(&mut caller);
-        limits.accounting = caller.accounting.0;
-        limits.observation = caller.observation;
-        limits.normalization = caller.spine.model;
+        limits.subject.meter = caller.accounting.0;
+        limits.subject.observation = caller.observation;
+        limits.subject.normalization = caller.spine.model;
         limits.replay = caller.replay;
         limits.read = caller.spine.imports;
         for (setting, bound) in &self.stage {
             if setting.is_emission_limit() {
-                limits.emit.set_bound(*setting, *bound);
+                limits.subject.emit.set_bound(*setting, *bound);
             }
         }
         // The model-check clause-root read-back runs under the caller's
         // `i2.*` bounds, carried beside `emit.output_bytes` (FR-255-AC-24).
-        limits.emit = limits.emit.with_read(limits.read);
+        limits.subject.emit = limits.subject.emit.with_read(limits.read);
         for (setting, bound) in &self.stage {
             limits.engines.set(*setting, *bound);
             match setting {
-                Setting::ExpansionMaxCandidates => limits.expansion.max_candidates = *bound,
+                Setting::ExpansionMaxCandidates => limits.subject.expansion.max_candidates = *bound,
                 Setting::SimulationMaxSteps => limits.simulation.max_steps = *bound,
                 _ => {}
             }
@@ -538,14 +540,21 @@ impl CommandLimits {
 
     /// The monitor run's limits: the published defaults with each set
     /// setting.
+    #[implements("FR-255-AC-62")]
     pub(super) fn monitor_limits(&self) -> MonitorLimits {
         let caller = self.resolved();
         let bound = |setting, default| self.stage.get(&setting).copied().unwrap_or(default);
         MonitorLimits {
-            observation: caller.observation,
-            normalization: caller.spine.model,
-            accounting: caller.accounting.0,
-            max_window_values: bound(Setting::MonitorMaxWindowValues, DEFAULT_MAX_WINDOW_VALUES),
+            clause: fsl_replay::spine::CarriedClauseLimits {
+                observation: caller.observation,
+                model: caller.spine.model,
+                accounting: caller.accounting.0,
+                max_window_values: bound(
+                    Setting::MonitorMaxWindowValues,
+                    DEFAULT_MAX_WINDOW_VALUES,
+                ),
+                covered_positions: caller.spine.progress.covered_positions,
+            },
             retained_positions: bound(
                 Setting::MonitorRetainedPositions,
                 DEFAULT_RETAINED_POSITIONS,
@@ -622,7 +631,10 @@ impl SettingLimits for CommandLimits {
         if self.operation == LimitedOperation::Monitor {
             let monitor = self.monitor_limits();
             bounds.extend([
-                (Setting::MonitorMaxWindowValues, monitor.max_window_values),
+                (
+                    Setting::MonitorMaxWindowValues,
+                    monitor.clause.max_window_values,
+                ),
                 (
                     Setting::MonitorRetainedPositions,
                     monitor.retained_positions,
@@ -750,7 +762,13 @@ mod tests {
     }
 
     /// TC-721 step 11, for the settings exposed today: each operation exposes exactly its settings.
-    #[trace("TC-721", "FR-255-AC-24", "FR-255-AC-50", "FR-255-AC-60")]
+    #[trace(
+        "TC-721",
+        "FR-255-AC-24",
+        "FR-255-AC-50",
+        "FR-255-AC-60",
+        "FR-255-AC-62"
+    )]
     #[test]
     fn each_operation_exposes_the_settings_accepted_today() {
         let mut analyze = vec![
@@ -770,6 +788,7 @@ mod tests {
                 "monitor.max_window_values",
                 "monitor.retained_positions",
                 "monitor.retained_identities",
+                "progress.covered_positions",
                 "monitor.preparation_work_units",
                 "monitor.preparation_storage",
                 "emit.output_bytes",
@@ -791,6 +810,25 @@ mod tests {
                 "model_check.max_automaton_states",
             ])
         );
+    }
+
+    #[test]
+    #[trace("FR-255-AC-62")]
+    fn monitor_accepts_the_shared_progress_position_bound() {
+        let mut limits = monitor();
+        assert!(limits.set_bound(Setting::ProgressCoveredPositions, 2));
+    }
+
+    #[test]
+    #[trace("FR-255-AC-62")]
+    fn monitor_forwards_the_resolved_progress_position_bound() {
+        let mut limits = monitor();
+        assert_eq!(
+            limits.monitor_limits().clause.covered_positions,
+            Setting::ProgressCoveredPositions.default_bound().unwrap()
+        );
+        assert!(limits.set_bound(Setting::ProgressCoveredPositions, 2));
+        assert_eq!(limits.monitor_limits().clause.covered_positions, 2);
     }
 
     /// FR-255-AC-24: the `replay` command takes exactly the stage settings a
@@ -826,11 +864,11 @@ mod tests {
             .set(SettingName::Stage(Setting::ExpansionMaxCandidates), 7)
             .expect("analyze takes the setting");
         caller.apply_to_analyze(&mut limits);
-        assert_eq!(limits.expansion.max_candidates, 7);
+        assert_eq!(limits.subject.expansion.max_candidates, 7);
         assert_eq!(limits.engines.get(Setting::ExpansionMaxCandidates), Some(7));
         assert_eq!(limits.simulation, published.simulation);
         assert_eq!(limits.position_limit, published.position_limit);
-        assert_eq!(limits.accounting, published.accounting);
+        assert_eq!(limits.subject.meter, published.subject.meter);
     }
 
     /// FR-255-AC-49: `analyze` and `monitor` list `expansion.max_candidates`,
@@ -1018,12 +1056,12 @@ mod tests {
         let after = limits.monitor_limits();
         assert_eq!(
             (
-                after.max_window_values,
+                after.clause.max_window_values,
                 after.retained_positions,
                 after.retained_identities
             ),
             (
-                before.max_window_values,
+                before.clause.max_window_values,
                 before.retained_positions,
                 before.retained_identities
             )

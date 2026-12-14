@@ -17,12 +17,12 @@ use serde_json::{json, Value};
 
 use super::*;
 use fsl_replay_base::outcome::label::ItemLabel;
-use fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause;
-use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, FslOnlyCause, InconclusiveCause, PluginResultRefusal, PremiseOutcome,
     ProofBasis, RetainedUncertifiedProof, TerminalValue, TransferReason,
 };
+use fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause;
+use fsl_replay_settle::TerminalRecord;
 use std::sync::Arc;
 
 pub(super) const PACKAGE: &str = "app@1";
@@ -41,7 +41,10 @@ pub(super) fn constraint(
 ) -> FairnessConstraint {
     FairnessConstraint::new(
         kind,
-        FairnessOperation::new(fsl_replay_base::test_support::fixture_effective(7), "inc".to_owned()),
+        FairnessOperation::new(
+            fsl_replay_base::test_support::fixture_effective(7),
+            "inc".to_owned(),
+        ),
         granularity,
     )
 }
@@ -233,6 +236,7 @@ fn declaration_with(with_progress: bool, fp: &FairnessConstraint) -> PlannerDecl
         ],
         supplies: Vec::new(),
         mismatch: None,
+        contracts: Default::default(),
     }
 }
 
@@ -992,8 +996,10 @@ fn provider_answer_unconfirmed_is_refused_in_every_provider_entry() {
         RequestIndex::new(0),
         TerminalValue::Inconclusive(unconfirmed),
     );
-    let item = serde_json::to_value(fsl_replay_outcome::outcome::OutcomeItem::from_terminal(&mut record))
-        .expect("the item serializes");
+    let item = serde_json::to_value(fsl_replay_outcome::outcome::OutcomeItem::from_terminal(
+        &mut record,
+    ))
+    .expect("the item serializes");
     assert_eq!(
         item["cause"],
         json!({"kind": "provider-answer-unconfirmed", "premise": 1})
@@ -1254,6 +1260,7 @@ fn a_constraint_stronger_than_every_scheduling_premise_fails_the_fairness_slot()
 
 #[trace("TC-1329", "FR-529-AC-3")]
 #[test]
+#[trace("FSpec-FR-362-AC-9")]
 fn fairness_implication_follows_the_kind_and_granularity_rule() {
     use FairnessGranularity::{Each, Whole};
     use FairnessKind::{Strong, Weak};
@@ -1265,15 +1272,22 @@ fn fairness_implication_follows_the_kind_and_granularity_rule() {
     };
     let cases = [
         // (supplied, needed, implied)
-        ((Strong, Each), (Strong, Each), true),
-        ((Strong, Each), (Weak, Each), true),
-        ((Weak, Each), (Weak, Each), true),
-        ((Weak, Each), (Strong, Each), false),
-        ((Weak, Whole), (Strong, Whole), false),
-        ((Weak, Each), (Weak, Whole), true),
-        ((Strong, Each), (Strong, Whole), true),
-        ((Weak, Each), (Strong, Whole), false),
+        ((Weak, Whole), (Weak, Whole), true),
         ((Weak, Whole), (Weak, Each), false),
+        ((Weak, Whole), (Strong, Whole), false),
+        ((Weak, Whole), (Strong, Each), false),
+        ((Weak, Each), (Weak, Whole), false),
+        ((Weak, Each), (Weak, Each), true),
+        ((Weak, Each), (Strong, Whole), false),
+        ((Weak, Each), (Strong, Each), false),
+        ((Strong, Whole), (Weak, Whole), true),
+        ((Strong, Whole), (Weak, Each), false),
+        ((Strong, Whole), (Strong, Whole), true),
+        ((Strong, Whole), (Strong, Each), false),
+        ((Strong, Each), (Weak, Whole), true),
+        ((Strong, Each), (Weak, Each), true),
+        ((Strong, Each), (Strong, Whole), true),
+        ((Strong, Each), (Strong, Each), true),
     ];
     for ((supplied_kind, supplied_granularity), (needed_kind, needed_granularity), implied) in cases
     {
@@ -2007,7 +2021,9 @@ fn task_search_state_keys_are_unpadded_base64url() {
         .expect("an unpadded base64url key reads");
     assert!(matches!(
         read.record.value(),
-        fsl_replay_base::proof_result::TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::UnresolvedDynamics)
+        fsl_replay_base::proof_result::TerminalValue::Incomplete(
+            fsl_replay_base::result::terminal_data::IncompleteCause::UnresolvedDynamics
+        )
     ));
     for refused in ["AQ==", "AQ+/", "a", "AR"] {
         assert_eq!(
@@ -2031,7 +2047,9 @@ fn a_certificate_unchecked_cause_reads_without_task_search_evidence() {
     let read = read_result_entry(&entry, 0, EntryOrigin::FirstParty).expect("the cause reads");
     assert!(matches!(
         read.record.value(),
-        TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::CertificateUnchecked)
+        TerminalValue::Incomplete(
+            fsl_replay_base::result::terminal_data::IncompleteCause::CertificateUnchecked
+        )
     ));
     assert!(read.task_search.is_none());
 }

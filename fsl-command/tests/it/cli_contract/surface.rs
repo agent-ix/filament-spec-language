@@ -6,7 +6,7 @@
 //!
 //! - the FR-255 settings operation behind `--limit <name>=<value>`, whose
 //!   unknown-setting refusal is the list of accepted names the user sees;
-//! - the in-process `version` invocation (`--format`, `--kind`).
+//! - the `version` operation (`--format`, `--kind`).
 //!
 //! Each is checked in both directions: every name the parser accepts is
 //! listed, every listed name is accepted, and everything else is refused.
@@ -248,64 +248,50 @@ fn worker_settings_change_only_their_own_counts() {
     assert_eq!(unknown.cause, UsageCause::UnknownSetting);
 }
 
-/// The in-process `version` invocation over `arguments`: exit code and
-/// stdout document, or the refusal value.
-fn version(arguments: &[&str]) -> (u8, Value) {
-    let case = Case::new();
-    let argv: Vec<&str> = std::iter::once("version")
-        .chain(arguments.iter().copied())
-        .collect();
-    let path = case.json("argv.json", &json!({"argv": argv}));
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
-        &path,
-        &crate::negotiation::Fr290,
-    )) {
-        Ok(result) => (result.exit_code, result.value.as_value().clone()),
-        Err(error) => (
-            error.category().exit_code(),
-            error.value().expect("the refusal serializes"),
-        ),
-    }
+/// `version` over FSL's linked registry for the wire values a caller holds:
+/// the written bytes, or the refusal's message.
+fn version(format: Option<&str>, kind: Option<&str>) -> Result<Vec<u8>, String> {
+    let request = fsl_command::command::VersionRequest::from_wire(format, kind)
+        .map_err(|refusal| refusal.to_string())?;
+    let registry = fsl_command::linked_registry().expect("the linked registry builds");
+    fsl_command::command::version(&request, &registry)
+        .map(|output| output.bytes)
+        .map_err(|refusal| refusal.to_string())
 }
 
-/// `version` accepts exactly `--format json` and `--kind`
-/// with one of the five inventory lists, each alone and together; an
-/// unknown option, a repeated option, an option without its value, a
-/// format other than `json` and an unknown list each refuse, exit 20.
-#[trace("TC-1742", "FR-661-AC-1", "FR-661-AC-2", "FR-661-AC-3")]
+/// `version` accepts `json` and `text` as its format and one of the five
+/// inventory lists as its kind, each alone and together; a format outside
+/// the two and an unknown list each refuse, and the full document and a
+/// selected one carry the same list.
+#[trace("TC-1742", "FR-661-AC-1", "FR-661-AC-2", "FR-661-AC-3", "FR-661-AC-6")]
 #[test]
 fn version_accepts_exactly_its_documented_options() {
     let lists = ["editions", "profiles", "families", "features", "consumers"];
-    let (exit, whole) = version(&[]);
-    assert_eq!(exit, 0, "{whole}");
+    let whole: Value =
+        serde_json::from_slice(&version(Some("json"), None).expect("json writes")).unwrap();
     assert_eq!(whole["format"], "filament.build-inventory/v1", "{whole}");
-    let (exit, json_form) = version(&["--format", "json"]);
-    assert_eq!(exit, 0, "{json_form}");
-    assert_eq!(json_form, whole);
+    assert!(version(None, None)
+        .expect("text writes")
+        .starts_with(b"application "));
+    assert_eq!(
+        version(Some("text"), None).expect("text writes"),
+        version(None, None).expect("text writes")
+    );
     for list in lists {
-        for arguments in [
-            vec!["--kind", list],
-            vec!["--format", "json", "--kind", list],
-            vec!["--kind", list, "--format", "json"],
-        ] {
-            let (exit, selected) = version(&arguments);
-            assert_eq!(exit, 0, "{arguments:?}: {selected}");
-            assert!(selected[list].is_array(), "{arguments:?}: {selected}");
-            assert_eq!(selected[list], whole[list], "{arguments:?}");
-        }
+        let selected: Value =
+            serde_json::from_slice(&version(Some("json"), Some(list)).expect("a list writes"))
+                .unwrap();
+        assert!(selected[list].is_array(), "{list}: {selected}");
+        assert_eq!(selected[list], whole[list], "{list}");
+        assert!(version(None, Some(list)).is_ok(), "{list}");
     }
-    for arguments in [
-        vec!["--color", "never"],
-        vec!["--help"],
-        vec!["--format"],
-        vec!["--kind"],
-        vec!["--format", "json", "--format", "json"],
-        vec!["--kind", "profiles", "--kind", "editions"],
-        vec!["--format", "text"],
-        vec!["--kind", "widgets"],
+    for (format, kind, bad) in [
+        (Some("yaml"), None, "yaml"),
+        (None, Some("widgets"), "widgets"),
+        (Some("json"), Some("Editions"), "Editions"),
     ] {
-        let (exit, refusal) = version(&arguments);
-        assert_eq!(exit, 20, "{arguments:?}: {refusal}");
+        let refusal = version(format, kind).expect_err("refused");
+        assert!(refusal.contains(bad), "{format:?} {kind:?}: {refusal}");
     }
 }
 

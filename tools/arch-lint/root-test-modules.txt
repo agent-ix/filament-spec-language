@@ -101,6 +101,7 @@ it_request::export_deep_nesting	dev-cycle: exercises fsl-export through the fsl-
 it_request::export_rulings	root-surface: tests the root crate (`filament_spec_language`) itself
 it_request::export_state_lowering	dev-cycle: exercises fsl-export through the fsl-command route using plan_export_surface fixtures and fsl-bench
 it_request::export_surface	dev-cycle: exercises fsl-export through the fsl-command route using plan_export_surface fixtures and fsl-bench
+it_request::export_target_accounting	dev-cycle: exercises fsl-export through the fsl-command route using plan_export_surface fixtures and fsl-bench
 it_request::export_temporal_lowering	dev-cycle: exercises fsl-export through the fsl-command route using plan_export_surface fixtures and fsl-bench
 it_request::fairness_item_path	cross-crate: drives fsl-cst, fsl-route, fsl-eval, fsl-semantics, fsl-forms, fsl-foundation; no single owning crate and others
 it_request::float_member_literals	cross-crate: tests the external filament crates through the root dev-dependencies; no owning crate here

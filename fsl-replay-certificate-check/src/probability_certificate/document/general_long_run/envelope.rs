@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The closed General initial-envelope document. Decoding establishes no source premise.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::super::scheduler_choice::{read_scheduler_choice, write_scheduler_choice};
 use super::super::{
     canonical, check_scalar, exceeded, fairness, long_run, ratio_checked, ExactProbabilityValue,
@@ -17,6 +16,7 @@ use crate::{Cancel, ProductAction};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use filament_exact::{Meter, NodeKey};
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -578,6 +578,7 @@ pub(in super::super) fn read_with_metadata(
     read_role(bytes, limits, cancel, meter, storage, None, compare)
 }
 
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn read_role(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -698,7 +699,11 @@ fn read_role(
         if policy.as_ref().is_none_or(Vec::is_empty) {
             return Err(ProbabilityDocumentError::MissingMember("policy"));
         }
+        if component.zero_weight.is_some() {
+            return Err(ProbabilityDocumentError::MalformedMember("components"));
+        }
         components.push(LongRunProbabilityComponent {
+            zero_weight: None,
             value,
             gain,
             bias,
@@ -845,6 +850,7 @@ pub fn write_general_long_run_probability_certificate(
     write_role(document, limits, cancel, None)
 }
 
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn write_role(
     document: &GeneralLongRunDocument,
     limits: ProbabilityDocumentLimits,
@@ -941,9 +947,13 @@ fn write_role(
     cx.rows(certificate.components.len())?;
     let mut components = Vec::with_capacity(certificate.components.len());
     for component in &certificate.components {
+        if component.zero_weight.is_some() {
+            return Err(ProbabilityDocumentError::MalformedMember("components"));
+        }
         check_scalar(&component.value, limits)?;
         check_scalar(&component.gain, limits)?;
         components.push(long_run::Component {
+            zero_weight: None,
             value: wire_ratio(&component.value),
             gain: wire_ratio(&component.gain),
             bias: wire_values(&component.bias),

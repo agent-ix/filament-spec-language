@@ -1047,7 +1047,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 source_name,
                 simulation.packages,
                 &mut source_admitted,
-                simulation.emit.read_limits(),
+                simulation.limits.emit.read_limits(),
                 &source_provision.closure,
             )
             .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))?;
@@ -1078,7 +1078,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 abstract_name.clone(),
                 simulation.packages,
                 &mut abstract_admitted,
-                simulation.emit.read_limits(),
+                simulation.limits.emit.read_limits(),
                 &source_provision.closure,
             )
             .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))?;
@@ -1090,7 +1090,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 &abstract_provision.artifact_identity,
             )
             .map_err(ZoneCertificateRefusal::ProvisionBinding)?;
-            let mut join_budget = simulation.emit.read_limits().native_join_budget();
+            let mut join_budget = simulation.limits.emit.read_limits().native_join_budget();
             bare_from_abstract_model_join_supply(
                 abstract_checked,
                 &abstract_provision.join_supply,

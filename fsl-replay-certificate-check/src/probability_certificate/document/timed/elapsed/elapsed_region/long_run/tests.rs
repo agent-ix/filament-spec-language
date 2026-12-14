@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::trace;
 
 #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
@@ -1910,6 +1910,7 @@ fn general_every_free_source_graph_rereads_clock_p_on_noop_and_qualified_idle_ob
             });
         }
         let mut offered = LongRunProbabilityComponent {
+            zero_weight: None,
             value: Rational::from_integer(Integer::from(0_u64)),
             gain: Rational::from_integer(Integer::from(0_u64)),
             bias,

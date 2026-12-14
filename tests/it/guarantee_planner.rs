@@ -366,6 +366,35 @@ fn a_fair_strong_clause_with_a_weak_scheduling_premise_fails_the_fairness_slot()
     sibling_settles_unchanged(&source);
 }
 
+#[trace("FR-529-AC-3", "FSpec-FR-362-AC-9")]
+#[test]
+fn a_weak_each_environment_does_not_supply_weak_whole_fairness() {
+    let liveness = LIVENESS.replace("fair weak each", "fair weak whole");
+    let source = unit(
+        &format!("{liveness}{SAFETY}"),
+        RELATION,
+        &format!("{CASE_ONE}{SIBLING}"),
+    );
+    let chain = chain(&source, "G");
+    let result = chain.settled(&positive(&chain));
+    assert_eq!(result.value, PlannerValue::Inconclusive);
+    assert_eq!(
+        premise(&result).map(|(slot, _)| slot),
+        Some(FAIRNESS as u64)
+    );
+    let wire = result.to_wire().expect("planner result");
+    assert_eq!(
+        wire["slots"][FAIRNESS]["cause"]["type"],
+        "transfer-not-preserving"
+    );
+    assert_eq!(wire["slots"][FAIRNESS]["cause"]["reason"], "fairness");
+    assert_eq!(
+        wire["slots"][FAIRNESS]["cause"]["constraint"]["granularity"],
+        "whole"
+    );
+    sibling_settles_unchanged(&source);
+}
+
 // ---- FR-529-AC-4: an unbound element, no backend, an exhausted budget ---------
 
 /// FSpec TC-984 case 6: the relation does not bind `inc`'s frame, so the

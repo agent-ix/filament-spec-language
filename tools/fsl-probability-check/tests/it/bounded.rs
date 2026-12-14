@@ -369,7 +369,6 @@ fn requests_for(
     let simulation = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(package),
         packages: &packages,
-        normalization: limits.model,
         snapshots: &snapshots,
         initial: vec![document],
         universes: universes
@@ -382,12 +381,15 @@ fn requests_for(
                 keys: keys.clone(),
             })
             .collect(),
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.model,
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100_000,
+            },
+            meter: accounting,
+            emit: limits.package.emit(),
         },
-        meter: accounting,
-        emit: limits.package.emit(),
     };
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
     let subject = checker(package, &simulation);
@@ -418,8 +420,8 @@ fn requests_for(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.subject.simulation.meter.work_units,
-            output_bytes: request.subject.simulation.meter.projection_bytes,
+            work_units: request.subject.simulation.limits.meter.work_units,
+            output_bytes: request.subject.simulation.limits.meter.projection_bytes,
         },
     );
     let counterexample = matches!(offering, Offering::Counterexample(_));
@@ -844,16 +846,18 @@ pub(super) fn check_request_document_with_accounting(
     let simulation = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
         packages: &packages,
-        normalization: stages.model,
         snapshots: &snapshots,
         initial,
         universes,
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: stages.model,
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
+            },
+            meter: accounting,
+            emit: stages.package.emit(),
         },
-        meter: accounting,
-        emit: stages.package.emit(),
     };
     let subject = checker(checked.package(), &simulation);
     let claims = checked.package().checked().probabilistic_model().claims();
@@ -879,14 +883,10 @@ pub(super) fn checker<'p>(
         package,
         fsl_replay::ProbabilitySubjectInput {
             packages: simulation.packages,
-            normalization: simulation.normalization,
             snapshots: simulation.snapshots,
             initial: simulation.initial.clone(),
             universes: simulation.universes.clone(),
-            observation: simulation.observation,
-            expansion: simulation.expansion,
-            meter: simulation.meter,
-            emit: simulation.emit,
+            limits: simulation.limits,
         },
         &Cancel::new(),
     )
@@ -1778,7 +1778,6 @@ fn replace_source_and_rebind_with_mode(
         let simulation = ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
             packages: &packages,
-            normalization: SpineLimits::default().model,
             snapshots: &snapshots,
             initial: vec![initial],
             universes: vec![PopulationUniverse {
@@ -1796,12 +1795,15 @@ fn replace_source_and_rebind_with_mode(
                     .map(|key| key.as_str().unwrap().to_owned())
                     .collect(),
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: SpineLimits::default().model,
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
+                },
+                meter: limits.accounting,
+                emit: SpineLimits::default().package.emit(),
             },
-            meter: limits.accounting,
-            emit: SpineLimits::default().package.emit(),
         };
         let system = fsl_eval::simulation::model::ModelSystem::new(simulation).unwrap();
         let binding = claim_binding(&system, claim).unwrap().unwrap();

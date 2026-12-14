@@ -29,10 +29,11 @@ use fsl_semantics::check::{
     Correspondence as SemCorrespondence, ExtentClass, GuaranteeSlot, ItemPlacement,
     SlotBacking as SemBacking, SlotKey as SemSlotKey, SlotRole as SemRole, Supplies,
 };
+use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
 use super::declaration::{
-    ClauseFacts, ClauseForm, DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole,
+    ClauseFacts, ClauseForm, Contracts, DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole,
     PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
 };
 use super::json::canonical_text;
@@ -123,10 +124,38 @@ impl PlannerDeclaration {
             .iter()
             .find(|composition| composition.node() == node)
         {
-            return composition_declaration(composition, identity, &regions);
+            return composition_declaration(composition, identity, &regions)
+                .map(|declaration| with_contracts(package, declaration));
         }
         Err(DeclarationRefusal::NoDeclaration)
     }
+}
+
+/// `declaration` with the effective operation contracts of each
+/// `component-guarantee` slot's component package among `package`'s
+/// dependencies (FSpec FR-176 "Shared subject").
+#[implements("FSpec-FR-176-AC-10")]
+fn with_contracts(
+    package: &CheckedPackage,
+    mut declaration: PlannerDeclaration,
+) -> PlannerDeclaration {
+    for (index, derived) in declaration.slots.iter().enumerate() {
+        let component = super::ag1::component_key(derived)
+            .and_then(|key| key.component_package.as_deref())
+            .and_then(|identity| LibraryName::new(identity).ok())
+            .and_then(|library| package.dependencies().get(&library));
+        let Some(component) = component else {
+            continue;
+        };
+        let clauses = component.checker_record().checked().state_clauses();
+        let contracts = super::ag1::contracts_of(
+            clauses
+                .iter()
+                .map(|clause| (clause.kind(), clause.identity().clone())),
+        );
+        declaration.contracts.insert(index, contracts);
+    }
+    declaration
 }
 
 /// One slot of a composition's derived slot list (FSpec FR-491 "Derived item
@@ -434,6 +463,7 @@ fn guarantee_declaration(
         slots,
         supplies: Vec::new(),
         mismatch: None,
+        contracts: Contracts::new(),
     })
 }
 
@@ -618,6 +648,7 @@ fn composition_declaration(
         slots,
         supplies,
         mismatch: interface_mismatch(composition),
+        contracts: Contracts::new(),
     })
 }
 

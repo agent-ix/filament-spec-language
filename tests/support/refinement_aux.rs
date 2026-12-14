@@ -930,21 +930,23 @@ impl<'u> World<'u> {
         meter: ScalarLimits,
     ) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::fixture(),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial,
             universes: vec![PopulationUniverse {
                 population: ring_queue::key(package, self.unit.population),
                 keys: self.unit.keys.iter().map(|key| (*key).to_owned()).collect(),
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: meter,
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            meter,
         }
     }
 

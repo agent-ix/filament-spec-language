@@ -138,7 +138,7 @@ fn assert_long_run_dense_limit(name: &str) {
     let product_request = world.request(name, ModelCheckLimits::default());
     let mut limits = product_request.limits;
     let mut working_bytes = 0;
-    let mut meter = filament_exact::Meter::new(product_request.subject.simulation.meter)
+    let mut meter = filament_exact::Meter::new(product_request.subject.simulation.limits.meter)
         .with_cancel(cancel.clone());
     let mut admission =
         ProbabilityKeyAdmission::new(&mut meter, &mut working_bytes, u64::MAX, &cancel);
@@ -1221,6 +1221,7 @@ fn forged(
             let mut rows = claimed.rows;
             rows.sort_by(|a, b| a.0.cmp(&b.0));
             fsl_replay::LongRunProbabilityComponent {
+                zero_weight: None,
                 value: claimed.rho.clone(),
                 gain: claimed.rho,
                 bias: rows

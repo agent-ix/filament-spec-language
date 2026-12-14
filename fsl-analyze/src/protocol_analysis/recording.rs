@@ -229,10 +229,13 @@ fn source_requirement(
         temporal_selections: &[],
     };
     let limits = fsl_monitor::monitor::MonitorLimits {
-        observation: fsl_semantics::model::observation::ObservationLimits::default(),
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        accounting,
-        max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
+        clause: fsl_replay::spine::CarriedClauseLimits {
+            observation: fsl_semantics::model::observation::ObservationLimits::default(),
+            model: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            accounting,
+            max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
+            covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+        },
         retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
     };

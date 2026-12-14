@@ -190,7 +190,7 @@ pub(super) fn settle_call(
     let resolved = resolve_held_claims(
         checked,
         packages,
-        (limits.emit, limits.read),
+        (limits.subject.emit, limits.read),
         members.temporal_selections(),
         selection,
     )?;
@@ -259,7 +259,7 @@ pub(super) fn admitted_read_of<'p>(
         &fsl_package::EmitRequest {
             temporal_selections: Some(selections),
             cancel: Some(cancel),
-            ..fsl_package::EmitRequest::new(limits.emit)
+            ..fsl_package::EmitRequest::new(limits.subject.emit)
         }
         .analysis(),
     ) else {
@@ -271,7 +271,7 @@ pub(super) fn admitted_read_of<'p>(
         identity,
         packages,
         limits.read,
-        limits.emit,
+        limits.subject.emit,
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .ok()

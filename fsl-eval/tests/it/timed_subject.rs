@@ -380,10 +380,8 @@ fn model_request<'w>(
     meter: ScalarLimits,
 ) -> ModelSimulationRequest<'w> {
     ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
         packages: &world.packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &world.snapshots,
         initial: vec![world.initial.clone()],
         universes: vec![PopulationUniverse {
@@ -393,9 +391,13 @@ fn model_request<'w>(
             },
             keys: keys.iter().map(|key| (*key).to_owned()).collect(),
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits { max_candidates },
-        meter,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits { max_candidates },
+            meter: meter,
+            emit: fsl_package::EmitLimits::fixture(),
+        },
     }
 }
 
@@ -1360,10 +1362,8 @@ fn clock_reference_enumeration_on_the_source_route() {
         input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     ) -> ClockReferenceEnumeration {
         let result = ModelSystem::new(ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::fixture(),
             input,
             packages: &world.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &world.snapshots,
             initial: vec![world.initial.clone()],
             universes: vec![PopulationUniverse {
@@ -1373,11 +1373,15 @@ fn clock_reference_enumeration_on_the_source_route() {
                 },
                 keys: vec!["c".to_owned()],
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 100,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 100,
+                },
+                meter: METER,
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            meter: METER,
         });
         result.map(|system| {
             (
@@ -8231,10 +8235,8 @@ fn clock_reference_candidates_are_bounded_and_need_declaration_authority() {
     let mut input = fsl_eval::simulation::model::ModelCheckInput::source(&world.package);
     input.clock_declarations = None;
     let system = ModelSystem::new(ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input,
         packages: &world.packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &world.snapshots,
         initial: vec![world.initial.clone()],
         universes: vec![PopulationUniverse {
@@ -8244,11 +8246,15 @@ fn clock_reference_candidates_are_bounded_and_need_declaration_authority() {
             },
             keys: vec!["c".to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100,
+            },
+            meter: METER,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: METER,
     })
     .expect("a route without a table still constructs");
     assert_eq!(
@@ -8308,21 +8314,23 @@ fn clock_record_protocol<'w>(
         input.clock_declarations = None;
     }
     let request = ModelSimulationRequest {
-        emit: fsl_package::EmitLimits::fixture(),
         input,
         packages: &world.packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &world.snapshots,
         initial: vec![world.initial.clone()],
         universes: vec![PopulationUniverse {
             population: population.clone(),
             keys: vec!["c".to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000,
+            },
+            meter: METER,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: METER,
     };
     let model = ModelSystem::new(request.clone()).expect("the model admits");
     let protocol = world.package.checked().protocol("Gate").expect("protocol");
@@ -8512,10 +8520,8 @@ fn clock_smt_refusal(world: &World) -> fsl_eval::smt::SmtEncodingRefusal {
     use fsl_eval::smt::{encode_smt_query, SmtEncodingLimits, SmtItem, SmtQueryKind};
     let subject = ModelSubject {
         simulation: ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::fixture(),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
             packages: &world.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &world.snapshots,
             initial: vec![world.initial.clone()],
             universes: vec![PopulationUniverse {
@@ -8525,11 +8531,15 @@ fn clock_smt_refusal(world: &World) -> fsl_eval::smt::SmtEncodingRefusal {
                 },
                 keys: vec!["c".to_owned()],
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: METER,
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            meter: METER,
         },
         proof_bounds: Vec::new(),
     };

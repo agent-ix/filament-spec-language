@@ -48,7 +48,11 @@ pub(crate) fn proof_inputs(
     world: &World,
     limits: CertificateCheckLimits,
 ) -> Result<
-    (fsl_replay::ZoneCertificateRequest<'_>, ItemObligation<&'static str>, CertificateCheckLimits),
+    (
+        fsl_replay::ZoneCertificateRequest<'_>,
+        ItemObligation<&'static str>,
+        CertificateCheckLimits,
+    ),
     ZoneCertificateRefusal<ItemObligation<&'static str>>,
 > {
     let simulation = world.request();
@@ -56,11 +60,13 @@ pub(crate) fn proof_inputs(
         subject: fsl_replay::checked_subject(&simulation, Vec::new()).expect("zone package"),
         package_provision: Ok(Some(crate::timed_world::package_provision(
             &world.package,
-            simulation.emit,
+            simulation.limits.emit,
         ))),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        item: fsl_replay::CertifiedItem::Clause { claim: claim_occurrence(world) },
+        item: fsl_replay::CertifiedItem::Clause {
+            claim: claim_occurrence(world),
+        },
     };
     let obligation = ItemObligation {
         subject: SUBJECT,

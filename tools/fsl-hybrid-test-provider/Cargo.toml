@@ -13,7 +13,7 @@ description = "A scripted process hybrid provider speaking filament.plugin-wire/
 [dependencies]
 filament-canonical = { workspace = true }
 serde_json = "1.0.151"
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 
 [dev-dependencies]
 filament-exact = { workspace = true }

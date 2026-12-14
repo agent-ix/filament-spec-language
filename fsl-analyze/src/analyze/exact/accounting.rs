@@ -58,7 +58,7 @@ pub(super) fn product<'a>(
     limit(
         capture,
         ModelCheckLimit::MaxCandidates,
-        request.subject.simulation.expansion.max_candidates,
+        request.subject.simulation.limits.expansion.max_candidates,
     );
     request
 }

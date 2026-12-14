@@ -3,15 +3,20 @@
 //! every claimed verdict, and an owned stop is retained without copying.
 
 use super::{settle_analyzed, stopped_outcome, ClosedFormRetentionError};
+use crate::schedule_source::{
+    checked_schedule, claim_key, claim_source, package_of, taskset_source, HEADER,
+};
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use filament_exact::{Cancel, CancelCause, Identifier, Integer, Rational};
+use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use fsl_replay::{
-    admit_schedule_subject, admit_task_set, settle, Certification, ClosedFormCheck,
+    CertificateRefusal, Certification, CheckedSchedule, ClosedFormCheck, ClosedFormDisagreement,
     ClosedFormEvidence, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ExactRational,
     IncompleteCause, InconclusiveCause, JobIterates, ProofBasis, QualifiedName, ScheduleSubject,
-    TaskFixpoint, TerminalValue,
+    TaskFixpoint, TaskSet, TerminalValue,
 };
+use fsl_replay::{DisagreementCause, ReplayResultVerdict};
 use ix_trace_rs::trace;
 
 fn integer(value: i64) -> Rational {
@@ -29,16 +34,18 @@ fn subject() -> ScheduleSubject {
         jitter: integer(0),
         blocking: integer(0),
     };
-    let set = admit_task_set(
-        QualifiedName::new(vec![Identifier::new("set").unwrap()]).unwrap(),
-        vec![task],
-    )
-    .unwrap();
-    admit_schedule_subject(
-        set,
-        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
-    )
-    .unwrap()
+    ScheduleSubject {
+        task_set: TaskSet {
+            name: QualifiedName::new(vec![Identifier::new("set").unwrap()]).unwrap(),
+            tasks: vec![task],
+        },
+        claim: ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
+    }
+}
+
+/// The schedule the checker admits from the source `subject()` is written as.
+fn schedule() -> CheckedSchedule {
+    checked_schedule(&subject())
 }
 
 fn owner(bytes: u64) -> OutputAdmission {
@@ -78,7 +85,7 @@ fn retaining_denial_returns_original_native_cause() {
     let ClosedFormRetentionError::OutputAdmission {
         original: returned,
         failure,
-    } = settle_analyzed(&subject(), original, &mut output, &Cancel::new())
+    } = settle_analyzed(&schedule(), original, &mut output, &Cancel::new())
         .expect_err("retention must precede source allocation")
     else {
         panic!("the configured output limit must refuse retention")
@@ -108,9 +115,9 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
     let original = dynamic_stop();
     let identity = lower(original.stopped_cause().unwrap()) as *const ExactRational;
     let mut output = owner(65536);
-    let subject = subject();
+    let schedule = schedule();
     let (terminal, native) =
-        settle_analyzed(&subject, original, &mut output, &Cancel::new()).unwrap();
+        settle_analyzed(&schedule, original, &mut output, &Cancel::new()).unwrap();
     let used = output.output_bytes();
     assert!(used > 0);
     let (
@@ -123,17 +130,17 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
     assert!(std::sync::Arc::ptr_eq(terminal_cause, native_cause));
     assert!(std::ptr::eq(lower(native_cause), identity));
     assert_eq!(
-        fsl_replay::recompute(&subject, &native, &Cancel::new()),
+        schedule.recompute(&native, &Cancel::new()),
         ClosedFormCheck::Agrees
     );
-    let (second, native) = settle_analyzed(&subject, native, &mut output, &Cancel::new()).unwrap();
+    let (second, native) = settle_analyzed(&schedule, native, &mut output, &Cancel::new()).unwrap();
     assert_eq!(output.output_bytes(), used);
     assert!(std::ptr::eq(
         second.incomplete_cause().unwrap(),
         terminal.incomplete_cause().unwrap()
     ));
     drop(terminal);
-    let moved = settle(&subject, native, &Cancel::new());
+    let moved = schedule.settle(native, &Cancel::new()).into_parts().0;
     assert!(std::ptr::eq(
         lower(moved.incomplete_cause().unwrap()),
         identity
@@ -145,7 +152,7 @@ fn retaining_shares_one_original_cause_and_reuses_owner() {
 fn retaining_fixed_stops_stay_inline_without_storage() {
     let mut output = owner(0);
     let (terminal, native) = settle_analyzed(
-        &subject(),
+        &schedule(),
         ClosedFormOutcome::Stopped(IncompleteCause::TimedOut),
         &mut output,
         &Cancel::new(),
@@ -165,7 +172,7 @@ fn retaining_fixed_stops_stay_inline_without_storage() {
 #[test]
 #[trace("FR-248-AC-1", "FR-248-AC-2")]
 fn agreeing_schedulable_settles_certified_and_keeps_its_evidence() {
-    let subject = subject();
+    let schedule = schedule();
     let original = evidence(2);
     let ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(points)) = &original else {
         unreachable!()
@@ -173,7 +180,7 @@ fn agreeing_schedulable_settles_certified_and_keeps_its_evidence() {
     let points_identity = points.as_ptr();
     let mut output = owner(0);
     let (terminal, native) =
-        settle_analyzed(&subject, original, &mut output, &Cancel::new()).unwrap();
+        settle_analyzed(&schedule, original, &mut output, &Cancel::new()).unwrap();
     assert!(matches!(
         terminal,
         TerminalValue::Proved {
@@ -191,11 +198,11 @@ fn agreeing_schedulable_settles_certified_and_keeps_its_evidence() {
 #[test]
 #[trace("FR-248-AC-1", "FR-248-AC-2")]
 fn tampered_schedulable_settles_inconclusive_replay_parity() {
-    let subject = subject();
+    let schedule = schedule();
     let mut output = owner(0);
-    let expected = settle(&subject, evidence(1), &Cancel::new());
+    let expected = schedule.settle(evidence(1), &Cancel::new()).into_parts().0;
     let (terminal, _) =
-        settle_analyzed(&subject, evidence(1), &mut output, &Cancel::new()).unwrap();
+        settle_analyzed(&schedule, evidence(1), &mut output, &Cancel::new()).unwrap();
     assert!(matches!(
         terminal.native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
@@ -206,13 +213,188 @@ fn tampered_schedulable_settles_inconclusive_replay_parity() {
 #[test]
 #[trace("FR-248-AC-3")]
 fn pre_tripped_cancel_settles_incomplete_cancelled() {
-    let subject = subject();
+    let schedule = schedule();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let mut output = owner(0);
-    let (terminal, _) = settle_analyzed(&subject, evidence(2), &mut output, &cancel).unwrap();
+    let (terminal, _) = settle_analyzed(&schedule, evidence(2), &mut output, &cancel).unwrap();
     assert!(matches!(
         terminal.native_value(),
         TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
     ));
+}
+
+fn pair_task(name: &str, wcet: i64, period: i64, priority: u64) -> ClosedFormTask {
+    ClosedFormTask {
+        name: Identifier::new(name).unwrap(),
+        arrival: Arrival::Periodic {
+            period: integer(period),
+        },
+        deadline: integer(period),
+        wcet: Wcet::Single(integer(wcet)),
+        priority: Some(priority),
+        criticality: Criticality::Lo,
+        jitter: integer(0),
+        blocking: integer(0),
+    }
+}
+
+fn pair_tasks(second: i64) -> Vec<ClosedFormTask> {
+    vec![pair_task("a", 2, 5, 1), pair_task("b", second, 7, 2)]
+}
+
+/// The producer's subject of `a` (C 2, T = D 5) over `b` (C `second`,
+/// T = D 7), fixed priority: EN-7's input, built as a struct literal.
+fn pair(second: i64) -> ScheduleSubject {
+    ScheduleSubject {
+        task_set: TaskSet {
+            name: QualifiedName::new(vec![Identifier::new("Pair").unwrap()]).unwrap(),
+            tasks: pair_tasks(second),
+        },
+        claim: ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
+    }
+}
+
+fn analysed(subject: &ScheduleSubject) -> ClosedFormOutcome {
+    crate::schedulability::analyze(
+        subject,
+        &crate::schedulability::ScheduleLimits::default(),
+        &Cancel::new(),
+    )
+}
+
+/// One package holding `PairOk` over `b` at WCET 3 (schedulable) and
+/// `PairFp` over `b` at WCET 4 (`R_b = 8 > 7`, a miss).
+fn pair_package() -> fsl_package::CheckedPackage {
+    let mut source = HEADER.to_owned();
+    source.push_str(&taskset_source("Pair3", &pair_tasks(3)));
+    source.push_str(&taskset_source("Pair4", &pair_tasks(4)));
+    let fixed = ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority);
+    source.push_str(&claim_source("PairOk", "Pair3", &fixed));
+    source.push_str(&claim_source("PairFp", "Pair4", &fixed));
+    package_of(&source)
+}
+
+fn parity_of(value: &TerminalValue, proved: Category) -> bool {
+    matches!(
+        value,
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
+            DisagreementCause::NoValue { proved: claimed, replayed }
+        )) if *claimed == ReplayResultVerdict::from_category(proved)
+            && *replayed == ReplayResultVerdict::from_category(Category::Inconclusive)
+    )
+}
+
+fn chain_start_of_b() -> ClosedFormCheck {
+    ClosedFormCheck::Disagrees(ClosedFormDisagreement::Iterate {
+        task: Identifier::new("b").unwrap(),
+        job: 0,
+        index: 0,
+    })
+}
+
+/// FR-248-AC-6: `PairFp` misses, and the schedulable neighbour's genuine
+/// outcome settled for it is `inconclusive`, never `proved`.
+#[test]
+#[trace("FR-248-AC-6")]
+fn a_substituted_schedulable_outcome_does_not_settle_proved() {
+    let package = pair_package();
+    let schedule = CheckedSchedule::from_checked(&package, &claim_key(&package, "PairFp")).unwrap();
+    let outcome = analysed(&pair(3));
+    assert!(matches!(outcome, ClosedFormOutcome::Schedulable(_)));
+    let settlement = schedule.settle(outcome, &Cancel::new());
+    assert!(
+        parity_of(settlement.value(), Category::Success),
+        "{:?}",
+        settlement.value()
+    );
+    assert_eq!(settlement.check(), Some(&chain_start_of_b()));
+}
+
+/// FR-248-AC-6, mirror: `PairOk` holds, and the neighbour's genuine miss
+/// settled for it is `inconclusive`, never `refuted`.
+#[test]
+#[trace("FR-248-AC-6")]
+fn a_substituted_miss_does_not_settle_refuted() {
+    let package = pair_package();
+    let schedule = CheckedSchedule::from_checked(&package, &claim_key(&package, "PairOk")).unwrap();
+    let outcome = analysed(&pair(4));
+    assert!(matches!(outcome, ClosedFormOutcome::Miss(_)));
+    let settlement = schedule.settle(outcome, &Cancel::new());
+    assert!(
+        parity_of(settlement.value(), Category::Violation),
+        "{:?}",
+        settlement.value()
+    );
+    assert_eq!(settlement.check(), Some(&chain_start_of_b()));
+}
+
+/// FR-248-AC-6: within one package, `PairOk`'s genuine outcome is settled
+/// for `PairFp` and the settlement names the claim the checker admitted, so
+/// the value cannot be attached to the other item.
+#[test]
+#[trace("FR-248-AC-6")]
+fn the_settlement_names_the_claim_the_checker_admitted() {
+    let package = pair_package();
+    let (ok, fp) = (claim_key(&package, "PairOk"), claim_key(&package, "PairFp"));
+    assert_ne!(ok, fp);
+    let for_fp = CheckedSchedule::from_checked(&package, &fp).unwrap();
+    let wrong = for_fp.settle(analysed(&pair(3)), &Cancel::new());
+    assert!(parity_of(wrong.value(), Category::Success));
+    assert_eq!(wrong.claim(), &fp);
+
+    let for_ok = CheckedSchedule::from_checked(&package, &ok).unwrap();
+    let right = for_ok.settle(analysed(&pair(3)), &Cancel::new());
+    assert!(matches!(
+        right.value(),
+        TerminalValue::Proved {
+            certification: Certification::Certified,
+            ..
+        }
+    ));
+    assert_eq!(right.claim(), &ok);
+}
+
+/// FR-248-AC-5: a claim occurrence the package does not hold is refused as
+/// unresolved, and an item whose claim the checker cannot admit settles
+/// `Failed` rather than over the producer's subject.
+#[test]
+#[trace("FR-248-AC-5")]
+fn an_occurrence_the_package_lacks_is_unresolved_and_its_item_fails() {
+    let package = pair_package();
+    let mut other = claim_key(&package, "PairFp");
+    other = filament_semantic_value::provenance::OccurrenceKey::new(
+        other.node().clone(),
+        filament_exact::Origin::new(filament_exact::Role::new("claim"), 99),
+    );
+    assert!(matches!(
+        CheckedSchedule::from_checked(&package, &other),
+        Err(CertificateRefusal::ClaimRootUnresolved)
+    ));
+
+    let item = super::subject_item(
+        fsl_foundation::RequestIndex::new(0),
+        pair(3),
+        CheckedSchedule::from_checked(&package, &other).ok(),
+        "PairFp".to_owned(),
+        "ms".to_owned(),
+        1_000,
+    );
+    let mut owner = owner(1 << 20);
+    let records = crate::analyze::analyze_items(
+        &crate::analyze::Engines::fsl().unwrap(),
+        vec![item],
+        &Cancel::new(),
+        Default::default(),
+        &mut owner,
+    )
+    .unwrap();
+    let value = records[0]
+        .terminal_holder()
+        .expect("a terminal record")
+        .value();
+    assert!(
+        matches!(value.native_value(), TerminalValue::Failed),
+        "{value:?}"
+    );
 }

@@ -165,6 +165,7 @@ const EVAL: &str = "pub mod simulation {
     pub mod model {
         pub struct ModelSystem;
         pub trait ModelLetters {}
+        pub struct ScheduleSubject;
     }
 }
 pub mod probabilistic {
@@ -1809,7 +1810,6 @@ const fn shared(row: &'static str, item: &'static str) -> Entry {
         rule: Rule::SharedSemantics,
         item,
         takes: "",
-        count: 1,
     }
 }
 
@@ -2112,10 +2112,6 @@ const S_1: &[ExceptionRow] = &[ExceptionRow {
 
 const S_1_KEY: Entry = shared("S-1", "fsl_eval::automaton::Key");
 const S_1_MONITOR: Entry = shared("S-1", "fsl_eval::automaton::Monitor");
-const S_1_MONITOR_TWICE: Entry = Entry {
-    count: 2,
-    ..S_1_MONITOR
-};
 const S_1_TRANSLATE: Entry = shared("S-1", "fsl_eval::automaton::translate");
 const S_1_NEW: Entry = shared("S-1", "fsl_eval::automaton::Monitor::new");
 const S_1_OTHER: Entry = shared("S-1", "fsl_eval::automaton::Monitor::other");
@@ -2275,7 +2271,7 @@ fn checker_code_in_the_probability_certificate_names_only_the_allowed_s_1_functi
         producer,
     );
     let outcome = other.run(&Policy {
-        entries: &[S_1_MONITOR_TWICE, S_1_NEW, S_1_OTHER],
+        entries: &[S_1_MONITOR, S_1_NEW, S_1_OTHER],
         ..policy
     });
     assert_eq!(outcome.findings.len(), 1, "{}", outcome.report());
@@ -2296,7 +2292,7 @@ fn checker_code_in_the_probability_certificate_names_only_the_allowed_s_1_functi
     ));
 }
 
-#[trace("FR-1051-AC-7")]
+#[trace("FR-1051-AC-7", "FR-1051-AC-23")]
 #[test]
 fn an_entry_covers_its_finding_and_a_stale_entry_fails() {
     const ONE: &[Entry] = &[shared("S-3", "fsl_eval::probabilistic::step")];
@@ -2306,7 +2302,9 @@ fn an_entry_covers_its_finding_and_a_stale_entry_fails() {
         ..BARE
     };
     let fixture = Fixture::new();
-    fixture.checker("pub fn f() {\n    fsl_eval::probabilistic::step();\n}\n");
+    fixture.checker(
+        "pub fn f() {\n    fsl_eval::probabilistic::step();\n    fsl_eval::probabilistic::step();\n}\n",
+    );
     let covered = fixture.run(&policy);
     assert!(covered.passed(), "{}", covered.report());
     assert_eq!(covered.recorded, 1);
@@ -2323,82 +2321,6 @@ fn an_entry_covers_its_finding_and_a_stale_entry_fails() {
     assert_eq!(
         outcome.errors,
         ["stale entry: row S-3 fsl_eval::probabilistic::step  matches no finding"]
-    );
-}
-
-const fn counted(count: usize) -> Entry {
-    Entry {
-        count,
-        ..shared("S-3", "fsl_eval::probabilistic::step")
-    }
-}
-
-#[trace("FR-1051-AC-23")]
-#[test]
-fn a_call_site_count_that_rises_fails_naming_the_entry_and_both_counts() {
-    const ONE: &[Entry] = &[counted(1)];
-    let policy = Policy {
-        exceptions: SHARED_ROWS,
-        entries: ONE,
-        ..BARE
-    };
-    let fixture = Fixture::new();
-    fixture.checker("pub fn f() {\n    fsl_eval::probabilistic::step();\n}\n");
-    let held = fixture.run(&policy);
-    assert!(held.passed(), "{}", held.report());
-
-    fixture.checker(
-        "pub fn f() {\n    fsl_eval::probabilistic::step();\n    fsl_eval::probabilistic::step();\n}\n",
-    );
-    let outcome = fixture.run(&policy);
-    assert!(!outcome.passed(), "{}", outcome.report());
-    assert!(
-        has(
-            &outcome.findings,
-            "entry S-3 fsl_eval::probabilistic::step: 2 call sites, the recorded count is 1"
-        ),
-        "{}",
-        outcome.report()
-    );
-
-    // A count that falls but stays above zero fails until it is lowered.
-    const TWO: &[Entry] = &[counted(2)];
-    let recorded_two = Policy {
-        entries: TWO,
-        ..policy
-    };
-    fixture.checker("pub fn f() {\n    fsl_eval::probabilistic::step();\n}\n");
-    let fallen = fixture.run(&recorded_two);
-    assert!(
-        has(
-            &fallen.findings,
-            "entry S-3 fsl_eval::probabilistic::step: 1 call sites, the recorded count is 2"
-        ),
-        "{}",
-        fallen.report()
-    );
-    let lowered = fixture.run(&policy);
-    assert!(lowered.passed(), "{}", lowered.report());
-}
-
-#[trace("FR-1051-AC-23")]
-#[test]
-fn an_entry_with_a_count_of_zero_is_stale() {
-    const ZERO: &[Entry] = &[counted(0)];
-    let fixture = Fixture::new();
-    fixture.checker("pub fn f() {\n    fsl_eval::probabilistic::step();\n}\n");
-    let outcome = fixture.run(&Policy {
-        exceptions: SHARED_ROWS,
-        entries: ZERO,
-        ..BARE
-    });
-    assert!(
-        has(
-            &outcome.errors,
-            "stale entry: row S-3 fsl_eval::probabilistic::step has a call-site count of zero"
-        ),
-        "{}",
-        outcome.report()
     );
 }
 
@@ -2427,7 +2349,6 @@ fn wrong_data_is_named() {
             rule: Rule::ProducerCall,
             item: "fsl_eval::probabilistic::step",
             takes: "",
-            count: 1,
         },
         shared("S-14", "fsl_eval::planned::item"),
         Entry {
@@ -2435,7 +2356,6 @@ fn wrong_data_is_named() {
             rule: Rule::ProducerObject,
             item: "fsl_eval::probabilistic::step",
             takes: "ModelSystem",
-            count: 1,
         },
     ];
     const ROWS: &[ExceptionRow] = &[
@@ -2573,7 +2493,6 @@ fn settling_code_naming_an_undeclared_checker_function_fails() {
         rule: Rule::ProducerCall,
         item: "fsl_replay::certificate::derive_rank",
         takes: "",
-        count: 1,
     }];
     let outcome = fixture.run(&Policy {
         exceptions: ROWS,
@@ -3200,4 +3119,99 @@ fn r64_checks_the_real_cross_crate_request_for_producer_fields() {
         "{:?}",
         result.findings
     );
+}
+
+/// FR-248-AC-6: the schedule subject of EN-7 is a producer-built type, so a
+/// closed-form check entry taking it, or a type holding it, fails, and a
+/// checker subject that exposes it fails the subject guards.
+#[trace("FR-1051-AC-4")]
+#[test]
+fn a_closed_form_check_entry_taking_the_producer_schedule_subject_fails() {
+    let fixture = Fixture::new();
+    fixture.checker(
+        "use fsl_eval::simulation::model::ScheduleSubject;
+pub struct Request<'a> {
+    pub subject: &'a ScheduleSubject,
+}
+pub fn recompute(subject: &ScheduleSubject) {}
+pub fn settle(request: Request<'_>) {}
+",
+    );
+    let outcome = fixture.run(&Policy {
+        routes: &["R-45"],
+        check_entries: &[
+            ("fsl_replay::certificate::recompute", &["R-45"]),
+            ("fsl_replay::certificate::settle", &["R-45"]),
+        ],
+        ..BARE
+    });
+    let entry = "check entry fsl_replay::certificate";
+    assert_eq!(
+        outcome.findings,
+        [
+            format!("{entry}::recompute takes producer-built ScheduleSubject through subject"),
+            format!("{entry}::settle takes producer-built ScheduleSubject through request.subject"),
+        ]
+    );
+}
+
+/// FR-248-AC-6: `CheckedSchedule` holds its subject privately and returns
+/// none; a public holding field, or a method returning the subject, fails.
+#[trace("FR-1051-AC-4")]
+#[test]
+fn a_schedule_subject_holder_that_exposes_the_producer_subject_fails() {
+    const SCHEDULE: &[Subject] = &[Subject {
+        item: "fsl_replay::certificate::CheckedSchedule",
+        constructors: &[(
+            "fsl_replay::certificate::CheckedSchedule::from_checked",
+            &["R-45"],
+        )],
+    }];
+    let policy = Policy {
+        routes: &["R-45"],
+        subjects: SCHEDULE,
+        ..BARE
+    };
+    let source = |field: &str, extra: &str| {
+        format!(
+            "use fsl_eval::simulation::model::ScheduleSubject;
+pub struct CheckedSchedule {{
+    {field}subject: ScheduleSubject,
+}}
+impl CheckedSchedule {{
+    pub fn from_checked() -> CheckedSchedule {{ loop {{}} }}
+    pub fn recompute(&self, count: u32) -> u32 {{ count }}
+}}
+{extra}
+"
+        )
+    };
+    let clean = Fixture::new();
+    clean.checker(&source("", ""));
+    let outcome = clean.run(&policy);
+    assert!(outcome.passed(), "{}", outcome.report());
+
+    let cases = [
+        (
+            source("pub ", ""),
+            "field subject is visible outside its module",
+        ),
+        (
+            source(
+                "",
+                "impl CheckedSchedule { pub fn leak(&self) -> &ScheduleSubject { &self.subject } }",
+            ),
+            "fsl_replay::certificate::CheckedSchedule::leak takes or returns producer-built ScheduleSubject",
+        ),
+    ];
+    for (text, expected) in cases {
+        let fixture = Fixture::new();
+        fixture.checker(&text);
+        let outcome = fixture.run(&policy);
+        assert!(
+            any_line(&outcome.findings, expected),
+            "{expected}: {}",
+            outcome.report()
+        );
+    }
 }

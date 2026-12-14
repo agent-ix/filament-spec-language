@@ -361,7 +361,7 @@ pub(super) fn with_fixture_routes_and_unbound_subject_for(
     let input = PackageModelInput::of(
         &bare,
         documents.packages(),
-        source.model.simulation.normalization,
+        source.model.simulation.limits.normalization,
     )
     .expect("package model input");
     let mut package = documents.subject(compiled.checked(), protocol);

@@ -14,7 +14,9 @@ use num_integer::Integer as BigInteger;
 mod general;
 pub use general::decide_general_delay_long_run_mdp;
 mod fraction_helpers;
-use fraction_helpers::{enumerate_fraction_policies, zero_weight_end_component};
+#[cfg(test)]
+mod weighted_pair_tests;
+use fraction_helpers::enumerate_fraction_policies;
 mod proper_terminal;
 #[cfg(test)]
 mod restricted_scc_tests;
@@ -153,15 +155,6 @@ impl<'a> PolicyBudget<'a> {
     }
 }
 
-#[derive(Clone)]
-struct PolicyLimits<'a> {
-    objective: UnboundedObjective,
-    max_iterations: u64,
-    max_rational_bits: u64,
-    dense: Dense<'a>,
-    shared: Option<Budget>,
-}
-
 /// A finite exact value or positive infinity (FR-198).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExtRational {
@@ -236,12 +229,26 @@ pub struct LongRunResult {
     /// state whose optimum leaves its component takes the exit, and the rest of
     /// the component heads for it.
     pub policy: Option<Vec<Option<usize>>>,
-    /// Over every scheduler, the action each component state takes to realise
-    /// its own component's value inside it (the policy its gain–bias pair
-    /// belongs to); absent for workloads.
+    /// Component proof actions over every scheduler; absent for workloads.
+    /// A mixed weighted MEC uses a positive-denominator attaining policy for
+    /// its primary pair. The separate `policy` attains the combined values.
     pub component_policy: Option<Vec<Option<usize>>>,
-    /// Gain–bias equations per recurrent component.
+    /// Gain–bias equations per recurrent component, with the positive ratio
+    /// in a mixed weighted MEC. Its combined result is in `components`.
     pub gain_bias: Vec<GainBias>,
+    /// One scalar unweighted pair and attaining subcomponent per mixed MEC.
+    pub zero_weight: Vec<ZeroWeightResult>,
+}
+
+/// Candidate numerical zero-subcomponent evidence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ZeroWeightResult {
+    /// The complete parent maximal end component.
+    pub component: Vec<ProbStateId>,
+    /// Its extremal zero-subcomponent ratio and the union of their biases.
+    pub gain_bias: GainBias,
+    /// Original graph action indices on exactly one attaining subcomponent.
+    pub policy: Vec<(ProbStateId, usize)>,
 }
 
 /// Exact long-run value for one bottom component or maximal end component.
@@ -993,6 +1000,7 @@ fn decide_expected_reward_using_budget(
     Ok(result)
 }
 
+#[implements("FR-198-AC-2")]
 fn expected_reward(
     product: &ProbProduct,
     target: &[bool],
@@ -1066,13 +1074,11 @@ fn expected_reward(
         target,
         &infinite,
         reward,
-        PolicyLimits {
-            objective,
-            max_iterations: limits.max_policy_iterations,
-            max_rational_bits: limits.max_rational_bits,
-            dense: Dense::new(limits, cancel),
-            shared: shared_budget.cloned(),
-        },
+        objective,
+        shared_budget.map_or_else(
+            || PolicyBudget::new(limits, cancel),
+            |budget| PolicyBudget::with_shared(limits, cancel, budget),
+        ),
         initial_policy,
     )?;
     Ok(UnboundedResult {
@@ -1314,6 +1320,7 @@ pub fn decide_long_run_workload(
         policy: None,
         component_policy: None,
         gain_bias,
+        zero_weight: Vec::new(),
     })
 }
 
@@ -1443,10 +1450,21 @@ fn long_run_mdp(
     if mecs.is_empty() && product.decided.is_empty() {
         return Err(UnboundedError::InvalidState);
     }
+    let policy_bytes = predicate
+        .len()
+        .checked_mul(std::mem::size_of::<Option<usize>>())
+        .and_then(|bytes| bytes.checked_mul(2))
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(UnboundedError::MaxWorkingBytes)?;
+    if policy_bytes > limits.document.storage_bytes {
+        return Err(UnboundedError::MaxWorkingBytes);
+    }
     let mut selected_policy = vec![None; predicate.len()];
+    let mut proof_policy = vec![None; predicate.len()];
     let mut components = Vec::new();
     let mut gain_bias = Vec::new();
     let mut zero_elapsed = Vec::new();
+    let mut zero_weight = Vec::new();
     for component in mecs {
         let optimized = optimize_mec_fraction_with_budget(
             &graph,
@@ -1468,10 +1486,55 @@ fn long_run_mdp(
         };
         for state in &component {
             selected_policy[*state] = component_policy[*state];
+            proof_policy[*state] = component_policy[*state];
+        }
+        let mut combined = rho.clone();
+        if matches!(weight, FractionWeight::Reward(_)) {
+            if let Some(pair) = fraction_helpers::zero_pair(
+                &graph,
+                &component,
+                predicate,
+                weight,
+                objective,
+                control,
+                meter,
+                shared_budget,
+            )? {
+                let zero_attains = match objective {
+                    UnboundedObjective::Min => pair.gain_bias.gain <= combined,
+                    UnboundedObjective::Max => pair.gain_bias.gain >= combined,
+                };
+                if zero_attains {
+                    combined = pair.gain_bias.gain.clone();
+                    let mut ends = Vec::new();
+                    for (state, action) in &pair.policy {
+                        ends.push(state.index());
+                        selected_policy[state.index()] = Some(*action);
+                    }
+                    route_within_component_with_work(
+                        &graph,
+                        &component,
+                        &ends,
+                        &mut selected_policy,
+                        &mut || charge_refinement_work(meter, cancel),
+                    )?;
+                } else {
+                    fraction_helpers::route_positive_attainer(
+                        &graph,
+                        &component,
+                        &component_policy,
+                        &mut selected_policy,
+                        weight,
+                        control,
+                        meter,
+                    )?;
+                }
+                zero_weight.push(pair);
+            }
         }
         components.push(ComponentValue {
             states: component.iter().copied().map(ProbStateId).collect(),
-            rho: rho.clone(),
+            rho: combined,
         });
         gain_bias.push(GainBias {
             gain: rho,
@@ -1501,8 +1564,9 @@ fn long_run_mdp(
         components,
         values: values.into_iter().map(ExtRational::Finite).collect(),
         policy: Some(policy),
-        component_policy: Some(selected_policy),
+        component_policy: Some(proof_policy),
         gain_bias,
+        zero_weight,
     })
 }
 
@@ -1799,9 +1863,7 @@ impl<'a> Graph<'a> {
     /// A numerical view of independently decided physical outcomes. Original
     /// source actions remain in the product for law and continuation checks.
     #[implements("FR-204-AC-44", "FR-924-AC-10")]
-    pub fn with_absorbing_decisions(
-        product: &'a ProbProduct,
-    ) -> Result<Self, UnboundedError> {
+    pub fn with_absorbing_decisions(product: &'a ProbProduct) -> Result<Self, UnboundedError> {
         Self::build(product, &[], true)
     }
 
@@ -2233,13 +2295,15 @@ pub(super) fn policy_iteration(
     }
 }
 
+#[implements("FR-198-AC-2")]
 fn policy_iteration_reward(
     graph: &Graph<'_>,
     fixed: &[Option<Rational>],
     target: &[bool],
     infinite: &[bool],
     reward: &str,
-    limits: PolicyLimits<'_>,
+    objective: UnboundedObjective,
+    limits: PolicyBudget<'_>,
     mut policy: Vec<Option<usize>>,
 ) -> Result<RewardPolicySolution, UnboundedError> {
     let count = graph.product.states.len();
@@ -2285,7 +2349,7 @@ fn policy_iteration_reward(
                     }
                 }
                 let ordering = compare_ext_rational(&value, &best_value);
-                let better = match limits.objective {
+                let better = match objective {
                     UnboundedObjective::Min => ordering.is_lt(),
                     UnboundedObjective::Max => ordering.is_gt(),
                 };
@@ -2967,10 +3031,7 @@ pub fn maximal_end_components_from_with_meter(
     })
 }
 
-pub fn charge_refinement_work(
-    meter: &mut Meter,
-    cancel: &Cancel,
-) -> Result<(), UnboundedError> {
+pub fn charge_refinement_work(meter: &mut Meter, cancel: &Cancel) -> Result<(), UnboundedError> {
     if cancel.poll() {
         if let Some(cause) = cancel.tripped() {
             return Err(UnboundedError::Cancelled(cause));
@@ -3336,34 +3397,20 @@ pub(super) fn optimize_mec_fraction_with_budget(
             // A mixed zero/positive reward objective additionally uses
             // FR-411's recurrent fallback classification. It is not the
             // elapsed objective's positive-progress linear functional.
-            let linear = match linear_weight {
-                FractionWeight::Reward(_) => !zero_weight_end_component(
-                    graph,
-                    component,
-                    &internal,
-                    linear_weight,
-                    limits,
-                    cancel,
-                    meter,
-                )?,
-                _ => true,
-            };
-            if linear
-                && !fraction_bias_holds(
-                    graph,
-                    component,
-                    predicate,
-                    &internal,
-                    &candidate.rho,
-                    &bias,
-                    &candidate.choices,
-                    objective,
-                    linear_weight,
-                    limits,
-                    cancel,
-                    meter,
-                )?
-            {
+            if !fraction_bias_holds(
+                graph,
+                component,
+                predicate,
+                &internal,
+                &candidate.rho,
+                &bias,
+                &candidate.choices,
+                objective,
+                linear_weight,
+                limits,
+                cancel,
+                meter,
+            )? {
                 let (policy, bias, rounds) = fraction_bias(
                     graph,
                     component,
@@ -3377,6 +3424,11 @@ pub(super) fn optimize_mec_fraction_with_budget(
                     examined.saturating_add(rounds),
                     linear_weight,
                 )?;
+                let mut policy = policy;
+                for state in &candidate.recurrent {
+                    charge_refinement_work(meter, cancel)?;
+                    policy[*state] = candidate.choices[*state];
+                }
                 return Ok((candidate.rho.clone(), policy, bias, rounds));
             }
             return Ok((
@@ -3541,7 +3593,9 @@ fn tight_elapsed_policy(
 /// constant. A Bellman solution exists for a finite communicating MDP. The
 /// face fixing one tight action per state therefore contains a vertex. We
 /// enumerate its possible independent active rows, solve exactly, and check
-/// every inequality and one equality at every state before returning it.
+/// every inequality before returning it. Without an independently attaining
+/// weighted policy, require one equality at every state. Weighted transient
+/// actions need not be tight: their finite prefix does not change the ratio.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-199-AC-2", "FR-199-AC-6", "FR-204-AC-41")]
 #[implements("FR-203-AC-29", "FR-204-AC-45")]

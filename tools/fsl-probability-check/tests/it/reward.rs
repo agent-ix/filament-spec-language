@@ -959,7 +959,6 @@ fn cancellation_inside_qualified_reward_evaluation_stops_and_old_actions_still_w
     let simulation = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(checked.package()),
         packages: &packages,
-        normalization: limits.model,
         snapshots: &snapshots,
         initial: vec![document],
         universes: vec![PopulationUniverse {
@@ -969,12 +968,15 @@ fn cancellation_inside_qualified_reward_evaluation_stops_and_old_actions_still_w
             },
             keys: vec!["m".to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.model,
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100_000,
+            },
+            meter: fsl_replay::AccountingLimits::default().0,
+            emit: limits.package.emit(),
         },
-        meter: fsl_replay::AccountingLimits::default().0,
-        emit: limits.package.emit(),
     };
     let system = ModelSystem::new(simulation.clone()).unwrap();
     let initial = system.try_initial().expect("initial states").remove(0);

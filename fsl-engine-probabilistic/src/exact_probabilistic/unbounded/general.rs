@@ -167,5 +167,6 @@ pub fn decide_general_delay_long_run_mdp(
         policy: Some(policy),
         component_policy: Some(core_policy),
         gain_bias,
+        zero_weight: Vec::new(),
     })
 }

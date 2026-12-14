@@ -276,8 +276,8 @@ pub(super) fn run(
     let limits = caller.monitor_limits();
     let monitor_limits = ProtocolMonitorLimits {
         retained_positions: limits.retained_positions,
-        observation_input_bytes: limits.observation.document_bytes,
-        accounting: limits.accounting,
+        observation_input_bytes: limits.clause.observation.document_bytes,
+        accounting: limits.clause.accounting,
     };
     let routed = RoutedItems {
         certification: None,
@@ -289,6 +289,7 @@ pub(super) fn run(
         deadline_ms: None,
         invocation: None,
         source_observation: None,
+        request: Vec::new(),
     };
     let name = protocol.name.clone();
     let read = admitted_analysis_read(package, selections, packages, &routed.limits);

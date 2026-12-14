@@ -358,21 +358,23 @@ impl World {
     pub(crate) fn subject(&self, keys: &[&str], meter: ScalarLimits) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
-                emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
                 packages: &self.documents.packages,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes: vec![PopulationUniverse {
                     population: self.extra.model.key(self.extra.model.population),
                     keys: keys.iter().map(|key| (*key).to_owned()).collect(),
                 }],
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    meter: meter,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter,
             },
             proof_bounds: Vec::new(),
         }
@@ -567,11 +569,20 @@ impl World {
             },
         )
         .unwrap_or_else(|error| panic!("the original checked graph package emits: {error:?}"));
-        let package_provision = fsl_package_base::PackageProvision::new(
-            fsl_package_base::AnalysisEmission::Complete(emission.clone()),
-            fsl_package::provide_closure(&self.package, fsl_package::EmitLimits::fixture())
-                .expect("the fixture dependency closure emits"),
-        );
+        let package_provision = fsl_package::provide_package(
+            &self.package,
+            &temporal_clock_selections,
+            fsl_package::EmitLimits::fixture(),
+            &filament_exact::Cancel::new(),
+        )
+        .expect("the fixture package provision emits under its clock selections");
+        match &package_provision.emission {
+            fsl_package_base::AnalysisEmission::Complete(_) => {}
+            fsl_package_base::AnalysisEmission::GraphOnly { refusal, .. }
+            | fsl_package_base::AnalysisEmission::Refused(refusal) => {
+                panic!("the fixture root package emits completely: {refusal:?}")
+            }
+        }
         let wire = ReplayRequestWire {
             certificate: None,
             package: fsl_replay::ReplayPackage::read(

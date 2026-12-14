@@ -822,9 +822,9 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
     let item = claim_identity(world.claim("P95")).unwrap();
     let limits = fsl_replay::ProbabilitySourceLimits {
         spine: fsl_replay::spine::SpineLimits::default(),
-        observation: simulation.observation,
-        expansion: simulation.expansion,
-        scalar: simulation.meter,
+        observation: simulation.limits.observation,
+        expansion: simulation.limits.expansion,
+        scalar: simulation.limits.meter,
         document: fsl_replay::ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 8_000_000,
@@ -2436,7 +2436,7 @@ fn valid_mean_bounds_on_the_threshold_and_wrong_bound_roles_are_rejected() {
     }
 }
 
-#[trace("FR-1043-AC-2", "FR-1043-AC-7", "FR-202-AC-10")]
+#[trace("FR-1043-AC-2", "FR-1043-AC-7", "FR-202-AC-10", "FR-202-AC-50")]
 #[test]
 fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_posts() {
     let claims = claim(

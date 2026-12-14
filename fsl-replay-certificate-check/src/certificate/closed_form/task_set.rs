@@ -14,8 +14,8 @@ use filament_exact::{Identifier, Rational};
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
-use fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis;
 use fsl_foundation::QualifiedName;
+use fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis;
 
 use fsl_replay_base::certificate::closed_form::task_set::vocabulary;
 pub use vocabulary::{
@@ -99,7 +99,7 @@ pub fn refusal_cause(refusal: &TaskSetRefusal) -> &'static str {
 
 /// Admit `tasks` as the task set `name`.
 #[implements("FR-246-AC-2")]
-pub fn admit_task_set(
+pub(crate) fn admit_task_set(
     name: QualifiedName,
     tasks: Vec<ClosedFormTask>,
 ) -> Result<TaskSet, TaskSetRefusal> {
@@ -158,7 +158,7 @@ fn check_task(task: &ClosedFormTask) -> Result<(), TaskSetRefusal> {
 
 /// Admit `claim` over `task_set`, checking the analysis preconditions.
 #[implements("FR-246-AC-2")]
-pub fn admit_schedule_subject(
+pub(crate) fn admit_schedule_subject(
     task_set: TaskSet,
     claim: ClosedFormScheduleClaim,
 ) -> Result<ScheduleSubject, TaskSetRefusal> {
@@ -205,7 +205,7 @@ pub fn admit_schedule_subject(
 
 /// The closed-form analysis the claim names (RT-7).
 #[implements("FR-248-AC-1", "FR-248-AC-3")]
-pub fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
+pub(crate) fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
     match subject.claim() {
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => ClosedFormAnalysis::EdfQpa,
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => ClosedFormAnalysis::AmcRtb,
@@ -216,7 +216,7 @@ pub fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
 
 /// The tasks a fixed-priority or AMC analysis visits, highest priority first.
 #[implements("FR-248-AC-1")]
-pub fn by_priority(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
+pub(crate) fn by_priority(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
     let mut tasks: Vec<&ClosedFormTask> = subject.task_set().tasks().iter().collect();
     tasks.sort_by_key(|task| task.priority);
     tasks
@@ -224,7 +224,7 @@ pub fn by_priority(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
 
 /// The tasks of higher priority than `task`.
 #[implements("FR-248-AC-1")]
-pub fn higher_priority<'a>(
+pub(crate) fn higher_priority<'a>(
     subject: &'a ScheduleSubject,
     task: &'a ClosedFormTask,
 ) -> impl Iterator<Item = &'a ClosedFormTask> {
@@ -238,7 +238,7 @@ pub fn higher_priority<'a>(
 /// The bound a task's response time is held to: the claim's `d` for the
 /// task a response claim names, the task's deadline otherwise.
 #[implements("FR-248-AC-1")]
-pub fn bound<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> &'a Rational {
+pub(crate) fn bound<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> &'a Rational {
     match subject.claim() {
         ClosedFormScheduleClaim::Response { task: named, bound } if *named == task.name => bound,
         ClosedFormScheduleClaim::Response { .. } | ClosedFormScheduleClaim::Schedulable(_) => {
@@ -249,7 +249,7 @@ pub fn bound<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> &'a 
 
 /// The tasks the claim's fixed-priority analysis covers, in analysis order.
 #[implements("FR-248-AC-1")]
-pub fn analysed(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
+pub(crate) fn analysed(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
     match subject.claim() {
         ClosedFormScheduleClaim::Response { task, .. } => {
             subject.task_set().task(task).into_iter().collect()
@@ -276,4 +276,127 @@ fn check_priorities(task_set: &TaskSet) -> Result<(), TaskSetRefusal> {
         seen.push((priority, &task.name));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::Integer;
+    use ix_trace_rs::trace;
+
+    fn n(value: i64) -> Rational {
+        Rational::from_integer(Integer::from(value))
+    }
+
+    fn id(name: &str) -> Identifier {
+        Identifier::new(name).expect("an identifier")
+    }
+
+    fn set_name() -> QualifiedName {
+        QualifiedName::new(vec![id("Set")]).expect("one segment")
+    }
+
+    fn task(name: &str, wcet: i64, period: i64, priority: Option<u64>) -> ClosedFormTask {
+        ClosedFormTask {
+            name: id(name),
+            arrival: Arrival::Periodic { period: n(period) },
+            deadline: n(period),
+            wcet: Wcet::Single(n(wcet)),
+            priority,
+            criticality: Criticality::Lo,
+            jitter: n(0),
+            blocking: n(0),
+        }
+    }
+
+    const FIXED: ClosedFormScheduleClaim =
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority);
+
+    #[trace("FR-246-AC-2")]
+    #[test]
+    fn an_empty_task_set_is_refused() {
+        assert!(matches!(
+            admit_task_set(set_name(), Vec::new()),
+            Err(TaskSetRefusal::Empty { .. })
+        ));
+    }
+
+    #[trace("FR-246-AC-2")]
+    #[test]
+    fn a_duplicate_task_is_refused() {
+        let tasks = vec![task("a", 1, 4, Some(1)), task("a", 1, 6, Some(2))];
+        assert!(matches!(
+            admit_task_set(set_name(), tasks),
+            Err(TaskSetRefusal::DuplicateTask { .. })
+        ));
+    }
+
+    #[trace("FR-246-AC-2")]
+    #[test]
+    fn a_non_positive_time_is_refused() {
+        let zero_period = vec![task("a", 1, 0, Some(1))];
+        assert!(matches!(
+            admit_task_set(set_name(), zero_period),
+            Err(TaskSetRefusal::NotPositive {
+                member: TimeMember::Period,
+                ..
+            })
+        ));
+        let zero_wcet = vec![task("a", 0, 4, Some(1))];
+        assert!(matches!(
+            admit_task_set(set_name(), zero_wcet),
+            Err(TaskSetRefusal::NotPositive {
+                member: TimeMember::Wcet,
+                ..
+            })
+        ));
+    }
+
+    #[trace("FR-246-AC-2")]
+    #[test]
+    fn a_fixed_priority_claim_needs_distinct_stated_priorities() {
+        let missing = admit_task_set(
+            set_name(),
+            vec![task("a", 1, 4, Some(1)), task("b", 1, 6, None)],
+        )
+        .expect("the set itself is admitted");
+        assert!(matches!(
+            admit_schedule_subject(missing, FIXED),
+            Err(TaskSetRefusal::MissingPriority { .. })
+        ));
+        let clash = admit_task_set(
+            set_name(),
+            vec![task("a", 1, 4, Some(1)), task("b", 1, 6, Some(1))],
+        )
+        .expect("the set itself is admitted");
+        assert!(matches!(
+            admit_schedule_subject(clash, FIXED),
+            Err(TaskSetRefusal::PriorityClash { priority: 1, .. })
+        ));
+    }
+
+    #[trace("FR-246-AC-2")]
+    #[test]
+    fn a_response_claim_names_a_task_of_the_set() {
+        let set = admit_task_set(set_name(), vec![task("a", 1, 4, Some(1))])
+            .expect("an admitted task set");
+        assert!(matches!(
+            admit_schedule_subject(
+                set.clone(),
+                ClosedFormScheduleClaim::Response {
+                    task: id("ghost"),
+                    bound: n(4),
+                }
+            ),
+            Err(TaskSetRefusal::UnknownTask { .. })
+        ));
+        assert!(admit_schedule_subject(
+            set,
+            ClosedFormScheduleClaim::Response {
+                task: id("a"),
+                bound: n(4),
+            }
+        )
+        .is_ok());
+    }
 }

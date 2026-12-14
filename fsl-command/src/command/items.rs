@@ -590,7 +590,7 @@ pub(super) fn run_bytes(
                             fsl_foundation::budget::OutputAdmissionLimits {
                                 work_units: request.accounting.work_units,
                                 output_bytes: fsl_package_base::internal::emit_limit_values(
-                                    &super::overrides::item_limits(overrides).emit,
+                                    &super::overrides::item_limits(overrides).subject.emit,
                                 )
                                 .0,
                             },

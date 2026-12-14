@@ -1711,7 +1711,7 @@ fn an_undefined_or_exhausted_predicate_is_never_read_as_false() {
     let at = at_join(&system, &reached, &[("a", Completed)]);
     assert!(join_step(&reached, at).is_some());
     let mut tight = case.subject("P");
-    tight.model.simulation.meter = filament_exact::ScalarLimits {
+    tight.model.simulation.limits.meter = filament_exact::ScalarLimits {
         work_units: 100,
         ..crate::counter::UNLIMITED
     };

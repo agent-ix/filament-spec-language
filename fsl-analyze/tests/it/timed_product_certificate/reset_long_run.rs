@@ -1085,7 +1085,7 @@ fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str
     let original = request(world, name);
     let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
         &original.limits,
-        original.subject.simulation.meter,
+        original.subject.simulation.limits.meter,
     );
     let mut restricted = fsl_replay::read_reset_long_run_probability_certificate(
         &serde_json::to_vec(&reference).unwrap(),
@@ -1670,7 +1670,7 @@ fn original_guard_and_action_evaluations_share_work_and_cancellation() {
     let system = world.system();
     for guard in [true, false] {
         let cancel = Cancel::new();
-        let warm_scope = filament_exact::WorkScope::new(world.request().meter);
+        let warm_scope = filament_exact::WorkScope::new(world.request().limits.meter);
         let warm = system
             .scoped_probability_worker(warm_scope.clone(), &cancel)
             .expect("worker");
@@ -1697,7 +1697,7 @@ fn original_guard_and_action_evaluations_share_work_and_cancellation() {
             cost > 0,
             "original evaluation, not only graph/key work, spends the shared scope"
         );
-        let mut accounting = world.request().meter;
+        let mut accounting = world.request().limits.meter;
         accounting.work_units = before.saturating_add(cost.saturating_mul(2));
         let scope = filament_exact::WorkScope::new(accounting);
         let worker = system
@@ -1811,7 +1811,7 @@ fn mismatched_source_metadata_precedes_scoped_worker_evaluation() {
         &claim("Upper", "on origin", "<= rational(3, 4)"),
     );
     let system = world.system();
-    let mut small = world.request().meter;
+    let mut small = world.request().limits.meter;
     small.work_units = 32;
     let factory_scope = filament_exact::WorkScope::new(small);
     assert!(

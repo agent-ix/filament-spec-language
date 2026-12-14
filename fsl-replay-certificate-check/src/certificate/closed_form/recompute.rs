@@ -138,7 +138,7 @@ type Checked<T> = Result<T, Halt>;
 /// layer-6 entry `check_closed_form` reads `subject` from the recompiled
 /// package; this is its recomputation.
 #[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3")]
-pub fn recompute(
+pub(crate) fn recompute(
     subject: &ScheduleSubject,
     outcome: &ClosedFormOutcome,
     cancel: &Cancel,

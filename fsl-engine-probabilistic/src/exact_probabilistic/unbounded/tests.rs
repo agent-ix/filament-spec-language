@@ -2146,3 +2146,72 @@ fn long_run_cancellation_reports_the_first_cause() {
         Err(UnboundedError::Cancelled(CancelCause::Requested))
     );
 }
+
+#[trace("FR-199-AC-6")]
+#[test]
+fn weighted_actual_scheduler_routes_past_a_slack_zero_class_to_its_positive_attainer() {
+    for zero_tie in [false, true] {
+        let mut edges = vec![
+            choice_edge(0, 0, one(), 0),
+            choice_edge(0, 1, one(), 1),
+            choice_edge(1, 1, one(), 0),
+            choice_edge(1, 0, one(), 1),
+            choice_edge(1, 0, one(), 2),
+        ];
+        for (edge, weight) in edges.iter_mut().zip([1_i64, 1, 0, 2, 1]) {
+            edge.rewards = vec![(
+                filament_exact::Identifier::new("R").unwrap(),
+                Value::Integer(weight.into()),
+            )];
+        }
+        if zero_tie {
+            let mut edge = choice_edge(0, 0, one(), 2);
+            edge.rewards = vec![(
+                filament_exact::Identifier::new("R").unwrap(),
+                Value::Integer(0_i64.into()),
+            )];
+            edges.insert(2, edge);
+        }
+        let mut product = graph(ProductKind::Mdp, edges);
+        product.initial = vec![(0, None, ProbStateId(1))];
+        let result = decide_long_run_mdp(
+            &product,
+            &[false, true],
+            Some("R"),
+            UnboundedObjective::Min,
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(result.values, vec![ExtRational::Finite(zero()); 2]);
+        assert_eq!(result.component_policy.as_ref().unwrap()[1], Some(0),
+        "the proof policy may retain the slack zero class; routing belongs to the actual scheduler");
+        let source = Graph::new(&product).unwrap();
+        let policy = result.policy.as_ref().unwrap();
+        let mut induced = product.clone();
+        induced.kind = ProductKind::Dtmc;
+        induced.edges = source
+            .choices
+            .iter()
+            .enumerate()
+            .flat_map(|(state, choices)| {
+                choices[policy[state].unwrap()]
+                    .edges
+                    .iter()
+                    .map(|edge| (**edge).clone())
+            })
+            .collect();
+        let actual = decide_long_run_workload(
+            &induced,
+            &[false, true],
+            Some("R"),
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            actual.values, result.values,
+            "the emitted scheduler must attain the computed optimum at every state"
+        );
+    }
+}

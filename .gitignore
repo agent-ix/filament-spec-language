@@ -12,3 +12,5 @@ target-*/
 /.cargo/Cargo.lock.pre-local
 __pycache__/
 *.pyc
+mutants.out/
+mutants.out.old/

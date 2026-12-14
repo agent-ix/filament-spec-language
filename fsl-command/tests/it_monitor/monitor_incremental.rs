@@ -6,11 +6,6 @@
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
-use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::progress::{
-    ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
-};
-use fsl_foundation::{Source, SourceIdentity};
 use fsl_analyze::monitor::{
     MonitorClause, MonitorLimits, MonitorRefusal, MonitorVerdict, DEFAULT_RETAINED_POSITIONS,
 };
@@ -18,6 +13,11 @@ use fsl_analyze::monitor_session::{
     MonitorObservation, MonitorOpen, MonitorPosition, MonitorSession, MonitorStamp, MonitorState,
     MonitorTraceKind,
 };
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::progress::{
+    ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
+};
+use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
     self, run_package_temporal, DependencyInput, PackageAuthentication, PackageTemporalRequest,
@@ -31,6 +31,7 @@ use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
 
+mod limit_views;
 mod timed;
 
 const PATH: &str = "monitor-incremental.native";
@@ -178,10 +179,13 @@ fn world_source(source: &str) -> World {
 
 fn limits(retained_positions: u64) -> MonitorLimits {
     MonitorLimits {
-        observation: ObservationLimits::default(),
-        normalization: ModelNormalizationLimits::default(),
-        accounting: UNLIMITED,
-        max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+        clause: fsl_replay::spine::CarriedClauseLimits {
+            observation: ObservationLimits::default(),
+            model: ModelNormalizationLimits::default(),
+            accounting: UNLIMITED,
+            max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+            covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+        },
         retained_positions,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
     }
@@ -901,7 +905,7 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
             stamped_levels(&levels, progress(2))
         };
         let mut budget = limits(100);
-        budget.max_window_values = 2;
+        budget.clause.max_window_values = 2;
         let outcome = monitor(
             world.unit.package(),
             &MonitorRequest {
@@ -953,7 +957,7 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
             };
             assert_eq!(decoded.category(), "incomplete");
         }
-        budget.max_window_values = 3;
+        budget.clause.max_window_values = 3;
         let outcome = monitor(
             world.unit.package(),
             &MonitorRequest {
@@ -3072,7 +3076,10 @@ fn each_call_reports_its_own_usage_and_is_charged_its_own_limit() {
                 temporal_selections: &world.selections,
             },
             &MonitorLimits {
-                accounting,
+                clause: fsl_replay::spine::CarriedClauseLimits {
+                    accounting,
+                    ..limits(DEFAULT_RETAINED_POSITIONS).clause
+                },
                 ..limits(DEFAULT_RETAINED_POSITIONS)
             },
             &cancel,

@@ -25,7 +25,7 @@ fn mean(window: u64) -> prob_world::Model {
 fn settle_under(world: &World, work_units: u64) -> fsl_analyze::analyze::AnalyzeRecord {
     let engines = Engines::fsl().unwrap();
     let mut request = world.request("Up", ModelCheckLimits::default());
-    request.subject.simulation.meter.work_units = work_units;
+    request.subject.simulation.limits.meter.work_units = work_units;
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );

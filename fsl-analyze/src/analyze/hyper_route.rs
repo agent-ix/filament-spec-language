@@ -37,7 +37,7 @@ pub(super) fn search_parameters(
     constraint: Option<&str>,
 ) {
     super::accounting::update(accounting, |core| {
-        core.set_limit("max_candidates", simulation.expansion.max_candidates)?;
+        core.set_limit("max_candidates", simulation.limits.expansion.max_candidates)?;
         if let Some(constraint) = constraint.and_then(|name| simulation.input.constraint_node(name))
         {
             core.set_constraint(fsl_package::wire_id::structural_id(&constraint))?;
@@ -85,16 +85,18 @@ pub(super) fn hyper_item<'a>(
                     let simulation = ModelSimulationRequest {
                         input: input.clone(),
                         packages: binding.packages,
-                        normalization: limits.normalization,
                         snapshots: binding.snapshots,
                         initial: binding.initial.clone(),
                         universes: binding.universes.clone(),
-                        observation: limits.observation,
-                        expansion: ExpansionLimits {
-                            max_candidates: form.max_candidates,
+                        limits: fsl_eval::simulation::model::SubjectRunLimits {
+                            normalization: limits.subject.normalization,
+                            observation: limits.subject.observation,
+                            expansion: ExpansionLimits {
+                                max_candidates: form.max_candidates,
+                            },
+                            meter: limits.subject.meter,
+                            emit: limits.subject.emit,
                         },
-                        meter: limits.accounting,
-                        emit: limits.emit,
                     };
                     // One system per alias, over its own model (FR-173 "Event-position
                     // form": a trace is read over its own model), and the system of each
@@ -163,7 +165,7 @@ pub(super) fn hyper_item<'a>(
                             output_admission,
                         );
                     }
-                    let retained = limits.engines.item_budget(limits.accounting, cancel);
+                    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
                     search_parameters(
                         &mut accounting,
                         &simulation,
@@ -191,7 +193,7 @@ pub(super) fn hyper_item<'a>(
                             matcher: &matcher,
                             limits: form.limits,
                             max_depth: form.max_depth,
-                            meter: limits.accounting,
+                            meter: limits.subject.meter,
                             reductions: form.reductions.clone(),
                             retained: Some(&retained),
                         },
@@ -227,7 +229,7 @@ pub(super) fn hyper_item<'a>(
                             claim: replay_claim.clone(),
                             position_limit: crate::plan::MODEL_BASED_POSITIONS,
                         },
-                        meter: limits.accounting,
+                        meter: limits.subject.meter,
                     };
                     let settled = settle_hyper_check(
                         outcome,
@@ -245,7 +247,7 @@ pub(super) fn hyper_item<'a>(
                                         position_limit: crate::plan::MODEL_BASED_POSITIONS,
                                     },
                                     instance: payload.instance.clone(),
-                                    meter: limits.accounting,
+                                    meter: limits.subject.meter,
                                     max_witness_set: form.limits.max_witness_set,
                                     identity: form.limits.identity,
                                     max_states: u64::try_from(form.limits.limits.max_states)
@@ -362,7 +364,7 @@ fn single(
             limits: budgets,
             max_depth: form.max_depth,
             seed: form.seed,
-            meter: limits.accounting,
+            meter: limits.subject.meter,
         },
         output_owner,
         cancel,
@@ -392,7 +394,7 @@ fn single(
             },
             position_limit: crate::plan::MODEL_BASED_POSITIONS,
         },
-        meter: limits.accounting,
+        meter: limits.subject.meter,
     };
     let max_depth = match form.max_depth.map(u64::try_from).transpose() {
         Ok(depth) => depth,
@@ -677,16 +679,18 @@ fn run_relation(
     let simulation = ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits {
-            max_candidates: form.max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits {
+                max_candidates: form.max_candidates,
+            },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
-        meter: limits.accounting,
-        emit: limits.emit,
     };
     let subjects: Vec<_> = relation
         .aliases()
@@ -725,7 +729,7 @@ fn run_relation(
                         .collect(),
                     limits: form.limits,
                     max_depth: form.max_depth,
-                    meter: limits.accounting,
+                    meter: limits.subject.meter,
                 },
                 cancel,
                 Some(&mut accounting),
@@ -858,7 +862,7 @@ fn run_relation(
                 claim: relation.occurrence().clone(),
                 position_limit: crate::plan::MODEL_BASED_POSITIONS,
             },
-            meter: limits.accounting,
+            meter: limits.subject.meter,
         };
         let settled = fsl_replay::settle_model_relation_check(
             outcome,
@@ -876,7 +880,7 @@ fn run_relation(
                             position_limit: crate::plan::MODEL_BASED_POSITIONS,
                         },
                         instance: Vec::new(),
-                        meter: limits.accounting,
+                        meter: limits.subject.meter,
                         max_witness_set: form.limits.max_witness_set,
                         identity: form.limits.identity,
                         max_states: u64::try_from(form.limits.limits.max_states)
@@ -1060,7 +1064,7 @@ impl ReplayEnvelope<'_, '_> {
             self.package,
             &selections,
             self.cancel,
-            self.limits.emit,
+            self.limits.subject.emit,
         )
         .map_err(|_| fault("package-emission"))?;
         let fsl_package_base::AnalysisEmission::Complete(emission) = &package_provision.emission
@@ -1094,7 +1098,7 @@ impl ReplayEnvelope<'_, '_> {
             occurrence,
             node,
             Vec::<ProfileSelection>::new(),
-            self.limits.accounting,
+            self.limits.subject.meter,
             Vec::new(),
             fsl_foundation::BackendId::new(manifest::BACKEND_ID),
             document,
@@ -1112,7 +1116,7 @@ impl ReplayEnvelope<'_, '_> {
             obligation_identity: obligation,
             backend: manifest::BACKEND_ID.to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-            accounting_limits: self.limits.accounting,
+            accounting_limits: self.limits.subject.meter,
             stage_limits: self.limits.replay_stage_limits(),
             supplied_limits: None,
             object_environment: None,
