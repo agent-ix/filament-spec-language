@@ -41,7 +41,7 @@ use crate::certificate_rejection_support::state_locus;
 use crate::component_certificate::assert_written_rejection;
 use crate::counter::UNLIMITED;
 use crate::graph_world::{
-    config_kernel_world, config_kernel_world_over, config_version, config_world, config_world_over,
+    config_kernel_world, config_kernel_world_over, config_replayable_kernel_world, config_version, config_world, config_world_over,
     game_world, job_world, World, CAN_STILL_WIN, CONFIG_CONTRACT, DIVIDES, REACHES_THREE,
     REACHES_TWO,
 };
@@ -1789,7 +1789,7 @@ fn undefined_and_altered_count_certificates_never_settle_proved() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let world = config_kernel_world(DIVIDES, &[(0, 0)]);
+    let world = config_replayable_kernel_world("", DIVIDES, AB, &[vec![0, 0]]);
     let states = reachable(&world, AB).0;
     let va = |state: &ModelSimState| world.value(state, "a", "versionNumber");
     let ranks: BTreeMap<StateKey, u32> = states
@@ -2978,7 +2978,7 @@ fn a_sampled_witness_never_hides_an_undefined_refutation() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let world = config_kernel_world(&format!("{REACHES_TWO}{DIVIDES}"), &[(0, 0)]);
+    let world = config_replayable_kernel_world("", &format!("{REACHES_TWO}{DIVIDES}"), AB, &[vec![0, 0]]);
     let limits = ModelCheckLimits::default();
     let mut result = run(
         world.request(AB, vec![world.item("Divides")], limits),
@@ -3270,9 +3270,7 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
         assert!(
             matches!(
                 value.native_value(),
-                TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-                    DisagreementCause::Verdicts { .. }
-                ))
+                TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
             ),
             "{starts:?}: {value:?}"
         );
