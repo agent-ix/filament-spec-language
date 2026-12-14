@@ -781,7 +781,20 @@ enum ArenaNode {
 struct ArenaMember {
     name: Option<&'static str>,
     node: usize,
-    order_bytes: Option<Vec<u8>>,
+    order_bytes: Option<OrderBytes>,
+}
+enum OrderBytes {
+    Owned(Vec<u8>),
+    Prepared(Arc<CanonicalValue>),
+}
+impl std::ops::Deref for OrderBytes {
+    type Target = [u8];
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Prepared(value) => value.as_bytes(),
+        }
+    }
 }
 struct Frame {
     members: Vec<ArenaMember>,
@@ -818,6 +831,16 @@ impl<'s, 'a> Bounded<'s, 'a> {
         self.scope
             .canonical(|writer| write_arena(self.scope, &self.nodes, node, writer))
     }
+    fn order_bytes(&self, node: usize) -> Result<OrderBytes, ModelKeyError> {
+        if let Some(ArenaNode::Prepared(value)) = self.nodes.get(node) {
+            // Its opaque native owner already certifies the exact canonical
+            // bytes used by ordering. Borrow that immutable projection;
+            // comparisons below still charge every examined byte.
+            self.scope.work(1)?;
+            return Ok(OrderBytes::Prepared(Arc::clone(value)));
+        }
+        self.encode_node(node).map(OrderBytes::Owned)
+    }
     #[implements("FR-120-AC-42")]
     fn finish_bytes(&self) -> Result<Vec<u8>, ModelKeyError> {
         self.finish_bytes_using(OutputPurpose::Temporary)
@@ -841,7 +864,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
     #[implements("FR-226-AC-13")]
     fn push(&mut self, node: usize) -> Result<(), ModelKeyError> {
         let order_bytes = match self.stack.last().map(|frame| frame.order) {
-            Some(ArrayOrder::CanonicalBytes) => Some(self.encode_node(node)?),
+            Some(ArrayOrder::CanonicalBytes) => Some(self.order_bytes(node)?),
             Some(ArrayOrder::MapKeys) => {
                 let Some(ArenaNode::Object(members)) = self.nodes.get(node) else {
                     return Err(ModelKeyError::Unsupported("map entry shape"));
@@ -854,7 +877,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
                         break;
                     }
                 }
-                Some(self.encode_node(key.ok_or(ModelKeyError::Unsupported("map entry key"))?)?)
+                Some(self.order_bytes(key.ok_or(ModelKeyError::Unsupported("map entry key"))?)?)
             }
             _ => None,
         };
