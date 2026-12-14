@@ -263,6 +263,14 @@ carry the deterministic memoryless scheduler required by FR-200; replay
 SHALL reject a missing, extra, non-deterministic or non-memoryless scheduler.
 Other replay profiles retain their existing workload and scheduler rules.
 
+Over several admitted initial states the evidence SHALL name one of them, and
+replay SHALL root the entry at that state alone: the chain it rebuilds, the
+scheduler's coverage of that chain and the strict refutation comparison all
+start there. Evidence whose certificate does not hold at the named state, or
+whose named state meets the bound, yields no token, whatever the other
+initial states' values. This follows FR-203's aggregation across initial
+states, under a workload and over every scheduler alike.
+
 For a long-run certificate the entry SHALL run the independent FR-412
 `long-run` checker over the rebuilt chain, including complete bottom
 component coverage and each gain-bias equation, then apply the strict
@@ -726,6 +734,7 @@ timed enumerator.
 | FR-202-AC-46 | A repeatable operation (a `Service::call` that returns to its own state) gives the raw graph a reachable cycle. For `probability >= 1/2 [always holds(P)]` whose initial state does not satisfy `P`, and for `probability >= 1/2 [eventually holds(E)]` whose event cylinder from the initial state is empty (value 0), the subsystem refutation is the `lower` certificate on the absorbed initial state (accepting or rejecting union of AC-42), and the item settles `refuted` (exit code 10 on the example card). The path-set entry reports the cycle without a token, no path-set search runs, and the item is not refused, not `unsupported`/`not-yet-implemented` and not `Graph(Cycle)`. A ranked `lower` certificate over the same cyclic chain is accepted as AC-41 and AC-42 state. Only the fair-minimum profile (FR-1041) requires an acyclic graph: its ranking part over a cyclic graph is rejected `inconclusive`, `certificate-rejected` with rule `malformed` at `{"member": "ranking"}`, and the initial verdict is unchanged by that rejection. The path-set no-token behaviour of AC-21 and the acyclic admissions are unchanged. | Test (TC-3172) |
 | FR-202-AC-47 | A witness or undefined counterexample whose `binding` is not the claim's checked binding, or that names an `instance` for a claim with no `on each`, is refused and yields no token. This holds for every witness shape, the timed deadline witness included, and for replay over the source subject and over the package subject, of each claim the route reads. | Test (TC-637) |
 | FR-202-AC-48 | For a checked-subject `probability <= 1/2 [eventually holds(m.delivered)]` claim with two admitted initial states, the producer's evidence for one initial state whose replayed path-set mass exceeds `1/2` is reproduced from that initial state and settles `refuted`; the other initial state's paths are not combined into its witness. Evidence whose initial state and complete product key do not match any admitted initial state yields no token. Multiple claim bindings remain unsupported. This follows FR-203's maximum-across-initial-states aggregation for `<=`. | Test (TC-637) |
+| FR-202-AC-49 | Two admitted initial states with expected costs 40 and 10, in both orders, under a workload and over every scheduler: `expected total >= 15` is refuted by a witness naming the state of cost 10 and `<= 15` by one naming the state of cost 40, and each replays `refuted` from that state alone. The `<= 15` witness with its initial state and complete product key changed to the state of cost 10 yields no token and settles `inconclusive`. Long-run fractions 1/2 and 3/4 split by `>= 3/5` and `<= 3/5` behave the same way. | Test (TC-637) |
 
 ## Dependencies
 

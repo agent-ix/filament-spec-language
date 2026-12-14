@@ -6,7 +6,7 @@
 //! The arm decides a claim over a checked package's model by evaluating its
 //! form at every *case*: an initial state for the initial-state obligations,
 //! and a pre-state of the declared types for the others (FR-485 "Common
-//! premises"). The producer derives cases in `fsl-analyze`; this module independently
+//! premises"). The producer derives cases in `fsl-engine-arms`; this module independently
 //! checks each recorded case against the checked package:
 //!
 //! * [`select_contract`] reads the claim's form from its node and

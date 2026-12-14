@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-128 (ADR-018 CX-3, DL-5, UE-5, UE-6): [`replay_model_trace`], the
+//! FR-128 (ADR-018 CX-3, DL-5, UE-5, UE-6): `replay_model_trace`, the
 //! replay facade's entry for a finite-prefix model counterexample.
 //!
 //! It recompiles the request's package by FR-098's rules,
@@ -605,7 +605,7 @@ mod host_allocation_admission_tests {
     }
 }
 
-/// FR-850, FR-940: [`replay_model_trace`] over the package route. The replay
+/// FR-850, FR-940: `replay_model_trace` over the package route. The replay
 /// reads the request's package bytes and the handoff `supply`, never a source
 /// provision: the strict reader admits the bytes against the request's domain
 /// packages, the supply is attached to the `BarePackage`, the model system is
@@ -617,7 +617,7 @@ mod host_allocation_admission_tests {
 ///
 /// # Errors
 ///
-/// [`ReplayRefusal`] as [`replay_model_trace`] refuses, and a fault when the
+/// [`ReplayRefusal`] as `replay_model_trace` refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
 #[implements(
     "FR-1051-AC-4",
@@ -1260,7 +1260,7 @@ mod model_subject_selection_tests {
 /// directly. FR-621's caller also validates the exact retained declaration
 /// before selecting this entry. It independently re-executes the witness against a
 /// fresh model system built from that same immutable checked package. Ordinary
-/// wire replay continues through [`replay_model_trace`].
+/// wire replay continues through `replay_model_trace`.
 ///
 /// # Errors
 ///
@@ -3345,7 +3345,7 @@ pub struct ModelTraceRun {
     pub meter: Meter,
 }
 
-/// How [`crate::evaluate_model_trace`] ended.
+/// How `evaluate_model_trace` ended.
 #[derive(Debug)]
 pub enum ModelTraceEnd {
     /// The behaviour was re-executed and the clause evaluated.
@@ -3367,7 +3367,7 @@ pub struct BehaviourValuations {
     pub end: BehaviourValuationEnd,
 }
 
-/// How [`crate::behaviour_valuations`] ended.
+/// How `behaviour_valuations` ended.
 #[derive(Debug)]
 pub enum BehaviourValuationEnd {
     /// Every behaviour of every instance was read.

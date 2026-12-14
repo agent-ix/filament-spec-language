@@ -3,7 +3,7 @@
 //! CF-3, CF-6; FR-245).
 //!
 //! The checker recomputes every successor of every certificate node with
-//! this code, never with the zone engine's DBM in `fsl-analyze`. The two
+//! this code, never with the zone engine's DBM in `fsl-engine-kernel`. The two
 //! share no implementation: this module holds its own bound encoding, its
 //! own closure, its own operations and the aLU coverage test, so a fault in
 //! the engine's DBM cannot be masked by the same fault here. It is kept

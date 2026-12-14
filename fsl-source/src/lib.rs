@@ -5,14 +5,14 @@
 //! ADR-011 §2.1 I3: verify Quire's reported extraction against the original document
 //! and yield S0 bytes plus a document `SourceMap`. Quire retains Markdown, availability
 //! and schema ownership. This adapter never reaches the native compiler; the join lives
-//! in `fsl-replay`'s spine clause runner. Every dependency, `fsl-foundation` (layer F)
-//! and quire-rs among them, is behind this crate's `filament-extraction` feature. Without
-//! that feature the crate is empty.
+//! in `fsl-replay-spine` (`spine::clause_request`). Every dependency, `fsl-foundation`
+//! (layer F) and quire-rs among them, is behind this crate's `filament-extraction`
+//! feature. Without that feature the crate is empty.
 //!
-//! `fsl-replay` runs the extraction only through this crate. It also names quire-rs
-//! itself, for the result types its record reader and writer use (ADR-011 §6.1
-//! layer-6 row). quire-rs is also built transitively through FCD's
-//! `agent-ix-extraction-frontend` (`model::intake`).
+//! The replay crates run the extraction only through this crate. `fsl-replay-spine`
+//! also names quire-rs itself, for the result types its record reader and writer use
+//! (ADR-011 §6.1 layer-6 row). quire-rs is also built transitively through FCD's
+//! `agent-ix-extraction-frontend`, which `fsl-model-intake` depends on.
 
 #![cfg(feature = "filament-extraction")]
 

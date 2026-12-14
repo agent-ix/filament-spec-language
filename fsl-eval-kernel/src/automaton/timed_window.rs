@@ -32,8 +32,8 @@
 //! it with FR-242's timed claim automaton,
 //! [`TimedClaim`](crate::automaton::TimedClaim), instead.
 //!
-//! The zone search (EN-6, `fsl-analyze`) and the zone certificate checker
-//! (FR-245, `fsl-replay`) both build this one automaton, so the checker
+//! The zone search (EN-6, `fsl-engine-zone`) and the zone certificate checker
+//! (FR-245, `fsl-replay-certificate-check`) both build this one automaton, so the checker
 //! rebuilds what the search read (ADR-018 LA-5).
 
 use std::collections::BTreeMap;

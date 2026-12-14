@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! ADR-039 rank 2. Independent certificate checks, replay and request decoding.
+//! The independent certificate checks (FR-1051): zone, probability, state-graph,
+//! closed-form, plan and refinement certificates, recomputed with this crate's
+//! own code.
+//!
+//! Its checker files name no item of the producer crates (`fsl-engine-*`,
+//! `fsl-analyze`); `arch-lint trusted-base` enforces that rule file by file.
+//! The crate also decodes replay requests ([`request`]) and defines the hybrid
+//! provider interface `hybrid::HybridProvider`. It is ADR-039 rank 2 of the
+//! replay crates, and the `fsl-replay` facade re-exports the items consumers
+//! name.
 
 #![forbid(unsafe_code)]
 

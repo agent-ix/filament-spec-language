@@ -216,7 +216,7 @@ pub struct HyperCheckRequest<'a> {
     /// operation keys for this source clause.
     pub evaluator_clause: &'a filament_checked::model::hyper::CheckedHyperClause,
     /// One model subject per distinct alias, in the order of
-    /// [`CheckedHyperClause::aliases`]. Two variables of one alias range over
+    /// `CheckedHyperClause::aliases`. Two variables of one alias range over
     /// the same subject.
     pub subjects: Vec<ModelSubject<'a>>,
     /// The seam to the body's `holds` atoms.

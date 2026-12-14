@@ -2,7 +2,7 @@
 //! FR-166 and FR-168 Outputs (ADR-022 GV-1 to GV-7, GX-1): what EN-1
 //! decides for one state-graph item instance, and the evidence it carries.
 //!
-//! The engine is `fsl-analyze`'s; the core owns this vocabulary because the
+//! The engine is `fsl-engine-explicit`; the core owns this vocabulary because the
 //! settlement map and the replay of the evidence read it (ADR-029 CB-2).
 
 use ix_trace_rs::implements;

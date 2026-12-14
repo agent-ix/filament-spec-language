@@ -2,7 +2,7 @@
 //! The closed-form checker's recomputation (ADR-026 RT-7, FR-248): every
 //! fixpoint, iterate, utilization and demand point of an EN-7 outcome is
 //! recomputed here, in exact rationals, from the task set. The code is the
-//! checker's own and calls nothing of `fsl-analyze` (ADR-026 CF-6): it
+//! checker's own and calls nothing of `fsl-engine-zone` (ADR-026 CF-6): it
 //! verifies stated evidence step by step and never searches, so its work is
 //! linear in the evidence, except that a miss for a job `q > 0` also
 //! computes the completion of each earlier job.

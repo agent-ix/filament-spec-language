@@ -6,7 +6,7 @@
 //!
 //! This module is pure: the guards and invariants are the caller's, given as
 //! predicates on a region (a region decides each of them, the subject being
-//! diagonal-free). The checker writes its own chain in `fsl-replay`; the two
+//! diagonal-free). The checker writes its own chain in `fsl-replay-certificate-check`; the two
 //! share nothing but the wire type.
 
 use super::region::Region;

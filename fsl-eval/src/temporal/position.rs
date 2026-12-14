@@ -2,7 +2,7 @@
 //! ADR-014 TR-2: the position of a represented temporal trace, and its wire
 //! form `fsl_replay::TracePosition`, decimal ASCII with no leading zero.
 //!
-//! This crate sits below `fsl-replay`, so it owns the typed position and the
+//! This crate sits below the replay crates, so it owns the typed position and the
 //! decimal descriptor; wrapping the descriptor in `TracePosition` is the
 //! replay hook's step. Only the TemporalTrace evaluate hook decodes a
 //! descriptor (FR-327 "Positions").

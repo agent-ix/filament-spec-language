@@ -67,11 +67,11 @@ pub enum Operation {
 /// An item's result label. The FR-331 terminal labels come from a terminal
 /// record ([`ItemLabel::of`]) and never include `undefined`: an undefined
 /// claim evaluation is `refuted` with the `undefined-evaluation` cause
-/// ([`ItemCause::undefined_evaluation`]). `pending`, `indeterminate` and
+/// (`ItemCause::undefined_evaluation`). `pending`, `indeterminate` and
 /// `undefined` are the catalog's category labels (FR-286 "Monitor documents
 /// from clause runs"), written only on an item whose category is that
 /// category, which only a clause run gives
-/// ([`OutcomeItem::from_clause_run`]).
+/// (`OutcomeItem::from_clause_run`).
 #[derive(
     Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize, filament_canonical::FixedShape,
 )]

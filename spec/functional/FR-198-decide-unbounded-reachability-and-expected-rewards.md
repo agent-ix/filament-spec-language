@@ -44,7 +44,7 @@ no arithmetic, and the item is refuted by the scheduler that always waits.
 pub enum UnboundedResult {
     Exact { values: Vec<ExtRational>, policy: Option<Vec<(ProductKey, WitnessEntry)>> },   // UR-4
     Bounds { lower: Vec<Dyadic>, upper: Vec<Dyadic>, precision_bits: u32, sweeps: u64, policy: Option<Vec<(ProductKey, WitnessEntry)>> },
-    PrecisionBudget { lower: Dyadic, upper: Dyadic },
+    PrecisionBudget { lower: Vec<Dyadic>, upper: Vec<Dyadic> },   // per product state
     Stopped(ExactProbLimit),
 }
 pub enum ExtRational { Finite(Rational), PlusInfinity }
@@ -247,6 +247,14 @@ fairness set outside the derived TS-5 case;
   and no higher precision remains, so that the interval at
   `max_precision_bits` still contains the threshold, an end point equal to it
   included, EN-5 SHALL return `PrecisionBudget` with that interval.
+- Over several initial product states the interval iteration SHALL go on while
+  the interval at any of them contains the threshold, and `PrecisionBudget`
+  SHALL keep the ends of every state. The claim's interval EN-5 reports in
+  `Incomplete(PrecisionBudget{lower, upper})` is the least lower and least
+  upper end over the initial states for `>=`, and the greatest of each for
+  `<=`, as FR-203 aggregates initial states. It encloses the claim's value; it
+  lies wholly past the threshold when another initial state is the one that
+  straddles, and the claim stays incomplete.
 - A claim whose exact profile is not an
   [FR-1042](FR-1042-certify-value-bounds-with-lower-and-upper-certificates.md)
   base, such as a cyclic until or always claim, has no interval document;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-173 "Event-position form" (ADR-018 TP-2, CX-1; ADR-023 HM-2): the closed
 //! finite executions a trace variable of an event-position hyper clause ranges
-//! over, which `fsl-analyze`'s EN-1 decides the clause over and `fsl-replay`
-//! recomputes with the same code (ADR-018 LA-2).
+//! over, which `fsl-engine-explicit`'s EN-1 decides the clause over and
+//! `fsl-replay-certificate-check` recomputes with the same code (ADR-018 LA-2).
 //!
 //! A closed finite execution of a subject is a path from an initial state that
 //! ends at a terminal state, or that covers the body's ADR-014 TR-4 horizon:

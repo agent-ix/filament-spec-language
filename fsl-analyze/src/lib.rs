@@ -1,25 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
 
-//! `fsl-analyze`: the ADR-011 §6.1 layer **A** crate (ADR-011 §7.3 X-12,
-//! ADR-029 CB-3) -- the in-process analysis engines, above the qualified
-//! core. Nothing in layers K to 6, R or tool depends on it.
+//! The `analyze` operation and the facade over the engine-family crates.
 //!
-//! [`analyze`] is the `analyze` operation (FR-281): it routes items to the
-//! engines below by their manifests and settles each result.
+//! [`analyze`] is the `analyze` operation (FR-281): it routes each item to the
+//! engine family that advertises it in its manifest, adapts the item and
+//! settles each result.
 //!
-//! [`zone_check`] holds the native zone engine EN-6's difference-bound
-//! matrices (ADR-026 EZ-2, FR-238). The zone certificate checker in
-//! `fsl-replay` keeps its own DBM code and never calls this one (ADR-026
-//! CF-6).
+//! The engines are in their own crates, and this crate re-exports their public
+//! modules at their established paths:
 //!
-//! [`statistical`] holds EN-4, statistical model checking of probabilistic
-//! claims (ADR-024 ST-1, FR-189 to FR-191).
+//! - `fsl-engine-kernel`: claim families and the shared model-check kernel;
+//! - `fsl-engine-explicit`: EN-1 explicit-state model checking ([`model_check`]);
+//! - `fsl-engine-zone`: EN-6 zone search, EN-7 schedulability and task
+//!   admission ([`zone_check`], [`schedulability`], [`task_admission`]);
+//! - `fsl-engine-statistical`: EN-4 statistical model checking ([`statistical`]);
+//! - `fsl-engine-probabilistic`: EN-5's probabilistic product
+//!   ([`exact_probabilistic`]);
+//! - `fsl-engine-protocol`: protocol realization, replay and recording
+//!   ([`protocol_analysis`]);
+//! - `fsl-engine-plan`: FR-650 plan search ([`plan_search`]);
+//! - `fsl-engine-arms`: value-validity and operation-contract check arms
+//!   ([`contract_check`]);
+//! - `fsl-monitor`: the runtime monitor engine ([`monitor`]).
 //!
-//! [`exact_probabilistic`] holds EN-5's probabilistic product (FR-196).
+//! The independent certificate checks are in `fsl-replay-certificate-check`,
+//! which names no engine code (ADR-026 CF-6, FR-1051).
 //!
-//! [`schedulability`] holds EN-7, the closed-form schedulability engine
-//! (ADR-026 §12, FR-247).
+//! This is the ADR-011 §6.1 layer **A** crate (ADR-029 CB-3), above the
+//! qualified core. Nothing in layers K to 6, R or tool depends on it.
 
 #![forbid(unsafe_code)]
 

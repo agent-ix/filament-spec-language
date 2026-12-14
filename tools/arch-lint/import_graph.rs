@@ -33,15 +33,15 @@
 //!
 //! **`#[cfg(test)]` handling differs by which criterion is being checked
 //! (owner ruling, PR #282 review, post-rebase).**
-//! [`model_check_edges`] (TC-176/TC-262) does not evaluate `#[cfg]`
+//! `model_check_edges` (TC-176/TC-262) does not evaluate `#[cfg]`
 //! attributes at all: a `#[cfg(test)]`-gated `use` is scanned the same as an
 //! unconditional one, which only ever makes the scan *stricter* than a build
-//! would be, and is deliberate. [`check_layer_edges`] (TC-175/AC-6), by contrast,
+//! would be, and is deliberate. `check_layer_edges` (TC-175/AC-6), by contrast,
 //! excludes `#[cfg(test)]`-gated imports and items on purpose: AC-6's bound
 //! constrains `check`'s *shipped* dependency graph, and a test-only import is
 //! not part of it.
 //!
-//! **FR-068-AC-6's layer rule ([`check_layer_edges`]).** `check`'s shipped
+//! **FR-068-AC-6's layer rule (`check_layer_edges`).** `check`'s shipped
 //! imports are bounded by module and layer, not by item: any item of a
 //! permitted module is allowed, and the number imported is never checked.
 //! This covers every shipped `use` item at any depth, every inline
@@ -734,7 +734,7 @@ fn walk_rs_files_recursive(dir: &Path, workspace_root: &Path, out: &mut Vec<Stri
 
 /// One inline path found in shipped (non-`#[cfg(test)]`) code: either rooted
 /// at `crate`, `super` or `self`, or of two or more segments (whose first
-/// segment may be a `use`-bound alias, resolved in [`check_layer_edges`]).
+/// segment may be a `use`-bound alias, resolved in `check_layer_edges`).
 struct InlinePath {
     line: usize,
     segments: Vec<String>,

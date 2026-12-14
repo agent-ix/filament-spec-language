@@ -63,7 +63,7 @@ pub(crate) use causes::{
     ScalarIdentityMismatch, Unresolved,
 };
 
-/// Why [`replay`](super::replay) settled no verdict. Each variant is one ADR-013 O-26
+/// Why `replay` settled no verdict. Each variant is one ADR-013 O-26
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
@@ -358,7 +358,7 @@ pub enum ReplayRefusal {
     /// input, the original cancellation, a failed reservation or an
     /// unrepresentable size, with the phase context (a helper-ceiling stop
     /// settles `inconclusive`/`NoValue` instead, see
-    /// [`ReplayResult::pre_call_limit`]). No evaluation ran.
+    /// `ReplayResult::pre_call_limit`). No evaluation ran.
     #[error("supplied-value {phase} stopped before the call: {cause:?}", phase = .0.context.phase.as_str(), cause = .0.cause)]
     Supplied(Box<SuppliedStop>),
     /// FR-277: the supplied-value walk reached a helper family FSV has not
@@ -366,7 +366,7 @@ pub enum ReplayRefusal {
     /// limit, a cancellation, storage and capacity.
     #[error("supplied-value {phase} reached the unqualified {family:?} helper", phase = .0.context.phase.as_str(), family = .0.family)]
     UnsupportedHelper(Box<UnsupportedHelperStop>),
-    /// The caller's [`Cancel`] stopped the evaluation (ADR-029 LC-3): no
+    /// The caller's [`Cancel`](filament_exact::Cancel) stopped the evaluation (ADR-029 LC-3): no
     /// value and no verdict.
     #[error("the replay was cancelled: {0:?}")]
     Cancelled(CancelCause),
@@ -384,7 +384,7 @@ pub enum ReplayRefusal {
         package: LibraryName,
     },
     /// FR-357: the selected function's declared result is `Boolean`, so its
-    /// claim is a predicate's, replayed by [`replay`](super::replay), not a value-parity
+    /// claim is a predicate's, replayed by `replay`, not a value-parity
     /// claim. Refused before the call, from the declaration alone.
     #[error(
         "the selected function {selection} of package {package} is a predicate: its declared result is Boolean, so it has no value-parity replay",

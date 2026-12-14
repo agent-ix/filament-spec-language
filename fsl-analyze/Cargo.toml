@@ -5,7 +5,7 @@ publish = false
 edition = "2021"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
-description = "ADR-011 §6.1 layer A: in-process analysis engines, including retained graphs, generic products and zone difference-bound matrices."
+description = "The analyze operation and the facade over the fsl-engine-* engine-family crates and fsl-monitor."
 
 # ADR-011 §6.1 layer A may depend on "6, 5, 4, 3, R, F, SV, K". The graph
 # engine uses layer 5's existing transition seam and foundation identities.

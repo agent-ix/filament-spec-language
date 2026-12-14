@@ -2,7 +2,7 @@
 //! The one writer of the scheduler-control part of a task-product state key.
 //!
 //! The concrete task-search key ([`super::TaskProductSystem::state_key`]) and
-//! FSpec FR-418's symbolic node key `s` (`fsl-replay`'s `TaskProductKey`) both
+//! FSpec FR-418's symbolic node key `s` (`fsl-engine-zone`'s `TaskProductKey`) both
 //! write their scheduler control through [`write_task_control`], so the two
 //! encodings share one grammar. Text after the source key and the source
 //! clock fields is:

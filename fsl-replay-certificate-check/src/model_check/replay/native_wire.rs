@@ -160,7 +160,7 @@ fn first_difference(supplied: &Json, written: &Json) -> String {
 }
 
 /// FR-237-AC-15: replay a model-arm counterexample document over the checked
-/// item's native model subject, as [`replay_model_trace`] replays the typed
+/// item's native model subject, as `replay_model_trace` replays the typed
 /// payload.
 ///
 /// `item` is the item's occurrence key: the claim of an authored clause, or
@@ -175,7 +175,7 @@ fn first_difference(supplied: &Json, written: &Json) -> String {
 ///
 /// # Errors
 ///
-/// [`ReplayRefusal`] as [`replay_model_trace`] refuses a model counterexample.
+/// [`ReplayRefusal`] as `replay_model_trace` refuses a model counterexample.
 #[implements("FR-237-AC-15")]
 #[implements("FSpec-FR-331-AC-87")]
 pub fn replay_model_wire(
@@ -551,21 +551,21 @@ impl WireRun<'_> {
 }
 
 /// FR-217-AC-11: replay a protocol counterexample document over the checked
-/// item's native protocol subject, as [`replay_protocol_trace_with_temporal_selections`] replays the
+/// item's native protocol subject, as `replay_protocol_trace_with_temporal_selections` replays the
 /// typed payload.
 ///
 /// A protocol transition identity is not decodable from the wire, so each step
 /// is found among the subject's own successors by its written transition,
 /// send record and post-state key. The fairness set, blocked threads and
 /// `over` reference are the subject's own. The re-established trace is
-/// written back with [`protocol_temporal_wire`](crate::protocol_temporal_wire)
+/// written back with `protocol_temporal_wire`
 /// under the caller's subject, and any member that differs from the supplied
 /// document, the document's subject included, refuses
 /// [`ModelTraceRefusal::NativeWire`] at its pointer.
 ///
 /// # Errors
 ///
-/// [`ReplayRefusal`] as [`replay_protocol_trace_with_temporal_selections`] refuses a counterexample.
+/// [`ReplayRefusal`] as `replay_protocol_trace_with_temporal_selections` refuses a counterexample.
 #[implements("FR-217-AC-11")]
 pub fn replay_protocol_wire(
     source: &CheckedItemSource<'_>,

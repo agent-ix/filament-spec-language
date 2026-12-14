@@ -723,10 +723,13 @@ struct Context<'a> {
     meter: filament_exact::Meter,
     storage: u64,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    /// Compare the initial value strictly against the failing side of the bound.
-    refutation: bool,
+    /// The initial state a witness names, in the counterexample role: the
+    /// chain starts there, and its value is compared strictly against the
+    /// failing side of the bound.
+    witness_root: Option<ProbabilityProductKey>,
     /// The chain is the one a scheduler witness induces over every scheduler.
     scheduled: bool,
+    work_scope: Option<&'a filament_exact::WorkScope>,
     #[cfg(feature = "test-support")]
     observe: Option<&'a mut dyn FnMut(LongRunProbabilityPhase)>,
 }
@@ -738,8 +741,9 @@ impl<'a> Context<'a> {
             meter: limits.accounting_meter(cancel),
             storage: 0,
             identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
-            refutation: false,
+            witness_root: None,
             scheduled: false,
+            work_scope: None,
             #[cfg(feature = "test-support")]
             observe: None,
         }
@@ -1218,6 +1222,7 @@ pub(super) fn check(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let mut cx = Context::new(limits, cancel);
     cx.meter = limits.accounting_meter_in_scope(cancel, work);
+    cx.work_scope = work;
     check_with_context(system, claims, item, bytes, &mut cx)
 }
 
@@ -1230,19 +1235,21 @@ pub(super) fn check(
 /// be empty.
 #[implements("FR-203-AC-32")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-202-AC-49")]
 pub(in crate::probability_certificate) fn check_refutation(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
     item: &ObligationIdentity,
     bytes: &[u8],
     scheduler: &[(ProbabilityProductKey, LongRunPolicyChoice)],
+    witness_root: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     work: Option<&filament_exact::WorkScope>,
 ) -> Result<LongRunRefutation, ProbabilityDocumentError> {
     let mut cx = Context::new(limits, cancel);
     cx.meter = limits.accounting_meter_in_scope(cancel, work);
-    cx.refutation = true;
+    cx.witness_root = Some(witness_root.clone());
     check_scheduled(system, claims, item, bytes, scheduler, &mut cx)
 }
 
@@ -1300,6 +1307,7 @@ pub(crate) fn check_long_run_probability_certificate_with_identity(
     check_with_context(system, claims, item, bytes, &mut cx)
 }
 
+#[implements("FR-203-AC-25")]
 fn check_with_context(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1308,7 +1316,16 @@ fn check_with_context(
     cx: &mut Context<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     match check_scheduled(system, claims, item, bytes, &[], cx)? {
-        LongRunRefutation::Checked(check) => Ok(*check),
+        LongRunRefutation::Checked(check) => {
+            if matches!(&*check, ExactProbabilityCertificateCheck::Accepted(_)) {
+                let roots = super::super::initial_roots::model_roots(
+                    system, claims, item, cx.limits, cx.cancel, cx.work_scope,
+                )?;
+                super::super::initial_roots::retain_checked(*check, roots, &[])
+            } else {
+                Ok(*check)
+            }
+        }
         LongRunRefutation::SchedulerRefused => Err(ProbabilityDocumentError::Unsupported),
     }
 }
@@ -1570,6 +1587,7 @@ fn has_unfair_bottom(
     Ok(false)
 }
 
+#[implements("FR-202-AC-49")]
 fn check_scheduled(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1592,7 +1610,7 @@ fn check_scheduled(
     if &document.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let subject = subject(system, claims, item, cx)?;
+    let mut subject = subject(system, claims, item, cx)?;
     if decoded.weight != subject.weight || document.optimization != subject.optimization {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
@@ -1624,7 +1642,7 @@ fn check_scheduled(
     {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
-    if !workload && !cx.refutation {
+    if !workload && cx.witness_root.is_none() {
         return check_mdp(system, &document, &subject, cx).map(|mut check| {
             if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
                 accepted.document = Some(bytes.into());
@@ -1635,7 +1653,10 @@ fn check_scheduled(
     if !workload && !policy_matches_scheduler(&document, scheduler) {
         return Ok(checked(malformed_member("policy")));
     }
-    let scheduler_weights = if !workload && subject.weight.is_some() && cx.refutation {
+    if let Some(root) = &cx.witness_root {
+        super::refutation::root_at(&mut subject.graph, root)?;
+    }
+    let scheduler_weights = if !workload && subject.weight.is_some() && cx.witness_root.is_some() {
         Some(scheduler_weights(
             &subject.graph,
             &subject.action_weights,
@@ -1747,6 +1768,7 @@ fn scheduler_weights(
     Ok(weights)
 }
 
+#[implements("FR-202-AC-49")]
 fn check_graph(
     graph: &CheckerGraph,
     document: &LongRunProbabilityDocument,
@@ -2010,7 +2032,7 @@ fn check_graph(
         Bound::AtLeast(v) | Bound::AtMost(v) => v,
     };
     check_scalar(threshold, cx.limits)?;
-    let on_side = if cx.refutation {
+    let on_side = if cx.witness_root.is_some() {
         match bound {
             Bound::AtLeast(v) => *initial < v,
             Bound::AtMost(v) => *initial > v,
