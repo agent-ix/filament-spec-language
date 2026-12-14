@@ -255,3 +255,112 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
         }
     }
 }
+
+#[trace("FR-125-AC-13", "FR-125-AC-23", "FR-245-AC-18")]
+#[test]
+fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
+    use serde_json::json;
+    let mut doc: serde_json::Value = serde_json::from_slice(&document(&[], &[])).unwrap();
+    let mut derived = doc["types"][1].clone();
+    derived["identity"] = json!("ix://test/timed/DerivedCall");
+    derived["displayName"] = json!("DerivedCall");
+    derived["supertypes"] = json!(["ix://test/timed/Call"]);
+    derived["fields"] = json!([]);
+    doc["types"].as_array_mut().unwrap().push(derived);
+    let mut population = doc["populations"][0].clone();
+    population["identity"] = json!("ix://test/timed/derived_calls");
+    population["displayName"] = json!("derived_calls");
+    population["members"] = json!(["ix://test/timed/DerivedCall"]);
+    doc["populations"].as_array_mut().unwrap().push(population);
+    let mut world = crate::timed_world::world(
+        &serde_json::to_vec(&doc).unwrap(),
+        INFINITE,
+        &format!("{DENSE}possible PO using v over (c: M::Call) {{ c.phase = 0 }}\n"),
+    );
+    let mut snapshot: serde_json::Value =
+        serde_json::from_slice(world.documents.snapshots.values().next().unwrap()).unwrap();
+    let mut second = snapshot["populations"][0].clone();
+    second["population"] = json!("ix://test/timed/derived_calls");
+    second["objects"][0]["type"] = json!("ix://test/timed/DerivedCall");
+    snapshot["populations"].as_array_mut().unwrap().push(second);
+    let bytes = serde_json::to_vec(&snapshot).unwrap();
+    let reference = fsl_semantics::model::observation::document_reference(&bytes).unwrap();
+    world.initial = vec![reference.clone()];
+    world.documents.snapshots.clear();
+    world.documents.snapshots.insert(reference, bytes);
+    let original = graph_world();
+    let mut certificate = fsl_replay::read_stored_certificate(&proved(claim(
+        &original,
+        ZoneCheckLimits::default(),
+        &Cancel::new(),
+    )))
+    .unwrap();
+    let graph_claim = &world.package.checked().state_graph_claims()[0];
+    certificate.obligation.kind =
+        ObligationKind::StateGraphAuthored(graph_claim.occurrence().unwrap().clone());
+    certificate.admitted = None;
+    let over = original.reference("c");
+    for (bounded, empty) in [(true, false), (false, false), (true, true), (false, true)] {
+        let mut simulation = world.request();
+        if bounded {
+            simulation
+                .universes
+                .push(fsl_eval::simulation::model::PopulationUniverse {
+                    population: filament_checked::key::DeclarationKey {
+                        package: "test/timed".to_owned(),
+                        node: "ix://test/timed/derived_calls".to_owned(),
+                    },
+                    keys: vec!["c".to_owned()],
+                });
+        }
+        if empty {
+            simulation.initial.clear();
+        }
+        let result = fsl_replay::check_state_graph_certificate(
+            ZoneCertificateRequest {
+                subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
+                package_provision: Ok(None),
+                model: "M",
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: CertifiedItem::StateGraph {
+                    claim: graph_claim,
+                    over: Some(&over),
+                },
+            },
+            &certificate.obligation,
+            &certificate,
+            CertificateCheckLimits::default(),
+            &Cancel::new(),
+        );
+        if !bounded {
+            assert!(
+                matches!(result, Err(ZoneCertificateRefusal::TimedSubject(ref error))
+                if matches!(error.as_ref(), fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_)))),
+                "{result:?}"
+            );
+        } else if empty {
+            assert!(
+                matches!(
+                    result,
+                    Err(ZoneCertificateRefusal::Vacuous(
+                        TimedVacuity::NoInitialState
+                    ))
+                ),
+                "{result:?}"
+            );
+        } else {
+            let Err(ZoneCertificateRefusal::TimedSubject(error)) = result else {
+                panic!("native conflicting identity: {result:?}");
+            };
+            let fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(
+                fsl_eval::simulation::NotSimulated::ConflictingIdentity(conflict),
+            ) = *error
+            else {
+                panic!("the original conflict is retained: {error:?}");
+            };
+            assert_eq!(conflict.key, "c");
+            assert_ne!(conflict.first_type, conflict.second_type);
+            assert!(conflict.first_type.contains("Call") && conflict.second_type.contains("Call"));
+        }
+    }
+}
