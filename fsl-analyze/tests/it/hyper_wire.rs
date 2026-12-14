@@ -10,6 +10,35 @@ use crate::hyper_world::{
     non_interference, opaque, request_files_over_starts, Vault, EQUAL_INPUTS, STARTS,
 };
 
+#[trace("FR-1051-AC-36", "FR-1052-AC-17")]
+#[test]
+fn closed_hyper_proof_is_uncertified_and_withheld_when_certification_is_required() {
+    let declaration = "hyper EventPosition using ep over behaviours (v: V::Vault) \
+        forall trace a of V { true }";
+    let (unit, model, snapshots) =
+        request_files_over_starts(Vault::Secure, false, &STARTS, declaration);
+    for required in [false, true] {
+        let ws = Workspace::new("closed-hyper-certification");
+        let path = request_over(
+            &ws,
+            &unit,
+            &model,
+            &snapshots,
+            json!({"items": [{"claim": "EventPosition"}], "require_certified": required}),
+        );
+        let run = analyze(&path);
+        let item = run.item(0);
+        if required {
+            assert_eq!(label(&item), "inconclusive", "{}", run.document());
+            assert_eq!(item["record"]["cause"]["kind"], "proof-not-certified");
+        } else {
+            assert_eq!(label(&item), "proved", "{}", run.document());
+            assert_eq!(item["record"]["certification"], "uncertified");
+        }
+        assert!(item["certificate"].is_null(), "{}", run.document());
+    }
+}
+
 /// FR-125-AC-21: a single-existential hyper claim with bounded but empty
 /// universes reports `NoInstance` rather than refusing the analysis.
 #[trace("TC-520", "TC-3219", "FR-125-AC-13", "FR-125-AC-21")]

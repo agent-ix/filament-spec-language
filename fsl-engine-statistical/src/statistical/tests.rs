@@ -2327,3 +2327,168 @@ fn zero_delay_cycles_stay_out_of_the_weighted_tally() {
     untimed.close(false);
     assert_eq!(untimed.cycles.count(), 1);
 }
+
+/// A clause meter with `work_units` of work and every other limit open.
+fn tail_meter(work_units: u64) -> Meter {
+    Meter::new(ScalarLimits {
+        integer_bits: u64::MAX,
+        decimal_digits: u64::MAX,
+        scale_expansion: u64::MAX,
+        text_input_bytes: u64::MAX,
+        text_scalars: u64::MAX,
+        normalized_scalars: u64::MAX,
+        unit_edges: u64::MAX,
+        value_occurrences: u64::MAX,
+        work_units,
+        result_units: u64::MAX,
+        projection_bytes: u64::MAX,
+    })
+}
+
+/// A handle that cancels itself with `cause` at its `at`-th poll,
+/// with the slot that holds the handle for its observer, cleared after the
+/// run so the observer's handle does not outlive the test.
+fn cancelled_at_charge(
+    at: u64,
+    cause: CancelCause,
+) -> (Cancel, std::sync::Arc<std::sync::Mutex<Option<Cancel>>>) {
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(None::<Cancel>));
+    let charges = std::sync::atomic::AtomicU64::new(0);
+    let observed = std::sync::Arc::clone(&slot);
+    let cancel = Cancel::observing(move || {
+        let charge = charges.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if charge == at {
+            if let Some(handle) = observed.lock().expect("the slot").as_ref() {
+                handle.cancel(cause);
+            }
+        }
+    });
+    *slot.lock().expect("the slot") = Some(cancel.clone());
+    (cancel, slot)
+}
+
+/// A live handle that counts every poll of it: the clause meter's charges
+/// and the engine's own cancellation checks.
+fn counting_cancel() -> (Cancel, std::sync::Arc<std::sync::atomic::AtomicU64>) {
+    let polls = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let counted = std::sync::Arc::clone(&polls);
+    let cancel = Cancel::observing(move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    (cancel, polls)
+}
+
+/// The polls at which the Clopper–Pearson tails of
+/// `clopper_pearson_selectable`'s claim over 231 holding samples begin: the
+/// first decision charge and the first interval charge. The tails are the
+/// run's last charges, so they start at the run's poll count less their
+/// own.
+fn tail_starts(
+    claim: &StatisticalClaim,
+    tests: &[TestSubject],
+    sampler: &DefinitionRef,
+) -> [u64; 2] {
+    let alpha = ratio(1, 100);
+    let beta = ratio(1, 100);
+    let (cancel, decision) = counting_cancel();
+    let mut meter = tail_meter(u64::MAX).with_cancel(cancel);
+    clopper_pearson_decision(claim.bound(), 231, 231, &alpha, &beta, &mut meter)
+        .expect("an open meter decides");
+    let (cancel, interval) = counting_cancel();
+    let mut meter = tail_meter(u64::MAX).with_cancel(cancel);
+    clopper_pearson_interval(231, 231, &alpha, &beta, &mut meter)
+        .expect("an open meter bounds the interval");
+    let (cancel, run) = counting_cancel();
+    let outcome = check_sampled(
+        request(claim, tests, StatisticalMethod::ClopperPearson, sampler),
+        &mut fixed(Ok(Sample::Event(true))),
+        &cancel,
+    )
+    .expect("a statistical outcome");
+    assert!(
+        matches!(outcome, StatisticalOutcome::Completed(_)),
+        "{outcome:?}"
+    );
+    let [decision, interval, run] =
+        [decision, interval, run].map(|polls| polls.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(
+        decision > 1 && interval > 1,
+        "each tail makes several charges"
+    );
+    [run - decision - interval + 1, run - interval + 1]
+}
+
+/// FSpec FR-408-AC-8, FR-192-AC-8: a caller cancellation that the clause
+/// meter sees at a Clopper–Pearson decision tail or interval tail, after
+/// the last sample, settles `cancelled` with its source, `requested` or
+/// `deadline`, never `limit-reached`, even though the meter reports the
+/// denial as a work-units stop and `check_sampled`'s work is unbounded.
+#[trace("FSpec-FR-408-AC-8", "FR-192-AC-8")]
+#[test]
+fn a_cancellation_at_a_clopper_pearson_tail_settles_cancelled() {
+    let claim = claim(
+        ClaimForm::Probability,
+        Comparison::AtLeast,
+        ratio(4, 5),
+        ratio(1, 10),
+    );
+    let sampler = sampler_ref();
+    let tests = one_test();
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        for at in tail_starts(&claim, &tests, &sampler) {
+            let (cancel, slot) = cancelled_at_charge(at, cause);
+            let mut always_holds = fixed(Ok(Sample::Event(true)));
+            let outcome = check_sampled(
+                request(&claim, &tests, StatisticalMethod::ClopperPearson, &sampler),
+                &mut always_holds,
+                &cancel,
+            )
+            .expect("a statistical outcome");
+            slot.lock().expect("the slot").take();
+            let StatisticalOutcome::Stopped { stop, .. } = outcome else {
+                panic!("expected Stopped at poll {at}, got {outcome:?}");
+            };
+            assert_fixed_stop(stop, StatisticalStop::Cancelled(cause));
+            assert_eq!(always_holds.calls, 231, "the tails follow the last sample");
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
+    }
+}
+
+/// FSpec FR-408-AC-8, FR-192-AC-8: with a live handle, a clause meter whose
+/// work runs out at a Clopper–Pearson tail stops the test on the meter's
+/// `work_units` budget.
+#[trace("FSpec-FR-408-AC-8", "FR-192-AC-8")]
+#[test]
+fn a_clopper_pearson_tail_beyond_the_meter_stops_on_its_work_units() {
+    let claim = claim(
+        ClaimForm::Probability,
+        Comparison::AtLeast,
+        ratio(4, 5),
+        ratio(1, 10),
+    );
+    let sampler = sampler_ref();
+    let tests = one_test();
+    let cancel = Cancel::new();
+    let mut always_holds = fixed(Ok(Sample::Event(true)));
+    let outcome = check_sampled_with_meter(
+        request(&claim, &tests, StatisticalMethod::ClopperPearson, &sampler),
+        &mut always_holds,
+        &cancel,
+        tail_meter(1_000).with_cancel(cancel.clone()),
+    )
+    .expect("a statistical outcome");
+    let StatisticalOutcome::Stopped { stop, .. } = outcome else {
+        panic!("expected Stopped, got {outcome:?}");
+    };
+    let StatisticalStop::Expansion(expansion) = stop else {
+        panic!("expected the meter's expansion stop, got {stop:?}");
+    };
+    assert_eq!(
+        expansion.limit,
+        Some(ExpansionLimit::EvaluationMeter(
+            filament_exact::LimitKind::WorkUnits
+        ))
+    );
+    assert_eq!(cancel.tripped(), None);
+}

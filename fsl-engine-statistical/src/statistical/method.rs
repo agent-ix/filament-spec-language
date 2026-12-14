@@ -3,9 +3,10 @@
 //! one test's `α'`, `β'` and the claim's `ι` (ADR-024 ST-4, ST-5, ST-9), in
 //! exact rationals with every rounding outward, toward undecided.
 
-use filament_exact::{Charge, ChargePoint, Integer, Meter, Rational};
+use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive, Zero};
@@ -17,8 +18,22 @@ const BINOMIAL_SCALE: InternalFault = InternalFault::new("statistical-binomial",
 const BINOMIAL_DENOMINATOR: InternalFault =
     InternalFault::new("statistical-binomial", "positive-denominator");
 const BINOMIAL_MODE: InternalFault = InternalFault::new("statistical-binomial", "mode-in-range");
-const BINOMIAL_METER: InternalFault =
-    InternalFault::new("statistical-binomial", "clause-meter-exhausted");
+
+/// Why an exact Clopper–Pearson tail computation stopped.
+#[derive(Debug)]
+pub(crate) enum TailStop {
+    /// The clause meter refused the next tail charge: a caller-raisable
+    /// budget, settled as that budget's limit (FSpec FR-408-AC-8).
+    Meter(Incomplete),
+    /// An invariant of the computation broke.
+    Fault(InternalFault),
+}
+
+impl From<InternalFault> for TailStop {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
+    }
+}
 
 /// Decide `bound` over the interval `[estimate − half_width, estimate +
 /// half_width]` (ADR-024 ST-4): a `>= θ` bound accepts when the interval
@@ -143,24 +158,25 @@ fn binomial_precision(n: u64) -> u64 {
 /// One outward-rounded binomial tail. The fixed-point weights are scaled
 /// relative to the largest term in the requested tail, which preserves
 /// relative precision even for a small tail.
+#[implements("FR-192-AC-8", "FSpec-FR-408-AC-8")]
 fn binomial_tail(
     k: u64,
     n: u64,
     p: &Rational,
     tail_kind: Tail,
     meter: &mut Meter,
-) -> Result<BinaryInterval, InternalFault> {
+) -> Result<BinaryInterval, TailStop> {
     if k > n {
-        return Err(BINOMIAL_MODE);
+        return Err(BINOMIAL_MODE.into());
     }
     meter
         .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(n.saturating_add(1))))
-        .map_err(|_| BINOMIAL_METER)?;
+        .map_err(TailStop::Meter)?;
     let scale = BigInt::one() << binomial_precision(n);
     let zero = int(0);
     let one = int(1);
     if *p < zero || *p > one {
-        return Err(BINOMIAL_DENOMINATOR);
+        return Err(BINOMIAL_DENOMINATOR.into());
     }
     if *p == zero {
         let probability = match tail_kind {
@@ -232,7 +248,7 @@ fn binomial_tail(
     }
 
     if total.lower <= BigInt::zero() {
-        return Err(BINOMIAL_SCALE);
+        return Err(BINOMIAL_SCALE.into());
     }
     let lower = (&selected.lower * &scale).div_floor(&total.upper);
     let upper = (&selected.upper * &scale)
@@ -260,6 +276,7 @@ impl BinaryInterval {
 /// The exact Clopper–Pearson decision for one binomial count. Only the
 /// outward upper tail bounds participate in the decision (ADR-024 ST-9,
 /// ST-11).
+#[implements("FR-189-AC-16")]
 pub(crate) fn clopper_pearson_decision(
     bound: &ClaimBound,
     held: u64,
@@ -267,7 +284,7 @@ pub(crate) fn clopper_pearson_decision(
     alpha: &Rational,
     beta: &Rational,
     meter: &mut Meter,
-) -> Result<Decision, InternalFault> {
+) -> Result<Decision, TailStop> {
     let lower = binomial_tail(held, samples, &bound.threshold, Tail::Lower, meter)?;
     let upper = binomial_tail(held, samples, &bound.threshold, Tail::Upper, meter)?;
     let (accepted, rejected) = match bound.comparison {
@@ -289,15 +306,16 @@ pub(crate) fn clopper_pearson_decision(
 /// The outward Clopper–Pearson interval found with 64 bisection steps
 /// (ADR-024 ST-11). The lower endpoint uses `β`; the upper endpoint uses
 /// `α`.
+#[implements("FR-189-AC-16")]
 pub(crate) fn clopper_pearson_interval(
     held: u64,
     samples: u64,
     alpha: &Rational,
     beta: &Rational,
     meter: &mut Meter,
-) -> Result<(Rational, Rational), InternalFault> {
+) -> Result<(Rational, Rational), TailStop> {
     if samples == 0 || held > samples {
-        return Err(BINOMIAL_MODE);
+        return Err(BINOMIAL_MODE.into());
     }
     let mut lower = int(0);
     let mut upper = int(1);
@@ -514,6 +532,28 @@ mod tests {
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 464);
         clopper_pearson_interval(219, 231, &alpha, &beta, &mut meter).expect("128 bisection tails");
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 30_160);
+    }
+
+    /// FSpec FR-408-AC-8: a tail the clause meter cannot pay stops on the
+    /// meter, naming its counter, rather than as a broken invariant.
+    #[trace("FSpec-FR-408-AC-8")]
+    #[test]
+    fn clopper_pearson_tail_beyond_the_meter_stops_on_the_meter() {
+        let alpha = ratio(1, 100);
+        let beta = ratio(1, 100);
+        let mut meter = meter(30_159);
+        let bound = ClaimBound {
+            comparison: Comparison::AtLeast,
+            threshold: ratio(9, 10),
+        };
+        clopper_pearson_decision(&bound, 219, 231, &alpha, &beta, &mut meter)
+            .expect("two N+1 tails");
+        match clopper_pearson_interval(219, 231, &alpha, &beta, &mut meter) {
+            Err(TailStop::Meter(incomplete)) => {
+                assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
+            }
+            other => panic!("expected a meter stop, got {other:?}"),
+        }
     }
 
     /// FR-189-AC-16: the outward 64-step interval brackets the published

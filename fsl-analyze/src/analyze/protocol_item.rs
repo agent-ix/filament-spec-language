@@ -33,7 +33,7 @@ use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 
 use super::clause_item::{
-    clause_name, replay_wire, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
+    clause_name, replay_wire_over, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
     WireParts, CLAUSE_TRANSCRIPT,
 };
 use super::derived_item::NoLetters;
@@ -220,6 +220,7 @@ pub(super) fn has_non_atomic_access(
 #[implements("FR-071-AC-34", "FR-941-AC-8")]
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
+#[implements("FR-621-AC-31")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -412,6 +413,7 @@ pub(super) fn protocol_clause_item<'a>(
                     invocation: invocation.as_ref(),
                     source_observation: source_observation.as_ref(),
                 };
+                let unavailable = UnavailableEmission::default();
                 let replay = |payload: &TemporalCounterexample<ProtocolTransition>, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
                     replay_protocol(
                         &inputs,
@@ -421,6 +423,7 @@ pub(super) fn protocol_clause_item<'a>(
                         (&claim, model_subject_occurrence.as_ref()),
                         payload,
                         output_owner,
+                        &unavailable,
                     )
                 };
                 let Some(certificate) = crate::model_check::protocol_certificate_request(
@@ -463,6 +466,10 @@ pub(super) fn protocol_clause_item<'a>(
                     output_owner,
                     cancel,
                 )
+                .map(|report| match unavailable.take() {
+                    Some(refusal) => EngineReport::Refused(Refusal::UnavailableEmission(refusal)),
+                    None => report,
+                })
             },
         )
         .claimed(anchored)
@@ -477,6 +484,35 @@ fn claim_for(node: Option<&CheckedTemporalClauseNode>, claim: &OccurrenceKey) ->
     )
 }
 
+/// The emission refusal a protocol item's replay met, if any.
+type UnavailableEmission = std::cell::RefCell<Option<Box<fsl_package_base::EmitRefusal>>>;
+
+/// The package emission a protocol replay reads. An emission the emitter
+/// refused for a missing temporal clock selection is kept in `unavailable`:
+/// the item needing it then reports that original typed refusal (FR-621
+/// "unavailable graph"); any other refusal is the replay's fault.
+#[implements("FR-621-AC-31")]
+fn replay_emission(
+    inputs: &ReplayInputs<'_, '_>,
+    unavailable: &UnavailableEmission,
+) -> Result<fsl_package_base::Emission, ReplayRefusal> {
+    crate::provider::emit_selected(
+        inputs.package,
+        &super::clause_item::clock_selections(inputs.package, inputs.provision),
+        inputs.limits.emit,
+    )
+    .map_err(|refusal| {
+        if matches!(
+            refusal,
+            fsl_package_base::EmitRefusal::MissingTemporalClockSelection { .. }
+                | fsl_package_base::EmitRefusal::ClockSelection(_)
+        ) {
+            unavailable.replace(Some(Box::new(refusal)));
+        }
+        ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission"))
+    })
+}
+
 /// FR-217's replay of `payload` over the same source and protocol subject.
 /// Derived protocol items use the typed model subject; formula items use their authored clause.
 #[implements(
@@ -484,7 +520,8 @@ fn claim_for(node: Option<&CheckedTemporalClauseNode>, claim: &OccurrenceKey) ->
     "FR-941-AC-8",
     "FR-620-AC-22",
     "FR-730-AC-1",
-    "FR-730-AC-2"
+    "FR-730-AC-2",
+    "FR-621-AC-31"
 )]
 fn replay_protocol(
     inputs: &ReplayInputs<'_, '_>,
@@ -494,6 +531,7 @@ fn replay_protocol(
     (claim, model_subject_occurrence): (&OccurrenceKey, Option<&OccurrenceKey>),
     payload: &TemporalCounterexample<ProtocolTransition>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    unavailable: &UnavailableEmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let replay_occurrence = match &payload.kind {
@@ -529,12 +567,7 @@ fn replay_protocol(
             })
             .ok_or_else(|| fault("loop-proof-model-root"))?;
         let model_occurrence = OccurrenceKey::generated(model_root.clone());
-        let emission = crate::provider::emit_selected(
-            inputs.package,
-            &super::clause_item::clock_selections(inputs.package, inputs.provision),
-            inputs.limits.emit,
-        )
-        .map_err(|_| fault("package-emission"))?;
+        let emission = replay_emission(inputs, unavailable)?;
         let package = super::clause_item::read_package(emission.package().bytes(), inputs.limits)?;
         let (wire, target, envelope) = super::clause_item::request_and_envelope_model_subject(
             super::clause_item::WireParts {
@@ -564,12 +597,7 @@ fn replay_protocol(
         )
     } else if node.is_none() {
         let occurrence = model_subject_occurrence.ok_or_else(|| fault("model-subject-root"))?;
-        let emission = crate::provider::emit_selected(
-            inputs.package,
-            &super::clause_item::clock_selections(inputs.package, inputs.provision),
-            inputs.limits.emit,
-        )
-        .map_err(|_| fault("package-emission"))?;
+        let emission = replay_emission(inputs, unavailable)?;
         let package = super::clause_item::read_package(emission.package().bytes(), inputs.limits)?;
         let (wire, target, envelope) = request_and_envelope_model_subject(
             WireParts {
@@ -605,7 +633,8 @@ fn replay_protocol(
             occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
             transcript: CLAUSE_TRANSCRIPT,
         };
-        let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
+        let emission = replay_emission(inputs, unavailable)?;
+        let (wire, envelope) = replay_wire_over(inputs, &emission, shape, payload, output_owner)?;
         replay_protocol_trace_with_temporal_selections(
             wire,
             inputs.binding.packages,

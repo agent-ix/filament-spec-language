@@ -14,7 +14,7 @@
 //!   `fsl-forms`, that the return type of one of those crates' `pub`
 //!   functions or `pub` inherent methods reaches, directly or through the
 //!   fields and `type` aliases of those crates' types;
-//! - the S3 input, the receiver of [`S3_CONSTRUCTOR`];
+//! - the S3 input, the receiver of `S3_CONSTRUCTOR`;
 //! - every type of `filament-contract-model`: any type path rooted at that
 //!   crate, bar its `ADDRESSING_TYPES`.
 //!

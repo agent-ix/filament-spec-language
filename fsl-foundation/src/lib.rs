@@ -9,12 +9,6 @@
 //! `filament-exact` (K) and external crates; [`task_transition`] also uses
 //! `filament-semantic-value` for shared transition data. No module imports the FSL root crate
 //! or a SEAM module (ADR-011 §6.1's leaf-of-FSL-workspace rule for layer F).
-//!
-//! **`located_json` stays in the root crate for this PR.** ADR-011 §6.1
-//! also places `located_json` in layer F, but its `formal_source` import
-//! (SEAM-2, `located_json.rs:4`) has not retired yet -- that is M-6e's job.
-//! `located_json` moves here in a follow-up once M-6e lands (see this
-//! crate's own ADR-011 §7.1/§7.3 extraction note).
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(feature = "std"), no_std)]

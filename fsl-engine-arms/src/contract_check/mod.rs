@@ -29,7 +29,7 @@ pub mod manifest;
 pub use derive::ContractTarget;
 pub(crate) use fsl_engine_kernel::contract_check::selection;
 pub use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
-pub use selection::select_contract;
+pub use selection::{select_contract, select_package_contract};
 
 use std::num::NonZeroU64;
 
@@ -41,7 +41,8 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::contract_check::vocabulary::{
     CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
-    ContractCounterexampleDocument, ContractReplayRequest, ContractSimulationData, ContractSubject,
+    ContractCounterexampleDocument, ContractReplayRequest, ContractSelection,
+    ContractSimulationData, ContractSubject,
 };
 use fsl_replay_base::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay_base::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
@@ -149,6 +150,7 @@ pub fn case_accounting(
 /// [`ContractRefusal`] when the item settles without a check.
 #[implements("FSpec-FR-485-AC-2", "FSpec-FR-485-AC-3")]
 #[implements("FSpec-FR-483-AC-3")]
+#[implements("FR-940-AC-28")]
 pub fn check_contract<E>(
     request: ContractRequest<'_>,
     cancel: &Cancel,
@@ -158,6 +160,7 @@ pub fn check_contract<E>(
         &dyn Fn(&ContractCounterexample) -> ContractWire,
     ) -> Result<Option<(E, ContractWire)>, ContractRefusal>,
 ) -> Result<ContractOutcome<E>, ContractRefusal> {
+    authenticate_claim(&request)?;
     let form = request.claim.form();
     let meter = request.subject.meter;
     let max_candidates = request.subject.expansion.max_candidates;
@@ -190,19 +193,15 @@ pub fn check_contract<E>(
             &concrete,
             abstract_system.as_ref(),
         )
-    } else {
-        let package = package.ok_or_else(|| {
-            ContractRefusal::Fault(InternalFault::new(
-                "contract-check",
-                "source-package-input-is-admitted",
-            ))
-        })?;
+    } else if let Some(package) = package {
         ContractTarget::new(
             request.claim.clone(),
             package,
             &concrete,
             abstract_system.as_ref(),
         )
+    } else {
+        ContractTarget::from_input(request.claim.clone(), &concrete, abstract_system.as_ref())
     }
     .map_err(ContractRefusal::Fault)?
     {
@@ -310,6 +309,7 @@ pub enum ReceivedContract<E> {
 /// [`ContractRefusal`] when the item settles without a replay.
 #[doc(hidden)]
 #[implements("FSpec-FR-483-AC-3")]
+#[implements("FR-940-AC-28")]
 pub fn read_received<E>(
     request: ContractRequest<'_>,
     received: &ContractCounterexampleDocument,
@@ -319,6 +319,7 @@ pub fn read_received<E>(
         &dyn Fn(&ContractCounterexample) -> ContractWire,
     ) -> Result<ReceivedContract<E>, ContractRefusal>,
 ) -> Result<ReceivedContract<E>, ContractRefusal> {
+    authenticate_claim(&request)?;
     let form = request.claim.form();
     if let Some(reason) = refusal(&request.claim) {
         return Err(ContractRefusal::Unsupported(form, reason));
@@ -339,19 +340,15 @@ pub fn read_received<E>(
             &concrete,
             abstract_system.as_ref(),
         )
-    } else {
-        let package = package.ok_or_else(|| {
-            ContractRefusal::Fault(InternalFault::new(
-                "contract-check",
-                "source-package-input-is-admitted",
-            ))
-        })?;
+    } else if let Some(package) = package {
         ContractTarget::new(
             request.claim.clone(),
             package,
             &concrete,
             abstract_system.as_ref(),
         )
+    } else {
+        ContractTarget::from_input(request.claim.clone(), &concrete, abstract_system.as_ref())
     }
     .map_err(ContractRefusal::Fault)?
     {
@@ -394,6 +391,49 @@ fn request_package<'a>(request: &ContractRequest<'a>) -> Option<&'a CheckedPacka
     }
 }
 
+/// Authored selections belong to the subject owner; refinement selections
+/// belong to their checked declaration and bridge separately admitted subjects.
+#[implements("FR-940-AC-28", "FR-940-AC-33")]
+#[implements("FR-940-AC-54")]
+fn authenticate_claim(request: &ContractRequest<'_>) -> Result<(), ContractRefusal> {
+    if request_package(request).is_some()
+        && matches!(request.input, Some(ContractInput::Simulation(_)))
+    {
+        return Err(ContractRefusal::Admission);
+    }
+    let selected = if let Some(package) = request_package(request) {
+        let refinement = package
+            .checker_record()
+            .refinement_emitting(request.claim.claim().node());
+        if refinement.is_none() {
+            let owner = request
+                .subject
+                .input
+                .source_package()
+                .ok_or(ContractRefusal::Admission)?;
+            if !std::ptr::eq(owner, package) {
+                return Err(ContractRefusal::Admission);
+            }
+        }
+        select_contract(package, request.claim.claim())
+    } else if matches!(request.input, Some(ContractInput::Simulation(_))) {
+        // Generated simulation rows retain their separately admitted refinement input.
+        return Ok(());
+    } else {
+        let owner = request
+            .subject
+            .input
+            .package_owner()
+            .ok_or(ContractRefusal::Admission)?;
+        select_package_contract(owner, request.claim.claim())
+    };
+    match selected {
+        Ok(selected) if selected == request.claim => Ok(()),
+        Err(ContractSelection::Fault(fault)) => Err(ContractRefusal::Fault(fault)),
+        _ => Err(ContractRefusal::Admission),
+    }
+}
+
 #[implements("FR-940-AC-54")]
 fn source_simulation<'a>(
     request: &'a ContractRequest<'a>,
@@ -433,6 +473,7 @@ fn source_simulation<'a>(
 }
 
 /// Open the systems of `request`.
+#[implements("FR-940-AC-28")]
 fn open<'a>(
     request: &ContractRequest<'a>,
     package: Option<&'a CheckedPackage>,
@@ -467,11 +508,24 @@ fn open<'a>(
             "route-input-refusal-was-not-selected",
         )));
     }
-    if package.is_none() {
+    if package.is_none() && request.subject.input.package_owner().is_none() {
         return Err(ContractRefusal::Fault(InternalFault::new(
             "contract-check",
             "source-package-input-is-admitted",
         )));
+    }
+    if let Some(package) = package {
+        if !request
+            .subject
+            .input
+            .source_package()
+            .is_some_and(|original| std::ptr::eq(original, package))
+        {
+            return Err(ContractRefusal::Fault(InternalFault::new(
+                "contract-check",
+                "contract-input-owner-is-admitted",
+            )));
+        }
     }
     ModelSystem::new(request.subject.clone())
         .map(|system| (system, None))

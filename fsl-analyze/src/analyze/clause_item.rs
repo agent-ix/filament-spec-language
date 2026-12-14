@@ -788,13 +788,30 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
     ),
     ReplayRefusal,
 > {
-    let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let emission = crate::provider::emit_selected(
         inputs.package,
         &clock_selections(inputs.package, inputs.provision),
         inputs.limits.emit,
     )
-    .map_err(|_| fault("package-emission"))?;
+    .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission")))?;
+    replay_wire_over(inputs, &emission, shape, payload, output_owner)
+}
+
+/// [`replay_wire`] over an `emission` the caller already made, so a caller
+/// that keeps the emitter's typed refusal makes the emission itself.
+pub(super) fn replay_wire_over<T: Clone + fsl_eval::simulation::SubjectTransition>(
+    inputs: &ReplayInputs<'_, '_>,
+    emission: &fsl_package_base::Emission,
+    shape: ReplayShape,
+    payload: &TemporalCounterexample<T>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<
+    (
+        ReplayRequestWire,
+        WitnessEnvelope<TemporalCounterexample<T>>,
+    ),
+    ReplayRefusal,
+> {
     let package = read_package(emission.package().bytes(), inputs.limits)?;
     request_and_envelope(
         WireParts {

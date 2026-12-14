@@ -4,9 +4,9 @@
 //! verdict, its basis and provenance, and the outcome and refusals of a
 //! run.
 //!
-//! The engine that computes them is `fsl-analyze`'s `statistical` module
-//! (layer A). They live here, in layer 6, because ADR-024 ST-1 places every
-//! verdict type the settlement map and CG read in `fsl-replay`.
+//! The engine that computes them is `fsl-engine-statistical` (layer A). They
+//! live here, in layer 6, because ADR-024 ST-1 places every verdict type the
+//! settlement map (`fsl-replay-settle`) and CG read in the replay crates.
 
 pub use self::claim::{
     Coverage, MeasureHorizon, MeasureValue, StatisticalMethod,

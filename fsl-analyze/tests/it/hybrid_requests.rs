@@ -1472,6 +1472,188 @@ synthesis Reach using p grammar Tank domain Lengths
     );
 }
 
+fn registered_exact_plan_answer(
+    initial: &str,
+    rate: &str,
+    guard: &str,
+    dwell: i64,
+) -> fsl_replay::HybridPlanAnswer {
+    use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile p = \"filament.temporal.infinite-trace/v1\";\n\
+         hybrid Tank using p {{\n\
+           initial {{ mode Fill when {{ {initial} and done = 0 }}; }}\n\
+           mode Fill invariant {{ h <= 10 and done = 0 }} flow {{ h' = {rate}; done' = 0; }}\n\
+             transition to Drain when {{ {guard} }} reset {{ h = h and done = 1 }};\n\
+           mode Drain invariant {{ h >= 0 and done = 1 }} flow {{ h' = 0; done' = 0; }}\n\
+         }}\n\
+         temporal PlanGoal using p over (h: Tank) clock \"model-time\" on origin {{\n\
+           eventually [0, {dwell}] holds(h.done = 1) }}\n\
+         type Lengths = Int[1, 1];\n\
+         synthesis Reach using p grammar Tank domain Lengths\n\
+           satisfies {{ Reach.final.mode = Tank::Mode::Drain }};\n"
+    );
+    let documents = ModelDocuments::without_models();
+    let graph = shared_world::declarations(
+        &source,
+        &UnitSource {
+            authority: "test",
+            identity: "registered-exact-plan",
+            path: "plan.native",
+        },
+        "registered-exact-plan",
+        &documents.packages,
+        OperationClauses::Unparsed,
+        Vec::new(),
+    )
+    .expect("the authored plan assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the authored model and synthesis check");
+    let package = fsl_package::CheckedPackage::link(graph);
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked plan emits");
+    let wire = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
+        .expect("the checked package has wire identities");
+    let graph = package.checker_record();
+    let synthesis = &graph.hybrid_syntheses()[0];
+    let fsl_semantics::check::HybridPlanGoal::FinalMode { mode, equal: true } = synthesis.goal()
+    else {
+        panic!("the authored goal names its final mode");
+    };
+    let schedule = fsl_replay::HybridPlanSchedule {
+        dwells: vec![Rational::from_integer(Integer::from(dwell))],
+        target_modes: vec![*mode],
+    };
+    let request = fsl_replay::HybridPlanSolveRequest {
+        graph,
+        wire: &wire,
+        model: &graph.hybrid_models()[synthesis.model().get()],
+        synthesis: &graph
+            .hybrid_claim_sites()
+            .first()
+            .expect("the completion clause has a checked identity")
+            .identity,
+        schedule: &schedule,
+        goal_mode: *mode,
+        budget: fsl_replay::SolverBudget::default(),
+        options: BTreeMap::new(),
+        deadline_ms: None,
+    };
+    fsl_analyze::analyze::Engines::fsl_with_reference_hybrid()
+        .expect("the real reference provider registers")
+        .solve_hybrid_plan(&request, &filament_exact::Cancel::new())
+        .expect("the registered provider answers the exact candidate request")
+}
+
+/// Observe the exact answer before the command's independent enclosure path.
+#[test]
+#[trace("FR-1021-AC-5", "FR-1021-AC-6")]
+fn registered_reference_plan_answers_require_whole_dwell_and_initial_scope() {
+    for (initial, rate, guard, dwell) in [
+        ("h = 1", "2 - h", "h >= 2", 1),
+        ("h >= 0 and h <= 1", "1", "h = 8", 8),
+    ] {
+        let answer = registered_exact_plan_answer(initial, rate, guard, dwell);
+        assert_eq!(answer.verdict, fsl_replay::HybridPlanVerdict::Inconclusive);
+        assert!(answer.exact_certificate.is_none(), "{answer:?}");
+    }
+    let constant = registered_exact_plan_answer("h = 0", "1", "h = 8", 8);
+    assert_eq!(constant.verdict, fsl_replay::HybridPlanVerdict::Validated);
+    assert_eq!(
+        constant.exact_certificate,
+        Some(fsl_replay::HybridPlanCertificate {
+            initial_entry: 0,
+            transitions: vec![0],
+        })
+    );
+}
+
+#[test]
+#[trace("FR-1021-AC-5", "FR-1021-AC-6")]
+fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
+    for (name, initial, rate, guard, feasible) in [
+        ("state-dependent", "h = 1", "2 - h", "h >= 2", false),
+        ("interval-initial", "h >= 0 and h <= 1", "1", "h = 8", false),
+        (
+            "interval-enclosure",
+            "h >= 0 and h <= 1",
+            "1",
+            "h >= 8",
+            true,
+        ),
+    ] {
+        let workspace = Workspace::new(&format!("hybrid-plan-scope-{name}"));
+        let horizon = if name == "state-dependent" { 1 } else { 10 };
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile p = \"filament.temporal.infinite-trace/v1\";\n\
+             hybrid Tank using p {{\n\
+               initial {{ mode Fill when {{ {initial} and t = 0 }}; }}\n\
+               mode Fill invariant {{ h <= 10 and t <= {horizon} }}\n\
+                 flow {{ t' = 1; h' = {rate}; }}\n\
+                 transition to Drain when {{ {guard} }} reset {{ h = h and t = t }};\n\
+               mode Drain invariant {{ h >= 0 }} flow {{ h' = 0; t' = 0; }}\n\
+             }}\n\
+             type Lengths = Int[1, 1];\n\
+             synthesis Reach using p grammar Tank domain Lengths\n\
+               satisfies {{ Reach.final.mode = Tank::Mode::Drain }};\n"
+        );
+        workspace.write("unit.native", source.as_bytes());
+        let request = workspace.write(
+            "request.json",
+            json!({"format": "native-run/1", "request": {
+                "models": [],
+                "program": {"source": {"file": "unit.native", "authority": "test",
+                    "identity": format!("hybrid-plan-scope-{name}"),
+                    "document": "HybridPlan", "formal_revision": 1}},
+                "synthesis": {"declaration": "Reach", "limits": {"max_work": 16}, "dwell_grid": {
+                    "type": "rational", "numerator": "1", "denominator": "1"}}
+            }})
+            .to_string()
+            .as_bytes(),
+        );
+        let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+            providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
+            cancel: Some(&filament_exact::Cancel::new()),
+            ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
+        })
+        .expect("the supported request returns its plan outcome");
+        let outcome: Value = serde_json::from_str(&result.value.to_string()).unwrap();
+        if feasible {
+            assert_eq!(result.exit_code, 0, "{name}: {outcome}");
+            assert_eq!(
+                outcome["synthesis"]["status"], "feasible",
+                "{name}: {outcome}"
+            );
+            assert_eq!(
+                outcome["synthesis"]["certificate"]["accepted"], true,
+                "{name}: {outcome}"
+            );
+        } else {
+            assert_eq!(result.exit_code, 22, "{name}: {outcome}");
+            assert_ne!(
+                outcome["synthesis"]["status"], "feasible",
+                "{name}: {outcome}"
+            );
+            assert!(outcome["synthesis"]["plan"].is_null(), "{name}: {outcome}");
+            assert!(
+                outcome["synthesis"]["certificate"].is_null(),
+                "{name}: {outcome}"
+            );
+        }
+    }
+}
+
 /// FR-1021-AC-1: a scheduled dwell is accepted only when its whole nonlinear
 /// flow enclosure reaches the guard; a point/Euler endpoint is insufficient.
 #[test]

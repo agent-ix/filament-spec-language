@@ -468,7 +468,7 @@ pub(in crate::probability_certificate) fn check(
     Ok(ExactProbabilityCertificateCheck::Accepted(
         ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
-                instances,
+                instances: Some(instances),
                 values: coverage,
                 bindings,
             }),

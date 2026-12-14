@@ -13,6 +13,62 @@ use super::{
 
 mod route_rules;
 
+#[trace("FR-1051-AC-39")]
+#[test]
+fn actual_settlement_inventory_keeps_all_required_decision_functions() {
+    for required in [
+        "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with",
+        "fsl_replay_settle::settle::contract_check::settle_contract_outcome",
+        "fsl_replay_settle::model_check::existential_settle::settle_closed",
+    ] {
+        assert!(
+            data::FSL.settlement_entries.contains(&required),
+            "required settlement decision is not inspected: {required}"
+        );
+    }
+}
+
+#[trace("FR-1051-AC-39")]
+#[test]
+fn settlement_inventory_lists_entries_and_refuses_missing_or_wrong_class() {
+    const ENTRY: &str = "fsl_replay::settle::closed";
+    let policy = Policy {
+        settlement_entries: &[ENTRY],
+        ..BARE
+    };
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/lib.rs", "pub mod settle;");
+    fixture.write("fsl-replay/src/settle.rs", "pub fn closed() {}");
+    let outcome = fixture.run(&policy);
+    assert!(outcome.passed(), "{}", outcome.report());
+    assert!(outcome
+        .report()
+        .contains(&format!("settlement entry {ENTRY}")));
+
+    fixture.write("fsl-replay/src/settle.rs", "pub fn another() {}");
+    let missing = fixture.run(&policy);
+    assert!(
+        missing.errors.iter().any(|error| error.contains(ENTRY)),
+        "{}",
+        missing.report()
+    );
+
+    let wrong = Policy {
+        settlement_entries: &["fsl_replay::certificate::closed"],
+        ..BARE
+    };
+    fixture.checker("pub fn closed() {}");
+    let outcome = fixture.run(&wrong);
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .any(|error| error.contains("must name one settling function")),
+        "{}",
+        outcome.report()
+    );
+}
+
 /// The base rows the fixtures use, with nothing recorded.
 const BASE: &[BaseRow] = &[
     BaseRow {
@@ -58,6 +114,7 @@ const BARE: Policy = Policy {
     subjects: &[],
     named_from: &[],
     route_rules: &[],
+    settlement_entries: &[],
 };
 
 const EVAL: &str = "pub mod simulation {

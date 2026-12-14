@@ -203,15 +203,20 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
 }
 
 #[trace("TC-3011", "FR-174-AC-7")]
+#[trace("FR-182-AC-7")]
 #[test]
 fn a_state_constraint_reduces_and_holds_reduced() {
     let secure = interference(SECURE_CONSTRAINED);
     let low = secure
         .run_selecting(with_constraint(Reductions::default(), "Low"))
         .expect("not refused");
-    let HyperOutcome::HoldsReduced { reductions, .. } = &low else {
+    let HyperOutcome::HoldsReduced {
+        reductions, scope, ..
+    } = &low
+    else {
         panic!("expected HoldsReduced under Low, got {low:?}");
     };
+    assert_eq!(*scope, fsl_replay::HyperReducedScope::Product);
     assert!(
         matches!(&reductions[..], [AppliedReduction::CopySwap { .. }]),
         "{reductions:?}"
@@ -420,6 +425,7 @@ fn a_finite_diagonal_stabiliser_stores_the_actual_closed_tuple_orbits() {
 /// initial secrets yield three unordered predecessor tuples at depth zero;
 /// cutting either or both components still names each predecessor once.
 #[trace("TC-3011", "FR-174-AC-7", "FR-173-AC-6")]
+#[trace("FR-1051-AC-36")]
 #[test]
 fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
     let world = World::with_snapshots(
@@ -455,11 +461,11 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
         &Cancel::new(),
         |_, _| panic!("a proof replays no counterexample"),
     )
-    .expect("finite closure needs no infinite-product certificate");
+    .expect("finite closure settles uncertified without a checker certificate");
     assert!(matches!(
         settled.value,
         fsl_replay::TerminalValue::Proved {
-            certification: fsl_replay::Certification::Certified,
+            certification: fsl_replay::Certification::Uncertified,
             ..
         }
     ));

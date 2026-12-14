@@ -5,6 +5,7 @@ publish = false
 edition = "2021"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
+description = "Clause execution over compiled replay units (ADR-039 rank 4)."
 
 [features]
 default = []

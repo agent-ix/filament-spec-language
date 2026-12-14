@@ -156,6 +156,7 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::UnsupportedWithDetail(code, _)
         | Refusal::FailedWithDetail(code, _)
         | Refusal::Failed(code) => Some(code.to_string()),
+        Refusal::UnavailableEmission(refusal) => Some(refusal.code().to_string()),
         Refusal::RequiresBound
         | Refusal::OperationContractRequiresBound { .. }
         | Refusal::RequiresFiniteHyperBound { .. }

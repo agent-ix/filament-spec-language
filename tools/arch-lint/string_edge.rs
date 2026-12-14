@@ -39,9 +39,9 @@ fn rules() -> EdgeRules {
 /// Run the `string-edge` scan over FSL's crate roots under `workspace_root`.
 /// Returns the "clean" summary text on success (a clean scan is `Ok`,
 /// matching `arch-lint string-edge`'s own success/failure contract); an
-/// occurrence report is returned as [`Error::StringEdgeFound`], not `Ok`, so
+/// occurrence report is returned as `Error::StringEdgeFound`, not `Ok`, so
 /// the caller's exit code reflects the finding, and a scan that could not
-/// complete is [`Error::StringEdgeScan`].
+/// complete is `Error::StringEdgeScan`.
 #[implements("FR-064-AC-11")]
 pub fn run(workspace_root: &Path) -> std::result::Result<String, ScanError> {
     run_with(&ScanRequest {

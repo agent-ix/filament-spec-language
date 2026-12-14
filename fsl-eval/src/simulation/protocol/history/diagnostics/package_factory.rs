@@ -78,7 +78,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         .map_err(|original| (Box::new(original), None, None))?;
         let points = prepare_package_points(
             (system.model, observed, observation),
-            (&prepared.slots, &prepared.clauses),
+            (&prepared.slots, &prepared.clauses, &prepared.joins),
             self.owner,
             producers,
             session,
@@ -103,6 +103,10 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         .map_err(before)?;
         data.prepared_equalities(&prepared.equality_inputs)
             .map_err(before)?;
+        visit_program_rows(self.owner, || prepared.joins.iter(), &mut |projection| {
+            data.prepared_reader(projection, producers)
+        })
+        .map_err(before)?;
         let facts = match system.model.prepared_precheck_observation_facts() {
             Some(Ok(facts)) => facts,
             None | Some(Err(_)) => {
@@ -239,6 +243,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
                     observation,
                     prepared: &prepared.slots,
                     operation_clauses: &prepared.clauses,
+                    joins: &prepared.joins,
                     binder_keys: &system.program.package_binder_keys,
                     controls: &package_program.controls,
                     finish: package_program.finish.as_ref(),

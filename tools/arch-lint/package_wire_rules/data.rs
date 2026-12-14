@@ -3,7 +3,7 @@
 
 pub(super) const CHECKED_OCCURRENCE_ROLE_READER_CALLS: &[(&str, &str, usize)] = &[
     (
-        "fsl-package/src/read/clause_root.rs",
+        "fsl-package-read/src/source_read/clause_root.rs",
         "resolve_clause_root_base",
         1,
     ),
@@ -22,10 +22,10 @@ pub(super) const CHECKED_OCCURRENCE_ROLE_READER_CALLS: &[(&str, &str, usize)] = 
         "resolve_state_graph_root",
         1,
     ),
-    ("fsl-package/src/protocol_selection.rs", "root_node", 1),
+    ("fsl-package-read/src/protocol_selection.rs", "root_node", 1),
     ("fsl-replay-certificate-check/src/contract_check.rs", "select_contract", 1),
     ("fsl-replay-certificate-check/src/contract_check/entry.rs", "with_package", 1),
-    ("fsl-replay-base/src/outcome/locus.rs", "read_occurrence_role", 1),
+    ("fsl-replay-base/src/shared_wire/locus.rs", "read_occurrence_role", 1),
     ("fsl-replay-base/src/outcome/locus.rs", "claim_key", 1),
     (
         "fsl-replay-base/src/shared_wire/diagnostic.rs",

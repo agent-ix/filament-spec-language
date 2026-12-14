@@ -4,7 +4,8 @@
 //! `fsl-engine-plan`: ADR-040 layer A2's FR-650 plan search engine.
 //!
 //! The producer searches native states, writes plan certificates and hands
-//! them to the independent checker owned by `fsl-replay`.
+//! them to the independent checker in `fsl-replay-certificate-check`, which the
+//! caller binds through `plan_search::CheckedPackagePlanCertificateChecker`.
 
 #![forbid(unsafe_code)]
 

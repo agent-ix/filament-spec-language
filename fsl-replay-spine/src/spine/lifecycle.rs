@@ -3933,7 +3933,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
     }
 
     /// One unit through S3 and S4 once its imports are resolved.
-    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666")]
+    #[implements("FSpec-FR-322-AC-665", "FSpec-FR-322-AC-666", "FR-503-AC-8")]
     fn finish_unit(
         &mut self,
         frame: &mut Frame,
@@ -4102,15 +4102,15 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                         return Err(emit_refusal(W::source_refusal(refusal)))
                     }
                 };
-                let refusals = pending.report(refusals);
+                let mut refusals = pending.report(refusals);
                 if let Some(clocks) = by_name_clocks {
-                    if let Some(refusal) = refusals.iter().find_map(|refusal| {
-                        super::clocks::check_clock_refusal(clocks, refusal, &regions)
+                    super::clocks::normalize_check_clock_refusals(clocks, &mut refusals);
+                    if let Some(refusal) = refusals.first().and_then(|refusal| {
+                        super::clocks::check_clock_refusal(refusal, &regions)
                     }) {
                         return Err(refusal);
                     }
                 }
-                let mut refusals = refusals;
                 let region = refusals.first().and_then(|refusal| match &*refusal.cause {
                     CheckCause::EmptyPackage { .. } => {
                         frame.source_units.first().and_then(|unit| {

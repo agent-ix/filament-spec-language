@@ -153,7 +153,7 @@ pub fn check_single_existential(
     check_single_existential_capturing(request, output_owner, cancel, &mut |_, _, _| {})
 }
 
-#[implements("FR-621-AC-37")]
+#[implements("FR-621-AC-37", "FR-173-AC-6")]
 #[doc(hidden)]
 pub fn check_single_existential_capturing(
     request: SingleExistentialRequest<'_>,
@@ -181,8 +181,9 @@ pub fn check_single_existential_capturing(
         }
         .into());
     };
-    let system = ModelSystem::for_alias(request.subject.simulation.clone(), alias.as_str())
-        .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let system =
+        ModelSystem::for_hyper_alias(request.subject.simulation.clone(), clause, alias.as_str())
+            .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
     // An empty claim lists no instance; the run then carries none and its
     // consumer settles the typed outcome from the subject (FR-125-AC-13).

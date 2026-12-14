@@ -9,8 +9,9 @@
 //! instance ([`existential_outcome`], FR-181), the counterexample ([`hyper_counterexample`]) and outcome
 //! ([`hyper_outcome`]) of an EN-1 run over an HP-2 hyperproperty (FR-176) and
 //! its replay ([`hyper_replay`], FR-183), and the settlement of a per-step
-//! simulation record ([`step_settle`], FR-146). The engine itself is
-//! `fsl-analyze`'s; nothing here names it.
+//! simulation record ([`step_settle`], FR-146). Each path re-exports a
+//! module of a replay member crate. The engine itself is `fsl-engine-explicit`;
+//! nothing here names it.
 
 pub(crate) use fsl_replay_base::model_check::counterexample;
 use fsl_replay_engine::model_check::derivation;
