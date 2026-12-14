@@ -31,6 +31,16 @@ fn choices(members: &str, run: &str, prefix: &[StepKind], kind: StepKind) -> Vec
         .into_iter()
         .filter(|(step, _)| step.kind() == kind)
         .map(|(step, _)| {
+            if kind == StepKind::Recommend {
+                assert!(matches!(
+                    step.anchor(),
+                    fsl_eval::simulation::protocol::PositionAnchor::Protocol {
+                        step: StepKind::Recommend,
+                        node: Some("Main/Advise"),
+                        ..
+                    }
+                ));
+            }
             let key = json_of(&system.transition_key(&step).expect("transition key"));
             let retained = fsl_eval::simulation::protocol::transition_json(&step).expect("native");
             assert_eq!(key, retained);
@@ -84,7 +94,7 @@ fn differ_only_in(mut rows: Vec<Value>, field: &str) -> Vec<Value> {
     values
 }
 
-#[trace("FSpec-FR-426-AC-23", "FR-894-AC-1")]
+#[trace("FSpec-FR-426-AC-23", "FR-894-AC-10")]
 #[test]
 fn send_payloads_distinguish_successors_of_one_state() {
     let rows = choices(
@@ -97,7 +107,7 @@ fn send_payloads_distinguish_successors_of_one_state() {
     differ_only_in(rows, "record");
 }
 
-#[trace("FSpec-FR-426-AC-23", "FR-894-AC-1")]
+#[trace("FSpec-FR-426-AC-23", "FR-894-AC-10")]
 #[test]
 fn effect_event_retains_payload_and_occurrence() {
     let rows = choices(
@@ -115,7 +125,7 @@ fn effect_event_retains_payload_and_occurrence() {
     differ_only_in(rows, "record");
 }
 
-#[trace("FSpec-FR-426-AC-23", "FR-894-AC-1")]
+#[trace("FSpec-FR-426-AC-23", "FR-894-AC-10")]
 #[test]
 fn receive_index_alone_distinguishes_copies() {
     let members = channel("unknown");
@@ -132,7 +142,7 @@ fn receive_index_alone_distinguishes_copies() {
     assert_eq!(differ_only_in(rows, "delivery"), ["0", "1"]);
 }
 
-#[trace("FSpec-FR-426-AC-19")]
+#[trace("FSpec-FR-426-AC-19", "FR-894-AC-10")]
 #[test]
 fn interval_count_distinguishes_successors_of_one_state() {
     let rows = choices(&channel("[0,1]"), RUN, &[], StepKind::Send);

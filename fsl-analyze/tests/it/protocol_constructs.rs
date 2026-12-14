@@ -455,7 +455,7 @@ fn a_send_binds_its_send_record() {
             identity(&system, first)["message"],
             entry("Main/P1", true)["message"]
         );
-        assert!(identity(&system, first).get("record").is_none());
+        assert_eq!(identity(&system, first)["record"], payload);
         let observed = key(&system, &reached[*sent].state)["observations"]["entries"].clone();
         let [held] = observed.as_array().expect("observations").as_slice() else {
             panic!("`N` reads `p1`, so it is held: {observed}");
@@ -472,7 +472,7 @@ fn a_send_binds_its_send_record() {
             "{overflow}"
         );
         assert_eq!(binder_record(&system, third), payload);
-        assert!(identity(&system, third).get("record").is_none());
+        assert_eq!(identity(&system, third)["record"], payload);
         assert_eq!(
             queues(&system, &reached[*after].state)[0].1,
             queued,

@@ -3452,8 +3452,16 @@ fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
     assert!(
         text(&at_receive, Message, receive).is_some_and(|text| text.contains("message-occurrence"))
     );
-    assert!(
-        text(&at_receive, Delivery, receive).is_some_and(|text| text.contains("delivery-identity"))
+    let transition = fsl_eval::simulation::protocol::transition_json(&received).expect("receive");
+    assert_eq!(transition["delivery"], "0");
+    let read = at_receive.identity(Delivery, receive).expect("delivery read");
+    assert_eq!(
+        crate::fill::json_of(read),
+        serde_json::json!({
+            "type": "delivery-identity",
+            "message": transition["message"],
+            "index": transition["delivery"]
+        })
     );
     assert_eq!(text(&at_receive, Message, send), None);
     let initial = system.step_position(None).expect("a position");
