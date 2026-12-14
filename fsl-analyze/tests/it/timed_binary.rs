@@ -62,6 +62,7 @@ mod qualified_time_owner;
 mod refinement_fixture;
 mod time_lock_item;
 mod time_owner_per_unit;
+mod time_owner_refusal_region;
 mod timed_admitted_program_route;
 mod timed_hidden_candidates;
 mod timed_probability_checker;
