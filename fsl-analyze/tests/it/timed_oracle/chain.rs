@@ -210,20 +210,20 @@ fn qsl4565_given_numeric_values_preserve_the_delay_law() {
 #[trace("FR-922-AC-15", "FR-920-AC-16")]
 #[test]
 fn qsl4565_given_elapsed_comparison_preserves_atom_probabilities() {
-    for (law, threshold, expected) in [
+    for (law, bound, expected) in [
         (
             "delay M::Call::step ~ discrete { 2 ms: 1 };",
-            "1",
+            ">= 0.9",
             ratio(1, 1),
         ),
         (
             "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
-            "rational(1,4)",
+            "<= rational(1,4)",
             ratio(1, 4),
         ),
     ] {
         let declaration = every("Late", &format!(
-            "probability <= {threshold} [ elapsed from holds(not c.late) until holds(c.late) within 10 ms <= 2 ms ]"
+            "probability {bound} [ elapsed from holds(not c.late) until holds(c.late) within 10 ms <= 2 ms ]"
         ));
         let world = declared_delay_source(law, &declaration);
         let answer = routes::exact(&world, "Late");
