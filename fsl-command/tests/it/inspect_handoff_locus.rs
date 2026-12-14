@@ -324,6 +324,43 @@ fn sidecar_file(handoff: &Path, member: &str) -> PathBuf {
     handoff.join(relative)
 }
 
+/// The sidecar records the SHA-256 of each copied file, fixed here from the
+/// files' known bytes rather than recomputed by the production helper.
+#[trace("TC-1748", "FR-665-AC-7")]
+#[test]
+fn the_sidecar_records_the_sha256_of_each_copied_source() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let handoff = compile_handoff(root.path(), "test:unit:a");
+    let selection: Value =
+        serde_json::from_slice(&std::fs::read(handoff.join("selection.json")).unwrap()).unwrap();
+    assert_eq!(
+        selection["package"]["unit_sha256"],
+        "76909be7bd1040aaad7639e6a90f93219a2e712804a4872d0dfa79070fd86db9"
+    );
+    assert_eq!(
+        selection["package"]["evidence"]["libraries"][0]["sha256"],
+        "83e6ced71d8f9d04cbb48c9c79b815c6d5067d96845a00a8ca1a246dc24650d2"
+    );
+}
+
+/// With `checked-package.json` deleted and the unit edited, the digest
+/// refusal is the one given: the sources are read and checked first.
+#[trace("TC-1748", "FR-665-AC-7")]
+#[test]
+fn a_digest_refusal_precedes_the_package_read() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let handoff = compile_handoff(root.path(), "test:unit:a");
+    let unit = sidecar_file(&handoff, "unit");
+    let member = unit
+        .strip_prefix(&handoff)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    edit(&unit, "{ 7 +", "{ 8 +");
+    std::fs::remove_file(handoff.join("checked-package.json")).unwrap();
+    assert_refused(&handoff, "handoff-source-digest-differs", &member);
+}
+
 /// An edit of a copied source is refused `handoff-source-digest-differs` at
 /// that file: the unit's `7` to `8`, a one-letter edit inside the unit's
 /// comment that keeps every offset, and an edit of the library. The unchanged
@@ -333,7 +370,7 @@ fn sidecar_file(handoff: &Path, member: &str) -> PathBuf {
 fn inspect_refuses_handoff_with_edited_source() {
     for (file, from, to) in [
         ("unit", "{ 7 +", "{ 8 +"),
-        ("unit", "// checked unit", "// kheckkd unit"),
+        ("unit", "// checked unit", "// khecked unit"),
         ("library", "{ 21 }", "{ 22 }"),
     ] {
         let root = tempfile::tempdir().expect("temporary root");

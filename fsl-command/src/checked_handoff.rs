@@ -683,9 +683,9 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let package_ceiling = usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX);
     let selection =
         CheckedHandoffSelection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
-    let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
+    let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let compiled = package_inputs::compile_inputs(&parser, inputs)?;
     let evidence = read_evidence(&compiled)?;
     let admitted = read_catalog_bound(&bytes, &evidence)?;
