@@ -266,15 +266,15 @@ invariant Holds using P on M::Holder at current { true }
             let model = format!(
                 "language \"ix:native\" edition \"1-draft\";
 domain \"example/floats\";
-record Cell {{ value: {float_type}; }}
-object Holder {{ all: {member_type} [0, 3]; some: {member_type} [0, 3] subsets all; }}
+record Cell {{ reading: {float_type}; }}
+object Holder {{ items: {member_type} [0, 3]; few: {member_type} [0, 3] subsets items; }}
 population holders: Holder;
 "
             );
             let member = |bits| {
                 let value = json!({"kind": kind, "bits": bits});
                 if nested {
-                    json!({"record": {"type": "ix://example/floats/Cell", "fields": {"value": value}}})
+                    json!({"record": {"type": "ix://example/floats/Cell", "fields": {"reading": value}}})
                 } else {
                     value
                 }
@@ -291,7 +291,7 @@ population holders: Holder;
                     "model": {"identity": "example/floats"},
                     "populations": [{"population": "ix://example/floats/holders", "complete": true,
                         "objects": [{"key": "h1", "type": "ix://example/floats/Holder",
-                            "fields": {"all": {"set": [member(all)]}, "some": {"set": [member(some)]}}}]}]
+                            "fields": {"items": {"set": [member(all)]}, "few": {"set": [member(some)]}}}]}]
                 });
                 let outcome = run_current(
                     (&model, PROGRAM),
