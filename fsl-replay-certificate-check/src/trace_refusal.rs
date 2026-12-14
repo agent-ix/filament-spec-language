@@ -7,7 +7,8 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::protocol::{CarriedComponent, ProtocolFairness, ProtocolRefusal, ProtocolTransition, SendRecord};
 use fsl_eval::simulation::NotSimulated;
-use fsl_foundation::diagnostic::Code;
+use fsl_foundation::diagnostic::{Code, EncodingRefusal};
+use ix_trace_rs::implements;
 
 /// What forbids a delay in a timed counterexample (FR-231 "Delay").
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -420,6 +421,12 @@ pub enum ModelTraceRefusal {
     /// it to a generic canonical-serialization refusal.
     #[error("the product automaton state key failed: {0}")]
     Automaton(#[from] fsl_eval::automaton::AutomatonError),
+    /// A canonical encoding the replayed product needs reached
+    /// `identity.input_bytes`, failed to allocate, or has no canonical
+    /// encoding: a refusal of the request's byte ceiling or input, not a
+    /// replay fault. The original refusal is kept whole.
+    #[error("{}", identity_text(.0))]
+    Identity(fsl_foundation::diagnostic::EncodingRefusal),
     /// FR-237-AC-15: the trace re-established over the native subject, written
     /// as the native subject writes it, differs from the supplied document;
     /// `pointer` is the first member that differs.
@@ -430,8 +437,23 @@ pub enum ModelTraceRefusal {
     },
 }
 
+/// The text of a replay identity refusal: its catalog code and cause, then the
+/// original refusal.
+fn identity_text(error: &EncodingRefusal) -> String {
+    match error {
+        EncodingRefusal::Limit(limit) => format!("stage_limit_exceeded/input-bytes-exceeded: {limit}"),
+        EncodingRefusal::Allocation { requested } => format!(
+            "resource_exhausted/allocation-failed: {requested} bytes requested for a canonical encoding"
+        ),
+        EncodingRefusal::NoEncoding(reason) => {
+            format!("invalid_runtime_input/invalid-value: no canonical encoding: {reason}")
+        }
+    }
+}
+
 impl ModelTraceRefusal {
     /// The refusal's catalog code.
+    #[implements("FR-255-AC-1")]
     pub fn code(&self) -> Code {
         match self {
             Self::UnknownTemporalClause { .. }
@@ -452,6 +474,9 @@ impl ModelTraceRefusal {
             Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
                 Code::ResourceExhausted
             }
+            Self::Identity(EncodingRefusal::Limit(_)) => Code::StageLimitExceeded,
+            Self::Identity(EncodingRefusal::Allocation { .. }) => Code::ResourceExhausted,
+            Self::Identity(EncodingRefusal::NoEncoding(_)) => Code::InvalidRuntimeInput,
             Self::Automaton(fsl_eval::automaton::AutomatonError::UnknownState { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::AtomOutOfRange { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::NotSafetyAutomaton { .. })
@@ -501,6 +526,7 @@ impl ModelTraceRefusal {
     }
 
     /// The refusal's catalog cause.
+    #[implements("FR-255-AC-1")]
     pub fn cause(&self) -> &'static str {
         match self {
             Self::UnknownTemporalClause { .. }
@@ -524,6 +550,9 @@ impl ModelTraceRefusal {
             Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
                 "insufficient-next-charge"
             }
+            Self::Identity(EncodingRefusal::Limit(_)) => "input-bytes-exceeded",
+            Self::Identity(EncodingRefusal::Allocation { .. }) => "allocation-failed",
+            Self::Identity(EncodingRefusal::NoEncoding(_)) => "invalid-value",
             Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
                 "caller-cancelled"
             }
@@ -571,5 +600,69 @@ fn not_simulated_code(refusal: &NotSimulated) -> Code {
     match refusal.catalog_code() {
         None => Code::InvalidRuntimeInput,
         Some(code) => Code::from_code(code.code()).unwrap_or(Code::RuntimeInvariant),
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::ModelTraceRefusal;
+    use crate::execute::refusal::ReplayAllocation as _;
+    use crate::execute::refusal::ReplayRefusal;
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    use fsl_foundation::{Code, Setting};
+    use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
+    use ix_trace_rs::trace;
+
+    fn replay(error: EncodingRefusal) -> ReplayRefusal {
+        ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::Identity(error)))
+    }
+
+    /// FR-255-AC-1: a replay byte-ceiling refusal keeps its limit, so it
+    /// reports `stage_limit_exceeded` / `input-bytes-exceeded` with the setting,
+    /// the bound and the count reached, and settles `inconclusive`.
+    #[test]
+    #[trace("FR-255-AC-1", "FR-259-AC-7")]
+    fn a_replay_identity_limit_keeps_its_detail_and_non_limits_stay_distinct() {
+        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
+        let refusal = replay(EncodingRefusal::Limit(limit.clone()));
+        assert_eq!(refusal.code(), Code::StageLimitExceeded);
+        assert_eq!(refusal.cause(), Some("input-bytes-exceeded"));
+        assert!(
+            refusal.to_string().starts_with("stage_limit_exceeded/input-bytes-exceeded:"),
+            "{refusal}"
+        );
+        assert_eq!(refusal.native_allocation_requested(), None);
+        let InconclusiveCause::ReplayRefusedAtLimit { code, limit: carried } =
+            InconclusiveCause::from(&refusal)
+        else {
+            panic!("the limit reaches the reporting boundary");
+        };
+        assert_eq!(code, Code::StageLimitExceeded);
+        assert_eq!(*carried, limit);
+        assert_eq!(carried.setting(), Setting::IdentityInputBytes);
+        assert_eq!((carried.configured_bound(), carried.actual()), (7, 9));
+        assert!(matches!(
+            TerminalValue::from(&refusal),
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayRefusedAtLimit { .. })
+        ));
+        // Adverse cases: physical allocation and malformed values cannot be
+        // mislabeled as a reached setting.
+        let refusal = replay(EncodingRefusal::Allocation { requested: 64 });
+        assert_eq!(refusal.code(), Code::ResourceExhausted);
+        assert_eq!(refusal.cause(), Some("allocation-failed"));
+        assert!(refusal.to_string().contains("64 bytes"), "{refusal}");
+        assert_eq!(refusal.native_allocation_requested(), Some(64));
+        let refusal = replay(EncodingRefusal::NoEncoding("a non-finite float".to_owned()));
+        assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
+        assert_eq!(refusal.cause(), Some("invalid-value"));
+        assert!(
+            refusal.to_string().starts_with("invalid_runtime_input/invalid-value:"),
+            "{refusal}"
+        );
+        assert_eq!(refusal.native_allocation_requested(), None);
+        assert!(matches!(
+            InconclusiveCause::from(&refusal),
+            InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput)
+        ));
     }
 }

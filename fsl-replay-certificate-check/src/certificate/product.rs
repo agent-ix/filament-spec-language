@@ -268,6 +268,10 @@ pub enum ProductClosureRefusal {
         /// The original typed owner denial.
         failure: OutputAdmissionFailure,
     },
+    /// A canonical encoding the recomputation needs reached `identity.input_bytes`
+    /// or failed to allocate: a limit of the request, not a checker fault.
+    #[error("canonical encoding refused during recomputation: {0}")]
+    Identity(fsl_foundation::diagnostic::EncodingRefusal),
     /// The product could not be constructed or expanded.
     #[error("hyper certificate recomputation failed: {0}")]
     Recompute(&'static str),
@@ -281,7 +285,11 @@ impl ProductClosureRefusal {
             Self::NativeConstruction(stop) => stop.allocation_requested,
             Self::Admission(failure) => failure.allocation_requested(),
             Self::Settlement(error) => error.native_allocation_requested(),
-            Self::Stopped(_)
+            Self::Identity(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested,
+            }) => Some(*requested),
+            Self::Identity(_)
+            | Self::Stopped(_)
             | Self::FamilyIncomplete(_)
             | Self::Input(_)
             | Self::OutputAdmission { .. }
@@ -307,13 +315,18 @@ impl From<super::settlement::ModelCheckSettlementError> for ProductClosureRefusa
 /// # Errors
 ///
 /// Refuses a key that has no bounded canonical encoding.
+#[implements("FR-255-AC-1")]
 pub fn product_state_key(
     key: &HyperKey,
     identity: IdentityLimits,
 ) -> Result<ProductStateKey, ProductClosureRefusal> {
     let bytes =
         filament_canonical::to_vec(key, filament_canonical::Limits::new(identity.input_bytes))
-            .map_err(|_| ProductClosureRefusal::Recompute("product-key"))?;
+            .map_err(|error| {
+                ProductClosureRefusal::Identity(fsl_foundation::diagnostic::EncodingRefusal::of(
+                    &error, identity,
+                ))
+            })?;
     Ok(ProductStateKey(StateKey::from_canonical_bytes(bytes)))
 }
 
@@ -680,7 +693,7 @@ fn check(
     let mut pending = VecDeque::new();
     let mut seen = IdentityMap::default();
     for state in product.initial() {
-        let state = canonical(&product, state, group.as_ref())?;
+        let state = canonical(&product, state, group.as_ref(), request, limits)?;
         let key = product_state_key(&product.key(&state), limits.identity)?;
         if !members.contains(&key) {
             return Ok(rejected(CertificateRule::InitialMissing, key));
@@ -743,7 +756,7 @@ fn check(
                         .map_err(|_| ProductClosureRefusal::Input("max-transitions"))?,
                 ));
             }
-            let next = canonical(&product, next, group.as_ref())?;
+            let next = canonical(&product, next, group.as_ref(), request, limits)?;
             let target_key = product_state_key(&product.key(&next), limits.identity)?;
             if !members.contains(&target_key) {
                 return Ok(rejected(CertificateRule::SuccessorMissing, target_key));
@@ -793,14 +806,17 @@ fn stopped(limit: ModelCheckLimit, value: u64) -> TemporalCertificateCheck {
     })
 }
 
+#[implements("FR-255-AC-1")]
 fn canonical(
     product: &Product<'_, '_>,
     state: HyperState,
     group: Option<&SymmetryGroup>,
+    request: &HyperOriginals<'_, '_>,
+    limits: &ModelCheckLimits,
 ) -> Result<HyperState, ProductClosureRefusal> {
     match group.and_then(|group| product.canonical(&state, group)) {
         Some(Ok((state, _))) => Ok(state),
-        Some(Err(_)) => Err(ProductClosureRefusal::Recompute("canonicalization")),
+        Some(Err(_)) => Err(product_stop(product, request, limits)?),
         None => Ok(state),
     }
 }
@@ -945,6 +961,7 @@ impl<'r, 's> Product<'r, 's> {
 }
 
 #[implements("FR-090-AC-27")]
+#[implements("FR-255-AC-1")]
 fn product_stop(
     product: &Product<'_, '_>,
     request: &HyperOriginals<'_, '_>,
@@ -967,11 +984,7 @@ fn product_stop(
             HyperProductHalt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
                 ProductClosureRefusal::NativeConstruction(stop)
             }
-            HyperProductHalt::Encoding(
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-            ) => ProductClosureRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::allocation(requested),
-            ),
+            halt @ HyperProductHalt::Encoding(_) => encoding_product_stop(halt),
             HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(outcome)) => {
                 match *outcome {
                     fsl_eval::simulation::model::ClauseOutcome::Allocation {
@@ -1038,10 +1051,60 @@ fn product_stop(
             }
             HyperProductHalt::AutomatonKey(_)
             | HyperProductHalt::Atom(_)
-            | HyperProductHalt::Encoding(_)
             | HyperProductHalt::Fault(_) => ProductClosureRefusal::Recompute("product-halt"),
         },
     )
+}
+
+#[implements("FR-255-AC-1")]
+fn encoding_product_stop(
+    halt: fsl_eval::hyper::HyperProductHalt,
+) -> ProductClosureRefusal {
+    match halt {
+        fsl_eval::hyper::HyperProductHalt::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+        ) => {
+            ProductClosureRefusal::NativeConstruction(
+                fsl_eval::simulation::ExpansionStop::allocation(requested),
+            )
+        }
+        fsl_eval::hyper::HyperProductHalt::Encoding(other) => ProductClosureRefusal::Identity(other),
+        _ => ProductClosureRefusal::Recompute("product-halt"),
+    }
+}
+
+#[cfg(test)]
+mod identity_stop_tests {
+    use super::{encoding_product_stop, ProductClosureRefusal};
+    use fsl_eval::hyper::HyperProductHalt;
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    use fsl_foundation::Setting;
+    use ix_trace_rs::trace;
+
+    /// The recorded-halt conversion used after start and canonicalization
+    /// keeps the byte ceiling; physical allocation remains a separate stop.
+    #[test]
+    #[trace("FR-255-AC-1", "FR-259-AC-7")]
+    fn a_recorded_encoding_halt_keeps_its_limit_at_the_product_stop() {
+        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
+        let ProductClosureRefusal::Identity(EncodingRefusal::Limit(carried)) =
+            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::Limit(limit.clone())))
+        else {
+            panic!("the recorded encoding halt keeps its typed limit");
+        };
+        assert_eq!(carried, limit);
+        let allocation = encoding_product_stop(HyperProductHalt::Encoding(
+            EncodingRefusal::Allocation { requested: 64 },
+        ));
+        assert_eq!(allocation.allocation_requested(), Some(64));
+        assert!(matches!(allocation, ProductClosureRefusal::NativeConstruction(_)));
+        assert!(matches!(
+            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::NoEncoding(
+                "non-finite float".to_owned()
+            ))),
+            ProductClosureRefusal::Identity(EncodingRefusal::NoEncoding(_))
+        ));
+    }
 }
 
 impl TransitionSystem for Product<'_, '_> {

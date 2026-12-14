@@ -1329,6 +1329,18 @@ impl World {
         replay_hyper_trace_tuple(&request, counterexample)
     }
 
+    /// Replay `counterexample` with replay's `identity.input_bytes` at `input_bytes`.
+    pub(crate) fn replay_under_identity(
+        &self,
+        counterexample: &HyperCounterexample,
+        input_bytes: u64,
+    ) -> Result<ModelTraceSettlement, ReplayRefusal> {
+        let cancel = Cancel::new();
+        let mut request = self.replay_request(&cancel);
+        request.identity.input_bytes = input_bytes;
+        replay_hyper_trace_tuple(&request, counterexample)
+    }
+
     /// Original native inputs of this world's authored checked claim.
     pub(crate) fn replay_request<'w, 'r>(
         &'w self,
