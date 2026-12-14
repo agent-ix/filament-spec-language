@@ -980,7 +980,8 @@ impl BarePackage<'_> {
             )
             .map_err(|error| BareSelectionFailure::from(SlotSelectionFailure::Fault(error)))?,
         }
-        .with_populations(self);
+        .with_populations_prepared(self)
+        .map_err(ProbabilityReadFailure::Preparation)?;
         let projection = walker.project_term(
             predicate,
             &keys,

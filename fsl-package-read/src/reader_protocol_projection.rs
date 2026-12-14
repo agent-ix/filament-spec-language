@@ -2140,6 +2140,18 @@ impl<'wire> BareWalker<'wire> {
         self
     }
 
+    /// Finish native population setup before a projection request can own copies.
+    pub(crate) fn with_populations_prepared(
+        self,
+        package: &'wire crate::bare::BarePackage<'wire>,
+    ) -> Result<Self, crate::input_preparation::InputPreparationFailure> {
+        let walker = self.with_populations(package);
+        match walker.index.native.and_then(|native| native.take_failure()) {
+            Some(original) => Err(original),
+            None => Ok(walker),
+        }
+    }
+
     /// Resolve source-object reference types only for a route whose package
     /// supply joined those source identities. The identity rows stay scoped
     /// to this package walk.

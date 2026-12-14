@@ -58,6 +58,7 @@ use super::preparation::native_type::{InputLoan, NativeTypePreparation, NativeTy
 use std::cell::RefCell;
 
 pub(crate) trait NativeLookup: NativeTypeProvision {
+    fn take_failure(&self) -> Option<InputPreparationFailure>;
     fn entries<'p>(
         &self,
         admitted: &'p CheckedPackageV2,
@@ -123,6 +124,9 @@ impl InputLoan for LookupPreparation<'_, '_, '_> {
 }
 
 impl NativeLookup for LookupPreparation<'_, '_, '_> {
+    fn take_failure(&self) -> Option<InputPreparationFailure> {
+        LookupPreparation::take_failure(self)
+    }
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn entries<'p>(
         &self,
@@ -368,3 +372,6 @@ impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod population_setup_tests;
