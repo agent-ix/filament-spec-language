@@ -191,8 +191,34 @@ pub(in crate::analyze) fn finish_native_protocol_record(
     let projected = try_project_native_protocol_record(original)
         .map_err(|_| super::super::AnalyzeRefusal::NativeProtocolDiagnostic("projection"))?;
     let (record, outcome, _, _) =
-        try_record_native_protocol_record_with_inline_denial(projected, true)
-        .map_err(|_| super::super::AnalyzeRefusal::NativeProtocolDiagnostic("recording"))?;
+        match try_record_native_protocol_record_with_inline_denial(projected, true) {
+            Ok(record) => record,
+            Err(original) => {
+                let recording = original.0.recording_identity.is_some();
+                let denied = original.3.as_ref().is_some_and(Result::is_err);
+                let inline = original
+                    .0
+                    .terminal_holder()
+                    .and_then(TerminalRecord::load_buffering_diagnostics)
+                    .is_some_and(|stream| match stream {
+                        fsl_foundation::budget::DiagnosticWarningStream::Complete {
+                            warnings, ..
+                        } => warnings.is_empty(),
+                        fsl_foundation::budget::DiagnosticWarningStream::Incomplete {
+                            warnings,
+                            cause,
+                            ..
+                        } => warnings.is_empty() && cause.is_fixed_storage(),
+                    });
+                let reason = match (recording, denied, inline) {
+                    (true, _, _) => "recording-observation-needs-shared-storage",
+                    (false, true, false) => "reservation-denied-and-stream-needs-shared-storage",
+                    (false, false, false) => "stream-needs-shared-storage",
+                    (false, _, true) => "canonical-recording-refusal",
+                };
+                return Err(super::super::AnalyzeRefusal::NativeProtocolDiagnostic(reason));
+            }
+        };
     let mut record = match record.try_map_terminal(|terminal| {
         Ok::<_, (TerminalRecord, core::convert::Infallible)>(Box::new(terminal))
     }) {
