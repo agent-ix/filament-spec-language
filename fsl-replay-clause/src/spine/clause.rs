@@ -3804,7 +3804,7 @@ fn select_function_claim<'checked>(
             RunRefusal::MissingDeclaration { function } => {
                 ClauseDisposition::MissingName { name: function }
             }
-            RunRefusal::UnsupportedResult { function } => {
+            RunRefusal::UnsupportedResult { function, .. } => {
                 let callable = package.checked().functions().callable(&function);
                 let declared = callable
                     .as_ref()

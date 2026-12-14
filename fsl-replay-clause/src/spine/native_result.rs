@@ -302,7 +302,7 @@ impl ClauseDispositionWire for Disposition {
                         });
                     }
                     RunRefusal::MissingDeclaration { function }
-                    | RunRefusal::UnsupportedResult { function } => {
+                    | RunRefusal::UnsupportedResult { function, .. } => {
                         record = record.fields(BTreeMap::from([("function", function.clone())]));
                     }
                     RunRefusal::UnknownParameter { parameter }

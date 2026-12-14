@@ -530,7 +530,7 @@ fn field_refusal(pointer: &str, cause: PackageMemberCause) -> ReplayRequestRefus
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReplayPackageAdmissionRefusal {
     /// The native reader rejected the whole package, retaining all native data.
-    #[error("replay package refused at {pointer}: {refusal}", pointer = package_pointer(.refusal.loci.first().and_then(|locus| locus.path.as_ref()).map(|path| path.as_str())), refusal = .refusal)]
+    #[error("replay package refused at {pointer}: {reason}", pointer = package_pointer(.refusal.loci.first().and_then(|locus| locus.path.as_ref()).map(|path| path.as_str())), reason = refusal_reason(.refusal, .cause.as_deref()))]
     Refused {
         /// The complete native refusal.
         refusal: Box<CheckedPackageRefusal>,
@@ -538,13 +538,13 @@ pub enum ReplayPackageAdmissionRefusal {
         cause: Option<Box<str>>,
     },
     /// The native cause no longer has its published unit-variant wire shape.
-    #[error("native checked-package cause is not its catalogued string: {refusal:?}")]
+    #[error("native checked-package cause is not its catalogued string: {reason}", reason = refusal_reason(.refusal, None))]
     Catalog {
         /// The original refusal, never replaced by a fabricated native failure.
         refusal: Box<CheckedPackageRefusal>,
     },
     /// The native reader exhausted a caller-selected package-read ceiling.
-    #[error("replay package read exhausted {:?} at {} (bound {}, consumed {})", .0.limit_kind, package_pointer(.0.path.as_ref().map(|path| path.as_str())), .0.limit, .0.consumed)]
+    #[error("replay package read exhausted its {} limit at {} (bound {}, consumed {})", limit_word(.0.limit_kind), package_pointer(.0.path.as_ref().map(|path| path.as_str())), .0.limit, .0.consumed)]
     Incomplete(CheckedPackageIncomplete),
     /// The native reader's operation catalog is unreadable; nothing was judged.
     #[error("replay package reader catalog unavailable: {0}")]
@@ -552,8 +552,8 @@ pub enum ReplayPackageAdmissionRefusal {
     /// The host refused an allocation the read had admitted: a tool fault, not a
     /// judgement of the package.
     #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
+        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
+        stage_words(.0.stage),
         .0.requested,
         .0.consumed
     )]
@@ -645,6 +645,83 @@ pub(super) fn member<'document>(
 
 fn package_pointer(native: Option<&str>) -> String {
     format!("/package{}", native.unwrap_or_default())
+}
+
+/// What the native reader found wrong with the package, in words, followed by
+/// the native cause spelling when it has one.
+fn refusal_reason(refusal: &CheckedPackageRefusal, cause: Option<&str>) -> String {
+    use filament_contract_model::CheckedPackageRefusalCode as Code;
+    let mut reason = match refusal.code {
+        Code::UnknownContractVersion => match refusal.contract_version.as_deref() {
+            Some(version) => format!("the contract version `{version}` is not one this reader knows"),
+            None => "the contract version is not one this reader knows".to_owned(),
+        },
+        Code::MalformedWire => "the package is not a readable checked-package document".to_owned(),
+        Code::DuplicateMember => "an object repeats a member name".to_owned(),
+        Code::UnknownMember => "an object carries a member the package format does not have".to_owned(),
+        Code::NoncanonicalWire => {
+            "the package bytes are not canonical JSON; write the package exactly as `fsl compile` wrote it".to_owned()
+        }
+        Code::UnknownRequiredCapability => "the package requires a capability this reader does not hold".to_owned(),
+        Code::InvalidSemanticGraph => "the package's semantic graph is invalid".to_owned(),
+        Code::InvalidSourceMap => "the package's source map is invalid or incomplete".to_owned(),
+        Code::UnsupportedNodeTag => "the package's semantic graph holds a node kind this reader does not know".to_owned(),
+        Code::UnsupportedConstruct => "the package holds a construct this reader does not support".to_owned(),
+        Code::MissingDeclaration => "the package names a declaration it does not declare".to_owned(),
+        Code::InvalidModelBinding => "the package binds a model member it may not bind".to_owned(),
+        Code::InvalidPackage => "an operation in the package is not a catalogued operation".to_owned(),
+        Code::IllTyped => "an operation in the package is applied to a value of the wrong type".to_owned(),
+        Code::AmbiguousDeclaration => "two declarations of the package have one name".to_owned(),
+        Code::MissingImport => "a domain package the package selects was not supplied".to_owned(),
+        Code::UnknownProfile => "a temporal clause names an unknown profile".to_owned(),
+        Code::WrongSnapshot => "the package does not match the supplied snapshot".to_owned(),
+        Code::InvalidTimedModel => "the package's timed model is invalid".to_owned(),
+    };
+    if let Some(cause) = cause {
+        reason.push_str(&format!(" (cause {cause})"));
+    }
+    if let Some(pointer) = &refusal.document_pointer {
+        reason.push_str(&format!(" at document member {}", pointer.as_str()));
+    }
+    reason
+}
+
+/// The word for a native package-read ceiling.
+fn limit_word(limit: filament_contract_model::CheckedPackageLimit) -> &'static str {
+    use filament_contract_model::CheckedPackageLimit as Limit;
+    match limit {
+        Limit::Bytes => "bytes",
+        Limit::Nodes => "nodes",
+        Limit::Edges => "edges",
+        Limit::Occurrences => "occurrences",
+        Limit::Diagnostics => "diagnostics",
+        Limit::Work => "work",
+    }
+}
+
+/// The words for the native read stage a host allocation failed in.
+fn stage_words(stage: filament_contract_model::PackageReadStage) -> &'static str {
+    use filament_contract_model::PackageReadStage as Stage;
+    match stage {
+        Stage::Envelope => "bytes",
+        Stage::Canonical => "canonical comparison",
+        Stage::WireDecode => "wire decode",
+        Stage::WireChecks => "wire checks",
+        Stage::NodeIndex => "node index",
+        Stage::Lock => "lock and dependencies",
+        Stage::ModelDocument => "model document",
+        Stage::Graph => "semantic graph",
+        Stage::SourceMap => "source map",
+        Stage::Equivalence => "equivalence occurrences",
+        Stage::Extension => "extension regions",
+        Stage::Capabilities => "capability report",
+        Stage::Diagnostics => "diagnostics",
+        Stage::OperationEffects => "operation effects",
+        Stage::OperationBodies => "operation bodies",
+        Stage::CheckedTermData => "checked term data",
+        Stage::TypeInvariantForms => "type invariant forms",
+        Stage::Retained => "retained structures",
+    }
 }
 
 /// The objects a clock configuration nests: itself, and an exact number

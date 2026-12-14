@@ -130,6 +130,34 @@ fn original_noncanonical_package_spelling_reaches_the_native_owner_unchanged() {
     assert_eq!(error.pointer().as_deref(), Some("/package"));
 }
 
+/// The refusal of a noncanonical package names the package pointer and what
+/// is wrong in words, never the native refusal's `Debug` text.
+#[test]
+#[trace("TC-1325", "FR-350-AC-16")]
+fn noncanonical_package_refusal_message_carries_no_debug_structure() {
+    let emission = emitted();
+    let mut bytes = emission.package().bytes().to_vec();
+    bytes.insert(1, b' ');
+    let mut wire = small(7);
+    wire.package = fsl_replay_base::request::package::ReplayPackage::read(
+        &bytes,
+        ReplayLimits::default().input_bytes,
+    )
+    .unwrap();
+    let result = Err(replay(wire, ReplayLimits::default()).unwrap_err());
+    let outcome = crate::OutcomeDocument::from_replay(&result);
+    let message = outcome.diagnostics()[0].message();
+    assert!(
+        message.contains(
+            "replay package refused at /package: the package bytes are not canonical JSON"
+        ),
+        "{message}"
+    );
+    for leak in ["CheckedPackageRefusal", "loci", "None", "{"] {
+        assert!(!message.contains(leak), "{message}");
+    }
+}
+
 #[test]
 #[trace("TC-1325", "FR-350-AC-16")]
 fn native_admission_uses_the_callers_finite_i2_input_ceiling() {

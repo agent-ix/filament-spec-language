@@ -349,8 +349,8 @@ pub(super) fn assembly_error_message(cause: &AssemblyCause) -> String {
             layer.identity()
         ),
         AssemblyCause::UnselectedModelConstruct(gate) => format!(
-            "a {} needs the header profile `{}`",
-            gate.family.as_str(),
+            "{} needs the header profile `{}`",
+            detail::model_family_phrase(gate.family),
             gate.required_layer().identity()
         ),
         AssemblyCause::TimedNotChecked(construct) => {
@@ -563,6 +563,27 @@ fn check_message_general(message: String, cause: &CheckCause) -> String {
         CheckCause::MissingQualifiedName(name) => {
             message = format!("{message}: `{}`", name.name);
         }
+        CheckCause::MissingSegment { name, offset, .. } => {
+            message = format!(
+                "{message}: `{name}`: `{}` names no population that can be read here; \
+                 a population is read in a rule over its model, not in a function body \
+                 or a type-level invariant",
+                name.get(*offset..).unwrap_or(name)
+            );
+        }
+        CheckCause::UnresolvedUnitName { name, packages } => {
+            message = if packages.is_empty() {
+                format!("{message}: `{name}` names no unit")
+            } else {
+                format!(
+                    "{message}: `{name}` names no unit declared here (declared by {})",
+                    packages.join(", ")
+                )
+            };
+        }
+        CheckCause::MissingSelf => {
+            message = format!("{message}: `self` is not bound here");
+        }
         CheckCause::PlanUnsupported { form, .. } => {
             message = format!("{message}: {form}");
         }
@@ -755,7 +776,7 @@ fn check_message_protocol_anchor(message: String, cause: &CheckCause) -> String 
                     format!("{message}: `by {role}` names no role of the protocol")
                 }
                 ProtocolAnchorCause::BinderType { binder, fault, .. } => {
-                    format!("{message}: binder `{binder}`'s type does not resolve ({fault:?})")
+                    format!("{message}: binder `{binder}`'s type does not resolve: {}", detail::type_form_fault_text(fault))
                 }
                 ProtocolAnchorCause::AttemptBinderRead {
                     binder,
@@ -763,17 +784,22 @@ fn check_message_protocol_anchor(message: String, cause: &CheckCause) -> String 
                     actual_result,
                     ..
                 } => format!(
-                    "{message}: a read of attempt binder `{binder}` of type {actual_result:?}, operation result is {expected_result:?}"
+                    "{message}: a read of attempt binder `{binder}` of type {}, operation result is {}",
+                    value_type_source(actual_result),
+                    detail::optional_type_text(expected_result.as_deref())
                 ),
                 ProtocolAnchorCause::ChannelRole {
                     channel, end, name, ..
                 } => format!(
-                    "{message}: channel `{channel}` names `{name}` as its {end:?} role, which the \
+                    "{message}: channel `{channel}` names `{name}` as its {} role, which the \
                      protocol does not declare"
+                ,
+                    detail::channel_end_word(*end)
                 ),
                 ProtocolAnchorCause::ChannelType { channel, fault, .. } => {
                     format!(
-                        "{message}: channel `{channel}`'s carried type does not resolve ({fault:?})"
+                        "{message}: channel `{channel}`'s carried type does not resolve: {}",
+                        detail::type_form_fault_text(fault)
                     )
                 }
                 ProtocolAnchorCause::ChannelCarriesObject { channel, name, .. } => format!(
@@ -788,7 +814,7 @@ fn check_message_protocol_anchor(message: String, cause: &CheckCause) -> String 
                 } => format!("{message}: connection {}: {}", connection.node, detail),
                 ProtocolAnchorCause::JoinList {
                     parallel, fault, ..
-                } => format!("{message}: the join of `{parallel}` is unsound ({fault:?})"),
+                } => format!("{message}: the join of `{parallel}` is unsound: {}", detail::join_fault_text(fault)),
                 ProtocolAnchorCause::MemoryConflict {
                     outermost, nested, ..
                 } => format!(
@@ -864,7 +890,9 @@ fn check_message_protocol_anchor(message: String, cause: &CheckCause) -> String 
                     ..
                 } => format!(
                     "{message}: channel `{channel}` via connection `{connection}` resolves to \
-                     ports {actual:?}, but the connection's directed ends are {expected:?}"
+                     ports {}, but the connection's directed ends are {}",
+                    detail::ends_text(actual),
+                    detail::ends_text(expected)
                 ),
                 ProtocolAnchorCause::ChannelConnectionCarries {
                     channel,
@@ -950,11 +978,15 @@ fn check_message_protocol_obligation(message: String, cause: &ProtocolAnchorCaus
         ProtocolAnchorCause::SlotClause {
             node, slot, cause, ..
         } => format!(
-            "{message}: the {slot:?} of `{node}` does not check ({})",
+            "{message}: the {} of `{node}` does not check ({})",
+            detail::slot_word(*slot),
             cause.cause().unwrap_or_default()
         ),
         ProtocolAnchorCause::SlotModelState { node, slot, .. } => {
-            format!("{message}: the {slot:?} of `{node}` reads model state")
+            format!(
+                "{message}: the {} of `{node}` reads model state",
+                detail::slot_word(*slot)
+            )
         }
         ProtocolAnchorCause::WrongObservation {
             node,
@@ -1108,10 +1140,16 @@ fn check_message_checks(message: String, cause: &CheckCause) -> String {
             };
         }
         CheckCause::Abstraction(refusal) => {
-            message = format!("{message}: in an `abstraction` declaration: {refusal:?}");
+            message = format!(
+                "{message}: in an `abstraction` declaration: {}",
+                detail::abstraction_text(refusal)
+            );
         }
         CheckCause::Hybrid(cause) => {
-            message = format!("{message}: in a hybrid model or temporal claim: {cause:?}");
+            message = format!(
+                "{message}: in a hybrid model or temporal claim: {}",
+                detail::hybrid_text(cause)
+            );
         }
         CheckCause::TerminalWithoutObjectType { name, .. } => {
             message = format!("{message}: `terminal {name}` is on a model with no object type");
@@ -1155,7 +1193,10 @@ fn check_message_probabilistic(message: String, cause: &CheckCause) -> String {
     };
     match cause.as_ref() {
         ProbabilisticCause::InvalidWeight { owner, .. } => {
-            format!("{message}: {owner:?} has a weight that is not a positive exact rational")
+            format!(
+                "{message}: {} has a weight that is not a positive exact rational",
+                detail::weight_owner_text(owner)
+            )
         }
         ProbabilisticCause::ZeroDenominator { .. } => {
             format!("{message}: a rational has the denominator 0")
@@ -1182,7 +1223,10 @@ fn check_message_probabilistic(message: String, cause: &CheckCause) -> String {
         } => format!("{message}: reward `{reward}` is already declared on `{operation}`"),
         ProbabilisticCause::InvalidDelay {
             operation, fault, ..
-        } => format!("{message}: the delay of `{operation}` is malformed ({fault:?})"),
+        } => format!(
+            "{message}: the delay of `{operation}` is malformed: {}",
+            detail::delay_fault_text(*fault)
+        ),
         ProbabilisticCause::DelayOnUntimedModel { operation, .. } => {
             format!("{message}: `{operation}` has a delay, but its model is not `time dense`")
         }
@@ -1199,7 +1243,8 @@ fn check_message_probabilistic(message: String, cause: &CheckCause) -> String {
             operation,
             arguments,
         } => format!(
-            "{message}: reward `{reward}` on `{operation}` is negative for arguments {arguments:?}"
+            "{message}: reward `{reward}` on `{operation}` is negative for arguments {}",
+            detail::arguments_text(arguments)
         ),
         ProbabilisticCause::QualitativeThreshold {
             claim,
@@ -1222,7 +1267,8 @@ fn check_message_probabilistic(message: String, cause: &CheckCause) -> String {
         }
         ProbabilisticCause::PartialConfidence { claim, fault, .. } => format!(
             "{message}: the confidence of claim `{claim}` must state alpha, beta and \
-                     indifference once each ({fault:?})"
+                     indifference once each: {}",
+            detail::confidence_fault_text(fault)
         ),
         ProbabilisticCause::InvalidConfidence {
             claim, parameter, ..
@@ -1253,8 +1299,9 @@ fn check_message_probabilistic(message: String, cause: &CheckCause) -> String {
             parameter,
             precondition,
         } => format!(
-            "{message}: precondition {precondition:?} of `{operation}` reads its random \
-                     parameter `{parameter}`"
+            "{message}: precondition {} of `{operation}` reads its random \
+                     parameter `{parameter}`",
+            detail::precondition_text(precondition)
         ),
         ProbabilisticCause::IncompleteWorkload {
             workload,
@@ -1901,5 +1948,6 @@ pub(crate) fn effective_spelling(id: &filament_exact::EffectiveId) -> String {
     format!("{}/{}", original.package(), original.node())
 }
 
+mod detail;
 #[cfg(test)]
 mod tests;
