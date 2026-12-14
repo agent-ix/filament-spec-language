@@ -12,6 +12,7 @@ use core::fmt;
 use core::str::FromStr;
 
 use filament_exact::Location;
+use ix_trace_rs::implements;
 
 use crate::source::provenance::{
     PackageSourceMap, RawSourceRef, SourceRegion, UnresolvedOccurrence,
@@ -45,8 +46,9 @@ pub enum Locus {
 }
 
 /// FSpec FR-461's rendering of a position: a source region as the source's
-/// identity and its byte range, an occurrence as its kernel location, and an
-/// artifact as its pointer, and an input as its caller operand and position.
+/// identity and its byte range, an occurrence as its role and its node's
+/// declared name, an artifact as its pointer, and an input as its caller
+/// operand and position.
 impl fmt::Display for Locus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -57,7 +59,7 @@ impl fmt::Display for Locus {
                 region.start(),
                 region.end()
             ),
-            Self::Occurrence(location) => write!(f, "occurrence {location:?}"),
+            Self::Occurrence(location) => write_occurrence(f, location),
             Self::Artifact { pointer, .. } => write!(f, "artifact at `{pointer}`"),
             Self::Input {
                 operand,
@@ -74,6 +76,36 @@ impl fmt::Display for Locus {
                 Ok(())
             }
         }
+    }
+}
+
+/// An occurrence in words: its role and the declared name of its node, then
+/// the node's package. A node whose path is not all written names (a derived
+/// node) is named by its node id.
+#[implements("FR-255-AC-2")]
+fn write_occurrence(f: &mut fmt::Formatter<'_>, location: &Location) -> fmt::Result {
+    let node = location.node().view();
+    write!(f, "the {} ", location.occurrence().role())?;
+    let written = node
+        .path()
+        .all(|segment| matches!(segment, filament_exact::PathSegmentView::Text(_)));
+    if !written {
+        write!(f, "of node `{}`", location.node())?;
+    } else {
+        f.write_str("of `")?;
+        for (index, segment) in node.path().enumerate() {
+            if let filament_exact::PathSegmentView::Text(text) = segment {
+                if index > 0 {
+                    f.write_str("::")?;
+                }
+                f.write_str(text)?;
+            }
+        }
+        write!(f, "` in package `{}`", node.package())?;
+    }
+    match location.occurrence().ordinal() {
+        0 => Ok(()),
+        ordinal => write!(f, " (occurrence {ordinal})"),
     }
 }
 

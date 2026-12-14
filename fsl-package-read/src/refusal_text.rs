@@ -93,3 +93,61 @@ pub fn package_read_stage_text(stage: PackageReadStage) -> &'static str {
         Stage::Retained => "retained structures",
     }
 }
+
+/// The word for the budget resource a budgeted read ran out of.
+fn package_read_resource_text(
+    resource: filament_contract_model::PackageReadResource,
+) -> &'static str {
+    use filament_contract_model::PackageReadResource as Resource;
+    match resource {
+        Resource::Work => "work",
+        Resource::ReadStorage => "read storage",
+    }
+}
+
+/// The document member a read stopped at, when it names one.
+fn at_member(path: Option<&filament_contract_model::JsonPointer>) -> String {
+    path.map_or_else(String::new, |pointer| {
+        format!(" at document member {}", pointer.as_str())
+    })
+}
+
+/// A read ceiling the reader reached before a conclusion, in words: the
+/// ceiling, where it stopped, its bound and the count reached.
+pub fn checked_package_incomplete_text(
+    incomplete: &filament_contract_model::CheckedPackageIncomplete,
+) -> String {
+    format!(
+        "the package read exhausted its {} limit{} (bound {}, consumed {})",
+        checked_package_limit_text(incomplete.limit_kind),
+        at_member(incomplete.path.as_ref()),
+        incomplete.limit,
+        incomplete.consumed
+    )
+}
+
+/// A budgeted read that stopped at its first unpaid charge, in words.
+pub fn checked_package_budget_incomplete_text(
+    incomplete: &filament_contract_model::CheckedPackageBudgetIncomplete,
+) -> String {
+    format!(
+        "the package read exhausted its {} budget{} (bound {}, consumed {})",
+        package_read_resource_text(incomplete.denied.resource),
+        at_member(incomplete.path.as_ref()),
+        incomplete.limit,
+        incomplete.consumed
+    )
+}
+
+/// A budgeted read whose budget could not pay for its own diagnostic, in
+/// words: the resource, its bound and the unpaid charge.
+pub fn checked_package_read_exhausted_text(
+    exhausted: &filament_contract_model::CheckedPackageReadExhausted,
+) -> String {
+    format!(
+        "the package read exhausted its {} budget (bound {}) at a charge of {} it could not pay",
+        package_read_resource_text(exhausted.denied.resource),
+        exhausted.configured_bound,
+        exhausted.denied.amount
+    )
+}
