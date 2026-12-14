@@ -375,6 +375,7 @@ interface data definition:
 - `fsl_eval_kernel::automaton::capture_vector::CapturedLane`
 - `fsl_replay_certificate_check::certificate::zone_certificate::AbstractModelJoinSupply`
 - `fsl_replay_base::target::ModelSubjectTarget`
+- `fsl_replay_base::model_check::subject_identity::SubjectIdentity`
 - `fsl_replay_base::target::ReplayTarget`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::HybridCertificate`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::Body`
@@ -697,6 +698,12 @@ the shared storage does not grant a caller's readers or systems authority.
   `control`, and `Guard::alternatives` in
   `fsl_eval::simulation::model::task_automaton`, return only their held
   members or references; no other task guard method is admitted.
+  The exact C-3 accessors on
+  `model_check::replay::observations::ModelTraceSettlement` are
+  `observation` and `into_observation`; those on `ModelTraceReplayResult`
+  are `settlement`, `hints`, `terminals` and `into_observations` (all in
+  `fsl_replay_certificate_check`). They only borrow or move held members;
+  none constructs a checker result or promotes an observation.
   The exact C-1 functions `product_action::Schedule::read_canonical`,
   `product_action::Schedule::read_canonical_with_budget`, and
   `product_action::Schedule::read_transition` read a supplied schedule triple
@@ -824,6 +831,24 @@ observations returned by an independent checker.
   | `model_check::replay::check_protocol_trace` | `preflight_protocol_trace` | R-51 |
   | `model_check::graph_replay::check_graph` | `preflight_graph` | R-54 |
 
+  These exact checker-owned request admissions and replay entries in
+  `fsl_replay_certificate_check` serve the existing routes:
+
+  | Entry | Routes |
+  | --- | --- |
+  | `certificate::clock_selection::requires_checked_source_replay` | R-49, R-50 |
+  | `certificate::clock_selection::validate_retained_declaration` | R-49, R-50 |
+  | `certificate::clock_selection::validate_settlement_clocks` | R-49, R-50, R-51, R-52 |
+  | `certificate::clock_selection::validate_stutter_reading` | R-49, R-50 |
+  | `model_check::refinement_replay::replay_initial_refinement_query` | R-58 |
+  | `model_check::replay::global_conformance::check_global_conformance_pending` | R-51 |
+  | `model_check::replay::global_conformance::global_conformance_has_unchecked_premises` | R-51 |
+  | `model_check::replay::global_conformance::replay_global_conformance` | R-51 |
+
+  A producer uses their returned values only to refuse, skip work or pass
+  the value to independent settlement; it does not select a proved or
+  refuted terminal value from a checker return.
+
 - The registered rule sets and admissions are:
 
   | Rule | Canonical owner | Source and package entry family |
@@ -885,7 +910,7 @@ observations returned by an independent checker.
 - Each exception row group (S, P and O) SHALL have its own removal ticket and
   a named owner; a row group with no owned ticket is a defect of this
   requirement. The exception table below lists exactly the rows that remain:
-  S-1, S-5, S-6, S-9, S-12 and P-11. A row that is not in the table is
+  S-1, S-5, S-6, S-9, S-12, P-11 and O-10. A row that is not in the table is
   removed and SHALL NOT be named by checker code outside the trusted base.
 - The must-fix commits of QSL-3499 (QSL-3503, QSL-3506, QSL-3550, QSL-3551)
   remove no row through QSL-3501. QSL-3551 and QSL-3625 take the `dyn RefinementRead`
@@ -933,6 +958,11 @@ observations returned by an independent checker.
   from the code the entry concerns (checker code for shared semantics,
   producer and settling code for a producer call, the check entry's
   parameters for a producer object).
+  An O-10 entry records the producer-built type followed by `through` and
+  its exact parameter/field path as well as the exact settlement entry.
+  Each path is matched separately: another path through that entry, or the
+  same path through another entry, remains a finding. Callback, trait and
+  associated-type traversal is unchanged.
 
 ### Recorded exceptions
 
@@ -953,6 +983,17 @@ sites (AC-23).
 | S-9 | Shared semantics | `fsl_eval::simulation::protocol`'s fairness and loop proof (`fairness.rs`, the loop-proof types of `protocol.rs`, `activates_on_each`) | The protocol loop proof, used by counterexample replay and `fsl-analyze`. Fairness class and constraint derivation and the fairness set are checker code, not shared. The memory members of the set are the records the B-7 memory model supplies through `MemoryModel::fairness`; the model builds them with the `fairness.rs` constructors `ProtocolFairness::memory_step` and `ProtocolFairness::visibility`; the checker takes the set's memory members from that B-7 trait method and names neither constructor, so the row records no `fairness.rs` function | QSL-4067 (2026-12-02) |
 | S-12 | Shared semantics | `product_action.rs` | The canonical schedule and free-delay action keys, derived by the same functions for `fsl-analyze` exact analysis and the EN-5 checker | QSL-4067 (2026-12-02) |
 | P-11 | Producer call into checker | `hybrid_replay/**` | Residual native trace admission used by the replay arm (`execute.rs`), result wire code (`result/wire.rs`) and plugin-result reader (settling code); and the existing root `polynomial_class_gap` alias retained for the original external checker-class oracles. Producer model reading, class derivation, box arithmetic and flowpipe probing use the registered producer kernel. The exact-plan proof entry and its private derivation are checker code | QSL-4068 (2026-12-02) |
+| O-10 | Producer object | `step_safety.rs`, `planner/transfer.rs` | Only the five exact retained earlier-settlement premise paths below; these do not supply replay for the claim currently settled. Their record-construction authority remains a known finding. No type-wide exemption is granted | QSL-4519 (2026-12-14) |
+
+The O-10 known findings are exactly:
+
+| Settlement entry | Retained type | Exact path |
+| --- | --- | --- |
+| `fsl_replay_planner::planner::transfer::settle_transfer` | `GraphReplayResult` | `premises.0.Native.1.replay.ModelGraph.0` |
+| `fsl_replay_planner::planner::transfer::settle_transfer` | `ProtocolReplayResult` | `premises.0.Native.1.replay.ProtocolAnalysis.0` |
+| `fsl_replay_planner::planner::transfer::settle_transfer` | `RefinementTraceSettlement` | `premises.0.Native.1.value.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
+| `fsl_replay_settle::model_check::step_safety::settle_step_records` | `RefinementTraceSettlement` | `hypotheses.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
+| `fsl_replay_settle::model_check::step_safety::settle_step_records` | `RefinementTraceSettlement` | `verdicts.Other.0.Shared.0.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
 
 ### Routes
 
