@@ -116,6 +116,7 @@ impl Projection<'_> {
 
     fn unsigned(&mut self, value: u64) -> Result<Value, Error> {
         // Twenty digits hold every u64 without an intermediate allocation.
+        self.owner.admit_work(20).map_err(Error::Policy)?;
         let mut bytes = [0_u8; 20];
         let mut at = bytes.len();
         let mut remaining = value;
@@ -444,9 +445,44 @@ mod tests {
             .initial
             .extend([("b".into(), "2".into()), ("a".into(), "1".into())]);
         first.packages.extend(["z".into(), "a".into()]);
+        first.universes.insert(
+            DeclarationKey {
+                package: "p".into(),
+                node: "X".into(),
+            },
+            vec!["x".into()],
+        );
+        first.universes.insert(
+            DeclarationKey {
+                package: "q".into(),
+                node: "Y".into(),
+            },
+            vec!["y".into()],
+        );
+        first.proof_bounds.extend([
+            (domain(), None, Bound::Cardinality(3)),
+            (
+                DomainKey::Population {
+                    member_type: node("p", "M", 9),
+                    ordinal: 4,
+                },
+                Some(DomainKind::Population),
+                Bound::Cardinality(7),
+            ),
+        ]);
         let mut other = SubjectIdentity::default();
         other.initial.extend(first.initial.iter().rev().cloned());
         other.packages.extend(first.packages.iter().rev().cloned());
+        other.universes.extend(
+            first
+                .universes
+                .iter()
+                .rev()
+                .map(|(key, values)| (key.clone(), values.clone())),
+        );
+        other
+            .proof_bounds
+            .extend(first.proof_bounds.iter().rev().cloned());
         assert_eq!(scope(&first), scope(&other));
         let key = DeclarationKey {
             package: "p".into(),
@@ -470,6 +506,113 @@ mod tests {
             Bound::Variants(vec!["b".into(), "a".into()]),
         ));
         assert_ne!(scope(&first), scope(&other));
+    }
+
+    #[trace("FR-336-AC-6", "FR-1051-AC-42", "FR-1051-AC-43")]
+    #[test]
+    fn scope_metadata_distinguishes_owned_subfields_and_structural_node_tags() {
+        let mut base = SubjectIdentity::default();
+        base.initial.insert(("source".into(), "state".into()));
+        base.universes.insert(
+            DeclarationKey {
+                package: "p".into(),
+                node: "N".into(),
+            },
+            vec!["a".into(), "b".into()],
+        );
+        base.packages.insert("domain".into());
+        base.proof_bounds
+            .insert((domain(), None, Bound::Cardinality(3)));
+        let expected = scope(&base);
+        let mut changed = Vec::new();
+        for initial in [("other", "state"), ("source", "other")] {
+            let mut value = base.clone();
+            value.initial.clear();
+            value.initial.insert((initial.0.into(), initial.1.into()));
+            changed.push(value);
+        }
+        for key in [
+            DeclarationKey {
+                package: "other".into(),
+                node: "N".into(),
+            },
+            DeclarationKey {
+                package: "p".into(),
+                node: "other".into(),
+            },
+        ] {
+            let mut value = base.clone();
+            value.universes.clear();
+            value.universes.insert(key, vec!["a".into(), "b".into()]);
+            changed.push(value);
+        }
+        let mut value = base.clone();
+        value.packages.clear();
+        value.packages.insert("other".into());
+        changed.push(value);
+        let nested = NodeKey::new("p", vec![PathSegment::Node(node("p", "N", 7))], 7).unwrap();
+        for domain in [
+            DomainKey::Node {
+                node: node("other", "N", 7),
+                path: vec![1, 2],
+            },
+            DomainKey::Node {
+                node: node("p", "other", 7),
+                path: vec![1, 2],
+            },
+            DomainKey::Node {
+                node: node("p", "N", 8),
+                path: vec![1, 2],
+            },
+            DomainKey::Node {
+                node: node("p", "N", 7),
+                path: vec![1, 3],
+            },
+            DomainKey::Node {
+                node: nested,
+                path: vec![1, 2],
+            },
+            DomainKey::Population {
+                member_type: node("p", "N", 7),
+                ordinal: 2,
+            },
+            DomainKey::Population {
+                member_type: node("p", "N", 7),
+                ordinal: 3,
+            },
+        ] {
+            let mut value = base.clone();
+            value.proof_bounds.clear();
+            value
+                .proof_bounds
+                .insert((domain, None, Bound::Cardinality(3)));
+            changed.push(value);
+        }
+        for kind in [
+            DomainKind::Collection,
+            DomainKind::Population,
+            DomainKind::Integer,
+            DomainKind::Recursive,
+            DomainKind::Loop,
+            DomainKind::InfiniteTrace,
+            DomainKind::Quantity,
+        ] {
+            let mut value = base.clone();
+            value.proof_bounds.clear();
+            value
+                .proof_bounds
+                .insert((domain(), Some(kind), Bound::Cardinality(3)));
+            changed.push(value);
+        }
+        let projections: Vec<_> = changed.iter().map(scope).collect();
+        for (at, value) in projections.iter().enumerate() {
+            assert_ne!(value, &expected, "subfield {at}");
+            for previous in &projections[..at] {
+                assert_ne!(value, previous, "subfield {at}");
+            }
+            let wire = serde_json::to_vec(value).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&wire).unwrap(), *value);
+        }
     }
 
     #[trace("FR-1051-AC-42", "FR-1051-AC-43")]

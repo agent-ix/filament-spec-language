@@ -65,7 +65,7 @@ use crate::refinement::{
     AssumptionSide, AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
     ConcreteStep, InvariantReading, ProtocolAssumptionReason, ProtocolAssumptionWitness,
     ProtocolRelationError, ProtocolStateRelation, RefinementFailure, RefinementPosition,
-    RefinementSystems, RowClockStep, StepVerdict, Taken,
+    RefinementSystems, RowClockStep, StepVerdict, Taken, Undetermined,
 };
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
