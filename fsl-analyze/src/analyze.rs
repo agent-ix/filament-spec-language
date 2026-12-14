@@ -2499,7 +2499,7 @@ impl AnalyzeRefusal {
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::TaskReplay(error) => {
-                let code = error.code();
+                let code = fsl_replay::outcome::TaskProductTraceReplayRefusal::code(error);
                 let mut detail = serde_json::Map::new();
                 match error.as_ref() {
                     fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed } => {
