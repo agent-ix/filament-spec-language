@@ -430,35 +430,177 @@ fn qsl4600_given_quiescent_state_is_unsupported() {
     assert_not_yet(&routes::exact(&variant.world(), "Late"));
 }
 
-/// Tight storage and edge ceilings over a multi-atom Given law stop with a
-/// typed limit and never settle as failed or broken.
+/// A canonical Minimum `expected elapsed` document of `world`'s `Late` claim
+/// with no targets, values, ranking or chain: the shape the checker used to
+/// read as a value-free infinite time when its graph had lost a continuation.
+fn value_free_minimum_document(world: &World, scale: u64) -> (ObligationIdentity, Vec<u8>) {
+    let system = world.system();
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
+    let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let route = world
+        .checker()
+        .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
+        .expect("the table admits the claim");
+    let document = ProbabilityCertificateDocument {
+        cyclic_dtmc: false,
+        identity: identity.clone(),
+        targets: Vec::new(),
+        event: None,
+        failures: Vec::new(),
+        reward: None,
+        optimization: ProbabilityObjective::Minimum,
+        timed: Some(TimedProbabilityObjective {
+            route,
+            unit: timed.source().unit_node().clone(),
+            scale,
+            form: TimedProbabilityForm::ExpectedElapsed,
+            chain: None,
+        }),
+        values: Vec::new(),
+        ranking: Vec::new(),
+        policy: None,
+    };
+    let bytes = write_probability_certificate(&document, limits(), &Cancel::new())
+        .map_err(|error| panic!("the document writes: {error:?}"))
+        .expect("written");
+    (identity, bytes)
+}
+
+fn replay_document(
+    world: &World,
+    identity: &ObligationIdentity,
+    bytes: &[u8],
+    limits: fsl_replay::ProbabilityDocumentLimits,
+) -> Result<fsl_replay::ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    world.checker().check_document_as(
+        world.package.checked().probabilistic_model().claims(),
+        identity,
+        bytes,
+        fsl_replay::CertificateRole::Claim,
+        limits,
+        &Cancel::new(),
+    )
+}
+
+/// The checker alone, on the canonical value-free Minimum document of the
+/// no-firing-atom subject (guard `x >= 2 ms`, sole 1 ms atom): it is
+/// `Unsupported` and never reads as an infinite time. The same document over a
+/// subject whose atom fires reaches the checker's target comparison instead.
 #[trace("FR-922-AC-16")]
 #[test]
-fn qsl4600_given_race_stops_typed_under_tight_limits() {
+fn qsl4600_given_no_firing_atom_value_free_document_is_unsupported() {
+    let mut variant =
+        GivenVariant::new("delay M::Call::step ~ discrete { 1 ms: 1 };", ">= 2 ms");
+    variant.guard = "self.phase = 0 and self.x >= 2 ms";
+    let world = variant.world();
+    let (identity, bytes) = value_free_minimum_document(&world, 1);
+    let replayed = replay_document(&world, &identity, &bytes, limits());
+    assert!(
+        matches!(replayed, Err(ProbabilityDocumentError::Unsupported)),
+        "{replayed:?}"
+    );
+    let firing = declared_delay_world("delay M::Call::step ~ discrete { 2 ms: 1 };", ">= 2 ms");
+    let (identity, bytes) = value_free_minimum_document(&firing, 1);
+    let replayed = replay_document(&firing, &identity, &bytes, limits());
+    assert!(
+        matches!(replayed, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+        "{replayed:?}"
+    );
+}
+
+/// The least value of `bound` in `1..` at which `passes` holds, found by
+/// doubling then bisection; `passes` is monotone in its argument.
+fn least_passing(passes: impl Fn(u64) -> bool) -> u64 {
+    let mut high = 1_u64;
+    while !passes(high) {
+        high = high.checked_mul(2).expect("some bound passes");
+    }
+    let mut low = high / 2;
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if passes(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    high
+}
+
+/// The checker alone replays the producer's multi-atom Given document, first
+/// at the normal limits and then under the least work and storage ceilings it
+/// passes: one unit or byte less stops with the typed limit. The two ceilings
+/// are exact, so the race's per-support, per-draw and per-edge work charges and
+/// its storage reservations are each held by this test.
+#[trace("FR-922-AC-16")]
+#[test]
+fn qsl4600_given_race_charges_work_and_storage_in_the_checker() {
+    const LEAST_WORK: u64 = 29_486;
+    const LEAST_STORAGE: u64 = 77_588;
     let world = declared_delay_world(
         "delay M::Call::step ~ discrete { 1 ms: 1, 2 ms: 1, 3 ms: 2 };",
         ">= 2 ms",
     );
-    let mut stopped = 0;
-    for storage_bytes in [64_u64, 256, 1024, 4096, 16_384] {
-        let mut limits = ExactProbLimits::default();
-        limits.document.storage_bytes = storage_bytes;
-        let answer = routes::exact_under(&world, "Late", limits);
-        match &answer.verdict {
-            Verdict::Proved(_) => {}
-            Verdict::Declined(cause) if cause.starts_with("incomplete:") => stopped += 1,
-            other => panic!("storage {storage_bytes}: {other:?}"),
-        }
-    }
-    let mut limits = ExactProbLimits::default();
-    limits.model.limits.max_transitions = 1;
-    let answer = routes::exact_under(&world, "Late", limits);
+    let (answer, record) = routes::exact_with_record(&world, "Late");
     assert!(
-        matches!(answer.verdict, Verdict::Declined(ref cause) if cause.starts_with("incomplete:")),
+        matches!(answer.verdict, Verdict::Proved(Some(ref value)) if *value == ratio(9, 4)),
         "{answer:?}"
     );
-    assert!(stopped > 0, "no storage ceiling stopped the race");
+    let terminal = record.terminal().expect("a terminal record");
+    let bytes = terminal
+        .exact_certificate_document()
+        .expect("the accepted document is retained")
+        .to_vec();
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
+    let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
+    let accepted = |limits| {
+        matches!(
+            replay_document(&world, &identity, &bytes, limits),
+            Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
+        )
+    };
+    assert!(accepted(limits()), "the normal limits accept the document");
+
+    let with_work = |work_units: u64| {
+        let mut tight = limits();
+        tight.accounting.work_units = work_units;
+        tight
+    };
+    let least_work = least_passing(|work| accepted(with_work(work)));
+    assert_eq!(least_work, LEAST_WORK);
+    let stopped = replay_document(&world, &identity, &bytes, with_work(least_work - 1));
+    assert!(
+        matches!(
+            stopped,
+            Err(ProbabilityDocumentError::Accounting(ref stop))
+                if stop.limit_kind == filament_exact::LimitKind::WorkUnits
+                    && stop.limit == least_work - 1
+        ),
+        "{stopped:?}"
+    );
+
+    let with_storage = |storage_bytes: u64| {
+        let mut tight = limits();
+        tight.storage_bytes = storage_bytes;
+        tight
+    };
+    let least_storage = least_passing(|storage| accepted(with_storage(storage)));
+    assert_eq!(least_storage, LEAST_STORAGE);
+    let stopped = replay_document(&world, &identity, &bytes, with_storage(least_storage - 1));
+    assert!(
+        matches!(
+            stopped,
+            Err(ProbabilityDocumentError::Limit {
+                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
+                bound,
+                ..
+            }) if bound == least_storage - 1
+        ),
+        "{stopped:?}"
+    );
 }
+
 
 /// The Given law's least expected elapsed time is 2 ms, so a bound of 3 ms
 /// does not hold and settles with no proof and no refuting chain.
