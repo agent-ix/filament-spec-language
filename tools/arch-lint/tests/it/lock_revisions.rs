@@ -43,10 +43,12 @@ const KNOWN_SPLITS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Every agent-ix git package in `lock` with the commits it is locked at.
-fn agent_ix_revisions(lock: &str) -> BTreeMap<String, BTreeSet<String>> {
+/// Every agent-ix git package in `lock` with the full sources it is locked
+/// at. Cargo keys a git package by its whole source (reference and commit),
+/// so one commit spelled two ways is two packages.
+fn agent_ix_sources(lock: &str) -> BTreeMap<String, BTreeSet<String>> {
     let lock: toml::Table = lock.parse().expect("Cargo.lock is TOML");
-    let mut revisions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut sources: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let packages = lock
         .get("package")
         .and_then(toml::Value::as_array)
@@ -62,22 +64,42 @@ fn agent_ix_revisions(lock: &str) -> BTreeMap<String, BTreeSet<String>> {
             .get("name")
             .and_then(toml::Value::as_str)
             .expect("a locked package has a name");
-        let (_, commit) = source
-            .rsplit_once('#')
-            .expect("a locked git source ends in #<commit>");
-        revisions
+        sources
             .entry(name.to_owned())
             .or_default()
-            .insert(commit.to_owned());
+            .insert(source.to_owned());
     }
-    revisions
+    sources
 }
 
-/// One message per package held at more than one revision, other than the
-/// exact sets in `known`, and one per `known` entry the lock no longer matches.
+/// The commit a locked git source names.
+fn commit(source: &str) -> &str {
+    source
+        .rsplit_once('#')
+        .expect("a locked git source ends in #<commit>")
+        .1
+}
+
+/// One message per package locked under more than one source, other than
+/// the exact commit sets in `known` (one source per commit), and one per
+/// `known` entry the lock no longer matches.
 fn split_revisions(lock: &str, known: &[(&str, &[&str])]) -> Vec<String> {
-    let revisions = agent_ix_revisions(lock);
+    let sources = agent_ix_sources(lock);
+    let mut revisions: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut problems = Vec::new();
+    for (name, spellings) in &sources {
+        let commits: BTreeSet<&str> = spellings.iter().map(|source| commit(source)).collect();
+        if spellings.len() > commits.len() {
+            let listed: Vec<&str> = spellings.iter().map(String::as_str).collect();
+            problems.push(format!(
+                "{name} is locked under {} sources for {} commit(s): {}",
+                spellings.len(),
+                commits.len(),
+                listed.join(", ")
+            ));
+        }
+        revisions.insert(name, commits);
+    }
     for (name, commits) in &revisions {
         if commits.len() < 2 {
             continue;
@@ -86,9 +108,8 @@ fn split_revisions(lock: &str, known: &[(&str, &[&str])]) -> Vec<String> {
             .iter()
             .find(|(known_name, _)| known_name == name)
             .map(|(_, known_commits)| known_commits.iter().copied().collect::<BTreeSet<_>>());
-        let actual: BTreeSet<&str> = commits.iter().map(String::as_str).collect();
-        if expected.as_ref() != Some(&actual) {
-            let listed: Vec<&str> = actual.into_iter().collect();
+        if expected.as_ref() != Some(commits) {
+            let listed: Vec<&str> = commits.iter().copied().collect();
             problems.push(format!(
                 "{name} is locked at {} revisions: {}",
                 listed.len(),
@@ -98,7 +119,7 @@ fn split_revisions(lock: &str, known: &[(&str, &[&str])]) -> Vec<String> {
     }
     for (name, known_commits) in known {
         let still_split = revisions
-            .get(*name)
+            .get(name)
             .is_some_and(|commits| commits.len() >= 2);
         if !still_split {
             problems.push(format!(
@@ -160,5 +181,48 @@ source = "git+https://github.com/example/elsewhere?rev=b#bbbb"
     assert_eq!(
         split_revisions(&one, &[("quire-rs", &["a", "b"])]),
         vec!["quire-rs no longer holds the 2 revisions listed for it; remove its entry".to_owned()]
+    );
+    // A known split whose commit set changed fails, naming the new set.
+    assert_eq!(
+        split_revisions(
+            lock,
+            &[(
+                "quire-rs",
+                &[
+                    "1ee3800e7c5fab09aa6de2c0a54d645bf7478099",
+                    "0000000000000000000000000000000000000000"
+                ]
+            )]
+        ),
+        vec!["quire-rs is locked at 2 revisions: \
+             1ee3800e7c5fab09aa6de2c0a54d645bf7478099, \
+             222970fb32c7aaed30296240b0d907293953272e"
+            .to_owned()]
+    );
+}
+
+/// Adverse control: one commit locked under two references (a tag and a
+/// branch) is two packages to Cargo, so it fails too.
+#[test]
+fn one_commit_under_two_references_fails() {
+    let lock = r#"
+version = 4
+
+[[package]]
+name = "ix-trace-rs"
+version = "0.1.2"
+source = "git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2#e29cc07f70394ff018884d12406c1e150bded5f4"
+
+[[package]]
+name = "ix-trace-rs"
+version = "0.1.2"
+source = "git+https://github.com/agent-ix/ix-trace-rs?branch=main#e29cc07f70394ff018884d12406c1e150bded5f4"
+"#;
+    assert_eq!(
+        split_revisions(lock, &[]),
+        vec!["ix-trace-rs is locked under 2 sources for 1 commit(s): \
+             git+https://github.com/agent-ix/ix-trace-rs?branch=main#e29cc07f70394ff018884d12406c1e150bded5f4, \
+             git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2#e29cc07f70394ff018884d12406c1e150bded5f4"
+            .to_owned()]
     );
 }
