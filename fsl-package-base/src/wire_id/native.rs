@@ -405,6 +405,7 @@ impl WireGraph {
 ///
 /// # Errors
 /// Preserves the caller's first stop and Exact's original allocation or capacity failure.
+#[implements("FR-940-AC-67")]
 pub fn compare_node_keys_native<B: CheckedTraversalBudget + ?Sized>(
     left: &NodeKey,
     right: &NodeKey,
