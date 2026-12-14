@@ -1063,7 +1063,6 @@ baseline	fsl-bench	field	deep_input::DeepInput::source
 baseline	fsl-bench	field	eval_checked::GeneratedProgram::argument
 baseline	fsl-bench	field	eval_checked::GeneratedProgram::source
 baseline	fsl-bench	field	grammar_generator::GeneratedSentence::production
-baseline	fsl-bench	field	grammar_generator::GeneratedSentence::source
 baseline	fsl-bench	field	kernel::KernelCase::arguments
 baseline	fsl-bench	field	kernel::KernelCase::frames
 baseline	fsl-bench	field	kernel::KernelCase::kind
@@ -1141,7 +1140,6 @@ baseline	fsl-bench	function	counters::replay_with_parse_calls
 baseline	fsl-bench	function	eval_checked::from_bytes
 baseline	fsl-bench	function	eval_checked::run
 baseline	fsl-bench	function	format_idempotent::fuzz_fr_003_ac_14
-baseline	fsl-bench	function	grammar_generator::from_bytes
 baseline	fsl-bench	function	mc::frame_candidates::assignment
 baseline	fsl-bench	function	mc::keys
 baseline	fsl-bench	function	mc::observation
@@ -1273,7 +1271,6 @@ baseline	fsl-bench	module	counters
 baseline	fsl-bench	module	deep_input
 baseline	fsl-bench	module	eval_checked
 baseline	fsl-bench	module	format_idempotent
-baseline	fsl-bench	module	grammar_generator
 baseline	fsl-bench	module	kernel
 baseline	fsl-bench	module	mc
 baseline	fsl-bench	module	mc::frame_candidates
@@ -1300,7 +1297,6 @@ baseline	fsl-bench	struct	check::WideningAssemblyFixture
 baseline	fsl-bench	struct	counters::Counters
 baseline	fsl-bench	struct	deep_input::DeepInput
 baseline	fsl-bench	struct	eval_checked::GeneratedProgram
-baseline	fsl-bench	struct	grammar_generator::GeneratedSentence
 baseline	fsl-bench	struct	kernel::KernelCase
 baseline	fsl-bench	struct	mc::AxisError
 baseline	fsl-bench	struct	mc::FieldLetters
