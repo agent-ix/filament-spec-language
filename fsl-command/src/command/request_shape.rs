@@ -180,6 +180,9 @@ enum Shape {
     Objects(&'static [Entry]),
     /// An array with one concrete example object and the same required shape.
     ObjectsExample(&'static [Entry]),
+    /// A value built when the example is written, because a member of it
+    /// names this build; its members are read by the format's own reader.
+    Built(fn() -> serde_json::Value),
 }
 
 struct Field {
@@ -310,20 +313,36 @@ const EXPORT: &[Entry] = &[
 ];
 
 const EXPORT_EVIDENCE: &[Entry] = &[
-    required(
-        "models",
-        Shape::ObjectsExample(
-            EVIDENCE_MODEL,
-        ),
-    ),
+    required("models", Shape::ObjectsExample(EVIDENCE_MODEL)),
     required("program", Shape::Object(EVIDENCE_PROGRAM)),
-    required(
-        "export_evidence",
-        Shape::Leaf(
-            "{\"artifact\":\"bounded.cfg\",\"obligation\":\"Bounded\",\"package\":{\"generator\":{\"identity\":\"filament-spec-language\",\"version\":\"0.2.4\"},\"limits\":{\"export.nodes\":100000,\"export.output_bytes\":16777216,\"export.work_units\":16777216},\"source_package\":{\"identity\":\"contracts:counter\",\"version\":\"1\"},\"target_profile\":\"filament.output.tla2/v1\"},\"tool\":\"tlc\"}",
-        ),
-    ),
+    required("export_evidence", Shape::Built(evidence_member)),
 ];
+
+/// FR-1047-AC-7: the evidence example's `export_evidence` member. Its
+/// `package` names the generator the way the export does, so it equals the
+/// package this build re-derives from the example's program.
+#[implements("FR-1047-AC-7")]
+fn evidence_member() -> serde_json::Value {
+    let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
+    serde_json::json!({
+        "artifact": "bounded.cfg",
+        "obligation": "Bounded",
+        "package": {
+            "generator": {
+                "identity": application.name,
+                "version": application.version,
+            },
+            "limits": {
+                "export.nodes": 100_000,
+                "export.output_bytes": 16_777_216,
+                "export.work_units": 16_777_216,
+            },
+            "source_package": {"identity": "contracts:counter", "version": "1"},
+            "target_profile": "filament.output.tla2/v1",
+        },
+        "tool": "tlc",
+    })
+}
 
 const COMPILE: &[Entry] = &[
     required("program", Shape::Object(PROGRAM)),
@@ -507,7 +526,7 @@ fn token(name: &str) -> String {
 fn descend(field: &Field, raw: &RawValue, base: &str, out: &mut Vec<Missing>) {
     let base = format!("{base}/{}", token(field.name));
     match field.shape {
-        Shape::Leaf(_) | Shape::Strings(_) => {}
+        Shape::Leaf(_) | Shape::Strings(_) | Shape::Built(_) => {}
         Shape::Object(entries) => {
             if let Some(members) = object(raw) {
                 collect(entries, &members, &base, out);
@@ -1004,6 +1023,11 @@ fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
                 let pretty = serde_json::to_string_pretty(&value).expect("a JSON value serializes");
                 out.push_str(&pretty.replace('\n', &format!("\n{}", indent(depth + 1))));
             }
+            Shape::Built(build) => {
+                let pretty =
+                    serde_json::to_string_pretty(&build()).expect("a JSON value serializes");
+                out.push_str(&pretty.replace('\n', &format!("\n{}", indent(depth + 1))));
+            }
             Shape::Strings(text) => {
                 let value: serde_json::Value = serde_json::from_str(text)
                     .expect("a request example string is valid JSON text");
@@ -1160,7 +1184,7 @@ mod tests {
     #[test]
     #[ix_trace_rs::trace("FR-1047-AC-7")]
     fn evidence_example_binds_to_its_rederived_counter_package() {
-        use crate::command::{RunLimits, ExportSelection, RequestOverrides};
+        use crate::command::{ExportSelection, RequestOverrides, RunLimits};
 
         let text =
             super::super::request_example("native-run/1", Some(ExportSelection::Evidence)).unwrap();
