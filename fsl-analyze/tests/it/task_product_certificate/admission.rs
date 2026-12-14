@@ -81,9 +81,13 @@ fn an_unrelated_model_mode_switch_is_outside_the_selected_product() {
         format_args!("complete S product without a switch"),
     );
     assert!(
-        built.quotient.identities.iter().any(|identity| matches!(
-            identity, QuotientIdentity::Source(step) if step.operation().contains("Call/fire_b\"")
-        )),
+        built.quotient.identities.iter().any(|identity| {
+            let source = match identity {
+                QuotientIdentity::Source(step) => Some(step),
+                QuotientIdentity::Template(step) => step.source_transition.as_ref(),
+            };
+            source.is_some_and(|step| step.operation().contains("Call/fire_b\""))
+        }),
         "the switch operation is reached in the source quotient"
     );
 
@@ -103,6 +107,10 @@ fn an_unrelated_model_mode_switch_is_outside_the_selected_product() {
         verdict(&local, "SFp", &switched.certificate, correctness_limits()),
         Ok(ZoneCertificateVerdict::Accepted),
         format_args!("the paired local switch has its own accepted product"),
+    );
+    assert_eq!(
+        built.quotient.initials[0].key, switched.quotient.initials[0].key,
+        "both products begin at the same source and low-mode scheduler state"
     );
     assert_ne!(
         built
