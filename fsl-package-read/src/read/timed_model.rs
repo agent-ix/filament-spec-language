@@ -528,25 +528,13 @@ impl CheckedClockPlace {
 }
 
 impl TimedModelNodes {
-    /// Construct the timed root and source represented by one S3 time
-    /// declaration. The emitter rekeys both placeholders from their bodies.
-
     /// Reconstruct every admitted timed-model root and its typed children.
     ///
     /// IR admission has already checked each closed body and all typed edges;
     /// this projection nevertheless returns an error if its internal view no
     /// longer agrees with that admitted shape.
     pub fn from_admitted(package: &CheckedPackageV2) -> Result<Vec<Self>, TimedModelError> {
-        let nodes = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .filter(|node| {
-                CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        Self::from_nodes(&nodes)
+        Self::from_node_refs(package.resolved_graph().nodes.iter())
     }
 
     /// Reconstruct typed models from generated wire nodes in this crate's
@@ -554,8 +542,13 @@ impl TimedModelNodes {
     pub(crate) fn from_nodes(
         wire_nodes: &[CheckedSemanticNodeV2],
     ) -> Result<Vec<Self>, TimedModelError> {
+        Self::from_node_refs(wire_nodes.iter())
+    }
+
+    fn from_node_refs<'a>(
+        wire_nodes: impl Iterator<Item = &'a CheckedSemanticNodeV2>,
+    ) -> Result<Vec<Self>, TimedModelError> {
         let nodes = wire_nodes
-            .iter()
             .filter(|node| {
                 CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
             })

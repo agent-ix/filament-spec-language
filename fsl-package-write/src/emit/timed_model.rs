@@ -640,7 +640,7 @@ mod family_tests {
             assert!(super::super::scoped_guard_operands(&mut keys, &body, &mut operands).unwrap());
             assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_family")).count(), 100_000);
             assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_part")).count(), 100_000);
-            drop(body);
+            crate::term_scan::deep::dismantle(body);
         }).unwrap().join().unwrap();
     }
 }
