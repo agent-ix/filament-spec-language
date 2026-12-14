@@ -669,7 +669,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
 
     /// Translate the function at `index` (once) after the functions it calls.
     #[implements("FR-1056-AC-2")]
-    #[implements("FR-560-AC-2")]
+    #[implements("FR-560-AC-2", "FR-560-AC-3")]
     fn function(&mut self, index: usize) -> Result<(FuncId, Ty), Failure> {
         match self.state.get(&index) {
             Some(State::Declared(id, ty)) | Some(State::Done(id, ty)) => {
@@ -860,6 +860,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         Ok(())
     }
 
+    #[implements("FR-560-AC-3")]
     fn prepare_function(&mut self, index: usize) -> Result<FunctionCompileFrame<'a>, Failure> {
         let graph = self.graph;
         let (Some(function), Some(identity)) = (
@@ -916,6 +917,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         })
     }
 
+    #[implements("FR-560-AC-3")]
     fn unsupported_call(&self, node: CheckedNode<'_>) -> Result<Outside, Failure> {
         let key = self
             .graph
@@ -928,6 +930,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         })
     }
 
+    #[implements("FR-560-AC-3")]
     fn remember_unsupported(&mut self, index: usize, cause: Outside) -> Failure {
         self.state
             .insert(index, State::Unsupported(Box::new(cause.clone())));
