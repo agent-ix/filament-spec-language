@@ -32,6 +32,7 @@ use fsl_eval::simulation::protocol::{ProtocolRefusal, StepKind};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
+use fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -40,10 +41,6 @@ pub use vocabulary::{
     ConcreteStep, ProtocolRelationError, ProtocolStateRelation, RefinementPosition,
 };
 
-use fsl_replay_base::model_check::counterexample::{
-    MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
-};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::refinement::failure::{
     CandidateStep, ProtocolTrace, RefinementFailure, StepRejection, StepResult, StepVerdict, Taken,
     Undetermined,
@@ -62,7 +59,11 @@ use crate::refinement::protocol_system::{
     protocol_replay_retained, protocol_replay_transitions, protocol_state_key, protocol_successors,
     protocol_successors_and_terminal, protocol_transition_key,
 };
-use crate::refinement::vocabulary::ProtocolCandidate;
+use crate::refinement::ProtocolCandidate;
+use fsl_replay_base::model_check::counterexample::{
+    MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 /// Builds a refinement-step fault.
 fn refinement_step(invariant: &'static str) -> StepVerdict {
@@ -728,7 +729,8 @@ pub fn check_protocol_step_with_transition_limit(
     count = count.saturating_add(closure_count);
     let mut candidates = paths
         .iter()
-        .map(|path| path.endpoint().clone())
+        .map(ProtocolPathRef::endpoint)
+        .cloned()
         .collect::<Vec<_>>();
     candidates.sort_by_key(|candidate| {
         protocol_state_key(protocol, candidate)
@@ -906,7 +908,8 @@ fn check_protocol_any_step(
     count = count.saturating_add(closure_count);
     let mut candidates = paths
         .iter()
-        .map(|path| path.endpoint().clone())
+        .map(ProtocolPathRef::endpoint)
+        .cloned()
         .collect::<Vec<_>>();
     candidates.sort_by_key(|candidate| {
         protocol_state_key(protocol, candidate)
@@ -1131,7 +1134,8 @@ fn check_protocol_node_step(
     count = count.saturating_add(closure_count);
     let mut candidates = paths
         .iter()
-        .map(|path| path.endpoint().clone())
+        .map(ProtocolPathRef::endpoint)
+        .cloned()
         .collect::<Vec<_>>();
     candidates.sort_by_key(|candidate| {
         protocol_state_key(protocol, candidate)
@@ -1459,7 +1463,7 @@ fn protocol_closure_traces(
                     seed: seed.clone(),
                     tail: known.get(&key).and_then(Clone::clone),
                 };
-                let trace = path.to_trace();
+                let trace = ProtocolPathRef::to_trace(&path);
                 return Err(Box::new(StepVerdict::ProtocolContractUndetermined {
                     candidate: Box::new(state.as_ref().clone()),
                     transition,

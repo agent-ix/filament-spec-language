@@ -467,10 +467,10 @@ impl Unit {
 
 /// The binding a trace of the `Window` clause asserts (FR-522): its profile,
 /// clock name and clock parameters.
-pub(crate) fn finite_window_binding() -> fsl_replay_spine::spine::TraceBinding {
-    fsl_replay_spine::spine::TraceBinding {
-        profile: "filament.temporal.timestamped-event.finite-window/v1".to_owned(),
-        clock_name: "model-steps".to_owned(),
+pub(crate) fn finite_window_binding() -> fsl_eval::temporal::evidence::TraceBinding {
+    fsl_eval::temporal::evidence::TraceBinding {
+        profile: "filament.temporal.timestamped-event.finite-window/v1".into(),
+        clock_name: "model-steps".into(),
         parameters: fsl_package::ClockConfiguration::TimestampedEvent {
             timestamp_unit: "ms".into(),
         },
@@ -479,7 +479,7 @@ pub(crate) fn finite_window_binding() -> fsl_replay_spine::spine::TraceBinding {
 
 /// The binding a trace of a progressed clause asserts (FR-522): the profile
 /// and clock name the unit's clause is checked under.
-pub(crate) fn progressed_binding(unit: Unit) -> fsl_replay_spine::spine::TraceBinding {
+pub(crate) fn progressed_binding(unit: Unit) -> fsl_eval::temporal::evidence::TraceBinding {
     let (profile, clock_name, parameters) = match unit {
         Unit::FixedEventually | Unit::FixedAlways | Unit::FixedHugeReach | Unit::FixedEach => (
             "filament.temporal.fixed-sample.false-extension/v1",
@@ -502,9 +502,9 @@ pub(crate) fn progressed_binding(unit: Unit) -> fsl_replay_spine::spine::TraceBi
             },
         ),
     };
-    fsl_replay_spine::spine::TraceBinding {
-        profile: profile.to_owned(),
-        clock_name: clock_name.to_owned(),
+    fsl_eval::temporal::evidence::TraceBinding {
+        profile: profile.into(),
+        clock_name: clock_name.into(),
         parameters,
     }
 }

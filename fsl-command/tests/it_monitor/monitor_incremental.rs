@@ -4,6 +4,7 @@
 //! session with FR-283's batch `monitor`, or with the batch trace run.
 
 use crate::counter::CounterStarts as _;
+use fsl_eval::temporal::evidence::TraceBinding;
 use crate::shared_world::ModelDocuments;
 use filament_exact::Cancel;
 use fsl_analyze::monitor::{
@@ -22,7 +23,7 @@ use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
     self, run_package_temporal, DependencyInput, PackageAuthentication, PackageTemporalRequest,
     ParseRequest, ProgressLowerBoundary, SpineLimits, StateClauseExecutionPoints,
-    TimestampedObservation, TimestampedWindow, TraceBinding, TraceInput,
+    TimestampedObservation, TimestampedWindow, TraceInput,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -207,8 +208,8 @@ fn text(level: i64) -> String {
 
 fn stamped_binding() -> TraceBinding {
     TraceBinding {
-        profile: STAMPED.to_owned(),
-        clock_name: "plant-ms".to_owned(),
+        profile: STAMPED.into(),
+        clock_name: "plant-ms".into(),
         parameters: ClockConfiguration::TimestampedEvent {
             timestamp_unit: "ms".into(),
         },
@@ -217,8 +218,8 @@ fn stamped_binding() -> TraceBinding {
 
 fn events_binding() -> TraceBinding {
     TraceBinding {
-        profile: EVENTS.to_owned(),
-        clock_name: "events".to_owned(),
+        profile: EVENTS.into(),
+        clock_name: "events".into(),
         parameters: ClockConfiguration::EventPosition {
             sequence_authority: "events".into(),
         },
@@ -2357,8 +2358,8 @@ fn a_state_read_back_from_its_bytes_continues_as_the_original() {
 
 fn samples_binding() -> TraceBinding {
     TraceBinding {
-        profile: SAMPLES.to_owned(),
-        clock_name: "samples".to_owned(),
+        profile: SAMPLES.into(),
+        clock_name: "samples".into(),
         parameters: ClockConfiguration::FixedSample {
             epoch: fsl_package::ClockExactNumber::Integer {
                 decimal: "0".into(),
@@ -3456,7 +3457,7 @@ fn batch_from(
     world: &World,
     name: &str,
     trace: &TraceInput,
-    ledger: Option<&spine::ProgressLedger>,
+    ledger: Option<&fsl_eval::temporal::ProgressLedger>,
 ) -> ClauseRunReport {
     run_package_temporal(&PackageTemporalRequest {
         bounds: Default::default(),
@@ -3668,7 +3669,7 @@ fn contradicted(report: &ClauseRunReport) -> Option<String> {
 
 /// Whether every covered position of `ledger` is named by its index alone
 /// and carries a content fingerprint (FR-993), holding no sample text.
-fn content_named(ledger: &spine::ProgressLedger) -> bool {
+fn content_named(ledger: &fsl_eval::temporal::ProgressLedger) -> bool {
     ledger
         .entries()
         .flat_map(|(_, entry)| entry.covered())
@@ -3956,8 +3957,8 @@ fn a_progressed_snapshot_state_reports_the_batch_report() {
         key: "c1".to_owned(),
     };
     let binding = TraceBinding {
-        profile: EVENTS.to_owned(),
-        clock_name: "model-steps".to_owned(),
+        profile: EVENTS.into(),
+        clock_name: "model-steps".into(),
         parameters: ClockConfiguration::EventPosition {
             sequence_authority: "model-steps".into(),
         },
@@ -4121,7 +4122,7 @@ fn every_reading_cites_its_samples_by_index() {
         ("Below", true),
         ("Sampled", true),
     ] {
-        let ledger = ledgered.then(spine::ProgressLedger::new);
+        let ledger = ledgered.then(fsl_eval::temporal::ProgressLedger::new);
         let mut state = ledger_state(&world, name, ledger.clone());
         let mut documents = Vec::new();
         for index in 0..count {
@@ -4169,7 +4170,7 @@ fn every_reading_cites_its_samples_by_index() {
         let ledger = advance.report.ledger.as_ref().expect("a ledger");
         let identities: Vec<String> = ledger
             .entries()
-            .flat_map(|(_, entry)| entry.covered().map(|position| position.identity))
+            .flat_map(|(_, entry)| entry.covered().map(|position| position.identity.clone()))
             .collect();
         assert_eq!(identities.len(), documents.len(), "{identities:?}");
         let trace = TraceInput::Progressed {
@@ -4242,7 +4243,7 @@ fn every_reading_cites_its_samples_by_index() {
 fn ledger_state<'a>(
     world: &'a World,
     name: &str,
-    ledger: Option<spine::ProgressLedger>,
+    ledger: Option<fsl_eval::temporal::ProgressLedger>,
 ) -> ClauseState<'a> {
     let mut open = clause_open(
         world,
@@ -4267,7 +4268,7 @@ fn a_finite_observed_state_does_flat_work_per_step() {
     let world = world();
     let cancel = Cancel::new();
     let count: u64 = 200;
-    let ledger = spine::ProgressLedger::new();
+    let ledger = fsl_eval::temporal::ProgressLedger::new();
     for name in ["Below", "Sampled"] {
         let mut state = ledger_state(&world, name, Some(ledger.clone()));
         let mut documents = Vec::new();
@@ -4315,7 +4316,7 @@ fn a_finite_observed_state_does_flat_work_per_step() {
 #[trace("TC-2810", "FR-993-AC-1", "FR-993-AC-2")]
 fn a_re_delivered_changed_sample_is_refused_in_batch_and_carried_evaluation() {
     let world = world();
-    let run = |levels: &[i64], through: u64, ledger: Option<&spine::ProgressLedger>| {
+    let run = |levels: &[i64], through: u64, ledger: Option<&fsl_eval::temporal::ProgressLedger>| {
         let trace = TraceInput::Progressed {
             trace: levels
                 .iter()
@@ -4344,7 +4345,7 @@ fn a_re_delivered_changed_sample_is_refused_in_batch_and_carried_evaluation() {
     };
     // The covered entries: the binding names the clause's declared types,
     // `integer` among them, which is no sample value.
-    let valueless = |ledger: &spine::ProgressLedger| {
+    let valueless = |ledger: &fsl_eval::temporal::ProgressLedger| {
         let spelled = format!(
             "{:?}",
             ledger
@@ -4371,7 +4372,7 @@ fn a_re_delivered_changed_sample_is_refused_in_batch_and_carried_evaluation() {
 /// bound of `covered_positions`.
 fn progressed_state<'a>(
     world: &'a World,
-    ledger: Option<spine::ProgressLedger>,
+    ledger: Option<fsl_eval::temporal::ProgressLedger>,
     covered_positions: u64,
 ) -> ClauseState<'a> {
     let mut open = clause_open(
@@ -4422,7 +4423,7 @@ fn deliver(
 /// same opening request when `restored`.
 fn reopen<'a>(
     world: &'a World,
-    held: &spine::ProgressLedger,
+    held: &fsl_eval::temporal::ProgressLedger,
     state: ClauseState<'a>,
     restored: bool,
 ) -> ClauseState<'a> {
@@ -4542,7 +4543,7 @@ fn the_covered_positions_bound_counts_each_fingerprinted_sample() {
     let held = batch_from(&world, "Past", &progressed_levels(&[1, 2], 1), None)
         .ledger
         .expect("the retained ledger");
-    let fingerprints = |ledger: &spine::ProgressLedger| {
+    let fingerprints = |ledger: &fsl_eval::temporal::ProgressLedger| {
         ledger
             .entries()
             .flat_map(|(_, entry)| entry.covered())
@@ -5755,7 +5756,7 @@ fn asserted(watermark: u64, complete: bool) -> ProgressAssertion {
 /// What one request answers: the ledger it returns, or the contradiction it
 /// is refused with (dimension, retained value, asserted value).
 type Answer = Result<
-    spine::ProgressLedger,
+    fsl_eval::temporal::ProgressLedger,
     (
         fsl_foundation::progress::ContradictedDimension,
         fsl_foundation::progress::ProgressValue,
@@ -5791,7 +5792,7 @@ fn stamped_at(samples: &[(i64, u64)], assertion: ProgressAssertion) -> TraceInpu
 fn batch_answer(
     world: &World,
     name: &str,
-    held: Option<&spine::ProgressLedger>,
+    held: Option<&fsl_eval::temporal::ProgressLedger>,
     trace: &TraceInput,
 ) -> Answer {
     let report = batch_from(world, name, trace, held);
@@ -5821,7 +5822,7 @@ fn batch_answer(
 /// after its first position.
 fn carried_answer(
     world: &World,
-    held: &spine::ProgressLedger,
+    held: &fsl_eval::temporal::ProgressLedger,
     timestamped: bool,
     samples: &[(i64, u64)],
     assertion: ProgressAssertion,
@@ -5918,7 +5919,7 @@ type Case = (&'static str, Vec<(i64, u64)>, ProgressAssertion, Expect);
 fn compare_cases(
     world: &World,
     timestamped: bool,
-    held: &spine::ProgressLedger,
+    held: &fsl_eval::temporal::ProgressLedger,
     retained: ProgressCompleteness,
     cases: &[Case],
 ) {

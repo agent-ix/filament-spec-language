@@ -4,13 +4,14 @@
 //! checked by `run_clause`; no mock evaluator supplies the fuzz oracle.
 
 use std::collections::BTreeMap;
+use fsl_eval::temporal::evidence::TraceBinding;
 
 use filament_exact::ScalarLimits;
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_package::ClockConfiguration;
 use fsl_replay::spine::{
     self, ClauseDisposition, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, RequestClocks,
-    TimestampedObservation, TimestampedWindow, TraceBinding, TraceInput,
+    TimestampedObservation, TimestampedWindow, TraceInput,
 };
 use fsl_replay::ClauseRunReport;
 use fsl_replay::{DocumentRef, SourceIdentity};
@@ -66,8 +67,8 @@ fn timestamped(stamped: &[(u64, u8)], closed: bool) -> TraceInput {
         },
         window: Box::new(TimestampedWindow {
             binding: Some(TraceBinding {
-                profile: STAMPED.to_owned(),
-                clock_name: "plant-ms".to_owned(),
+                profile: STAMPED.into(),
+                clock_name: "plant-ms".into(),
                 parameters: ClockConfiguration::TimestampedEvent {
                     timestamp_unit: "ms".into(),
                 },
