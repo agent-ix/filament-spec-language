@@ -707,6 +707,37 @@ impl<'a> ModelCheckInput<'a> {
     }
 }
 
+/// Retain the original timed construct and guard at the model-input boundary.
+#[implements("FR-940-AC-80")]
+#[implements("FR-940-AC-67")]
+fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> PendingPackageForm {
+    match failure {
+        fsl_package_read::BareTimedModelFailure::Stopped(original) => {
+            PendingPackageForm::Preparation(original.into())
+        }
+        fsl_package_read::BareTimedModelFailure::Selection(failure) => {
+            PendingPackageForm::World(*failure)
+        }
+        fsl_package_read::BareTimedModelFailure::Operation(failure) => {
+            PendingPackageForm::Probabilistic(failure)
+        }
+        fsl_package_read::BareTimedModelFailure::GuardFamilies(node) => PendingPackageForm::Form {
+            form: UnreadModelForm::TimedGuardFamilies,
+            node,
+        },
+        fsl_package_read::BareTimedModelFailure::Unread(node) => PendingPackageForm::Form {
+            form: UnreadModelForm::TimedModel,
+            node,
+        },
+        fsl_package_read::BareTimedModelFailure::MultiplePreconditions { node, count } => {
+            PendingPackageForm::MultipleTimedPreconditions { node, count }
+        }
+        fsl_package_read::BareTimedModelFailure::MultiplePostconditions { node, count } => {
+            PendingPackageForm::MultipleTimedPostconditions { node, count }
+        }
+    }
+}
+
 /// Why the package route built no model-check input (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingPackageForm {
@@ -1563,6 +1594,7 @@ impl<'p> PackageModelInput<'p> {
     }
 
     #[implements("FR-630-AC-13", "FR-940-AC-39", "FR-940-AC-76", "FR-940-AC-67")]
+    #[implements("FR-940-AC-80")]
     fn of_trace_input_for_refinements(
         request: TraceInputRequest<'p, '_>,
     ) -> Result<Self, PendingPackageForm> {
@@ -1706,31 +1738,7 @@ impl<'p> PackageModelInput<'p> {
                     &timed_keys,
                     &mut preparation,
                 )
-                .map_err(|failure| match failure {
-                    fsl_package_read::BareTimedModelFailure::Stopped(original) => {
-                        PendingPackageForm::Preparation(original.into())
-                    }
-                    fsl_package_read::BareTimedModelFailure::Selection(failure) => {
-                        PendingPackageForm::World(*failure)
-                    }
-                    fsl_package_read::BareTimedModelFailure::Operation(failure) => {
-                        PendingPackageForm::Probabilistic(failure)
-                    }
-                    fsl_package_read::BareTimedModelFailure::Unread(node) => {
-                        PendingPackageForm::Form {
-                            form: UnreadModelForm::TimedModel,
-                            node,
-                        }
-                    }
-                    fsl_package_read::BareTimedModelFailure::MultiplePreconditions {
-                        node,
-                        count,
-                    } => PendingPackageForm::MultipleTimedPreconditions { node, count },
-                    fsl_package_read::BareTimedModelFailure::MultiplePostconditions {
-                        node,
-                        count,
-                    } => PendingPackageForm::MultipleTimedPostconditions { node, count },
-                })
+                .map_err(pending_timed_model)
                 .map(|(tables, sources)| {
                     (
                         tables.into_iter().map(|(model, _facts)| model).collect(),

@@ -33,6 +33,88 @@ fn locus() -> NativeJoinLocus {
     }
 }
 
+#[test]
+#[trace("FR-940-AC-67")]
+fn guard_families_projection_preserves_exact_work_storage_and_cancellation() {
+    let package = crate::read::test_support::admitted_guard_family_witness().unwrap();
+    let parts =
+        aggregate(binding(&package.resolved_graph().nodes[94].body, "parts").unwrap()).unwrap();
+    let project = |budget: &mut NativeJoinBudget, cancel: &Cancel| {
+        let mut preparation = InputPreparation::new(Some(budget), cancel, locus());
+        let funding = funding::Funding::new(&mut preparation);
+        let result = project_guard_parts(parts, &funding);
+        match funding.take_failure() {
+            Some(failure) => Err(failure),
+            None => result.map_err(TimedModelReadFailure::Shape),
+        }
+    };
+    let cancel = Cancel::new();
+    let mut full = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let expected = project(&mut full, &cancel).unwrap();
+    assert!(!expected[0].families.is_empty());
+    let required = full.consumed();
+    assert!(required.work > 0 && required.storage > 0);
+    let mut exact = NativeJoinBudget::new(required.work, required.storage);
+    assert_eq!(project(&mut exact, &cancel).unwrap(), expected);
+    assert_eq!(exact.consumed(), required);
+    for (work, storage, kind) in [
+        (
+            required.work - 1,
+            required.storage,
+            filament_contract_model::NativeJoinChargeKind::Work,
+        ),
+        (
+            required.work,
+            required.storage - 1,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+        ),
+    ] {
+        let mut bounded = NativeJoinBudget::new(work, storage);
+        let Err(TimedModelReadFailure::Stopped(InputPreparationStop::Native(
+            CheckedTraversalBudgetError::Exhausted {
+                bound,
+                paid,
+                denied,
+                locus: actual_locus,
+                ..
+            },
+        ))) = project(&mut bounded, &cancel)
+        else {
+            panic!("original first unpaid family traversal charge");
+        };
+        assert_eq!(denied.kind, kind);
+        assert_eq!(paid, bounded.consumed());
+        assert_eq!(actual_locus, locus());
+        let admitted = match kind {
+            filament_contract_model::NativeJoinChargeKind::Work => paid.work,
+            filament_contract_model::NativeJoinChargeKind::Storage => paid.storage,
+        };
+        let (configured, measured) = match kind {
+            filament_contract_model::NativeJoinChargeKind::Work => (work, required.work),
+            filament_contract_model::NativeJoinChargeKind::Storage => (storage, required.storage),
+        };
+        assert_eq!(bound, configured);
+        assert_eq!(u128::from(admitted) + denied.amount, u128::from(measured));
+    }
+    let cancelled = Cancel::new();
+    cancelled.cancel(CancelCause::Deadline);
+    let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    assert!(matches!(
+        project(&mut budget, &cancelled),
+        Err(TimedModelReadFailure::Stopped(
+            InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+                cause: CancelCause::Deadline, locus: actual_locus,
+                ..
+            })
+        ))
+        if actual_locus == locus()
+    ));
+    assert_eq!(
+        budget.consumed(),
+        filament_contract_model::NativeJoinCharge::default()
+    );
+}
+
 fn keys(
     package: &CheckedPackageV2,
     preparation: &mut InputPreparation<'_>,

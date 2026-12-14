@@ -30,6 +30,7 @@ use fsl_semantics::check::CheckCause;
 use fsl_semantics::library::{ImportView, LibraryName};
 
 mod protocol_corpus;
+mod guard_families;
 mod protocol_mutation_manifest;
 mod read_limit_successors;
 

@@ -1812,6 +1812,20 @@
       "source": "fsl-semantics-model/src/model/population.rs",
       "reason_code": "structurally_bounded_input",
       "evidence": "bound:PopulationBinding.pre_anchor_pre_state"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_read::read::timed_model::CheckedGuardPart",
+      "source": "fsl-package-read/src/read/timed_model.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:CheckedGuardPart::drop"
+    },
+    {
+      "kind": "recursive-type",
+      "item_path": "fsl_package_read::read::timed_model::CheckedGuardFamily",
+      "source": "fsl-package-read/src/read/timed_model.rs",
+      "reason_code": "tail_or_iterative_equivalent",
+      "evidence": "iterative:CheckedGuardPart::drop"
     }
   ]
 }
