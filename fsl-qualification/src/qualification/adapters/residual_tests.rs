@@ -120,26 +120,6 @@ impl NativeAnalysis for Host {
     }
 }
 
-/// The corpus's `composition-system.native` declares `SysNone` with no
-/// `guarantee`, which FSpec FR-491-AC-12 refuses statically; the corpus line
-/// is dropped here until the corpus follows its own rule. The assertion fails
-/// once the corpus no longer holds it.
-fn without_vacuous_composition(name: &str, content: &[u8]) -> Vec<u8> {
-    if name != "composition-system.native" {
-        return content.to_vec();
-    }
-    let text = std::str::from_utf8(content).unwrap();
-    let kept: Vec<&str> = text
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("compose SysNone "))
-        .collect();
-    assert!(
-        kept.len() < text.split_inclusive('\n').count(),
-        "the corpus dropped SysNone"
-    );
-    kept.concat().into_bytes()
-}
-
 fn fixture(request: &str) -> (Vec<InputFile>, Vec<Vec<u8>>) {
     let prefix = format!("{ROOT}inputs/");
     let family = request.split('-').next().unwrap();
@@ -164,7 +144,7 @@ fn fixture(request: &str) -> (Vec<InputFile>, Vec<Vec<u8>>) {
             kind,
             path: name.to_owned(),
         });
-        bytes.push(without_vacuous_composition(name, content));
+        bytes.push(content.to_vec());
     }
     assert!(files.iter().any(|file| file.path == request));
     (files, bytes)
