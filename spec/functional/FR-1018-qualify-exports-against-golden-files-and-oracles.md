@@ -16,7 +16,7 @@ relationships:
 
 ## Description
 
-FSL SHALL hold FSpec FR-818's export conformance corpus under `tests/fixtures/export/` with reviewed golden `.tla`, `.lean` and records files, compare every export with them byte for byte, and run TLC and Lean as optional child-process oracles that print `<tool> not found` and skip when absent.
+FSL SHALL hold FSpec FR-818's export conformance corpus under `tests/fixtures/export/` with reviewed golden `.tla`, `.lean` and records files, compare every export with them byte for byte, and run TLC and Lean as optional child-process oracles. An export that asks for an observer whose backend this build runs, on a host that lacks that observer's tool, refuses `unsupported_projection`/`tool-unavailable` naming the tool; an export that asks for an observer with no built backend refuses `unsupported_projection`/`unsupported-requested-capability` (FR-1015). Either way the golden comparison still runs.
 
 ## Behavior
 
@@ -39,7 +39,7 @@ FSL SHALL hold FSpec FR-818's export conformance corpus under `tests/fixtures/ex
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-1018-AC-1 | The export of FR-756-AC-1's counter (`inc`, `value <= 5`) equals `tests/fixtures/export/counter.tla` and `counter.lean` byte for byte. | Test (TC-2868) |
-| FR-1018-AC-2 | With TLC present, TLC's distinct-state count and verdict for the counter equal the `exploration.states` count and verdict of FSL's `analyze` run over the same model (six states, the clause holding); with it absent, the oracle prints `tlc not found` and the golden comparison still runs. | Test (TC-2868) |
+| FR-1018-AC-2 | With TLC present, TLC's distinct-state count and verdict for the counter equal the `exploration.states` count and verdict of FSL's `analyze` run over the same model (six states, the clause holding); with it absent, the export that asks for `tlc` as its observer refuses `tool-unavailable` naming `tlc` (FR-1015-AC-20) and the golden comparison still runs. | Test (TC-2868) |
 
 ## Dependencies
 
