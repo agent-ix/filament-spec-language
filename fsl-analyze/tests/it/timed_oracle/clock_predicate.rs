@@ -804,7 +804,7 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
             &mut preparation,
         )
         .expect("the original graph prepares");
-        let timed_nodes = fsl_package_read::TimedModelNodes::from_admitted_funded(
+        let timed_nodes = fsl_package::TimedModelNodes::from_admitted_funded(
             bare.package(),
             &mut preparation,
         )

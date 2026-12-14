@@ -641,7 +641,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             &mut preparation,
         )
         .expect("the original graph prepares");
-        let timed_nodes = fsl_package_read::TimedModelNodes::from_admitted_funded(
+        let timed_nodes = fsl_package::TimedModelNodes::from_admitted_funded(
             bare.package(),
             &mut preparation,
         )

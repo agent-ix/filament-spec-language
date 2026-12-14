@@ -538,7 +538,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
             &mut preparation,
         )
         .expect("the original graph prepares");
-        let timed_nodes = fsl_package_read::TimedModelNodes::from_admitted_funded(
+        let timed_nodes = fsl_package::TimedModelNodes::from_admitted_funded(
             bare.package(),
             &mut preparation,
         )
