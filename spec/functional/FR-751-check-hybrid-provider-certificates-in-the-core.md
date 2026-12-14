@@ -99,6 +99,7 @@ which settles by "Behavior" below (ADR-026 CF-4, ADR-028 CE-5) and not
   (FR-750 "Dispatch"): the certificate of a `proved` record and the witness
   of a trace exact replay returns `NotExact` for. Every other certificate
   is read and recorded unchecked.
+- A flowpipe's stated coverage SHALL be checked against its dwells and the claim's required clock dimension and extent. Caller-supplied coverage is an obligation, never evidence. The pre-jump endpoint reading SHALL be removed only when every endpoint state is proved unable to continue flowing under the source invariant, the sole transition is definitely enabled over that whole endpoint, and its checked child starts at the exact shared instant. Enabledness alone does not force a jump; an unknown boundary reading keeps the source reading.
 
 ## Acceptance Criteria
 
@@ -112,6 +113,8 @@ which settles by "Behavior" below (ADR-026 CF-4, ADR-028 CE-5) and not
 | FR-751-AC-6 | The `validated-witness` rules give exactly the outcomes of FSpec FR-652-AC-15 and FR-652-AC-16: `witness-start` at `/certificate/dwells/0/0`, `witness-picard` at `/certificate/dwells/0/3` and, over `GrowLow`, at `/certificate/dwells/0/7`, `witness-violation` at `/certificate/dwells/0/8` for an `end` that differs from the decisive reading, `Shift` accepted and `witness-unique` at `/certificate/dwells/0/0`, `GrowJump` accepted with its decisive reading at position 1, time 4, and `witness-guard` at `/certificate/dwells/0/1` when the trace's jump time `[5, 5]` does not contain the witness's jump instant 4. | Test (TC-2101) |
 | FR-751-AC-7 | Each structural mismatch of FSpec FR-652-AC-17 is a certificate refusal with the stated code and pointer, which `read_entry` refuses `invalid_result` and a replay request refuses `invalid_runtime_input` at `/replay/certificate/...`; none is a rejection, and none settles `failed` `internal_fault`. | Test (TC-2101) |
 | FR-751-AC-8 | FSpec FR-652-AC-1's accepted certificate under a work limit of one evaluation is `Rejected { rule: work-limit, at: /certificate/boxes/Moving }` and its item settles `incomplete`, `LimitReached{limit: work_units}`, never `proved` or `inconclusive`; FSpec FR-652-AC-3's nine-step witness under a work limit that stops its check is `Rejected { rule: work-limit }` at the step being checked, and its item settles as FR-450-AC-13 states. | Test (TC-2101) |
+| FR-751-AC-9 | At a shared exact instant, a definitely enabled sole jump with a checked child removes the source reading only when a fixed invariant boundary and a strictly outward rate prove that every endpoint state must stop flowing. A boundary-forced constant-rate jump retains acceptance; an optional jump with room to flow, a zero boundary rate, or a boundary covering only part of the endpoint keeps the source reading. | Test |
+| FR-751-AC-10 | Flowpipe coverage admission independently requires a non-negative duration, the claim's required extent, and its exhaustive clock dimension (except the existing zero-position exemption). Exact boundaries and larger valid extents pass this contract; missing dimensions, shorter extents and mismatched clock/horizon forms fail. The existing dwell coverage rules still verify the stated extent against the certificate. | Test |
 
 ## Dependencies
 
