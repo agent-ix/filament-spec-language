@@ -631,7 +631,10 @@ impl SettingLimits for CommandLimits {
         if self.operation == LimitedOperation::Monitor {
             let monitor = self.monitor_limits();
             bounds.extend([
-                (Setting::MonitorMaxWindowValues, monitor.max_window_values),
+                (
+                    Setting::MonitorMaxWindowValues,
+                    monitor.clause.max_window_values,
+                ),
                 (
                     Setting::MonitorRetainedPositions,
                     monitor.retained_positions,
