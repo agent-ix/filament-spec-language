@@ -5,7 +5,7 @@ use super::*;
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::TimedSystem;
 
-fn admitted(world: &crate::timed_world::World) -> Handoff {
+pub(super) fn admitted(world: &crate::timed_world::World) -> Handoff {
     let emission = fsl_package::emit(
         &world.package,
         &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
@@ -188,9 +188,7 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
         }
         steps
             .into_iter()
-            .map(|(_, next)| {
-                timed.state_key(&next).expect("canonical timed outcome")
-            })
+            .map(|(_, next)| timed.state_key(&next).expect("canonical timed outcome"))
             .collect::<Vec<_>>()
     });
     assert_eq!(outcomes[0], outcomes[1]);

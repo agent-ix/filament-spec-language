@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::{
     CheckedClockConstraint, CheckedClockField, CheckedClockGuard, CheckedClockParameterRange,
@@ -295,6 +296,33 @@ impl TimedModelDraft {
         Some(self)
     }
 
+    /// Retain Clock parameter ranges under the same original operation-frame
+    /// rule used by source checking. Reset positions name declared Clock
+    /// parameters; every other Clock parameter ranges over all model clocks.
+    #[implements("FR-230-AC-13", "FR-230-AC-16", "FR-940-AC-6")]
+    pub fn with_package_clock_parameters(
+        mut self,
+        operations: &[(ClauseOperation, BTreeSet<usize>)],
+    ) -> Option<Self> {
+        for (operation, resets) in operations {
+            if resets.iter().any(|position| {
+                !operation
+                    .declaration()
+                    .clock_parameters()
+                    .iter()
+                    .any(|(actual, _)| actual == position)
+            }) {
+                return None;
+            }
+            let parameters =
+                super::operation_clock_parameters(operation, &self.clocks, |position, _| {
+                    resets.contains(&position)
+                });
+            super::note_parameter_ranges(&mut self.clock_parameters, operation, &parameters);
+        }
+        Some(self)
+    }
+
     /// Attach normalized timed clauses reconstructed from an admitted
     /// package. Every clock reference must point into this model's clock
     /// table; incomplete clause tables are rejected as a whole.
@@ -306,16 +334,34 @@ impl TimedModelDraft {
         invariants: Vec<(CheckedTimeInvariant, InvariantFacts)>,
     ) -> Option<Self> {
         let clock_count = self.clocks.len();
-        let valid_constraint = |constraint: &CheckedClockConstraint| {
-            constraint.clock().index() < clock_count
-                && (!constraint.slots().is_empty() || constraint.binding().is_none())
+        let valid_parameter = |operation: &ClauseOperation, position: usize| {
+            operation
+                .declaration()
+                .clock_parameters()
+                .iter()
+                .any(|(actual, _)| *actual == position)
         };
+        let valid_constraint =
+            |constraint: &CheckedClockConstraint, operation: Option<&ClauseOperation>| {
+                match constraint.parameter() {
+                    Some(position) => {
+                        operation.is_some_and(|operation| valid_parameter(operation, position))
+                            && constraint.via().is_empty()
+                            && constraint.slots().is_empty()
+                            && constraint.binding().is_none()
+                    }
+                    None => {
+                        constraint.clock().index() < clock_count
+                            && (!constraint.slots().is_empty() || constraint.binding().is_none())
+                    }
+                }
+            };
         if guards.iter().any(|(guard, _)| {
             guard.parts().is_empty()
                 || guard.parts().iter().any(|part| {
                     part.clocks()
                         .iter()
-                        .any(|constraint| !valid_constraint(constraint))
+                        .any(|constraint| !valid_constraint(constraint, Some(guard.operation())))
                         || part
                             .presences()
                             .iter()
@@ -334,10 +380,14 @@ impl TimedModelDraft {
                     .requires()
                     .iter()
                     .any(|(clock, _)| clock.index() >= clock_count)
-                || table
-                    .resets()
-                    .iter()
-                    .any(|reset| reset.clock().index() >= clock_count)
+                || table.resets().iter().any(|reset| match reset.parameter() {
+                    Some(position) => {
+                        !valid_parameter(table.operation(), position)
+                            || !reset.slots().is_empty()
+                            || reset.selection().is_some()
+                    }
+                    None => reset.clock().index() >= clock_count,
+                })
         }) || invariants.iter().any(|(invariant, _)| {
             invariant.alternatives().iter().any(|alternative| {
                 alternative
@@ -347,7 +397,7 @@ impl TimedModelDraft {
             }) || invariant
                 .bounds()
                 .iter()
-                .any(|bound| !valid_constraint(bound))
+                .any(|bound| !valid_constraint(bound, None))
         }) {
             return None;
         }

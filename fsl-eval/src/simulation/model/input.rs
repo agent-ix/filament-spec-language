@@ -1561,7 +1561,7 @@ impl<'p> PackageModelInput<'p> {
             (Vec::new(), Vec::new())
         } else {
             package
-                .direct_dense_tables(&model)
+                .direct_dense_tables(&model, &operations)
                 .map_err(|failure| match failure {
                     fsl_package_read::BareTimedModelFailure::Selection(failure) => {
                         PendingPackageForm::World(*failure)

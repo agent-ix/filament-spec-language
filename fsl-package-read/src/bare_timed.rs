@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::observation::Observation;
-use filament_checked::model::operation::ClauseOperation;
+use filament_checked::model::operation::{ClauseOperation, OperationTable};
 use filament_checked::model::state_graph::PackagePredicate;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::TimeSourceKind;
@@ -17,8 +17,9 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
-    package_alternative, package_constraint, package_guard, package_invariant, package_part,
-    package_predicate, package_reset, package_resets, PredicateEntry, TimedModelFacts,
+    package_alternative, package_constraint, package_guard, package_invariant,
+    package_parameter_constraint, package_parameter_reset, package_part, package_predicate,
+    package_reset, package_resets, PredicateEntry, TimedModelFacts,
 };
 use std::str::FromStr;
 
@@ -34,6 +35,7 @@ use crate::{
 };
 use ix_trace_rs::implements;
 
+mod parameters;
 mod paths;
 mod probability;
 
@@ -258,6 +260,7 @@ impl BarePackage<'_> {
     pub fn direct_dense_tables(
         &self,
         state: &StateModel,
+        operation_table: &OperationTable,
     ) -> Result<
         (
             Vec<(ProviderTimedModel, TimedModelFacts)>,
@@ -277,9 +280,6 @@ impl BarePackage<'_> {
         let state_clauses = self
             .state_clause_declarations()
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
-        let operation_table = state
-            .operation_table(&std::collections::BTreeMap::new())
-            .map_err(|_| failure())?;
         let graph_nodes: std::collections::BTreeMap<_, _> = self
             .package()
             .resolved_graph()
@@ -347,7 +347,7 @@ impl BarePackage<'_> {
                     let (declaring, name) = self.operation_anchor(anchor).ok_or_else(bad)?;
                     let operation = fsl_semantics::source::package_probabilistic_operation(
                         state,
-                        &operation_table,
+                        operation_table,
                         &self.node_key(declaring).ok_or_else(bad)?,
                         &name,
                     )
@@ -424,12 +424,42 @@ impl BarePackage<'_> {
             if joined.len() != root.clock_places.len() {
                 return Err(bad());
             }
-            let constraint = |id: &CheckedNodeId| {
+            let parameter_ranges =
+                self.timed_parameter_ranges(&root, &model, state, operation_table, &state_clauses)?;
+            let constraint = |id: &CheckedNodeId, expected_operation: Option<&CheckedNodeId>| {
                 let checked = root
                     .constraints
                     .iter()
                     .find(|constraint| &constraint.metadata.node_id == id)
                     .ok_or_else(bad)?;
+                let comparison = match checked.comparison {
+                    ClockComparison::Lt => ClockOp::Less,
+                    ClockComparison::Le => ClockOp::LessOrEqual,
+                    ClockComparison::Eq => ClockOp::Equal,
+                    ClockComparison::Ge => ClockOp::GreaterOrEqual,
+                    ClockComparison::Gt => ClockOp::Greater,
+                };
+                let bound = package_rational(&checked.bound).ok_or_else(bad)?;
+                let origin = self.node_key(&checked.metadata.node_id).ok_or_else(bad)?;
+                if let CheckedConstraintTarget::Parameter {
+                    operation,
+                    parameter,
+                } = &checked.target
+                {
+                    if expected_operation != Some(operation) {
+                        return Err(bad());
+                    }
+                    let position = self.timed_clock_parameter(
+                        operation,
+                        parameter,
+                        state,
+                        operation_table,
+                        model.model(),
+                    )?;
+                    return Ok(package_parameter_constraint(
+                        position, comparison, bound, origin,
+                    ));
+                }
                 let CheckedConstraintTarget::Place {
                     place,
                     owner,
@@ -447,14 +477,6 @@ impl BarePackage<'_> {
                     .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
                     .ok_or_else(bad)?;
                 let clock = *place_clocks.get(place).ok_or_else(bad)?;
-                let operation = match checked.comparison {
-                    ClockComparison::Lt => ClockOp::Less,
-                    ClockComparison::Le => ClockOp::LessOrEqual,
-                    ClockComparison::Eq => ClockOp::Equal,
-                    ClockComparison::Ge => ClockOp::GreaterOrEqual,
-                    ClockComparison::Gt => ClockOp::Greater,
-                };
-                let bound = package_rational(&checked.bound).ok_or_else(bad)?;
                 Ok(package_constraint(
                     clock,
                     via,
@@ -463,9 +485,9 @@ impl BarePackage<'_> {
                         .map(filament_checked::model::timed::ClockSlotRef::Held)
                         .collect(),
                     None,
-                    operation,
+                    comparison,
                     bound,
-                    self.node_key(&checked.metadata.node_id).ok_or_else(bad)?,
+                    origin,
                     None,
                 ))
             };
@@ -624,7 +646,7 @@ impl BarePackage<'_> {
                     let clocks = part
                         .constraints
                         .iter()
-                        .map(constraint)
+                        .map(|id| constraint(id, Some(&guard.operation)))
                         .collect::<Result<Vec<_>, _>>()?;
                     let part = package_part(
                         Some(data),
@@ -658,32 +680,46 @@ impl BarePackage<'_> {
                 }
                 let (operation, index, clause, context, _clause_node) =
                     operation(&reset.operation, Observation::Post)?;
-                let CheckedResetTarget::Place {
-                    place,
-                    owner,
-                    slots,
-                    binders,
-                    ..
-                } = &reset.target
-                else {
-                    return Err(bad());
-                };
-                if !binders.is_empty()
-                    || self
-                        .timed_owner_path(owner)
-                        .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
-                        .is_none_or(|path| !path.is_empty())
-                {
-                    return Err(bad());
-                }
-                let slots = self
-                    .timed_slot_values(slots)
-                    .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
-                    .ok_or_else(bad)?;
-                let clock = *place_clocks.get(place).ok_or_else(bad)?;
                 let value = package_rational(&reset.value).ok_or_else(bad)?;
                 let reset_origin = self.node_key(&reset.metadata.node_id).ok_or_else(bad)?;
-                let reset = package_reset(clock, value, reset_origin.clone(), None, slots);
+                let reset = if let CheckedResetTarget::Parameter { parameter } = &reset.target {
+                    let position = self.timed_clock_parameter(
+                        &reset.operation,
+                        parameter,
+                        state,
+                        operation_table,
+                        model.model(),
+                    )?;
+                    package_parameter_reset(position, value, reset_origin.clone())
+                } else {
+                    let CheckedResetTarget::Place {
+                        place,
+                        owner,
+                        slots,
+                        binders,
+                        condition,
+                    } = &reset.target
+                    else {
+                        return Err(bad());
+                    };
+                    if !binders.is_empty()
+                        || !self.timed_condition_is_true(condition).map_err(|failure| {
+                            BareTimedModelFailure::Selection(Box::new(failure))
+                        })?
+                        || self
+                            .timed_owner_path(owner)
+                            .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
+                            .is_none_or(|path| !path.is_empty())
+                    {
+                        return Err(bad());
+                    }
+                    let slots = self
+                        .timed_slot_values(slots)
+                        .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
+                        .ok_or_else(bad)?;
+                    let clock = *place_clocks.get(place).ok_or_else(bad)?;
+                    package_reset(clock, value, reset_origin.clone(), None, slots)
+                };
                 resets.push(
                     package_resets(
                         clause,
@@ -715,7 +751,7 @@ impl BarePackage<'_> {
                 let bounds = invariant
                     .bounds
                     .iter()
-                    .map(constraint)
+                    .map(|id| constraint(id, None))
                     .collect::<Result<Vec<_>, _>>()?;
                 let alternative = package_alternative(Vec::new(), data);
                 invariants.push(
@@ -821,6 +857,9 @@ impl BarePackage<'_> {
                 }
             }
             let model = model.with_package_places(places).ok_or_else(bad)?;
+            let model = model
+                .with_package_clock_parameters(&parameter_ranges)
+                .ok_or_else(bad)?;
             models.push(
                 model
                     .with_package_clauses(

@@ -73,8 +73,6 @@ pub use crate::value::node_path;
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod clock_reference_tests;
-#[cfg(all(test, not(feature = "test-heavy")))]
-mod refusal_region_tests;
 #[cfg(test)]
 mod document_admission_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -84,6 +82,8 @@ mod model_state_tests;
 #[cfg(test)]
 #[path = "../value/node_path/tests.rs"]
 mod node_path_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod refusal_region_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_debug_tests;
 use filament_checked::model::protocol::ProtocolNodeId;
@@ -859,11 +859,12 @@ pub use temporal_clause::{
 pub(crate) use timed_model::guard_covered;
 pub use timed_model::{
     invariant_site, package_alternative, package_constraint, package_guard, package_invariant,
-    package_part, package_predicate, package_reset, package_resets, package_urgency_operation,
-    package_urgency_when, timed_by, written_of_pre_state, AlternativeEntry, ClockConstraintDraft,
-    ClockFieldDraft, ConstraintEntry, ConstraintNodes, ConstraintTargetNodes, GuardEntry,
-    GuardNodes, InvariantEntry, InvariantNodes, PartEntry, PartNodes, PredicateEntry, ResetEntry,
-    ResetNodes, ResetTargetNodes, ResetsEntry, TimedClauseNodes, TimedModelDraft, TimedSite,
+    package_parameter_constraint, package_parameter_reset, package_part, package_predicate,
+    package_reset, package_resets, package_urgency_operation, package_urgency_when, timed_by,
+    written_of_pre_state, AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry,
+    ConstraintNodes, ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes,
+    PartEntry, PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
+    TimedClauseNodes, TimedModelDraft, TimedSite,
 };
 
 /// The signature and identity index of a checked package's functions, whose

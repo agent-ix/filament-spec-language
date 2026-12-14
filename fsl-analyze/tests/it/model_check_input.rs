@@ -270,6 +270,7 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
 
 mod mutation;
 mod timed_forms;
+mod timed_parameters;
 
 /// Dense delay tables preserve the original clock identities and exact valuations.
 #[trace("FR-940-AC-6")]
@@ -393,17 +394,8 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     assert_eq!(source_delayed.clocks(), bytes_delayed.clocks());
     // Evaluation's table holds the source-free reference of the package
     // reader's time source; spans and nominal nodes stay on the reader's.
-    let package_world = bare.world().expect("the package world");
-    let selections = fsl_package::AnalysisView::model_selections(&bare);
-    let state = fsl_semantics::model::state::StateModel::new(
-        fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
-        package_world.types(),
-        request.packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("the package state model");
     let (_, read_sources) = bare
-        .direct_dense_tables(&state)
+        .direct_dense_tables(input.refinement_model(), input.input().operations)
         .expect("the admitted dense tables");
     assert_eq!(input.input().time_sources[0], read_sources[0].checked_ref());
     assert_eq!(

@@ -27,14 +27,15 @@
 //! one object type the model's populations range over.
 
 use crate::check::Edge;
+use filament_checked::construct;
 use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::task::ClockOp;
-use filament_checked::construct;
 use filament_checked::model::timed::{
-    CheckedClockAlternative, CheckedClockCollectionWrite, CheckedClockConstraint, CheckedClockGuard,
-    CheckedClockGuardPart, CheckedClockParameterRange, CheckedClockResets, CheckedClockSelection,
-    CheckedClockWritten, CheckedTimeInvariant, CheckedTimedPredicate, CheckedUrgency,
-    ClockCollectionShape, ClockElementBinding, ClockId, ClockPlaceStep, ClockSlotRef,
+    CheckedClockAlternative, CheckedClockCollectionWrite, CheckedClockConstraint,
+    CheckedClockGuard, CheckedClockGuardPart, CheckedClockParameterRange, CheckedClockResets,
+    CheckedClockSelection, CheckedClockWritten, CheckedTimeInvariant, CheckedTimedPredicate,
+    CheckedUrgency, ClockCollectionShape, ClockElementBinding, ClockId, ClockPlaceStep,
+    ClockSlotRef,
 };
 use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
@@ -71,13 +72,13 @@ use super::state_clause::{
     check_clause, check_clause_named, population_of, ClauseDeclarations, ClauseView,
     StateClauseDeclaration,
 };
-use filament_checked::model::population::PopulationDomain;
-use filament_checked::model::state_graph::StatePredicate;
 use super::temporal_clause::ModelTimeSource;
-use filament_checked::model::temporal::TimeSourceKind;
 use super::time_units::{TimeScale, TimeUnits};
 use crate::family::CheckContext;
 use crate::value::member::AcceptedPoint;
+use filament_checked::model::population::PopulationDomain;
+use filament_checked::model::state_graph::StatePredicate;
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::CheckedBody;
 use filament_checked::CheckedNode;
 
@@ -97,14 +98,14 @@ pub fn timed_by(
     source.model == model.model() && source.model_node == *model.model_node()
 }
 
-pub use draft::{ClockConstraintDraft, ClockFieldDraft, TimedModelDraft};
-pub use package::*;
-pub(crate) use reading::site as clock_reading_site;
 pub use crate::check::source_facts::TimedSite;
 use crate::check::source_facts::{
     GuardFacts, InvariantFacts, PartFacts, PredicateFacts, ResetFacts, ResetsFacts, SelectionFacts,
     TimedModelFacts, UrgencyFacts,
 };
+pub use draft::{ClockConstraintDraft, ClockFieldDraft, TimedModelDraft};
+pub use package::*;
+pub(crate) use reading::site as clock_reading_site;
 
 /// The comparison a written operator denotes, `None` for an operator that
 /// is no clock comparison.
@@ -3554,6 +3555,7 @@ fn reset_names(clause: &StateClauseDeclaration) -> Vec<String> {
 /// `resets`), every clock field of the model otherwise. A field the frame
 /// names only by a receiver-scoped entry (`modifies self.f`, FR-103) is
 /// written on the receiver alone, so its places bind on the receiver.
+#[implements("FR-230-AC-13", "FR-230-AC-16")]
 fn clock_parameters(
     clause: &StateClauseDeclaration,
     clocks: &Clocks<'_>,
@@ -3562,6 +3564,17 @@ fn clock_parameters(
     let (Some(operation), Some(key)) = (&clause.operation, &clause.operation_key) else {
         return Vec::new();
     };
+    operation_clock_parameters(operation, &clocks.fields, |_, name| {
+        resets.contains(&(key.clone(), name.to_owned()))
+    })
+}
+
+#[implements("FR-230-AC-13", "FR-230-AC-16", "FR-940-AC-6")]
+fn operation_clock_parameters(
+    operation: &ClauseOperation,
+    fields: &[ClockFieldDraft],
+    resets: impl Fn(usize, &str) -> bool,
+) -> Vec<ClockParameter> {
     let effect = operation.declaration().effect();
     let written: BTreeSet<&DeclarationKey> = effect.written_fields().collect();
     operation
@@ -3569,9 +3582,8 @@ fn clock_parameters(
         .clock_parameters()
         .iter()
         .map(|(position, name)| {
-            let reset = resets.contains(&(key.clone(), name.clone()));
-            let range: Vec<ClockId> = clocks
-                .fields
+            let reset = resets(*position, name);
+            let range: Vec<ClockId> = fields
                 .iter()
                 .enumerate()
                 .filter(|(_, field)| !reset || written.contains(&field.field))
@@ -3582,8 +3594,7 @@ fn clock_parameters(
                     .iter()
                     .copied()
                     .filter(|clock| {
-                        clocks
-                            .fields
+                        fields
                             .get(clock.index())
                             .is_some_and(|field| !effect.modifies.contains(&field.field))
                     })
@@ -5066,12 +5077,9 @@ impl Fold for PartCheck<'_, '_, '_> {
         frame: PartFrame,
         kids: &mut [(CheckedClockGuardPart, PartFacts)],
     ) -> Result<(CheckedClockGuardPart, PartFacts), SemanticCheckRefusal> {
-        let mut parts = kids.iter_mut().map(|(part, facts)| {
-            (
-                std::mem::replace(part, empty_part()),
-                std::mem::take(facts),
-            )
-        });
+        let mut parts = kids
+            .iter_mut()
+            .map(|(part, facts)| (std::mem::replace(part, empty_part()), std::mem::take(facts)));
         let mut families = Vec::with_capacity(frame.families.len());
         let mut family_facts = Vec::with_capacity(frame.families.len());
         for (path, each, count) in frame.families {
@@ -5114,7 +5122,11 @@ fn empty_part() -> CheckedClockGuardPart {
     )
 }
 
-type UrgencyChecked = (Vec<CheckedUrgency>, Vec<UrgencyFacts>, Vec<Option<UrgencyPredicate>>);
+type UrgencyChecked = (
+    Vec<CheckedUrgency>,
+    Vec<UrgencyFacts>,
+    Vec<Option<UrgencyPredicate>>,
+);
 
 /// Type each `urgent` declaration of the model `model` (FR-230).
 fn check_urgency(
@@ -5165,8 +5177,7 @@ fn check_urgency(
                         nodes_used,
                     )?);
                 }
-                let (alternatives, alternative_facts): (Vec<_>, Vec<_>) =
-                    typed.into_iter().unzip();
+                let (alternatives, alternative_facts): (Vec<_>, Vec<_>) = typed.into_iter().unzip();
                 let written = Some(UrgencyPredicate { sites, node: None });
                 (
                     CheckedUrgency::When {
@@ -5223,25 +5234,23 @@ fn check_resets(
                 }) => {
                     let condition = predicate.as_ref().map(|(form, span)| {
                         // `present(e)` of the selected element alone.
-                        let presence = form
-                            .expression
-                            .get(form.expression.root_id())
-                            .is_some_and(|root| match root.node() {
-                                ExprNode::Present(operand) => matches!(
-                                    root.at(*operand).node(),
-                                    ExprNode::Name(read)
-                                        if read.segments.len() == 1 && read.name == name
-                                ),
-                                _ => false,
-                            });
+                        let presence =
+                            form.expression
+                                .get(form.expression.root_id())
+                                .is_some_and(|root| match root.node() {
+                                    ExprNode::Present(operand) => matches!(
+                                        root.at(*operand).node(),
+                                        ExprNode::Name(read)
+                                            if read.segments.len() == 1 && read.name == name
+                                    ),
+                                    _ => false,
+                                });
                         (*span, presence)
                     });
                     // A presence condition is the element place's
                     // `presence_read`, not a data predicate to type.
                     let presence_only = matches!(condition, Some((_, true)));
-                    let predicate = match predicate
-                        .map(|(form, _)| form)
-                        .filter(|_| !presence_only)
+                    let predicate = match predicate.map(|(form, _)| form).filter(|_| !presence_only)
                     {
                         None => None,
                         Some(form) => {
@@ -6055,7 +6064,11 @@ mod tests {
     }
 
     fn binding(slot: u64) -> ClockElementBinding {
-        filament_checked::construct::clock_element_binding("e".to_owned(), vec!["g".to_owned()], ClockSlotRef::Held(slot))
+        filament_checked::construct::clock_element_binding(
+            "e".to_owned(),
+            vec!["g".to_owned()],
+            ClockSlotRef::Held(slot),
+        )
     }
 
     /// A constraint of the element `binding`.
@@ -6076,18 +6089,19 @@ mod tests {
     /// a data predicate. A part that reads an element is refused: the scope
     /// has no such collection.
     fn drafts(depth: usize) -> Vec<PartDraft> {
-        let leaf = |presence: bool, elements: Vec<usize>, clocks: Vec<ClockConstraintDraft>| PartDraft {
-            data: None,
-            presences: vec![(ClockId::from_index(0), presence)],
-            element_presences: Vec::new(),
-            elements: elements
-                .into_iter()
-                .map(|at| (binding(0), point(at)))
-                .collect(),
-            empty_collection_branch: false,
-            clocks,
-            families: Vec::new(),
-        };
+        let leaf =
+            |presence: bool, elements: Vec<usize>, clocks: Vec<ClockConstraintDraft>| PartDraft {
+                data: None,
+                presences: vec![(ClockId::from_index(0), presence)],
+                element_presences: Vec::new(),
+                elements: elements
+                    .into_iter()
+                    .map(|at| (binding(0), point(at)))
+                    .collect(),
+                empty_collection_branch: false,
+                clocks,
+                families: Vec::new(),
+            };
         let mut all = vec![
             leaf(true, Vec::new(), Vec::new()),
             leaf(

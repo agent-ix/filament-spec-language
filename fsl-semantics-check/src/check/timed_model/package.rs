@@ -159,6 +159,27 @@ pub fn package_constraint(
     }
 }
 
+/// A constraint on the operation's declared Clock parameter. The provider
+/// resolves its clock from that parameter at instantiation, not a place row.
+#[implements("FR-230-AC-13", "FR-230-AC-54", "FR-940-AC-6")]
+pub fn package_parameter_constraint(
+    parameter: usize,
+    op: ClockOp,
+    bound: Rational,
+    origin: NodeKey,
+) -> ConstraintEntry {
+    package_constraint(
+        ClockId::from_index(0),
+        Vec::new(),
+        Vec::new(),
+        None,
+        op,
+        bound,
+        origin,
+        Some(parameter),
+    )
+}
+
 /// A timed predicate backed by an admitted package expression.
 #[implements("FR-940-AC-39")]
 pub fn package_predicate(
@@ -263,6 +284,19 @@ pub fn package_reset(
         reset: construct::checked_clock_reset(clock, value, None, parameter, slots),
         facts: ResetFacts::new(TimedSite::PackageOrigin(origin), None),
     }
+}
+
+/// A reset of the operation's declared Clock parameter, whose physical place
+/// comes from the original operation-frame range at instantiation.
+#[implements("FR-230-AC-13", "FR-230-AC-54", "FR-940-AC-6")]
+pub fn package_parameter_reset(parameter: usize, value: Rational, origin: NodeKey) -> ResetEntry {
+    package_reset(
+        ClockId::from_index(0),
+        value,
+        origin,
+        Some(parameter),
+        Vec::new(),
+    )
 }
 
 /// One postcondition reset table read from an admitted package; `None` when

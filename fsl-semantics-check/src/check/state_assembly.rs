@@ -203,9 +203,8 @@ impl StateModelAssembly for StateModel {
     }
 
     /// Reconstruct a dense timed model from the selected domain package whose
-    /// actual object node is `node`. Returns no model for an ambiguous
-    /// selection or a clock place inside a collection slot.
-    #[implements("FR-940-AC-29")]
+    /// actual model node is `node`. Returns no model for an ambiguous selection.
+    #[implements("FR-940-AC-29", "FR-940-AC-6")]
     fn direct_dense_model(
         &self,
         node: &filament_exact::NodeKey,
@@ -224,22 +223,6 @@ impl StateModelAssembly for StateModel {
             return None;
         }
         let model = crate::check::lowering::AdmittedModel::from_view(&view.view);
-        let package = view.view.domain_package();
-        let lookup =
-            |key: &DeclarationKey| package.records.iter().find(|record| record.key() == key);
-        if package.records.iter().any(|record| match record {
-            DomainPackageRecord::OperationMember(operation) => {
-                operation.parameters.iter().any(|parameter| {
-                    matches!(
-                        crate::model::domain_package::unaliased(&parameter.value_type, lookup),
-                        Some((crate::model::domain_package::ValueTypeRef::Clock, _))
-                    )
-                })
-            }
-            _ => false,
-        }) {
-            return None;
-        }
         crate::check::TimedModelDraft::direct_dense(
             &model,
             view.view.domain_package().model_selection.identity.clone(),
