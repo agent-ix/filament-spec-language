@@ -109,6 +109,7 @@ pub struct RunBinding {
 impl RunBinding {
     /// The entries of the documents a subject text names, in `documents`
     /// order.
+    #[implements("FSpec-FR-492-AC-24")]
     pub(super) fn of_subject(&self, subject: &str) -> Vec<DocumentDigest> {
         let names: Vec<Value> = subject_references(subject);
         self.documents
@@ -121,6 +122,7 @@ impl RunBinding {
 
 /// The snapshot and universe references a request item's `subject` member
 /// names (its `initial_states` and `universes`), without duplicates.
+#[implements("FSpec-FR-492-AC-24")]
 fn subject_references(subject: &str) -> Vec<Value> {
     let Ok(Value::Object(members)) = serde_json::from_str::<Value>(subject) else {
         return Vec::new();
@@ -348,6 +350,7 @@ impl ScopeReason {
 }
 
 /// The temporal profile a temporal clause node names, when the node is one.
+#[implements("FSpec-FR-176-AC-9")]
 fn clause_profile(node: &NodeKey) -> Option<String> {
     let path = node.path();
     let at = path.iter().position(
@@ -526,6 +529,7 @@ fn guarantees_on(declaration: &PlannerDeclaration, peer: usize) -> Vec<usize> {
 }
 
 /// The scope answer's FR-331 diagnostic.
+#[implements("FR-1044-AC-17", "FSpec-FR-492-AC-27")]
 pub(super) fn scope_diagnostic(slot: usize, reason: ScopeReason) -> Value {
     json!({
         "code": "unsupported_projection",
@@ -542,6 +546,7 @@ pub(super) fn scope_diagnostic(slot: usize, reason: ScopeReason) -> Value {
 /// The `component-guarantee` slot indices in topological order of the
 /// assumption graph, a guarantee after every peer it assumes; ties by slot
 /// index.
+#[implements("FSpec-FR-492-AC-26")]
 pub(super) fn topological_order(declaration: &PlannerDeclaration) -> Vec<usize> {
     let guarantees: BTreeMap<usize, BTreeSet<usize>> = declaration
         .slots
@@ -586,6 +591,7 @@ pub(super) struct EnvironmentDigest {
 
 impl EnvironmentDigest {
     /// The entry as the discharge record and `conditional_on` write it.
+    #[implements("FSpec-FR-492-AC-28")]
     pub(super) fn to_wire(&self) -> Value {
         json!({"name": self.name, "digest": self.digest})
     }
@@ -607,6 +613,7 @@ pub(super) struct RunRecord {
 
 impl RunRecord {
     /// The record's run members, written into `record`.
+    #[implements("FSpec-FR-489-AC-17", "FSpec-FR-492-AC-26")]
     pub(super) fn write(&self, record: &mut Map<String, Value>) {
         record.insert("rule".to_owned(), json!("assume-guarantee"));
         record.insert("run".to_owned(), json!({"digest": self.run}));
@@ -666,6 +673,7 @@ pub(super) struct ComponentDischarge {
 
 impl ComponentDischarge {
     /// The members, written into a discharge entry.
+    #[implements("FSpec-FR-489-AC-17", "FSpec-FR-492-AC-26")]
     pub(super) fn write(&self, entry: &mut Map<String, Value>) {
         entry.insert("assumptions".to_owned(), json!(self.assumptions));
         entry.insert("assumptions_used".to_owned(), json!(self.assumptions_used));
