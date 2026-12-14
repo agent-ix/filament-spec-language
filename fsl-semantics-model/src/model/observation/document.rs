@@ -5723,9 +5723,7 @@ pub(super) fn check_population_subsetting(
     meter: &mut crate::model::population::AdmissionMeter,
 ) -> Result<(), AdmissionFailure> {
     use crate::model::domain_package::DomainPackageRecord;
-    use crate::model::population::{
-        check_subsetting, AdmissionOutcome, MemberFieldValues, PopulationMember,
-    };
+    use crate::model::population::{check_subsetting, AdmissionOutcome, PopulationMember};
 
     // The caller's meter: one per admission, so a pre and a post snapshot
     // share one cumulative budget.
@@ -5756,6 +5754,7 @@ pub(super) fn check_population_subsetting(
             continue;
         }
         let mut members = Vec::new();
+        let mut elements = std::collections::HashMap::new();
         for ((reference, attributes), holder) in values.objects.iter().zip(&values.holders) {
             if *holder != entry.population {
                 continue;
@@ -5770,7 +5769,7 @@ pub(super) fn check_population_subsetting(
             let declared = types
                 .attributes(reference.object_type().clone())
                 .ok_or_else(|| fault("subset-object-attributes-unresolved"))?;
-            let mut field_values = Vec::new();
+            let object = reference.object().as_str().to_owned();
             for field in &involved {
                 let Some(slot) = slot_name(view, declared, &field.key, &field.owner) else {
                     continue;
@@ -5778,15 +5777,15 @@ pub(super) fn check_population_subsetting(
                 let Some((_, held)) = attributes.iter().find(|(name, _)| *name == slot) else {
                     continue;
                 };
-                field_values.push(MemberFieldValues {
-                    field: field.key.clone(),
-                    values: super::population_document::subset_elements(held)?,
-                });
+                elements.insert(
+                    (object.clone(), field.key.clone()),
+                    super::population_document::subset_elements(held)?,
+                );
             }
             members.push(PopulationMember {
-                object: reference.object().as_str().to_owned(),
+                object,
                 type_identity,
-                field_values,
+                field_values: Vec::new(),
             });
         }
         let ordered: Vec<&PopulationMember> = members.iter().collect();
@@ -5795,7 +5794,14 @@ pub(super) fn check_population_subsetting(
             view.view.model_index(),
             &ordered,
             meter,
-        ) {
+            |member, field| {
+                elements
+                    .get(&(member.object.clone(), field.clone()))
+                    .map_or(&[][..], Vec::as_slice)
+            },
+            |left, right| super::population_document::elements_equal(left, right),
+            |value| format!("{value:?}"),
+        )? {
             None => {}
             Some(AdmissionOutcome::Incomplete(incomplete)) => {
                 return Err(super::caller_budget_refusal(

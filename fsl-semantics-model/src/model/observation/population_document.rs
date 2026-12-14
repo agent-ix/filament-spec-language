@@ -3,10 +3,9 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::{CollectionKind, FieldValue, Value};
+use filament_exact::{FieldValue, Value};
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
-use ix_trace_rs::implements;
 
 use super::{
     admission_record, allocation_failed, fault, refuse, AdmissionFailure, AdmissionRecordExt,
@@ -15,9 +14,7 @@ use crate::model::domain_package::DomainPackageRecord;
 use crate::model::key::PopulationKey;
 use crate::model::normalize::EffectiveView;
 use crate::model::object_environment::ObjectEnvironment;
-use crate::model::population::{
-    MemberFieldValues, PopulationDocument, PopulationMember, SubsetElement,
-};
+use crate::model::population::{MemberFieldValues, PopulationDocument, PopulationMember};
 
 /// Read an already admitted snapshot's population into the existing binding
 /// admission input. `member_order` is the original snapshot order; every
@@ -128,7 +125,7 @@ pub fn admitted_population_document(
             let slot = held
                 .get(attribute.field().name())
                 .ok_or_else(|| fault("population-slot-unresolved"))?;
-            let values = subset_elements(slot)?;
+            let values = references(slot)?;
             field_values
                 .try_reserve(1)
                 .map_err(|_| allocation_failed(std::mem::size_of::<MemberFieldValues>()))?;
@@ -158,13 +155,20 @@ fn copy(value: &str) -> Result<String, AdmissionFailure> {
     Ok(retained)
 }
 
+fn references(slot: &FieldValue) -> Result<Vec<String>, AdmissionFailure> {
+    match slot {
+        FieldValue::Present(value) => {
+            map_references(value, |reference| copy(reference.object().as_str()))
+        }
+        FieldValue::Absent | FieldValue::Null => Ok(Vec::new()),
+    }
+}
+
 /// The elements FR-151's subsetting check compares for one field slot, in the
 /// slot's declared order: an option contributes its payload and a collection
-/// each of its elements, and no element is expanded further. An element is
-/// one typed [`SubsetElement`], so a nested collection is one element and a
-/// record, union, map or Decimal compares by its whole typed value.
-#[implements("FR-106-AC-91")]
-pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<SubsetElement>, AdmissionFailure> {
+/// each of its elements. No element is expanded or rebuilt; each is compared
+/// whole by [`elements_equal`].
+pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<&Value>, AdmissionFailure> {
     let FieldValue::Present(present) = slot else {
         return Ok(Vec::new());
     };
@@ -181,86 +185,23 @@ pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<SubsetElement>, A
     };
     let mut elements = Vec::new();
     elements.try_reserve(members.len()).map_err(|_| {
-        allocation_failed(
-            members
-                .len()
-                .saturating_mul(std::mem::size_of::<SubsetElement>()),
-        )
+        allocation_failed(members.len().saturating_mul(std::mem::size_of::<&Value>()))
     })?;
-    for member in members {
-        elements.push(subset_element(member, 0)?);
-    }
+    elements.extend(members);
     Ok(elements)
 }
 
-/// The deepest value nesting [`subset_element`] reads.
-const SUBSET_ELEMENT_DEPTH: usize = 128;
-
-/// One element as a typed tree, whose derived equality is the comparison.
-/// Leaves keep float bit identity through their own `Debug`; a Decimal is its
-/// normalized representation, so `150` at scale 2 and `15` at scale 1 are
-/// equal.
-fn subset_element(element: &Value, depth: usize) -> Result<SubsetElement, AdmissionFailure> {
-    if depth > SUBSET_ELEMENT_DEPTH {
-        return Err(fault("subset-element-too-deep"));
+/// Whether two subset elements are equal under the language's value equality,
+/// the kernel's `planned_equality`: records and unions by declaration and
+/// variant, Decimals by mathematical value, Text by its retained form under
+/// one profile, collections by kind and members, and objects by reference.
+/// Nothing here compares a value itself.
+pub(super) fn elements_equal(left: &Value, right: &Value) -> Result<bool, AdmissionFailure> {
+    let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
+    match filament_exact::planned_equality(left, right, &mut meter) {
+        filament_exact::Outcome::Completed(equal) => Ok(equal),
+        _ => Err(fault("subset-element-comparison")),
     }
-    let next = depth + 1;
-    let all = |values: &[Value]| -> Result<Vec<SubsetElement>, AdmissionFailure> {
-        values
-            .iter()
-            .map(|value| subset_element(value, next))
-            .collect()
-    };
-    Ok(match element {
-        Value::Reference(reference) => SubsetElement::Ref(copy(reference.object().as_str())?),
-        Value::Decimal(decimal) => SubsetElement::Decimal {
-            coefficient: format!("{:?}", decimal.normalized().coefficient()),
-            scale: decimal.normalized().scale(),
-        },
-        Value::Option(option) => SubsetElement::Option(match option.payload() {
-            Some(payload) => Some(Box::new(subset_element(payload, next)?)),
-            None => None,
-        }),
-        Value::Collection(collection) => {
-            let mut members = all(collection.elements())?;
-            match collection.collection_type().kind() {
-                CollectionKind::Sequence => SubsetElement::Sequence(members),
-                CollectionKind::OrderedSet => SubsetElement::OrderedSet(members),
-                CollectionKind::Set => {
-                    members.sort();
-                    SubsetElement::Set(members)
-                }
-                CollectionKind::Bag => {
-                    members.sort();
-                    SubsetElement::Bag(members)
-                }
-            }
-        }
-        Value::Composite(composite) => SubsetElement::Record(
-            composite
-                .slots()
-                .iter()
-                .map(|slot| match slot {
-                    FieldValue::Present(value) => subset_element(value, next),
-                    FieldValue::Absent => Ok(SubsetElement::Absent),
-                    FieldValue::Null => Ok(SubsetElement::Null),
-                })
-                .collect::<Result<_, _>>()?,
-        ),
-        Value::Union(union) => {
-            SubsetElement::Variant(copy(union.member().identifier())?, all(union.payload())?)
-        }
-        Value::Map(map) => {
-            let mut entries = map
-                .entries()
-                .iter()
-                .map(|(key, value)| Ok((subset_element(key, next)?, subset_element(value, next)?)))
-                .collect::<Result<Vec<_>, AdmissionFailure>>()?;
-            entries.sort();
-            SubsetElement::Map(entries)
-        }
-        leaf => SubsetElement::Leaf(format!("{leaf:?}")),
-    })
 }
 
 /// Map references in the same canonical order used for population documents.
@@ -400,55 +341,47 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
-    use super::{copy, map_references, subset_elements};
-    use crate::model::population::SubsetElement;
-    use filament_exact::{from_admitted, CollectionKind, CollectionType};
+    use super::references;
     use filament_exact::{FieldValue, Value};
+
+    use super::elements_equal;
+    use filament_exact::{
+        admit_text, from_admitted, from_admitted_slots, CollectionKind, CollectionType, Meter,
+        TextPayload, TextProfile, TextType, UnionMember, UnionValue,
+    };
 
     fn decimal(coefficient: i64, scale: u32) -> Value {
         Value::Decimal(Decimal::new(Integer::from(coefficient), scale))
     }
 
-    fn decimal_type() -> ValueType {
-        ValueType::Decimal(
-            DecimalType::new(
-                Integer::zero(),
-                Integer::from(1000_i64),
-                0,
-                4,
-                RoundingMode::Exact,
-            )
-            .expect("decimal type is well formed"),
-        )
+    fn integer(value: i64) -> Value {
+        Value::Integer(Integer::from(value))
     }
 
-    fn collection(kind: CollectionKind, element: ValueType, members: Vec<Value>) -> Value {
-        from_admitted(CollectionType::new(kind, element, None), members)
+    fn node(name: &str) -> NodeKey {
+        NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0).expect("node key")
     }
 
-    fn integers(kind: CollectionKind, values: &[i64]) -> Value {
-        collection(
-            kind,
-            ValueType::Integer,
-            values
-                .iter()
-                .map(|value| Value::Integer(Integer::from(*value)))
-                .collect(),
-        )
-    }
-
-    /// The elements of the field `members` held as a bag of `element_type`.
-    fn elements(element_type: ValueType, members: Vec<Value>) -> Vec<SubsetElement> {
-        subset_elements(&FieldValue::Present(collection(
-            CollectionKind::Bag,
-            element_type,
+    fn sequence(element: ValueType, members: Vec<Value>) -> Value {
+        from_admitted(
+            CollectionType::new(CollectionKind::Sequence, element, None),
             members,
-        )))
-        .expect("elements are typed")
+        )
     }
 
-    fn sequence_type(element: ValueType) -> ValueType {
-        ValueType::collection(CollectionType::new(CollectionKind::Sequence, element, None))
+    fn text(profile: TextProfile, spelling: &str) -> Value {
+        let text_type = TextType::new(0, 16, profile).expect("text bounds");
+        let mut meter = Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
+        let payload = TextPayload::from_utf8(spelling.as_bytes()).expect("utf-8");
+        Value::Text(
+            admit_text(&payload, &text_type, &mut meter)
+                .completed()
+                .expect("text admits"),
+        )
+    }
+
+    fn equal(left: &Value, right: &Value) -> bool {
+        elements_equal(left, right).expect("the kernel completes the comparison")
     }
 
     /// FR-106-AC-91: two pairs of references whose names join to the same
@@ -456,87 +389,113 @@ mod tests {
     #[test]
     #[trace("FR-106-AC-91")]
     fn pairs_of_references_with_joining_names_are_distinct() {
-        let node = NodeKey::new("fixture", vec![PathSegment::Text("Root".to_owned())], 0)
-            .expect("valid node key");
-        let universe = UniverseId::new(node);
+        let universe = UniverseId::new(node("Root"));
         let object_type = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Type"));
-        let reference_type = ValueType::Reference(object_type.clone());
         let pair = |first: &str, second: &str| {
-            collection(
-                CollectionKind::Sequence,
-                reference_type.clone(),
+            sequence(
+                ValueType::Reference(object_type.clone()),
                 vec![
                     reference(first, &universe, &object_type),
                     reference(second, &universe, &object_type),
                 ],
             )
         };
-        let held = |first: &str, second: &str| {
-            elements(
-                sequence_type(reference_type.clone()),
-                vec![pair(first, second)],
-            )
-        };
-        assert_ne!(held("a,ref:b", "c"), held("a", "b,ref:c"));
-        assert_eq!(held("a", "b"), held("a", "b"));
+        assert!(!equal(&pair("a,ref:b", "c"), &pair("a", "b,ref:c")));
+        assert!(equal(&pair("a", "b"), &pair("a", "b")));
     }
 
     /// FR-106-AC-91: equal Decimals in different representations are one
-    /// element; unequal Decimals are not.
+    /// value; unequal Decimals are not.
     #[test]
     #[trace("FR-106-AC-91")]
     fn decimal_elements_are_compared_by_mathematical_value() {
-        let held = |coefficient, scale| elements(decimal_type(), vec![decimal(coefficient, scale)]);
-        assert_eq!(held(150, 2), held(15, 1));
-        assert_ne!(held(150, 2), held(16, 1));
+        assert!(equal(&decimal(150, 2), &decimal(15, 1)));
+        assert!(!equal(&decimal(150, 2), &decimal(16, 1)));
     }
 
-    /// FR-106-AC-91: a sequence and a bag holding the same members in the same
-    /// order are different elements, because the collection kind is part of
-    /// the element.
+    /// FR-106-AC-91: a sequence and a bag with the same members in the same
+    /// order are never equal: the kernel refuses a pair of collection kinds.
     #[test]
     #[trace("FR-106-AC-91")]
     fn a_sequence_and_a_bag_with_the_same_members_are_unequal() {
-        let sequence = elements(
-            sequence_type(ValueType::Integer),
-            vec![integers(CollectionKind::Sequence, &[1, 2])],
+        let members = || vec![integer(1), integer(2)];
+        let bag = from_admitted(
+            CollectionType::new(CollectionKind::Bag, ValueType::Integer, None),
+            members(),
         );
-        let bag = elements(
-            ValueType::collection(CollectionType::new(
-                CollectionKind::Bag,
-                ValueType::Integer,
-                None,
-            )),
-            vec![integers(CollectionKind::Bag, &[1, 2])],
-        );
-        assert_eq!(sequence.len(), 1, "a nested collection is one element");
-        assert_ne!(sequence, bag);
+        let sequence = sequence(ValueType::Integer, members());
+        assert!(!matches!(elements_equal(&sequence, &bag), Ok(true)));
     }
 
-    /// FR-106-AC-91: a nested sequence is compared in order, and a nested bag
-    /// in any order.
+    /// FR-106-AC-91: a nested sequence is compared in order.
     #[test]
     #[trace("FR-106-AC-91")]
-    fn a_nested_sequence_is_ordered_and_a_nested_bag_is_not() {
-        let sequence = |values: &[i64]| {
-            elements(
-                sequence_type(ValueType::Integer),
-                vec![integers(CollectionKind::Sequence, values)],
+    fn a_nested_sequence_is_compared_in_order() {
+        let nested =
+            |first, second| sequence(ValueType::Integer, vec![integer(first), integer(second)]);
+        assert!(equal(&nested(1, 2), &nested(1, 2)));
+        assert!(!equal(&nested(1, 2), &nested(2, 1)));
+    }
+
+    /// FR-106-AC-91: equal slots under distinct record declarations are
+    /// unequal, and under one declaration are equal.
+    #[test]
+    #[trace("FR-106-AC-91")]
+    fn records_with_equal_slots_differ_by_declaration() {
+        let record = |declaration: &str| {
+            from_admitted_slots(
+                node(declaration),
+                vec![
+                    FieldValue::Present(integer(1)),
+                    FieldValue::Present(integer(2)),
+                ]
+                .into(),
             )
         };
-        assert_eq!(sequence(&[1, 2]), sequence(&[1, 2]));
-        assert_ne!(sequence(&[1, 2]), sequence(&[2, 1]));
-        let bag = |values: &[i64]| {
-            elements(
-                ValueType::collection(CollectionType::new(
-                    CollectionKind::Bag,
-                    ValueType::Integer,
-                    None,
-                )),
-                vec![integers(CollectionKind::Bag, values)],
-            )
+        assert!(equal(&record("Left"), &record("Left")));
+        assert!(!equal(&record("Left"), &record("Right")));
+    }
+
+    /// FR-106-AC-91: a recursive union nested past any fixed ceiling is
+    /// compared without recursion, and a difference at the bottom is found.
+    #[test]
+    #[trace("FR-106-AC-91")]
+    fn a_deeply_nested_recursive_value_is_compared_without_a_depth_ceiling() {
+        let list = |bottom: i64| {
+            let cons = || UnionMember::from_admitted(node("List"), "Cons").expect("member");
+            let mut value = UnionValue::from_admitted(
+                UnionMember::from_admitted(node("List"), "Nil").expect("member"),
+                vec![integer(bottom)],
+            );
+            for depth in 0..1000 {
+                value = UnionValue::from_admitted(cons(), vec![integer(depth), value]);
+            }
+            value
         };
-        assert_eq!(bag(&[1, 2]), bag(&[2, 1]));
+        assert!(equal(&list(7), &list(7)));
+        assert!(!equal(&list(7), &list(8)));
+    }
+
+    /// FR-106-AC-91: NFC text is compared by its retained form, so U+00E9 is
+    /// U+0065 U+0301; the unicode-scalars profile is not normalized, and a
+    /// different member is unequal.
+    #[test]
+    #[trace("FR-106-AC-91")]
+    fn text_is_compared_by_profile() {
+        let composed = "\u{e9}";
+        let decomposed = "e\u{301}";
+        assert!(equal(
+            &text(TextProfile::Nfc, composed),
+            &text(TextProfile::Nfc, decomposed)
+        ));
+        assert!(!equal(
+            &text(TextProfile::UnicodeScalars, composed),
+            &text(TextProfile::UnicodeScalars, decomposed)
+        ));
+        assert!(!equal(
+            &text(TextProfile::Nfc, composed),
+            &text(TextProfile::Nfc, "f")
+        ));
     }
 
     fn reference(name: &str, universe: &UniverseId, object_type: &EffectiveId) -> Value {
@@ -577,8 +536,7 @@ mod tests {
         )
         .expect("distinct integer keys admit");
         let integer_references =
-            map_references(&integer_map, |reference| copy(reference.object().as_str()))
-                .expect("walk integer map references");
+            references(&FieldValue::Present(integer_map)).expect("walk integer map references");
         assert_eq!(integer_references, ["value-9", "value-10"]);
 
         let decimal_map_type = MapType::new(
@@ -611,8 +569,7 @@ mod tests {
         )
         .expect("distinct decimal keys admit");
         let decimal_references =
-            map_references(&decimal_map, |reference| copy(reference.object().as_str()))
-                .expect("walk decimal map references");
+            references(&FieldValue::Present(decimal_map)).expect("walk decimal map references");
         assert_eq!(decimal_references, ["value-9", "value-10"]);
     }
 }

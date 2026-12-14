@@ -538,49 +538,6 @@ pub struct ReferenceKey {
     pub object: String,
 }
 
-/// One element FR-151's subsetting check compares, as a typed tree whose
-/// derived equality is the comparison: a named object by its declared
-/// identity, a Decimal by its normalized value (FR-106's Decimal equality),
-/// and each other scalar by its own rendering. A collection carries its kind,
-/// so a sequence is never a bag; a bag's and a set's members are sorted, and a
-/// sequence's and an ordered set's keep their order. A record keeps every
-/// field slot in declaration order, a union its variant and payload, and a
-/// map its entries sorted by key.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum SubsetElement {
-    /// A named object, by its declared identity.
-    Ref(String),
-    /// A Decimal by its normalized coefficient and scale.
-    Decimal {
-        /// The normalized coefficient.
-        coefficient: String,
-        /// The normalized scale.
-        scale: u32,
-    },
-    /// Any other scalar, by the one typed leaf's own rendering.
-    Leaf(String),
-    /// An ordered collection with duplicates retained.
-    Sequence(Vec<SubsetElement>),
-    /// An ordered collection of unique members.
-    OrderedSet(Vec<SubsetElement>),
-    /// An unordered collection of unique members, sorted.
-    Set(Vec<SubsetElement>),
-    /// An unordered collection with multiplicity, sorted.
-    Bag(Vec<SubsetElement>),
-    /// An option: `None` is `none`.
-    Option(Option<Box<SubsetElement>>),
-    /// A record's field slots in declaration order.
-    Record(Vec<SubsetElement>),
-    /// A union's variant name and payload.
-    Variant(String, Vec<SubsetElement>),
-    /// A map's entries, sorted by key.
-    Map(Vec<(SubsetElement, SubsetElement)>),
-    /// A record slot with no value.
-    Absent,
-    /// A record slot holding `null`.
-    Null,
-}
-
 /// One field's runtime values on a population member: the elements FR-151's
 /// subsetting check compares (each named object's declared identity, and each
 /// other leaf value by its typed rendering), in the document's declared order.
@@ -590,7 +547,7 @@ pub struct MemberFieldValues {
     /// The field's own original producer key.
     pub field: DeclarationKey,
     /// The compared elements, in declared order.
-    pub values: Vec<SubsetElement>,
+    pub values: Vec<String>,
 }
 
 /// One member of an FCD FR-121 population document:
@@ -657,7 +614,7 @@ pub struct LookupKey {
 /// `member` declares no values for it. Shared by [`admit_binding`]'s
 /// `binding.subset-value` check and [`enforce_frame`]'s field-write check —
 /// both read exactly this same `PopulationMember.field_values` shape.
-fn values_of<'a>(member: &'a PopulationMember, field: &DeclarationKey) -> &'a [SubsetElement] {
+fn values_of<'a>(member: &'a PopulationMember, field: &DeclarationKey) -> &'a [String] {
     member
         .field_values
         .iter()
@@ -1080,8 +1037,20 @@ fn admit_binding_as(
             .keys()
             .filter_map(|key| member_by_object.get(key.object.as_str()).copied())
             .collect();
-        if let Some(outcome) = check_subsetting(domain_package, index, &ordered, meter) {
-            return outcome;
+        match check_subsetting(
+            domain_package,
+            index,
+            &ordered,
+            meter,
+            values_of,
+            |subsetting: &String, subsetted: &String| {
+                Ok::<_, std::convert::Infallible>(subsetting == subsetted)
+            },
+            String::clone,
+        ) {
+            Ok(None) => {}
+            Ok(Some(outcome)) => return outcome,
+            Err(never) => match never {},
         }
     }
 
@@ -1110,14 +1079,23 @@ fn admit_binding_as(
 /// key, then each value of the subsetting feature in its declared order (see
 /// the module docs). Returns the first refusal or denied charge, or `None`
 /// when every subsetting value is among its subsetted feature's values.
-/// [`admit_binding`] and snapshot admission both call this one definition.
+///
+/// The check is generic over the element `E` a route holds: `values` reads one
+/// member's elements of one field, and `same` is that route's value equality
+/// (a binding document's elements are reference identities, compared as text;
+/// snapshot admission's are admitted values, compared by the kernel's
+/// `planned_equality`). [`admit_binding`] and snapshot admission both call this
+/// one definition, so the charge order is shared.
 #[implements("FR-151-AC-10", "FR-106-AC-91")]
-pub(crate) fn check_subsetting(
+pub(crate) fn check_subsetting<'v, E: 'v, Failure>(
     domain_package: &crate::model::domain_package::DomainPackage,
     index: &ModelIndex,
-    members: &[&PopulationMember],
+    members: &[&'v PopulationMember],
     meter: &mut AdmissionMeter,
-) -> Option<AdmissionOutcome> {
+    values: impl Fn(&'v PopulationMember, &DeclarationKey) -> &'v [E],
+    mut same: impl FnMut(&E, &E) -> Result<bool, Failure>,
+    show: impl Fn(&E) -> String,
+) -> Result<Option<AdmissionOutcome>, Failure> {
     let ancestor_steps = meter.limits().ancestor_steps;
     /// The first field named by more than one of `member`'s own
     /// `field_values` entries, or `None` when every named field is unique.
@@ -1159,12 +1137,12 @@ pub(crate) fn check_subsetting(
         })
         .collect();
     if subsetting_edges.is_empty() {
-        return None;
+        return Ok(None);
     }
     for &member in members {
         let original_type = &member.type_identity;
         if let Some(field) = duplicate_field(member) {
-            return Some(AdmissionOutcome::Refused(ModelRefusal {
+            return Ok(Some(AdmissionOutcome::Refused(ModelRefusal {
                 code: Code::InvalidRuntimeInput,
                 // FR-272's `invalid_runtime_input` cause list is
                 // closed; there is no dedicated duplicate-field
@@ -1177,7 +1155,7 @@ pub(crate) fn check_subsetting(
                     "object {} declares field {} more than once in its field_values",
                     member.object, field.node
                 ),
-            }));
+            })));
         }
         let mut applicable: Vec<&SubsettingEdge<'_>> = Vec::new();
         for edge in &subsetting_edges {
@@ -1189,23 +1167,30 @@ pub(crate) fn check_subsetting(
             ) {
                 Ok(true) => applicable.push(edge),
                 Ok(false) => {}
-                Err(refusal) => return Some(AdmissionOutcome::Refused(refusal)),
+                Err(refusal) => return Ok(Some(AdmissionOutcome::Refused(refusal))),
             }
         }
         applicable.sort_by(|a, b| a.subsetting.cmp(b.subsetting));
 
         for edge in applicable {
-            let subsetting_values = values_of(member, edge.subsetting);
-            let subsetted_values = values_of(member, edge.subsetted);
+            let subsetting_values = values(member, edge.subsetting);
+            let subsetted_values = values(member, edge.subsetted);
             for value in subsetting_values {
                 let n = length_amount(subsetted_values.len());
                 if let Err(incomplete) = meter.charge(
                     AdmissionCharge::new(AdmissionChargePoint::BindingSubsetValue).work(n.max(1)),
                 ) {
-                    return Some(AdmissionOutcome::Incomplete(incomplete));
+                    return Ok(Some(AdmissionOutcome::Incomplete(incomplete)));
                 }
-                if !subsetted_values.iter().any(|other| other == value) {
-                    return Some(AdmissionOutcome::Refused(ModelRefusal {
+                let mut present = false;
+                for other in subsetted_values {
+                    if same(value, other)? {
+                        present = true;
+                        break;
+                    }
+                }
+                if !present {
+                    return Ok(Some(AdmissionOutcome::Refused(ModelRefusal {
                         code: Code::InvalidRuntimeInput,
                         cause: ModelRefusalCause::SubsettingViolation {
                             object: member.object.clone(),
@@ -1213,19 +1198,20 @@ pub(crate) fn check_subsetting(
                             subsetted: edge.subsetted.clone(),
                         },
                         detail: format!(
-                            "object {}'s {} names {value:?}, not among its {} values \
+                            "object {}'s {} names {}, not among its {} values \
                              (subsetting field {})",
                             member.object,
                             edge.subsetting.node,
+                            show(value),
                             edge.subsetted.node,
                             edge.subsetting.node
                         ),
-                    }));
+                    })));
                 }
             }
         }
     }
-    None
+    Ok(None)
 }
 
 // ---------------------------------------------------------------------------
@@ -1457,8 +1443,8 @@ fn field_ordered(index: &ModelIndex, field: &DeclarationKey) -> bool {
 fn field_values_equal(
     index: &ModelIndex,
     field: &DeclarationKey,
-    pre: &[SubsetElement],
-    post: &[SubsetElement],
+    pre: &[String],
+    post: &[String],
 ) -> bool {
     if field_ordered(index, field) {
         return pre == post;
@@ -1793,7 +1779,7 @@ fn enforce_frame(
 }
 
 /// `document`'s members as [`decide_frame`] reads them, in document order.
-fn frame_objects(document: &PopulationDocument) -> Vec<FrameObject<'_, &[SubsetElement]>> {
+fn frame_objects(document: &PopulationDocument) -> Vec<FrameObject<'_, &[String]>> {
     document
         .members
         .iter()
