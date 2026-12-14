@@ -7,7 +7,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{Integer, Value};
 use filament_semantic_value::admission::ObservationAdmission;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::{PackageDeclarations, StateModelAssembly};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clock_reference::identity::{PathEntry, PlaceIdentity};
 use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
