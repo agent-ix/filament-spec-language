@@ -1859,9 +1859,7 @@ fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
                 if actual == *evaluation && trace_position == counterexample.trace_position())
         );
     }
-    let (record, replay_calls) =
-        world.settle_clause_with_replay_count(0, undefined(), reduced, &mut output_owner);
-    assert_eq!(replay_calls, 1, "the settlement replay callback runs once");
+    let record = world.settle_clause(0, undefined(), reduced, &mut output_owner);
     assert!(matches!(
         record.value.native_value(),
         TerminalValue::Refuted

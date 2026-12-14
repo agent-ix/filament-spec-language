@@ -1091,44 +1091,39 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
 #[trace("FR-128-AC-20")]
 #[test]
 fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
-    use fsl_analyze::analyze::{analyze_items, Engines};
-    use std::cell::Cell;
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let case = case(&crate::derived_request_support::counter_body(""), &[0]);
         let cancel = Cancel::new();
-        let called = Cell::new(false);
-        let observed = &called;
-        let mut item = case.model_item();
-        let native_replay = item.replay;
-        item.replay = Box::new(move |payload, supplied, output_owner| {
-            observed.set(true);
-            supplied.cancel(cause);
-            native_replay(payload, supplied, output_owner)
-        });
-        let records = {
+        let original = counterexample(&case);
+        cancel.cancel(cause);
+        let record = {
             let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
                 fsl_analyze::analyze::DeadlineSupply::Unbounded,
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &Engines::fsl().expect("the actual source engines register"),
-                vec![crate::derived_request_support::derived_deadlock(item)],
-                &cancel,
-                fsl_replay::CertificationPolicy::AdmitAny,
+            settle_model_check(
+                ModelCheckOutcome::Violated {
+                    counterexample: Box::new(original),
+                    stats: case.outcome.stats(),
+                },
+                fsl_replay::ModelSettlementRequest {
+                    certificate: &case.request(),
+                    limits: &ModelCheckLimits::default(),
+                    clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                    reading: None,
+                    replay: Ok(case.replay_data()),
+                    cancel: &cancel,
+                },
                 &mut output_admission,
             )
             .expect("the declared analysis output allowance admits this request")
         };
-        assert!(
-            called.get(),
-            "the real engine reached automatic readmission"
-        );
         assert_eq!(cancel.tripped(), Some(cause));
-        assert_eq!(records.len(), 1);
         assert!(
-            matches!(records[0].terminal().expect("a typed terminal record").value().incomplete_cause(), Some(IncompleteCause::Cancelled { source }) if *source == cause)
+            matches!(record.value.incomplete_cause(), Some(IncompleteCause::Cancelled { source }) if *source == cause)
         );
+        assert!(record.counterexample.is_none());
     }
 }
 

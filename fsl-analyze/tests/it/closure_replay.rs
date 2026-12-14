@@ -538,11 +538,23 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
             counterexample: Box::new(partial_payload),
             stats: RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                partial.temporal_clock_selections.clone(),
+            ),
+            reading: None,
+            cancel: &Cancel::new(),
+            replay: Ok(crate::model_settle_support::source_trace_data(
+                &partial.package,
+                &partial.unit,
+                partial.claims[0].node().clone(),
+                partial.claims[0].clone(),
+                &partial.temporal_clock_selections,
+            )),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |found, _output_admission| replay_entry(&partial, found.clone(), true),
     )
     .expect("the fixture native construction succeeds");
     assert!(

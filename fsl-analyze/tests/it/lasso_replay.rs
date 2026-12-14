@@ -621,46 +621,42 @@ fn a_liveness_violation_settles_refuted_through_replay() {
     let letters = Letters { atom: is_three };
     let settled = fsl_replay::settle_model_check_with_source(
         outcome,
-        &ModelCheckLimits::default(),
-        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &subject(
-                &fixture.package,
-                &fixture.documents,
-                fixture.initial.clone(),
-                &fixture.keys,
-                UNLIMITED,
-            ),
-            &fixture.temporal_clock_selections,
-            &ModelCheckItem::Clause {
-                clause: &fixture.clauses[0],
-                letters: &letters,
-            },
-            Some(&fsl_replay::node_occurrence(
-                &fixture.package.checked().temporal_clauses()[0],
-            )),
-            fsl_replay::SmtEncodingLimits::default(),
-        )
-        .expect("the certificate request names the subject's package and clause"),
-        &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _| {
-            crate::model_intake_support::replay_model_trace_with_temporal_selections(
-                request(
+        fsl_replay::ModelSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
+                &subject(
                     &fixture.package,
-                    &fixture.temporal_clock_selections,
-                    &fixture.documents.document,
-                    fixture.documents.snapshot_bytes(),
-                    &fixture.unit,
+                    &fixture.documents,
+                    fixture.initial.clone(),
+                    &fixture.keys,
+                    UNLIMITED,
                 ),
-                &subject_of(&fixture),
-                &envelope_at(counterexample, node.clone(), occurrence.clone()),
-                None,
                 &fixture.temporal_clock_selections,
-                ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
+                &ModelCheckItem::Clause {
+                    clause: &fixture.clauses[0],
+                    letters: &letters,
+                },
+                Some(&fsl_replay::node_occurrence(
+                    &fixture.package.checked().temporal_clauses()[0],
+                )),
+                fsl_replay::SmtEncodingLimits::default(),
             )
+            .expect("the certificate request names the subject's package and clause"),
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                fixture.temporal_clock_selections.clone(),
+            ),
+            reading: None,
+            cancel: &Cancel::new(),
+            replay: Ok(crate::model_settle_support::source_trace_data(
+                &fixture.package,
+                &fixture.unit,
+                node.clone(),
+                occurrence.clone(),
+                &fixture.temporal_clock_selections,
+            )),
         },
+        &mut output_owner,
     )
     .expect("the fixture native construction succeeds");
     let prefix = (output_owner.work_units(), output_owner.output_bytes());
@@ -701,50 +697,49 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         prefix
     );
 
+    let mut outcome = outcome;
+    let ModelCheckOutcome::Violated { counterexample, .. } = &mut outcome else {
+        panic!("the restored source retains its native counterexample");
+    };
+    counterexample.prefix.pop();
     let stale = settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &subject(
-                &fixture.package,
-                &fixture.documents,
-                fixture.initial.clone(),
-                &fixture.keys,
-                UNLIMITED,
-            ),
-            &fixture.temporal_clock_selections,
-            &ModelCheckItem::Clause {
-                clause: &fixture.clauses[0],
-                letters: &letters,
-            },
-            Some(&fsl_replay::node_occurrence(
-                &fixture.package.checked().temporal_clauses()[0],
-            )),
-            fsl_replay::SmtEncodingLimits::default(),
-        )
-        .expect("the certificate request names the subject's package and clause"),
-        &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _| {
-            let mut open = counterexample.clone();
-            open.prefix.pop();
-            crate::model_intake_support::replay_model_trace_with_temporal_selections(
-                request(
+        fsl_replay::ModelSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
+                &subject(
                     &fixture.package,
-                    &fixture.temporal_clock_selections,
-                    &fixture.documents.document,
-                    fixture.documents.snapshot_bytes(),
-                    &fixture.unit,
+                    &fixture.documents,
+                    fixture.initial.clone(),
+                    &fixture.keys,
+                    UNLIMITED,
                 ),
-                &subject_of(&fixture),
-                &envelope_at(open, node.clone(), occurrence.clone()),
-                None,
                 &fixture.temporal_clock_selections,
-                ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
+                &ModelCheckItem::Clause {
+                    clause: &fixture.clauses[0],
+                    letters: &letters,
+                },
+                Some(&fsl_replay::node_occurrence(
+                    &fixture.package.checked().temporal_clauses()[0],
+                )),
+                fsl_replay::SmtEncodingLimits::default(),
             )
+            .expect("the certificate request names the subject's package and clause"),
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                fixture.temporal_clock_selections.clone(),
+            ),
+            reading: None,
+            cancel: &Cancel::new(),
+            replay: Ok(crate::model_settle_support::source_trace_data(
+                &fixture.package,
+                &fixture.unit,
+                node.clone(),
+                occurrence.clone(),
+                &fixture.temporal_clock_selections,
+            )),
         },
+        &mut output_owner,
     )
     .expect("the fixture native construction succeeds");
     assert!(

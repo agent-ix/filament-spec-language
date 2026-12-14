@@ -38,7 +38,7 @@ use fsl_replay::{
     CertificateRejection, CertificateRule, Certification, ClauseIdentity, ClosureCertificate,
     IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ModelCheckRecord, ModelTraceSubject, ProductStateRef, ProofBasis, ProofCertificate,
-    ProtocolTraceSubject, ReplayLimits, ResultLabel, TemporalCertificateCheck,
+    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCertificateCheck,
     TemporalCounterexample, TerminalValue,
 };
 

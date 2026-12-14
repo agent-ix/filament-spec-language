@@ -698,9 +698,7 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
     assert!(matches!(value, TerminalValue::Refuted), "{value:?}");
 
     let mut stale = none.model_item();
-    stale.replay = Box::new(|payload, cancel, _| {
-        crate::model_settle_support::replay(&at_two, payload, cancel)
-    });
+    stale.replay = Ok(at_two.replay_data());
     let reproduced = crate::model_settle_support::replay(
         &at_two,
         crate::model_settle_support::counterexample(&none),

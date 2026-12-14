@@ -9,7 +9,6 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{
     DisagreementCause, HyperOutcome, HyperStep, ModelCheckLimits, ModelTraceObservation,
-    ModelTraceSettlement,
 };
 
 use super::{
