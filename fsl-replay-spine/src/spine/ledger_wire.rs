@@ -139,15 +139,15 @@ pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, Locate
                     clock: binding.clock.clone(),
                     profile: binding.profile.clone(),
                 },
-                watermark: entry.watermark(),
-                completeness: match entry.completeness() {
+                watermark: LedgerEntry::watermark(entry),
+                completeness: match LedgerEntry::completeness(entry) {
                     ProgressCompleteness::Complete { through } => {
                         Completeness::Complete { through }
                     }
                     ProgressCompleteness::Incomplete => Completeness::Incomplete,
                 },
-                scope: entry.scope().into(),
-                execution: entry.execution().into(),
+                scope: LedgerEntry::scope(entry).into(),
+                execution: LedgerEntry::execution(entry).into(),
                 covered: entry
                     .covered()
                     .map(|position| Covered {
