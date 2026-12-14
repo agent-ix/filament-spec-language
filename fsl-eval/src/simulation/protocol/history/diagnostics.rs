@@ -452,6 +452,7 @@ pub(super) fn prepare_package_points<'a>(
     prepared: (
         &'a [super::package::PreparedSlot],
         &'a [crate::value::ProjectedClause],
+        &'a [fsl_package_read::reader_protocol_projection::ReaderProtocolProjection],
     ),
     owner: &'a DiagnosticBudget,
     producers: &mut Producers<'_>,
@@ -489,6 +490,9 @@ pub(super) fn prepare_package_points<'a>(
         let Some(clause) = clauses.next() else { break };
         add_package_projection_points(&mut points, clause.clause.projection(), producers, session)?;
     }
+    visit_program_rows(owner, || prepared.2.iter(), &mut |projection| {
+        add_package_projection_points(&mut points, projection, producers, session)
+    })?;
     Ok(points)
 }
 
