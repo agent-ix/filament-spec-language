@@ -6179,6 +6179,7 @@ fn list_claim_constraints(
 /// each source (FR-322: a node has one or more occurrences), listed once;
 /// the root lists every constraint a part or an invariant names.
 #[implements("FR-230-AC-70")]
+#[implements("FSpec-FR-322-AC-570")]
 fn write_clauses(
     ids: &StructuralIds,
     model: &mut TimedModelNodes,

@@ -558,6 +558,7 @@ impl TimedModelNodes {
         }
     }
 
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-11")]
     pub(crate) fn from_nodes(
         wire_nodes: &[CheckedSemanticNodeV2],
     ) -> Result<Vec<Self>, TimedModelError> {
@@ -565,6 +566,7 @@ impl TimedModelNodes {
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-11")]
     fn project_admitted<'a>(
         wire_nodes: impl Iterator<Item = &'a CheckedSemanticNodeV2>,
         funding: &funding::Funding<'_, '_>,
@@ -902,6 +904,7 @@ fn project_reset_funded(
 // A part's leading binding must be `predicate`; any other name refuses.
 #[ix_trace_rs::string_edge]
 #[implements("FR-940-AC-39", "FR-940-AC-67")]
+#[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 fn project_guard_funded(
     node: &CheckedSemanticNodeV2,
     funding: &funding::Funding<'_, '_>,
@@ -930,6 +933,7 @@ fn project_guard_funded(
 // Intake proof: guard_families_reader_preserves_authored_scopes_and_refusals.
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
+#[implements("FR-940-AC-67")]
 fn project_guard_parts(
     terms: &[CheckedTerm],
     funding: &funding::Funding<'_, '_>,
