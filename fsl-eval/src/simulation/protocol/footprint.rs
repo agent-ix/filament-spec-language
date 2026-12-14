@@ -1092,7 +1092,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     .compensation_dispatches(&observed, &operation)
                     .map_err(ProtocolFootprintError::Expansion)?;
                 for transition in dispatches {
-                    let model = self.model.footprint_selecting(&transition, None)?;
+                    let model = self.model.dispatch_footprint(|preconditions| {
+                        self.model
+                            .footprint_selecting(&transition, Some(preconditions))
+                    })?;
                     built.footprint.reads.extend(model.reads);
                     built.footprint.enabling.extend(model.enabling);
                 }

@@ -216,6 +216,7 @@ fn original_static_operation_footprints_keep_first_native_work_denial_and_exact_
 
 #[derive(Clone, Copy)]
 enum ClauseSelectionCase {
+    Dispatch,
     All,
     ExplicitAll,
     Ready,
@@ -242,6 +243,10 @@ fn selection_run(
     legacy_wrapper: bool,
 ) -> SelectionRun {
     use filament_exact::{EffectiveId, NodeKey, ObjectReference};
+
+    if matches!(selection, ClauseSelectionCase::Dispatch) {
+        assert_dispatches_before_posts(&system, world, model);
+    }
 
     let request = Cancel::new();
     let _counting = request.count_charges();
@@ -409,19 +414,19 @@ fn selection_run(
         receiver: receiver_type,
     };
     let selected: Option<Arc<BTreeSet<NodeKey>>> = match selection {
-        ClauseSelectionCase::All => None,
+        ClauseSelectionCase::Dispatch | ClauseSelectionCase::All => None,
         ClauseSelectionCase::ExplicitAll => Some(Arc::new(identities.into_iter().collect())),
         ClauseSelectionCase::Ready => Some(Arc::new(BTreeSet::from([ready]))),
         ClauseSelectionCase::Moved => Some(Arc::new(BTreeSet::from([moved]))),
         ClauseSelectionCase::Empty => Some(Arc::new(BTreeSet::new())),
     };
     let arguments = [("x".to_owned(), Value::Boolean(true))];
-    let footprint = match (package, legacy_wrapper) {
+    let derive = |selected: Option<&Arc<BTreeSet<NodeKey>>>| match (package, legacy_wrapper) {
         (None, false) => system.diagnostic_operation_footprint_selecting(
             &operation,
             &receiver,
             &arguments,
-            selected.as_deref(),
+            selected.map(Arc::as_ref),
             IDENTITY,
             &construct,
         ),
@@ -439,7 +444,7 @@ fn selection_run(
             &operation,
             &receiver,
             &arguments,
-            selected.as_deref(),
+            selected.map(Arc::as_ref),
             input.refinement_world(),
             &prepared,
             IDENTITY,
@@ -457,6 +462,21 @@ fn selection_run(
             IDENTITY,
             &construct,
         ),
+    };
+    let footprint = if matches!(selection, ClauseSelectionCase::Dispatch) {
+        let full = derive(None).expect("application footprint");
+        let post_only = Location::Field {
+            object: receiver.clone(),
+            field: DeclarationKey {
+                package: model.package.to_owned(),
+                node: model.ident("Gate/checked"),
+            },
+        };
+        assert!(full.reads.contains(&post_only));
+        assert!(!full.writes.is_empty());
+        system.dispatch_footprint(|pre| derive(Some(pre)))
+    } else {
+        derive(selected.as_ref())
     }
     .expect("the original native static footprint derives");
     assert!(first.borrow().is_none());
@@ -505,7 +525,14 @@ fn exercise_selection(
     selection: ClauseSelectionCase,
     legacy_wrapper: bool,
 ) -> SelectionRun {
-    let model = world::gate("self.up", "self.up = x", "");
+    let model = if matches!(selection, ClauseSelectionCase::Dispatch) {
+        let mut model = world::gate("not self.up", "pre(self.checked) and self.up = x", "");
+        model.fields.push(("checked", world::BOOLEAN.to_owned()));
+        model.initial["checked"] = serde_json::json!({"boolean": false});
+        model
+    } else {
+        world::gate("self.up", "self.up = x", "")
+    };
     let world = World::new(&model);
     if !package_route {
         return selection_run(
@@ -560,6 +587,68 @@ fn exercise_selection(
         selection,
         legacy_wrapper,
     )
+}
+
+fn assert_dispatches_before_posts(
+    system: &crate::simulation::model::ModelSystem<'_>,
+    world: &World,
+    model: &world::Model,
+) {
+    let ready = world
+        .package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "Ready")
+        .expect("precondition");
+    let anchor = ready.operation().expect("operation");
+    let operation = OperationRef {
+        declaring: anchor.declaring().clone(),
+        name: anchor.declaration().name(),
+        receiver: ready.context().clone(),
+    };
+    let initial = world::initial(system);
+    let (dispatched, applied) = system
+        .apply_compensation(&initial, &operation, &mut system.budget())
+        .expect("dispatch walk");
+    assert!(dispatched);
+    assert!(applied.successors.is_empty());
+    let calls = system
+        .compensation_dispatches(&initial, &operation)
+        .expect("dispatches");
+    assert_eq!(
+        calls.len(),
+        2,
+        "both Boolean arguments pass the precondition"
+    );
+    for call in calls {
+        let dispatch = system
+            .dispatch_footprint(|pre| system.footprint_selecting(&call, Some(pre)))
+            .expect("dispatch dependencies");
+        let full = system.footprint(&call).expect("application dependencies");
+        let reads = |footprint: &Footprint, name: &str| {
+            let node = model.ident(name);
+            footprint.reads.iter().any(
+                |location| matches!(location, Location::Field { field, .. } if field.node == node),
+            )
+        };
+        assert!(reads(&dispatch, "Gate/up"));
+        assert!(!reads(&dispatch, "Gate/checked"));
+        assert!(reads(&full, "Gate/checked"));
+        assert_eq!(dispatch.reads, dispatch.enabling);
+        assert!(dispatch.writes.is_empty());
+    }
+}
+
+#[trace("FR-893-AC-6")]
+#[test]
+fn compensation_dispatch_excludes_post_only_reads_in_source_and_package() {
+    for package in [false, true] {
+        let run = exercise_selection(package, ClauseSelectionCase::Dispatch, false);
+        assert_eq!(run.footprint.reads, run.expected_all.reads);
+        assert_eq!(run.footprint.enabling, run.expected_all.enabling);
+        assert!(run.footprint.writes.is_empty());
+    }
 }
 
 fn assert_selection_routes(package_route: bool) {

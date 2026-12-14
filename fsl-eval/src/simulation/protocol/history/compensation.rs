@@ -29,7 +29,6 @@ impl Dispatches {
         mut call: Footprint,
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
-        call.writes.clear();
         if let Some(previous) = &mut self.0 {
             driver::work(owner, previous.reads.len().saturating_add(call.reads.len()))?;
             driver::work(
@@ -255,8 +254,15 @@ pub(super) fn extend(
         producers,
         candidates,
         |receiver, arguments, producers| {
-            let footprint = native
-                .operation_footprint_selecting(&operation, receiver, arguments, None, producers)?;
+            let footprint = native.model.dispatch_footprint(|preconditions| {
+                native.operation_footprint_selecting(
+                    &operation,
+                    receiver,
+                    arguments,
+                    Some(preconditions),
+                    producers,
+                )
+            })?;
             dispatches.admit(footprint, native.owner)?;
             Ok(())
         },
@@ -859,7 +865,7 @@ mod dispatch_tests {
     use crate::simulation::Location;
     use ix_trace_rs::trace;
 
-    #[trace("FR-893-AC-6", "FR-226-AC-9")]
+    #[trace("FR-893-AC-6")]
     #[test]
     fn compensation_dispatch_history_merges_reads_without_a_success() {
         let request = filament_exact::Cancel::new();
@@ -875,7 +881,7 @@ mod dispatch_tests {
         for name in ["x", "y"] {
             let call = Footprint {
                 reads: [field(name)].into(),
-                writes: [field(name)].into(),
+                writes: Default::default(),
                 enabling: [field(name)].into(),
             };
             dispatches.admit(call, &owner).expect("dispatch");

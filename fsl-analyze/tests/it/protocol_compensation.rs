@@ -2217,7 +2217,7 @@ fn every_compensation_outcome_is_reached() {
     });
 }
 
-#[trace("FR-893-AC-6", "FSpec-FR-736-AC-1")]
+#[trace("FR-893-AC-6")]
 #[test]
 fn compensation_dispatch_preconditions_and_multiple_posts() {
     for (pre, enabled) in [("false", false), ("true", true)] {
@@ -2240,7 +2240,7 @@ fn compensation_dispatch_preconditions_and_multiple_posts() {
     }
 }
 
-#[trace("FR-893-AC-6", "FSpec-FR-736-AC-1")]
+#[trace("FR-893-AC-6")]
 #[test]
 fn compensation_environment_outcomes_need_no_operation_post_state() {
     let body = pay("true")
