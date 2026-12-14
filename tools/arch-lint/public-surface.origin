@@ -20652,3 +20652,24 @@ origin	fsl-string-edge	variant	error::Error::RulePathOutsideBase
 origin	fsl-string-edge	variant	error::Error::RuleReasonEmpty
 origin	fsl-string-edge	variant	error::Error::RulesMalformed
 origin	fsl-string-edge	variant	error::Error::RulesRead
+# QSL-4485 external-boundary registration, coordinator ruling a16cd121-da62-4f13-b013-7f7c069da637.
+# Test: authoring_lifecycle::one_host_lifecycle_drives_the_registered_authoring_boundary.
+# host: none yet; see QSL-4487
+origin	filament-spec-language	enum	complete::editor::DocumentFailure
+origin	filament-spec-language	enum	complete::editor::DocumentResult
+origin	filament-spec-language	field	complete::editor::DocumentBinding::revision
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::apply_format
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::edit
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::open
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::receive
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::request
+origin	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::text
+origin	filament-spec-language	struct	complete::editor::AuthoringDocument
+origin	filament-spec-language	struct	complete::editor::DocumentAnswer
+origin	filament-spec-language	struct	complete::editor::DocumentRequest
+origin	filament-spec-language	struct	complete::editor::DocumentRevision
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::Compiler
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::Cst
+origin	filament-spec-language	variant	complete::editor::DocumentFailure::FormatCandidate
+origin	filament-spec-language	variant	complete::editor::DocumentResult::Current
+origin	filament-spec-language	variant	complete::editor::DocumentResult::Stale

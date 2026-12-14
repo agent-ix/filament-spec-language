@@ -2,7 +2,9 @@
 //! Real source and host inputs that reach stable diagnostic producers.
 
 use filament_exact::{Cancel, CancelCause};
-use filament_spec_language::complete::{self, DocumentBinding, SourceEdit};
+use filament_spec_language::complete::{
+    self, AuthoringDocument, DocumentFailure, DocumentResult, SourceEdit,
+};
 use fsl_cst::{
     CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, ParsedSource, SyntaxLimits,
 };
@@ -81,12 +83,6 @@ fn editor_source() -> ParsedSource {
 }
 fn catalog() -> ProfileCatalog {
     ProfileCatalog::new(["filament.value.complete/v1"]).expect("valid exact profile")
-}
-fn binding() -> DocumentBinding {
-    DocumentBinding {
-        source: identity(),
-        profile: "filament.value.complete/v1".into(),
-    }
 }
 
 /// Provenance: QSL-2079; grammar token/end and string-escape producers.
@@ -271,10 +267,43 @@ fn real_host_edits_reach_predecessor_and_range_causes() {
 fn real_editor_requests_reach_revision_profile_and_cancellation_producers() {
     let value = editor_source();
     let supported = catalog();
-    let mut offered = binding();
-    offered.source = SourceIdentity::new("other", "document");
-    let wrong = complete::analyze_document(&value, offered, false, &supported)
-        .expect_err("foreign request identity");
+    let document = AuthoringDocument::open(
+        std::sync::Arc::new(complete::CompleteParser::new()),
+        value.source().clone(),
+        SyntaxLimits::default(),
+    );
+    let request = |source, profile, cancel: &Cancel| {
+        document.request(
+            profile,
+            &supported,
+            fsl_replay::CompileRequest::new(
+                fsl_replay::CompileUnit {
+                    source,
+                    package_name: "producer".into(),
+                    path: "producer.native",
+                    bytes: document.text().as_bytes(),
+                },
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &fsl_replay::spine::DependencyInput::default(),
+                fsl_replay::StageLimits::default(),
+                fsl_replay::ReplayLimits::default(),
+            ),
+            cancel,
+        )
+    };
+    let cancel = Cancel::new();
+    let foreign = request(
+        SourceIdentity::new("other", "document"),
+        "filament.value.complete/v1",
+        &cancel,
+    );
+    let DocumentResult::Current {
+        outcome: Err(DocumentFailure::Cst(wrong)),
+        ..
+    } = document.receive(complete::analyze_document(&foreign))
+    else {
+        panic!("foreign source must retain its CST refusal")
+    };
     produced(
         &wrong,
         CompleteCode::InvalidSourceMap,
@@ -282,24 +311,33 @@ fn real_editor_requests_reach_revision_profile_and_cancellation_producers() {
         Phase::SourceMap,
     );
     assert!(wrong.region.is_none());
-    let mut offered = binding();
-    offered.profile = "filament.value.future/v99".into();
-    let wrong = complete::analyze_document(&value, offered, false, &supported)
-        .expect_err("unselected profile");
+    let unknown = request(identity(), "filament.value.future/v99", &cancel);
+    let DocumentResult::Current {
+        outcome: Err(DocumentFailure::Cst(wrong)),
+        ..
+    } = document.receive(complete::analyze_document(&unknown))
+    else {
+        panic!("unknown profile must retain its CST refusal")
+    };
     produced(
         &wrong,
         CompleteCode::UnknownProfile,
         CompleteCause::UnsupportedSelection,
         Phase::Profile,
     );
-    let wrong = complete::analyze_document(&value, binding(), true, &supported)
-        .expect_err("cancelled host request");
-    produced(
-        &wrong,
-        CompleteCode::Cancelled,
-        CompleteCause::CallerCancelled,
-        Phase::Check,
-    );
+    cancel.cancel(CancelCause::Requested);
+    let cancelled = request(identity(), "filament.value.complete/v1", &cancel);
+    let DocumentResult::Current {
+        outcome: Err(DocumentFailure::Compiler(failure)),
+        ..
+    } = document.receive(complete::analyze_document(&cancelled))
+    else {
+        panic!("cancellation must retain its complete compiler stop")
+    };
+    assert!(matches!(
+        *failure,
+        fsl_foundation::diagnostic::StageFailure::Cancelled(CancelCause::Requested)
+    ));
 }
 
 #[test]
