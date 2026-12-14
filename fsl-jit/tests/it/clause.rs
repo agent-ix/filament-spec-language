@@ -170,7 +170,17 @@ fn orders_package_with_population_clause_source(
 #[trace("FR-560-AC-7", "TC-1381")]
 #[test]
 fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
-    let (package, source) = orders_package_with_clause_source("true");
+    compare_clause("true");
+}
+
+#[trace("FR-560-AC-7", "TC-1381")]
+#[test]
+fn jit_complete_single_member_population_count() {
+    compare_clause("count(pump in M::pumps where true) = 1");
+}
+
+fn compare_clause(body: &str) {
+    let (package, source) = orders_package_with_clause_source(body);
     let package = Arc::new(package);
     let clause = package
         .checked()
@@ -191,7 +201,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
         prepared.unsupported()
     );
 
-    let observations = AdmittedObservations {
+    let mut observations = AdmittedObservations {
         usage: Default::default(),
         clause: clause.identity().clone(),
         current: Some(Observation {
@@ -224,6 +234,13 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
         created: Vec::new(),
         deleted: Vec::new(),
     };
+    let population = fsl_semantics::model::key::PopulationKey::from_declaration(&key("pumps"));
+    let current = observations.current.as_mut().unwrap();
+    current.populations.insert(population.clone(), true);
+    current.environment = ObjectEnvironment::default()
+        .with_population_sizes([(population.clone(), 1)].into())
+        .with_population_completeness(current.populations.clone())
+        .with_population_members([(population, vec![observations.self_object.clone()])].into());
     let accounting = fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
     let expected = package
         .evaluate_clause(
@@ -245,7 +262,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
         (
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))),
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(expected)))
-        ) if actual == expected
+        ) if *actual && actual == expected
     ));
     assert_eq!(actual.location, expected.evaluation.location);
     assert_eq!(actual.losses, expected.evaluation.losses);

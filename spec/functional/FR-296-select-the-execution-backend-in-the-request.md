@@ -90,6 +90,19 @@ before any stage.
   `execute` shall return `CallFailure::Unsupported` with that entry's
   `UnsupportedEntry`.
 - The `execute` operation shall run only the chosen backend.
+- The command shall take one selection from `RunRequest.execution`. The
+  linked selection supplies the interpreter and the JIT. A caller may
+  supply its own implementations. An absent selection uses the interpreter.
+- The command shall check the selected supply and its implementation kind
+  before reading a request. JIT preflight shall
+  admit only a `native-run/1` source function call, with or without
+  `requirements`, before provider setup. A different route refuses with `NotSupplied`. The run
+  uses the admitted bytes under the run's byte ceiling.
+- The command shall apply `prepare.compile_work_units` and
+  `prepare.code_bytes` independently to JIT preparation. Omitted limits
+  retain the FR-255 defaults. An interpreter call refuses either override.
+- The command shall pass `RunRequest.execution_cancel` to function execution
+  on either engine. `RunRequest.cancel` governs only item settlement (FR-961).
 
 ## Acceptance Criteria
 
@@ -99,8 +112,12 @@ before any stage.
 | FR-296-AC-2 | An `execute` request choosing `jit` with `SuppliedBackends::default()` returns `CallFailure::Unsupported(UnsupportedEntry { backend: Jit, cause: NotSupplied })`, category unsupported (exit 21), and no stage runs. | Test (TC-781) |
 | FR-296-AC-3 | With a test JIT that lists one entry `unsupported` with cause `Untranslatable`, and with a test JIT that lists the entry with cause `EnvironmentRefused(ExecutableMemoryRefused)`, `execute` of that entry returns `CallFailure::Unsupported` with that `UnsupportedEntry`, category unsupported (exit 21), and the interpreter is never called. | Test (TC-781) |
 | FR-296-AC-4 | `ExecutionBackendChoice::default()` is `Interpreter`; a test JIT passed as `SuppliedBackends { aot: None, jit: Some(&jit) }` through the blanket `SuppliedBackend` implementation runs `seven` when `jit` is chosen and is the only backend whose `prepare` is called, and the call completes with 7; the same holds when the call runs through `fsl_replay::spine::run` with `RunRequest::execution`. | Test (TC-781) |
-| FR-296-AC-6 | Interpreter supplied in either the Jit or Aot slot returns typed Unsupported with cause NotSupplied naming the requested backend before preparation or evaluation, for plain and requirement-bearing function calls. It produces no executed-backend metadata. | Test |
 | FR-296-AC-5 | A package, clause (including extracted source), or item-batch command request with RunExecution choosing Jit or Aot returns typed Unsupported naming that choice before evaluating; it never reports an interpreter completion. This covers source and package batches. An interpreter choice retains the existing result. | Test |
+| FR-296-AC-6 | Interpreter supplied in either the Jit or Aot slot returns typed Unsupported with cause NotSupplied naming the requested backend before preparation or evaluation, for plain and requirement-bearing function calls. It produces no executed-backend metadata. | Test |
+| FR-296-AC-7 | For the source call `add(1, 2)`, with or without requirements, the linked JIT executes the integer addition and reports backend `jit` beside the result 3. The semantic outcome bytes equal those of the interpreter. | Test |
+| FR-296-AC-8 | An unavailable selection refuses with `NotSupplied` before opening an unreadable request. A linked JIT selection on a non-call route refuses with `NotSupplied` before provider registration. Replacing a preflighted source call on disk leaves the selected call unchanged, and lowering the run byte ceiling below its size refuses before execution. | Test |
+| FR-296-AC-9 | On either engine, with or without requirements, an execution handle cancelled before the call produces `cancelled` (exit 22) with the first cause, `requested` or `deadline`, and no result. | Test |
+| FR-296-AC-10 | With the other preparation limit funded, setting `prepare.compile_work_units` to 0 or `prepare.code_bytes` to 1 for the linked JIT addition stops before evaluation with `stage_limit_exceeded` (exit 22) naming the setting, bound and attempted count. Raising the bound permits the same call. An interpreter call refuses either setting (exit 20). | Test |
 
 ## Dependencies
 
