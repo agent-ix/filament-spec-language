@@ -3826,6 +3826,7 @@ fn read_clause(
 
 /// The state object of `model` and its population, which a time invariant
 /// or `urgent when` predicate reads as `self`.
+#[implements("FR-230-AC-75")]
 fn state_object(
     model: &AdmittedModel,
     inputs: &Inputs<'_>,
@@ -4234,6 +4235,7 @@ fn timed_declaration_name(declaration: &TimedDeclaration) -> &str {
 }
 
 /// Select a timed declaration's source from the models named by its reads.
+#[implements("FR-230-AC-75")]
 fn timed_declaration_owner(
     declaration: &TimedDeclaration,
     inputs: &Inputs<'_>,
@@ -4466,6 +4468,7 @@ fn note_parameter_ranges(
 
 #[implements("FR-480-AC-22")]
 #[implements("FR-254-AC-19")]
+#[implements("FR-230-AC-75")]
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],

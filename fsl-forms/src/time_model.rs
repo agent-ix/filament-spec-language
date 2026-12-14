@@ -10,6 +10,7 @@
 //! under every facet selection, none included.
 
 use fsl_cst::{CstNode, LosslessCst, Production, TokenKind};
+use ix_trace_rs::implements;
 
 use super::dispatch::{Construct, FormsRefusal};
 use super::syntax::{
@@ -36,6 +37,7 @@ pub(crate) fn time_member(construct: Construct<'_>) -> Result<DeclarationForm, F
 }
 
 /// `time Model[::Owner] (dense | tick O period p) unit u;`.
+#[implements("FR-230-AC-73", "FR-230-AC-74", "FR-230-AC-76")]
 fn time_declaration(cst: &LosslessCst, node: &CstNode) -> Result<DeclarationForm, FormsRefusal> {
     let declaration_items = items(cst, node);
     // A member may be a reserved word. Read the direct children of

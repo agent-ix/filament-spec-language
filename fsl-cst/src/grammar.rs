@@ -1948,6 +1948,7 @@ fn hyper_expression_rules(g: &mut Grammar) {
     }
 }
 
+#[implements("FR-230-AC-73", "FR-230-AC-76")]
 fn temporal(g: &mut Grammar) {
     g.insert(
         P::Activation,

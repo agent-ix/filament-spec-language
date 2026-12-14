@@ -10,6 +10,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Meter, Rational};
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 /// A unit's declarations once admitted, with what admission built from them.
 pub(in crate::check) struct Admitted {
@@ -210,6 +211,7 @@ fn admit_timed_declarations(
 }
 
 /// One `time` member of an admitted unit, resolved against its model.
+#[implements("FR-230-AC-38", "FR-230-AC-73", "FR-230-AC-74", "FR-230-AC-76")]
 fn admit_time_source<'a>(
     declarations: &'a PackageDeclarations,
     units: &time_units::TimeUnits,

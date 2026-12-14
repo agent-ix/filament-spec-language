@@ -1736,6 +1736,7 @@ impl AdmittedModel {
 
     /// Match the unit's type binding against this selection's object rows.
     /// Equal final name segments across packages do not confer membership.
+    #[implements("FR-230-AC-73", "FR-230-AC-74")]
     pub(crate) fn qualified_time_node(
         &self,
         owner: &fsl_forms::DeclaredName,

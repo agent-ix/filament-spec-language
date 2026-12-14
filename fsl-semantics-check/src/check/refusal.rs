@@ -2327,6 +2327,7 @@ impl TemporalCause {
 
     /// The refusal's own span (FR-096: read directly, not through a
     /// `Location`'s path).
+    #[implements("FR-230-AC-74")]
     pub fn span(&self) -> Span {
         match self.head() {
             Self::Multiple { causes } => causes
@@ -2414,6 +2415,7 @@ impl TemporalCause {
     }
 
     /// This cause's catalog code.
+    #[implements("FR-230-AC-74")]
     pub fn code(&self) -> Code {
         match self.head() {
             Self::Multiple { causes } => causes
@@ -2511,6 +2513,7 @@ impl TemporalCause {
     }
 
     /// This cause's catalog tag.
+    #[implements("FR-230-AC-74")]
     pub fn tag(&self) -> &'static str {
         match self.head() {
             Self::Multiple { causes } => causes.first().map_or("invalid-value", TemporalCause::tag),
