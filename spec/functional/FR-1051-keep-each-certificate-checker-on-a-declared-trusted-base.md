@@ -244,6 +244,8 @@ conversion of `?`, formatting traits, calls through trait objects and
 generic bounds, macro bodies and expansions, and code a build script
 generates. Sharing that happens only through such calls is covered by the
 mutation harness, the false-claim corpus and review, not by the check. The
+resolved path forms above exclude receiver-syntax method calls, so a clean
+guard result is not evidence of method independence. The
 same misreading written twice in separate code (design mechanism B) is
 caught only by the false-claim corpus.
 
@@ -264,8 +266,9 @@ function that derives no member value. Text in parentheses describes a row
 and does not narrow it. Where a type-items row or module row is nested under a broader row, the
 most specific row governs its items. B-15 narrows B-1's whole-crate extent
 for `fsl_foundation::task_transition` to its three listed types; all other
-Foundation items retain B-1 coverage. B-5 similarly does not admit what S-8
-or S-9 names in `fsl_eval::simulation::model` or `::protocol`. That a function recorded under B-9, B-11 or B-12
+Foundation items retain B-1 coverage. B-5 similarly does not admit the
+native task producer files explicitly excluded by B-6, or what S-9 names
+in `fsl_eval::simulation::protocol`. That a function recorded under B-9, B-11 or B-12
 derives no member value is checked by the review of the change that records
 it, not by the arch-lint check; B-10 admits data items only, which the check
 tests (AC-8).
@@ -276,8 +279,8 @@ tests (AC-8).
 | B-2 | Data and support crates | `filament_eval`, `filament_walk`, `filament_observation`, `fsl_route`, `thiserror`, `ix_trace_rs`, `std` | whole crate |
 | B-3 | Canonical codec | `filament_canonical`, `serde`, `serde_json`, `serde_path_to_error`, `base64`, `sha2` | whole crate |
 | B-4 | Exact arithmetic | `filament_exact`, `num_bigint`, `num_integer`, `num_traits` | whole crate |
-| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, expansion and limits; the re-exported kernel `StateKey` is listed exactly under B-14) | module, except S-5 |
-| B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and S-8 |
+| B-5 | Model stepping and model keys | `fsl_eval::simulation` (transition systems, expansion and limits; the re-exported kernel `StateKey` is listed exactly under B-14) | module, except S-5 and the producer files `fsl-eval/src/simulation/model/task_automaton.rs`, `fsl-eval/src/simulation/model/task_key.rs`, `fsl-eval/src/simulation/model/task_product.rs` |
+| B-6 | Model stepping, frames and model keys | `fsl_eval::simulation::model` (`ModelSystem`, `TimedSystem`, their steps, guards, invariants, urgency and frame judgement, predicate reading, model and reference key encoding) | module, except S-5 and the producer files `fsl-eval/src/simulation/model/task_automaton.rs`, `fsl-eval/src/simulation/model/task_key.rs`, `fsl-eval/src/simulation/model/task_product.rs` |
 | B-7 | Protocol stepping | `fsl_eval::simulation::protocol` (protocol stepping, memory models, capacities and bounds) | module, except S-9 |
 | B-8 | Predicate reading | `fsl_eval::model_subject` | module |
 | B-9 | Position automaton and monitor key data | the position automaton of `fsl_eval_kernel::automaton` (`position_automaton` and the types it returns and reads: clocked edges, reads, stamps, window claims, atoms, letters, state ids, automaton errors); shared monitor key and context data types, with only byte-buffer wrapping, reading and canonical encoding of already supplied context fields | the items the check's data records under B-9; no monitor, formula translation, context derivation or state-key derivation function |
@@ -690,6 +693,10 @@ the shared storage does not grant a caller's readers or systems authority.
   derives a member value is in no codec class. A codec function may be
   named by both checker code and producer code: the one-type rule keeps it
   shared, and neither rule above counts it. That a codec function derives no member value is checked by the review of the change that records it.
+  The exact C-3 task accessors `TaskLocation::source`, `source_key` and
+  `control`, and `Guard::alternatives` in
+  `fsl_eval::simulation::model::task_automaton`, return only their held
+  members or references; no other task guard method is admitted.
   The exact C-1 functions `product_action::Schedule::read_canonical`,
   `product_action::Schedule::read_canonical_with_budget`, and
   `product_action::Schedule::read_transition` read a supplied schedule triple
@@ -878,7 +885,7 @@ observations returned by an independent checker.
 - Each exception row group (S, P and O) SHALL have its own removal ticket and
   a named owner; a row group with no owned ticket is a defect of this
   requirement. The exception table below lists exactly the rows that remain:
-  S-1, S-5, S-6, S-8, S-9, S-12 and P-11. A row that is not in the table is
+  S-1, S-5, S-6, S-9, S-12 and P-11. A row that is not in the table is
   removed and SHALL NOT be named by checker code outside the trusted base.
 - The must-fix commits of QSL-3499 (QSL-3503, QSL-3506, QSL-3550, QSL-3551)
   remove no row through QSL-3501. QSL-3551 and QSL-3625 take the `dyn RefinementRead`
@@ -943,7 +950,6 @@ sites (AC-23).
 | S-1 | Shared semantics | `fsl_eval_kernel::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety and bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure and hyper-replay checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. EN-5 uses its own monitor and key derivation. AC-15 keeps CE-7 from permitting the shared translations again | QSL-4067 (2026-12-02) |
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-4067 (2026-12-02) |
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-4067 (2026-12-02) |
-| S-8 | Shared semantics | `fsl_eval::simulation::model`'s task lowering and task product (`task_automaton.rs`, `task_key.rs`, `task_product.rs`) | Task lowering and the task product, built by the same code for `fsl-analyze` task search and the task-product checker and replay | QSL-4067 (2026-12-02) |
 | S-9 | Shared semantics | `fsl_eval::simulation::protocol`'s fairness and loop proof (`fairness.rs`, the loop-proof types of `protocol.rs`, `activates_on_each`) | The protocol loop proof, used by counterexample replay and `fsl-analyze`. Fairness class and constraint derivation and the fairness set are checker code, not shared. The memory members of the set are the records the B-7 memory model supplies through `MemoryModel::fairness`; the model builds them with the `fairness.rs` constructors `ProtocolFairness::memory_step` and `ProtocolFairness::visibility`; the checker takes the set's memory members from that B-7 trait method and names neither constructor, so the row records no `fairness.rs` function | QSL-4067 (2026-12-02) |
 | S-12 | Shared semantics | `product_action.rs` | The canonical schedule and free-delay action keys, derived by the same functions for `fsl-analyze` exact analysis and the EN-5 checker | QSL-4067 (2026-12-02) |
 | P-11 | Producer call into checker | `hybrid_replay/**` | Residual native trace admission used by the replay arm (`execute.rs`), result wire code (`result/wire.rs`) and plugin-result reader (settling code); and the existing root `polynomial_class_gap` alias retained for the original external checker-class oracles. Producer model reading, class derivation, box arithmetic and flowpipe probing use the registered producer kernel. The exact-plan proof entry and its private derivation are checker code | QSL-4068 (2026-12-02) |
@@ -1323,7 +1329,12 @@ The first QSL-3501 group is built: P-1, P-2's untimed key builders, P-3, P-4,
 P-5, O-1 and O-7 (66 entries) are removed, and the rows P-1, P-3, P-4, P-5,
 O-1 and O-7 with them; EN-5 is checked through `ProbabilityCheckSubject`.
 S-5's post-spec growth (five entries) is removed (QSL-3659), and so is P-6's
-and P-12's (five entries, QSL-3751). QSL-3656 removes P-2's remaining timed
+and P-12's (five entries, QSL-3751).
+S-8 is retired by QSL-4555 within QSL-4067's removal scope: task checking
+and replay derive their own task behavior, including diagonal operation
+selection; only the exact recorded C-3 field accessors remain shared. The
+three native task producer files remain explicitly outside B-5 and B-6.
+QSL-3656 removes P-2's remaining timed
 key encoding and decoding entries and S-15's entries. EN-5's S-1
 monitor group is removed (QSL-3896). The rows that remain are the rows of the exception table; S-2 is removed: the timed-product checker reads nested windows with its own
 FR-196 window monitor (QSL-3324); the
