@@ -109,7 +109,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
             );
         } else {
             assert!(
-                result.unwrap().is_some(),
+                matches!(result, Ok(Some(_))),
                 "the honest complete counterexample replays"
             );
         }

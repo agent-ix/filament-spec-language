@@ -173,6 +173,8 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::NativeGraphConstruction { .. }
         | Refusal::NativeGraphAllocation { .. }
         | Refusal::UnboundProtocolCapacities(_)
+        | Refusal::TaskReplay(_)
+        | Refusal::TaskCounterexampleWire(_)
         | Refusal::Identity(_) => None,
     }
 }
