@@ -6253,8 +6253,8 @@ fn write_clauses(
                 predicate: node_id(ids, &part.predicate),
                 binders: part.binders.iter().map(|key| node_id(ids, key)).collect(),
                 quantifier: part.quantifier.map(|quantifier| match quantifier {
-                    fsl_forms::QuantifierKind::Forall => crate::read::CheckedGuardQuantifier::Each,
-                    fsl_forms::QuantifierKind::Exists => crate::read::CheckedGuardQuantifier::Some,
+                    fsl_semantics::check::QuantifierKind::Forall => crate::read::CheckedGuardQuantifier::Each,
+                    fsl_semantics::check::QuantifierKind::Exists => crate::read::CheckedGuardQuantifier::Some,
                 }),
                 constraints,
             });
