@@ -2080,8 +2080,6 @@ pub enum AnalyzeRefusal {
     /// Replay byte materialization stopped with its original native denial.
     #[error(transparent)]
     ReplayMaterialization(Box<fsl_replay::ReplayRefusal>),
-    /// The original item-local replay acquisition allocation record.
-    NativeReplayAllocation(Box<fsl_semantics::model::observation::AdmissionRecord>),
     /// Replacement native model metadata could not be admitted before consuming its original box.
     #[error("native model metadata retention refused: {failure:?}")]
     ModelMetadataRetention {
@@ -3633,6 +3631,8 @@ impl EngineReport {
 
 /// The FR-281 "Engine refusals" table's rows.
 pub(crate) enum Refusal {
+    /// The original item-local replay acquisition allocation record.
+    NativeReplayAllocation(Box<fsl_semantics::model::observation::AdmissionRecord>),
     /// Original independent task replay failure, retained through readmission.
     TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
     /// Original typed task counterexample wire refusal.
