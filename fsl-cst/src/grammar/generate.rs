@@ -122,7 +122,7 @@ impl<'d> Steer<'d> {
 struct Builder<'a> {
     grammar: &'a Grammar,
     normal: &'a [usize],
-    targeted: Vec<usize>,
+    targeted: &'a [usize],
     target: Production,
     replacement: Option<(Production, Box<Builder<'a>>)>,
 }
@@ -206,7 +206,7 @@ impl Builder<'_> {
                                     .enumerate()
                                     .map(|(other, rule)| {
                                         if *index == other {
-                                            targeted_cost(rule, self.normal, &self.targeted)
+                                            targeted_cost(rule, self.normal, self.targeted)
                                         } else {
                                             cost(rule, self.normal)
                                         }
@@ -234,7 +234,7 @@ impl Builder<'_> {
                 }
                 let price = |rule: &Rule| {
                     if seek {
-                        targeted_cost(rule, self.normal, &self.targeted)
+                        targeted_cost(rule, self.normal, self.targeted)
                     } else {
                         cost(rule, self.normal)
                     }
@@ -405,18 +405,20 @@ impl Table {
         let builder = Builder {
             grammar: &self.grammar,
             normal: &self.normal,
-            targeted: targeted.clone(),
+            targeted,
             target,
             replacement: None,
         };
         // `a.step.op` is also an ordinary member path. In a `holds`
         // condition that earlier grammar branch wins; MatchBlock is the
         // grammar's unambiguous hyper-expression context.
+        let step_context;
         let builder = if target == Production::StepLabel {
+            step_context = target_costs(&self.contexts, &self.normal, Production::MatchBlock);
             Builder {
                 grammar: &self.grammar,
                 normal: &self.normal,
-                targeted: target_costs(&self.contexts, &self.normal, Production::MatchBlock),
+                targeted: &step_context,
                 target: Production::MatchBlock,
                 replacement: Some((Production::MatchBlock, Box::new(builder))),
             }
@@ -468,13 +470,13 @@ pub fn steered_targets() -> Vec<Production> {
 /// derivation seeks it on its least-cost path. Each later byte steers one
 /// decision on the way: which alternative of a choice, whether an optional
 /// part is present, and whether a repetition adds another copy (at most
-/// three past its minimum). A choice steered while seeking picks only among
-/// alternatives that still reach the target.
+/// `MAX_EXTRA_COPIES` past its minimum). A choice steered while seeking
+/// picks only among alternatives that still reach the target.
 ///
 /// Once the bytes run out, the production nesting passes
-/// [`MAX_STEERED_DEPTH`], or the unit reaches 4,096 tokens, every remaining
-/// decision takes its least-cost derivation, so every input yields a finite,
-/// bounded unit. With no steering bytes the unit is the target's
+/// [`MAX_STEERED_DEPTH`], or the unit reaches `MAX_STEERED_TOKENS` tokens,
+/// every remaining decision takes its least-cost derivation, so every input
+/// yields a finite, bounded unit. With no steering bytes the unit is the target's
 /// [`covering_derivations`] entry.
 pub fn steered_derivation(data: &[u8]) -> Derivation {
     let table = Table::get();
@@ -487,4 +489,42 @@ pub fn steered_derivation(data: &[u8]) -> Derivation {
     let index = usize::from(u16::from_le_bytes(selector)) % count;
     let rest = data.get(width..).unwrap_or(&[]);
     table.derive(index, &mut Steer::new(rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{covering_derivations, Steer, Table, MAX_STEERED_DEPTH};
+    use ix_trace_rs::trace;
+
+    /// QSL-2114: past [`MAX_STEERED_DEPTH`] steering stops while bytes
+    /// remain. A derivation that starts at the cap takes no byte and is the
+    /// target's least-cost unit, though the same bytes steer it from the
+    /// root.
+    #[trace("TC-903")]
+    #[test]
+    fn steering_stops_past_the_depth_cap_while_bytes_remain() {
+        let bytes = [0xFF; 64];
+        let mut steer = Steer::new(&bytes);
+        steer.depth = MAX_STEERED_DEPTH;
+        assert_eq!(steer.take(0), Some(0xFF));
+        steer.depth = MAX_STEERED_DEPTH + 1;
+        assert_eq!(steer.take(0), None);
+        assert_eq!(steer.next, 1);
+
+        let table = Table::get();
+        let unsteered = covering_derivations();
+        for (index, least_cost) in unsteered.iter().enumerate() {
+            // The unit's own production is then at depth `MAX_STEERED_DEPTH + 1`.
+            let mut capped = Steer::new(&bytes);
+            capped.depth = MAX_STEERED_DEPTH;
+            let derivation = table.derive(index, &mut capped);
+            assert_eq!(capped.next, 0, "{:?}", least_cost.target);
+            assert_eq!(derivation.source, least_cost.source);
+
+            let mut root = Steer::new(&bytes);
+            let steered = table.derive(index, &mut root);
+            assert!(root.next > 0, "{:?}", least_cost.target);
+            assert_ne!(steered.source, least_cost.source, "{:?}", least_cost.target);
+        }
+    }
 }

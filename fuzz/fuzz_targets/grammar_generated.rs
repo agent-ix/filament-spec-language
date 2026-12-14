@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! QSL-2114: grammar-derived complete units through the S1-S3 compile path.
+//! QSL-2114: grammar-derived complete units through the S1-to-S4 spine compile
+//! (parse, select, check and package).
 //! The bytes select a target production and steer the grammar's choices,
 //! optional parts and repetitions; every outcome must be a result, a typed
 //! refusal located in the source, or a stated limit

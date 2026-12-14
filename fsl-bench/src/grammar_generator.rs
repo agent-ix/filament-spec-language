@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bounded sources generated from the parser's production table (QSL-2114),
-//! and the oracle the `grammar_generated` fuzz target holds their S1-S3
-//! outcomes to.
+//! and the oracle the `grammar_generated` fuzz target holds their S1-to-S4
+//! compile outcomes to.
 
+use filament_semantic_value::catalog::Category;
 use fsl_cst::Production;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::source::provenance::SourceRegion;
@@ -32,7 +33,7 @@ pub fn from_bytes(data: &[u8]) -> GeneratedSentence {
     }
 }
 
-/// How the S1-S3 driver answered a generated unit, as [`oracle`] reads it.
+/// How the S1-to-S4 compile answered a generated unit, as [`oracle`] reads it.
 #[derive(Clone, Debug)]
 pub enum Verdict {
     /// The unit compiled.
@@ -59,12 +60,14 @@ pub enum Verdict {
 #[derive(Clone, Debug)]
 pub struct OracleViolation(pub String);
 
-/// Classify an S1-S3 outcome of [`crate::deep_input::DeepInput`]
+/// Classify an S1-to-S4 outcome of [`crate::deep_input::DeepInput`]
 /// compilation: `Ok` is accepted; a refusal must be typed (its catalog code)
 /// and located (its own [`CompileRefusal::region`], and, for syntax
 /// refusals, a region on every diagnostic); a reached limit must name its
 /// setting. A cancellation (the driver never cancels) and an internal fault
-/// (FR-275: never a refusal of the input) are violations.
+/// (FR-275: never a refusal of the input), whether a
+/// [`StageFailure::Fault`] or a refusal whose code is an internal failure,
+/// are violations.
 pub fn oracle(outcome: &Result<EmittedUnit, FrontEndFailure>) -> Result<Verdict, OracleViolation> {
     let refusal = match outcome {
         Ok(_) => return Ok(Verdict::Accepted),
@@ -82,12 +85,21 @@ pub fn oracle(outcome: &Result<EmittedUnit, FrontEndFailure>) -> Result<Verdict,
     refused(refusal)
 }
 
-/// The verdict for a stage refusal, or why it is not a located typed one.
+/// The verdict for a stage refusal, or why it is not a located typed one. A
+/// refusal whose code is an internal failure (`RuntimeInvariant`,
+/// `OutputFailure`) is an internal fault, which FR-275 says is never a
+/// refusal of the input, so it is a violation even when located.
 fn refused(refusal: &CompileRefusal) -> Result<Verdict, OracleViolation> {
     if let Some(limit) = refusal.limit() {
         return Ok(Verdict::Limit {
             setting: limit.setting(),
         });
+    }
+    if refusal.code().category() == Category::InternalFailure {
+        return Err(OracleViolation(format!(
+            "an internal fault reported as a {:?} refusal: {refusal:?}",
+            refusal.stage()
+        )));
     }
     if let CompileRefusal::SourceDiagnostics { diagnostics } = refusal {
         if let Some(unlocated) = diagnostics.iter().find(|item| item.region.is_none()) {
@@ -108,8 +120,9 @@ fn refused(refusal: &CompileRefusal) -> Result<Verdict, OracleViolation> {
     }
 }
 
-/// Compile `source` through the S1-S3 driver the fuzz target uses, with
-/// every size and work limit raised to fit it.
+/// Compile `source` through the S1-to-S4 spine compile (parse, select, check
+/// and package) the fuzz target uses, with every size and work limit raised
+/// to fit it.
 pub fn compile(
     source: &str,
     parser: &fsl_cst::ParserContext,
@@ -124,8 +137,10 @@ pub fn compile(
 #[cfg(test)]
 mod tests {
     use super::{compile, from_bytes, oracle, Verdict};
-    use fsl_cst::grammar::generate::{steered_targets, MAX_STEERED_DEPTH};
+    use fsl_cst::grammar::generate::steered_targets;
     use fsl_cst::Production;
+    use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
+    use fsl_foundation::Setting;
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
 
@@ -243,14 +258,13 @@ mod tests {
         assert!(same.is_empty(), "one choice byte changed nothing: {same:?}");
     }
 
-    /// QSL-2114: past depth 64 every decision is the least-cost one, and
-    /// steering stops at a fixed token count, so an input that asks for
-    /// every optional part and the most repetitions still yields a bounded
-    /// unit for every target.
+    /// QSL-2114: an input that asks for every optional part and the most
+    /// repetitions still yields a bounded unit for every target. Which cap
+    /// does the bounding is not shown here: `fsl_cst::grammar::generate`'s
+    /// own tests show that steering stops past `MAX_STEERED_DEPTH`.
     #[trace("TC-903")]
     #[test]
-    fn steering_is_bounded_by_the_depth_cap() {
-        assert_eq!(MAX_STEERED_DEPTH, 64);
+    fn steered_units_are_bounded() {
         let steer = vec![0xFF; 64 * 1024];
         for (index, target) in steered_targets().into_iter().enumerate() {
             let mut data = index_bytes(index);
@@ -304,7 +318,7 @@ mod tests {
     }
 
     /// QSL-2114: a generated unit with its leading `language` keyword
-    /// swapped is refused by the S1-S3 driver, and the oracle classifies the
+    /// swapped is refused by the S1-to-S4 compile, and the oracle classifies the
     /// outcome as a typed refusal located in the source.
     #[trace("TC-903")]
     #[test]
@@ -359,5 +373,103 @@ mod tests {
             fsl_replay::spine::CompileRefusal::Omitted(Vec::new()),
         ));
         assert!(oracle(&Err(failure)).is_err());
+    }
+
+    /// A source diagnostic of the generator's swapped-keyword unit: real,
+    /// with a region.
+    fn located_diagnostic() -> fsl_cst::CompleteDiagnostic {
+        let source = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunctoin f using v(): Boolean pure { false }";
+        let diagnostic = parse(source).diagnostics()[0].clone();
+        assert!(diagnostic.region.is_some());
+        diagnostic
+    }
+
+    /// The oracle's verdict for a stage refusal `refusal`.
+    fn refused(
+        refusal: fsl_replay::spine::CompileRefusal,
+    ) -> Result<Verdict, super::OracleViolation> {
+        oracle(&Err(StageFailure::Refused(Box::new(refusal))))
+    }
+
+    /// A cancellation is a violation: the driver never cancels.
+    #[trace("TC-903")]
+    #[test]
+    fn a_cancellation_is_an_oracle_violation() {
+        let failure = StageFailure::Cancelled(filament_exact::CancelCause::Requested);
+        assert!(oracle(&Err(failure)).is_err());
+    }
+
+    /// An internal fault is a violation (FR-275).
+    #[trace("TC-903")]
+    #[test]
+    fn an_internal_fault_is_an_oracle_violation() {
+        let failure = StageFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+            "fsl-bench",
+            "grammar-generator-oracle-test",
+        ));
+        assert!(oracle(&Err(failure)).is_err());
+    }
+
+    /// A reached stage limit is admitted, naming its setting.
+    #[trace("TC-903")]
+    #[test]
+    fn a_stage_limit_is_admitted_with_its_setting() {
+        let failure = StageFailure::Limit(LimitExceeded::new(Setting::S3WorkUnits, 4096, 4097));
+        assert!(matches!(
+            oracle(&Err(failure)),
+            Ok(Verdict::Limit {
+                setting: Setting::S3WorkUnits
+            })
+        ));
+    }
+
+    /// A refusal that reports a limit is admitted as that limit even with
+    /// no region (FR-096).
+    #[trace("TC-903")]
+    #[test]
+    fn an_unlocated_limit_refusal_is_admitted_with_its_setting() {
+        let refusal = fsl_replay::spine::CompileRefusal::Limit(LimitExceeded::new(
+            Setting::S3WorkUnits,
+            4096,
+            4097,
+        ));
+        assert!(refusal.limit().is_some());
+        assert!(refusal.region().is_none());
+        assert!(matches!(
+            refused(refusal),
+            Ok(Verdict::Limit {
+                setting: Setting::S3WorkUnits
+            })
+        ));
+    }
+
+    /// Several syntax diagnostics must all be located, not just the first
+    /// one the refusal's own region reads.
+    #[trace("TC-903")]
+    #[test]
+    fn a_later_unlocated_source_diagnostic_is_an_oracle_violation() {
+        let located = located_diagnostic();
+        let mut unlocated = located.clone();
+        unlocated.region = None;
+        let refusal = fsl_replay::spine::CompileRefusal::SourceDiagnostics {
+            diagnostics: vec![located, unlocated],
+        };
+        assert!(refusal.region().is_some());
+        assert!(refused(refusal).is_err());
+    }
+
+    /// A located refusal whose code is an internal failure is an internal
+    /// fault, never a refusal of the input (FR-275).
+    #[trace("TC-903")]
+    #[test]
+    fn a_located_internal_failure_refusal_is_an_oracle_violation() {
+        let region = located_diagnostic().region;
+        let refusal = fsl_replay::spine::CompileRefusal::Import {
+            refusal: fsl_replay::spine::ImportRefusal::UnnamedImport,
+            region,
+        };
+        assert_eq!(refusal.code(), fsl_foundation::Code::RuntimeInvariant);
+        assert!(refusal.region().is_some());
+        assert!(refused(refusal).is_err());
     }
 }
