@@ -395,6 +395,9 @@ pub fn write_reset_long_run_probability_certificate(
     .map_err(|_| ProbabilityDocumentError::Malformed)?;
     let mut components = Vec::with_capacity(certificate.components.len());
     for component in &certificate.components {
+        if !component.zero_weight_bias.is_empty() {
+            return Err(ProbabilityDocumentError::MalformedMember("components"));
+        }
         cx.work(1)?;
         components.push(long_run::Component {
             zero_weight_bias: Vec::new(),
@@ -3673,6 +3676,7 @@ mod tests {
                     })
                     .collect(),
                 components: vec![LongRunProbabilityComponent {
+                    zero_weight_bias: Vec::new(),
                     value: ratio.clone(),
                     gain: ratio,
                     bias,
@@ -3699,6 +3703,18 @@ mod tests {
                 tau: Some(whole(1)),
             },
         )
+    }
+
+    #[trace("FR-920-AC-7")]
+    #[test]
+    fn qsl4565_reset_codec_does_not_discard_weighted_auxiliary_potentials() {
+        let (mut document, _) = two_phase();
+        document.certificate.components[0].zero_weight_bias =
+            vec![document.certificate.components[0].bias.clone()];
+        assert!(matches!(
+            write_reset_long_run_probability_certificate(&document, limits(), &Cancel::new()),
+            Err(ProbabilityDocumentError::MalformedMember("components"))
+        ));
     }
 
     #[trace("FR-920-AC-6", "FR-920-AC-7")]

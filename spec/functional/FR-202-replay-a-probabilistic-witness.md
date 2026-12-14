@@ -332,6 +332,12 @@ change the existing certificate document shapes.
 
 #### Checked-subject mean-certificate replay entry
 
+Ordinary expected-elapsed chosen-delay chain and mean-policy refutations
+SHALL use only free-delay subjects (FR-922-AC-15). A declared Given or mixed
+delay law is not a scheduler's choice of a delay. This evidence-role
+restriction does not remove their source admission or their numerical and
+law-preserving value/certificate routes.
+
 Layer 6 SHALL expose a checked-subject mean-certificate replay entry taking
 `CheckedPackage`, its admitted `ModelSystem`, the claim occurrence and
 binding, typed subsystem certificate evidence and witness scheduler,
@@ -737,12 +743,6 @@ timed enumerator.
 | FR-202-AC-49 | Two admitted initial states with expected costs 40 and 10, in both orders, under a workload and over every scheduler: `expected total >= 15` is refuted by a witness naming the state of cost 10 and `<= 15` by one naming the state of cost 40, and each replays `refuted` from that state alone. The `<= 15` witness with its initial state and complete product key changed to the state of cost 10 yields no token and settles `inconclusive`. Long-run fractions 1/2 and 3/4 split by `>= 3/5` and `<= 3/5` behave the same way. | Test (TC-637) |
 
 ## Dependencies
-
-Ordinary expected-elapsed chosen-delay chain and mean-policy refutations
-SHALL use only free-delay subjects (FR-922-AC-15). A declared Given or mixed
-delay law is not a scheduler's choice of a delay. This evidence-role
-restriction does not remove their source admission or their numerical and
-law-preserving value/certificate routes.
 
 - ADR-028 WS-1 to WS-6, XV-3, XV-5, FS-9; ADR-018 CX-2, CX-3.
 - [FR-098](FR-098-execute-a-replay-request.md),

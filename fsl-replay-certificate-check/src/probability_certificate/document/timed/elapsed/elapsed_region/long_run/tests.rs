@@ -1910,6 +1910,7 @@ fn general_every_free_source_graph_rereads_clock_p_on_noop_and_qualified_idle_ob
             });
         }
         let mut offered = LongRunProbabilityComponent {
+            zero_weight_bias: Vec::new(),
             value: Rational::from_integer(Integer::from(0_u64)),
             gain: Rational::from_integer(Integer::from(0_u64)),
             bias,

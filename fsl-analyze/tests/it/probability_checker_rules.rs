@@ -231,8 +231,11 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
         duplicate_rows.push(duplicate_rows[0].clone());
         assert!(matches!(
             check(&duplicate),
-            Err(fsl_replay::ProbabilityDocumentError::MalformedMember(
-                "components"
+            Ok(ExactProbabilityCertificateCheck::Rejected(
+                ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::Malformed,
+                    at: ProbabilityCertificateLocus::Member("components"),
+                }
             ))
         ));
         let mut wrong = encoded.clone();
@@ -245,10 +248,12 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
                 .decode(key)
                 .unwrap(),
         );
+        let wrong_result = check(&wrong);
         assert!(
-            matches!(check(&wrong), Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+            matches!(wrong_result, Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
             rule: ProbabilityCertificateRule::InequalityFails, at: ProbabilityCertificateLocus::ProductState(ref actual),
-        })) if actual == &key)
+        })) if actual == &key),
+            "{name}: expected auxiliary inequality at {key:?}, got {wrong_result:?}"
         );
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);

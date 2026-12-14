@@ -578,6 +578,7 @@ pub(in super::super) fn read_with_metadata(
     read_role(bytes, limits, cancel, meter, storage, None, compare)
 }
 
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn read_role(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -849,6 +850,7 @@ pub fn write_general_long_run_probability_certificate(
     write_role(document, limits, cancel, None)
 }
 
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 fn write_role(
     document: &GeneralLongRunDocument,
     limits: ProbabilityDocumentLimits,
@@ -945,6 +947,9 @@ fn write_role(
     cx.rows(certificate.components.len())?;
     let mut components = Vec::with_capacity(certificate.components.len());
     for component in &certificate.components {
+        if !component.zero_weight_bias.is_empty() {
+            return Err(ProbabilityDocumentError::MalformedMember("components"));
+        }
         check_scalar(&component.value, limits)?;
         check_scalar(&component.gain, limits)?;
         components.push(long_run::Component {

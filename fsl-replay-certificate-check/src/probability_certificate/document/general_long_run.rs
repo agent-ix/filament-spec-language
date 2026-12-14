@@ -1290,6 +1290,7 @@ mod tests {
                     value: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
                 }],
                 components: vec![LongRunProbabilityComponent {
+                    zero_weight_bias: Vec::new(),
                     value: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
                     gain: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
                     bias: vec![ExactProbabilityValue {
@@ -1481,6 +1482,21 @@ mod tests {
                 document
             );
         }
+    }
+
+    #[trace("FR-920-AC-12", "FSpec-FR-725-AC-13")]
+    #[test]
+    fn qsl4565_general_codec_does_not_discard_weighted_auxiliary_potentials() {
+        let mut document = envelope_document(
+            super::super::LongRunOptimization::Minimum,
+            ProbabilityLimitReading::Liminf,
+        );
+        document.certificate.components[0].zero_weight_bias =
+            vec![document.certificate.components[0].bias.clone()];
+        assert!(matches!(
+            write_general_long_run_probability_certificate(&document, limits(), &Cancel::new()),
+            Err(ProbabilityDocumentError::MalformedMember("components"))
+        ));
     }
 
     #[trace("FR-920-AC-12", "FSpec-FR-725-AC-13")]
