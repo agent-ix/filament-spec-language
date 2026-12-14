@@ -5,7 +5,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FSpec-FR-415-AC-33", "FR-940-AC-39")]
+    #[trace("FR-940-AC-80")]
     fn guard_families_package_pending_retains_construct_and_guard() {
         let admitted = fsl_package::test_support::admitted_guard_family_witness().unwrap();
         let model = fsl_semantics::model::state::StateModel::from_views(

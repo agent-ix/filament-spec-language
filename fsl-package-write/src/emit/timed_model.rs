@@ -626,7 +626,7 @@ mod family_tests {
             let node = CheckedNodeId { package: "p".into(), path: vec![filament_contract_model::CheckedNodePathSegment::Name("n".into())], ordinal: 0 };
             let make = |families| CheckedGuardPart { predicate: node.clone(), binders: Vec::new(), quantifier: None, families, constraints: Vec::new() };
             let mut part = make(Vec::new());
-            for _ in 0..10_000 {
+            for _ in 0..100_000 {
                 part = make(vec![CheckedGuardFamily { domain: node.clone(), binders: vec![node.clone()], quantifier: CheckedGuardQuantifier::Each, parts: vec![part] }]);
             }
             let types = TimedLiteralTypes { text: node.clone(), integer: None };
@@ -636,8 +636,8 @@ mod family_tests {
             let mut keys = ids.key_reader();
             let mut operands = Vec::new();
             assert!(super::super::scoped_guard_operands(&mut keys, &body, &mut operands).unwrap());
-            assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_family")).count(), 10_000);
-            assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_part")).count(), 10_000);
+            assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_family")).count(), 100_000);
+            assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_part")).count(), 100_000);
             drop(body);
         }).unwrap().join().unwrap();
     }

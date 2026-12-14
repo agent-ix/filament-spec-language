@@ -206,7 +206,7 @@ fn guard_families_reader_preserves_authored_scopes_and_refusals() {
 }
 
 #[test]
-#[trace("FSpec-FR-415-AC-33", "FSpec-FR-322-AC-568", "FR-940-AC-39")]
+#[trace("FR-940-AC-80")]
 fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
     let wire = read_fixture(&directory.join("positive-guard-families.json"));
@@ -249,7 +249,7 @@ fn guard_families_deep_clone_compare_debug_and_drop_use_heap_walks() {
                 constraints: Vec::new(),
             };
             let mut part = make(Vec::new());
-            for _ in 0..10_000 {
+            for _ in 0..100_000 {
                 part = make(vec![crate::CheckedGuardFamily {
                     domain: node.clone(),
                     binders: vec![node.clone()],
@@ -268,7 +268,7 @@ fn guard_families_deep_clone_compare_debug_and_drop_use_heap_walks() {
             }
             let mut count = Count(0);
             std::fmt::write(&mut count, format_args!("{part:?}")).unwrap();
-            assert!(count.0 > 10_000);
+            assert!(count.0 > 100_000);
             drop(part);
             drop(cloned);
         })
