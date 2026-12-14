@@ -4265,6 +4265,12 @@ fn timed_declaration_owner(
     timed_models: &[(&str, &AdmittedModel)],
 ) -> Result<String, TemporalCause> {
     let declaration_span = match declaration {
+        TimedDeclaration::TimeInvariant(form) if inputs.time_sources.is_empty() => {
+            return Err(TemporalCause::TimeInvariantWithoutTimeSource { span: form.span });
+        }
+        TimedDeclaration::Urgent(form) if inputs.time_sources.is_empty() => {
+            return Err(TemporalCause::UrgencyWithoutTimeSource { span: form.span });
+        }
         TimedDeclaration::TimeInvariant(form) => form.span,
         TimedDeclaration::Urgent(form) => form.span,
         TimedDeclaration::TimeSource { .. } | TimedDeclaration::ClockType(_) => {
@@ -4612,23 +4618,6 @@ fn prepare_models(
             )
         })
         .collect();
-    if let Some(form) = declarations.first() {
-        if inputs.time_sources.is_empty() {
-            match form {
-                TimedDeclaration::TimeInvariant(form) => {
-                    return Err(refusal(timed(
-                        TemporalCause::TimeInvariantWithoutTimeSource { span: form.span },
-                    )));
-                }
-                TimedDeclaration::Urgent(form) => {
-                    return Err(refusal(timed(TemporalCause::UrgencyWithoutTimeSource {
-                        span: form.span,
-                    })));
-                }
-                TimedDeclaration::TimeSource { .. } | TimedDeclaration::ClockType(_) => {}
-            }
-        }
-    }
     let timed_models: Vec<(&str, &AdmittedModel)> = inputs
         .time_sources
         .iter()
@@ -4643,11 +4632,11 @@ fn prepare_models(
     let declaration_owners: BTreeMap<String, String> = declarations
         .iter()
         .map(|form| {
-            let owner = timed_declaration_owner(form, inputs, &timed_models).map_err(timed)?;
+            let owner = timed_declaration_owner(form, inputs, &timed_models)
+                .map_err(|cause| declaration_refusal(form, timed(cause)))?;
             Ok((timed_declaration_name(form).to_owned(), owner))
         })
-        .collect::<Result<_, CheckCause>>()
-        .map_err(refusal)?;
+        .collect::<Result<_, SemanticCheckRefusal>>()?;
     let mut models = Vec::new();
     for source in inputs.time_sources {
         let Some(model) = inputs.models.iter().find(|model| source.times(model)) else {
