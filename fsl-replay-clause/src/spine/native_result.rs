@@ -34,6 +34,7 @@ trait ClauseDispositionWire: Sized {
 }
 
 /// Preserve the missing-name refusal and explain ordinary clause selection.
+#[implements("FR-710-AC-16")]
 fn missing_name_refusal(
     name: &str,
     selection: Option<&fsl_replay_spine::spine::ClauseRunSelection>,
@@ -58,6 +59,7 @@ impl ClauseDispositionWire for Disposition {
     #[implements("FR-531-AC-69")]
     #[implements("FR-267-AC-14")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-710-AC-16")]
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&fsl_replay_base::model_check::counterexample::ClauseRunCounterexample>,
