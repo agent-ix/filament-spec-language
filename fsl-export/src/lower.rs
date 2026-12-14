@@ -1445,6 +1445,7 @@ fn tla_domain(kind: &Kind) -> String {
 /// A [`Refusal`] naming the first construct this build does not lower.
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-812-AC-6", "FSpec-FR-812-AC-7")]
+#[implements("FSpec-FR-813-AC-24")]
 pub(super) fn lower(
     graph: &Graph<'_>,
     models: &[Vec<u8>],
@@ -1727,6 +1728,7 @@ pub(super) fn lower(
     assemble(graph, target, module, &objects, &extra, definitions)
 }
 
+#[implements("FSpec-FR-813-AC-24")]
 fn refuse_guard_families(
     graph: &Graph<'_>,
     models: &[fsl_package::TimedModelNodes],

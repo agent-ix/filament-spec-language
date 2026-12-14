@@ -200,6 +200,7 @@ impl BarePackage<'_> {
     /// unread timed node; no partially reconstructed tables are returned.
     #[implements("FR-940-AC-39")]
     #[implements("FR-940-AC-29")]
+    #[implements("FR-940-AC-80")]
     pub fn direct_dense_tables(
         &self,
         state: &StateModel,

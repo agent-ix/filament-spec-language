@@ -304,6 +304,7 @@ fn write_reset(reset: &ClockResetNode, types: &TimedLiteralTypes) -> CheckedSema
     )
 }
 
+#[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 fn write_guard(guard: &ClockGuardNode, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
     let parts = write_guard_parts(&guard.parts, types);
     metadata_node(
@@ -321,6 +322,7 @@ fn write_guard(guard: &ClockGuardNode, types: &TimedLiteralTypes) -> CheckedSema
     )
 }
 
+#[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-11")]
 fn write_guard_parts(
     parts: &[fsl_package_read::CheckedGuardPart],
     types: &TimedLiteralTypes,

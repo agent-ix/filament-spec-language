@@ -502,6 +502,7 @@ impl Walk for Build<'_, '_> {
 /// # Errors
 ///
 /// A [`super::Refusal`] naming the clause shape this build does not lower.
+#[implements("FSpec-FR-813-AC-24")]
 pub(super) fn read(
     graph: &Graph<'_>,
     name: &str,

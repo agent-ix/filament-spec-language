@@ -584,6 +584,7 @@ impl<'a> Graph<'a> {
 /// or when an obligation the target states has no record or no region.
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-121-AC-1", "FSpec-FR-121-AC-3", "FSpec-FR-811-AC-7")]
+#[implements("FSpec-FR-813-AC-24")]
 pub fn map_package(
     package: &CheckedPackageV2,
     identity: &str,

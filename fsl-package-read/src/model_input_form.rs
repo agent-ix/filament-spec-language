@@ -39,6 +39,7 @@ pub enum UnreadModelForm {
 
 impl UnreadModelForm {
     /// The form's name in a refusal record.
+    #[implements("FR-940-AC-80")]
     pub fn name(self) -> &'static str {
         match self {
             Self::State => "state",

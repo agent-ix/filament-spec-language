@@ -6177,6 +6177,7 @@ fn list_claim_constraints(
 /// nodes of equal content are one node with one `expression` occurrence at
 /// each source (FR-322: a node has one or more occurrences), listed once;
 /// the root lists every constraint a part or an invariant names.
+#[implements("FSpec-FR-322-AC-570")]
 fn write_clauses(
     ids: &StructuralIds,
     model: &mut TimedModelNodes,
@@ -6557,6 +6558,7 @@ fn map_term_data_node_ids(
 /// identities. Timed graph edges are acyclic, so each pass resolves another
 /// level of references until every node and source-map entry agrees.
 #[implements("FR-531-AC-68", "FSpec-FR-322-AC-120")]
+#[implements("FSpec-FR-322-AC-570")]
 fn rekey_timed_model_nodes(
     ids: &StructuralIds,
     nodes: &mut [CheckedSemanticNodeV2],
@@ -6883,6 +6885,7 @@ fn with_keyed_operands(
 /// their qualified declaration path; derived forms flatten their typed body
 /// operands after the family and form path segments.
 #[implements("FR-093-CON-2", "FR-531-AC-68", "FSpec-FR-322-AC-120")]
+#[implements("FSpec-FR-322-AC-570")]
 fn timed_model_node_id(
     ids: &StructuralIds,
     keys: &mut StructuralKeys,
@@ -6920,6 +6923,7 @@ fn timed_model_node_id(
 }
 
 /// The guard-only recursive suffix leaves legacy guard identities untouched.
+#[implements("FSpec-FR-322-AC-570", "FR-356-AC-11")]
 fn scoped_guard_operands(
     keys: &mut StructuralKeys,
     body: &CheckedTerm,
@@ -6928,12 +6932,14 @@ fn scoped_guard_operands(
     const BAD: EmitRefusal = fsl_package_base::EmitRefusal::TimedModelWriterInvariant(
         "scoped guard identity has a term outside its closed grammar",
     );
+    #[implements("FSpec-FR-322-AC-570")]
     fn members(term: &CheckedTerm) -> Result<&[CheckedTerm], EmitRefusal> {
         match term {
             CheckedTerm::Aggregate { members, .. } => Ok(members),
             _ => Err(BAD),
         }
     }
+    #[implements("FSpec-FR-322-AC-570")]
     fn optional<'a>(term: &'a CheckedTerm, name: &str) -> Option<&'a CheckedTerm> {
         members(term).ok()?.iter().find_map(|term| match term {
             CheckedTerm::Binding {
@@ -6942,21 +6948,25 @@ fn scoped_guard_operands(
             _ => None,
         })
     }
+    #[implements("FSpec-FR-322-AC-570")]
     fn bound<'a>(term: &'a CheckedTerm, name: &str) -> Result<&'a CheckedTerm, EmitRefusal> {
         optional(term, name).ok_or(BAD)
     }
+    #[implements("FSpec-FR-322-AC-570")]
     fn operand(keys: &mut StructuralKeys, term: &CheckedTerm) -> Result<PathSegment, EmitRefusal> {
         let CheckedTerm::Reference { target } = term else {
             return Err(BAD);
         };
         Ok(PathSegment::Node(admitted_key(keys, target)?))
     }
+    #[implements("FSpec-FR-322-AC-570")]
     fn text(term: &CheckedTerm) -> Result<&str, EmitRefusal> {
         let CheckedTerm::Literal { value, .. } = term else {
             return Err(BAD);
         };
         value.as_str().ok_or(BAD)
     }
+    #[implements("FSpec-FR-322-AC-570")]
     fn word(value: impl ToString) -> PathSegment {
         PathSegment::Text(value.to_string())
     }
@@ -7079,6 +7089,7 @@ fn scoped_guard_operands(
 /// Append the literal values, binding names and reference identities of a
 /// closed timed body in body order. An IR-validated timed node uses these four
 /// term shapes only; any other shape is an internal producer disagreement.
+#[implements("FSpec-FR-322-AC-570")]
 fn timed_body_operands(
     keys: &mut StructuralKeys,
     term: &CheckedTerm,
@@ -7462,6 +7473,7 @@ impl<'g> TimedModelRef<'g> {
 /// timed references and source-map entries are updated, and the package
 /// identity is recomputed before the IR encoder writes the package.
 #[implements("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120", "FSpec-FR-415-AC-17")]
+#[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 pub fn emit_timed_models(
     base: &CheckedPackageV2,
     models: &[TimedModelNodes],

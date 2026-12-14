@@ -196,6 +196,7 @@ pub struct CheckedGuardFamily {
 }
 
 impl Drop for CheckedGuardPart {
+    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         filament_walk::drop_children(self, |part, pending| {
             for family in &mut part.families {
@@ -206,6 +207,7 @@ impl Drop for CheckedGuardPart {
 }
 
 impl Clone for CheckedGuardPart {
+    #[implements("FR-356-AC-11")]
     fn clone(&self) -> Self {
         let mut pending = vec![(self, false)];
         let mut built: Vec<Self> = Vec::new();
@@ -249,6 +251,7 @@ impl Clone for CheckedGuardPart {
 }
 
 impl PartialEq for CheckedGuardPart {
+    #[implements("FR-356-AC-11")]
     fn eq(&self, other: &Self) -> bool {
         let mut pending = vec![(self, other)];
         while let Some((left, right)) = pending.pop() {
@@ -276,6 +279,7 @@ impl PartialEq for CheckedGuardPart {
 }
 
 impl std::fmt::Debug for CheckedGuardPart {
+    #[implements("FR-356-AC-11")]
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use fsl_foundation::walk::{debug_tree, DebugField as F, DebugNode};
         enum Node<'a> {
@@ -792,6 +796,7 @@ fn project_reset(node: &CheckedSemanticNodeV2) -> Result<ClockResetNode, TimedMo
 // Intake proof: clause_intake_is_total_and_round_trips_the_clause_fixture.
 // A part's leading binding must be `predicate`; any other name refuses.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 fn project_guard(node: &CheckedSemanticNodeV2) -> Result<ClockGuardNode, TimedModelError> {
     if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Guard) {
         return Err(TimedModelError::ClockGuardReferenceHasWrongForm);
@@ -809,6 +814,7 @@ fn project_guard(node: &CheckedSemanticNodeV2) -> Result<ClockGuardNode, TimedMo
 }
 
 /// Build nested parts in postorder without using the native call stack.
+#[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 fn project_guard_parts(terms: &[CheckedTerm]) -> Result<Vec<CheckedGuardPart>, TimedModelError> {
     enum Frame<'a> {
         Enter(&'a CheckedTerm),
