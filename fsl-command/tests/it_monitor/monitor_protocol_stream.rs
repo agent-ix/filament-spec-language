@@ -278,6 +278,7 @@ fn the_protocol_member_excludes_the_temporal_members_and_declines_their_records(
         ("state", json!("state.json")),
         ("target", json!({"counter": "c"})),
         ("observations", json!({"snapshot": "model.json"})),
+        ("observations", json!({})),
     ] {
         let path = case.request(json!({ member: value }));
         let stream = monitor(&path, &[]);
@@ -331,17 +332,18 @@ fn a_valid_prefix_gives_row_events_and_an_open_history_summary() {
     assert_eq!(summary["records"], 3);
 }
 
-/// FR-644-AC-28: the complete trace proves `Uncertified`.
+/// FR-644-AC-28: a stream with no qualified lifecycle publishes the finite item's incomplete-input decline, never a proof.
 #[test]
 #[trace("FR-644-AC-28", "FR-895-AC-64")]
-fn a_closure_and_lifecycle_stream_proves_uncertified() {
+fn a_closure_and_lifecycle_stream_is_never_proved_without_qualified_lifecycle() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
     let stream = monitor(&path, &complete());
-    let (events, summary) = completed(&stream, 0);
+    let (events, summary) = completed(&stream, 20);
     assert_eq!(summary["protocol"]["global"]["label"], "proved");
-    assert_eq!(summary["protocol"]["terminal"]["result"], "proved");
-    assert_eq!(summary["protocol"]["terminal"]["certification"], "uncertified");
+    assert_eq!(summary["protocol"]["terminal"]["result"], "declined");
+    assert_eq!(summary["protocol"]["terminal"]["cause"], "incomplete-input");
+    assert!(summary["protocol"]["terminal"].get("certification").is_none());
     let last_closure = events
         .iter()
         .filter(|event| event["record"] == 4)
@@ -469,4 +471,23 @@ fn an_unemittable_or_unknown_protocol_is_refused_at_open() {
     let stream = monitor(&clocks, &complete());
     let (exit, document) = refusal(&stream);
     assert_eq!(exit, 20, "{document}");
+}
+
+/// FR-644-AC-35 (SR-002 FND-003, FND-006): a record is exactly one of its
+/// shapes, repeats no member, and stays within the observation byte bound.
+#[test]
+#[trace("FR-644-AC-35", "FR-644-AC-32")]
+fn a_record_with_an_extra_or_repeated_member_is_refused_and_changes_nothing() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    let mut bytes = lines(&[json!({"observation": send(), "stamp": "1"})]);
+    bytes.extend(br#"{"observation":1,"observation":2}"#);
+    bytes.push(b'\n');
+    bytes.extend(lines(&[json!({"end": true, "closure": {}})]));
+    let stream = monitor_under(&path, &bytes, &Cancel::new());
+    let (events, summary) = completed(&stream, 22);
+    let refusals = events.iter().filter(|event| event.get("refusal").is_some()).count();
+    assert_eq!(refusals, 3, "{events:?}");
+    assert_eq!(summary["refused"], 3);
+    assert_eq!(summary["records"], 3, "{summary}");
 }

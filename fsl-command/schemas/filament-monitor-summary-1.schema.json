@@ -32,7 +32,7 @@
         "global": {"type": "object", "required": ["label", "basis", "complete"], "properties": {"label": {"enum": ["proved", "refuted", "inconclusive"]}, "basis": {"type": "string"}, "complete": {"type": "boolean"}, "cause": {"type": "string"}}, "unevaluatedProperties": false},
         "obligations": {"type": "array", "items": {"type": "object"}},
         "limit": {"type": "object", "required": ["limit", "value", "setting"], "properties": {"limit": {"type": "string"}, "value": {"type": "integer", "minimum": 0}, "setting": {"type": "string"}}, "unevaluatedProperties": false},
-        "terminal": {"type": "object", "required": ["result"], "properties": {"result": {"enum": ["proved", "refuted", "inconclusive", "incomplete"]}, "certification": {"enum": ["uncertified"]}, "cause": {"type": "string"}}, "unevaluatedProperties": false}
+        "terminal": {"type": "object", "required": ["result"], "properties": {"result": {"enum": ["proved", "refuted", "inconclusive", "incomplete", "declined"]}, "certification": {"enum": ["uncertified"]}, "cause": {"type": "string"}}, "unevaluatedProperties": false}
       },
       "unevaluatedProperties": false
     }

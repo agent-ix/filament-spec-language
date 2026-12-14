@@ -592,7 +592,7 @@ fn recording_result(
 }
 
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
-fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRecord {
+pub(super) fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRecord {
     TerminalRecord::declined_with(
         index,
         fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
@@ -4044,14 +4044,4 @@ mod tests {
         );
         assert!(output.replay.is_none());
     }
-}
-
-/// The terminal the finite assessment of `assessment` publishes.
-#[cfg(feature = "test-support")]
-pub fn recording_terminal(assessment: &super::recording::RecordingAssessment) -> TerminalRecord {
-    recording_complete_terminal(
-        fsl_foundation::RequestIndex::new(0),
-        assessment,
-        fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-    )
 }

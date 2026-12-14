@@ -410,14 +410,11 @@ const CLAUSE: &[Entry] = &[required("name", Shape::Leaf("\"Clause\""))];
 const MONITOR: &[Entry] = &[
     models(),
     required("program", Shape::Object(PROGRAM)),
-    Entry::OneOf(&[
-        field("clauses", Shape::Objects(CLAUSE)),
-        field("protocol", Shape::Object(&[required("name", Shape::Leaf("\"Flow\""))])),
-    ]),
-    Entry::Conditional(field(
+    required("clauses", Shape::Objects(CLAUSE)),
+    required(
         "trace",
         Shape::Object(&[required("kind", Shape::Leaf("\"finite\""))]),
-    )),
+    ),
     libraries(),
 ];
 
@@ -425,14 +422,35 @@ const MONITOR: &[Entry] = &[
 const MONITOR_RUN: &[Entry] = &[
     models(),
     required("program", Shape::Object(PROGRAM)),
-    Entry::OneOf(&[
-        field("clauses", Shape::Objects(CLAUSE)),
-        field("protocol", Shape::Object(&[required("name", Shape::Leaf("\"Flow\""))])),
-    ]),
-    Entry::Conditional(field(
+    required("clauses", Shape::Objects(CLAUSE)),
+    required(
         "trace",
         Shape::Object(&[required("kind", Shape::Leaf("\"finite\""))]),
-    )),
+    ),
+    required("records", Shape::Leaf("\"records.jsonl\"")),
+    libraries(),
+];
+
+/// A monitor request that selects a `protocol` (FR-644 "Protocol obligations")
+/// reads it in place of `clauses` and `trace`.
+const MONITOR_PROTOCOL: &[Entry] = &[
+    models(),
+    required("program", Shape::Object(PROGRAM)),
+    required(
+        "protocol",
+        Shape::Object(&[required("name", Shape::Leaf("\"Flow\""))]),
+    ),
+    libraries(),
+];
+
+/// The run entry's protocol form adds the `records` file.
+const MONITOR_RUN_PROTOCOL: &[Entry] = &[
+    models(),
+    required("program", Shape::Object(PROGRAM)),
+    required(
+        "protocol",
+        Shape::Object(&[required("name", Shape::Leaf("\"Flow\""))]),
+    ),
     required("records", Shape::Leaf("\"records.jsonl\"")),
     libraries(),
 ];
@@ -513,7 +531,13 @@ fn shape(
         (WireFormat::AnalyzeRequest, _) => ANALYZE,
         (WireFormat::ProveRequest, _) => PROVE,
         (WireFormat::GenerateRequest, _) => GENERATE,
+        (WireFormat::MonitorRequest, Family::Monitor) if request.contains_key("protocol") => {
+            MONITOR_PROTOCOL
+        }
         (WireFormat::MonitorRequest, Family::Monitor) => MONITOR,
+        (WireFormat::MonitorRequest, _) if request.contains_key("protocol") => {
+            MONITOR_RUN_PROTOCOL
+        }
         (WireFormat::MonitorRequest, _) => MONITOR_RUN,
         _ => REPLAY,
     }

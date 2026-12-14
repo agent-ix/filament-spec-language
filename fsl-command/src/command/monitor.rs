@@ -800,7 +800,7 @@ fn read_inputs(
         read_lower_boundary,
     );
     let mut snapshots = BTreeMap::new();
-    for (key, file) in &request.observations {
+    for (key, file) in request.observations.iter().flatten() {
         let remaining = intake.remaining;
         snapshots.insert(key.clone(), intake.file(file, remaining)?);
     }
@@ -906,7 +906,8 @@ fn drive(
             models: request.models.len(),
             observations: request
                 .observations
-                .len()
+                .as_ref()
+                .map_or(0, BTreeMap::len)
                 .saturating_add(request.documents.len()),
             extensions: 0,
         },

@@ -165,8 +165,13 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
         let limit = self.session.limit().cloned();
         let index = fsl_foundation::RequestIndex::new(0);
         let backend = fsl_foundation::BackendId::new(super::manifest::BACKEND_ID);
+        // A stream carries no native subject, so no lifecycle is ever qualified:
+        // a proof (or `Uncertified`) needs one, and the finite item publishes
+        // this incomplete-input decline instead.
         let terminal = if limit.is_some() {
             TerminalRecord::incomplete(index, backend, fsl_replay::IncompleteCause::ResourceExhausted)
+        } else if assessment.global.label == "proved" {
+            super::conformance::recording_incomplete_input(index)
         } else {
             super::conformance::recording_complete_terminal(index, &assessment, backend)
         };

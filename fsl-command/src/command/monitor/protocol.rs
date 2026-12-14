@@ -36,7 +36,7 @@ pub(super) fn refuse_temporal_members(request: &wire::MonitorRequest) -> Result<
         ("ledger", request.ledger.is_some()),
         ("state", request.state.is_some()),
         ("target", request.target.is_some()),
-        ("observations", !request.observations.is_empty()),
+        ("observations", request.observations.is_some()),
         ("items", request.items.is_some()),
         ("subject", request.subject.is_some()),
         ("documents", !request.documents.is_empty()),
@@ -68,11 +68,21 @@ struct Declined {
     message: String,
 }
 
-fn read_record(line: &[u8]) -> std::result::Result<Record, Declined> {
+#[implements("FR-644-AC-35")]
+fn read_record(line: &[u8], bound: u64) -> std::result::Result<Record, Declined> {
     let declined = |member, message: &str| Declined {
         member,
         message: message.to_owned(),
     };
+    if u64::try_from(line.len()).map_or(true, |length| length > bound) {
+        return Err(declined("record", "exceeds the observation input byte bound"));
+    }
+    // Inspect raw names before Value can discard a duplicate.
+    if let Err(filament_canonical::ReadError::DuplicateName { .. }) =
+        filament_canonical::read(line, bound)
+    {
+        return Err(declined("record", "has a duplicate JSON member"));
+    }
     let Ok(Value::Object(mut members)) = serde_json::from_slice::<Value>(line) else {
         return Err(declined("record", "is a JSON object"));
     };
@@ -88,14 +98,23 @@ fn read_record(line: &[u8]) -> std::result::Result<Record, Declined> {
             ));
         }
     }
+    // Exactly one record: any member beside its own is refused.
+    let one = |record: Record, members: serde_json::Map<String, Value>| match members
+        .keys()
+        .next()
+    {
+        Some(extra) => Err(Declined {
+            member: "record",
+            message: format!("`{extra}` is not a member of this record"),
+        }),
+        None => Ok(record),
+    };
     if members.remove("end") == Some(Value::Bool(true)) {
-        return Ok(Record::End);
+        return one(Record::End, members);
     }
     if let Some(closure) = members.remove("closure") {
-        return Ok(Record::Closure {
-            closure,
-            lifecycle: members.remove("lifecycle"),
-        });
+        let lifecycle = members.remove("lifecycle");
+        return one(Record::Closure { closure, lifecycle }, members);
     }
     let Some(observation) = members.remove("observation") else {
         return Err(declined(
@@ -110,10 +129,13 @@ fn read_record(line: &[u8]) -> std::result::Result<Record, Declined> {
             None => return Err(declined("correlates", "is a stream index")),
         },
     };
-    Ok(Record::Observation {
-        observation,
-        correlates,
-    })
+    one(
+        Record::Observation {
+            observation,
+            correlates,
+        },
+        members,
+    )
 }
 
 fn event(record: usize, name: &str, settled: bool, body: (&str, Value)) -> Value {
@@ -139,7 +161,7 @@ fn refusal_body(cause: &str, member: &str, message: String) -> Value {
 fn member_of(refusal: &RecordingRefusal) -> String {
     refusal
         .pointer()
-        .and_then(|pointer| pointer.trim_start_matches('/').split('/').next())
+        .map(|pointer| pointer.trim_start_matches('/'))
         .filter(|member| !member.is_empty())
         .unwrap_or("observation")
         .to_owned()
@@ -162,6 +184,9 @@ fn terminal_value(summary: &ProtocolSummary) -> Value {
         }
         TerminalValue::Incomplete(cause) => {
             json!({"result": "incomplete", "cause": cause.as_str()})
+        }
+        TerminalValue::Declined { cause, .. } => {
+            json!({"result": "declined", "cause": cause.as_str()})
         }
         _ => json!({"result": "incomplete", "cause": "failed"}),
     }
@@ -222,7 +247,14 @@ pub(super) fn run(
                 opened => opened,
             }
             .map_err(|refusal| invalid("protocol", refusal.to_string()))?;
-            Ok(stream(monitor, &name, records, sink, cancel))
+            stream(
+                monitor,
+                &name,
+                records,
+                sink,
+                cancel,
+                monitor_limits.observation_input_bytes,
+            )
         },
     )
     .map_err(|failure| match failure {
@@ -248,7 +280,8 @@ fn stream(
     records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
-) -> MonitorSummary {
+    bound: u64,
+) -> Result<MonitorSummary> {
     let mut emit = |value: Value| sink(&MonitorEvent { value });
     let mut read = 0_u64;
     let mut refused = 0_u64;
@@ -263,23 +296,13 @@ fn stream(
             stopped = cancel.cause();
             break;
         };
-        let Ok(line) = line else {
-            refused = refused.saturating_add(1);
-            read = read.saturating_add(1);
-            emit(event(
-                index,
-                name,
-                false,
-                (
-                    "refusal",
-                    refusal_body("invalid-request", "record", "could not be read".to_owned()),
-                ),
-            ));
-            continue;
-        };
-        read = read.saturating_add(1);
-        let record = match read_record(&line) {
-            Ok(Record::End) => break,
+        // An unreadable record is an I/O failure of the stream, not a refusal.
+        let line = line?;
+        let record = match read_record(&line, bound) {
+            Ok(Record::End) => {
+                read = read.saturating_add(1);
+                break;
+            }
             Ok(Record::Observation {
                 observation,
                 correlates,
@@ -291,6 +314,7 @@ fn stream(
                 ProtocolRecord::Closure { closure, lifecycle }
             }
             Err(declined) => {
+                read = read.saturating_add(1);
                 refused = refused.saturating_add(1);
                 emit(event(
                     index,
@@ -306,6 +330,7 @@ fn stream(
         };
         match monitor.step(record) {
             Ok(events) => {
+                read = read.saturating_add(1);
                 for changed in events {
                     emit(match changed {
                         ProtocolEvent::Row { row, settled } => event(
@@ -325,6 +350,7 @@ fn stream(
                     stopped = Some(cause);
                     break;
                 }
+                read = read.saturating_add(1);
                 refused = refused.saturating_add(1);
                 emit(event(
                     index,
@@ -342,7 +368,7 @@ fn stream(
             }
         }
     }
-    summary(&monitor, name, read, refused, stopped)
+    Ok(summary(&monitor, name, read, refused, stopped))
 }
 
 #[implements("FR-644-AC-28", "FR-644-AC-34")]

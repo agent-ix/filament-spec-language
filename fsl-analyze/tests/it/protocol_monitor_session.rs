@@ -146,12 +146,12 @@ fn a_causal_order_stream_agrees_with_the_finite_prefixes_and_terminal() {
         assert_eq!(rows(&summary.assessment), rows(&batch));
         assert_eq!(summary.assessment.global, batch.global);
         assert_eq!(summary.assessment.global.label, "proved");
-        let finite = fsl_analyze::protocol_analysis::conformance::recording_terminal(&batch);
-        assert_eq!(format!("{:?}", summary.terminal.value()), format!("{:?}", finite.value()));
+        // No lifecycle was qualified against a native subject, so the finite item
+        // publishes this same incomplete-input decline, never a proof.
         assert!(matches!(
             summary.terminal.value(),
-            TerminalValue::Proved {
-                certification: Certification::Uncertified,
+            TerminalValue::Declined {
+                cause: fsl_replay::ProofRefusalCause::IncompleteInput,
                 ..
             }
         ));
@@ -468,7 +468,7 @@ fn no_stream_verdict_is_certified() {
         close(&mut monitor, &run).unwrap();
         assert!(matches!(
             monitor.summary().terminal.value(),
-            TerminalValue::Proved { certification: Certification::Uncertified, .. }
+            TerminalValue::Declined { .. }
         ));
     });
 }

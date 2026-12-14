@@ -118,10 +118,11 @@ pub struct ProtocolSession<'s, 'a> {
 
 fn closed_refusal(member: &'static str) -> RecordingRefusal {
     RecordingRefusal::new(
-        "invalid-value",
+        "invalid-request",
         format!("the stream is closed: no further {member} record is admitted"),
         None,
     )
+    .at_recording(format!("/{member}"))
 }
 
 impl<'s, 'a> ProtocolSession<'s, 'a> {
@@ -201,12 +202,16 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
     /// # Errors
     /// [`RecordingRefusal`] when the record is refused or the handle was
     /// cancelled.
-    #[implements("FR-895-AC-64", "FR-895-AC-65", "FR-895-AC-66", "FR-895-AC-68")]
+    #[implements("FR-895-AC-64", "FR-895-AC-65", "FR-895-AC-66", "FR-895-AC-68", "FR-895-AC-69")]
     pub fn step(&mut self, record: SessionRecord) -> Result<Vec<SessionEvent>, RecordingRefusal> {
         if let Some(cause) = self.cancel.cause() {
             return Err(RecordingRefusal::native_prefix_failure(
                 NativeProtocolPrefixRefusal::Cancelled(cause),
             ));
+        }
+        // FR-895-AC-69: a settled stream absorbs every later record unchanged.
+        if self.limit.is_some() {
+            return Ok(Vec::new());
         }
         match record {
             SessionRecord::Observation {

@@ -683,7 +683,7 @@ impl RecordingRefusal {
 
     /// A refusal for a bound the assessment keeps, never a defect of the
     /// recording; `cause` names the bound.
-    pub(super) fn limit(cause: &'static str, detail: impl Into<String>) -> Self {
+    pub fn limit(cause: &'static str, detail: impl Into<String>) -> Self {
         Self {
             cause,
             detail: detail.into(),
@@ -5143,28 +5143,39 @@ fn requirement_verdict(
                 return Ok(None);
             };
             let subject = clause.over().1.clone();
-            let records: Vec<String> = ordered
-                .iter()
-                .filter_map(|position| {
-                    let record = document.observations[*position].record.as_ref()?;
-                    let value = recording_value(record, &subject, input.types)?;
-                    let json = match input.enum_members {
-                        Some(members) => fsl_eval::simulation::model::typed_value_json_with_enum_members(
-                            &value,
-                            input.types,
-                            &[],
-                            members,
-                        ),
-                        None => fsl_eval::simulation::model::typed_value_json(
-                            &value,
-                            input.types,
-                            &[],
-                            &[],
-                        ),
-                    }?;
-                    sample_document_text(&json)
-                })
-                .collect();
+            let mut records = Vec::new();
+            for position in &ordered {
+                let Some(record) = document.observations[*position].record.as_ref() else {
+                    continue;
+                };
+                // A record of another type is no sample of this clause; a typed
+                // sample the package form cannot carry is refused, never dropped.
+                let Some(value) = recording_value(record, &subject, input.types) else {
+                    continue;
+                };
+                let json = match input.enum_members {
+                    Some(members) => fsl_eval::simulation::model::typed_value_json_with_enum_members(
+                        &value,
+                        input.types,
+                        &[],
+                        members,
+                    ),
+                    None => fsl_eval::simulation::model::typed_value_json(
+                        &value,
+                        input.types,
+                        &[],
+                        &[],
+                    ),
+                };
+                let text = json.as_ref().and_then(sample_document_text);
+                let Some(text) = text else {
+                    return Err(RecordingRefusal::unavailable(
+                        "a requirement sample whose record has a nested or composite field is not carried by the package route",
+                    )
+                    .at_recording(format!("/observations/{position}/record")));
+                };
+                records.push(text);
+            }
             if records.is_empty() {
                 return Ok(None);
             }

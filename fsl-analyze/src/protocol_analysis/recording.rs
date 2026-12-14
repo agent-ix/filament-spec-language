@@ -241,23 +241,42 @@ fn source_requirement(
         Err(fsl_foundation::diagnostic::StageFailure::Cancelled(cause)) => {
             return Err(cancelled(cause));
         }
-        Err(_) => return Ok(None),
+        Err(other) => {
+            return Err(RecordingRefusal::fault(
+                "requirement-evaluation",
+                format!("requirement `{clause_name}` could not be evaluated: {other:?}"),
+            ));
+        }
     };
     let Some(record) = outcome.records.first() else {
-        return Ok(None);
+        return Err(RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!("requirement `{clause_name}` produced no record"),
+        ));
     };
-    Ok(match record.verdict {
-        fsl_monitor::monitor::MonitorVerdict::Tested => Some((RecordingVerdict::Satisfied, None)),
-        fsl_monitor::monitor::MonitorVerdict::Violated
-        | fsl_monitor::monitor::MonitorVerdict::Undefined => {
-            Some((RecordingVerdict::Violated, Some(RecordingCause::Unexpected)))
+    use fsl_monitor::monitor::MonitorVerdict as V;
+    match record.verdict {
+        V::Tested => Ok(Some((RecordingVerdict::Satisfied, None))),
+        V::Violated | V::Undefined => Ok(Some((
+            RecordingVerdict::Violated,
+            Some(RecordingCause::Unexpected),
+        ))),
+        V::Inactive if closed => Ok(Some((RecordingVerdict::Satisfied, None))),
+        V::Inactive => Ok(Some((RecordingVerdict::Pending, None))),
+        V::Pending | V::InsufficientData | V::Indeterminate | V::MissingFairnessPremise => {
+            Ok(None)
         }
-        fsl_monitor::monitor::MonitorVerdict::Inactive if closed => {
-            Some((RecordingVerdict::Satisfied, None))
+        V::Incomplete | V::WindowLimitReached => Err(RecordingRefusal::limit(
+            "requirement-evaluation",
+            format!("requirement `{clause_name}` stopped at an evaluation limit"),
+        )),
+        V::FamilyIncomplete | V::ConditionRefused | V::TraceRefused => {
+            Err(RecordingRefusal::fault(
+                "requirement-evaluation",
+                format!("requirement `{clause_name}` could not be decided: {:?}", record.verdict),
+            ))
         }
-        fsl_monitor::monitor::MonitorVerdict::Inactive => Some((RecordingVerdict::Pending, None)),
-        _ => None,
-    })
+    }
 }
 
 #[implements("FR-895-AC-67")]
@@ -276,7 +295,7 @@ fn package_requirement(
     cancel: &filament_exact::Cancel,
     accounting: filament_exact::ScalarLimits,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
-    use fsl_replay::spine::{ClauseDisposition, TemporalVerdict};
+    use fsl_replay::spine::ClauseDisposition;
     let bare = owner.package();
     let trace = fsl_replay::spine::TraceInput::Finite(
         records
@@ -302,24 +321,66 @@ fn package_requirement(
         cancel,
         accounting,
     });
-    let Ok(report) = report else {
-        return Ok(None);
-    };
-    Ok(match &report.disposition {
-        ClauseDisposition::Temporal(TemporalVerdict::Holds) => {
-            Some((RecordingVerdict::Satisfied, None))
+    let report = report.map_err(|error| {
+        if let Some(cause) = cancel.cause() {
+            return cancelled(cause);
         }
-        ClauseDisposition::Temporal(
-            TemporalVerdict::Violated { .. } | TemporalVerdict::Undefined { .. },
-        ) => Some((RecordingVerdict::Violated, Some(RecordingCause::Unexpected))),
-        ClauseDisposition::Temporal(TemporalVerdict::Inactive) if closed => {
-            Some((RecordingVerdict::Satisfied, None))
+        RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!("requirement `{name}` could not be evaluated on the package route: {error:?}"),
+        )
+    })?;
+    match &report.disposition {
+        ClauseDisposition::Temporal(verdict) => temporal_verdict(name, verdict, closed, cancel),
+        other => Err(RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!("requirement `{name}` produced no temporal verdict: {other:?}"),
+        )),
+    }
+}
+
+/// The recording verdict of a package requirement's temporal verdict. A
+/// verdict still short of evidence is absence, never a failure; a failed or
+/// stopped evaluation is returned as its own refusal.
+fn temporal_verdict(
+    name: &str,
+    verdict: &fsl_replay::spine::TemporalVerdict,
+    closed: bool,
+    cancel: &filament_exact::Cancel,
+) -> Result<RequirementVerdict, RecordingRefusal> {
+    use fsl_replay::spine::TemporalVerdict as V;
+    // A tripped handle surfaces through the meter as a limit; it is the stop.
+    if let Some(cause) = cancel.cause() {
+        if !matches!(verdict, V::Holds | V::Violated { .. } | V::Inactive) {
+            return Err(cancelled(cause));
         }
-        ClauseDisposition::Temporal(TemporalVerdict::Inactive) => {
-            Some((RecordingVerdict::Pending, None))
-        }
-        _ => None,
-    })
+    }
+    match verdict {
+        V::Holds => Ok(Some((RecordingVerdict::Satisfied, None))),
+        V::Violated { .. } | V::Undefined { .. } => Ok(Some((
+            RecordingVerdict::Violated,
+            Some(RecordingCause::Unexpected),
+        ))),
+        V::Inactive if closed => Ok(Some((RecordingVerdict::Satisfied, None))),
+        V::Inactive => Ok(Some((RecordingVerdict::Pending, None))),
+        V::Pending
+        | V::PendingWindow { .. }
+        | V::PendingNextEvent { .. }
+        | V::Indeterminate { .. }
+        | V::MissingFairnessPremise { .. } => Ok(None),
+        V::Cancelled(cause) => Err(cancelled(*cause)),
+        V::Incomplete(_)
+        | V::WindowLimitReached { .. }
+        | V::ProgressLimitReached(_)
+        | V::ExpansionLimitReached(_) => Err(RecordingRefusal::limit(
+            "requirement-evaluation",
+            format!("requirement `{name}` stopped at an evaluation limit: {verdict:?}"),
+        )),
+        other => Err(RecordingRefusal::fault(
+            "requirement-evaluation",
+            format!("requirement `{name}` could not be decided: {other:?}"),
+        )),
+    }
 }
 
 #[implements("FR-895-AC-56", "FR-895-AC-57")]

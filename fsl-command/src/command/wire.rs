@@ -1853,8 +1853,8 @@ pub(super) struct MonitorRequest {
     #[serde(default, deserialize_with = "present_json_value")]
     pub require_certified: Option<serde_json::Value>,
     /// Snapshot files by key, for records that name a snapshot by key.
-    #[serde(default, deserialize_with = "from_object")]
-    pub observations: std::collections::BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "from_object_opt")]
+    pub observations: Option<std::collections::BTreeMap<String, String>>,
     /// The relative path of a JSON Lines record file (the batch form).
     #[serde(default)]
     pub records: Option<String>,
