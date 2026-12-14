@@ -232,6 +232,7 @@ fn build<'a, P: GraphProvision>(
     build_with_indices(ids, provision, indices)
 }
 
+#[implements("FR-226-AC-13")]
 fn build_with_indices<'a, P: GraphProvision>(
     ids: impl IntoIterator<Item = &'a CheckedNodeId>,
     provision: &mut P,
@@ -326,7 +327,7 @@ fn build_with_indices<'a, P: GraphProvision>(
     })
 }
 
-#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-13", "FR-356-AC-5")]
 pub(super) fn new_unmetered<'a>(
     ids: impl IntoIterator<Item = &'a CheckedNodeId>,
 ) -> Result<WireGraph, WireIdError> {
@@ -339,6 +340,7 @@ pub(super) fn new_unmetered<'a>(
 /// A completed subtree that emitted no indices can be skipped on later visits.
 /// Borrowed roots and their immutable Arc operands keep these addresses live
 /// throughout one constructor call. This proves absence, not ID validity.
+#[implements("FR-356-AC-5")]
 fn indices_with_empty_memo(
     id: &CheckedNodeId,
     index_free: &mut HashSet<*const CheckedNodeId>,
