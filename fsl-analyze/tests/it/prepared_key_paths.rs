@@ -158,6 +158,42 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
         .replay_trace_states(&refutation.trace)
         .expect("actual native B states");
     assert_eq!(states.len(), 151);
+    // A source-derived floor, not a measurement of a completed replay:
+    // emit(Compare) charges one entry unit, compare_bytes charges one per
+    // paired byte and one final length unit; run charges the final key-length
+    // check. post_key has 1 source-hex fragment, at least 2 per clock, 3 fixed
+    // separators/mode/miss fragments, 4 per arrival, and 17 per live job.
+    // B declares no mode switches, hence has no pending change fragments.
+    let mut post_bytes = 0_usize;
+    let mut minimum_fragments = 0_usize;
+    let mut min_key = usize::MAX;
+    let mut max_key = 0;
+    for state in states.iter().skip(1) {
+        let bytes = product.state_key(state).unwrap().len();
+        post_bytes += bytes;
+        min_key = min_key.min(bytes);
+        max_key = max_key.max(bytes);
+        minimum_fragments += 1
+            + 2 * state.source().clocks().values().len()
+            + 3
+            + 4 * state.arrivals().len()
+            + 17 * state.jobs().len();
+    }
+    let minimum_post_comparison_work =
+        post_bytes + 2 * minimum_fragments + refutation.trace.steps.len();
+    let entry = refutation
+        .trace
+        .lasso_entry
+        .expect("B has its native lasso");
+    let loop_entry_bytes = product.lasso_state_key(&states[entry]).unwrap().len();
+    let loop_end_bytes = product
+        .lasso_state_key(states.last().unwrap())
+        .unwrap()
+        .len();
+    // loop_key materializes two independent strings (at least their byte
+    // lengths); run separately charges both full lengths for closure equality.
+    let minimum_loop_write_and_comparison_work = 2 * (loop_entry_bytes + loop_end_bytes);
+    eprintln!("B mathematical floor: post_state_bytes={post_bytes}, min_key={min_key}, max_key={max_key}, minimum_fragments={minimum_fragments}, paired_byte_tariff=1, fragment_entry_and_length_tariff=2, final_key_check_tariff=1/step, minimum_post_comparison_work={minimum_post_comparison_work}; loop_entry_bytes={loop_entry_bytes}, loop_end_bytes={loop_end_bytes}, minimum_loop_write_and_comparison_work={minimum_loop_write_and_comparison_work}; input admission/other work separate; NOT observed full replay cost");
     let cancel = filament_exact::Cancel::new();
     let mut owner = Owner(Meter::new(world.request().meter).with_cancel(cancel.clone()));
     let mut prepared = system
