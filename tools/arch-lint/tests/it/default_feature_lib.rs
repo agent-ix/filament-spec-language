@@ -51,7 +51,19 @@ fn workspace(consumer_source: &str) -> tempfile::TempDir {
 }
 
 fn run(root: &Path) -> (Option<i32>, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_arch-lint"))
+    run_with(Command::new(env!("CARGO_BIN_EXE_arch-lint")), root)
+}
+
+/// Runs the guard with `CARGO_TARGET_DIR` set to `target`, as a host-wide
+/// or build-tool target directory shared between workspaces sets it.
+fn run_in_shared_target(root: &Path, target: &Path) -> (Option<i32>, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_arch-lint"));
+    command.env("CARGO_TARGET_DIR", target);
+    run_with(command, root)
+}
+
+fn run_with(mut command: Command, root: &Path) -> (Option<i32>, String) {
+    let output = command
         .args(["default-feature-lib", "--fsl"])
         .arg(root)
         .output()
@@ -93,4 +105,49 @@ fn libraries_that_compile_alone_pass() {
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("3 packages"), "{text}");
     assert!(text.contains("PASS"), "{text}");
+}
+
+/// The valid independent library: `consumer` enables the feature it calls
+/// itself, so it compiles alone.
+#[trace("FR-059-AC-22")]
+#[test]
+fn a_library_that_enables_the_feature_it_needs_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"provider\", \"consumer\"]\nresolver = \"2\"\n",
+    );
+    package(
+        dir.path(),
+        "provider",
+        "[features]\ntest-support = []\n",
+        "#[cfg(feature = \"test-support\")]\npub fn exported() {}\n",
+    );
+    package(
+        dir.path(),
+        "consumer",
+        "[dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n",
+        "pub fn call() { provider::exported() }\n",
+    );
+    let (code, text) = run(dir.path());
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("2 packages"), "{text}");
+    assert!(text.contains("PASS"), "{text}");
+}
+
+/// A target directory shared with another workspace holds a same-named
+/// `consumer` that compiles, built after the leaking workspace's sources were
+/// written. The guard still compiles the leaking workspace's own `consumer`.
+#[trace("FR-059-AC-22")]
+#[test]
+fn a_shared_target_directory_does_not_hide_the_leak() {
+    let shared = tempfile::tempdir().unwrap();
+    let leaking = workspace("pub fn call() { provider::exported() }\n");
+    let independent = workspace("pub fn call() { provider::always() }\n");
+    let (code, text) = run_in_shared_target(independent.path(), shared.path());
+    assert_eq!(code, Some(0), "{text}");
+    let (code, text) = run_in_shared_target(leaking.path(), shared.path());
+    assert_ne!(code, Some(0), "{text}");
+    assert!(text.contains("FAIL consumer"), "{text}");
 }
