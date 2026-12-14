@@ -670,7 +670,7 @@ const PRODUCER_WEAK_WHOLE: &str =
 /// supply does not discharge a `weak whole` fairness premise, so the peer
 /// guarantee is `weaker` and the composition is refuted; a `strong each`
 /// supply discharges it and the composition settles `proved`.
-#[trace("FSpec-FR-176-AC-12", "FSpec-FR-489-AC-19", "FSpec-FR-362-AC-9")]
+#[trace("FSpec-FR-489-AC-19", "FSpec-FR-362-AC-9")]
 #[test]
 fn a_weak_each_supply_does_not_discharge_a_weak_whole_fairness_premise() {
     let world = World {
