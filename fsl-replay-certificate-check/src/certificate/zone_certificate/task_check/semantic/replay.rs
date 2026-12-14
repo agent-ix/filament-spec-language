@@ -216,6 +216,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             .map_err(ReplayStop::Resource)
     }
 
+    #[implements("FR-237-AC-16")]
     fn sort<T>(
         &self,
         values: &mut [T],
@@ -237,12 +238,14 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(())
     }
 
+    #[implements("FR-237-AC-12")]
     fn entry<'v, T>(&self, values: &'v [T], index: usize) -> Check<&'v T, R::Stop> {
         values
             .get(index)
             .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))
     }
 
+    #[implements("FR-237-AC-12")]
     fn entry_mut<'v, T>(&self, values: &'v mut [T], index: usize) -> Check<&'v mut T, R::Stop> {
         values
             .get_mut(index)
