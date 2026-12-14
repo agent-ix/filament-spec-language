@@ -5,6 +5,21 @@ use ix_trace_rs::implements;
 
 type Actions = [Vec<Vec<(usize, Rational)>>];
 
+#[implements("FR-201-AC-92")]
+fn all_inside(
+    successors: &[(usize, Rational)],
+    contains: impl Fn(usize) -> bool,
+    cx: &mut Context<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
+    for (next, _) in successors {
+        cx.work(1)?;
+        if !contains(*next) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[implements("FR-199-AC-6", "FR-201-AC-92")]
 pub(super) fn components(
     keys: &[&ProbabilityProductKey],
@@ -42,7 +57,7 @@ pub(super) fn components(
             for (action, successors) in actions[*state].iter().enumerate() {
                 cx.work(1)?;
                 if per_action.get(action).is_none_or(Rational::is_zero)
-                    && successors.iter().all(|(next, _)| local.contains_key(next))
+                    && all_inside(successors, |next| local.contains_key(&next), cx)?
                 {
                     cx.reserve(
                         successors
@@ -145,29 +160,51 @@ pub(super) fn check(
         .flatten()
         .copied()
         .collect::<std::collections::BTreeSet<_>>();
-    if pair.bias.len() != union.len()
-        || union
-            .iter()
-            .any(|state| value(&pair.bias, e.keys[*state]).is_none())
-    {
+    if pair.bias.len() != union.len() {
         return Ok(Some(malformed_member("components")));
     }
-    let witness = e.parts.iter().find(|part| {
-        part.len() == pair.policy.len()
-            && part
-                .iter()
-                .all(|state| pair.policy.iter().any(|row| &row.state == e.keys[*state]))
-    });
+    for state in &union {
+        cx.work(1)?;
+        if value(&pair.bias, e.keys[*state]).is_none() {
+            return Ok(Some(malformed_member("components")));
+        }
+    }
+    let mut witness = None;
+    for part in e.parts {
+        cx.work(1)?;
+        if part.len() != pair.policy.len() {
+            continue;
+        }
+        let mut matches = true;
+        for state in part {
+            cx.work(1)?;
+            matches &= pair
+                .policy
+                .binary_search_by(|row| row.state.cmp(e.keys[*state]))
+                .is_ok();
+        }
+        if matches {
+            witness = Some(part);
+            break;
+        }
+    }
     let Some(witness) = witness else {
         return Ok(Some(malformed_member("policy")));
     };
+    let witness = witness
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
     let mut policy = BTreeMap::new();
     for row in &pair.policy {
         cx.work(1)?;
-        let Some(state) = witness.iter().find(|state| e.keys[**state] == &row.state) else {
+        let Ok(state) = e.keys.binary_search(&&row.state) else {
             return Ok(Some(malformed_member("policy")));
         };
-        let restored = super::ordinary_choice::restore(&row.choice, e.system, cx)?;
+        let restored = match super::ordinary_choice::restore(&row.choice, e.system, cx) {
+            Ok(choice) => choice,
+            Err(error) => return super::super::document_admission_error(error).map(Some),
+        };
         let Some(indices) = selected(&restored, e.schedules.get(&row.state)) else {
             return Ok(Some(malformed_member("policy")));
         };
@@ -175,18 +212,17 @@ pub(super) fn check(
             cx.work(1)?;
             let zero = e
                 .weights
-                .and_then(|weights| weights.get(e.keys[*state]))
+                .and_then(|weights| weights.get(e.keys[state]))
                 .and_then(|row| row.get(*action))
                 .is_none_or(Rational::is_zero);
-            if !zero
-                || !e.actions[*state].get(*action).is_some_and(|successors| {
-                    successors.iter().all(|(next, _)| witness.contains(next))
-                })
-            {
+            let Some(successors) = e.actions[state].get(*action) else {
+                return Ok(Some(malformed_member("policy")));
+            };
+            if !zero || !all_inside(successors, |next| witness.contains(&next), cx)? {
                 return Ok(Some(malformed_member("policy")));
             }
         }
-        if policy.insert(*state, indices).is_some() {
+        if policy.insert(state, indices).is_some() {
             return Ok(Some(malformed_member("policy")));
         }
     }
@@ -201,6 +237,11 @@ pub(super) fn check(
         )));
     }
     for part in e.parts {
+        cx.reserve(part.len().saturating_mul(std::mem::size_of::<usize>()))?;
+        let members = part
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
         for state in part {
             cx.work(1)?;
             let own =
@@ -220,7 +261,7 @@ pub(super) fn check(
                     .and_then(|weights| weights.get(e.keys[*state]))
                     .and_then(|weights| weights.get(action));
                 if weight.is_some_and(|weight| !weight.is_zero())
-                    || !successors.iter().all(|(next, _)| part.contains(next))
+                    || !all_inside(successors, |next| members.contains(&next), cx)?
                 {
                     continue;
                 }

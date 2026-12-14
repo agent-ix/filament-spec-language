@@ -430,6 +430,25 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
         );
     }
     if keys.len() == 2 && golden.witness.len() == 1 {
+        let mut changed = document.clone();
+        let component = &mut changed.certificate.components[0];
+        component.value = q(0, 1);
+        component.bias = rows(&[(0, 0, 1), (1, 0, 1)]);
+        component.policy = Some(policy(&[(0, "a0"), (1, "b0")]));
+        let value = serde_json::from_slice(
+            &fsl_replay::write_weighted_long_run_probability_certificate(
+                &changed,
+                limits(),
+                &Cancel::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        rejected(
+            &value,
+            ProbabilityCertificateRule::InequalityFails,
+            ProbabilityCertificateLocus::ProductState(keys.values().min().unwrap().clone()),
+        );
         let mut changed = encoded.clone();
         changed["components"][0]["zero_weight"]["value"] =
             serde_json::json!({"numerator":"1","denominator":"2"});
@@ -574,8 +593,8 @@ fn scalar_zero_pair_two_loop_golden_bounds_reach_the_actual_initial_threshold() 
             e("b1", 1, 0, 1),
         ],
         "s.phase = 1",
-        ">= rational(1,4)",
-        "<= rational(3,4)",
+        ">= rational(1,2)",
+        "<= rational(1,2)",
     );
     for (name, zero, witness) in [("Min", 0, (0, "a0")), ("Max", 1, (1, "b0"))] {
         check_pair(

@@ -2534,7 +2534,10 @@ fn check_mdp(
             if mec_of[state] != Some(mec) {
                 return Ok(malformed_member("policy"));
             }
-            let restored = ordinary_choice::restore(&row.choice, system, cx)?;
+            let restored = match ordinary_choice::restore(&row.choice, system, cx) {
+                Ok(choice) => choice,
+                Err(error) => return super::document_admission_error(error),
+            };
             let selected = match (&restored, schedules.get(keys[state])) {
                 (
                     LongRunPolicyChoice::Deterministic(crate::ProductAction::TerminalStutter),

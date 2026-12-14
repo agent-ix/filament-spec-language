@@ -85,5 +85,6 @@ mod undefined_draw_refutation;
 mod units;
 mod weighted_long_run_certificate;
 mod weighted_zero_pairs;
+mod weighted_terminal_policy;
 
 use fsl_replay::spine::default_accounting as units_default_accounting;

@@ -1503,6 +1503,15 @@ The checker SHALL resolve both under the checked model and compare them
 with the objective before accepting evidence. A display-name alias or
 another same-dimension UnitId SHALL NOT substitute for that identity.
 
+Ordinary source-transition policy choices SHALL use FR-181's closed typed
+`TransitionIdentity` object, including the complete operation URI and the
+shared typed reference encoding. The checker SHALL restore that URI against
+the checked subject before comparing an enabled scheduled identity; an
+unknown or ambiguous checked-subject URI SHALL NOT name a choice. An FR-725
+native `Identity` action array SHALL NOT be accepted as a second encoding
+for an ordinary source-transition row. FR-725's separately owned general
+and reset document codecs retain their native action bodies.
+
 - This profile SHALL retain the untimed finite one-initial/at-most-one-binding
   admission, complete original graph, canonical component ordering, strict
   transport and independent threshold checks. Workloads fully resolve their
