@@ -713,6 +713,9 @@ impl From<&ReplayRefusal> for InconclusiveCause {
             ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
                 crate::trace_refusal::ModelTraceRefusal::Identity(
                     fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+                )
+                | crate::trace_refusal::ModelTraceRefusal::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
                 ) => Self::ReplayRefusedAtLimit {
                     code: refusal.code(),
                     limit: Box::new(limit.clone()),
