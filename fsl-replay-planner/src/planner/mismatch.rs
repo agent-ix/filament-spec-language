@@ -633,7 +633,7 @@ mod mismatch_budget_tests {
         // by strength_implies or by the new decision core.
         let implies = [
             [true, false, false, false],
-            [true, true, false, false],
+            [false, true, false, false],
             [true, false, true, false],
             [true, true, true, true],
         ];

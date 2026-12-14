@@ -307,8 +307,8 @@ impl EnvSupplies {
     /// implies `needed` on `operation` under FSpec FR-380 "Fairness
     /// implication": the same operation, a `strong` supplied constraint
     /// implies a `weak` or `strong` one and a `weak` one only a `weak` one,
-    /// and the granularity is equal or the needed constraint is the `whole`
-    /// form of a supplied `each` constraint.
+    /// and the granularity is equal or a supplied `strong each` constraint
+    /// implies a needed `strong whole` or `weak whole` constraint.
     #[implements("FR-529-AC-3")]
     pub(crate) fn implies(&self, operation: &OperationRef, needed: &FairnessConstraint) -> bool {
         let Self::Fairness(premise) = self else {
@@ -326,7 +326,7 @@ impl EnvSupplies {
 /// FSpec FR-380 "Fairness implication", the kind and granularity half: a
 /// `strong` supplied constraint implies a `weak` or `strong` one and a `weak`
 /// one only a `weak` one, and the granularity is equal or the needed
-/// constraint is the `whole` form of a supplied `each` constraint. The
+/// constraint is the `whole` form of a supplied `strong each` constraint. The
 /// operation match is the caller's.
 #[implements("FR-529-AC-3", "FR-1030-AC-13")]
 pub(crate) fn strength_implies(
@@ -336,6 +336,7 @@ pub(crate) fn strength_implies(
     let kind_ok = supplied_kind == FairnessKind::Strong || needed_kind == FairnessKind::Weak;
     let granularity_ok = supplied_granularity == needed_granularity
         || (needed_granularity == FairnessGranularity::Whole
-            && supplied_granularity == FairnessGranularity::Each);
+            && supplied_granularity == FairnessGranularity::Each
+            && supplied_kind == FairnessKind::Strong);
     kind_ok && granularity_ok
 }

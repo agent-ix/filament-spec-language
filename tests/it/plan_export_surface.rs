@@ -4334,12 +4334,21 @@ fn weak_each_refinement_fairness_does_not_transfer_a_weak_whole_claim() {
     let result = transfer(&value, "EventuallyTwo");
     assert_eq!(result["slots"][0]["value"], "proved", "{value}");
     assert_eq!(result["slots"][1]["value"], "proved", "{value}");
-    assert_eq!(result["transfer"]["premise_form"], "stutter-closure", "{value}");
+    assert_eq!(
+        result["transfer"]["premise_form"], "stutter-closure",
+        "{value}"
+    );
     assert_eq!(result["value"], "inconclusive", "{value}");
-    assert_eq!(result["cause"]["type"], "transfer-not-preserving", "{value}");
+    assert_eq!(
+        result["cause"]["type"], "transfer-not-preserving",
+        "{value}"
+    );
     assert_eq!(result["cause"]["reason"], "fairness", "{value}");
     assert_eq!(result["cause"]["constraint"]["kind"], "weak", "{value}");
-    assert_eq!(result["cause"]["constraint"]["granularity"], "whole", "{value}");
+    assert_eq!(
+        result["cause"]["constraint"]["granularity"], "whole",
+        "{value}"
+    );
     assert_eq!(result["transfer"]["fairness"]["implied"], false, "{value}");
     assert_eq!(exit, 22, "{value}");
 }
