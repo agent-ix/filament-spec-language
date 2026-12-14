@@ -599,7 +599,7 @@ impl BarePackage<'_> {
     /// Returns the original fault when shared identity or type authority cannot
     /// be read; a model-local failure remains beside that model's declarations.
     #[implements("FR-940-AC-77")]
-    pub fn source_model_inputs(&self) -> Result<Vec<SourceModelInput>, SourceModelFault> {
+    pub(crate) fn source_model_inputs(&self) -> Result<Vec<SourceModelInput>, SourceModelFault> {
         ordinary(self.source_model_inputs_in(None))
     }
 

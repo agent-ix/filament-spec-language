@@ -216,13 +216,8 @@ impl<'a> InputPreparation<'a> {
     }
 
     /// The first original stop, including one retained behind a native marker.
-    pub fn first_stop(&self) -> Option<InputPreparationStop> {
+    pub(crate) fn first_stop(&self) -> Option<InputPreparationStop> {
         self.stopped
-    }
-
-    /// Move out the first original stop when the native operation unwinds.
-    pub fn take_stop(&mut self) -> Option<InputPreparationStop> {
-        self.stopped.take()
     }
 }
 

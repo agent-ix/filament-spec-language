@@ -86,6 +86,7 @@ impl BarePackage<'_> {
     /// Shared structural admission, the original native allowance and observing
     /// cancellation preserve their whole-request stop.
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
+    #[cfg(feature = "test-support")]
     pub fn task_product_inputs_for_occurrences<'a>(
         &'a self,
         model: &StateModel,
@@ -204,6 +205,7 @@ impl BarePackage<'_> {
     /// # Errors
     /// Returns the original global stop or first requested conversion refusal.
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
+    #[cfg(feature = "test-support")]
     pub fn task_product_input_for_claims(
         &self,
         model: &StateModel,
