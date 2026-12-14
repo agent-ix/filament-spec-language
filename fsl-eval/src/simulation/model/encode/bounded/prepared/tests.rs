@@ -309,3 +309,111 @@ fn a_warm_fragment_lookup_preserves_the_same_precharged_denial() {
     assert_eq!(fragments.borrow().0.len(), 1);
     assert_eq!(owner.emitted, 0);
 }
+
+struct CancelOnEmission<'a> {
+    base: Caller<'a>,
+    cancel: Cancel,
+    calls: usize,
+}
+
+impl Reservation for CancelOnEmission<'_> {
+    fn reserve(&mut self, _: usize) -> Result<(), ReservationDenied> {
+        // Ordinary physical permission has no declared result-byte quota.
+        Ok(())
+    }
+}
+impl IntegerDecimalBudget for CancelOnEmission<'_> {
+    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        self.base.work(units)
+    }
+}
+impl ModelKeyBudget for CancelOnEmission<'_> {
+    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
+        self.base.integer(value)
+    }
+}
+impl ModelKeyResultBudget for CancelOnEmission<'_> {
+    fn emitted_key_bytes(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        self.calls += 1;
+        let result = self
+            .base
+            .charge(Charge::new(ChargePoint::GraphResultRetain).results(bytes as u64));
+        if result.is_err() {
+            self.cancel.cancel(CancelCause::Deadline);
+        }
+        result
+    }
+}
+
+#[trace("FR-120-AC-42")]
+#[test]
+fn prepared_emitted_denial_keeps_the_real_first_stop_before_late_cancellation() {
+    fixture(|source, _| {
+        let state = &source.initial_base[0];
+        let cancel = Cancel::new();
+        let mut bounds = limits();
+        bounds.result_units = 0;
+        let mut meter = Meter::new(bounds).with_cancel(cancel.clone());
+        meter
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(5_u64)))
+            .unwrap();
+        let mut owner = CancelOnEmission {
+            base: caller(&mut meter),
+            cancel: cancel.clone(),
+            calls: 0,
+        };
+        let expected = source
+            .state_key_bytes_with_budget(state, IdentityLimits::default(), &mut owner, &cancel)
+            .unwrap();
+        let mut encoder = source
+            .state_key_encoder(IdentityLimits::default(), &mut owner, &cancel)
+            .unwrap();
+        assert_eq!(
+            encoder
+                .encode(state, ModelKeyPurpose::Temporary(&mut owner), &cancel)
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            owner.calls, 0,
+            "temporary preparation consumes no emitted grant"
+        );
+        assert!(owner.base.first.is_none());
+        let before = owner.base.meter.consumed(LimitKind::WorkUnits);
+        let result = encoder.encode(state, ModelKeyPurpose::Emitted(&mut owner), &cancel);
+        assert!(matches!(result, Err(ModelKeyError::Denied)), "{result:?}");
+        assert_eq!(owner.calls, 1, "stop at the first real final-output denial");
+        let stop = owner
+            .base
+            .first
+            .as_ref()
+            .expect("the original native meter stop");
+        assert_eq!(stop.limit_kind, LimitKind::ResultUnits);
+        assert_eq!((stop.limit, stop.consumed), (0, 0));
+        assert_eq!(stop.next_charge, Integer::from(1_u64));
+        assert_eq!(stop.charge_point, ChargePoint::GraphResultRetain);
+        assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
+        assert!(owner.base.meter.consumed(LimitKind::WorkUnits) > before);
+    });
+}
+
+#[trace("FR-120-AC-42")]
+#[test]
+fn prepared_ordered_writer_keeps_ordinary_semantic_post_action_cancellation() {
+    let cancel = Cancel::new();
+    let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
+    let mut owner = caller(&mut meter);
+    let scope = Scope::admitted(
+        IdentityLimits::default(),
+        AdmittedBudget::Existing(&mut owner),
+        &cancel,
+    );
+    let result = scope.canonical_preordered_using(OutputPurpose::Final, |_| {
+        cancel.cancel(CancelCause::Deadline);
+        Err(Error::Serialize("semantic contract failure".into()))
+    });
+    assert!(
+        matches!(result, Err(ModelKeyError::Cancelled(CancelCause::Deadline))),
+        "{result:?}"
+    );
+}
