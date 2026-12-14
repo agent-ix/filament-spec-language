@@ -54,7 +54,8 @@ route produced it.
 
 ## Inputs
 
-- A model unit: UTF-8 source in the grammar below, with its source identity.
+- A model unit: UTF-8 source in the grammar below, its source identity and
+  the authored locator from which its origin path is projected.
 - Optionally, the identity a package input supplies it under.
 
 ## Outputs
