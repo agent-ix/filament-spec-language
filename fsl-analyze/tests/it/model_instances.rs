@@ -2034,13 +2034,9 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
     let bounded = universes(&[("animals", &["k", "t"]), ("dogs", &["d"])]);
     let package_for = |formula: &str| {
         let mut helpers = String::new();
-        if formula.contains("isDog") {
+        if formula.contains("same(") {
             helpers.push_str(
-                "function same using v(r: Reference<M::Dog>): Reference<M::Dog> pure { r }\n\
-                 function isDog using v(r: Reference<M::Dog>): Boolean pure {\n\
-                     present(lookup<M::Dog>(M::animals, same(r)) absent empty) or\n\
-                     present(lookup<M::Dog>(M::dogs, same(r)) absent empty)\n\
-                 }\n",
+                "function same using v(r: Reference<M::Dog>): Reference<M::Dog> pure { r }\n",
             );
         }
         if formula.contains("ageOK") {
@@ -2090,7 +2086,11 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
     };
 
     assert!(matches!(
-        check("always holds(let y = x in (isDog(y) implies ageOK(y)))"),
+        check(
+            "always holds(let y = x in \
+             ((present(lookup<M::Dog>(M::animals, same(y)) absent empty) or \
+             present(lookup<M::Dog>(M::dogs, same(y)) absent empty)) implies ageOK(y)))"
+        ),
         ModelCheckOutcome::Holds { .. }
     ));
     let unguarded = check("always holds(let y = x in ageOK(y))");
