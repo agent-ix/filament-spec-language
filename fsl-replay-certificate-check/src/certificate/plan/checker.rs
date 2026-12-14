@@ -293,7 +293,7 @@ pub fn check_plan_certificate(
         .ok_or_else(|| invalid("checked plan length domain is out of range"))?;
     let scalar_limits = ledger.limits();
     let mut input = subject_simulation(subject);
-    input.meter = scalar_limits;
+    input.limits.meter = scalar_limits;
     let system = ModelSystem::over_model(input, model)
         .map_err(|failure| invalid(&format!("checker model admission failed: {failure}")))?
         .with_plan_ledger(ledger);
@@ -390,7 +390,9 @@ mod tests {
 
     use filament_exact::{Cancel, Rational, ScalarLimits};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
+    use fsl_eval::simulation::model::{
+        ExpansionLimits, ModelSimulationRequest, PopulationUniverse,
+    };
     use fsl_eval::simulation::TransitionSystem;
     use fsl_foundation::SourceIdentity;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -563,7 +565,6 @@ mod tests {
         let system = ModelSystem::new(ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(&package),
             packages: &packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &snapshots,
             initial: vec![DocumentRef {
                 authority: "test".to_owned(),
@@ -576,24 +577,27 @@ mod tests {
                 },
                 keys: vec!["c".to_owned()],
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: ScalarLimits {
+                    integer_bits: 1 << 20,
+                    decimal_digits: 1 << 20,
+                    scale_expansion: 1 << 20,
+                    text_input_bytes: 1 << 20,
+                    text_scalars: 1 << 20,
+                    normalized_scalars: 1 << 20,
+                    unit_edges: 1 << 20,
+                    value_occurrences: 1 << 20,
+                    work_units: 1 << 30,
+                    result_units: 1 << 30,
+                    projection_bytes: 1 << 30,
+                },
+                emit: fsl_package_base::EmitLimits::fixture(),
             },
-            meter: ScalarLimits {
-                integer_bits: 1 << 20,
-                decimal_digits: 1 << 20,
-                scale_expansion: 1 << 20,
-                text_input_bytes: 1 << 20,
-                text_scalars: 1 << 20,
-                normalized_scalars: 1 << 20,
-                unit_edges: 1 << 20,
-                value_occurrences: 1 << 20,
-                work_units: 1 << 30,
-                result_units: 1 << 30,
-                projection_bytes: 1 << 30,
-            },
-            emit: fsl_package_base::EmitLimits::fixture(),
         })
         .expect("the model system admits");
         let initial = system

@@ -736,9 +736,9 @@ fn adapter_exhaustion_preserves_incomplete_without_accepted_evidence() {
                 "paths" => request.limits.max_witness_paths = 0,
                 "states" => request.limits.model.limits.max_states = 0,
                 "transitions" => request.limits.model.limits.max_transitions = 0,
-                "work" => request.subject.simulation.meter.work_units = 0,
+                "work" => request.subject.simulation.limits.meter.work_units = 0,
                 "storage" => request.limits.document.storage_bytes = 0,
-                "expansion" => request.subject.simulation.expansion.max_candidates = 0,
+                "expansion" => request.subject.simulation.limits.expansion.max_candidates = 0,
                 _ => unreachable!(),
             }
             let record = {

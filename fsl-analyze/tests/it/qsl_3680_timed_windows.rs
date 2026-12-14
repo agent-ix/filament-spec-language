@@ -139,8 +139,8 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
     );
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: output_limits.accounting.work_units,
-            output_bytes: output_limits.emit.output_bytes,
+            work_units: output_limits.subject.meter.work_units,
+            output_bytes: output_limits.subject.emit.output_bytes,
         },
     );
     let record = fsl_analyze::analyze::analyze_items(

@@ -4181,12 +4181,7 @@ baseline	fsl-engine-protocol	enum	protocol_analysis::recording_input::Compensati
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ClaimReport::evaluation
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ClaimReport::refuted
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ClaimReport::steps
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::accounting
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::derived_target
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::emit
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::expansion
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::normalization
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::observation
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::replay
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayMaterialization::limits
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayMaterialization::model_subject_occurrence
@@ -7500,7 +7495,6 @@ baseline	fsl-export	method	evidence::outcome::EvidenceOutcome::into_document
 baseline	fsl-export	method	evidence::settle::SettleContext::new
 baseline	fsl-export	method	map::ClauseFact::new
 baseline	fsl-export	method	map::PopulationBound::new
-baseline	fsl-export	method	outcome::ComposedOutcome::into_parts
 baseline	fsl-export	method	outcome::CompositionDiagnostic::into_parts
 baseline	fsl-export	method	tools::EvidenceBudget::new
 baseline	fsl-export	method	tools::HostTools::lean_environment

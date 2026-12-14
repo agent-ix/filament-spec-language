@@ -121,16 +121,18 @@ impl ReplayDerivation {
         Some(ModelSimulationRequest {
             input: ModelCheckInput::source(package),
             packages: binding.packages,
-            normalization: self.limits.model,
             snapshots: binding.snapshots,
             initial: binding.initial,
             universes: binding.universes,
-            observation: fsl_semantics::model::observation::ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: DEFAULT_MODEL_MAX_CANDIDATES,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.model,
+                observation: fsl_semantics::model::observation::ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: DEFAULT_MODEL_MAX_CANDIDATES,
+                },
+                meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
+                emit: self.limits.package.emit(),
             },
-            meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
-            emit: self.limits.package.emit(),
         })
     }
 

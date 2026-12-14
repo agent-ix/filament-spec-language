@@ -273,7 +273,7 @@ impl Unit {
                     timed: None,
                     initial: vec![self.documents.initial.clone()],
                     universes: self.documents.universes(),
-                    expansion: subject.model.simulation.expansion,
+                    expansion: subject.model.simulation.limits.expansion,
                     stutter_closure: false,
                 },
                 protocol: "SB".to_owned(),

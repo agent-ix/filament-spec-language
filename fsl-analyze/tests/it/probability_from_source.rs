@@ -1771,6 +1771,7 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
     limited_after_search_start
         .subject
         .simulation
+        .limits
         .meter
         .work_units = search_completed.consumed.saturating_sub(1);
     reset_exact_work_checkpoints();
@@ -1820,7 +1821,7 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
     assert!(budgeted.probabilistic_counterexample.is_none());
 
     let mut no_work = many.request("Many", ModelCheckLimits::default());
-    no_work.subject.simulation.meter.work_units = 0;
+    no_work.subject.simulation.limits.meter.work_units = 0;
     let analysis_request = no_work;
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -2171,7 +2172,7 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
     let claims = format!("{DELIVERED}\n{EVENTUALLY}");
     let world = World::new(&prob_world::link(&claims));
     let subject = world.subject();
-    let scope = filament_exact::WorkScope::new(subject.simulation.meter);
+    let scope = filament_exact::WorkScope::new(subject.simulation.limits.meter);
     let system =
         ModelSystem::new_with_work_scope(subject.simulation, scope.clone(), &Cancel::new())
             .unwrap();
@@ -2212,7 +2213,7 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
             ProductRefusal,
         };
         let mut request = world.request("Eventually", ModelCheckLimits::default());
-        request.subject.simulation.meter.work_units = bound;
+        request.subject.simulation.limits.meter.work_units = bound;
         reset_product_construction_counts();
         let result = build_product(
             request,
@@ -2313,7 +2314,7 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
         );
     let one = World::new(&one_model);
     let request = one.subject().simulation;
-    let scope = filament_exact::WorkScope::new(request.meter);
+    let scope = filament_exact::WorkScope::new(request.limits.meter);
     ModelSystem::new_with_work_scope(request, scope.clone(), &Cancel::new())
         .expect("the first reward's vectors admit");
     let prefix = scope.consumed_work();
@@ -2324,7 +2325,7 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
     let source = charged_link_rewards(&unit(&claims));
     for bound in [0, prefix] {
         let mut subject = world.subject();
-        subject.simulation.meter.work_units = bound;
+        subject.simulation.limits.meter.work_units = bound;
         let raw_statistical = check_statistical(
             StatisticalRequest {
                 workers: 1,
@@ -2352,7 +2353,7 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
         assert_eq!(denied.limit, bound);
         assert_eq!(denied.consumed, bound);
         let mut request = world.request("Eventually", ModelCheckLimits::default());
-        request.subject.simulation.meter.work_units = bound;
+        request.subject.simulation.limits.meter.work_units = bound;
         let raw = fsl_analyze::exact_probabilistic::build_product(
             request,
             &Cancel::new(),
@@ -3074,8 +3075,8 @@ fn an_item_notes_each_witness_its_verdict_omits() {
         let settled = settle_statistical(
             outcome,
             SubjectLimits {
-                expansion: subject.simulation.expansion,
-                meter: &subject.simulation.meter,
+                expansion: subject.simulation.limits.expansion,
+                meter: &subject.simulation.limits.meter,
             },
         )
         .expect("the sampled outcome settles without a native construction failure");

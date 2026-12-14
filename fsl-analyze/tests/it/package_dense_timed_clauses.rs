@@ -187,8 +187,8 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             let equality_bytes = equality.to_bytes(&admitted).expect("equality bytes");
             let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
             let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-            limits.accounting = request.meter;
-            limits.emit = request.emit;
+            limits.subject.meter = request.limits.meter;
+            limits.subject.emit = request.limits.emit;
             let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
             let subject = PackageClauseSubject::new(
                 &input,
@@ -697,8 +697,8 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
             continue;
         }
         let atom = filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
-        let mut source_meter = Meter::new(request.meter);
-        let mut package_meter = Meter::new(request.meter);
+        let mut source_meter = Meter::new(request.limits.meter);
+        let mut package_meter = Meter::new(request.limits.meter);
         let expected = source_letters
             .atom(atom, &instances[0], &source_states[0], &mut source_meter)
             .expect("source atom");

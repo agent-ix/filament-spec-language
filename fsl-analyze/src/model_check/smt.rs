@@ -116,14 +116,10 @@ pub(crate) fn certificate_model_subject<'a>(
         simulation: fsl_eval::simulation::model::ModelSimulationRequest {
             input,
             packages: subject.binding.packages,
-            normalization: subject.limits.normalization,
             snapshots: subject.binding.snapshots,
             initial: subject.binding.initial.clone(),
             universes: subject.binding.universes.clone(),
-            observation: subject.limits.observation,
-            expansion: subject.limits.expansion,
-            meter: subject.limits.meter,
-            emit: subject.limits.emit,
+            limits: subject.limits,
         },
         proof_bounds: subject.proof_bounds.clone(),
     }

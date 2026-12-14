@@ -569,7 +569,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     };
     let engines = Engines::fsl().expect("the manifests register");
     let mut limited = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limited.accounting.work_units = 0;
+    limited.subject.meter.work_units = 0;
     let stopped = analyze(&package, &request, &engines, &limited, &Cancel::new())
         .expect("the bounded value request admits")
         .into_value();
@@ -701,10 +701,8 @@ fn omitted_optional_statistical_settings_equal_the_explicit_defaults() {
     };
     form.max_witnesses = None;
     form.timed_sampling = None;
-    let limits = AnalyzeLimits {
-        accounting: prob_world::UNLIMITED,
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-    };
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    limits.subject.meter = prob_world::UNLIMITED;
     let engines = Engines::fsl().expect("the manifests register");
     let serve = |item| {
         provider::run(

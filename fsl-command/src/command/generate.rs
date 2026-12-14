@@ -405,7 +405,7 @@ impl GeneratePackageInputs {
                 fsl_eval::simulation::model::PackageModelInput::of(
                     &bare,
                     &self.package_input,
-                    self.limits.normalization,
+                    self.limits.subject.normalization,
                 )
                 .map_err(|error| GeneratePackageItemError::ModelInputRefused {
                     row_index,

@@ -109,7 +109,7 @@ impl<'a> Prepared<'a> {
     #[implements("FR-120-AC-33")]
     pub fn new(world: &'a World, max_candidates: u64) -> Result<Self, AxisError> {
         let mut request = world.simulation();
-        request.expansion.max_candidates = max_candidates;
+        request.limits.expansion.max_candidates = max_candidates;
         let system = ModelSystem::new(request).map_err(|error| fail("system", error))?;
         let initial = system
             .try_initial()

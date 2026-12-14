@@ -374,7 +374,6 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
         checked.package(),
         ProbabilitySubjectInput {
             packages: &packages,
-            normalization: stages.model,
             snapshots: &snapshots,
             initial: vec![document],
             universes: vec![PopulationUniverse {
@@ -384,12 +383,15 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
                 },
                 keys: vec!["m".to_owned()],
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 100_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: stages.model,
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 100_000,
+                },
+                meter: fsl_replay::AccountingLimits::default().0,
+                emit: stages.package.emit(),
             },
-            meter: fsl_replay::AccountingLimits::default().0,
-            emit: stages.package.emit(),
         },
         &Cancel::new(),
     )

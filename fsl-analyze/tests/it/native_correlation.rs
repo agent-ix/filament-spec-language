@@ -1100,7 +1100,7 @@ fn replay_both(
             stutter_closure: false,
             initial: subject.model.simulation.initial.clone(),
             universes: subject.model.simulation.universes.clone(),
-            expansion: subject.model.simulation.expansion,
+            expansion: subject.model.simulation.limits.expansion,
         },
         protocol: subject.protocol.clone(),
         over: subject.over.clone(),

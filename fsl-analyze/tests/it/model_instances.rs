@@ -239,18 +239,20 @@ impl World {
     ) -> ModelSubject<'w> {
         ModelSubject {
             simulation: ModelSimulationRequest {
-                emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(package),
                 packages: &self.documents.packages,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes,
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    meter: UNLIMITED,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter: UNLIMITED,
             },
             proof_bounds: Vec::new(),
         }

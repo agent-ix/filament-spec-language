@@ -2030,18 +2030,22 @@ pub(crate) fn package_global_behavior_item<'a>(
                 // when it selects a protocol subject, else the run's
                 // `expansion.max_candidates`, so both routes record one value.
                 let max_candidates = selected_protocol
-                    .map_or(limits.expansion.max_candidates, |_| temporal.max_candidates);
+                    .map_or(limits.subject.expansion.max_candidates, |_| {
+                        temporal.max_candidates
+                    });
                 let simulation = fsl_eval::simulation::model::ModelSimulationRequest {
                     input: input.clone(),
                     packages: binding.packages,
-                    normalization: limits.normalization,
                     snapshots: binding.snapshots,
                     initial: binding.initial.clone(),
                     universes: binding.universes.clone(),
-                    observation: limits.observation,
-                    expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
-                    meter: limits.accounting,
-                    emit: limits.emit,
+                    limits: fsl_eval::simulation::model::SubjectRunLimits {
+                        normalization: limits.subject.normalization,
+                        observation: limits.subject.observation,
+                        expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
+                        meter: limits.subject.meter,
+                        emit: limits.subject.emit,
+                    },
                 };
                 let model = match fsl_eval::simulation::model::ModelSystem::new(simulation) {
                     Ok(model) => model,
@@ -2576,14 +2580,16 @@ fn package_subject<'a>(
             simulation: fsl_eval::simulation::model::ModelSimulationRequest {
                 input: input.clone(),
                 packages: binding.packages,
-                normalization: limits.normalization,
                 snapshots: binding.snapshots,
                 initial: binding.initial.clone(),
                 universes: binding.universes.clone(),
-                observation: limits.observation,
-                expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
-                meter: limits.accounting,
-                emit: limits.emit,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: limits.subject.normalization,
+                    observation: limits.subject.observation,
+                    expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates },
+                    meter: limits.subject.meter,
+                    emit: limits.subject.emit,
+                },
             },
             proof_bounds: Vec::new(),
         },
@@ -2921,7 +2927,13 @@ fn every_behavior_result(
     crate::analyze::accounting::update(accounting, |record| {
         record.set_limit(
             "max_candidates",
-            request.subject.model.simulation.expansion.max_candidates,
+            request
+                .subject
+                .model
+                .simulation
+                .limits
+                .expansion
+                .max_candidates,
         )?;
         record.set_limit(
             "max_states",

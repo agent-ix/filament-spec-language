@@ -161,19 +161,21 @@ fn with_models(input: Input, mut run: impl FnMut(&str, ModelSystem<'_>)) {
                     let model = ModelSystem::new_for_initial_domain(ModelSimulationRequest {
                         input: system.model.input().clone(),
                         packages: &packages,
-                        normalization: ModelNormalizationLimits::default(),
                         snapshots: &documents,
                         initial: Vec::new(),
                         universes: vec![PopulationUniverse {
                             population,
                             keys: vec!["c1".to_owned(), "c2".to_owned()],
                         }],
-                        observation: ObservationLimits::default(),
-                        expansion: ExpansionLimits {
-                            max_candidates: 10_000,
+                        limits: crate::simulation::model::SubjectRunLimits {
+                            normalization: ModelNormalizationLimits::default(),
+                            observation: ObservationLimits::default(),
+                            expansion: ExpansionLimits {
+                                max_candidates: 10_000,
+                            },
+                            meter: LIMITS,
+                            emit: fsl_package::EmitLimits::fixture(),
                         },
-                        meter: LIMITS,
-                        emit: fsl_package::EmitLimits::fixture(),
                     })
                     .expect("original complete finite product constructor");
                     run(route, model);

@@ -102,19 +102,21 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     let request = ModelSimulationRequest {
         input: ModelCheckInput::source(&source),
         packages: &models,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: vec![initial],
         universes: vec![PopulationUniverse {
             population: population.clone(),
             keys: vec!["c1".to_owned(), "c2".to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100,
+        limits: crate::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100,
+            },
+            meter: LIMITS,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: LIMITS,
-        emit: fsl_package::EmitLimits::fixture(),
     };
     let original_source =
         ModelSystem::new(request.clone()).expect("actual original source initial reader");

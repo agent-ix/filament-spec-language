@@ -886,7 +886,7 @@ fn decide<O: RealizabilityOperations>(
         ));
     }
     let budget = request.budget;
-    let meter = request.subject.model.simulation.meter;
+    let meter = request.subject.model.simulation.limits.meter;
     let admitted = admit(operations, package, &request)?;
     let key = admitted.key.clone();
     Ok(result(
@@ -1006,7 +1006,7 @@ pub fn replay_strategy<O: RealizabilityOperations>(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, OperationsRefusal<O>> {
     let budget = request.budget;
-    let meter = request.subject.model.simulation.meter;
+    let meter = request.subject.model.simulation.limits.meter;
     let admitted = admit(operations, package, &request)?;
     let key = admitted.key.clone();
     let settled = match admitted.system {

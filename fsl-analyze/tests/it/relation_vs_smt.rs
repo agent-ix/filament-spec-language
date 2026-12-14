@@ -35,19 +35,21 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
         simulation: ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(&package),
             packages: &packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &snapshots,
             initial,
             universes: vec![PopulationUniverse {
                 population: hyper_world::key("vaults"),
                 keys: vec!["v".to_owned()],
             }],
-            observation: fsl_semantics::model::observation::ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: fsl_semantics::model::observation::ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: UNLIMITED,
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            meter: UNLIMITED,
-            emit: fsl_package::EmitLimits::fixture(),
         },
         proof_bounds: Vec::new(),
     };
