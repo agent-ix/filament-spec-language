@@ -4984,6 +4984,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// The package's state clauses by kind, each kind in ascending name order.
+    #[implements("FR-893-AC-6")]
     fn clauses_of(entries: &[StateClauseEntry]) -> Result<Clauses, AdmissionFailure> {
         let mut clauses = Clauses::default();
         let mut precondition_ids = BTreeSet::new();

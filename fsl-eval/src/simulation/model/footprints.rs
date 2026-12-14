@@ -806,6 +806,7 @@ impl<'a> ModelSystem<'a> {
     /// ST-16 and ST-17 observe membership and preconditions before trying
     /// any post-state. The original derivation resolves these against the
     /// operation and receiver. No part of its model frame is written.
+    #[implements("FR-893-AC-6")]
     pub(crate) fn dispatch_footprint<E>(
         &self,
         derive: impl FnOnce(&Arc<BTreeSet<NodeKey>>) -> Result<Footprint, E>,
