@@ -62,7 +62,12 @@ limits and `&Cancel`
 ([FR-275](FR-275-take-a-typed-request-limits-and-cancel-on-every-lifecycle-operation.md)).
 Package and node inputs carry checked package authority. An outcome, trace,
 counterexample or graph input carries the producing operation's typed value;
-serialized JSON and rendered text do not establish that authority.
+serialized JSON and rendered text do not establish that authority. A
+`view-request/1` document therefore binds only a package or node subject; a
+well-formed document naming an outcome, counterexample, trace or state-graph
+view refuses `inspection_refused` with cause `incompatible-selection`, naming
+the view. A result kind is queried through its typed `QuerySubject` variant
+([FR-1068](FR-1068-evaluate-a-view-request-through-fsl-inspect-query-view.md)).
 
 The inspect limits value SHALL include `InspectLimits.max_view_entries`, with
 the default FR-255 publishes for `inspect.max_view_entries`. Each selected
@@ -184,7 +189,10 @@ contract in [FR-298](FR-298-render-outcomes-and-views-from-typed-values.md).
 
 The CLI serves none of the six views. No `fsl` verb or option writes a `View`,
 selects one of the six, or takes a node selector. A library caller reaches
-`inspect` (FSpec FR-300, ADR-029 LC-1). The CLI verb `inspect` takes
+`inspect` (FSpec FR-300, ADR-029 LC-1), and reaches FSpec FR-304's query
+through the library route `fsl_inspect::query_view`
+([FR-1068](FR-1068-evaluate-a-view-request-through-fsl-inspect-query-view.md)).
+The CLI verb `inspect` takes
 `--handoff <directory>` and reports the handoff verification of
 [FR-665](FR-665-write-and-verify-a-checked-package-handoff-through-the-command.md),
 whose document carries no view. The driver's requirement for that verb
