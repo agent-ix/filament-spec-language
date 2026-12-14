@@ -265,7 +265,12 @@ fn small_protocol_admission_and_input_keep_the_same_original_native_allowance() 
         let supply = supplied.supply().expect("original authenticated supply");
         let identity_bytes = supply.identities.to_bytes(package).unwrap();
         let equality_bytes = supply.equality.unwrap().to_bytes(package).unwrap();
-        let limits = fsl_package::V2ReadLimits::fixture();
+        // FR-255 defines measured need with ample allowances. This caller is
+        // diagnostic; the original package acceptance requests keep defaults.
+        let limits = fsl_package::V2ReadLimits {
+            work: u64::MAX,
+            ..fsl_package::V2ReadLimits::fixture()
+        };
         let mut original = limits.native_join_budget();
         prior(&mut original);
         let admitted = fsl_package::admit_checked_package_with_budget(
@@ -292,6 +297,10 @@ fn small_protocol_admission_and_input_keep_the_same_original_native_allowance() 
             )
             .expect("the original supply join is funded");
         let joined = original.consumed();
+        eprintln!(
+            "small protocol native prefix: strict={}, identity_file={}, joined={}, storage={}, prior_work=7",
+            read.work, files.work, joined.work, joined.storage
+        );
         let input = fsl_eval::simulation::model::PackageModelInput::of_item_inputs_cancellable(
             &bare,
             None,
