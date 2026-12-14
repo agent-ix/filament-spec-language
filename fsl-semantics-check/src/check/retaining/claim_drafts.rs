@@ -9,6 +9,7 @@ use super::environment::{AdmittedTaskSets, Declarations, Environment};
 use super::functions::Functions;
 use super::protocols::{GatedClauses, Protocols};
 use super::{Budget, CheckRun};
+use crate::check::assemble::task_set_owner;
 use filament_semantic_value::quantity::UnitTable;
 
 /// What the claim families checked to.
@@ -447,11 +448,7 @@ fn check_declared(
     // resolved, typed and recorded; FR-186: a `probabilistic` claim,
     // resolved, typed and recorded with its obligation identity.
     let task_set_owners: Vec<_> = (0..unit.task_set_forms.len())
-        .map(|index| {
-            unit.source_owners
-                .get(&format!("task_set {index}"))
-                .cloned()
-        })
+        .map(|index| unit.source_owners.get(&task_set_owner(index)).cloned())
         .collect();
     let declaration_owners: Vec<_> = (0..unit.probabilistic.len())
         .map(|index| {
@@ -522,10 +519,17 @@ fn check_declared(
             &probabilistic_input,
             &mut task_sets,
         ));
-        refusals.extend(causes.into_iter().map(|cause| SemanticCheckRefusal {
-            location: root(Origin::Expression),
-            cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
-        }));
+        // Each located in the unit that declares it (QSL-4663).
+        refusals.extend(
+            causes
+                .into_iter()
+                .map(|(index, cause)| SemanticCheckRefusal {
+                    location: root(Origin::TypeDeclaration {
+                        name: task_set_owner(index),
+                    }),
+                    cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
+                }),
+        );
     }
     Declared {
         probabilistic_model,

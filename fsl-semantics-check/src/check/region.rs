@@ -153,8 +153,9 @@ fn resolve<'s, 'd>(
 }
 
 /// The unit `origin` was read from: a function's recorded source, the unit
-/// that owns a state clause or declared name, or that declares the `verify`
-/// plan or `synthesis` a site key names, else the primary unit. `None` for
+/// that owns a state clause, declared name or source-owner key, or that
+/// declares the `verify` plan, `synthesis` or `refinement` a site key names,
+/// else the primary unit. `None` for
 /// a function recorded with no source.
 #[implements("FR-096-AC-1")]
 fn origin_source<'d>(document: &Document<'d>, origin: &Origin) -> Option<&'d RawSourceRef> {
@@ -172,6 +173,7 @@ fn origin_source<'d>(document: &Document<'d>, origin: &Origin) -> Option<&'d Raw
                 nominal_declaration_name(name)
                     .or_else(|| super::verification_plan_site_declaration(name))
                     .or_else(|| super::lowering::synthesis_owner_declaration(name))
+                    .or_else(|| super::refinement_origin_declaration(name))
                     .and_then(|declaration| owners.get(declaration))
             })
             .unwrap_or(document.source),
