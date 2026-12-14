@@ -209,25 +209,44 @@ fn guard_families_reader_preserves_authored_scopes_and_refusals() {
 #[trace("FR-940-AC-80")]
 fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
-    let wire = read_fixture(&directory.join("positive-guard-families.json"));
-    let Read::Verified { admitted, .. } = read_raw(&wire) else {
-        panic!("witness admits")
-    };
+    let base = read_fixture(&directory.join("positive-guard-families.json"));
+    let vectors = read_fixture(
+        &directory
+            .parent()
+            .unwrap()
+            .join("guard-family-vectors.json"),
+    );
     let state = fsl_semantics::model::state::StateModel::from_views(
         Vec::new(),
         &filament_semantic_value::declaration::TypeEnvironment::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     );
-    let failure = crate::BarePackage::new(&admitted)
-        .direct_dense_tables(&state)
-        .unwrap_err();
-    assert_eq!(
-        failure,
-        crate::BareTimedModelFailure::GuardFamilies(
-            admitted.resolved_graph().nodes[94].node_id.clone()
-        )
-    );
-    assert!(failure.to_string().contains("timed guard families"));
+    let mut checked = 0;
+    for case in vectors["reader_cases"].as_array().unwrap() {
+        if case["expected"] != "admitted" {
+            continue;
+        }
+        let mut wire = base.clone();
+        apply_json_patch(&mut wire, &case["patch"]);
+        let outcome = read_raw(&wire);
+        let Read::Verified { admitted, .. } = outcome else {
+            panic!("{}: {outcome:?}", case["id"])
+        };
+        let failure = crate::BarePackage::new(&admitted)
+            .direct_dense_tables(&state)
+            .unwrap_err();
+        assert_eq!(
+            failure,
+            crate::BareTimedModelFailure::GuardFamilies(
+                admitted.resolved_graph().nodes[94].node_id.clone()
+            ),
+            "{}",
+            case["id"]
+        );
+        assert!(failure.to_string().contains("timed guard families"));
+        checked += 1;
+    }
+    assert_eq!(checked, 10);
 }
 
 #[test]

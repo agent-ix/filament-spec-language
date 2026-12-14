@@ -16,11 +16,12 @@ mod tests {
         let failure = fsl_package::BarePackage::new(&admitted)
             .direct_dense_tables(&model)
             .unwrap_err();
-        let pending = super::super::pending_timed_model(failure);
+        let pending = super::pending_timed_model(failure);
         let super::super::PendingPackageForm::Form { form, node } = pending else {
             panic!("family-specific pending result")
         };
         assert_eq!(form.name(), "timed-guard-families");
+        assert_eq!(form, fsl_package::UnreadModelForm::TimedGuardFamilies);
         assert_eq!(node, admitted.resolved_graph().nodes[94].node_id);
     }
 

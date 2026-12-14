@@ -540,6 +540,7 @@ impl TimedModelNodes {
 
     /// Reconstruct typed models from generated wire nodes in this crate's
     /// round-trip conformance tests.
+    #[cfg(test)]
     #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-11")]
     pub(crate) fn from_nodes(
         wire_nodes: &[CheckedSemanticNodeV2],
