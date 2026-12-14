@@ -218,7 +218,7 @@ name = "fsl-command"
 layer = "command"
 core = false
 # QSL-4180: the command layer calls the stage APIs in DAG order; the ratified
-# edges (filament-eval, fsl-eval, fsl-forms, fsl-inspect,
+# edges (filament-eval, fsl-eval, fsl-forms, fsl-inspect, fsl-jit (QSL-4482),
 # fsl-package, fsl-route, fsl-source) are named in ADR-011 section 6.1, command row.
 # `filament-checked` is covered by the FR-400 owner rule above.
 normal = [
@@ -236,6 +236,7 @@ normal = [
     "fsl-forms",
     "fsl-foundation",
     "fsl-inspect",
+    "fsl-jit",
     "fsl-package",
     "fsl-package-base",
     "fsl-replay",

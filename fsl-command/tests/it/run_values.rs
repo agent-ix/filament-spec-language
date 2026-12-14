@@ -55,7 +55,7 @@ fn run_fixture(function: &str, arguments: Value) -> Output {
     run_file(&directory.path().join("request.json"))
 }
 
-fn write_request(directory: &Path, function: &str, arguments: Value) {
+pub(super) fn write_request(directory: &Path, function: &str, arguments: Value) {
     std::fs::write(directory.join("program.native"), IDENTITY_FIXTURE).unwrap();
     let request = json!({"format":"native-run/1","request":{
         "models":[],

@@ -37,7 +37,7 @@ use ix_trace_rs::implements;
 
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
 use crate::prepared::fault;
-use fsl_eval::execution::coverage::{first_outside_body, OutsideCoverage as Outside};
+use fsl_eval::execution::coverage::{first_outside_body_with_calls, OutsideCoverage as Outside};
 use fsl_eval::value::collections::Shape as IterationShape;
 
 /// Deepest expression this backend translates. Translation recurses on the
@@ -388,7 +388,16 @@ fn contains_call(root: CheckedNode<'_>) -> bool {
 enum State {
     Declared(FuncId, Ty),
     Done(FuncId, Ty),
-    Unsupported,
+    // A caller reports its own call site. Selecting this function later
+    // must still report the original construct and its precise location.
+    Unsupported(Box<Outside>),
+}
+
+/// Calls before the first independent failure, in clause-node order. A
+/// failure is independent when it comes from this body or a settled callee.
+struct RecursiveSites<'a> {
+    peers: Vec<(usize, CheckedNode<'a>)>,
+    direct: bool,
 }
 
 struct FunctionCompileFrame<'a> {
@@ -399,6 +408,7 @@ struct FunctionCompileFrame<'a> {
     body: CheckedNode<'a>,
     calls: Vec<(usize, CheckedNode<'a>)>,
     next_call: usize,
+    local_failure: Option<Outside>,
 }
 
 #[derive(Clone, Copy)]
@@ -558,41 +568,35 @@ impl<'a, 'm> Compiler<'a, 'm> {
         Ok(id)
     }
 
-    /// Translate a state clause body with no bound inputs. Clause callers only
-    /// use this route after coverage analysis proves that the implicit `self`
-    /// and all other clause bindings are absent from the expression.
+    /// Check and translate a state clause body in the same order as a function.
+    #[implements("FR-560-AC-3")]
     pub(crate) fn clause_entry(
         &mut self,
         index: usize,
         parameters: &[Option<Ty>],
         body: CheckedNode<'_>,
     ) -> Result<Translated, Failure> {
+        let mut calls = Vec::new();
+        let local_failure = first_outside_body_with_calls(
+            self.graph.checked(),
+            &[],
+            body,
+            self.coverage,
+            |callee, site| calls.push((callee, site)),
+        )
+        .map_err(PrepareFailure::Fault)?;
         self.ensure_identity_continuation()?;
-        let mut pending = vec![body];
-        while let Some(node) = pending.pop() {
-            if let NodeKind::Call {
-                function: callee, ..
-            } = node.kind()
-            {
-                match self.function(*callee) {
-                    Ok(_) => {}
-                    Err(Failure::Unsupported(_)) => {
-                        let key = self
-                            .graph
-                            .checked()
-                            .node_key(node)
-                            .ok_or_else(|| fault("jit-call-site-has-node-key"))?;
-                        return Err(Failure::Unsupported(Outside {
-                            construct: filament_eval::UntranslatableConstruct::Operation(
-                                key.clone(),
-                            ),
-                            location: node.location().clone(),
-                        }));
-                    }
-                    Err(other) => return Err(other),
+        for (callee, site) in calls {
+            match self.function(callee) {
+                Ok(_) => {}
+                Err(Failure::Unsupported(_)) => {
+                    return Err(Failure::Unsupported(self.unsupported_call(site)?));
                 }
+                Err(other) => return Err(other),
             }
-            pending.extend(node.children().into_iter().rev());
+        }
+        if let Some(outside) = local_failure {
+            return Err(Failure::Unsupported(outside));
         }
         let (block, ty) = self.build(index, parameters, body)?;
         self.entry_for(index, block, ty, false)
@@ -667,96 +671,164 @@ impl<'a, 'm> Compiler<'a, 'm> {
 
     /// Translate the function at `index` (once) after the functions it calls.
     #[implements("FR-1056-AC-2")]
-    #[implements("FR-560-AC-2")]
+    #[implements("FR-560-AC-2", "FR-560-AC-3")]
     fn function(&mut self, index: usize) -> Result<(FuncId, Ty), Failure> {
         match self.state.get(&index) {
-            Some(State::Declared(id, ty)) | Some(State::Done(id, ty)) => {
-                return Ok((*id, *ty));
-            }
-            Some(State::Unsupported) => return Err(self.placeholder(index)),
+            Some(State::Done(id, ty)) => return Ok((*id, *ty)),
+            Some(State::Declared(..)) => return Err(fault("jit-function-compile-completed").into()),
+            Some(State::Unsupported(cause)) => return Err(Failure::Unsupported((**cause).clone())),
             None => self.ensure_recursive_groups(index)?,
         }
-        let Some(first) = self.prepare_function(index)? else {
-            return Err(self.placeholder(index));
-        };
+        let first = self.prepare_function(index)?;
         let mut stack = vec![first];
-        while let Some(action) = stack.last().map(|frame| {
-            if let Some((callee, site)) = frame.calls.get(frame.next_call) {
-                (frame.index, Some((*callee, *site)))
-            } else {
-                (frame.index, None)
-            }
-        }) {
-            let (current, next_call) = action;
-            if let Some((callee, site)) = next_call {
+        // Settle each recursive component before returning to a caller outside
+        // it. A declared back edge cannot yet tell us which site to report.
+        let mut provisional = HashMap::<usize, HashMap<usize, RecursiveSites<'a>>>::new();
+        while let Some(frame) = stack.last_mut() {
+            if let Some(&(callee, site)) = frame.calls.get(frame.next_call) {
                 match self.state.get(&callee) {
                     Some(State::Declared(..) | State::Done(..)) => {
-                        if let Some(frame) = stack.last_mut() {
+                        frame.next_call += 1;
+                        continue;
+                    }
+                    Some(State::Unsupported(_)) => {
+                        // Continue past an unsettled peer to find this member's
+                        // independent failure, if any. Other members may need it.
+                        if self
+                            .recursive_group
+                            .get(&frame.index)
+                            .and_then(|group| provisional.get(group))
+                            .is_some_and(|members| members.contains_key(&callee))
+                        {
                             frame.next_call += 1;
+                            continue;
                         }
+                        frame.local_failure = Some(self.unsupported_call(site)?);
                     }
-                    Some(State::Unsupported) => {
-                        let outside = self.unsupported_call(site)?;
-                        let Some(frame) = stack.pop() else {
-                            return Err(fault("jit-function-compile-stack-present").into());
-                        };
-                        self.define_stub(
-                            frame.id,
-                            self.recursive_group.contains_key(&frame.index),
-                        )?;
-                        self.state.insert(frame.index, State::Unsupported);
-                        if current == index {
-                            return Err(Failure::Unsupported(outside));
+                    None => {
+                        match self.prepare_function(callee) {
+                            Ok(frame) => stack.push(frame),
+                            Err(Failure::Unsupported(_)) => {}
+                            Err(other) => return Err(other),
                         }
+                        continue;
                     }
-                    None => match self.prepare_function(callee) {
-                        Ok(Some(frame)) => stack.push(frame),
-                        Ok(None) => {}
-                        Err(Failure::Unsupported(_)) => {}
-                        Err(other) => return Err(other),
-                    },
                 }
-            } else {
-                let Some(frame) = stack.pop() else {
-                    return Err(fault("jit-function-compile-stack-present").into());
-                };
-                let recursive = self.recursive_group.contains_key(&frame.index);
-                match self.build_declared(
+            }
+            let Some(frame) = stack.pop() else {
+                return Err(fault("jit-function-compile-stack-present").into());
+            };
+            let group = self.recursive_group.get(&frame.index).copied();
+            let recursive = group.is_some();
+            let mut peers = frame.calls;
+            peers.truncate(frame.next_call);
+            peers.retain(|(target, _)| {
+                recursive
+                    && *target != frame.index
+                    && self.recursive_group.get(target) == group.as_ref()
+            });
+            let blocked = peers
+                .iter()
+                .find(|(target, _)| matches!(self.state.get(target), Some(State::Unsupported(_))));
+            let direct = frame.local_failure.is_some() || blocked.is_none();
+            let result = match (frame.local_failure, blocked) {
+                (Some(outside), _) => Err(Failure::Unsupported(outside)),
+                (None, Some((_, site))) => Err(Failure::Unsupported(self.unsupported_call(*site)?)),
+                (None, None) => self.build_declared(
                     frame.index,
                     frame.id,
                     &frame.parameters,
                     frame.body,
                     recursive,
-                ) {
-                    // A function outside a recursive group is built after its
-                    // callees and called only once built, so the type its body
-                    // emitted is the one callers see. A recursive-group member
-                    // is called while still declared, so its body must emit
-                    // exactly the declared type.
-                    Ok(result_ty) if !recursive || result_ty == frame.result_ty => {
-                        self.state
-                            .insert(frame.index, State::Done(frame.id, result_ty));
+                ),
+            };
+            let failed = result.is_err();
+            match result {
+                // Only recursive calls can use a declaration before emission.
+                // They must see exactly the result type that was declared.
+                Ok(ty) if !recursive || ty == frame.result_ty => {
+                    self.state.insert(frame.index, State::Done(frame.id, ty));
+                }
+                Ok(_) => return Err(fault("jit-function-result-type-matches").into()),
+                Err(Failure::Unsupported(outside)) => {
+                    self.define_stub(frame.id, recursive)?;
+                    self.remember_unsupported(frame.index, outside);
+                }
+                Err(other) => return Err(other),
+            }
+            if let Some(group) = group {
+                let members = provisional.entry(group).or_default();
+                members.insert(
+                    frame.index,
+                    RecursiveSites {
+                        peers,
+                        direct: failed && direct,
+                    },
+                );
+                if stack
+                    .last()
+                    .and_then(|parent| self.recursive_group.get(&parent.index))
+                    != Some(&group)
+                {
+                    if failed {
+                        self.settle_recursive_failures(members)?;
                     }
-                    Ok(_) => return Err(fault("jit-function-result-type-matches").into()),
-                    Err(Failure::Unsupported(outside)) => {
-                        self.define_stub(
-                            frame.id,
-                            self.recursive_group.contains_key(&frame.index),
-                        )?;
-                        self.state.insert(frame.index, State::Unsupported);
-                        if frame.index == index {
-                            return Err(Failure::Unsupported(outside));
-                        }
-                    }
-                    Err(other) => return Err(other),
+                    provisional.remove(&group);
                 }
             }
         }
         match self.state.get(&index) {
             Some(State::Done(id, ty)) => Ok((*id, *ty)),
-            Some(State::Unsupported) => Err(self.placeholder(index)),
+            Some(State::Unsupported(cause)) => Err(Failure::Unsupported((**cause).clone())),
             Some(State::Declared(..)) | None => Err(fault("jit-function-compile-completed").into()),
         }
+    }
+
+    /// A peer call is a failure site only if the peer reaches an independent
+    /// failure without returning through this caller. Otherwise a cycle would
+    /// obscure its sole direct cause. Walk the ordered prefix iteratively and
+    /// share the visited set across all candidate calls of each member.
+    #[implements("FR-560-AC-3")]
+    fn settle_recursive_failures(
+        &mut self,
+        members: &HashMap<usize, RecursiveSites<'a>>,
+    ) -> Result<(), Failure> {
+        for (&caller, sites) in members {
+            // A member with just one possible dependency and no local cause
+            // must fail there. Keep long simple cycles linear.
+            if let (false, [(_, site)]) = (sites.direct, sites.peers.as_slice()) {
+                let cause = self.unsupported_call(*site)?;
+                self.remember_unsupported(caller, cause);
+                continue;
+            }
+            let mut visited = HashSet::from([caller]);
+            let mut pending = Vec::new();
+            let mut first = None;
+            'calls: for &(target, site) in &sites.peers {
+                pending.push(target);
+                while let Some(index) = pending.pop() {
+                    self.meter.charge_node()?;
+                    if !visited.insert(index) {
+                        continue;
+                    }
+                    let peer = members
+                        .get(&index)
+                        .ok_or_else(|| fault("jit-recursive-member-present"))?;
+                    if peer.direct {
+                        first = Some(site);
+                        break 'calls;
+                    }
+                    pending.extend(peer.peers.iter().map(|(callee, _)| *callee));
+                }
+            }
+            if let Some(site) = first {
+                let cause = self.unsupported_call(site)?;
+                self.remember_unsupported(caller, cause);
+            } else if !sites.direct {
+                return Err(fault("jit-recursive-failure-has-cause").into());
+            }
+        }
+        Ok(())
     }
 
     #[implements("FR-1056-AC-2")]
@@ -861,10 +933,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
         Ok(())
     }
 
-    fn prepare_function(
-        &mut self,
-        index: usize,
-    ) -> Result<Option<FunctionCompileFrame<'a>>, Failure> {
+    #[implements("FR-560-AC-3")]
+    fn prepare_function(&mut self, index: usize) -> Result<FunctionCompileFrame<'a>, Failure> {
         let graph = self.graph;
         let (Some(function), Some(identity)) = (
             graph.checked().functions().function_state(index),
@@ -873,19 +943,21 @@ impl<'a, 'm> Compiler<'a, 'm> {
             return Err(fault("jit-function-index").into());
         };
         let Some(callable) = graph.checked().functions().callable_by_identity(&identity) else {
-            self.state.insert(index, State::Unsupported);
-            return Ok(None);
+            return Err(self.remember_unsupported(index, untranslated(function.body())));
         };
-        let outside = first_outside_body(
+        let mut calls = Vec::new();
+        let local_failure = first_outside_body_with_calls(
             graph.checked(),
             callable.parameters(),
             function.body(),
             self.coverage,
+            |callee, site| calls.push((callee, site)),
         )
-        .map_err(|fault| Failure::Prepare(PrepareFailure::Fault(fault)))?;
-        if let Some(outside) = outside {
-            self.state.insert(index, State::Unsupported);
-            return Err(Failure::Unsupported(outside));
+        .map_err(PrepareFailure::Fault)?;
+        if calls.is_empty() {
+            if let Some(outside) = local_failure {
+                return Err(self.remember_unsupported(index, outside));
+            }
         }
         let parameters: Vec<Option<Ty>> = callable
             .parameters()
@@ -893,26 +965,12 @@ impl<'a, 'm> Compiler<'a, 'm> {
             .map(|(_, t)| type_of(t))
             .collect();
         let Some(result_ty) = type_of(function.body().value_type()) else {
-            self.state.insert(index, State::Unsupported);
-            return Err(Failure::Unsupported(untranslated(function.body())));
+            return Err(self.remember_unsupported(index, untranslated(function.body())));
         };
         let recursive = self.recursive_group.contains_key(&index);
         let id = self.declare_function(index, recursive)?;
         self.state.insert(index, State::Declared(id, result_ty));
-        // Keep this source-order walk iterative; an acyclic call chain has no
-        // backend depth limit and must not consume the compiler's host stack.
-        let mut pending = vec![function.body()];
-        let mut calls = Vec::new();
-        while let Some(node) = pending.pop() {
-            if let NodeKind::Call {
-                function: callee, ..
-            } = node.kind()
-            {
-                calls.push((*callee, node));
-            }
-            pending.extend(node.children().into_iter().rev());
-        }
-        Ok(Some(FunctionCompileFrame {
+        Ok(FunctionCompileFrame {
             index,
             id,
             result_ty,
@@ -920,9 +978,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
             body: function.body(),
             calls,
             next_call: 0,
-        }))
+            local_failure,
+        })
     }
 
+    #[implements("FR-560-AC-3")]
     fn unsupported_call(&self, node: CheckedNode<'_>) -> Result<Outside, Failure> {
         let key = self
             .graph
@@ -935,11 +995,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
         })
     }
 
-    fn placeholder(&self, index: usize) -> Failure {
-        match self.graph.checked().functions().function_state(index) {
-            Some(function) => Failure::Unsupported(untranslated(function.body())),
-            None => fault("jit-function-index").into(),
-        }
+    #[implements("FR-560-AC-3")]
+    fn remember_unsupported(&mut self, index: usize, cause: Outside) -> Failure {
+        self.state
+            .insert(index, State::Unsupported(Box::new(cause.clone())));
+        Failure::Unsupported(cause)
     }
 
     fn build(
@@ -1336,7 +1396,7 @@ impl Emitter<'_, '_, '_> {
         };
         let Some((callee, result_ty)) = self.state.get(function).and_then(|state| match state {
             State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
-            State::Unsupported => None,
+            State::Unsupported(_) => None,
         }) else {
             return Err(self.unsupported(root));
         };
@@ -2573,7 +2633,7 @@ impl Emitter<'_, '_, '_> {
         let Some((left_callee, left_result_ty)) =
             self.state.get(left_function).and_then(|state| match state {
                 State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
-                State::Unsupported => None,
+                State::Unsupported(_) => None,
             })
         else {
             return Err(self.unsupported(root));
@@ -2583,7 +2643,7 @@ impl Emitter<'_, '_, '_> {
                 .get(right_function)
                 .and_then(|state| match state {
                     State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
-                    State::Unsupported => None,
+                    State::Unsupported(_) => None,
                 })
         else {
             return Err(self.unsupported(root));
@@ -2728,7 +2788,7 @@ impl Emitter<'_, '_, '_> {
         };
         let Some((callee, _)) = self.state.get(function).and_then(|state| match state {
             State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
-            State::Unsupported => None,
+            State::Unsupported(_) => None,
         }) else {
             return Err(self.unsupported(root));
         };
@@ -3083,7 +3143,7 @@ impl Emitter<'_, '_, '_> {
         };
         let Some((callee, result_ty)) = self.state.get(function).and_then(|state| match state {
             State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
-            State::Unsupported => None,
+            State::Unsupported(_) => None,
         }) else {
             return Err(self.unsupported(node));
         };
@@ -4820,7 +4880,7 @@ impl Emitter<'_, '_, '_> {
                 let Some((callee, result_ty)) =
                     self.state.get(function).and_then(|state| match state {
                         State::Declared(id, ty) | State::Done(id, ty) => Some((id, ty)),
-                        State::Unsupported => None,
+                        State::Unsupported(_) => None,
                     })
                 else {
                     return Err(self.unsupported(node));

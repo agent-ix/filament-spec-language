@@ -31,10 +31,7 @@ fn misplaced_interpreter_and_missing_supply_refuse_plain_and_requirement_calls()
         ] {
             for backend in [ExecutionBackendChoice::Jit, ExecutionBackendChoice::Aot] {
                 let failure = command::run(&RunRequest {
-                    execution: Some(RunExecution {
-                        backend,
-                        implementations: &backends,
-                    }),
+                    execution: Some(RunExecution::supplied(backend, &backends)),
                     ..RunRequest::new(&path, &crate::negotiation::Fr290)
                 })
                 .expect_err("missing or misplaced implementation cannot execute");

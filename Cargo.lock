@@ -1316,6 +1316,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-inspect",
+ "fsl-jit",
  "fsl-model-intake",
  "fsl-package",
  "fsl-package-base",

@@ -1855,6 +1855,8 @@ origin	fsl-command	field	command::RunError::sources
 origin	fsl-command	field	command::RunExecution::backend
 origin	fsl-command	field	command::RunExecution::implementations
 origin	fsl-command	field	command::RunRequest::execution
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+origin	fsl-command	field	command::RunRequest::execution_cancel
 origin	fsl-command	field	command::RunRequest::negotiate
 origin	fsl-command	field	command::RunRequest::path
 origin	fsl-command	field	command::RunResult::exit_code
@@ -2054,6 +2056,8 @@ origin	fsl-command	function	command::check_fences
 origin	fsl-command	function	command::check_outcome
 origin	fsl-command	function	command::execute_package_run
 origin	fsl-command	function	command::execute_tl_lowering
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+origin	fsl-command	function	command::execution::preflight_execution
 origin	fsl-command	function	command::flow::analyze_flow_report
 origin	fsl-command	function	command::generate::generate
 origin	fsl-command	function	command::generate::generate_bytes
@@ -2128,6 +2132,8 @@ origin	fsl-command	method	command::analyze::persisted::AnalyzeReadContext::selec
 origin	fsl-command	method	command::analyze::persisted::AnalyzeReadContext::validate_fresh
 origin	fsl-command	method	command::analyze::persisted::AnalyzeValue::document
 origin	fsl-command	method	command::analyze::persisted::AnalyzeValue::facts
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+origin	fsl-command	method	command::execution::LinkedExecution::execution
 origin	fsl-command	method	command::generate::GenerateAdmittedInputs::package_mut
 origin	fsl-command	method	command::generate::GenerateClaimContext::occurrence
 origin	fsl-command	method	command::generate::GenerateDispositionDiagnostic::new
@@ -2333,6 +2339,8 @@ origin	fsl-command	struct	command::analyze::persisted::AnalyzeFacts
 origin	fsl-command	struct	command::analyze::persisted::AnalyzeReadContext
 origin	fsl-command	struct	command::analyze::persisted::AnalyzeReadLimits
 origin	fsl-command	struct	command::analyze::persisted::AnalyzeValue
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+origin	fsl-command	struct	command::execution::LinkedExecution
 origin	fsl-command	struct	command::generate::GenerateAdmissionError
 origin	fsl-command	struct	command::generate::GenerateClaimContext
 origin	fsl-command	struct	command::generate::GenerateDispositionDiagnostic
