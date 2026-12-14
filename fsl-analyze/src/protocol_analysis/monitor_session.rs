@@ -138,6 +138,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
     ///
     /// # Errors
     /// [`RecordingRefusal`] for this record.
+    #[implements("FR-895-AC-66", "FR-644-AC-27")]
     pub fn step(&mut self, record: ProtocolRecord) -> Result<Vec<ProtocolEvent>, RecordingRefusal> {
         let record = match record {
             ProtocolRecord::Observation {
