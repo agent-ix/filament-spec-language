@@ -6,9 +6,9 @@ use super::long_run_document::{long_run_document, weighted_long_run_document};
 use super::*;
 use crate::exact_probabilistic::{
     build_retaining_monitor_in_scope, build_retaining_monitor_with_budget_in_scope,
-    decide_long_run_workload, BudgetedProductError, FairRandomizedWitness, LongRunResult,
-    ProductKind,
+    decide_long_run_workload, BudgetedProductError, FairRandomizedWitness, ProductKind,
 };
+use fsl_engine_probabilistic::exact_probabilistic::{LongRunResult, ZeroWeightResult};
 use fsl_replay::{
     read_long_run_probability_certificate, write_long_run_probability_certificate,
     write_weighted_long_run_probability_certificate, LongRunProbabilityComponent,
@@ -1539,7 +1539,7 @@ fn components(
 fn zero_weight_pair(
     product: &ProbProduct,
     binding: Option<&ObjectReference>,
-    pair: &crate::exact_probabilistic::ZeroWeightResult,
+    pair: &ZeroWeightResult,
     system: &ModelSystem<'_>,
     budget: &mut CandidateBudget<'_>,
 ) -> Result<fsl_replay::LongRunClassPair, ProbabilityDocumentError> {

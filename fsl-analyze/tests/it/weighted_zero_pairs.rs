@@ -36,6 +36,9 @@ fn e(name: &'static str, from: usize, to: usize, weight: i64) -> Edge {
     }
 }
 fn world(edges: &[Edge], predicate: &str, lower: &str, upper: &str) -> World {
+    world_at(edges, predicate, lower, upper, 0)
+}
+fn world_at(edges: &[Edge], predicate: &str, lower: &str, upper: &str, initial: usize) -> World {
     let package = "test/scalar-zero-pairs";
     let mut body = String::new();
     for (i, edge) in edges.iter().enumerate() {
@@ -83,7 +86,7 @@ fn world(edges: &[Edge], predicate: &str, lower: &str, upper: &str) -> World {
             })
             .collect(),
         body,
-        initial: serde_json::json!({"phase":{"integer":"0"}}),
+        initial: serde_json::json!({"phase":{"integer":initial.to_string()}}),
     })
 }
 fn phase(state: &fsl_eval::simulation::model::ModelSimState) -> usize {
@@ -900,4 +903,29 @@ fn scalar_zero_pair_transition_arguments_use_the_shared_typed_reference_writer()
         matches!(checked,ExactProbabilityCertificateCheck::Rejected(ref r) if r.rule==ProbabilityCertificateRule::Malformed && r.at==ProbabilityCertificateLocus::Member("policy")),
         "{checked:?}"
     );
+}
+
+#[trace("FR-199-AC-6", "FR-201-AC-92")]
+#[test]
+fn scalar_zero_pair_actual_refutation_routes_to_the_positive_attainer_or_zero_tie() {
+    for zero_tie in [false, true] {
+        let mut edges = vec![
+            e("a0", 0, 0, 1),
+            e("a1", 0, 1, 1),
+            e("b0", 1, 1, 0),
+            e("b1", 1, 0, 2),
+            e("b2", 1, 0, 1),
+        ];
+        if zero_tie {
+            edges.push(e("a2", 0, 0, 0));
+        }
+        let world = world_at(
+            &edges,
+            "s.phase = 1",
+            ">= rational(1,2)",
+            "<= rational(1,2)",
+            1,
+        );
+        assert_actual_refutation(&world, "Min", 0);
+    }
 }

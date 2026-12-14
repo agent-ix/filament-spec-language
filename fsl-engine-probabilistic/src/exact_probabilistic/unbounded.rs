@@ -1510,11 +1510,11 @@ fn long_run_mdp(
                 meter,
                 shared_budget,
             )? {
-                let better = match objective {
-                    UnboundedObjective::Min => pair.gain_bias.gain < combined,
-                    UnboundedObjective::Max => pair.gain_bias.gain > combined,
+                let zero_attains = match objective {
+                    UnboundedObjective::Min => pair.gain_bias.gain <= combined,
+                    UnboundedObjective::Max => pair.gain_bias.gain >= combined,
                 };
-                if better {
+                if zero_attains {
                     combined = pair.gain_bias.gain.clone();
                     let mut ends = Vec::new();
                     for (state, action) in &pair.policy {
@@ -1527,6 +1527,16 @@ fn long_run_mdp(
                         &ends,
                         &mut selected_policy,
                         &mut || charge_refinement_work(meter, cancel),
+                    )?;
+                } else {
+                    fraction_helpers::route_positive_attainer(
+                        &graph,
+                        &component,
+                        &component_policy,
+                        &mut selected_policy,
+                        weight,
+                        control,
+                        meter,
                     )?;
                 }
                 zero_weight.push(pair);

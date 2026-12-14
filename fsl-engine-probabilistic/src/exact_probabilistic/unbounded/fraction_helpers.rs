@@ -2,6 +2,41 @@
 
 use super::*;
 
+#[implements("FR-199-AC-6")]
+pub(super) fn route_positive_attainer(
+    graph: &Graph<'_>,
+    component: &[usize],
+    proof: &[Option<usize>],
+    selected: &mut [Option<usize>],
+    weight: FractionWeight<'_>,
+    control: SolveControl<'_>,
+    meter: &mut Meter,
+) -> Result<(), UnboundedError> {
+    let classes = policy_bottom_components(graph, component, proof, meter, control.cancel)?;
+    for class in classes {
+        let mut positive = false;
+        for state in &class {
+            let action = proof[*state].ok_or(UnboundedError::MissingAction)?;
+            for edge in &graph.choices[*state][action].edges {
+                charge_refinement_work(meter, control.cancel)?;
+                positive |= !weight.at(edge)?.is_zero();
+            }
+        }
+        if positive {
+            // The proof policy need only attain in one positive class. The
+            // actual scheduler must reach an attaining class from every state.
+            return route_within_component_with_work(
+                graph,
+                component,
+                &class,
+                selected,
+                &mut || charge_refinement_work(meter, control.cancel),
+            );
+        }
+    }
+    Err(UnboundedError::InvalidState)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-199-AC-6")]
 pub(super) fn zero_weight_graph<'a>(
