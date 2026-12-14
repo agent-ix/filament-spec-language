@@ -682,9 +682,11 @@ impl CheckedHandoffSelection {
         let mut libraries: Vec<_> = compiled
             .libraries
             .iter()
-            .map(|library| LibraryRow {
-                identity: text(&library.identity),
-                file: file_for_label(&library.source.identity)?,
+            .map(|library| {
+                Ok(LibraryRow {
+                    identity: text(&library.identity),
+                    file: file_for_label(&library.source.identity)?,
+                })
             })
             .collect::<Result<Vec<_>, Error>>()?;
         libraries.sort_by(|left, right| left.identity.cmp(&right.identity));
