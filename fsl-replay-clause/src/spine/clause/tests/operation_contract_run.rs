@@ -298,9 +298,12 @@ fn operation_contract_violation_preserves_original_coordinates_and_rejects_bytes
     for endpoint in ["start", "end"] {
         let mut wrong = document.clone();
         wrong["disposition"]["operation_contract"]["span"][endpoint]["byte"] = json!(0);
-        let error =
-            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&wrong).unwrap())
-                .unwrap_err();
+        let error = match fsl_replay_spine::spine::read_native_run_result(
+            &serde_json::to_vec(&wrong).unwrap(),
+        ) {
+            Ok(_) => panic!("the byte member must be refused"),
+            Err(error) => error,
+        };
         let fsl_replay_spine::spine::NativeRunReadError::MalformedMember { member, source } = error
         else {
             panic!("the closed coordinate object rejects its byte member: {error:?}");
@@ -352,8 +355,12 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
     );
     let request = input.request;
     let unit = request.source.unit();
+    let colliding_identity = SourceIdentity::new(
+        CONFIG_VERSION_PACKAGE_IDENTITY,
+        format!("ix://{CONFIG_VERSION_PACKAGE_IDENTITY}/ConfigVersion/ensures0"),
+    );
     let compiled = crate::composition_fixture::compose(
-        unit.identity.clone(),
+        colliding_identity,
         unit.path,
         unit.bytes,
         &request.packages,
@@ -361,7 +368,8 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
         request.limits,
     )
     .unwrap();
-    let sources = super::super::compiled_sources(&compiled.checked).unwrap();
+    let sources = super::super::compiled_sources(&compiled.checked);
+    assert_eq!(sources[0].text().as_bytes(), unit.bytes);
     let graph = compiled.package.checker_record();
     let clause = &graph.checked().operation_clauses()[0];
     let location = filament_semantic_value::location::ExpressionLocation::root(
@@ -375,7 +383,7 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
     let start = BODY.find("self.versionNumber").unwrap();
     let end = start + "self.versionNumber".len();
     assert_eq!((region.start(), region.end()), (start as u64, end as u64));
-    let evaluation = filament_eval::Evaluation {
+    let evaluation_at = |location| filament_eval::Evaluation {
         outcome: FamilyOutcome::Evaluated(Outcome::Refused(
             filament_exact::Refusal::IntegerOutOfDomain {
                 target: Box::new(filament_exact::IntegerInterval::spanning(
@@ -384,12 +392,18 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
                 )),
             },
         )),
-        location: Some(location.clone()),
+        location: Some(location),
         losses: Vec::new(),
         frame_depth: 0,
         peak_live_occurrences: 0,
     };
-    let converted = super::super::convert_outcome(evaluation, graph, &sources).unwrap();
+    let converted = super::super::convert_operation_outcome(
+        evaluation_at(location.clone()),
+        graph,
+        clause,
+        &sources,
+    )
+    .unwrap();
     let fsl_replay_spine::spine::CallOutcome::Refused(
         fsl_replay_spine::spine::CallRefusal::Record {
             code,
@@ -405,11 +419,44 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
     assert_eq!(code.cause(), "outside-domain");
     assert_eq!(
         fields,
-        BTreeMap::from([("expected".to_owned(), "Int[0, 9]".to_owned())])
+        BTreeMap::from([("expected", "Int[0, 9]".to_owned())])
     );
     assert_eq!(actual, location);
     assert_eq!(locus.file, region.source().identity());
     assert_eq!((locus.span.start.byte, locus.span.end.byte), (start, end));
     assert_eq!((locus.span.start.line, locus.span.start.column), (2, 1));
     assert_eq!((locus.span.end.line, locus.span.end.column), (2, 19));
+
+    let function = &graph.checked().functions().functions()[0];
+    let ordinary = filament_semantic_value::location::ExpressionLocation::root(
+        filament_semantic_value::location::ExpressionOwner::Body {
+            function: function.name().to_owned(),
+            index: 0,
+        },
+    );
+    let ordinary_region = graph
+        .region(&ordinary)
+        .expect("the compiled unit body has a region");
+    assert_eq!(ordinary_region.source(), region.source());
+    let expected = sources[0].render(&ordinary_region).unwrap();
+    let converted = super::super::convert_operation_outcome(
+        evaluation_at(ordinary.clone()),
+        graph,
+        clause,
+        &sources,
+    )
+    .unwrap();
+    let fsl_replay_spine::spine::CallOutcome::Refused(
+        fsl_replay_spine::spine::CallRefusal::Record {
+            locus: Some(locus),
+            location: Some(actual),
+            ..
+        },
+    ) = converted
+    else {
+        panic!("the ordinary record survives: {converted:?}");
+    };
+    assert_eq!(actual, ordinary);
+    assert_eq!(locus.file, unit.path);
+    assert_eq!(locus.span, expected);
 }

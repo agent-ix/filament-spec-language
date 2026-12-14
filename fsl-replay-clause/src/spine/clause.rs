@@ -1593,25 +1593,12 @@ fn run_clause_reading(
     Ok(report)
 }
 
-/// Source rendering uses retained admitted text; it never reads model artifacts.
-#[implements("FR-105-AC-21")]
-fn compiled_sources(
-    checked: &front_end::CheckedUnit,
-) -> Result<Vec<Source>, Box<CompileRefusal>> {
+/// Ordinary unit and library locations retain their compiled source documents.
+fn compiled_sources(checked: &front_end::CheckedUnit) -> Vec<Source> {
     let mut sources = Vec::with_capacity(1 + checked.libraries().len());
     sources.push(checked.source().clone());
     sources.extend(checked.libraries().iter().cloned());
-    for (reference, text) in checked.package().checker_record().operation_clause_sources() {
-        let source = fsl_cst::diagnostic::read_source(
-            SourceIdentity::new(reference.authority(), reference.identity()),
-            reference.identity(),
-            text.as_bytes(),
-            text.len(),
-        )
-        .map_err(|diagnostic| Box::new(CompileRefusal::Source(diagnostic)))?;
-        sources.push(source);
-    }
-    Ok(sources)
+    sources
 }
 
 /// The run of one request from its unit's source; `binding` is set once the
@@ -1762,11 +1749,7 @@ fn run_compiling(
         emitted.package(),
         &request.selection,
     ));
-    // Reuse native sources and retain each decoded imported clause source.
-    let sources = match compiled_sources(&checked) {
-        Ok(sources) => sources,
-        Err(refusal) => return Ok(report(ClauseDisposition::Compile(refusal))),
-    };
+    let sources = compiled_sources(&checked);
 
     let run = CompiledRun {
         consequent_limits,
@@ -2637,8 +2620,7 @@ fn compile_program_parts(
             return Err(Box::new(report(disposition)));
         }
     };
-    let sources = compiled_sources(&checked)
-        .map_err(|refusal| Box::new(report(ClauseDisposition::Compile(refusal))))?;
+    let sources = compiled_sources(&checked);
     let temporal_package = if needs_temporal {
         let evidence = match fsl_replay_engine::spine::admission_evidence(
             &models,
@@ -3742,9 +3724,48 @@ pub(crate) fn check_frame<'a>(
     }
 }
 
+/// Imported locations bind text by the checked clause, independently of source labels.
+#[implements("FR-105-AC-21", "FR-096-AC-8")]
+fn convert_operation_outcome(
+    evaluation: filament_eval::Evaluation,
+    graph: &SourceCheckedGraph,
+    clause: &filament_checked::model::operation_clause::CheckedOperationClause,
+    sources: &[Source],
+) -> Result<CallOutcome, Box<RunRefusal>> {
+    use filament_semantic_value::location::ExpressionOwner;
+    let Some(location) = evaluation.location.as_ref() else {
+        return convert_outcome(evaluation, graph, sources);
+    };
+    if !matches!(
+        location.origin,
+        ExpressionOwner::ModelOperationClause { .. }
+    ) {
+        return convert_outcome(evaluation, graph, sources);
+    }
+    if location.origin != fsl_semantics::source::operation_clause_origin(clause) {
+        return convert_outcome(evaluation, graph, &[]);
+    }
+    let Some((reference, text)) = graph.operation_clause_source(clause) else {
+        return convert_outcome(evaluation, graph, &[]);
+    };
+    let source = fsl_cst::diagnostic::read_source(
+        SourceIdentity::new(reference.authority(), reference.identity()),
+        reference.identity(),
+        text.as_bytes(),
+        text.len(),
+    )
+    .map_err(|diagnostic| {
+        Box::new(RunRefusal::Compile(Box::new(CompileRefusal::Source(
+            diagnostic,
+        ))))
+    })?;
+    convert_outcome(evaluation, graph, &[source])
+}
+
 /// FR-702: after the frame holds, evaluate each kept requires clause and
 /// then each kept ensures clause for this operation in list order.
 #[implements("FR-702-AC-1", "FR-702-AC-2", "FR-103-AC-13")]
+#[implements("FR-105-AC-21")]
 fn evaluate_operation_contracts(
     run: &CompiledRun<'_>,
     operation_frame: &filament_checked::model::operation::CheckedOperationFrame,
@@ -3798,7 +3819,7 @@ fn evaluate_operation_contracts(
                 },
             ));
         }
-        match convert_outcome(evaluation, graph, run.sources) {
+        match convert_operation_outcome(evaluation, graph, clause, run.sources) {
             Ok(CallOutcome::Completed(CallValue::Boolean(true))) => {}
             Ok(outcome) => return Some(ClauseDisposition::Evaluate(outcome)),
             Err(refusal) => {

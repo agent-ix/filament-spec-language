@@ -393,8 +393,8 @@ fn public_normalization_refuses_invalid_clause_languages_before_classification()
             };
             assert_eq!(node, &key.node);
             assert_eq!(artifact.as_deref(), Some("ix://test/authored"));
-            assert_eq!(span.unwrap().start.line, 7);
-            assert_eq!(span.unwrap().start.column, 3);
+            assert_eq!(span.unwrap().start.line.get(), 7);
+            assert_eq!(span.unwrap().start.column.get(), 3);
             assert_eq!(
                 member.to_string(),
                 format!("TypeDefinition.clauses[{}].language", usize::from(mixed))
