@@ -3219,6 +3219,9 @@ pub enum Payload {
         candidate: BackendId,
         /// The modes its manifest advertises for the kind.
         modes: Vec<Mode>,
+        /// The checker's typed requires-bound, unchanged, when a protocol item refused
+        /// it (FR-215-AC-6); absent for every other refusal.
+        bound: Option<Box<fsl_eval::simulation::RequiresBound>>,
     },
     /// The symbolic protocol capacities that need caller bindings.
     UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
@@ -3279,6 +3282,7 @@ impl Payload {
                 kind,
                 candidate,
                 modes,
+                ..
             } => vec![
                 ("kind", json!(capability_wire(*kind))),
                 ("candidate", json!(candidate.as_str())),
@@ -3623,6 +3627,9 @@ pub(crate) enum Refusal {
     ),
     /// An unbounded extent: `unsupported` with `unbounded-extent`.
     RequiresBound,
+    /// A protocol item's requires-bound refusal with the checker's typed value:
+    /// `unsupported` with `unbounded-extent`, the value kept in the payload.
+    ProtocolRequiresBound(Box<fsl_eval::simulation::RequiresBound>),
     /// A protocol subject whose symbolic capacities are unbound.
     UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
     /// An operation-contract extent whose bound availability is request data.
@@ -6786,6 +6793,18 @@ fn settle(
                     },
                     backend,
                 ),
+                Refusal::ProtocolRequiresBound(bound) => {
+                    let diagnostic = DispositionDiagnostic {
+                        code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
+                        payload: Payload::Unbounded {
+                            kind,
+                            candidate: backend.clone(),
+                            modes: engine.modes(kind),
+                            bound: Some(bound),
+                        },
+                    };
+                    disposed(DispositionKind::Unsupported, diagnostic, backend)
+                }
                 Refusal::RequiresBound
                 | Refusal::OperationContractRequiresBound {
                     finite_bound_available: false,
@@ -6796,6 +6815,7 @@ fn settle(
                             kind,
                             candidate: backend.clone(),
                             modes: engine.modes(kind),
+                            bound: None,
                         },
                     };
                     disposed(DispositionKind::Unsupported, diagnostic, backend)

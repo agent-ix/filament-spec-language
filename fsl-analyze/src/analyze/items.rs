@@ -506,6 +506,7 @@ pub(super) fn settle_protocol_item(
     reason = "Return the original request, budget and one-shot main settlement without an extra owning envelope"
 )]
 #[implements("FR-159-AC-2", "FR-159-AC-3", "FR-226-AC-9", "FR-226-AC-13")]
+#[implements("FR-215-AC-6")]
 #[implements("FSpec-FR-331-AC-87")]
 fn protocol_settlement_parts<'a, 'scope>(
     item: ProtocolItem<'a>,
@@ -600,6 +601,9 @@ where
                     })
                 });
                 EngineReport::Protocol(Box::new(record), subject)
+            }
+            Err(ModelCheckRefusal::RequiresBound(bound)) => {
+                EngineReport::Refused(Refusal::ProtocolRequiresBound(Box::new(bound)))
             }
             Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
         })

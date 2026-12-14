@@ -2115,6 +2115,7 @@ mod tests {
                 kind: Capability::OperationContract,
                 candidate: BackendId::new("test-a"),
                 modes: vec![Mode::Bounded],
+                bound: None,
             }
         );
 
