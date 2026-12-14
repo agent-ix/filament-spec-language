@@ -1548,14 +1548,16 @@ and reset document codecs retain their native action bodies.
   neither `[P(to(e))]` nor an unweighted indicator. Implicit terminal
   stutter retains the original key and P label, contributes named reward
   zero and invents no reward-bearing operation.
-- Under a workload, before checking component evidence the checker SHALL establish that
-  every independently rederived reachable BSCC has at least one state
-  with `w(s) > 0`. For a finite positive-support irreducible chain with
-  nonnegative weights this is exactly positive stationary denominator;
-  every state has positive stationary mass. A BSCC with all w zero takes its
-  unweighted fraction (FR-199, FSpec FR-411): the document SHALL carry for
-  it the unweighted gain–bias pair, and the checker SHALL verify that pair
-  by the unweighted equations and that every weight of the component is 0.
+- Under a workload, before checking component evidence the checker SHALL
+  classify every independently rederived reachable BSCC as positive (at
+  least one state with `w(s) > 0`) or all-zero (every `w(s) = 0`). The
+  positive-denominator premise applies to the positive branch only: for a
+  finite positive-support irreducible chain with nonnegative weights it is
+  exactly positive stationary denominator, and every state has positive
+  stationary mass. An all-zero BSCC takes its unweighted fraction (FR-199,
+  FSpec FR-411): the document SHALL carry for it the unweighted gain–bias
+  pair, and the checker SHALL verify that pair by the unweighted equations
+  and that every weight of the component is 0.
   This includes a reachable terminal stutter, whose value is 1 when P holds
   there and 0 otherwise, and any reachable zero-weight BSCC alongside a
   positive-weight one. No component is discarded, assigned value zero
@@ -1563,8 +1565,17 @@ and reset document codecs retain their native action bodies.
   equations.
   Zero-weight transient states alone SHALL NOT trigger this outcome.
 - The document SHALL retain exactly `identity`, `objective`, `kind`,
-  `values` and `components`, with kind `"long-run"` and unchanged
-  `{value,gain,bias}` component and `{state,value}` bias-row shapes. For a
+  `values` and `components`, with kind `"long-run"` and `{state,value}`
+  bias rows. The three-field `{value,gain,bias}` component and the
+  convention `gain = value` apply only to the workload and native
+  unweighted cases. A weighted every-scheduler component carries
+  `{value,gain,bias,policy}` and, for a mixed MEC, the scalar
+  `zero_weight` pair `{value,gain,bias,policy}` below; it is read only
+  under a weighted every-scheduler objective, never under a workload or an
+  unweighted one. Its gain is the centered gain zero, including for an
+  all-zero weighted MEC, whose pair is then the unweighted fraction as
+  `value`, gain zero and bias solving the unweighted equations centered at
+  that value. For a
   weighted every-scheduler MEC with positive internal weight, every primary
   inequality keeps the actual action weight, including zero. The primary
   pair carries the positive-denominator optimum rho_plus and gain zero.
@@ -1578,8 +1589,11 @@ and reset document codecs retain their native action bodies.
   staying there. The unweighted inequalities hold on every zero component,
   with equality for the witness policy. The checker computes the component
   result as min(rho_plus,rho_zero) or max(rho_plus,rho_zero). Incorrect bias
-  coverage is malformed at components; incorrect witness coverage is
-  malformed at policy. This member is absent for workloads, unweighted
+  coverage is malformed at components, and the presence or absence of the
+  pair and its bias coverage are decided for every component before any
+  equation of any component; incorrect witness coverage is malformed at
+  policy. A refutation that names one scheduled witness checks no such pair,
+  so a `zero_weight` member on it is malformed at components. This member is absent for workloads, unweighted
   objectives, positive-only and all-zero MECs. All-zero MECs retain their
   unweighted pair. Weighted every-scheduler bias offsets are unrestricted.
   The following workload equations retain their existing gain convention.
