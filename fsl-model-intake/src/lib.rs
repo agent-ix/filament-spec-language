@@ -260,6 +260,7 @@ fn refusal(detail: impl Into<String>) -> ModelRefusal {
     "FR-056-AC-14",
     "FR-505-AC-1"
 )]
+#[implements("FSpec-FR-154-AC-10")]
 fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, Refusals)> {
     let text =
         std::str::from_utf8(bytes).map_err(|error| single_refusal(refusal(error.to_string())))?;
@@ -307,9 +308,10 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
             .iter()
             .map(|diagnostic| fcd_refusal(&envelope, diagnostic))
             .collect();
+        let first = &refusals[declaration_report_order(&refusals)[0]];
         let mut refusal = fcd_validation_refusal(&diagnostics);
-        refusal.code = refusals[0].code;
-        refusal.cause = refusals[0].cause.clone();
+        refusal.code = first.code;
+        refusal.cause = first.cause.clone();
         refusal.detail = format!(
             "FCD validation refused package:\n{}",
             diagnostics
@@ -407,7 +409,7 @@ fn repeated_rational_bound_refusals(
     Some((first.clone(), Refusals::new(first, rest)))
 }
 
-#[implements("FR-056-AC-19", "FR-056-AC-73")]
+#[implements("FR-056-AC-19", "FR-056-AC-73", "FSpec-FR-154-AC-10")]
 fn grouped_reader_refusals(
     document: &agent_ix_semantic_ir::json::Json,
     diagnostics: &[agent_ix_semantic_ir::diag::Located],
@@ -417,7 +419,7 @@ fn grouped_reader_refusals(
             .rsplit_once('/')
             .map(|(member, _)| member.to_owned())
     };
-    let mut entries = diagnostics.iter().filter_map(|diagnostic| {
+    let entries = diagnostics.iter().filter_map(|diagnostic| {
         let conflicting_identity = diagnostics.iter().find(|candidate| {
             candidate.code == agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
                 && parent(&candidate.pointer) == parent(&diagnostic.pointer)
@@ -441,10 +443,71 @@ fn grouped_reader_refusals(
         }
         Some(refusal)
     });
-    let first = entries
+    let entries: Vec<_> = entries.collect();
+    let order = declaration_report_order(&entries);
+    let mut slots: Vec<_> = entries.into_iter().map(Some).collect();
+    let mut ordered = order
+        .into_iter()
+        .map(|position| slots[position].take().expect("each position is taken once"));
+    let first = ordered
         .next()
         .expect("reader rejection has an error diagnostic");
-    Refusals::new(first, entries.collect())
+    Refusals::new(first, ordered.collect())
+}
+
+/// The rank of a declaration refusal kind in FSpec FR-154's "Declaration
+/// refusals" table: within one node every failing check reports in table
+/// order, so a malformed declaration (the form rows) reports before a
+/// reference naming no node (`missing-name`), that before two nodes sharing
+/// one identity (`conflicting-binding`), and that before a multiplicity with
+/// `lower > upper` (`unpreserved-model-meaning`, the table's last row).
+/// FR-154-AC-10 states this order for a relationship declaration: malformed
+/// declaration, unresolved end type, duplicate identity, reversed
+/// multiplicity. [`fcd_refusal`] maps every reader diagnostic to one of these
+/// four kinds; any other kind ranks with the form rows.
+#[implements("FSpec-FR-154-AC-10")]
+fn declaration_refusal_rank(cause: &ModelRefusalCause) -> u8 {
+    match cause {
+        ModelRefusalCause::IntakeMissingDeclaration { .. } => 1,
+        ModelRefusalCause::ConflictingBinding { .. } => 2,
+        ModelRefusalCause::UnpreservedModelMeaning { .. } => 3,
+        _ => 0,
+    }
+}
+
+/// The node a declaration refusal names, when it names one.
+fn declaration_refusal_node(refusal: &ModelRefusal) -> Option<&str> {
+    match &refusal.cause {
+        ModelRefusalCause::IntakeMalformedDeclaration { node, .. }
+        | ModelRefusalCause::IntakeMissingDeclaration { node, .. }
+        | ModelRefusalCause::UnpreservedModelMeaning { node, .. } => Some(node),
+        ModelRefusalCause::ConflictingBinding { key, .. } => Some(&key.node),
+        _ => None,
+    }
+}
+
+/// The positions of `refusals` (in reader order) in FR-154 report order:
+/// node order, each node at its first refusal's reader position (FR-056-AC-5,
+/// FR-154 "Intake reports every declaration refusal in node order"); within
+/// one node by [`declaration_refusal_rank`]; and within one rank in reader
+/// order. A refusal that names no node is a node of its own.
+#[implements("FSpec-FR-154-AC-10", "FR-056-AC-5")]
+fn declaration_report_order(refusals: &[ModelRefusal]) -> Vec<usize> {
+    let mut first_position = BTreeMap::new();
+    let mut order: Vec<_> = refusals
+        .iter()
+        .enumerate()
+        .map(|(position, refusal)| {
+            let node_position = match declaration_refusal_node(refusal) {
+                Some(node) => *first_position.entry(node).or_insert(position),
+                None => position,
+            };
+            let rank = declaration_refusal_rank(&refusal.cause);
+            (node_position, rank, position)
+        })
+        .collect();
+    order.sort_unstable();
+    order.into_iter().map(|(_, _, position)| position).collect()
 }
 
 /// Inspect the producer tree in source order before schema validation or
@@ -745,6 +808,19 @@ fn fcd_refusal(
                     node: node.unwrap_or_else(|| diagnostic.owner.clone()),
                 },
                 member: Some(member),
+            },
+        )
+    } else if diagnostic.code == agent_ix_semantic_ir::rules::INVALID_MULTIPLICITY {
+        // FR-154 "A multiplicity has `lower > upper`": the declaration is
+        // well formed but its meaning cannot be preserved (FR-154-AC-10).
+        let (artifact, span) = located_span(diagnostic);
+        (
+            fsl_foundation::Code::InvalidModelBinding,
+            ModelRefusalCause::UnpreservedModelMeaning {
+                node: node.unwrap_or_else(|| diagnostic.owner.clone()),
+                artifact,
+                span,
+                member,
             },
         )
     } else if unresolved_reference {
