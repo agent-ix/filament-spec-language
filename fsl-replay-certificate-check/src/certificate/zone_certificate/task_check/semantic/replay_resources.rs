@@ -32,6 +32,7 @@ pub(in super::super) enum Diagnostic<'a> {
 
 impl Scope<'_, '_> {
     /// Retain algorithm storage with the same native funding used by replay.
+    #[implements("FR-237-AC-16")]
     pub(crate) fn push_task_replay_value<T>(
         &self,
         target: &mut Vec<T>,
@@ -40,6 +41,7 @@ impl Scope<'_, '_> {
         super::funding::push(self, target, value).map_err(|stop| self.task_replay_stop(stop))
     }
 
+    #[implements("FR-237-AC-16")]
     fn task_replay_stop(&self, stop: super::funding::Stop) -> TaskProductTraceReplayRefusal {
         use TaskProductTraceReplayRefusal as Refused;
         match stop {
