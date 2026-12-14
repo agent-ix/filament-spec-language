@@ -10751,14 +10751,10 @@ baseline	fsl-replay-planner	enum	planner::request::RecordSupplies
 baseline	fsl-replay-planner	enum	planner::request::SlotFill
 baseline	fsl-replay-planner	enum	planner::result_pair::PairFreshness
 baseline	fsl-replay-planner	enum	planner::result_pair::PlannerResultPairError
-baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::bounds
-baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::certification
-baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::extent
 baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::relation
 baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::role
 baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::slot
 baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::source
-baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::subject
 baseline	fsl-replay-planner	field	planner::compose::DischargeRecord::composition_profile
 baseline	fsl-replay-planner	field	planner::compose::DischargeRecord::iterations
 baseline	fsl-replay-planner	field	planner::compose::FixedPointRecord::component_guarantees

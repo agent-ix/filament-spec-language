@@ -79,7 +79,7 @@ pub struct DocumentDigest {
 
 impl DocumentDigest {
     /// The entry as FR-492 writes it.
-    pub fn to_wire(&self) -> Value {
+    fn to_wire(&self) -> Value {
         json!({"reference": self.reference, "digest": self.digest})
     }
 }

@@ -1442,7 +1442,7 @@ impl DischargeRecord {
     /// FSpec FR-492 `conditional_on`: the environment records the record
     /// uses, when there is one.
     #[implements("FSpec-FR-492-AC-28", "FSpec-FR-489-AC-18")]
-    pub fn conditional_on(&self) -> Option<Value> {
+    pub(super) fn conditional_on(&self) -> Option<Value> {
         let run = self
             .run
             .as_ref()
