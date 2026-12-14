@@ -2170,7 +2170,7 @@ struct MeanRegionState {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-1042-AC-11", "FR-201-AC-81", "FR-201-AC-82", "FR-201-AC-88")]
+#[implements("FR-1042-AC-11", "FR-201-AC-81", "FR-201-AC-82", "FR-201-AC-88", "FR-922-AC-16")]
 fn enumerate_region_mean_time(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
