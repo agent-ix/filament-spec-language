@@ -1886,8 +1886,8 @@ fn the_inventory_lists_no_consumer_for_an_unsupported_pair() {
 #[test]
 #[trace("TC-782", "FR-297-AC-1", "FSpec-FR-304-AC-2")]
 fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
-    use fsl_inspect::query::{query_view, QuerySubject, ViewQueryOptions};
-    use fsl_inspect::{InspectLimits, NodeSelector, RenderForm, RenderSources, View};
+    use fsl_inspect::query::{query_view, ViewDocument};
+    use fsl_inspect::{InspectLimits, RenderSources};
     use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 
     let identity = fsl_foundation::SourceIdentity::new("contracts", "queue-workflow");
@@ -1924,14 +1924,26 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
         .expect("the package emits")
         .into_value();
     let sources = RenderSources::from_sources(emitted.sources().iter().cloned());
-    let options = ViewQueryOptions {
-        bound: std::num::NonZeroU64::new(1_000).unwrap(),
-        form: RenderForm::Json,
-    };
-    let query = |subject: QuerySubject<'_>| {
+    let package = checked.package();
+    let query = |view: &str, subject: &str| {
+        let request = serde_json::json!({
+            "format": "view-request/1",
+            "package": "workflow",
+            "view": view,
+            "subject": subject,
+            "traversal": null,
+            "filter": null,
+            "projection": null,
+            "bound": 1_000,
+            "renderer": {"form": "json", "profile": "filament.inspect-view/v1"},
+        });
+        let bound = ViewDocument::from_bytes(request.to_string().as_bytes())
+            .expect("the request reads")
+            .bind("workflow", package, emitted.emission())
+            .expect("the request binds");
         query_view(
-            subject,
-            &options,
+            bound.subject,
+            &bound.options,
             &sources,
             InspectLimits::default(),
             fsl_replay::RenderLimits::default(),
@@ -1941,45 +1953,50 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
         .into_value()
     };
 
-    let package = checked.package();
-    let result = query(QuerySubject::Package {
-        package,
-        emission: emitted.emission(),
-    });
+    let result = query("package", "workflow");
     assert!(result.complete);
     let rendered = result.rendered.as_str();
     assert!(rendered.contains("test/counter"), "{rendered}");
+    let data = |rendered: &str| -> serde_json::Value {
+        let document: serde_json::Value = serde_json::from_str(rendered).expect("rendered JSON");
+        document["view"]["data"].clone()
+    };
+    let package_data = data(rendered);
     let requirements = package.checker_record().requirements();
     assert!(
         !requirements.is_empty(),
         "the claims are requirement records"
     );
+    let listed = |data: &serde_json::Value, member: &str| {
+        data[member].as_array().map_or(0, std::vec::Vec::len)
+    };
+    assert_eq!(listed(&package_data, "requirements"), requirements.len());
+    let selections = package.checked().model_selections();
+    assert!(!selections.is_empty(), "the unit selects a model");
+    assert_eq!(listed(&package_data, "model_selections"), selections.len());
+    for selection in selections {
+        assert!(
+            package_data["model_selections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|listed| listed == selection.identity.as_str()),
+            "{package_data}"
+        );
+    }
 
     let (key, _) = requirements.iter().next().expect("a requirement");
     let node = key.node().clone();
-    let result = query(QuerySubject::Node {
-        package,
-        emission: emitted.emission(),
-        root: NodeSelector::Node(node.clone()),
-    });
+    let result = query("node", &node.to_string());
     assert!(
         result.regions.contains_key(&node),
         "regions are keyed by the node"
     );
-    let view = fsl_inspect::inspect_node(
-        package,
-        emitted.emission(),
-        &NodeSelector::Node(node),
-        InspectLimits::default(),
-        &cancel,
-    )
-    .expect("the node inspects")
-    .into_value();
-    let View::Node(view) = view else {
-        panic!("a node request gives a node view");
-    };
-    assert!(
-        view.requirements.iter().any(|(held, _)| *held == key),
-        "the node view keeps the claim's requirement record"
-    );
+    let held = requirements
+        .iter()
+        .filter(|(requirement, _)| requirement.node() == &node)
+        .count();
+    let node_data = data(result.rendered.as_str());
+    assert!(held > 0, "the claim's node holds a requirement record");
+    assert_eq!(listed(&node_data, "requirements"), held, "{node_data}");
 }
