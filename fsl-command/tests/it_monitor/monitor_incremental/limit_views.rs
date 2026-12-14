@@ -54,29 +54,32 @@ fn the_shared_monitor_view_preserves_the_progress_position_bound() {
         &cancel,
     )
     .expect("opens with the shared clause limits");
-    let first = session
+    session
         .step(sample(&text(1)), &cancel)
         .expect("first sample");
+    let covered = session
+        .assert_progress(progress(0), &cancel)
+        .expect("covers one");
     assert_eq!(
-        first.statuses[0].1.record().verdict,
+        covered.statuses[0].1.record().verdict,
         MonitorVerdict::Violated,
         "the settled-clause progress path must be exercised"
     );
-    session
-        .assert_progress(progress(0), &cancel)
-        .expect("covers one");
     session
         .step(sample(&text(2)), &cancel)
         .expect("second sample");
     session
         .assert_progress(progress(1), &cancel)
         .expect("covers two");
+    session
+        .step(sample(&text(3)), &cancel)
+        .expect("third sample");
     let before = session.checkpoint().expect("checkpoint before denial");
     let StageFailure::Limit(reached) = session
-        .step(sample(&text(3)), &cancel)
+        .assert_progress(progress(2), &cancel)
         .expect_err("a settled clause still obeys the shared progress allowance")
     else {
-        panic!("the third sample must stop through the existing stage-limit carrier");
+        panic!("covering the third sample must stop through the existing stage-limit carrier");
     };
     assert_eq!(reached.setting(), Setting::ProgressCoveredPositions);
     assert_eq!(reached.configured_bound(), 2);
