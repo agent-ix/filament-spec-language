@@ -628,7 +628,7 @@ fn model_intake_boundary_refuses_double_optional_record_fields_through_aliases()
         assert_eq!(result[0].code, Code::InvalidModelBinding, "{result:?}");
         assert!(
             matches!(&result[0].cause,ModelRefusalCause::IntakeMalformedDeclaration{node,member,..}
-            if node=="ix://acme/orders/Widget/code" && member.to_string().ends_with("presence")),
+            if node=="ix://acme/orders/Widget/code" && member.to_string() == "TypeDefinition.fields[0].presence"),
             "{result:?}"
         );
     }
