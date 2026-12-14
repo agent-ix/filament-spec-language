@@ -6,7 +6,7 @@
 //! (FR-287-AC-3 to AC-9).
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
-use fsl_cst::SyntaxLimits;
+use fsl_cst::{cst::TokenClass, SyntaxLimits};
 use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::{Source, SourceIdentity};
@@ -339,10 +339,9 @@ fn a_recovered_unit_refuses_at_s1_with_both_diagnostics() {
 /// reports is the parser steps taken against the step budgets applied, summed
 /// over the engine runs, and never shows more used than the bound.
 ///
-/// The fixture has 74 significant tokens (a work limit of 1 unit per token
-/// refuses it at 75 steps, one run's `(74 + 1) * 1`), and a clean parse makes
-/// two engine runs (selection prelude, main parse) at the default 288 units:
-/// the bound is 2 * 75 * 288 = 43200. The steps are not read from the report's
+/// A clean parse makes two engine runs (selection prelude, main parse), each held
+/// to (significant tokens + 1) * 288 steps at the default limit, so the bound is
+/// 2 * (tokens + 1) * 288 (43200 for this fixture's 74 tokens). The steps are not read from the report's
 /// own ledger: the parse's total charges (`work().s1`, counted by the
 /// cancellation handle) are the lexer's one charge per CST leaf plus the
 /// parser steps, so steps = charges - leaves.
@@ -366,11 +365,14 @@ fn parse_work_units_never_exceed_reported_bound() {
         .expect("the work row");
     let number = |field: &str| -> u128 { row[field].as_str().unwrap().parse().unwrap() };
     let (bound, used) = (number("bound"), number("used"));
-    assert_eq!(bound, 2 * 75 * 288, "two engine runs of 75 * 288 steps");
-    let leaves = parsed.value().syntax().cst().tokens().len() as u128;
+    let cst = parsed.value().syntax().cst();
+    let significant = cst
+        .tokens()
+        .iter()
+        .filter(|token| token.class() == TokenClass::Token)
+        .count() as u128;
+    assert_eq!(bound, 2 * (significant + 1) * 288, "two engine runs");
+    let leaves = cst.tokens().len() as u128;
     assert_eq!(used, u128::from(parsed.work().s1) - leaves);
-    assert_eq!(used, EXPECTED_STEPS, "parser steps of both runs");
-    assert!(used <= bound, "used {used} against a bound of {bound}");
+    assert!(used < bound, "used {used} against a bound of {bound}");
 }
-
-const EXPECTED_STEPS: u128 = 1564;

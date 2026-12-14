@@ -3329,15 +3329,30 @@ mod tests {
             )
             .expect("the unit parses");
         let applied = parsed.parser_work();
-        // The unit has 25 significant tokens, so each engine run is held to
-        // (25 + 1) * 288 = 7488 steps and the two runs (selection prelude,
-        // main parse) to 14976.
-        assert_eq!(significant, 25);
-        assert_eq!(applied.budget, 2 * 26 * 288);
-        // The main run took `steps` (counted by a direct engine run above, 487);
-        // the prelude read the 4-token header and its profile in 23 more.
-        assert_eq!(steps, 487);
-        assert_eq!(applied.steps, 487 + 23);
+        // Each engine run is held to (significant tokens + 1) * 288 steps, and
+        // the two runs (selection prelude, main parse) to twice that.
+        assert_eq!(applied.budget, 2 * (significant as u128 + 1) * 288);
+        // The steps are the main run, counted by a direct engine run above, plus
+        // the prelude run, counted by its own ledger: neither is read from the
+        // parse's report. No step count is fixed, since the grammar sets it.
+        let (_, prelude_tokens, _, _) = scan(
+            &source(&text),
+            SyntaxLimits::default(),
+            &grammar::complete_compound_spellings(&grammar::complete_v1()),
+            &Cancel::new(),
+        )
+        .expect("scan");
+        let prelude = Rc::new(Cell::new(ParserWork::default()));
+        selection_prelude_nodes(
+            &source(&text),
+            &grammar::complete_v1(),
+            &grammar::complete_reserved_words(&grammar::complete_v1()),
+            &prelude_tokens,
+            SyntaxLimits::default(),
+            &Cancel::new(),
+            &prelude,
+        );
+        assert_eq!(applied.steps, steps as u128 + prelude.get().steps);
         assert!(applied.steps < applied.budget);
     }
 
