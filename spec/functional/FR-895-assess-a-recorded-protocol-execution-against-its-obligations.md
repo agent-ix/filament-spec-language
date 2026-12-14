@@ -474,8 +474,10 @@ explicit closure record.
   requirement clause's evaluation ends an assessment the same way, finite or
   stream.
 - *Certification.* A stream decision publishes the certification finite recorded
-  conformance publishes: a `proved` result is `Uncertified`, through the same
-  terminal constructor, and nothing reports `Certified`.
+  conformance publishes: the stream settles through the finite recording
+  item over the recording of its admitted evidence, whose native lifecycle
+  qualification alone can prove, so a `proved` result is `Uncertified` and
+  nothing reports `Certified`. There is no stream checker.
 - *Cost.* Each step re-runs the whole-document rule bodies over every retained
   observation, so a stream of n observations costs at least O(n²); the bounds
   above are the only limits.
