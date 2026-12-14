@@ -269,6 +269,17 @@ fn induction_text(refusal: &InductionRefusal) -> String {
     }
 }
 
+/// The advice for a malformed Rust segment: a dotted segment is a path
+/// written with `.`, whose segments `::` separates.
+#[ix_trace_rs::string_edge]
+fn rust_segment_hint(segment: &str) -> &'static str {
+    if segment.contains('.') {
+        "; write the path's segments with `::`"
+    } else {
+        ""
+    }
+}
+
 /// An `abstraction` refusal, naming the binding and the author's spelling.
 pub(super) fn abstraction_text(refusal: &AbstractionRefusal) -> String {
     match refusal {
@@ -288,9 +299,9 @@ pub(super) fn abstraction_text(refusal: &AbstractionRefusal) -> String {
             malformed_entry_text(entry)
         ),
         AbstractionRefusal::InvalidRustSpelling { key, segment, .. } => format!(
-            "the binding of {} names the Rust path \"{segment}\", which is not a Rust path; \
-             write its segments with `::`",
-            abstraction_key_text(key)
+            "the binding of {} has the invalid Rust segment \"{segment}\"{}",
+            abstraction_key_text(key),
+            rust_segment_hint(segment)
         ),
         AbstractionRefusal::ConflictingField {
             key,

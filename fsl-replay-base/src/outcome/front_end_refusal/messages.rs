@@ -565,9 +565,7 @@ fn check_message_general(message: String, cause: &CheckCause) -> String {
         }
         CheckCause::MissingSegment { name, offset, .. } => {
             message = format!(
-                "{message}: `{name}`: `{}` names no population that can be read here; \
-                 a population is read in a rule over its model, not in a function body \
-                 or a type-level invariant",
+                "{message}: `{name}`: `{}` names no population that can be read here",
                 name.get(*offset..).unwrap_or(name)
             );
         }

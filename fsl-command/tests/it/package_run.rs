@@ -1907,7 +1907,6 @@ fn an_export_over_a_source_package_reads_an_extension_form_against_the_supplied_
 /// the function and the package limitation rather than claiming the record
 /// has no run value form.
 #[test]
-#[trace("FR-945-AC-2")]
 fn package_record_result_refusal_names_the_package_limitation() {
     let directory = tempfile::tempdir().unwrap();
     let unit = "language \"ix:native\" edition \"1-draft\";\n\

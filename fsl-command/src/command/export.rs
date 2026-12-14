@@ -704,8 +704,10 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             cause: None,
             pointer: None,
             message: format!(
-                "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-                failure.stage, failure.requested, failure.consumed
+                "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
+                fsl_package::refusal_text::package_read_stage_text(failure.stage),
+                failure.requested,
+                failure.consumed
             ),
         };
     }

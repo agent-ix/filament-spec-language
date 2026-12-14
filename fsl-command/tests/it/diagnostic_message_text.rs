@@ -84,7 +84,29 @@ fn diagnostic_messages_carry_no_debug_structures() {
     assert_no_debug_text(message);
     assert!(message.contains("`batteries`"), "{message}");
     assert!(message.contains("\"db.batteries\""), "{message}");
+    assert!(
+        message.contains("invalid Rust segment \"db.batteries\""),
+        "{message}"
+    );
+    assert!(message.contains("segments with `::`"), "{message}");
     assert!(message.contains("`abstraction`"), "{message}");
+
+    let keyword = first_diagnostic(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile c = \"filament.model.complete/v1\";\n\
+         model P = \"example/plan-battery\";\n\
+         abstraction B using c {\n\
+         \x20 population P::batteries to \"store::type::Batteries\";\n\
+         }\n",
+    );
+    assert_eq!(keyword["cause"], "malformed-declaration", "{keyword}");
+    let message = keyword["message"].as_str().expect("a message");
+    assert_no_debug_text(message);
+    assert!(
+        message.contains("invalid Rust segment \"type\""),
+        "{message}"
+    );
+    assert!(!message.contains("`::`"), "{message}");
 
     let hybrid = first_diagnostic_with(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -215,12 +237,12 @@ fn function_body_population_refusal_names_the_population() {
         message.contains("`batteries` names no population"),
         "{message}"
     );
-    assert!(message.contains("function body"), "{message}");
 }
 
 /// A `native-prove/1` request the prove reader refuses names the prove
 /// request, not the analyze request whose reader it shares.
 #[test]
+#[trace("FSpec-FR-833-AC-3", "FSpec-FR-833-AC-4")]
 fn prove_refusal_names_prove() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("prove.json");
@@ -249,6 +271,12 @@ fn prove_refusal_names_prove() {
         )
         .err()
         .expect("the prove request is refused");
+        assert_eq!(error.category().exit_code(), 20, "{error}");
+        assert_eq!(
+            error.value().unwrap()["code"],
+            "invalid-request",
+            "{error}"
+        );
         let message = error.to_string();
         assert!(
             message.starts_with(&format!("invalid prove request member {member}: prove ")),

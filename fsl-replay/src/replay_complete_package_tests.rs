@@ -24,7 +24,6 @@ fn emitted() -> fsl_package_base::Emission {
 }
 
 #[test]
-#[trace("TC-1325", "FR-350-AC-16")]
 fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
     let emission = emitted();
     let wire = small(7);
