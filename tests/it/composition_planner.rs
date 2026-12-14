@@ -658,3 +658,46 @@ fn a_forged_or_reordered_slot_and_a_result_for_another_identity_are_refused() {
     let written = RequestWriter::new().declaration_items(chain.package.checker_record());
     assert_eq!(written.len(), 3);
 }
+
+/// `PRODUCER`'s liveness guarantee, conditional on `weak whole` fairness.
+const PRODUCER_WEAK_WHOLE: &str =
+    "temporal Sends using t over (p: M::Producer) clock \"model-steps\" \
+     on origin { fair weak whole M::Producer::send; always eventually holds(p.sent) }\n\
+     temporal Counted using t over (p: M::Producer) clock \"model-steps\" \
+     on origin { always holds(p.sent_count >= 0) }\n";
+
+/// FSpec FR-176 "Fairness implication" in a composition: a `weak each`
+/// supply does not discharge a `weak whole` fairness premise, so the peer
+/// guarantee is `weaker` and the composition is refuted; a `strong each`
+/// supply discharges it and the composition settles `proved`.
+#[trace("FSpec-FR-176-AC-12", "FSpec-FR-489-AC-19", "FSpec-FR-362-AC-9")]
+#[test]
+fn a_weak_each_supply_does_not_discharge_a_weak_whole_fairness_premise() {
+    let world = World {
+        producer: dependency("test/producer", PRODUCER_WEAK_WHOLE),
+        consumer: dependency("test/consumer", CONSUMER),
+    };
+    let members = "guarantee Producer::Sends; guarantee Consumer::Done; \
+         guarantee Producer::Counted; rely Consumer::Done on Producer::Counted; \
+         depends Consumer::Done on Producer::Sends; ";
+    let chain_with = |supply: &str| {
+        let declaration = declare("assume-guarantee", &format!("{members}{supply}"));
+        let package = compile(&declaration, &[&world.producer, &world.consumer])
+            .unwrap_or_else(|failure| panic!("{declaration}: {failure:?}"));
+        let node = package.checker_record().compositions()[0].node().clone();
+        Chain::of(package, &node).expect("the composition derives")
+    };
+
+    let weak_each = chain_with("supplies fair weak each M::Producer::send; ");
+    let result = weak_each.settled(&weak_each.request(&|_| Value::Null));
+    assert_eq!(result.value, PlannerValue::Refuted);
+    let mismatch = result.mismatch.as_ref().expect("the mismatch");
+    assert_eq!(mismatch.reason, MismatchReason::Weaker);
+
+    let strong_each = chain_with("supplies fair strong each M::Producer::send; ");
+    assert!(strong_each.declaration.mismatch().is_none());
+    let result = strong_each.settled(&positive(&strong_each));
+    assert_eq!(result.value, PlannerValue::Proved);
+    let discharge = result.discharge.as_ref().expect("a discharge record");
+    assert!(discharge.entries.iter().any(|entry| entry.slot == FAIRNESS));
+}
