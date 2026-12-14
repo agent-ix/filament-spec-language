@@ -146,6 +146,7 @@ pub(super) fn checked_scope(
 
 /// Stop before an unpaid comparison; the canonical order never depends on
 /// whether a comparison happened before or after an admission denial.
+#[implements("FR-1051-AC-43")]
 fn order_bounds(
     bounds: &mut [&fsl_foundation::bound::ProofBound],
     owner: &mut OutputAdmission,
