@@ -81,6 +81,15 @@ limit names how to raise it, is FSpec's (ADR-030 D-1; FSpec FR-460 and
 FR-461). This requirement specifies how FSL's
 compiler, readers and engines carry it.
 
+### Resolved limit views
+
+The resolved bounds of one resource group SHALL have one declared data type
+shared by its callers and engines. An envelope may combine that type with
+other groups, but SHALL NOT copy its members or keep a positional array with
+the same bounds. Its defaults and setting-name mapping SHALL come from the
+shared type. Request overlays and independently checked resource allowances
+remain distinct from a resolved view.
+
 ## Setting names
 
 A setting name follows FSpec FR-461's naming rule. The table is the set of
@@ -929,6 +938,7 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-58 | If a replay re-read exhausts an `i2.*` budget, then the system shall settle the item `inconclusive` `replay_refused` naming the setting (such as `i2.work_units`), its configured bound and the attempted count, and shall not report the bare code `stage_limit_exceeded` alone (QSL-4020). | Test |
 | FR-255-AC-59 | The settings operation lists `export_evidence.max_wall_time`, `export_evidence.max_memory`, `export_evidence.max_output` and `export_evidence.max_artifact` with defaults 120, 2147483648, 4194304 and 16777216; an `export_evidence` run given each of them applies it and a run of every other route, the ordinary export included, given one is refused `invalid-request` naming it, exit 20; a `native-replay/1` request, `analyze` and `monitor` refuse them as unavailable settings. | Test (TC-2872) |
 | FR-255-AC-60 | The settings operation lists `generate.output_bytes=16777216` and `generate.work_units=16777216`; a native-generate run applies each limit, reports its setting and exact bound when reached, and the `generate.work_units` counter charges one unit per dispatched item-target call. Each setting is available to `generate` and refused as unavailable by unrelated operation limits. | Test |
+| FR-255-AC-61 | The caller's EN-6 `zone_check` limits and the zone search request use the same declared `ZoneCheckLimits`. Its four fields default to FR-239-AC-7's bounds from the setting table. Setting each field to a distinct caller value through `SettingLimits` and passing the view to the engine preserves all four values; changing a `model_check.*` field changes none of them. Other resolved resource groups likewise retain one shared view rather than copying the members at a boundary. | Test |
 
 ## Status
 
