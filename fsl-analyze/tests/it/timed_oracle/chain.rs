@@ -274,6 +274,26 @@ fn qsl4565_chosen_delay_chains_refuse_declared_laws() {
     assert_eq!(value, ratio(0, 1));
 }
 
+#[trace("FR-922-AC-15")]
+#[test]
+fn qsl4565_given_source_does_not_search_for_a_chosen_delay_refutation() {
+    let world = declared_delay_world("delay M::Call::step ~ discrete { 2 ms: 1 };", ">= 3 ms");
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let observed = calls.clone();
+    let answer = routes::exact_chain_tampered(&world, "Late", move |_| {
+        observed.set(observed.get() + 1);
+    });
+    assert_eq!(
+        calls.get(),
+        0,
+        "Given delays cannot become scheduler choices"
+    );
+    assert!(
+        matches!(answer.verdict, Verdict::Declined(ref cause) if cause == "unsupported:not-yet-implemented"),
+        "{answer:?}"
+    );
+}
+
 /// [`verdict`] over a document `edit` has altered after it was built.
 fn verdict_edited(
     world: &World,
