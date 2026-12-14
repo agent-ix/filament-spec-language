@@ -142,6 +142,7 @@ struct RefinementTarget<'a> {
 #[implements("FR-621-AC-37")]
 #[implements("FR-630-AC-12", "FR-630-AC-14")]
 #[implements("FR-1030-AC-13")]
+#[implements("FR-136-AC-15", "FR-940-AC-75")]
 fn run(
     index: RequestIndex,
     target: RefinementTarget<'_>,
@@ -411,6 +412,7 @@ impl AbstractMember {
 
 impl<'a> PackageRefinementSubject<'a> {
     #[implements("FR-630-AC-12", "FR-630-AC-14")]
+    #[implements("FR-630-AC-13")]
     pub(super) fn bind_abstract_protocol(
         &self,
         form: &mut TemporalItem,

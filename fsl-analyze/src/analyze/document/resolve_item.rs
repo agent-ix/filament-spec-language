@@ -563,6 +563,7 @@ impl FinishState<'_, '_> {
     #[implements("FR-507-AC-1")]
     #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+    #[implements("FR-136-AC-15")]
     fn finish(self, extent: ExtentClassification, candidates: CandidateOutcome) -> ResolvedItem {
         let Self {
             package,

@@ -13,6 +13,7 @@
 //! every step class has exactly one row. A refused clause is reported by the
 //! clause's own checks alone.
 
+use ix_trace_rs::implements;
 use crate::check::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -361,6 +362,7 @@ enum Need {
     OrOperation(Option<DeclarationKey>),
 }
 
+#[implements("FR-214-AC-8")]
 fn node_entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel, entries: &mut Vec<Entry>) {
     let tree = &clause.checked.controls;
     for control in tree.controls() {

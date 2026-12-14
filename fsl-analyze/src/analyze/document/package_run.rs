@@ -2464,6 +2464,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         Ok(Resolution::Claim(Box::new(resolved), input))
     }
 
+    #[implements("FR-940-AC-75")]
     fn refinement(
         &self,
         index: RequestIndex,

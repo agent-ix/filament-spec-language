@@ -264,6 +264,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     ///
     /// # Errors
     /// Returns the selected system's refusal for an unresolved operation.
+    #[implements("FR-137-AC-3")]
     pub fn fairness_set(
         &self,
         constraints: &[filament_semantic_value::fairness::FairnessConstraint],

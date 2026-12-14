@@ -2062,6 +2062,7 @@ pub(crate) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FSpec-FR-785-AC-2")]
+#[implements("FR-214-AC-6")]
 fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
     use filament_semantic_value::model_transition::TransitionCause;
     use filament_semantic_value::semantic_node::IdentityRefusal;

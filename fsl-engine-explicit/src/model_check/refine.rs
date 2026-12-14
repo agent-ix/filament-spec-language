@@ -405,6 +405,7 @@ fn check_with_world(
 }
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
+#[implements("FR-137-AC-3", "FR-136-AC-15")]
 fn check_opened(
     request: &RefinementCheckRequest<'_>,
     systems: RefinementSystems<'_>,
@@ -727,6 +728,7 @@ struct Run<'r, 'a> {
 }
 
 impl Run<'_, '_> {
+    #[implements("FR-141-AC-18")]
     fn concrete_key(&self, state: &ConcreteState) -> Result<Vec<u8>, End> {
         let (key, _) = Self::encoding(match state {
             ConcreteState::Model(state) => {
@@ -740,6 +742,7 @@ impl Run<'_, '_> {
         Ok(key)
     }
 
+    #[implements("FR-141-AC-18")]
     fn concrete_transition_key(
         &self,
         transition: &ConcreteTransition,
@@ -757,6 +760,7 @@ impl Run<'_, '_> {
         }
     }
 
+    #[implements("FR-141-AC-18")]
     fn concrete_expansion(&self, at: usize) -> Result<ConcreteExpansion, End> {
         use fsl_eval::simulation::Expansion;
         let node = &self.nodes[at];
@@ -2371,6 +2375,7 @@ impl Run<'_, '_> {
 
     /// The breadth-first safety phase.
     #[implements("FR-148-AC-8", "FR-126-AC-26")]
+    #[implements("FR-141-AC-18", "FR-144-AC-11")]
     fn explore(
         &mut self,
         states: impl Iterator<Item = Result<ConcreteState, InitialStateRefusal>>,
@@ -2469,6 +2474,7 @@ impl Run<'_, '_> {
 
     /// Check every edge out of node `at`, in canonical order.
     #[implements("FR-142-AC-9")]
+    #[implements("FR-141-AC-18", "FR-144-AC-11")]
     fn expand(&mut self, at: usize) -> Result<(), End> {
         let (expansion, terminal) = self.concrete_expansion(at)?;
         // A contract conjunction with no value at a reachable concrete state
@@ -2875,6 +2881,7 @@ impl Run<'_, '_> {
     /// exists, else the new one.
     #[implements("FR-101-AC-2", "FR-126-AC-26", "FR-126-AC-33")]
     #[implements("FR-621-AC-37")]
+    #[implements("FR-141-AC-18", "FR-144-AC-11")]
     fn create(
         &mut self,
         key: Vec<u8>,
@@ -2976,6 +2983,7 @@ impl Run<'_, '_> {
     /// as the state keys of its states, each initial state's position and each
     /// state's edges.
     #[implements("FR-149-AC-1")]
+    #[implements("FR-141-AC-18")]
     fn certificate(&self) -> Result<SimulationCertificate, InternalFault> {
         let encodes = |_| InternalFault::new("refinement-check", "state-encodes");
         let mut positions = Vec::with_capacity(self.nodes.len());
@@ -3198,6 +3206,7 @@ impl Run<'_, '_> {
 
     /// The second phase: the first violated class of `F_A`, as its lasso, or
     /// `Holds` when none is violated.
+    #[implements("FR-143-AC-5")]
     fn second_phase(&mut self) -> Result<ModelCheckOutcome<ConcreteTransition>, End> {
         self.poll()?;
         let (enabled, candidate_enabled) = self.abstract_enabled()?;

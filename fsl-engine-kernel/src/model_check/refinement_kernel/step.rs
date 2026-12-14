@@ -1476,6 +1476,7 @@ pub(crate) fn protocol_class(
     protocol_class_named(system.protocol_name(), transition)
 }
 
+#[implements("FR-214-AC-8")]
 fn protocol_class_named(
     protocol: &str,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
@@ -1564,6 +1565,7 @@ pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> Ste
 }
 
 #[implements("FR-142-AC-9")]
+#[implements("FR-214-AC-8")]
 fn decide_step(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -2101,6 +2103,7 @@ pub(super) use fsl_replay_base::refinement::step::vocabulary::{
 /// `position`. `edges` are the already-checked outgoing concrete edges of
 /// that product state; a `None` transition is the synthetic terminal stutter
 /// and is not a concrete enabled action.
+#[implements("FR-136-AC-15")]
 pub fn check_protocol_state_relations(
     refinement: &dyn RefinementRead,
     concrete: &ModelSystem<'_>,

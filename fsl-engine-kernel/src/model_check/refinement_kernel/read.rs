@@ -135,6 +135,7 @@ pub fn step_mappings(
 }
 
 /// Iterate authored operation-fairness constraints on the concrete side.
+#[implements("FR-137-AC-1")]
 pub fn concrete_operation_fairness(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
@@ -154,6 +155,7 @@ pub fn concrete_operation_fairness(
 }
 
 /// Iterate authored operation-fairness constraints on the abstract side.
+#[implements("FR-137-AC-1")]
 pub fn abstract_operation_fairness(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {

@@ -13,6 +13,7 @@
 //! abstract system's own expansion and the two never disagree.
 
 use std::cell::RefCell;
+use ix_trace_rs::implements;
 
 use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
@@ -161,6 +162,7 @@ impl ModelSystem<'_> {
     /// An [`ExpansionStop`] when `pre` is no state of this system, the
     /// identity names no operation of the receiver's type, or a result
     /// domain is too large to enumerate.
+    #[implements("FR-214-AC-8")]
     pub fn resolve_step(
         &self,
         pre: &ModelState,
