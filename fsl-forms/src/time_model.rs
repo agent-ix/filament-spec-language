@@ -10,6 +10,7 @@
 //! under every facet selection, none included.
 
 use fsl_cst::{CstNode, LosslessCst, Production, TokenKind};
+use ix_trace_rs::implements;
 
 use super::dispatch::{Construct, FormsRefusal};
 use super::syntax::{
@@ -35,16 +36,27 @@ pub(crate) fn time_member(construct: Construct<'_>) -> Result<DeclarationForm, F
     }
 }
 
-/// `time Model (dense | tick O period p) unit u;`.
+/// `time Model[::Owner] (dense | tick O period p) unit u;`.
+#[implements("FR-230-AC-73", "FR-230-AC-74", "FR-230-AC-76")]
 fn time_declaration(cst: &LosslessCst, node: &CstNode) -> Result<DeclarationForm, FormsRefusal> {
     let declaration_items = items(cst, node);
-    // `time Model dense ...` or `time Model tick ... period ...`: the
-    // contextual words are identifier tokens, so the model alias is the
-    // second identifier and the source word the third, whatever the alias
-    // is spelled.
-    let identifiers = tokens_of(&declaration_items, TokenKind::Identifier);
-    let (Some(model), Some(word)) = (identifiers.get(1), identifiers.get(2)) else {
-        return Err(unexpected(node));
+    // A member may be a reserved word. Read the direct children of
+    // time-decl so an operation's own qualifiers stay in QualifiedName.
+    let (model, owner, word) = match declaration_items.as_slice() {
+        [_, Item::Token(model), Item::Token(separator), Item::Token(member), Item::Token(word), ..]
+            if separator.spelling() == b"::" =>
+        {
+            (
+                model,
+                Some(DeclaredName {
+                    name: text(member, node)?,
+                    span: member.span(),
+                }),
+                word,
+            )
+        }
+        [_, Item::Token(model), Item::Token(word), ..] => (model, None, word),
+        _ => return Err(unexpected(node)),
     };
     let names = nodes_of(&declaration_items, Production::QualifiedName);
     let (source, unit) = if word.spelling() == b"tick" {
@@ -72,6 +84,7 @@ fn time_declaration(cst: &LosslessCst, node: &CstNode) -> Result<DeclarationForm
             name: text(model, node)?,
             span: model.span(),
         },
+        owner,
         source,
         unit: name_form(cst, unit)?,
         span: node.span(),

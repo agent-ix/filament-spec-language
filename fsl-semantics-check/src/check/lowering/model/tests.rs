@@ -274,6 +274,42 @@ fn admitted_package(version: &str, package: DomainPackage) -> Acme {
     }
 }
 
+/// The wire intake normally rules out inconsistent rows. Exercise the
+/// authenticated lookup itself with a foreign binding and a second candidate
+/// for a single declaration. Both failures must point at the member.
+#[trace("TC-1334", "FR-230-AC-74", "FSpec-FR-415-AC-30")]
+#[test]
+fn qualified_time_owner_rejects_foreign_and_duplicate_candidates() {
+    use fsl_foundation::diagnostic::Code;
+    let Acme {
+        mut model,
+        order,
+        invoice,
+        ..
+    } = admitted("1");
+    let owner = fsl_forms::DeclaredName {
+        name: "Order".to_owned(),
+        span: fsl_foundation::Span { start: 8, end: 13 },
+    };
+    let foreign = DeclarationKey {
+        package: "other/orders".to_owned(),
+        ..key("Order")
+    };
+    model.declarations.types.insert(order.clone(), foreign);
+    let cause = model.qualified_time_node(&owner, Some(&order)).unwrap_err();
+    assert_eq!(
+        (cause.code(), cause.tag(), cause.span()),
+        (Code::IllTyped, "type-mismatch", owner.span)
+    );
+    model.declarations.types.insert(order.clone(), key("Order"));
+    model.declarations.types.insert(invoice, key("Order"));
+    let cause = model.qualified_time_node(&owner, Some(&order)).unwrap_err();
+    assert_eq!(
+        (cause.code(), cause.tag(), cause.span()),
+        (Code::AmbiguousDeclaration, "ambiguous-name", owner.span)
+    );
+}
+
 fn int(lower: i64, upper: i64) -> ValueType {
     ValueType::Int(IntegerInterval::new(Integer::from(lower), Integer::from(upper)).unwrap())
 }

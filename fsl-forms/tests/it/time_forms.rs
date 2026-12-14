@@ -137,6 +137,27 @@ fn span_of(text: &str, after: &str, needle: &str) -> Span {
     }
 }
 
+/// Members may be reserved words, including a source kind.
+#[trace("TC-1334", "FR-230-AC-74", "FR-230-AC-76")]
+#[test]
+fn qualified_time_owner_retains_member_tokens_and_segment_spans() {
+    let (text, unit) = build(
+        "time Config::absent dense unit ms;\ntime Config::dense tick Config::dense::step period 2 ms unit ms;"
+    );
+    assert_eq!(unit.forms().len(), 2);
+    for (form, member) in unit.forms().iter().zip(["absent", "dense"]) {
+        let source = time_source(form.form());
+        assert_eq!(slice(&text, source.model.span), "Config");
+        let owner = source.owner.as_ref().unwrap();
+        assert_eq!(owner.name, member);
+        assert_eq!(slice(&text, owner.span), member);
+    }
+    assert!(matches!(
+        time_source(unit.forms()[1].form()).source,
+        TimeSourceSyntax::Tick { .. }
+    ));
+}
+
 /// FR-393-AC-1 (TC-1078 step 1): the `Rpc` declarations build one dense
 /// `TimeSourceForm`, two time invariants in declared order with their `when`
 /// expressions and one non-strict bound each, the `Clock` field type, both
