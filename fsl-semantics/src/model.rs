@@ -213,7 +213,7 @@ pub mod population {
         AdmissionOutcome, AllInstancesOutcome, FrameCharge, FrameDecision, FrameDelta, FrameObject,
         FrameStop, InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
         MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
-        PopulationId, PopulationMember, ReferenceKey, ReferenceSet, SubtypeClosureIncomplete,
+        PopulationId, PopulationMember, ReferenceKey, ReferenceSet, SubsetElement, SubtypeClosureIncomplete,
         TypedReference, ADMISSION_OWNER,
     };
 }

@@ -40,7 +40,7 @@ use fsl_semantics::model::population::{
     AdmissionOutcome, AllInstancesOutcome, FrameCharge, FrameDecision, FrameDelta, FrameObject,
     FrameStop, InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
     MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
-    PopulationMember, ReferenceKey, TypedReference,
+    PopulationMember, ReferenceKey, SubsetElement, TypedReference,
 };
 use ix_trace_rs::trace;
 
@@ -308,7 +308,10 @@ fn member_with_fields(
             .into_iter()
             .map(|(field, values)| MemberFieldValues {
                 field: DeclarationKey::fixture(field),
-                values: values.into_iter().map(str::to_owned).collect(),
+                values: values
+                    .into_iter()
+                    .map(|value| SubsetElement::Ref(value.to_owned()))
+                    .collect(),
             })
             .collect(),
         ..member(object, type_identity)
@@ -3175,7 +3178,7 @@ fn enforce_frame_refuses_a_field_write_at_a_package_the_declared_grant_does_not_
             type_identity: DeclarationKey::fixture("model.A"),
             field_values: vec![MemberFieldValues {
                 field: write_in_another_package.clone(),
-                values: vec!["a2".to_owned()],
+                values: vec![SubsetElement::Ref("a2".to_owned())],
             }],
         }],
     };
@@ -3186,7 +3189,7 @@ fn enforce_frame_refuses_a_field_write_at_a_package_the_declared_grant_does_not_
             type_identity: DeclarationKey::fixture("model.A"),
             field_values: vec![MemberFieldValues {
                 field: write_in_another_package.clone(),
-                values: vec!["a9".to_owned()],
+                values: vec![SubsetElement::Ref("a9".to_owned())],
             }],
         }],
     };

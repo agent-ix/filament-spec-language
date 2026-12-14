@@ -538,6 +538,49 @@ pub struct ReferenceKey {
     pub object: String,
 }
 
+/// One element FR-151's subsetting check compares, as a typed tree whose
+/// derived equality is the comparison: a named object by its declared
+/// identity, a Decimal by its normalized value (FR-106's Decimal equality),
+/// and each other scalar by its own rendering. A collection carries its kind,
+/// so a sequence is never a bag; a bag's and a set's members are sorted, and a
+/// sequence's and an ordered set's keep their order. A record keeps every
+/// field slot in declaration order, a union its variant and payload, and a
+/// map its entries sorted by key.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum SubsetElement {
+    /// A named object, by its declared identity.
+    Ref(String),
+    /// A Decimal by its normalized coefficient and scale.
+    Decimal {
+        /// The normalized coefficient.
+        coefficient: String,
+        /// The normalized scale.
+        scale: u32,
+    },
+    /// Any other scalar, by the one typed leaf's own rendering.
+    Leaf(String),
+    /// An ordered collection with duplicates retained.
+    Sequence(Vec<SubsetElement>),
+    /// An ordered collection of unique members.
+    OrderedSet(Vec<SubsetElement>),
+    /// An unordered collection of unique members, sorted.
+    Set(Vec<SubsetElement>),
+    /// An unordered collection with multiplicity, sorted.
+    Bag(Vec<SubsetElement>),
+    /// An option: `None` is `none`.
+    Option(Option<Box<SubsetElement>>),
+    /// A record's field slots in declaration order.
+    Record(Vec<SubsetElement>),
+    /// A union's variant name and payload.
+    Variant(String, Vec<SubsetElement>),
+    /// A map's entries, sorted by key.
+    Map(Vec<(SubsetElement, SubsetElement)>),
+    /// A record slot with no value.
+    Absent,
+    /// A record slot holding `null`.
+    Null,
+}
+
 /// One field's runtime values on a population member: the elements FR-151's
 /// subsetting check compares (each named object's declared identity, and each
 /// other leaf value by its typed rendering), in the document's declared order.
@@ -547,7 +590,7 @@ pub struct MemberFieldValues {
     /// The field's own original producer key.
     pub field: DeclarationKey,
     /// The compared elements, in declared order.
-    pub values: Vec<String>,
+    pub values: Vec<SubsetElement>,
 }
 
 /// One member of an FCD FR-121 population document:
@@ -614,7 +657,7 @@ pub struct LookupKey {
 /// `member` declares no values for it. Shared by [`admit_binding`]'s
 /// `binding.subset-value` check and [`enforce_frame`]'s field-write check —
 /// both read exactly this same `PopulationMember.field_values` shape.
-fn values_of<'a>(member: &'a PopulationMember, field: &DeclarationKey) -> &'a [String] {
+fn values_of<'a>(member: &'a PopulationMember, field: &DeclarationKey) -> &'a [SubsetElement] {
     member
         .field_values
         .iter()
@@ -1170,7 +1213,7 @@ pub(crate) fn check_subsetting(
                             subsetted: edge.subsetted.clone(),
                         },
                         detail: format!(
-                            "object {}'s {} names {value}, not among its {} values \
+                            "object {}'s {} names {value:?}, not among its {} values \
                              (subsetting field {})",
                             member.object,
                             edge.subsetting.node,
@@ -1414,8 +1457,8 @@ fn field_ordered(index: &ModelIndex, field: &DeclarationKey) -> bool {
 fn field_values_equal(
     index: &ModelIndex,
     field: &DeclarationKey,
-    pre: &[String],
-    post: &[String],
+    pre: &[SubsetElement],
+    post: &[SubsetElement],
 ) -> bool {
     if field_ordered(index, field) {
         return pre == post;
@@ -1750,7 +1793,7 @@ fn enforce_frame(
 }
 
 /// `document`'s members as [`decide_frame`] reads them, in document order.
-fn frame_objects(document: &PopulationDocument) -> Vec<FrameObject<'_, &[String]>> {
+fn frame_objects(document: &PopulationDocument) -> Vec<FrameObject<'_, &[SubsetElement]>> {
     document
         .members
         .iter()
