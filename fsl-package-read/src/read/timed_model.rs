@@ -811,6 +811,8 @@ fn project_guard(node: &CheckedSemanticNodeV2) -> Result<ClockGuardNode, TimedMo
 }
 
 /// Build nested parts in postorder without using the native call stack.
+// Intake proof: guard_families_reader_preserves_authored_scopes_and_refusals.
+#[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 fn project_guard_parts(terms: &[CheckedTerm]) -> Result<Vec<CheckedGuardPart>, TimedModelError> {
     enum Frame<'a> {

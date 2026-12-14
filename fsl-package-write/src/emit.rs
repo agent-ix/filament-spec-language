@@ -37,6 +37,7 @@ use filament_contract_model::{
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
     CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, ModelForm, NominalBody,
     ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm, ScalarTypeForm, StateForm,
+    TimedModelForm,
     ValueForm,
 };
 
@@ -6906,7 +6907,7 @@ fn timed_model_node_id(
     let ordinal =
         fsl_semantics::check::timed_node_ordinal(node.semantic_form.as_ref(), node.node_id.ordinal);
     let mut operands = Vec::new();
-    if node.semantic_form.as_ref() != "clock_guard"
+    if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Guard)
         || !scoped_guard_operands(keys, &node.body, &mut operands)?
     {
         timed_body_operands(keys, &node.body, &mut operands)?;
