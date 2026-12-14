@@ -156,7 +156,7 @@ fn refused_prepared<'p>(
 }
 
 impl Jit {
-    #[implements("FR-279-AC-6", "FR-294-AC-3")]
+    #[implements("FR-279-AC-6", "FR-294-AC-3", "FR-560-AC-3")]
     fn prepare_using<'p>(
         &self,
         package: &'p CheckedPackage,

@@ -5850,6 +5850,8 @@ fn intake_with_fixed_bytes(
 
 /// Read the typed selection before provider setup or dependent file intake.
 /// A lone missing run group is deferred here by FR-1047 shape admission.
+#[implements("FR-296-AC-8", "FR-1047-AC-10", "FR-296-AC-10")]
+#[implements("FR-1047-AC-13", "FR-1047-AC-14")]
 fn read_run_selection(
     bytes: &[u8],
     overrides: &RequestOverrides<'_>,
@@ -5906,6 +5908,7 @@ struct SourceSelection<'a> {
     library_integer_division: Vec<(String, fsl_replay::AdmittedIntegerDivision)>,
 }
 
+#[implements("FR-1047-AC-10", "FR-1047-AC-14")]
 fn read_source_selection(request: &wire::Request) -> Result<SourceSelection<'_>> {
     let program = required_program(request)?;
     let integer_division =
@@ -5933,6 +5936,7 @@ fn read_source_selection(request: &wire::Request) -> Result<SourceSelection<'_>>
     })
 }
 
+#[implements("FR-1047-AC-14")]
 fn run_file_counts(request: &wire::Request) -> FileCounts {
     FileCounts {
         // A library source is a program source a `1-draft` program

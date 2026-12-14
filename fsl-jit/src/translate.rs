@@ -562,6 +562,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     }
 
     /// Check and translate a state clause body in the same order as a function.
+    #[implements("FR-560-AC-3")]
     pub(crate) fn clause_entry(
         &mut self,
         index: usize,

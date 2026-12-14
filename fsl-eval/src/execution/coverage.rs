@@ -15,6 +15,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, EqualityOperator};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package_base::CheckedPackage;
+use ix_trace_rs::implements;
 
 use super::{
     BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType, EntryKind,
@@ -54,6 +55,7 @@ pub fn first_outside(
 ///
 /// # Errors
 /// Returns an internal fault if a checked operation has lost its semantic key.
+#[implements("FR-560-AC-3")]
 pub fn first_outside_body(
     graph: &CheckedGraph,
     parameters: &[(String, ValueType)],
@@ -68,6 +70,7 @@ pub fn first_outside_body(
 ///
 /// # Errors
 /// Returns an internal fault if a checked operation has lost its semantic key.
+#[implements("FR-560-AC-3")]
 pub fn first_outside_body_with_calls<'a>(
     graph: &CheckedGraph,
     parameters: &[(String, ValueType)],
