@@ -7282,9 +7282,10 @@ impl<'g> TimedModelRef<'g> {
 /// nodes. The base package supplies the already-checked non-timed graph,
 /// lock, source map, capability report and diagnostics; every timed node is
 /// rewritten from `models` in its original graph position. The supplied
-/// models must cover the base package's timed-node identities exactly.
+/// models must cover the base package's timed-node identities exactly and
+/// preserve the admitted declarations on those identities.
 ///
-/// Timed-node identities are recomputed from their written bodies, dependent
+/// Derived timed-node identities are recomputed from their written bodies, dependent
 /// timed references and source-map entries are updated, and the package
 /// identity is recomputed before the IR encoder writes the package.
 #[implements("FSpec-FR-322-AC-120", "FSpec-FR-415-AC-17")]
@@ -7346,9 +7347,13 @@ pub fn emit_timed_models(
         .iter()
         .map(|node| {
             if CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel) {
-                timed
+                let replacement = timed
                     .remove(&node.node_id)
-                    .ok_or(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch)
+                    .ok_or(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch)?;
+                if replacement.declaration != node.declaration {
+                    return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
+                }
+                Ok(replacement)
             } else {
                 Ok(node.clone())
             }

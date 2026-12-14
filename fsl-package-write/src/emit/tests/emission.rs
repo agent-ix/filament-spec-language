@@ -3,12 +3,13 @@
 
 use super::*;
 
-/// Compare both emission entries with bytes retained from the preceding implementation.
+/// Compare a fresh ordinary emission with bytes from the preceding implementation.
+/// A timed fixture exercises both internal time-source append helpers.
 pub(super) fn assert_checked_owner_bytes(package: &CheckedPackage, expected: &[u8]) {
-    let emission = emit_checked(package).expect("the source operation emits");
-    assert_eq!(emission.package().bytes(), expected);
-    let emission =
-        crate::emit(package, &crate::EmitRequest::new(ceiling())).expect("the direct entry emits");
+    assert!(!crate::has_original_source_operation(package));
+    assert!(crate::remembered_emission(package).is_none());
+    let emission = crate::emit(package, &crate::EmitRequest::new(ceiling()))
+        .expect("the ordinary entry emits");
     assert_eq!(emission.package().bytes(), expected);
 }
 
@@ -50,8 +51,7 @@ pub(super) fn emit_checked_with_limits(
     limits: crate::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
     if crate::has_original_source_operation(&package) {
-        crate::original_source_operation(&package)?
-            .emit(&crate::EmitRequest::new(limits))
+        crate::original_source_operation(&package)?.emit(&crate::EmitRequest::new(limits))
     } else {
         crate::emit(package, &crate::EmitRequest::new(limits))
     }
