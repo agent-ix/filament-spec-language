@@ -234,7 +234,7 @@ fn run(
                 super::accounting::update(&mut accounting, |core| {
                     super::settlement::accounting::model_parameters(core, &record, output_owner)
                 });
-                return Ok(EngineReport::Model(Box::new(record)));
+                return Ok(EngineReport::Refinement(Box::new(record), None, None, None));
             }
             Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
         };
