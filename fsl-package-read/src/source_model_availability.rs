@@ -338,10 +338,24 @@ impl<'p> UnavailableSourceModels<'p> {
         key: &NodeKey,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<bool, SourceModelInputReadError> {
-        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
-        key_index::key(&self.keys, key, preparation).map(|position| position.is_ok())
+        self.unavailable_model(key, preparation)
+            .map(|model| model.is_some())
     }
 
+    fn unavailable_model(
+        &self,
+        key: &NodeKey,
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<Option<&UnavailableModel>, SourceModelInputReadError> {
+        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        let Ok(at) = key_index::key(&self.keys, key, preparation)? else {
+            return Ok(None);
+        };
+        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        Ok(self.models.get(self.keys[at].1))
+    }
+
+    /// Retain probabilistic rows whose original source dependencies remain available.
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     pub fn retain_available(
         &self,
@@ -389,6 +403,7 @@ impl<'p> UnavailableSourceModels<'p> {
         Ok(())
     }
 
+    /// Borrow the one original source fault of this exact admitted task occurrence.
     #[implements("FR-940-AC-76", "FR-940-AC-77", "FR-940-AC-67")]
     pub fn task_refusal(
         &self,
@@ -441,6 +456,7 @@ impl<'p> UnavailableSourceModels<'p> {
             .map(|model| (model.identity.as_str(), &model.fault)))
     }
 
+    /// Borrow the existing original source fault for this canonical occurrence.
     #[implements("FR-940-AC-76", "FR-940-AC-77", "FR-940-AC-67")]
     pub fn occurrence_refusal(
         &self,

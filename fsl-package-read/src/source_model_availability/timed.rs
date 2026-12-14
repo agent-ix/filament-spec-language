@@ -6,6 +6,7 @@ use crate::{BareTimedModelFailure, TimedModelNodes, UrgencyNode};
 use filament_checked::model::operation::OperationTable;
 use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::model::state::StateModel;
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 impl UnavailableSourceModels<'_> {

@@ -4,6 +4,7 @@
 use super::*;
 pub(super) use fsl_package_read::source_model_availability::UnavailableSourceModels;
 use fsl_package_read::source_model_read::SourceModelInputReadError;
+use ix_trace_rs::implements;
 
 impl From<SourceModelInputReadError> for PendingPackageForm {
     #[implements("FR-940-AC-67", "FR-940-AC-77")]

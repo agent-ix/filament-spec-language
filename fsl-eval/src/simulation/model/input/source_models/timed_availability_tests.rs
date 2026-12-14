@@ -19,10 +19,10 @@ fn fixture(
     let (checked, packages) = super::super::tests::owner_fixture(
         "profile t = \"filament.temporal.complete/v1\";",
         "dimension Time; unit ms : Time = rational(1,1);\n\
-         object ConfigVersion { n: Int[0,9]; operation step() modifies self.n; }\n\
-         time ConfigVersion dense unit ms;\ntime M dense unit ms;\n\
+         object O { n: Int[0,9]; operation step() modifies self.n; }\n\
+         time O dense unit ms;\ntime M dense unit ms;\n\
          taskset Tasks { task command periodic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }\n\
-         release Tasks.command on ConfigVersion::step;\n\
+         release Tasks.command on O::step;\n\
          schedulable TaskClaim on Tasks under fixed_priority;\n",
     );
     let emission = fsl_package::emit(
@@ -125,6 +125,23 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
             owner.unavailable_sources.timed_model_nodes()[0].model,
             owner.unavailable_sources.timed_model_nodes()[1].model
         );
+        let roots = owner.unavailable_sources.timed_model_nodes();
+        assert_eq!(
+            roots[0]
+                .metadata
+                .declaration
+                .as_ref()
+                .unwrap()
+                .qualified_name
+                .last(),
+            roots[1]
+                .metadata
+                .declaration
+                .as_ref()
+                .unwrap()
+                .qualified_name
+                .last()
+        );
         let claim = bare.package().schedulability_claims().next().unwrap();
         let mut preparation = InputPreparation::new(Some(&mut budget), &cancel, locus());
         let original = owner
@@ -151,6 +168,32 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
             .unwrap();
         assert!(std::ptr::eq(original.1, repeated.1));
         assert!(std::ptr::eq(original.0.as_ptr(), repeated.0.as_ptr()));
+        let root = roots
+            .iter()
+            .find(|root| {
+                root.model == bare.supply().unwrap().identities.source_objects()[0].structural_node
+            })
+            .unwrap();
+        let key = owner
+            .timed_keys
+            .try_key_native(&root.metadata.node_id, &mut preparation)
+            .unwrap();
+        let occurrence = &root.metadata.occurrences[0];
+        let timed = owner
+            .unavailable_sources
+            .occurrence_refusal(
+                &filament_semantic_value::provenance::OccurrenceKey::new(
+                    key,
+                    filament_exact::Origin::new(
+                        filament_exact::Role::new(occurrence.role.as_wire()),
+                        occurrence.ordinal,
+                    ),
+                ),
+                &mut preparation,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(std::ptr::eq(original.1, timed.1));
         assert_eq!(
             owner
                 .task_sets
