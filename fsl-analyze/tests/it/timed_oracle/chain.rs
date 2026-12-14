@@ -193,6 +193,13 @@ fn qsl4565_chosen_delay_chains_refuse_declared_laws_without_removing_the_value_r
             &Cancel::new(),
         );
         assert!(numeric.is_ok(), "declared-delay value solver: {numeric:?}");
+        let numeric = numeric.unwrap();
+        for (_, _, initial) in &product.initial {
+            assert_eq!(
+                numeric.values[initial.index()],
+                fsl_analyze::exact_probabilistic::ExtRational::Finite(expected.clone())
+            );
+        }
         let chain = one_step_chain(&world, ratio(chosen, 1));
         let refused = verdict_edited(&world, ProbabilityObjective::Minimum, chain, |document| {
             document.timed.as_mut().unwrap().scale = if chosen == 0 { 1 } else { 2 };
