@@ -118,7 +118,7 @@ fn run_evidence(path: &Path) -> (u8, Value) {
     }
 }
 
-fn member(target: Target, obligations: &[&str]) -> Value {
+fn export_member(target: Target, obligations: &[&str]) -> Value {
     json!({"profile": target.profile(), "obligations": obligations})
 }
 
@@ -160,7 +160,7 @@ fn assert_record_invariants(export: &Value) {
 
 fn represented_input(target: Target) {
     let directory = tempfile::tempdir().unwrap();
-    let mut member = member(target, &["Bounded"]);
+    let mut member = export_member(target, &["Bounded"]);
     member["output"] = json!({"file": "m.out"});
     let path = counter_case(directory.path(), None, member, true);
     let (exit, value) = run(&path);
@@ -227,7 +227,7 @@ fn tla_conditional_mapping_names_its_condition_and_regions() {
     let path = counter_case(
         directory.path(),
         Some(&counter_unit_with(TEMPORAL_T)),
-        member(Target::Tla, &["T"]),
+        export_member(Target::Tla, &["T"]),
         false,
     );
     let (exit, value) = run(&path);
@@ -251,7 +251,7 @@ fn tla_conditional_mapping_names_its_condition_and_regions() {
 /// an assembled file that omits it.
 fn hyper_obligation(target: Target) {
     let directory = tempfile::tempdir().unwrap();
-    let mut member = member(target, &["Bounded", "Equal"]);
+    let mut member = export_member(target, &["Bounded", "Equal"]);
     member["minimum_fidelity"] = json!("any");
     member["output"] = json!({"file": "m.out"});
     let path = counter_case(
@@ -308,7 +308,7 @@ fn lean_hyperproperty_obligation_is_accounted_not_refused() {
 /// module.
 fn unrepresented_obligation(target: Target) {
     let directory = tempfile::tempdir().unwrap();
-    let mut member = member(target, &["SlowEnough"]);
+    let mut member = export_member(target, &["SlowEnough"]);
     member["minimum_fidelity"] = json!("any");
     member["output"] = json!({"file": "m.out"});
     let path = braking_request(directory.path(), member);
@@ -371,7 +371,7 @@ fn evidence_without_tool(target: Target) {
         assert!(std::env::var_os(variable).is_none(), "{variable} is set");
     }
     let directory = tempfile::tempdir().unwrap();
-    let path = counter_case(directory.path(), None, member(target, &["Bounded"]), true);
+    let path = counter_case(directory.path(), None, export_member(target, &["Bounded"]), true);
     let (exit, exported) = run(&path);
     assert_eq!(exit, 0, "{exported}");
     let package = exported["export"]["package"].clone();
@@ -417,7 +417,7 @@ fn lean_evidence_without_lean_settles_tool_unavailable() {
 fn observer_without_tool(target: Target, observer: &str) {
     assert!(std::env::var_os("FSL_TOOL_TLA2TOOLS").is_none());
     let directory = tempfile::tempdir().unwrap();
-    let mut member = member(target, &["Bounded"]);
+    let mut member = export_member(target, &["Bounded"]);
     member["observer"] = json!(observer);
     member["output"] = json!({"file": "m.out"});
     let path = counter_case(directory.path(), None, member, true);
@@ -458,7 +458,7 @@ fn lean_observer_without_lean_refuses_with_no_file() {
 /// entry of the obligation's definition names the same node and span.
 fn source_map_identity(target: Target) {
     let directory = tempfile::tempdir().unwrap();
-    let path = counter_case(directory.path(), None, member(target, &["Bounded"]), true);
+    let path = counter_case(directory.path(), None, export_member(target, &["Bounded"]), true);
     let (exit, value) = run(&path);
     assert_eq!(exit, 0, "{value}");
     let export = &value["export"];
@@ -522,7 +522,7 @@ fn lean_source_map_names_the_obligation_identity_and_span() {
 /// floor writes no file.
 fn atomic_output_failure(target: Target) {
     let directory = tempfile::tempdir().unwrap();
-    let mut member = member(target, &["Bounded"]);
+    let mut member = export_member(target, &["Bounded"]);
     member["output"] = json!({"file": "missing-directory/m.out"});
     let path = counter_case(directory.path(), None, member, true);
     let (exit, value) = run(&path);
@@ -531,7 +531,7 @@ fn atomic_output_failure(target: Target) {
     assert!(!directory.path().join("missing-directory").exists());
 
     let below = tempfile::tempdir().unwrap();
-    let mut member = member(target, &["SlowEnough"]);
+    let mut member = export_member(target, &["SlowEnough"]);
     member["output"] = json!({"file": "m.out"});
     let path = braking_request(below.path(), member);
     let (exit, value) = run(&path);
