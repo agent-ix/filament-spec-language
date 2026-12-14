@@ -5780,6 +5780,7 @@ fn claims_by_node(
 }
 
 /// Select the model identity from the authenticated declaring node's owner.
+#[implements("FSpec-FR-322-AC-300")]
 fn schedulability_binding_model_identity<'a>(
     graph: &'a SourceCheckedGraph,
     declaring: &NodeKey,
@@ -5796,6 +5797,7 @@ fn schedulability_binding_model_identity<'a>(
     }
 }
 
+#[implements("FSpec-FR-322-AC-300", "FSpec-FR-322-AC-529", "FSpec-FR-322-AC-530")]
 fn append_schedulability_claims(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,

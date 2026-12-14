@@ -118,7 +118,7 @@ fn assert_quantity(term: &Value, expected: &str, time_unit: &Value) {
 
 /// FR-249 release/mode declarations and FR-454 claim emission preserve their
 /// selected operation identities in the schedulability carrier.
-#[trace("FR-249-AC-6", "FR-249-AC-13", "FR-454-AC-1")]
+#[trace("FR-249-AC-6", "FR-249-AC-13", "FR-454-AC-1", "FSpec-FR-322-AC-300", "FSpec-FR-322-AC-529", "FSpec-FR-322-AC-530")]
 #[test]
 fn schedulability_claim_rows_emit_selected_release_and_mode_switch_bindings() {
     use super::receiver_frames::fixture;
