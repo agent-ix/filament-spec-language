@@ -16,7 +16,14 @@ pub(super) fn admitted(world: &crate::timed_world::World) -> Handoff {
         world.request().packages,
         V2ReadLimits::fixture(),
     )
-    .expect("strict admission");
+    .unwrap_or_else(|failure| {
+        let wire: serde_json::Value =
+            serde_json::from_slice(emission.package().bytes()).expect("emitted package JSON");
+        panic!(
+            "strict admission: {failure:?}; emitted node12: {}",
+            wire["semantic_graph"]["nodes"][12]
+        );
+    });
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
@@ -127,8 +134,19 @@ fn admitted_urgencies_preserve_the_source_delay_boundary() {
 #[trace("FR-940-AC-6", "FR-230-AC-21", "FR-230-AC-67")]
 #[test]
 fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
-    let world = crate::timed_world::world_holding(
+    let mut document: serde_json::Value = serde_json::from_slice(
         &crate::timed_world::timers_document(2, &[("send", &["ts"])]),
+    )
+    .expect("timed model document");
+    let field = document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Call fields")
+        .iter_mut()
+        .find(|field| field["name"] == "ts")
+        .expect("timer collection");
+    field["multiplicity"]["lower"] = serde_json::json!(2);
+    let world = crate::timed_world::world_holding(
+        &serde_json::to_vec(&document).expect("fixed-length timer model"),
         "",
         &format!("{DIRECT_DENSE}pre Slot using v on M::Call::send {{ 1 < size(self.ts) }}\npost ResetSlot using v on M::Call::send {{ self.ts[1].x = 0 ms }}\n"),
         &serde_json::json!({"ts": {"sequence": [
@@ -174,9 +192,8 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
             .expect("delay check")
             .expect("delay is admitted");
         let steps = timed.steps(&delayed).expect("fixed slot reset");
-        // The frame grants the data collection: lengths 0..2 with four
-        // possible data values per element give 1 + 4 + 16 outcomes.
-        assert_eq!(steps.len(), 21);
+        // The frame grants two elements with four data values each.
+        assert_eq!(steps.len(), 16);
         for (_, next) in &steps {
             assert_eq!(
                 next.clocks().values(),

@@ -2075,7 +2075,7 @@ fn malformed_probability_item_preserves_three_independent_sibling_settlements() 
         }
         let item = mixed.item(3);
         assert_eq!(item["request_index"], 3, "{item}");
-        assert_eq!(item["claim"], "P95", "{item}");
+        assert_eq!(item["claim_name"], "P95", "{item}");
         assert_eq!(item["record"]["settled_by"], "disposition", "{item}");
         assert_eq!(
             item["record"]["diagnostic"]["code"], "invalid_runtime_input",
@@ -2089,18 +2089,14 @@ fn malformed_probability_item_preserves_three_independent_sibling_settlements() 
             item["record"]["diagnostic"]["detail"]["member"], "probabilistic",
             "{item}"
         );
-        for member in [
-            "result",
-            "certificate",
-            "counterexample",
-            "replay",
-            "accounting",
-        ] {
+        for member in ["result", "certificate", "counterexample", "replay"] {
             assert!(
                 item.get(member).is_none(),
                 "invalid item carries {member}: {item}"
             );
         }
+        assert_eq!(item["accounting"]["request_index"], 3, "{item}");
+        assert_eq!(item["accounting"]["settled_by"], "disposition", "{item}");
     }
 }
 
