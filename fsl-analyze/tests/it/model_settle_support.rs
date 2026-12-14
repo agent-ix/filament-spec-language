@@ -301,6 +301,52 @@ fn selected() -> QualifiedName {
     QualifiedName::new(vec![Identifier::new("Noop").expect("an identifier")]).expect("a name")
 }
 
+/// The fixture's existing external Noop transport, without executing replay.
+pub(crate) fn source_trace_data(
+    checked: &CheckedPackage,
+    unit: &[u8],
+    node: NodeKey,
+    occurrence: OccurrenceKey,
+    selections: &[fsl_package::TemporalClockSelection],
+) -> fsl_replay::TraceReplayData<'static> {
+    let source = checked.checker_record().source();
+    fsl_replay::TraceReplayData {
+        route: fsl_replay::TraceReplayRoute::Source {
+            bytes: vec![(
+                source.authority().to_owned(),
+                source.identity().to_owned(),
+                unit.to_vec(),
+            )],
+            dependencies: Vec::new(),
+            emission_selections: Ok(selections.to_vec()),
+        },
+        packet: envelope_at(fsl_replay::NoPayload, node, occurrence)
+            .to_packet()
+            .expect("the existing fixture target is external"),
+        target: fsl_replay::RequestTargetWire::function(
+            selected(),
+            OccurrenceKey::new(
+                crate::fixture_ids::node_key([7]),
+                Origin::new(Role::new("declaration"), 0),
+            ),
+        ),
+        limits: ReplayLimits::default(),
+        stage_limits: Default::default(),
+        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observation/model-settle-support".to_owned(),
+        }),
+        excluded_documents: Vec::new(),
+        terminals: None,
+    }
+}
+
 /// [`request`] for a model-graph source, which has no function target: it
 /// clears every function-only member.
 pub(crate) fn model_graph_request<'a>(

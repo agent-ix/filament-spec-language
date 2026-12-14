@@ -101,46 +101,13 @@ impl Case {
     /// Original source transport for the independent protocol replay.
     pub(crate) fn replay_data(&self, protocol: &str) -> fsl_replay::TraceReplayData<'static> {
         let (node, occurrence) = protocol_anchor(&self.checked, protocol);
-        let packet = envelope_at(fsl_replay::NoPayload, node, occurrence)
-            .to_packet()
-            .expect("the existing fixture target is external");
-        let source = self.checked.checker_record().source();
-        fsl_replay::TraceReplayData {
-            route: fsl_replay::TraceReplayRoute::Source {
-                bytes: vec![(
-                    source.authority().to_owned(),
-                    source.identity().to_owned(),
-                    unit_text_with(PROTOCOL_PROFILE, &self.body).into_bytes(),
-                )],
-                dependencies: Vec::new(),
-                emission_selections: fsl_replay::spine::request_model_selections(&self.checked),
-            },
-            packet,
-            target: fsl_replay::RequestTargetWire::function(
-                fsl_replay::QualifiedName::new(vec![
-                    filament_exact::Identifier::new("Noop").expect("fixture name")
-                ])
-                .expect("fixture target"),
-                OccurrenceKey::new(
-                    crate::fixture_ids::node_key([7]),
-                    filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
-                ),
-            ),
-            limits: ReplayLimits::default(),
-            stage_limits: Default::default(),
-            invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-                authority: "test".to_owned(),
-                identity: "ix://test/invocation".to_owned(),
-                revision_namespace: "test-revisions".to_owned(),
-                revision: "test-revision-1".to_owned(),
-            }),
-            observation: Some(filament_semantic_value::value_path::ObservationIdentity {
-                authority: "test".to_owned(),
-                identity: "ix://test/observation/model-settle-support".to_owned(),
-            }),
-            excluded_documents: Vec::new(),
-            terminals: None,
-        }
+        crate::model_settle_support::source_trace_data(
+            &self.checked,
+            unit_text_with(PROTOCOL_PROFILE, &self.body).as_bytes(),
+            node,
+            occurrence,
+            &[],
+        )
     }
     /// This case with the capacity binding `capacities`.
     pub(crate) fn bound(mut self, capacities: &[(&str, u64)]) -> Self {
