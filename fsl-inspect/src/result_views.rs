@@ -11,6 +11,7 @@ use fsl_foundation::{
 };
 use fsl_package_base::Emission;
 
+use crate::query::OmittedEntry;
 use crate::{check_cancel, EntryBudget, InspectCause, InspectLimits, View};
 
 /// An outcome document and source loci resolved from its producing values.
@@ -30,18 +31,39 @@ pub fn inspect_outcome<'a>(
     limits: InspectLimits,
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+    let mut budget = EntryBudget::new(limits);
+    outcome_view(document, occurrence_keys, emission, &mut budget, cancel)
+        .map(|view| Staged::new(View::Outcome(view)))
+}
+
+/// The outcome view; a locus past the bound of `budget` keeps its encoded
+/// form and loses its resolved regions, and joins the frontier.
+pub(crate) fn outcome_view<'a>(
+    document: &'a fsl_replay::OutcomeDocument,
+    occurrence_keys: &[Option<OccurrenceKey>],
+    emission: Option<&'a fsl_package_base::Emission>,
+    budget: &mut EntryBudget,
+    cancel: &Cancel,
+) -> Result<OutcomeView<'a>, StageFailure<InspectCause>> {
     check_cancel(cancel)?;
     if occurrence_keys.len() != document.diagnostics().len() {
         return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
             selector: String::from("outcome"),
         }));
     }
-    let mut budget = EntryBudget::new(limits);
     let mut projected = Vec::with_capacity(occurrence_keys.len());
-    for (diagnostic, occurrence_key) in document.diagnostics().iter().zip(occurrence_keys) {
+    for (index, (diagnostic, occurrence_key)) in
+        document.diagnostics().iter().zip(occurrence_keys).enumerate()
+    {
         check_cancel(cancel)?;
-        budget.charge(cancel)?;
+        let kept = budget.admit(cancel, || {
+            OmittedEntry::named("locus", alloc::format!("diagnostic {index}"))
+        })?;
         let encoded_locus = diagnostic.locus().cloned();
+        if !kept {
+            projected.push((encoded_locus, Vec::new()));
+            continue;
+        }
         let regions = match (encoded_locus.as_ref(), occurrence_key.as_ref()) {
             (Some(fsl_replay::OutcomeLocus::Region { source, start, end }), None) => {
                 vec![
@@ -100,10 +122,10 @@ pub fn inspect_outcome<'a>(
         }
         projected.push((encoded_locus, regions));
     }
-    Ok(Staged::new(View::Outcome(OutcomeView {
+    Ok(OutcomeView {
         document,
         loci: projected,
-    })))
+    })
 }
 
 /// One named assignment in a scalar counterexample.
@@ -139,11 +161,29 @@ pub fn inspect_counterexample<'a>(
     limits: InspectLimits,
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
-    check_cancel(cancel)?;
     let mut budget = EntryBudget::new(limits);
+    counterexample_view(function, site, assignments, certification, &mut budget, cancel)
+        .map(|view| Staged::new(View::Counterexample(view)))
+}
+
+/// The counterexample view; an assignment past the bound of `budget` is left
+/// out and joins the frontier.
+pub(crate) fn counterexample_view<'a>(
+    function: &'a fsl_replay::QualifiedName,
+    site: &'a fsl_replay::FunctionSite,
+    assignments: &'a [fsl_replay::CanonicalAssignment],
+    certification: Option<fsl_replay::Certification>,
+    budget: &mut EntryBudget,
+    cancel: &Cancel,
+) -> Result<CounterexampleView<'a>, StageFailure<InspectCause>> {
+    check_cancel(cancel)?;
     let mut named = Vec::with_capacity(assignments.len());
     for assignment in assignments {
-        budget.charge(cancel)?;
+        if !budget.admit(cancel, || {
+            OmittedEntry::named("assignment", assignment.parameter.to_string())
+        })? {
+            continue;
+        }
         let Some((declaration_order, (name, _))) = site
             .parameters
             .iter()
@@ -161,11 +201,11 @@ pub fn inspect_counterexample<'a>(
             value: &assignment.value,
         });
     }
-    Ok(Staged::new(View::Counterexample(CounterexampleView {
+    Ok(CounterexampleView {
         function,
         assignments: named,
         certification,
-    })))
+    })
 }
 
 /// A position of a temporal trace, retaining its snapshot identity.
@@ -198,6 +238,20 @@ pub fn inspect_trace<'a>(
     limits: InspectLimits,
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+    let mut budget = EntryBudget::new(limits);
+    trace_view(shape, states, deciding_position, &mut budget, cancel)
+        .map(|view| Staged::new(View::Trace(view)))
+}
+
+/// The trace view; a position past the bound of `budget` is left out and
+/// joins the frontier, while the shape and loop start stay.
+pub(crate) fn trace_view<'a>(
+    shape: fsl_eval::temporal::TemporalTrace,
+    states: &'a [fsl_semantics::model::observation::DocumentRef],
+    deciding_position: Option<fsl_eval::temporal::TemporalPosition>,
+    budget: &mut EntryBudget,
+    cancel: &Cancel,
+) -> Result<TraceView<'a>, StageFailure<InspectCause>> {
     check_cancel(cancel)?;
     if shape.represented() != u64::try_from(states.len()).ok()
         || deciding_position.is_some_and(|position| position.index() >= states.len() as u64)
@@ -206,11 +260,11 @@ pub fn inspect_trace<'a>(
             selector: String::from("trace"),
         }));
     }
-    let mut budget = EntryBudget::new(limits);
     let mut positions = Vec::with_capacity(states.len());
     for (position, state) in states.iter().enumerate() {
-        budget.charge(cancel)?;
-        positions.push(TracePositionView { position, state });
+        if budget.admit(cancel, || OmittedEntry::named("position", position.to_string()))? {
+            positions.push(TracePositionView { position, state });
+        }
     }
     let loop_start = match shape {
         fsl_eval::temporal::TemporalTrace::Finite { .. } => None,
@@ -218,12 +272,12 @@ pub fn inspect_trace<'a>(
     };
     let deciding_position =
         deciding_position.and_then(|position| usize::try_from(position.index()).ok());
-    Ok(Staged::new(View::Trace(TraceView {
+    Ok(TraceView {
         shape,
         positions,
         loop_start,
         deciding_position,
-    })))
+    })
 }
 
 /// A projection of retained states and transitions from a graph producer.
@@ -265,16 +319,29 @@ pub fn inspect_state_graph<'a, S, T, F, R>(
     limits: InspectLimits,
     cancel: &Cancel,
 ) -> Result<Staged<View<'a, S, T, F>>, StageFailure<InspectCause>> {
+    let mut budget = EntryBudget::new(limits);
+    state_graph_view(exploration, &mut budget, cancel)
+        .map(|view| Staged::new(View::StateGraph(view)))
+}
+
+/// The state-graph view; states, then transitions, past the bound of `budget`
+/// are left out and join the frontier.
+pub(crate) fn state_graph_view<'a, S, T, F, R>(
+    exploration: Option<&'a fsl_analyze::model_check::GraphExploration<S, T, F, R>>,
+    budget: &mut EntryBudget,
+    cancel: &Cancel,
+) -> Result<StateGraphView<'a, S, T, F>, StageFailure<InspectCause>> {
     let Some(exploration) = exploration else {
         return Err(StageFailure::Refused(
             InspectCause::UnavailableRetainedContent,
         ));
     };
     check_cancel(cancel)?;
-    let mut budget = EntryBudget::new(limits);
     let mut states = Vec::with_capacity(exploration.graph.states().len());
-    for state in exploration.graph.states() {
-        budget.charge(cancel)?;
+    for (index, state) in exploration.graph.states().iter().enumerate() {
+        if !budget.admit(cancel, || OmittedEntry::named("state", index.to_string()))? {
+            continue;
+        }
         states.push(RetainedNodeView {
             state: state.state.as_ref(),
             key: state.key.as_deref(),
@@ -285,21 +352,22 @@ pub fn inspect_state_graph<'a, S, T, F, R>(
         });
     }
     let mut transitions = Vec::with_capacity(exploration.graph.edges().len());
-    for edge in exploration.graph.edges() {
-        budget.charge(cancel)?;
-        transitions.push(edge);
+    for (index, edge) in exploration.graph.edges().iter().enumerate() {
+        if budget.admit(cancel, || OmittedEntry::named("transition", index.to_string()))? {
+            transitions.push(edge);
+        }
     }
     let partial = !matches!(
         exploration.outcome,
         fsl_eval::simulation::Outcome::Exhaustive(_)
     );
-    Ok(Staged::new(View::StateGraph(StateGraphView {
+    Ok(StateGraphView {
         states,
         transitions,
         transition_identities: exploration.graph.transitions(),
         outcome: &exploration.outcome,
         partial,
-    })))
+    })
 }
 
 /// The retained graph from an EN-1 model-check run.
@@ -328,34 +396,45 @@ pub fn inspect_model_check_graph<'a>(
     limits: InspectLimits,
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+    let mut budget = EntryBudget::new(limits);
+    model_check_graph_view(run, &mut budget, cancel)
+        .map(|view| Staged::new(View::ModelCheckStateGraph(view)))
+}
+
+/// The model-check graph view; states, then transitions, past the bound of
+/// `budget` are left out and join the frontier.
+pub(crate) fn model_check_graph_view<'a>(
+    run: Option<&'a fsl_analyze::model_check::StateGraphRun>,
+    budget: &mut EntryBudget,
+    cancel: &Cancel,
+) -> Result<ModelCheckStateGraphView<'a>, StageFailure<InspectCause>> {
     let Some(run) = run else {
         return Err(StageFailure::Refused(
             InspectCause::UnavailableRetainedContent,
         ));
     };
     check_cancel(cancel)?;
-    let mut budget = EntryBudget::new(limits);
     let mut states = Vec::with_capacity(run.graph.nodes.len());
-    for state in &run.graph.nodes {
-        budget.charge(cancel)?;
-        states.push(state);
+    for (index, state) in run.graph.nodes.iter().enumerate() {
+        if budget.admit(cancel, || OmittedEntry::named("state", index.to_string()))? {
+            states.push(state);
+        }
     }
     let mut transitions = Vec::with_capacity(run.graph.edges.len());
-    for edge in &run.graph.edges {
-        budget.charge(cancel)?;
-        transitions.push(edge);
+    for (index, edge) in run.graph.edges.iter().enumerate() {
+        if budget.admit(cancel, || OmittedEntry::named("transition", index.to_string()))? {
+            transitions.push(edge);
+        }
     }
     let partial = !run.graph.open.is_empty();
-    Ok(Staged::new(View::ModelCheckStateGraph(
-        ModelCheckStateGraphView {
-            states,
-            transitions,
-            transition_identities: run.graph.transitions(),
-            open: &run.graph.open,
-            end: &run.graph.end,
-            partial,
-        },
-    )))
+    Ok(ModelCheckStateGraphView {
+        states,
+        transitions,
+        transition_identities: run.graph.transitions(),
+        open: &run.graph.open,
+        end: &run.graph.end,
+        partial,
+    })
 }
 
 #[cfg(test)]

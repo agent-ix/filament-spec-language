@@ -19,6 +19,7 @@ use fsl_foundation::{
 };
 use fsl_package::CheckedPackage;
 use fsl_package_base::Emission;
+use query::OmittedEntry;
 use fsl_semantics::check::{RequirementRecord, SemanticNode};
 
 extern crate alloc;
@@ -208,6 +209,7 @@ pub enum View<'a, S = (), T = (), F = ()> {
     ModelCheckStateGraph(ModelCheckStateGraphView<'a>),
 }
 
+pub mod query;
 mod result_views;
 pub use result_views::{
     inspect_counterexample, inspect_model_check_graph, inspect_outcome, inspect_state_graph,
@@ -228,40 +230,62 @@ pub fn inspect_package<'a>(
     limits: InspectLimits,
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
-    check_cancel(cancel)?;
     let mut budget = EntryBudget::new(limits);
+    package_view(package, emission, &mut budget, cancel).map(|view| Staged::new(View::Package(view)))
+}
+
+/// The package view, past-the-bound entries of `budget` left out and recorded.
+pub(crate) fn package_view<'a>(
+    package: &'a CheckedPackage,
+    emission: &'a Emission,
+    budget: &mut EntryBudget,
+    cancel: &Cancel,
+) -> Result<PackageView<'a>, StageFailure<InspectCause>> {
+    check_cancel(cancel)?;
     let mut dependencies = Vec::new();
     for (identity, dependency) in package.dependencies() {
-        budget.charge(cancel)?;
-        dependencies.push((identity.clone(), dependency.as_ref()));
+        if budget.admit(cancel, || OmittedEntry::named("dependency", identity.to_string()))? {
+            dependencies.push((identity.clone(), dependency.as_ref()));
+        }
     }
     let graph = package.checker_record();
-    for _ in graph.checked().model_selections() {
-        budget.charge(cancel)?;
+    let mut kept_models = 0;
+    for model in graph.checked().model_selections() {
+        if budget.admit(cancel, || {
+            OmittedEntry::named("model-selection", model.identity.clone())
+        })? {
+            kept_models += 1;
+        }
     }
     let mut exports = Vec::new();
     for node in graph.semantic_graph().nodes() {
-        if node.declaration().is_some() {
-            budget.charge(cancel)?;
+        if node.declaration().is_some()
+            && budget.admit(cancel, || OmittedEntry::named("node", node.key().to_string()))?
+        {
             exports.push(node);
         }
     }
     let mut requirements = Vec::new();
     for (key, record) in graph.requirements() {
-        budget.charge(cancel)?;
-        requirements.push((key, record));
+        if budget.admit(cancel, || OmittedEntry::named("requirement", key.to_string()))? {
+            requirements.push((key, record));
+        }
     }
-    for _ in Emission::capability_report(emission) {
-        budget.charge(cancel)?;
+    let mut kept_capabilities = 0;
+    for capability in Emission::capability_report(emission) {
+        if budget.admit(cancel, || {
+            OmittedEntry::named("capability", capability.feature.to_string())
+        })? {
+            kept_capabilities += 1;
+        }
     }
-    let view = PackageView {
+    Ok(PackageView {
         dependencies,
-        model_selections: graph.checked().model_selections(),
+        model_selections: &graph.checked().model_selections()[..kept_models],
         exports,
         requirements,
-        capability_report: Emission::capability_report(emission),
-    };
-    Ok(Staged::new(View::Package(view)))
+        capability_report: &Emission::capability_report(emission)[..kept_capabilities],
+    })
 }
 
 /// Inspect one checked node or source occurrence without reparsing source.
@@ -272,6 +296,41 @@ pub fn inspect_node<'a>(
     limits: InspectLimits,
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+    let mut budget = EntryBudget::new(limits);
+    node_view(package, emission, selector, &mut budget, cancel)
+        .map(|view| Staged::new(View::Node(view)))
+}
+
+/// Keep one occurrence and its regions that `budget` admits, and record the
+/// rest as the frontier.
+fn take_occurrence<'a>(
+    key: &OccurrenceKey,
+    regions: &'a [SourceRegion],
+    budget: &mut EntryBudget,
+    cancel: &Cancel,
+) -> Result<Option<OccurrenceView<'a>>, StageFailure<InspectCause>> {
+    let kept = budget.admit(cancel, || OmittedEntry::named("occurrence", key.to_string()))?;
+    let mut kept_regions = 0;
+    for region in regions {
+        let admitted = budget.admit(cancel, || OmittedEntry::region(key, region))?;
+        if kept && admitted {
+            kept_regions += 1;
+        }
+    }
+    Ok(kept.then(|| OccurrenceView {
+        key: key.clone(),
+        regions: &regions[..kept_regions],
+    }))
+}
+
+/// The node view, past-the-bound entries of `budget` left out and recorded.
+pub(crate) fn node_view<'a>(
+    package: &'a CheckedPackage,
+    emission: &'a Emission,
+    selector: &NodeSelector,
+    budget: &mut EntryBudget,
+    cancel: &Cancel,
+) -> Result<NodeView<'a>, StageFailure<InspectCause>> {
     check_cancel(cancel)?;
     let source_map = Emission::source_map(emission);
     let graph = package.checker_record();
@@ -284,9 +343,11 @@ pub fn inspect_node<'a>(
             selector: node_key.to_string(),
         }));
     };
-    if emission.omitted().iter().any(|omitted| {
-        id_names_key(&omitted.node, node_key)
-    }) {
+    if emission
+        .omitted()
+        .iter()
+        .any(|omitted| id_names_key(&omitted.node, node_key))
+    {
         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
             selector: node_key.to_string(),
         }));
@@ -295,15 +356,7 @@ pub fn inspect_node<'a>(
     match selected_occurrence {
         Some(key) => match source_map.regions(key) {
             Some(regions) => {
-                let mut budget = EntryBudget::new(limits);
-                budget.charge(cancel)?;
-                for _ in regions {
-                    budget.charge(cancel)?;
-                }
-                occurrences.push(OccurrenceView {
-                    key: key.clone(),
-                    regions,
-                });
+                occurrences.extend(take_occurrence(key, regions, budget, cancel)?);
             }
             None => {
                 let cause = if source_map.occurrences(node_key).next().is_some() {
@@ -319,18 +372,10 @@ pub fn inspect_node<'a>(
             }
         },
         None => {
-            let mut budget = EntryBudget::new(limits);
             let mut found = false;
             for (key, regions) in source_map.occurrences(node_key) {
                 found = true;
-                budget.charge(cancel)?;
-                for _ in regions {
-                    budget.charge(cancel)?;
-                }
-                occurrences.push(OccurrenceView {
-                    key: key.clone(),
-                    regions,
-                });
+                occurrences.extend(take_occurrence(key, regions, budget, cancel)?);
             }
             if !found {
                 return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
@@ -345,15 +390,17 @@ pub fn inspect_node<'a>(
         .collect::<alloc::collections::BTreeSet<_>>();
     let mut requirements = Vec::new();
     for (key, record) in graph.requirements() {
-        if selected.contains(key) {
+        if selected.contains(key)
+            && budget.admit_uncharged(|| OmittedEntry::named("requirement", key.to_string()))
+        {
             requirements.push((key, record));
         }
     }
-    Ok(Staged::new(View::Node(NodeView {
+    Ok(NodeView {
         node,
         occurrences,
         requirements,
-    })))
+    })
 }
 
 pub(crate) fn check_cancel<C>(cancel: &Cancel) -> Result<(), StageFailure<C>> {
@@ -364,9 +411,20 @@ pub(crate) fn check_cancel<C>(cancel: &Cancel) -> Result<(), StageFailure<C>> {
     }
 }
 
+/// The cumulative entry budget of one view. It always enforces the resource
+/// limit (`inspect.max_view_entries`); a query's `bound` is a second, soft
+/// counter that leaves later entries out of the view and records them as the
+/// frontier instead of stopping.
 pub(crate) struct EntryBudget {
     bound: u64,
     used: u64,
+    frontier: Option<Frontier>,
+}
+
+struct Frontier {
+    bound: u64,
+    kept: u64,
+    omitted: Vec<OmittedEntry>,
 }
 
 impl EntryBudget {
@@ -374,6 +432,19 @@ impl EntryBudget {
         Self {
             bound: limits.max_view_entries,
             used: 0,
+            frontier: None,
+        }
+    }
+
+    /// A budget that keeps at most `bound` entries and records the rest.
+    pub(crate) fn bounded(limits: InspectLimits, bound: u64) -> Self {
+        Self {
+            frontier: Some(Frontier {
+                bound,
+                kept: 0,
+                omitted: Vec::new(),
+            }),
+            ..Self::new(limits)
         }
     }
 
@@ -391,6 +462,39 @@ impl EntryBudget {
         }
         self.used += 1;
         Ok(())
+    }
+
+    /// Charge one entry against the resource limit, then report whether the
+    /// query's bound keeps it. An entry past the bound is charged and its
+    /// identity, from `omit`, joins the frontier.
+    pub(crate) fn admit<C>(
+        &mut self,
+        cancel: &Cancel,
+        omit: impl FnOnce() -> OmittedEntry,
+    ) -> Result<bool, StageFailure<C>> {
+        self.charge(cancel)?;
+        Ok(self.admit_uncharged(omit))
+    }
+
+    /// Report whether the query's bound keeps an entry the resource limit
+    /// does not count.
+    pub(crate) fn admit_uncharged(&mut self, omit: impl FnOnce() -> OmittedEntry) -> bool {
+        match &mut self.frontier {
+            None => true,
+            Some(frontier) if frontier.kept < frontier.bound => {
+                frontier.kept += 1;
+                true
+            }
+            Some(frontier) => {
+                frontier.omitted.push(omit());
+                false
+            }
+        }
+    }
+
+    /// The entries the bound left out, in the order they were met.
+    pub(crate) fn into_omitted(self) -> Vec<OmittedEntry> {
+        self.frontier.map(|frontier| frontier.omitted).unwrap_or_default()
     }
 }
 
