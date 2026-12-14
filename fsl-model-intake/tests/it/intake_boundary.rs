@@ -696,10 +696,67 @@ fn model_intake_boundary_reports_a_repeated_member_identity_before_its_name() {
     let refusal = summary_and_first_cause(&repeated_field);
     assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
     assert!(
-        matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration { .. }),
+        matches!(
+            &refusal.cause,
+            ModelRefusalCause::IntakeMalformedDeclaration { .. }
+        ),
         "{refusal:?}"
     );
     assert!(refusal.detail.contains("SCHEMA_VIOLATION"), "{refusal:?}");
+}
+
+/// FSpec FR-154-AC-14's duplicate parameter identity suppresses both colliding
+/// parameter-name diagnostics, while unrelated schema refusals remain in the
+/// grouped reader list and summary follows its first entry.
+#[trace("FR-056-AC-19", "FSpec-FR-154-AC-14")]
+#[test]
+fn repeated_parameter_identity_suppresses_names_without_dropping_other_schema_refusals() {
+    let mut document = boundary_document();
+    let origin = document["types"][0]["origin"].clone();
+    let parameter = json!({
+        "identity": "ix://acme/orders/Widget/op0/first", "name": "first",
+        "typeRef": "ix://filament/native/Integer", "presence": "required",
+        "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": origin
+    });
+    let mut malformed_name = parameter.clone();
+    malformed_name["name"] = json!("");
+    document["types"][0]["operations"] = json!([{
+        "identity": "ix://acme/orders/Widget/op0", "name": "op0",
+        "params": [malformed_name, parameter],
+        "returns": {"typeRef": "ix://filament/native/Integer", "nullable": false,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}},
+        "pre": [], "post": [], "origin": origin,
+        "frame": {"modifies": [], "creates": [], "deletes": []}
+    }]);
+    document["types"][0]["abstract"] = json!("yes");
+    let bytes = document.to_string();
+    let summary = parse_document(bytes.as_bytes(), IntakeLimits::default())
+        .expect_err("the unrelated type-level schema defect remains");
+    let refusals = parse_document_with_causes(bytes.as_bytes(), IntakeLimits::default())
+        .expect_err("the grouped parser retains both the identity and unrelated defect");
+    let refusals: Vec<_> = refusals.iter().collect();
+    assert_eq!(refusals.len(), 2, "{refusals:?}");
+    assert_eq!(summary.code, refusals[0].code, "{refusals:?}");
+    assert_eq!(summary.cause, refusals[0].cause, "{refusals:?}");
+    assert!(
+        refusals.iter().any(|refusal| matches!(
+            &refusal.cause,
+            ModelRefusalCause::ConflictingBinding { key, member: Some(member) }
+                if key.node == "ix://acme/orders/Widget/op0/first"
+                    && member.to_string() == "TypeDefinition.operations[0].params[1]"
+        )),
+        "{refusals:?}"
+    );
+    assert!(
+        refusals.iter().any(|refusal| matches!(
+            &refusal.cause,
+            ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+                if member.to_string() == "TypeDefinition.abstract"
+        )),
+        "{refusals:?}"
+    );
 }
 
 #[trace("FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-208-AC-12")]

@@ -1014,13 +1014,11 @@ fn published_refusal_member(cause: &fsl_model_intake::ModelRefusalCause) -> Opti
     }
 }
 
-/// Read every published `adverse.json` case of `group` through the public
-/// intake route over the published `acme/orders` document. An admitted case
-/// (`outcome` `admitted`) is admitted by `package_input` and
-/// `parse_document_with_causes`; every other case refuses with its published
-/// code, cause and, when it names one, `expected_member`, both as the intake
-/// summary and as the first entry of the retained refusal list. Returns one
-/// line per disagreement and the number of cases read.
+/// Read every published `adverse.json` case of `group` through byte parsing
+/// and the FSL domain-package reader over the published `acme/orders`
+/// document. The FCD parser's summary and refusal-list head must agree when it
+/// refuses; published FSpec outcomes are checked at semantic intake, with the
+/// code, cause and optional member at its summary/list head.
 fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
     let published = |path: &str| -> Value {
         serde_json::from_slice(
@@ -1040,18 +1038,71 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
             apply_published_patch(&mut document, operation);
         }
         let bytes = document.to_string();
-        let summary = fsl_model_intake::package_input([bytes.as_bytes()]);
+        let parsed = fsl_model_intake::package_input([bytes.as_bytes()]);
         let causes = fsl_model_intake::parse_document_with_causes(
             bytes.as_bytes(),
             fsl_model_intake::IntakeLimits::default(),
         );
-        if case["outcome"] == "admitted" {
-            if let Err(refusal) = &summary {
-                mismatches.push(format!("{id}: expected admission, got {refusal:?}"));
+        match (&parsed, &causes) {
+            (Ok(_), Ok(_)) => {}
+            (Err(summary), Err(causes)) => match causes.iter().next() {
+                Some(first) if summary.code == first.code && summary.cause == first.cause => {}
+                Some(first) => mismatches.push(format!(
+                    "{id}: parser summary {summary:?} differs from refusal-list head {first:?}"
+                )),
+                None => mismatches.push(format!("{id}: parser returned an empty refusal list")),
+            },
+            (summary, causes) => mismatches.push(format!(
+                "{id}: parser summary/list disagree: summary is {}, refusal list is {}",
+                if summary.is_ok() {
+                    "admitted"
+                } else {
+                    "refused"
+                },
+                if causes.is_ok() {
+                    "admitted"
+                } else {
+                    "refused"
+                }
+            )),
+        }
+        let semantic = match &parsed {
+            Err(refusal) => Err(vec![refusal.clone()]),
+            Ok(input) => {
+                let read = fsl_semantics::model::intake::admit(
+                    "acme/orders",
+                    input,
+                    fsl_model_intake::IntakeLimits::default(),
+                )
+                .map_err(|refusal| vec![refusal])
+                .and_then(|(selection, document)| {
+                    fsl_semantics::model::intake::read_domain_package(selection, &document)
+                });
+                read.and_then(|package| {
+                    use fsl_semantics::model::normalize::NormalizeOutcome;
+                    match fsl_semantics::model::normalize::normalize_with_meter(
+                        &package,
+                        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+                    )
+                    .0
+                    {
+                        NormalizeOutcome::Completed(_) => Ok(()),
+                        NormalizeOutcome::Refused(refusals) => {
+                            Err(refusals.iter().cloned().collect())
+                        }
+                        NormalizeOutcome::Incomplete(incomplete) => {
+                            panic!("published intake vector must complete: {incomplete:?}")
+                        }
+                    }
+                })
             }
-            if let Err(causes) = &causes {
-                let first = causes.iter().next();
-                mismatches.push(format!("{id}: expected admission, list head {first:?}"));
+        };
+        if case["outcome"] == "admitted" {
+            if let Err(refusals) = &semantic {
+                mismatches.push(format!(
+                    "{id}: expected admission, semantic refusal head {:?}",
+                    refusals.first()
+                ));
             }
             continue;
         }
@@ -1066,25 +1117,22 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
         };
         let matches = |(code, cause, member): &(&str, &str, Option<String>)| {
             (*code, *cause) == (expected.0, expected.1)
-                && expected.2.is_none_or(|expected| member.as_deref() == Some(expected))
+                && expected
+                    .2
+                    .is_none_or(|expected| member.as_deref() == Some(expected))
         };
-        match &summary {
+        match &semantic {
             Ok(_) => mismatches.push(format!("{id}: expected {expected:?}, summary admitted")),
-            Err(refusal) => {
+            Err(refusals) => {
+                let Some(refusal) = refusals.first() else {
+                    mismatches.push(format!("{id}: expected {expected:?}, no semantic refusal"));
+                    continue;
+                };
                 let actual = observed(refusal.code, &refusal.cause);
                 if !matches(&actual) {
-                    mismatches.push(format!("{id}: expected {expected:?}, summary {refusal:?}"));
+                    mismatches.push(format!("{id}: expected {expected:?}, semantic {refusal:?}"));
                 }
             }
-        }
-        match causes.as_ref().map_err(|causes| causes.iter().next()) {
-            Err(Some(first)) => {
-                let actual = observed(first.code, &first.cause);
-                if !matches(&actual) {
-                    mismatches.push(format!("{id}: expected {expected:?}, list head {first:?}"));
-                }
-            }
-            _ => mismatches.push(format!("{id}: expected {expected:?}, no refusal list")),
         }
     }
     (mismatches, cases.len())

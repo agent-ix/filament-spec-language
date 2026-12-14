@@ -1184,7 +1184,7 @@ fn refuse_repeated_operation_name(
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("FR-056-AC-65")]
+#[implements("FR-056-AC-65", "FSpec-FR-154-AC-14")]
 fn read_operation_parameter(
     package: &str,
     owner: &NodeCtx<'_>,
@@ -1202,13 +1202,20 @@ fn read_operation_parameter(
             format!("{node:?} is not {owner_identity}/<name>"),
         ));
     };
-    let declared_name = ctx
-        .opt_str_field("name")
-        .filter(|_| names == OperationNames::Validated);
+    let declared_name = if names == OperationNames::Validated {
+        Some(param.get("name").and_then(Value::as_str).ok_or_else(|| {
+            owner.malformed_member(
+                MemberPath::from_document_location(at).child("name"),
+                "name is missing or not a string",
+            )
+        })?)
+    } else {
+        None
+    };
     if let Some(name) = declared_name {
         if name != tail {
-            return Err(ctx.malformed_in(
-                "name",
+            return Err(owner.malformed_member(
+                MemberPath::from_document_location(at).child("name"),
                 format!("{name:?} is not the final segment {tail:?} of the identity {node:?}"),
             ));
         }
@@ -3296,7 +3303,7 @@ fn read_connection(
 /// `undirected`. This shape's own member is `direction`, not
 /// `flowDirection`; the two are never conflated.
 #[ix_trace_rs::string_edge]
-#[implements("FR-056-AC-5")]
+#[implements("FR-056-AC-5", "FSpec-FR-154-AC-10")]
 fn read_relationship(
     package: &str,
     owner_identity: &str,
@@ -3322,6 +3329,32 @@ fn read_relationship(
             "identity",
             format!("{node:?} is not {package_identity}/relationship/<Name>-<verb>-<TargetName>"),
         ));
+    }
+    let relationship_name = node
+        .strip_prefix(&canonical_prefix)
+        .expect("canonical relationship prefix was checked");
+    if let (Some(owner_name), Some(role), Some(target_type)) = (
+        owner_identity.rsplit('/').next(),
+        relationship
+            .get("sourceEnd")
+            .and_then(|end| end.get("role"))
+            .and_then(Value::as_str),
+        relationship
+            .get("targetEnd")
+            .and_then(|end| end.get("type"))
+            .and_then(Value::as_str),
+    ) {
+        if let Some(target_name) = target_type.rsplit('/').next() {
+            let expected = format!("{owner_name}-{role}-{target_name}");
+            if relationship_name != expected {
+                return Err(ctx.malformed_in(
+                    "identity",
+                    format!(
+                        "{relationship_name:?} does not match {owner_name}-{role}-{target_name}"
+                    ),
+                ));
+            }
+        }
     }
     // FR-056-AC-5's other half: "a relationship member with no ... source
     // span refuses `malformed-declaration`".
@@ -5480,10 +5513,27 @@ fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value)
 /// package can enter normalization. This is deliberately separate from the
 /// recoverable declaration reader: invalid typed bindings stop intake, while
 /// declaration refusals remain available for normalization and charging.
-#[implements("FSpec-FR-208-AC-4", "FSpec-FR-208-AC-12")]
+#[implements("FSpec-FR-154-AC-10", "FSpec-FR-208-AC-4", "FSpec-FR-208-AC-12")]
 fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> Vec<ModelRefusal> {
     let mut refusals = Vec::new();
     let record_for = |node: &str| records.iter().find(|record| record.key().node == node);
+    let construct_meanings = meaning_index(document).ok();
+    let type_meanings: HashMap<&str, &str> = document
+        .get("types")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|type_value| {
+            let identity = type_value.get("identity")?.as_str()?;
+            let kind = type_value.get("kind")?;
+            let module = kind.get("module")?.as_str()?;
+            let name = kind.get("name")?.as_str()?;
+            let meaning = construct_meanings
+                .as_ref()?
+                .get(&(module.to_owned(), name.to_owned()))?;
+            Some((identity, meaning.as_str()))
+        })
+        .collect();
     let type_value_at = |node: &str| {
         document
             .get("types")
@@ -5545,6 +5595,53 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
                         "$.types[{type_position}].clauses[{clause_position}]: clause id conflicts with an operation name"
                     ),
                 });
+            }
+        }
+    }
+
+    // FR-154 relationship ends target object or process declarations. A
+    // value type, relationship, or other declaration is not an endpoint;
+    // absent package-local types remain the missing-name refusals collected
+    // by `unresolved_package_references`.
+    for (type_position, type_value) in document
+        .get("types")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for (relationship_position, relationship) in type_value
+            .get("relationships")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let relationship_at =
+                format!("$.types[{type_position}].relationships[{relationship_position}]");
+            for end in ["sourceEnd", "targetEnd"] {
+                let Some(target) = relationship
+                    .get(end)
+                    .and_then(|value| value.get("type"))
+                    .and_then(Value::as_str)
+                else {
+                    continue;
+                };
+                let wrong_type_meaning = type_meanings.get(target).is_some_and(|meaning| {
+                    !matches!(*meaning, meaning::OBJECT_TYPE | meaning::PROCESS)
+                });
+                let names_other_declaration =
+                    type_meanings.get(target).is_none() && record_for(target).is_some();
+                if wrong_type_meaning || names_other_declaration {
+                    refusals.push(malformed_member(
+                        relationship,
+                        &relationship_at,
+                        format!("TypeDefinition.relationships[{relationship_position}].{end}.type")
+                            .parse()
+                            .expect("member path is valid"),
+                        format!("{end}.type: {target:?} does not name an object or process type"),
+                    ));
+                }
             }
         }
     }
@@ -5840,6 +5937,55 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
 mod semantic_ir_preflight_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-154-AC-10")]
+    #[test]
+    fn relationship_end_must_name_an_object_or_process_meaning() {
+        let package = "test/orders";
+        let widget = "ix://test/orders/Widget";
+        let count = "ix://test/orders/Count";
+        let relationship = "ix://test/orders/relationship/Widget-uses-Count";
+        let document = serde_json::json!({
+            "constructs": [
+                {"kind": {"module": package, "name": "object"},
+                    "construct": {"meaning": meaning::OBJECT_TYPE}},
+                {"kind": {"module": package, "name": "value"},
+                    "construct": {"meaning": meaning::VALUE_TYPE}}
+            ],
+            "types": [
+                {"identity": widget, "kind": {"module": package, "name": "object"},
+                    "relationships": [{"identity": relationship,
+                        "sourceEnd": {"type": widget},
+                        "targetEnd": {"type": count}}]},
+                {"identity": count, "kind": {"module": package, "name": "value"}}
+            ]
+        });
+        let records = [
+            DomainPackageRecord::ObjectType(ObjectTypeRecord {
+                key: declaration_key(package, widget),
+                interface_features: None,
+                abstract_type: false,
+                supertypes: Vec::new(),
+            }),
+            DomainPackageRecord::ScalarType(ScalarTypeRecord {
+                key: declaration_key(package, count),
+                domain: ScalarValueDomain::Native(NativeValueType::Integer),
+            }),
+        ];
+
+        let refusals = semantic_ir_preflight(&document, &records);
+
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert!(
+            matches!(
+                &refusals[0].cause,
+                ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+                    if node == relationship
+                        && member.to_string() == "TypeDefinition.relationships[0].targetEnd.type"
+            ),
+            "{refusals:?}"
+        );
+    }
 
     #[trace("FSpec-FR-208-AC-12")]
     #[test]
@@ -8985,7 +9131,7 @@ mod tests {
     /// of any one fixture document. Same reason
     /// [`resolves_a_known_native_type_ref`] drives `read_value_type_ref`
     /// directly instead of through the full pipeline.
-    #[trace("TC-145", "FR-056-AC-5")]
+    #[trace("TC-145", "FR-056-AC-5", "FSpec-FR-154-AC-10")]
     #[test]
     fn reads_an_inline_relationship_with_the_real_source_end_and_target_end_shape() {
         let type_value = serde_json::json!({
@@ -9062,6 +9208,28 @@ mod tests {
         assert_eq!(
             relationship.target.multiplicity.map(|m| m.upper),
             Some(Some(1))
+        );
+
+        let mut malformed_identity = type_value;
+        malformed_identity["relationships"][0]["identity"] =
+            serde_json::json!("ix://acme/orders/relationship/Flow2-extends-Flow");
+        let refusal = read_object_type(
+            "acme/orders",
+            &malformed_identity,
+            "ix://acme/orders/Flow2",
+            "$.types[0]",
+            ObjectShape::Interface,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("a relationship suffix that differs from owner, role and target refuses");
+        assert!(
+            matches!(
+                &refusal.cause,
+                ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+                    if member.to_string() == "TypeDefinition.relationships[0].identity"
+            ),
+            "{refusal:?}"
         );
     }
 

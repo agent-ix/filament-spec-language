@@ -6,7 +6,7 @@
 )]
 //! Outer adapter from FCD package documents to FSL's FCD-free model input.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 pub use agent_ix_extraction_frontend::ArtifactInput;
@@ -142,205 +142,6 @@ pub fn parse_document_with_causes(
 
 fn single_refusal(refusal: ModelRefusal) -> (ModelRefusal, Refusals) {
     (refusal.clone(), Refusals::new(refusal, Vec::new()))
-}
-
-/// Applies the FSpec declaration checks whose precedence cannot be recovered
-/// from FCD's first-failing schema layer: relationship identity/type meaning
-/// and operation parameter names, with repeated parameter identity first.
-#[implements("FSpec-FR-154-AC-10", "FSpec-FR-154-AC-14")]
-fn fsl_declaration_preflight(
-    envelope: &agent_ix_semantic_ir::json::Json,
-    ir: &agent_ix_semantic_ir::json::Json,
-) -> Option<ModelRefusal> {
-    use agent_ix_semantic_ir::json::Json;
-
-    let package = ir.get("package")?.get("identity")?.as_str()?;
-    let types = ir.get("types")?.as_array()?;
-    let malformed = |pointer: String, owner: &str, origin: Option<&Json>, message: String| {
-        let detail = format!("FSpec declaration at {pointer}: {message}");
-        let diagnostic = agent_ix_semantic_ir::diag::Located {
-            pointer: format!("/ir{pointer}"),
-            code: agent_ix_semantic_ir::schema::SCHEMA_VIOLATION,
-            severity: agent_ix_semantic_ir::diag::Severity::Error,
-            message,
-            owner: owner.to_owned(),
-            blocking: true,
-            locus: origin.cloned(),
-        };
-        let mut refusal = fcd_refusal(envelope, &diagnostic);
-        refusal.detail = detail;
-        refusal
-    };
-    let name_is_valid = |name: Option<&str>, identity: Option<&str>, owner: &str| {
-        let (Some(name), Some(identity)) = (name, identity) else {
-            return false;
-        };
-        let Some(tail) = identity
-            .strip_prefix(owner)
-            .and_then(|rest| rest.strip_prefix('/'))
-        else {
-            return false;
-        };
-        let mut bytes = name.bytes();
-        matches!(bytes.next(), Some(byte) if byte.is_ascii_alphabetic())
-            && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-            && tail == name
-    };
-
-    // FR-154-AC-10 reserves the relationship identity slot for the package.
-    let relationship_prefix = format!("ix://{package}/relationship/");
-    let meanings: HashMap<(&str, &str), &str> = ir
-        .get("constructs")
-        .and_then(Json::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|construct| {
-            let kind = construct.get("kind")?;
-            let module = kind.get("module")?.as_str()?;
-            let name = kind.get("name")?.as_str()?;
-            let meaning = construct.get("construct")?.get("meaning")?.as_str()?;
-            Some(((module, name), meaning))
-        })
-        .collect();
-    for (type_index, type_value) in types.iter().enumerate() {
-        let relationships = type_value
-            .get("relationships")
-            .and_then(Json::as_array)
-            .unwrap_or_default();
-        for (relationship_index, relationship) in relationships.iter().enumerate() {
-            let identity = relationship.get("identity").and_then(Json::as_str)?;
-            let valid_identity = identity
-                .strip_prefix(&relationship_prefix)
-                .is_some_and(|tail| !tail.is_empty() && !tail.contains('/'));
-            if !valid_identity {
-                return Some(malformed(
-                    format!("/types/{type_index}/relationships/{relationship_index}/identity"),
-                    identity,
-                    relationship.get("origin"),
-                    format!("{identity:?} is not {relationship_prefix}<Name>-<verb>-<TargetName>"),
-                ));
-            }
-
-            for end in ["sourceEnd", "targetEnd"] {
-                let Some(target) = relationship
-                    .get(end)
-                    .and_then(|value| value.get("type"))
-                    .and_then(Json::as_str)
-                else {
-                    continue;
-                };
-                let meaning = types
-                    .iter()
-                    .find(|candidate| {
-                        candidate.get("identity").and_then(Json::as_str) == Some(target)
-                    })
-                    .and_then(|candidate| {
-                        let kind = candidate.get("kind")?;
-                        let module = kind.get("module")?.as_str()?;
-                        let name = kind.get("name")?.as_str()?;
-                        meanings.get(&(module, name))
-                    })
-                    .copied();
-                if meaning == Some(fsl_semantics::model::intake::meaning::VALUE_TYPE) {
-                    return Some(malformed(
-                        format!(
-                            "/types/{type_index}/relationships/{relationship_index}/{end}/type"
-                        ),
-                        identity,
-                        relationship.get("origin"),
-                        format!(
-                            "{end}.type {target:?} names a value type, not a relationship end type"
-                        ),
-                    ));
-                }
-            }
-        }
-
-        let operations = type_value
-            .get("operations")
-            .and_then(Json::as_array)
-            .unwrap_or_default();
-        for (operation_index, operation) in operations.iter().enumerate() {
-            let Some(operation_identity) = operation.get("identity").and_then(Json::as_str) else {
-                continue;
-            };
-            let parameters = operation
-                .get("params")
-                .and_then(Json::as_array)
-                .unwrap_or_default();
-            let mut seen = HashMap::<&str, usize>::new();
-            for (parameter_index, parameter) in parameters.iter().enumerate() {
-                let Some(identity) = parameter.get("identity").and_then(Json::as_str) else {
-                    continue;
-                };
-                if let Some(first_index) = seen.get(identity).copied() {
-                    let malformed_member =
-                        parameters[first_index..=parameter_index]
-                            .iter()
-                            .any(|candidate| {
-                                !name_is_valid(
-                                    candidate.get("name").and_then(Json::as_str),
-                                    candidate.get("identity").and_then(Json::as_str),
-                                    operation_identity,
-                                )
-                            });
-                    if malformed_member {
-                        let diagnostic = agent_ix_semantic_ir::diag::Located {
-                            pointer: format!(
-                                "/ir/types/{type_index}/operations/{operation_index}/params/{parameter_index}/identity"
-                            ),
-                            code: agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY,
-                            severity: agent_ix_semantic_ir::diag::Severity::Error,
-                            message: format!("parameter identity {identity:?} is repeated"),
-                            owner: identity.to_owned(),
-                            blocking: true,
-                            locus: parameters[parameter_index].get("origin").cloned(),
-                        };
-                        let mut refusal = fcd_refusal(envelope, &diagnostic);
-                        refusal.detail = format!(
-                            "FSpec FR-154-AC-14 at $.types[{type_index}].operations[{operation_index}].params[{parameter_index}]: parameter identity {identity:?} is repeated"
-                        );
-                        return Some(refusal);
-                    }
-                } else {
-                    seen.insert(identity, parameter_index);
-                }
-            }
-            for (parameter_index, parameter) in parameters.iter().enumerate() {
-                let identity = parameter.get("identity").and_then(Json::as_str);
-                if identity.is_some_and(|identity| {
-                    seen.get(identity)
-                        .is_some_and(|first| *first != parameter_index)
-                }) {
-                    continue;
-                }
-                let name = parameter.get("name").and_then(Json::as_str);
-                if !name_is_valid(name, identity, operation_identity) {
-                    let detail = match name {
-                        None => "name is missing or is not a string".to_owned(),
-                        Some(name) => format!(
-                            "name {name:?} must be an identifier matching the final segment of its identity"
-                        ),
-                    };
-                    let mut refusal = malformed(
-                        format!(
-                            "/types/{type_index}/operations/{operation_index}/params/{parameter_index}/name"
-                        ),
-                        operation_identity,
-                        operation.get("origin"),
-                        detail,
-                    );
-                    if let ModelRefusalCause::IntakeMalformedDeclaration { node, .. } =
-                        &mut refusal.cause
-                    {
-                        *node = operation_identity.to_owned();
-                    }
-                    return Some(refusal);
-                }
-            }
-        }
-    }
-    None
 }
 
 #[implements("FR-260-AC-2", "FR-260-AC-6", "FR-506-AC-2")]
@@ -495,15 +296,14 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         .get("ir")
         .expect("the validation envelope contains ir");
 
-    if let Some(refusal) = fsl_declaration_preflight(&envelope, ir) {
-        return Err(single_refusal(refusal));
-    }
-
-    let diagnostics: Vec<_> = agent_ix_semantic_ir::decide(&envelope)
+    let mut diagnostics: Vec<_> = agent_ix_semantic_ir::decide(&envelope)
         .diagnostics
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == agent_ix_semantic_ir::diag::Severity::Error)
         .collect();
+    let identity_overrides = repeated_parameter_identity_diagnostics(ir, &diagnostics);
+    diagnostics.extend(identity_overrides);
+    diagnostics.sort_by(|left, right| left.pointer.cmp(&right.pointer));
     if !diagnostics.is_empty() {
         if let Some(refusals) = repeated_rational_bound_refusals(ir, &diagnostics) {
             return Err(refusals);
@@ -540,6 +340,76 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         return Err((refusal, causes));
     }
     value_from_json(ir).map_err(|error| single_refusal(refusal(error.to_string())))
+}
+
+/// Preserve FR-154-AC-14's duplicate-parameter precedence when FCD's
+/// schema-first pass stops at a name diagnostic before emitting its
+/// duplicate-identity rule. This returns only the missing collision
+/// diagnostic; all FCD diagnostics remain in the shared grouping path.
+#[implements("FSpec-FR-154-AC-14")]
+fn repeated_parameter_identity_diagnostics(
+    ir: &agent_ix_semantic_ir::json::Json,
+    diagnostics: &[agent_ix_semantic_ir::diag::Located],
+) -> Vec<agent_ix_semantic_ir::diag::Located> {
+    use agent_ix_semantic_ir::json::Json;
+
+    let Some(types) = ir.get("types").and_then(Json::as_array) else {
+        return Vec::new();
+    };
+    let mut missing = Vec::new();
+    for (type_index, type_value) in types.iter().enumerate() {
+        let Some(operations) = type_value.get("operations").and_then(Json::as_array) else {
+            continue;
+        };
+        for (operation_index, operation) in operations.iter().enumerate() {
+            let Some(parameters) = operation.get("params").and_then(Json::as_array) else {
+                continue;
+            };
+            let mut first = BTreeMap::<&str, usize>::new();
+            let mut emitted = HashSet::<&str>::new();
+            for (parameter_index, parameter) in parameters.iter().enumerate() {
+                let Some(identity) = parameter.get("identity").and_then(Json::as_str) else {
+                    continue;
+                };
+                let Some(first_index) = first.get(identity).copied() else {
+                    first.insert(identity, parameter_index);
+                    continue;
+                };
+                let name_schema_failed = (first_index..=parameter_index).any(|index| {
+                    let name_pointer = format!(
+                        "/ir/types/{type_index}/operations/{operation_index}/params/{index}/name"
+                    );
+                    diagnostics.iter().any(|diagnostic| {
+                        diagnostic.code == agent_ix_semantic_ir::schema::SCHEMA_VIOLATION
+                            && diagnostic.pointer == name_pointer
+                    })
+                });
+                if emitted.contains(identity)
+                    || diagnostics.iter().any(|diagnostic| {
+                        diagnostic.code == agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
+                            && diagnostic.owner == identity
+                    })
+                    || !name_schema_failed
+                {
+                    continue;
+                }
+                emitted.insert(identity);
+                missing.push(agent_ix_semantic_ir::diag::Located {
+                    pointer: format!(
+                        "/ir/types/{type_index}/operations/{operation_index}/params/{parameter_index}/identity"
+                    ),
+                    code: agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY,
+                    severity: agent_ix_semantic_ir::diag::Severity::Error,
+                    message: "a repeated parameter identity takes precedence over its name checks"
+                        .to_owned(),
+                    owner: identity.to_owned(),
+                    blocking: true,
+                    locus: parameter.get("origin").cloned(),
+                });
+            }
+        }
+    }
+    missing
 }
 
 /// A repeated Rational bound can repeat its generated identity as well as its
@@ -632,10 +502,24 @@ fn grouped_reader_refusals(
         .filter(|diagnostic| diagnostic.code == agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY)
         .map(|diagnostic| diagnostic.owner.as_str())
         .collect();
+    let repeated_identity_name = |diagnostic: &agent_ix_semantic_ir::diag::Located| {
+        let pointer = diagnostic.pointer.strip_suffix("/name")?;
+        let tokens = pointer
+            .strip_prefix("/ir/")?
+            .split('/')
+            .map(|token| token.replace("~1", "/").replace("~0", "~"))
+            .collect::<Vec<_>>();
+        let ir = document.get("ir").unwrap_or(document);
+        value_at_tokens(ir, &tokens)
+            .and_then(|parameter| parameter.get("identity"))
+            .and_then(agent_ix_semantic_ir::json::Json::as_str)
+    };
     let suppress_repeated_name = |diagnostic: &agent_ix_semantic_ir::diag::Located| {
         diagnostic.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
             && diagnostic.pointer.ends_with("/name")
-            && repeated_identities.contains(diagnostic.owner.as_str())
+            && (repeated_identities.contains(diagnostic.owner.as_str())
+                || repeated_identity_name(diagnostic)
+                    .is_some_and(|identity| repeated_identities.contains(identity)))
     };
     let parent = |pointer: &str| {
         pointer
