@@ -265,6 +265,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(value.clone())
     }
 
+    #[implements("FR-237-AC-16")]
     fn member(
         &self,
         step: Option<usize>,
@@ -283,6 +284,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         }))
     }
 
+    #[implements("FR-237-AC-16")]
     fn activation(&self, job: &TaskProductJob, transition: bool) -> Check<String, R::Stop> {
         self.shown(Diagnostic::Activation {
             task: self.task(job.task_index)?.name(),

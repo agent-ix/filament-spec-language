@@ -255,6 +255,7 @@ impl Scope<'_, '_> {
         })
     }
 
+    #[implements("FR-237-AC-16")]
     fn task_diagnostic(&self, value: Diagnostic<'_>) -> Result<String, TaskReplayResourceRefusal> {
         match value {
             Diagnostic::Text(value) => self.format(&value),
