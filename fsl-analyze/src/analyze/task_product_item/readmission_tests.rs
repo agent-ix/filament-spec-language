@@ -103,6 +103,10 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
                 if matches!(native.as_ref(), fsl_replay::outcome::TaskProductTraceReplayRefusal::Resources(fsl_replay::TaskReplayResourceRefusal::Accounting(_)))),
                 "{error:?}"
             );
+            assert_eq!(
+                error.document().category(),
+                filament_semantic_value::catalog::Category::Incomplete
+            );
         } else {
             assert!(
                 result.unwrap().is_some(),
@@ -140,5 +144,9 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
         matches!(error, super::super::AnalyzeRefusal::TaskCounterexampleWire(ref native)
         if matches!(native.as_ref(), fsl_replay::TemporalCounterexampleReadRefusal::MalformedWire { pointer, .. } if pointer == "/prefix")),
         "{error:?}"
+    );
+    assert_eq!(
+        error.document().category(),
+        filament_semantic_value::catalog::Category::Refusal
     );
 }
