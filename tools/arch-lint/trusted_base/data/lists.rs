@@ -679,6 +679,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::product_action::Schedule::from_node_with_scope", "C-1"),
     ("fsl_replay_base::product_action::Schedule::read_canonical", "C-1"),
     ("fsl_replay_base::product_action::Schedule::read_canonical_with_budget", "C-1"),
+    ("fsl_replay_base::product_action::Schedule::read_transition", "C-1"),
     ("fsl_replay_base::product_action::Schedule::read_pending_with_budget", "C-1"),
     ("fsl_replay_base::limits::AccountingLimits::default", "C-4"),
     ("fsl_replay_base::shared_wire::write_safe_count", "C-1"),
