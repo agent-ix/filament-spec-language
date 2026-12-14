@@ -15,6 +15,7 @@ pub(super) struct TimeSourceLookup {
 }
 
 impl TimeSourceLookup {
+    #[implements("FR-356-AC-5", "FSpec-FR-322-AC-120")]
     pub(super) fn new<'k>(
         ids: &StructuralIds,
         nodes: &[CheckedSemanticNodeV2],
@@ -42,6 +43,7 @@ impl TimeSourceLookup {
     }
 }
 
+#[implements("FSpec-FR-322-AC-120")]
 pub(super) fn projected_clock_places<'k>(
     requested: impl IntoIterator<Item = &'k NodeKey>,
     places: &TimedClockPlaces,

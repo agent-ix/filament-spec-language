@@ -6367,6 +6367,7 @@ fn push_scalar_type(
     push_scalar_type_unchecked(nodes, source_map, id, form, region);
 }
 
+#[implements("FSpec-FR-322-AC-120")]
 fn push_scalar_type_indexed(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
