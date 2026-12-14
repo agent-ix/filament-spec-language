@@ -455,6 +455,38 @@ pub enum CertificationPolicy {
 }
 
 impl CertificationPolicy {
+    /// FR-1052: the effective policy of a package-backed request. The explicit
+    /// request policy wins; otherwise the default is `RequireCertified` exactly
+    /// when a lock selection has role `assurance_profile`, authority `agent-ix`
+    /// and identity `filament.assurance.certified/v1`, and `AdmitAny` when none
+    /// has.
+    #[implements("FR-1052-AC-17", "FR-1052-AC-19", "FR-1069-AC-2")]
+    pub fn for_assurance_selections(
+        requested: Option<Self>,
+        selections: &[filament_contract_model::CheckedSelection],
+    ) -> Self {
+        Self::for_profile_selected(
+            requested,
+            selections.iter().any(|selection| {
+                selection.role == filament_contract_model::CheckedSelectionRole::AssuranceProfile
+                    && selection.definition.authority.as_ref() == "agent-ix"
+                    && selection.definition.identity.as_ref()
+                        == fsl_semantics::check::AssuranceProfile::Certified.identity()
+            }),
+        )
+    }
+
+    /// FR-1052: the explicit request policy, or the default for whether the
+    /// checked source selected the certified assurance profile.
+    #[implements("FR-1052-AC-19", "FR-1069-AC-2")]
+    pub const fn for_profile_selected(requested: Option<Self>, selected: bool) -> Self {
+        match requested {
+            Some(policy) => policy,
+            None if selected => Self::RequireCertified,
+            None => Self::AdmitAny,
+        }
+    }
+
     /// Whether a proof of `certification` may not settle `proved`.
     pub const fn withholds(self, certification: Certification) -> bool {
         match (self, certification) {

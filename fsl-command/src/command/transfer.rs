@@ -161,7 +161,7 @@ impl Transfer<'_> {
                 self.member.limits.max_work,
                 &self.limits,
                 self.settle.engines,
-                super::analyze::certification_for_profile(
+                CertificationPolicy::for_profile_selected(
                     self.certification_override,
                     self.checked
                         .package()

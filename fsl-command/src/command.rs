@@ -6867,7 +6867,7 @@ fn execute_prepared(
             &prepared.extension_catalog,
             prepared.item_limits,
             settle,
-            analyze::certification_for_profile(
+            CertificationPolicy::for_profile_selected(
                 prepared.certification_override,
                 checked
                     .package()
