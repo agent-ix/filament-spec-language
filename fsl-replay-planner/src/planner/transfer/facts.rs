@@ -79,14 +79,14 @@ impl TransferFacts {
 #[implements("FR-1030-AC-2")]
 fn step_for_step(source: SourceRefinement<'_>, dense: bool) -> StepForStep {
     if dense {
-        return StepForStep::Dense;
+        return StepForStep::dense();
     }
     let refinement = source.refinement();
     match refinement.steps().iter().enumerate().find(|(_, row)| {
         !matches!(row.class(), CheckedStepClass::Operation(_))
             || !matches!(row.target(), CheckedStepTarget::Abstract { .. })
     }) {
-        None => StepForStep::Holds,
+        None => StepForStep::holding(),
         Some((index, row)) => {
             let operation = source.facts().step(index).and_then(|step| {
                 step.concrete_operation().map(|(ty, name)| {
@@ -104,7 +104,7 @@ fn step_for_step(source: SourceRefinement<'_>, dense: bool) -> StepForStep {
                 CheckedStepTarget::Node { .. } => StepArm::Node,
                 CheckedStepTarget::Abstract { .. } => StepArm::Abstract,
             };
-            StepForStep::Row(StepRow { operation, arm })
+            StepForStep::row(StepRow { operation, arm })
         }
     }
 }

@@ -1370,6 +1370,48 @@ pub fn clean(bytes: &[u8], key: AutomatonStateKey) {}
     );
 }
 
+/// Only the resolved standard marker may carry callback-shaped variance arguments.
+#[trace("FR-1051-AC-4")]
+#[test]
+fn authority_markers_are_not_stored_callbacks() {
+    let fixture = Fixture::new();
+    let policy = Policy {
+        check_entries: &[("fsl_replay::certificate::check", &["R-1"])],
+        routes: &["R-1"],
+        ..BARE
+    };
+    for marker in [
+        "std::marker::PhantomData<fn(A) -> A>",
+        "core::marker::PhantomData<fn(A) -> A>",
+        "Marker<fn(A) -> A>",
+        "markers::PhantomData<fn(A) -> A>",
+    ] {
+        fixture.checker(&format!(
+            "use std::marker::PhantomData as Marker;
+             use core::marker as markers;
+             pub struct Record<A> {{ marker: {marker} }}
+             pub fn check(record: Record<u32>) {{}}"
+        ));
+        let outcome = fixture.run(&policy);
+        assert!(outcome.passed(), "{marker}: {}", outcome.report());
+    }
+    for (declaration, field) in [
+        ("", "fn(u32) -> u32"),
+        ("pub struct PhantomData<T> { value: T }", "PhantomData<fn(u32) -> u32>"),
+        ("mod fake { pub struct PhantomData<T> { value: T } } use fake::PhantomData;", "PhantomData<fn(u32) -> u32>"),
+        ("mod std { pub mod marker { pub struct PhantomData<T> { value: T } } }", "std::marker::PhantomData<fn(u32) -> u32>"),
+    ] {
+        fixture.checker(&format!(
+            "{declaration}
+             pub struct Record {{ callback: {field} }}
+             pub fn check(record: Record) {{}}"
+        ));
+        let outcome = fixture.run(&policy);
+        assert!(outcome.findings.iter().any(|finding| finding.contains("fn pointer")),
+            "{field}: {}", outcome.report());
+    }
+}
+
 #[trace("FR-1051-AC-5")]
 #[test]
 fn sharing_through_every_naming_form_is_reported() {

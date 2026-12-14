@@ -11,7 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A closed, read-only view of admitted snapshot documents.
 #[derive(Clone, Copy)]
-pub enum SubjectDocuments<'a> {
+pub struct SubjectDocuments<'a>(Documents<'a>);
+
+#[derive(Clone, Copy)]
+enum Documents<'a> {
     /// The original request provision.
     Provision(&'a DocumentProvision),
     /// The funded flat copy retained beside a terminal decision.
@@ -19,12 +22,19 @@ pub enum SubjectDocuments<'a> {
 }
 
 impl<'a> SubjectDocuments<'a> {
+    /// Borrow the original request's admitted provision.
+    pub fn from_provision(documents: &'a DocumentProvision) -> Self {
+        Self(Documents::Provision(documents))
+    }
+    pub(crate) fn retained(documents: &'a [(DocumentRef, Vec<u8>)]) -> Self {
+        Self(Documents::Retained(documents))
+    }
     /// Read an original document without constructing a new provision.
     #[implements("FR-1030-AC-13")]
     pub fn get(&self, document: &DocumentRef) -> Option<&'a [u8]> {
-        match self {
-            Self::Provision(documents) => documents.get(document).map(Vec::as_slice),
-            Self::Retained(documents) => documents
+        match self.0 {
+            Documents::Provision(documents) => documents.get(document).map(Vec::as_slice),
+            Documents::Retained(documents) => documents
                 .iter()
                 .find(|(key, _)| key == document)
                 .map(|(_, bytes)| bytes.as_slice()),
@@ -36,9 +46,16 @@ impl<'a> SubjectDocuments<'a> {
 #[error("source population {population} is ambiguous among {declarations:?}")]
 pub struct AmbiguousUniversePopulation {
     /// The selected snapshot population name.
-    pub population: String,
+    population: String,
     /// Distinct declarations matching that name.
-    pub declarations: Vec<DeclarationKey>,
+    declarations: Vec<DeclarationKey>,
+}
+
+impl AmbiguousUniversePopulation {
+    /// Preserve the original ambiguity payload when an outer layer records it.
+    pub fn into_parts(self) -> (String, Vec<DeclarationKey>) {
+        (self.population, self.declarations)
+    }
 }
 
 /// Resolve a scheme-less population only when its source declaration is unique.

@@ -8,6 +8,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::node_wire::node_key_to_json;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::proof_result::subject_universes::{bind_universes, SubjectDocuments};
 use fsl_replay_settle::TerminalRecord;
 use fsl_semantics::check::ExtentClass;
 use ix_trace_rs::implements;
@@ -61,7 +62,7 @@ const TRANSFER_WORK: u64 = 2;
 /// }
 /// ```
 #[derive(Clone, Debug)]
-pub struct TransferFacts {
+pub(crate) struct TransferFacts {
     /// The refinement declaration node.
     pub(crate) refinement: NodeKey,
     /// The abstract clause node.
@@ -86,7 +87,7 @@ pub struct TransferFacts {
 
 /// The result value and certification of one already admitted transfer slot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TransferPremiseValue {
+pub(crate) enum TransferPremiseValue {
     /// A proved result, retaining its in-process or byte-reader certification.
     Proved(Certification),
     /// Any result that is not proved, by its result label.
@@ -97,7 +98,7 @@ impl TransferPremiseValue {
     /// The slot value a settled premise `value` gives: `proved` keeps its
     /// certification, every other label is the premise's unproved result.
     #[implements("FSpec-FR-820-AC-1")]
-    pub fn of(value: &TerminalValue) -> Self {
+    pub(crate) fn of(value: &TerminalValue) -> Self {
         let raw = value.native_value();
         match (ItemLabel::of(raw), raw.certification()) {
             (ItemLabel::Proved, Some(certification)) => Self::Proved(certification),
@@ -108,7 +109,7 @@ impl TransferPremiseValue {
 
 /// The two admitted premise slots and checked transfer facts.
 #[derive(Clone, Debug)]
-pub struct TransferSettlement {
+pub(crate) struct TransferSettlement {
     /// The refinement declaration node.
     pub(crate) refinement: NodeKey,
     /// The abstract clause node.
@@ -161,11 +162,19 @@ impl TransferSettlement {
 #[derive(Clone, Debug)]
 pub struct SettledTransfer {
     /// The checked refinement's derived step-for-step decision.
-    pub step_for_step: StepForStep,
+    step_for_step: StepForStep,
     /// The settled label, the one input of a transfer's exit code.
     pub value: PlannerValue,
     /// The FSpec FR-492 `filament.planner-result/v1` document.
     pub wire: Value,
+}
+
+impl SettledTransfer {
+    /// The classification derived from this transfer's checked refinement.
+    #[implements("FR-1030-AC-1", "FR-1030-AC-2")]
+    pub fn step_for_step(&self) -> &StepForStep {
+        &self.step_for_step
+    }
 }
 
 /// Settle an admitted transfer item using the FR-820 decision order,
@@ -225,12 +234,35 @@ pub enum TransferSettlementRefusal {
     Subject(#[source] serde_json::Error),
     /// The original universe admission refusal.
     #[error(transparent)]
-    Universe(#[from] fsl_replay_base::certificate::subject::universes::AmbiguousUniversePopulation),
+    Universe(#[from] fsl_replay_base::proof_result::subject_universes::AmbiguousUniversePopulation),
 }
 
 /// Settle a transfer from its owning checked declarations and original
 /// terminal records. Premise keys select and spell slots; they confer no
 /// in-process proof or stutter-closure authority.
+///
+/// Callers cannot construct unchecked facts or settlements.
+///
+/// ```compile_fail
+/// use fsl_replay_planner::planner::TransferFacts;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1030-AC-13")]
+/// fn forge(facts: &mut TransferFacts) { facts.fairness_implied = true; }
+/// ```
+///
+/// ```compile_fail
+/// use fsl_replay_planner::planner::{TransferFacts, TransferPremiseValue, TransferSettlement};
+/// use fsl_replay_base::proof_result::Certification;
+/// use ix_trace_rs::trace;
+/// use serde_json::json;
+/// #[trace("FR-1030-AC-13")]
+/// fn forge(facts: &TransferFacts) {
+///     let _ = TransferSettlement::from_settled_facts(facts, true, [
+///         (json!({}), TransferPremiseValue::Proved(Certification::Certified)),
+///         (json!({}), TransferPremiseValue::Proved(Certification::Certified)),
+///     ]);
+/// }
+/// ```
 ///
 /// # Errors
 /// Refuses a missing declaration, a mismatched slot, or a certified record
@@ -316,8 +348,9 @@ pub fn settle_transfer(
             ));
         }
         if claim.initial().iter().any(|document| {
-            refinement.documents().get(document) != claim.documents().get(document)
-                || refinement.documents().get(document).is_none()
+            SubjectDocuments::get(&refinement.documents(), document)
+                != SubjectDocuments::get(&claim.documents(), document)
+                || SubjectDocuments::get(&refinement.documents(), document).is_none()
         }) {
             return Err(TransferSettlementRefusal::Binding(
                 "abstract initial document contents",
@@ -466,13 +499,13 @@ fn admit_record(
                 .collect::<Result<Vec<_>, super::KeyWireError>>()?;
             if selectors
                 .iter()
-                .any(|selector| context.documents().get(selector).is_none())
+                .any(|selector| SubjectDocuments::get(&context.documents(), selector).is_none())
             {
                 return Err(TransferSettlementRefusal::Binding(
                     "universe document provision",
                 ));
             }
-            let universes = fsl_replay_base::certificate::subject::universes::bind_universes(
+            let universes = bind_universes(
                 selectors,
                 context.documents(),
                 package.checker_record().source_packages(),

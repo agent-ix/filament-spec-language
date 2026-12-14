@@ -85,6 +85,7 @@ pub mod settling;
 pub mod solver_basis;
 pub mod state_graph_record;
 pub mod transfer_context;
+pub mod subject_universes;
 pub mod verdict_label;
 pub mod warning_retention;
 pub use warning_retention::RecordWarning;

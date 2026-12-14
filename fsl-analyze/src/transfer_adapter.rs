@@ -1000,7 +1000,7 @@ pub fn execute_transfer(
                 premise.key,
             ),
         };
-        let result = fsl_replay::planner::settle_transfer(
+        let result: fsl_replay::planner::SettledTransfer = fsl_replay::planner::settle_transfer(
             package,
             &refinement_node,
             &claim_key.claim,
@@ -1013,7 +1013,7 @@ pub fn execute_transfer(
             None,
         )
         .map_err(TransferExecutionFailure::Settlement)?;
-        step_for_step = Some(result.step_for_step.clone());
+        step_for_step = Some(result.step_for_step().clone());
         values.push(result.value);
         transfers.push(TransferClauseResult {
             clause: node.clause().name().to_owned(),

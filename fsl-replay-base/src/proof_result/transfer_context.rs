@@ -4,7 +4,7 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::certificate::subject::universes::SubjectDocuments;
+use super::subject_universes::SubjectDocuments;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::PopulationUniverse;
 use fsl_semantics::model::observation::DocumentRef;
@@ -143,7 +143,7 @@ impl TransferContextInput {
     }
     /// The original immutable snapshot provision for resolving universe selectors.
     pub fn documents(&self) -> SubjectDocuments<'_> {
-        SubjectDocuments::Retained(&self.documents)
+        SubjectDocuments::retained(&self.documents)
     }
     /// Abstract initial documents actually checked by a refinement premise.
     pub fn abstract_initial(&self) -> Option<&[DocumentRef]> {

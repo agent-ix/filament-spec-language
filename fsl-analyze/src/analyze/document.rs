@@ -98,9 +98,10 @@ fn unique_source_population(
     declarations: impl IntoIterator<Item = DeclarationKey>,
 ) -> Result<Option<DeclarationKey>, AmbiguousSourcePopulation> {
     fsl_replay::unique_source_population(population, declarations).map_err(|refusal| {
+        let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
         AmbiguousSourcePopulation {
-            population: PopulationName::decode(refusal.population),
-            declarations: refusal.declarations,
+            population: PopulationName::decode(population),
+            declarations,
         }
     })
 }
@@ -542,12 +543,12 @@ impl SubjectSelection {
     ) -> Result<SubjectBinding<'a>, AmbiguousSourcePopulation> {
         let universes = fsl_replay::bind_universes(
             self.universes.iter().map(DocumentSelection::reference),
-            fsl_replay::SubjectDocuments::Provision(documents),
+            fsl_replay::SubjectDocuments::from_provision(documents),
             source_packages,
         )
-        .map_err(|refusal| AmbiguousSourcePopulation {
-            population: PopulationName::decode(refusal.population),
-            declarations: refusal.declarations,
+        .map_err(|refusal| {
+            let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
+            AmbiguousSourcePopulation { population: PopulationName::decode(population), declarations }
         })?;
         Ok(SubjectBinding {
             packages,

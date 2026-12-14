@@ -61,9 +61,10 @@ pub use accounting::AccountingContext;
 pub use admitted_declaration::AdmittedDeclarationRefusal;
 pub use compose::{DischargeEntry, DischargeRecord, DischargeSource, Relation};
 pub use declaration::{
-    strength_implies, ClauseFacts, ClauseForm, DerivedSlot, EnvSupplies, EnvironmentMember,
+    ClauseFacts, ClauseForm, DerivedSlot, EnvSupplies, EnvironmentMember,
     ItemRole, PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
 };
+pub(crate) use declaration::strength_implies;
 pub use entry::{
     read_analyze_record, read_result_entry, EntryCause, EntryOrigin, LimitFacts, ResultEntry,
     ResultEntryRefusal, TaskSearchEdge, TaskSearchEvidence, TaskSearchFrontier, TaskSearchNode,
@@ -98,8 +99,8 @@ pub use settle::{
     SettleRefusal, SlotOutcome, SlotValue,
 };
 pub(crate) use step_for_step::ContradictoryFact;
-pub use step_for_step::{StepArm, StepForStep, StepRow};
+pub use step_for_step::StepForStep;
+pub(crate) use step_for_step::{StepArm, StepRow};
 pub use transfer::{
-    settle_transfer, SettledTransfer, TransferFacts, TransferPremiseValue, TransferSettlement,
-    TransferSettlementRefusal,
+    settle_transfer, SettledTransfer, TransferSettlementRefusal,
 };

@@ -3358,7 +3358,6 @@ fn a_step_for_step_refinement_transfers_previous_and_interval_clauses_proved() {
 fn a_refinement_transfer_result_is_written_and_strictly_read() {
     use crate::support::route_result::{assert_route_refusals, canonical, read_back};
     use fsl_command::command::{read_refinement_transfer_result, RefinementTransferDocument};
-    use fsl_replay::planner::{StepArm, StepForStep, StepRow};
     use fsl_replay::spine::{NativeRunLimits, NativeRunReadError};
 
     // AC-1: step-for-step, exit 0.
@@ -3379,7 +3378,7 @@ fn a_refinement_transfer_result_is_written_and_strictly_read() {
     let document = read_back::<RefinementTransferDocument>(&value, read_refinement_transfer_result);
     let record = &document.refinement_transfer;
     assert_eq!(record.refinement.name, "ThirdRefinesSpec");
-    assert_eq!(record.refinement.step_for_step, StepForStep::Holds);
+    assert!(record.refinement.step_for_step.holds());
     let clauses: Vec<&str> = record.transfers.iter().map(|t| t.clause.as_str()).collect();
     assert_eq!(clauses, ["PrevSafe", "SoonTwo"]);
     assert_route_refusals::<RefinementTransferDocument>(
@@ -3422,11 +3421,8 @@ fn a_refinement_transfer_result_is_written_and_strictly_read() {
     assert_eq!(exit, 22, "{value}");
     let document = read_back::<RefinementTransferDocument>(&value, read_refinement_transfer_result);
     assert_eq!(
-        document.refinement_transfer.refinement.step_for_step,
-        StepForStep::Row(StepRow {
-            operation: Some("Impl::Counter::beginA".to_owned()),
-            arm: StepArm::Stutter,
-        })
+        serde_json::to_value(&document.refinement_transfer.refinement.step_for_step).unwrap(),
+        json!({"holds": false, "row": {"operation": "Impl::Counter::beginA", "arm": "stutter"}})
     );
 
     // FR-1031-AC-2 and FR-267: a refinement naming no declaration refuses at

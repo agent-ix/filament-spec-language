@@ -220,13 +220,14 @@ impl Transfer<'_> {
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
                             fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
                                 let message = source.to_string();
+                                let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(source);
                                 RunCause::TransferSelection {
                                     stage: "admit", member: "/refinement_transfer".to_owned(),
                                     cause: "ambiguous-name", code: Code::AmbiguousDeclaration,
                                     message,
                                     details: serde_json::Map::from_iter([
-                                        ("population".to_owned(), json!(source.population)),
-                                        ("declarations".to_owned(), json!(source.declarations.iter().map(|declaration| {
+                                        ("population".to_owned(), json!(population)),
+                                        ("declarations".to_owned(), json!(declarations.iter().map(|declaration| {
                                             json!({"package": declaration.package, "node": declaration.node})
                                         }).collect::<Vec<_>>())),
                                     ]),

@@ -118,7 +118,6 @@ pub mod certificate {
         pub mod vocabulary;
     }
     pub mod subject {
-        pub mod universes;
         pub(crate) use vocabulary::{CheckedSubject, ProtocolCheckSubject, CheckedProductSubject, ModelTraceSubject, SubjectBinding};
         pub mod vocabulary;
     }

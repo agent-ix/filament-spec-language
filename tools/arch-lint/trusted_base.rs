@@ -1172,6 +1172,7 @@ impl<'a> filament_walk::Walk for TakenWalk<'a, '_> {
     type Frame = TakenFrame;
     type Stop = std::convert::Infallible;
 
+    #[implements("FR-1051-AC-4")]
     fn enter(
         &mut self,
         node: TakenNode<'a>,
@@ -1230,6 +1231,15 @@ impl<'a> filament_walk::Walk for TakenWalk<'a, '_> {
                                 );
                                 return ControlFlow::Continue(TakenFrame::Expanding(name));
                             }
+                        }
+                        let resolved =
+                            check
+                                .index
+                                .resolve_path(module, &path.path, self.walk.self_type);
+                        if matches!(resolved, Resolved::External(ref name)
+                            if matches!(name.as_str(), "std::marker::PhantomData" | "core::marker::PhantomData"))
+                        {
+                            return ControlFlow::Continue(TakenFrame::Done);
                         }
                         Check::arguments(&last.arguments, module, &at, children);
                         children.push(TakenNode::Resolve(path, module, at));
