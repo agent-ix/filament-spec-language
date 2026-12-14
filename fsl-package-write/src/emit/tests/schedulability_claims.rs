@@ -69,7 +69,10 @@ fn assert_source_owned_bindings(emission: &Emission, expected_owner: &str) {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|node| node["node_tag"] == "timed_model" && node["semantic_form"] == "model")
+        .filter(|node| {
+            node["node_tag"] == CheckedNodeTag::TimedModel.as_wire()
+                && node["semantic_form"] == filament_contract_model::TimedModelForm::Model.as_wire()
+        })
         .collect::<Vec<_>>();
     assert_eq!(timed.len(), 1);
     assert_eq!(timed[0]["owner"]["identity"], expected_owner);
