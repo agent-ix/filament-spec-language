@@ -95,14 +95,7 @@ where
     )
 }
 
-fn replay_package_with<P>(
-    fixture: &Fixture,
-    payload: P,
-) -> Result<ModelTraceReplayResult, ReplayRefusal>
-where
-    P: fsl_replay::FamilyPayload + Borrow<TemporalCounterexample>,
-{
-    let cancel = filament_exact::Cancel::new();
+fn package_handoff(fixture: &Fixture) -> (fsl_replay::ReplayRequestWire, Vec<u8>, Vec<u8>) {
     let emission = fsl_package::emit(
         &fixture.package,
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
@@ -131,6 +124,53 @@ where
         &fixture.unit,
     );
     wire.byte_provision.clear();
+    (wire, identities, equality)
+}
+
+#[trace("FR-255-AC-66", "FR-255-AC-58")]
+#[test]
+fn native_join_limits_bound_model_trace_replay_from_package() {
+    let fixture = counter(document_with_ranged_parameter(), "", FORMULA);
+    let payload = found(&fixture, is_three);
+    let (wire, identities, equality) = package_handoff(&fixture);
+    let supply = fsl_replay::HandoffSupply {
+        dependencies: &[],
+        identities: &identities,
+        equality: Some(&equality),
+        definition_catalog: &Default::default(),
+    };
+    let (node, occurrence) = clause_identity(&fixture);
+    let envelope = envelope_at(&payload, node, occurrence);
+    crate::model_intake_support::assert_native_join_limits(&wire, supply, |request| {
+        // Keep subsequent clause-reference lookups funded separately, as
+        // for a package run retaining its original reference ledger.
+        let references = fsl_package::V2ReadLimits::fixture().native_join_budget();
+        let result = crate::model_intake_support::replay_model_trace_from_package(
+            request,
+            supply,
+            &subject_of(&fixture),
+            &envelope,
+            Some((
+                std::sync::Arc::new(std::sync::Mutex::new(references)),
+                Default::default(),
+            )),
+            ReplayLimits::default(),
+            &Cancel::new(),
+        )?;
+        assert_eq!(reproduced(Ok(result)), Some(0));
+        Ok(())
+    });
+}
+
+fn replay_package_with<P>(
+    fixture: &Fixture,
+    payload: P,
+) -> Result<ModelTraceReplayResult, ReplayRefusal>
+where
+    P: fsl_replay::FamilyPayload + Borrow<TemporalCounterexample>,
+{
+    let cancel = filament_exact::Cancel::new();
+    let (wire, identities, equality) = package_handoff(fixture);
     let (node, occurrence) = clause_identity(fixture);
     crate::model_intake_support::replay_model_trace_from_package(
         wire,

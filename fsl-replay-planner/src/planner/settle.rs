@@ -24,14 +24,14 @@ use super::key::{extent_class_spelling, ExtentClass, FairnessKey, KeyWireError};
 use super::request::{
     EnvironmentRecord, PremiseResult, RecordSupplies, SettlementRequest, SlotFill,
 };
-use fsl_replay_base::outcome::label::ItemLabel;
-use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::proof_result::{
-    Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome,
-    SettlementBasis, TerminalValue, TransferReason, UnavailabilityCause,
-};
 use filament_exact::NodeKey;
 use fsl_foundation::node_wire::node_key_to_json;
+use fsl_replay_base::outcome::label::ItemLabel;
+use fsl_replay_base::proof_result::{
+    Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome, SettlementBasis,
+    TerminalValue, TransferReason, UnavailabilityCause,
+};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 use super::compose::{settle_composition, DischargeRecord};
 use super::entry::LimitFacts;
@@ -239,7 +239,7 @@ pub struct SlotOutcome {
     pub source: Option<SourceRegion>,
     /// The used set `U(G)` a `component-guarantee` slot was filled under
     /// (FSpec FR-176 "Filling a slot by weakening").
-    pub assumptions_used: Option<Vec<u64>>,
+    pub(super) assumptions_used: Option<Vec<u64>>,
 }
 
 /// The extent of a proved guarantee (FSpec FR-488 "Conclusion record").
@@ -659,9 +659,11 @@ pub(super) fn item_outcome(
                 value: Arc::new(diagnostic.clone()),
             })
             .or_else(|| {
-                fsl_replay_outcome::outcome::cause_value(&result.record).map(|value| PlannerCause::Wire {
-                    member: "cause",
-                    value: Arc::new(value),
+                fsl_replay_outcome::outcome::cause_value(&result.record).map(|value| {
+                    PlannerCause::Wire {
+                        member: "cause",
+                        value: Arc::new(value),
+                    }
                 })
             })
             .map(Arc::new),

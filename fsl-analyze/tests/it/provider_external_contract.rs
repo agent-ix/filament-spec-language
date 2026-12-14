@@ -149,13 +149,23 @@ impl Fixture {
         extent: ExtentClassification,
         index: RequestIndex,
     ) -> NegotiatedItem {
+        self.item_for(engines, extent, index, EXTERNAL)
+    }
+
+    fn item_for(
+        &self,
+        engines: &Engines,
+        extent: ExtentClassification,
+        index: RequestIndex,
+        backend: &str,
+    ) -> NegotiatedItem {
         let mut registry = fsl_route::Registry::new();
         for descriptor in engines.registrations() {
             registry
                 .register(descriptor.clone())
                 .expect("unique registered backends");
         }
-        let backend = BackendId::new(EXTERNAL);
+        let backend = BackendId::new(backend);
         let fsl_route::CandidateOutcome::Candidates(candidates) = registry.candidates_for_evidence(
             Capability::ValueValidity,
             &fsl_route::ItemEvidence::Absent,
@@ -257,7 +267,7 @@ impl ExternalProvider for SequenceProvider {
                 .iter()
                 .zip(request.items())
                 .map(|((verdict, plugin), item)| {
-                    let answer = ProviderAnswer::new(item.index(), verdict.clone())
+                    let answer = ProviderAnswer::new(item.index(), item.kind(), verdict.clone())
                         .expect("a test request index is an FR-331-safe count");
                     match plugin {
                         Some(plugin) => answer.with_plugin_input(plugin.build()),
@@ -297,7 +307,7 @@ impl ExternalProvider for AccountingProvider {
                     accounting
                         .set_limit("max_states", 37)
                         .expect("a native model-checking accounting limit");
-                    ProviderAnswer::new(item.index(), ProviderVerdict::Proved)
+                    ProviderAnswer::new(item.index(), item.kind(), ProviderVerdict::Proved)
                         .expect("a test request index is an FR-331-safe count")
                         .with_accounting(accounting)
                 })
@@ -325,7 +335,7 @@ impl ExternalProvider for RecordingProvider {
                 .items()
                 .iter()
                 .map(|item| {
-                    ProviderAnswer::new(item.index(), verdict.clone())
+                    ProviderAnswer::new(item.index(), item.kind(), verdict.clone())
                         .expect("a test request index is an FR-331-safe count")
                 })
                 .collect()
@@ -360,6 +370,7 @@ impl ExternalProvider for ScalarQueryRefusalProvider {
         }
         Ok(vec![ProviderAnswer::new(
             item.index(),
+            item.kind(),
             ProviderVerdict::Unknown,
         )
         .expect("a test request index is an FR-331-safe count")])
@@ -395,6 +406,7 @@ impl ExternalProvider for ScalarQueryProvider {
         ));
         Ok(vec![ProviderAnswer::new(
             item.index(),
+            item.kind(),
             ProviderVerdict::Unknown,
         )
         .expect("a test request index is an FR-331-safe count")])
@@ -412,6 +424,7 @@ fn scalar_query_selection_is_request_bound_and_canonical() {
         Box::new(ScalarQueryProvider(observed.clone())),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (_, served) = both_entries_with_items(
         &fixture,
@@ -451,6 +464,7 @@ fn scalar_refuses_nonlinear_multiplication_in_dead_branch() {
         Box::new(ScalarQueryRefusalProvider(refusal.clone())),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (_, served) = both_entries_with_items(
         &fixture,
@@ -488,6 +502,7 @@ fn div14_holding_query_retains_guard_and_emits_checked_package() {
         Box::new(ScalarQueryProvider(observed.clone())),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (_, served) = both_entries_with_items(
         &fixture,
@@ -520,6 +535,7 @@ pub(crate) fn engines(
     verdict: ProviderVerdict,
     bounded: bool,
     origin: ProviderOrigin,
+    party: fsl_route::ProviderParty,
     cancel_during_check: bool,
 ) -> (Engines, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -531,6 +547,7 @@ pub(crate) fn engines(
         }),
         bounded,
         origin,
+        party,
     );
     (engines, calls)
 }
@@ -539,7 +556,22 @@ fn engines_for(
     provider: Box<dyn ExternalProvider>,
     bounded: bool,
     origin: ProviderOrigin,
+    party: fsl_route::ProviderParty,
 ) -> Engines {
+    let mut engines = Engines::fsl().expect("FSL manifests register");
+    engines
+        .with(provider_engine(EXTERNAL, provider, bounded, origin, party))
+        .expect("the external backend is distinct");
+    engines
+}
+
+fn provider_engine(
+    id: &str,
+    provider: Box<dyn ExternalProvider>,
+    bounded: bool,
+    origin: ProviderOrigin,
+    party: fsl_route::ProviderParty,
+) -> Engine {
     let mut advertised = vec![(
         Some(capability_wire(Capability::ValueValidity)),
         Some(Mode::Unbounded.to_wire()),
@@ -551,8 +583,9 @@ fn engines_for(
         ));
     }
     let descriptor = fsl_route::descriptor_from_manifest(
-        Candidate::new(BackendId::new(EXTERNAL)),
+        Candidate::new(BackendId::new(id)),
         origin,
+        party,
         advertised,
         fsl_route::ManifestMembers {
             domains: Some(&[fsl_foundation::bound::DomainKind::Integer.to_wire()]),
@@ -563,18 +596,12 @@ fn engines_for(
         },
     )
     .expect("the descriptor advertises the real external value arm");
-    let mut engines = Engines::fsl().expect("FSL manifests register");
-    engines
-        .with(
-            Engine::external(
-                descriptor,
-                fsl_analyze::analyze::BackendTool::new("test-provider", "1").expect("a tool"),
-                provider,
-            )
-            .expect("the provider advertises unbounded value-validity"),
-        )
-        .expect("the external backend is distinct");
-    engines
+    Engine::external(
+        descriptor,
+        fsl_analyze::analyze::BackendTool::new("test-provider", "1").expect("a tool"),
+        provider,
+    )
+    .expect("the provider advertises unbounded value-validity")
 }
 
 fn both_entries(
@@ -709,6 +736,7 @@ fn external_unbounded_counterexamples_are_called_and_replayed_by_both_entries() 
         },
         false,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         false,
     );
     let (mut analyzed, mut served) = both_entries(
@@ -764,6 +792,7 @@ fn process_counterexamples_require_replay_agreement_before_terminal_settlement()
         },
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         false,
     );
     let (mut outcome, _) = both_entries(
@@ -796,6 +825,7 @@ fn process_counterexamples_require_replay_agreement_before_terminal_settlement()
         },
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         false,
     );
     let (mut outcome, _) = both_entries(
@@ -840,6 +870,7 @@ fn a_bounded_external_candidate_keeps_its_unknown_verdict_instead_of_a_native_re
         ProviderVerdict::Unknown,
         true,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         false,
     );
     let (mut analyzed, mut served) =
@@ -870,6 +901,7 @@ fn a_nonviolating_external_assignment_is_never_promoted_to_refuted() {
         },
         false,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         false,
     );
     let (mut analyzed, mut served) = both_entries(
@@ -893,11 +925,29 @@ fn a_nonviolating_external_assignment_is_never_promoted_to_refuted() {
 #[test]
 fn external_proofs_preserve_the_selected_provider_origin_through_both_entries() {
     let fixture = Fixture::new(FINITE_HOLDING);
-    for (origin, certification) in [
-        (ProviderOrigin::Linked, Certification::Uncertified),
-        (ProviderOrigin::Process, Certification::Trusted),
+    for (origin, party, certification) in [
+        (
+            ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
+            Certification::Uncertified,
+        ),
+        (
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
+            Certification::Trusted,
+        ),
+        (
+            ProviderOrigin::Linked,
+            fsl_route::ProviderParty::ThirdParty,
+            Certification::Trusted,
+        ),
+        (
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::FirstParty,
+            Certification::Uncertified,
+        ),
     ] {
-        let (engines, calls) = engines(ProviderVerdict::Proved, true, origin, false);
+        let (engines, calls) = engines(ProviderVerdict::Proved, true, origin, party, false);
         let (analyzed, served) =
             both_entries(&fixture, &engines, ExtentClassification::Bounded, false);
         assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -944,6 +994,7 @@ fn an_external_provider_decline_preserves_native_code_and_diagnostic() {
         }),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (mut outcome, mut served) = both_entries(
         &fixture,
@@ -987,6 +1038,7 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
         }),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (mut outcome, mut served) = both_entries(
         &fixture,
@@ -1017,7 +1069,12 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
 #[test]
 fn external_provider_accounting_is_captured_by_item_detail() {
     let fixture = Fixture::new(UNBOUNDED);
-    let engines = engines_for(Box::new(AccountingProvider), false, ProviderOrigin::Process);
+    let engines = engines_for(
+        Box::new(AccountingProvider),
+        false,
+        ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+    );
     let (mut outcome, _) = both_entries(
         &fixture,
         &engines,
@@ -1063,6 +1120,7 @@ fn external_request_body_refusal_keeps_each_items_diagnostic() {
         }),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let items = vec![
         fixture.item_at(
@@ -1135,6 +1193,7 @@ fn plugin_result_refusals_keep_the_owner_readers_typed_diagnostic() {
             }),
             false,
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
         );
         let (mut outcome, _) = both_entries(
             &fixture,
@@ -1182,6 +1241,7 @@ fn changing_only_external_diagnostic_text_keeps_terminal_selection() {
             }),
             false,
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
         );
         both_entries(
             &fixture,
@@ -1231,6 +1291,7 @@ fn unsupported_owner_result_forms_remain_typed_failed_refusals() {
         }),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (mut outcome, _) = both_entries(
         &fixture,
@@ -1268,6 +1329,7 @@ fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
         },
         false,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         false,
     );
     let (mut analyzed, mut served) = both_entries(
@@ -1299,6 +1361,7 @@ fn cancellation_from_each_external_callback_keeps_no_candidate_counterexample() 
         },
         false,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         true,
     );
     let (mut analyzed, mut served) = both_entries(
@@ -1326,7 +1389,13 @@ fn cancellation_from_each_external_callback_keeps_no_candidate_counterexample() 
 
 fn process_failure_result(verdict: ProviderVerdict) -> (AnalyzeOutcome, ProviderResults) {
     let fixture = Fixture::new(UNBOUNDED);
-    let (engines, calls) = engines(verdict, false, ProviderOrigin::Process, false);
+    let (engines, calls) = engines(
+        verdict,
+        false,
+        ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+        false,
+    );
     let result = both_entries(
         &fixture,
         &engines,
@@ -1553,11 +1622,29 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
 #[test]
 fn a_required_certification_withholds_provider_proofs_at_both_entries() {
     let fixture = Fixture::new(FINITE_HOLDING);
-    for (origin, certification) in [
-        (ProviderOrigin::Linked, Certification::Uncertified),
-        (ProviderOrigin::Process, Certification::Trusted),
+    for (origin, party, certification) in [
+        (
+            ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
+            Certification::Uncertified,
+        ),
+        (
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
+            Certification::Trusted,
+        ),
+        (
+            ProviderOrigin::Linked,
+            fsl_route::ProviderParty::ThirdParty,
+            Certification::Trusted,
+        ),
+        (
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::FirstParty,
+            Certification::Uncertified,
+        ),
     ] {
-        let (engines, _) = engines(ProviderVerdict::Proved, true, origin, false);
+        let (engines, _) = engines(ProviderVerdict::Proved, true, origin, party, false);
         let (mut analyzed, mut served) = both_entries_under(
             &fixture,
             &engines,
@@ -1591,5 +1678,124 @@ fn a_required_certification_withholds_provider_proofs_at_both_entries() {
             );
             assert_eq!(item["cause"]["certification"], certification.as_str());
         }
+    }
+}
+
+/// FR-968-AC-6: a `ToolFailed` verdict settles `failed` with its typed
+/// `tool-failure{defect}` through both entries.
+#[trace("FR-968-AC-6", "FSpec-FR-305-AC-3", "FSpec-FR-462-AC-10")]
+#[test]
+fn a_tool_failed_verdict_settles_failed_with_its_defect_through_both_entries() {
+    for cause in [
+        ToolFailure::MalformedBody,
+        ToolFailure::NoncanonicalFrame,
+        ToolFailure::FrameLength {
+            limit: 1_048_576,
+            value: 1_048_577,
+        },
+        ToolFailure::TotalBytes {
+            limit: 10,
+            value: 11,
+        },
+    ] {
+        assert_process_failure(ProviderVerdict::ToolFailed { cause }, cause);
+    }
+}
+
+/// FR-968-AC-6: a `TimedOut` verdict, a deadline overrun, settles
+/// `incomplete` with cause `timed-out`, and is never `failed` or a verdict.
+#[trace("FR-968-AC-6", "FSpec-FR-305-AC-3", "FSpec-FR-462-AC-10")]
+#[test]
+fn a_timed_out_verdict_settles_incomplete_timed_out_through_both_entries() {
+    let (analyzed, mut served) = process_failure_result(ProviderVerdict::TimedOut);
+    assert!(matches!(
+        analyzed.records[0].value(),
+        TerminalValue::Incomplete(IncompleteCause::TimedOut)
+    ));
+    let document = served
+        .document()
+        .expect("an incomplete provider result has an outcome document");
+    let written: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).expect("encodes"),
+    )
+    .expect("JSON outcome");
+    assert_eq!(written["items"][0]["result"], "incomplete");
+    assert_eq!(written["items"][0]["cause"]["kind"], "timed-out");
+}
+
+/// FR-968-AC-6: a `ToolFailed` or `TimedOut` verdict of one provider leaves an
+/// independent item routed to another provider unchanged.
+#[trace("FR-968-AC-6")]
+#[test]
+fn a_failed_providers_verdict_leaves_an_item_routed_elsewhere_unchanged() {
+    const OTHER: &str = "fsl.test-other";
+    let fixture = Fixture::new(UNBOUNDED);
+    let extent = ExtentClassification::Unbounded {
+        finite_bound_available: false,
+    };
+    for failing in [
+        ProviderVerdict::ToolFailed {
+            cause: ToolFailure::MalformedBody,
+        },
+        ProviderVerdict::TimedOut,
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut engines = engines_for(
+            Box::new(RecordingProvider {
+                verdict: failing.clone(),
+                calls: calls.clone(),
+                cancel_during_check: false,
+            }),
+            false,
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
+        );
+        engines
+            .with(provider_engine(
+                OTHER,
+                Box::new(RecordingProvider {
+                    verdict: ProviderVerdict::Proved,
+                    calls: Arc::new(AtomicUsize::new(0)),
+                    cancel_during_check: false,
+                }),
+                false,
+                ProviderOrigin::Process,
+                fsl_route::ProviderParty::ThirdParty,
+            ))
+            .expect("the second backend is distinct");
+        let items = vec![
+            fixture.item_for(&engines, extent, RequestIndex::new(7), EXTERNAL),
+            fixture.item_for(&engines, extent, RequestIndex::new(8), OTHER),
+        ];
+        let (analyzed, served) = both_entries_with_items(&fixture, &engines, extent, false, items);
+        for records in [&analyzed.records, &served.records] {
+            assert_eq!(records.len(), 2, "{failing:?}");
+            assert_eq!(
+                records[0].backend().map(BackendId::as_str),
+                Some(EXTERNAL),
+                "{failing:?}"
+            );
+            assert!(
+                !matches!(records[0].value(), TerminalValue::Proved { .. }),
+                "{failing:?}"
+            );
+            assert_eq!(
+                records[1].backend().map(BackendId::as_str),
+                Some(OTHER),
+                "{failing:?}"
+            );
+            assert!(
+                matches!(
+                    records[1].value(),
+                    TerminalValue::Proved {
+                        certification: Certification::Trusted,
+                        ..
+                    }
+                ),
+                "{failing:?}: {:?}",
+                records[1].value()
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "{failing:?}");
     }
 }

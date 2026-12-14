@@ -25,6 +25,7 @@ fn exact_backend() -> fsl_route::BackendDescriptor {
     descriptor_from_manifest(
         Candidate::new(BackendId::new("exact-engine")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(
             Some(capability_wire(Capability::ProbabilisticSatisfaction)),
             Some(Mode::Unbounded.to_wire()),

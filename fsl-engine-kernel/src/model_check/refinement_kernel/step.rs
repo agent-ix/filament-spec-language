@@ -1257,7 +1257,9 @@ fn charge_closure_path(
         Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(
             Undetermined::UndecidedSuccessor,
         ))),
-        Err(BudgetStop::Accounting(_)) => Err(Box::new(fault("a-byte-charge-is-no-kernel-charge"))),
+        Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
+            Err(Box::new(fault("a-byte-charge-is-no-kernel-charge")))
+        }
     }
 }
 

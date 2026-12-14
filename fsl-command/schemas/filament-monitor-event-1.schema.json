@@ -3,24 +3,59 @@
   "$id": "urn:filament:monitor-event:1",
   "title": "filament.monitor-event/1",
   "type": "object",
-  "required": ["format", "record", "position", "clause", "settled", "category", "basis", "disposition"],
-  "properties": {
-    "format": {"const": "filament.monitor-event/1"},
-    "record": {"type": "integer", "minimum": 0},
-    "position": {"type": ["integer", "null"], "minimum": 0},
-    "clause": {"type": ["string", "null"]},
-    "settled": {"type": "boolean"},
-    "category": {"type": "string"},
-    "basis": {"type": ["string", "object"]},
-    "disposition": {"type": "object"},
-    "settlement": {"$ref": "#/$defs/settlement"}
-  },
-  "allOf": [
-    {"if": {"properties": {"settled": {"const": true}}, "required": ["settled"]}, "then": {"required": ["settlement"]}, "else": {"not": {"required": ["settlement"]}}},
-    {"if": {"properties": {"clause": {"type": "null"}}, "required": ["clause"]}, "then": {"properties": {"settled": {"const": false}, "basis": {"const": "unavailable"}, "disposition": {"oneOf": [{"$ref": "#/$defs/requestRefusal"}, {"$ref": "#/$defs/outcomeRefusal"}]}}}, "else": {"properties": {"disposition": {"type": "object", "not": {"$ref": "#/$defs/requestRefusal"}}}}}
-  ],
-  "unevaluatedProperties": false,
+  "if": {"required": ["protocol"]},
+  "then": {"$ref": "#/$defs/protocolEvent"},
+  "else": {"$ref": "#/$defs/clauseEvent"},
   "$defs": {
+    "clauseEvent": {
+      "type": "object",
+      "required": ["format", "record", "position", "clause", "settled", "category", "basis", "disposition"],
+      "properties": {
+        "format": {"const": "filament.monitor-event/1"},
+        "record": {"type": "integer", "minimum": 0},
+        "position": {"type": ["integer", "null"], "minimum": 0},
+        "clause": {"type": ["string", "null"]},
+        "settled": {"type": "boolean"},
+        "category": {"type": "string"},
+        "basis": {"type": ["string", "object"]},
+        "disposition": {"type": "object"},
+        "settlement": {"$ref": "#/$defs/settlement"}
+      },
+      "allOf": [
+        {"if": {"properties": {"settled": {"const": true}}, "required": ["settled"]}, "then": {"required": ["settlement"]}, "else": {"not": {"required": ["settlement"]}}},
+        {"if": {"properties": {"clause": {"type": "null"}}, "required": ["clause"]}, "then": {"properties": {"settled": {"const": false}, "basis": {"const": "unavailable"}, "disposition": {"oneOf": [{"$ref": "#/$defs/requestRefusal"}, {"$ref": "#/$defs/outcomeRefusal"}]}}}, "else": {"properties": {"disposition": {"type": "object", "not": {"$ref": "#/$defs/requestRefusal"}}}}}
+      ],
+      "unevaluatedProperties": false
+    },
+    "protocolEvent": {
+      "type": "object",
+      "required": ["format", "record", "protocol", "settled"],
+      "properties": {
+        "format": {"const": "filament.monitor-event/1"},
+        "record": {"type": "integer", "minimum": 0},
+        "protocol": {"type": "string"},
+        "settled": {"type": "boolean"},
+        "row": {"type": "object"},
+        "refusal": {"$ref": "#/$defs/protocolRefusal"},
+        "limit": {"$ref": "#/$defs/protocolLimit"}
+      },
+      "oneOf": [{"required": ["row"]}, {"required": ["refusal"]}, {"required": ["limit"]}],
+      "allOf": [
+        {"if": {"required": ["refusal"]}, "then": {"properties": {"settled": {"const": false}}}},
+        {"if": {"required": ["limit"]}, "then": {"properties": {"settled": {"const": true}}}}
+      ],
+      "unevaluatedProperties": false
+    },
+    "protocolRefusal": {
+      "type": "object", "required": ["stage", "category", "cause", "member", "message"],
+      "properties": {"stage": {"const": "request"}, "category": {"const": "refusal"}, "cause": {"type": "string"}, "member": {"type": "string"}, "message": {"type": "string"}, "setting": {"type": "string"}, "bound": {"type": "integer", "minimum": 0}, "actual": {"type": "integer", "minimum": 0}},
+      "unevaluatedProperties": false
+    },
+    "protocolLimit": {
+      "type": "object", "required": ["limit", "value", "setting"],
+      "properties": {"limit": {"type": "string"}, "value": {"type": "integer", "minimum": 0}, "setting": {"type": "string"}},
+      "unevaluatedProperties": false
+    },
     "settlement": {
       "type": "object", "required": ["step", "trigger"],
       "properties": {"step": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "trigger": {"enum": ["decided", "limit", "finish", "cancelled"]}, "cause": {"enum": ["requested", "deadline"]}, "basis": {"type": "string"}, "horizon": {"type": "string"}, "position": {"type": ["string", "null"]}, "through": {"type": "string"}},

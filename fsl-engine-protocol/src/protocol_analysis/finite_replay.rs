@@ -1383,40 +1383,16 @@ impl<'a> PackageFiniteReplay<'a> {
             .requirements()
             .iter()
             .map(|node| {
-                let key = self
-                    .package
-                    .package()
-                    .node_key(node)
-                    .ok_or(ReplayFault::Broken)?;
-                let temporal = self
-                    .package
-                    .package()
-                    .temporal_subject(node)
-                    .map_err(|_| ReplayFault::Broken)?;
-                let row = temporal.name_row().ok_or_else(|| {
-                    ReplayFault::PackageClause(Box::new(
-                        fsl_eval::simulation::model::PendingClauseForm::Read(
-                            fsl_package::BareClauseRefusal::Pending {
-                                fact: "required-temporal-occurrence",
-                                node: (*node).clone(),
-                            },
-                        ),
-                    ))
-                })?;
-                let occurrence = OccurrenceKey::new(
-                    key,
-                    filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-                );
-                let (clause, _) = self
-                    .package
-                    .temporal_run_clause_with_source(
-                        &occurrence,
-                        filament_semantic_value::checking::CheckingLimits::default().nodes(),
-                    )
-                    .map_err(|error| ReplayFault::PackageClause(Box::new(error)))?;
+                let required = super::recording_input::package_required_clause(self.package, node)
+                    .map_err(|refusal| match refusal {
+                        super::recording_input::RequiredRefusal::Broken => ReplayFault::Broken,
+                        super::recording_input::RequiredRefusal::Form(form) => {
+                            ReplayFault::PackageClause(form)
+                        }
+                    })?;
                 Ok(RequiredClause::Package {
-                    clause: Box::new(clause),
-                    occurrence,
+                    clause: required.clause,
+                    occurrence: required.occurrence,
                 })
             })
             .collect()

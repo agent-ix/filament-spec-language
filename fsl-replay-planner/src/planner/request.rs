@@ -26,7 +26,7 @@ use super::declaration::{
     DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole, PlannerDeclaration, SlotBacking,
     SlotRole,
 };
-use super::entry::{read_result_entry, EntryOrigin, LimitFacts, ResultEntry, ResultEntryRefusal};
+use super::entry::{read_result_entry, LimitFacts, ProviderParty, ResultEntry, ResultEntryRefusal};
 use super::item::{read_premise_item, PremiseItem};
 use super::json::{
     array, check_members, count, object, parse_strict, require, string, Cause, Fault, Parsed,
@@ -36,8 +36,8 @@ use super::result_pair::retain_original;
 use super::settle::Budget;
 use fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES;
 use fsl_replay_base::outcome::label::ItemLabel;
-use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::proof_result::{child, Certification, TerminalValue};
+use fsl_replay_settle::TerminalRecord;
 
 /// The request format.
 pub const FORMAT: &str = "filament.planner-settlement/v1";
@@ -1952,8 +1952,8 @@ pub(super) fn read_premise_parts(
     // nothing of. A backend name is a self-declared label and decides
     // nothing.
     let origin = match entry_value.get("certification").and_then(Value::as_str) {
-        Some("trusted") => EntryOrigin::Plugin,
-        _ => EntryOrigin::FirstParty,
+        Some("trusted") => ProviderParty::ThirdParty,
+        _ => ProviderParty::FirstParty,
     };
     let entry = read_result_entry(
         entry_value,
@@ -2308,8 +2308,8 @@ mod original_context_tests {
     use super::super::tests::proved_entry;
     use super::super::PlannerValue;
     use super::*;
-    use fsl_replay_base::proof_result::CertificationPolicy;
     use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_replay_base::proof_result::CertificationPolicy;
     use ix_trace_rs::trace;
     use serde_json::json;
 

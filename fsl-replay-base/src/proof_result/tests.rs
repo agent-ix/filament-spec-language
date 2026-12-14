@@ -1354,3 +1354,82 @@ fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
     assert!(unbound["binding"].is_null());
     assert!(unbound["instance"].is_null());
 }
+
+/// FR-1052-AC-17, FR-1052-AC-19, FR-1069-AC-2: the one definition of the
+/// certification default, over lock selections and over the selected flag.
+#[test]
+#[trace("TC-3240", "FR-1052-AC-17", "FR-1052-AC-19", "FR-1069-AC-2")]
+fn profile_default_respects_explicit_overrides_and_exact_lock_identity() {
+    use filament_contract_model::{CheckedArtifactRef, CheckedSelection, CheckedSelectionRole};
+
+    let selected = CheckedSelection {
+        role: CheckedSelectionRole::AssuranceProfile,
+        definition: CheckedArtifactRef {
+            authority: "agent-ix".into(),
+            identity: "filament.assurance.certified/v1".into(),
+        },
+    };
+    let other_authority = CheckedSelection {
+        definition: CheckedArtifactRef {
+            authority: "other".into(),
+            identity: "filament.assurance.certified/v1".into(),
+        },
+        ..selected.clone()
+    };
+    let other_identity = CheckedSelection {
+        definition: CheckedArtifactRef {
+            authority: "agent-ix".into(),
+            identity: "filament.assurance.other/v1".into(),
+        },
+        ..selected.clone()
+    };
+
+    assert_eq!(
+        CertificationPolicy::for_assurance_selections(None, std::slice::from_ref(&selected)),
+        CertificationPolicy::RequireCertified
+    );
+    assert_eq!(
+        CertificationPolicy::for_assurance_selections(
+            Some(CertificationPolicy::AdmitAny),
+            std::slice::from_ref(&selected)
+        ),
+        CertificationPolicy::AdmitAny
+    );
+    assert_eq!(
+        CertificationPolicy::for_assurance_selections(
+            Some(CertificationPolicy::RequireCertified),
+            std::slice::from_ref(&selected)
+        ),
+        CertificationPolicy::RequireCertified
+    );
+    for non_profile in [&other_authority, &other_identity] {
+        assert_eq!(
+            CertificationPolicy::for_assurance_selections(None, std::slice::from_ref(non_profile)),
+            CertificationPolicy::AdmitAny
+        );
+    }
+    assert_eq!(
+        CertificationPolicy::for_assurance_selections(None, &[]),
+        CertificationPolicy::AdmitAny
+    );
+    for requested in [
+        None,
+        Some(CertificationPolicy::AdmitAny),
+        Some(CertificationPolicy::RequireCertified),
+    ] {
+        for flag in [false, true] {
+            let by_selection = CertificationPolicy::for_assurance_selections(
+                requested,
+                if flag {
+                    std::slice::from_ref(&selected)
+                } else {
+                    &[]
+                },
+            );
+            assert_eq!(
+                CertificationPolicy::for_profile_selected(requested, flag),
+                by_selection
+            );
+        }
+    }
+}

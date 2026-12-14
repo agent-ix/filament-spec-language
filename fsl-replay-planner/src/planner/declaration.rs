@@ -277,7 +277,7 @@ pub struct PlannerDeclaration {
 
 /// The `pre` and `post` clauses of each `component-guarantee` slot's
 /// package, by slot index.
-pub type Contracts = std::collections::BTreeMap<usize, Vec<(StateClauseKind, NodeKey)>>;
+pub(crate) type Contracts = std::collections::BTreeMap<usize, Vec<(StateClauseKind, NodeKey)>>;
 
 impl PlannerDeclaration {
     /// Which kind of item the declaration is.

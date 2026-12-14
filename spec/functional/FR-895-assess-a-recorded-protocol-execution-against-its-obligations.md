@@ -79,7 +79,7 @@ that show it, or `pending`.
 | Control, one per `choice`, `repeat`, `join` and `check` | the case taken has its guard true; a repeat runs within its `max`; a join fires only when its policy holds; a `check` holds |
 | Window, one per `await` and compensation | the observed match or attempt falls within its `within` window by the recording's readings of the declaration's clock, the FR-640 configuration naming which clock that is |
 | Compensation, one per registration | registration only after the forward effect and never after the commit; attempts within `attempts n`; each outcome in FR-893's partition |
-| Requirement, one per `requires temporal` clause | the clause holds over the recording read as its trace subject (FR-283); a guarded clause none of whose guards is true creates no obligation (FSpec FR-093-AC-6), so it is satisfied when the recording is closed and pending when it is open |
+| Requirement, one per `requires temporal` clause | the clause holds over the recording read as its trace subject (FR-283), on the source route and on the package route alike (one rule body for both, the clause resolved from the admitted package's own nodes on the package route; a protocol with a `requires` clause is assessed on the package route, never refused for it); a guarded clause none of whose guards is true creates no obligation (FSpec FR-093-AC-6), so it is satisfied when the recording is closed and pending when it is open |
 | Identity claim, one per obligation instance of each temporal clause of the package that holds a step identity read (FSpec FR-828) of this protocol | the clause holds over the recording, each observation a position and each read taking the identities the observation's FSpec FR-051 bindings name, each obligation instance bound to one protocol instance by its FSpec FR-287 key (FR-894 "Step identity reads"); `violated` at the first observation where it fails. Every such clause of the package is assessed, requested or not, as every `requires temporal` clause is: declaring a clause that reads this protocol's identities makes it an obligation of the protocol's recordings, so adding one can turn a recording's `proved` into `refuted` |
 | Closure, one per protocol instance | `finish` is observed and the closure record is `closed` with every required premise (FSpec FR-059-AC-5) |
 
@@ -428,6 +428,59 @@ one prefix is `violated` in every later prefix: a verdict changes only from
 `invalid_runtime_input`, with the cause of the refusal and the `prefix`
 index in its detail. FR-896's `assessment` member selects the session on an
 item.
+
+**Stream assessment.** The same rule bodies serve an open-ended stream of
+observations (FR-644 "Protocol obligations"). A *stream* gives the observations
+one at a time in arrival order and keeps the recording of what it has admitted.
+After every admitted observation the session assesses that recording with
+closure `open`, and it reaches the recording's own closure only through an
+explicit closure record.
+
+- *Links point backwards.* Each role's local order is the arrival order of that
+  role's observations. A receive names its send with `correlates: k`, `k` the
+  stream index of an observation already admitted. A record whose `correlates`
+  names an observation not yet admitted, or itself, is refused for that record
+  only, `invalid-value` at `/correlates`, and leaves the state unchanged; the
+  producer resends it after the send. A receive without `correlates` is an
+  uncorrelated receive, reported as a finding exactly as the finite assessment
+  reports it. The admitted set is therefore always causally closed, every
+  intermediate recording is a causal prefix of the final one, and the
+  monotonicity of "Incremental assessment" holds: `violated` is final,
+  `satisfied` may become `violated`, nothing returns to `pending`. A causal
+  cycle (FR-895-AC-2) cannot be formed by a stream.
+- *Per-record refusal.* A record the admission checks refuse is refused alone and
+  the stream continues, because the state before the record is already an
+  admissible recording. "A refused prefix refuses the whole item" stays the
+  rule for a finite incremental item.
+- *Equivalent evidence.* A stream S and a finite recording R are equivalent when
+  (1) S's admitted observations, in admission order, are a causal topological
+  order of R's observations, (2) they have the same local orders, correlations,
+  closure record and lifecycle, (3) rows are compared after mapping S's
+  admission indices to R's array indices, and (4) every role's `local_order` in
+  R lists all of that role's observations as one total order: a recording whose
+  local order for some role is partial has no stream equivalent, because a
+  stream makes each role's arrival order total.
+- *Settled rows.* A row is settled when its verdict is `violated`, and every row
+  is settled once a `closed` closure is admitted. Otherwise a row is provisional.
+- *Retention.* `monitor.retained_positions` bounds the admitted observations
+  (FR-643's consequence): the record that would exceed it is neither retained nor
+  refused, the session settles `incomplete` with the limit record `{limit: "node
+  count", value, setting: "monitor.retained_positions"}`, and later records change
+  nothing. Each observation record is bounded by `observation.input_bytes`; an
+  oversized record is refused for that record alone with `stage_limit_exceeded`
+  naming that setting.
+- *Cancellation.* A fired `Cancel` ends the session with the cancelled cause and
+  the admitted state unchanged; no row is made up. A cancel observed inside a
+  requirement clause's evaluation ends an assessment the same way, finite or
+  stream.
+- *Certification.* A stream decision publishes the certification finite recorded
+  conformance publishes: the stream settles through the finite recording
+  item over the recording of its admitted evidence, whose native lifecycle
+  qualification alone can prove, so a `proved` result is `Uncertified` and
+  nothing reports `Certified`. There is no stream checker.
+- *Cost.* Each step re-runs the whole-document rule bodies over every retained
+  observation, so a stream of n observations costs at least O(n²); the bounds
+  above are the only limits.
 Prefix rows name observations by their original-array indices, as the original
 assessment's witnesses do under "Recording index scopes". An intermediate
 prefix has no covering prefix, so it is declined `incomplete-input` with its
@@ -528,7 +581,6 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-51 | Effect 0, failed attempt 1, successful recovery 2, successful retry 3, equal replay of attempt 1 at 4, equal replay of recovery 2 at 5 and selected commit 6 publish compensation witness `[0,1,2,3,6]`. Permuting the array to original positions `[6,2,3,0,1,4,5]` and remapping local order publishes `[3,1,2,4,0]` with unchanged causal verdict; effect remains first and selected commit last. | Test |
 | FR-895-AC-52 | An observed await or compensation attempt with no reading of its declared window clock publishes window witness `[]`, pending while open and violated/missing when closed. An evaluated in-range or out-of-range reading publishes that observation's index. An absent await observation also publishes `[]`; it never acquires another observation's index. | Test |
 | FR-895-AC-53 | A compensation-attempt observation without `outcome` refuses `invalid_runtime_input`/`missing-member` at that observation; `recovered`, `Successful` and the empty string refuse `invalid_runtime_input`/`invalid-value`. The four exact FR-236 labels are admitted and retained without substitution. | Test |
-
 | FR-895-AC-54 | An authentic initial state and successor transferred without cloning incur their complete shallow owned state/transition footprints before retention. An extra directly owned map entry, thread-path string, capture scalar or transition reporting buffer increases the charge by the rule above even when no allocation occurs at transfer. Moving an already admitted row within its prefix adds only newly introduced container/entry/handle charges; a second copied/equal-key checkpoint row incurs another row footprint. | Test |
 | FR-895-AC-55 | Replacing a shared Exact collection with a much deeper/larger shared collection, or retaining the same population/node/memo payload behind an equal number of handles, leaves ownership-visitor Work and Storage unchanged below those handles; adding another retained handle increases the handle charge. No deep retained estimator, clone, serialization or lazy numeric image is invoked. Direct owned strings/bytes, compound units, Reference effective chains, Text's separately owned normalization buffer and original-vs-alias Text cases retain their declared distinct footprints. | Test |
 | FR-895-AC-56 | A successful original source prefix and equivalent admitted-package prefix preserve native transitions/full keys and lifecycle/coverage results under ample resources. Fresh exact combined native Work/Storage limits succeed; one short in either resource denies before the corresponding visit/retention. Two prefixes that fit individually exceed a shared original allowance when their combined charge does; no fresh or replenished budget is used. | Test |
@@ -539,6 +591,12 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-61 | Source and genuine-package observation-decided refutations with original array `[A,B,P,D]`, actual causal order `[2,3,0,1]` and deciding observation D at original index 3 retain the causal prefix with kept-original indices `[2,3]` as compact `[P,D]`: published counterexample and FR-351 position are 1, while original assessment/witness/attempt references to D remain 3. Permuting the same facts to `[D,A,P,B]` and remapping original relationships to causal order `[2,0,1,3]` retains kept indices `[0,2]` as compact `[D,P]` with local order `[1,0]`: original and compact D positions are 0 while its causal rank is 1. Public raw replay reproduces at the compact array position and rejects an incorrect original index or causal rank; original-context reading verifies the actual private kept association and rejects foreign mappings. All projected local-order, correlation, lifecycle and supplied selection/workflow observation references share the compact scope; original result rows stay in original scope and actual checked/native transition identities are unchanged. | Test |
 | FR-895-AC-62 | Source and genuine-package recordings with two actual checked compensation definitions A/B for one business effect, shared opaque registration label and shared attempt label produce exactly two definition-qualified registration rows, each with its own supplied attempt outcome and recovery, without cross-product or merged identity. Equal replay under one qualified key adds no row/attempt/witness and keeps the first original representative; outcome mutation under that key refuses at the later /outcome, while the same labels under another valid definition remain distinct. retry_of stays inside its qualified lifetime. Interleaving A/B observations preserves definition-local outcomes, effect-first/original-index-middle/commit-last witnesses and original decision order without extra native physical steps; reused non-live native ordinals do not merge business-effect generations. Actual covered Recovered/Unrecovered statuses yield PartiallyRecovered, while a third actual Activated registration with a live thread supplies Pending precedence only after full native coverage, never from missing evidence. | Test |
 | FR-895-AC-63 | Source and genuine-package attempt observations with multiple applicable checked definitions require closed evidence `{definition}` even when registration labels differ; genuine unique-definition omission and explicit matching definition produce identical raw rows, with no explicit-invalid fallback. On compensation-attempt, activate and recovery, foreign/unknown/wrong-effect definition and missing/shape failures refuse ordinary recording admission at the exact evidence/definition or failing member before any rows or native factory; old activation/recovery foreign-definition controls now assert no retained rows. Pair those with a raw-admitted A observation bound to a genuine B native transition: the exact post-raw refusal retains the actual A assessment/rows rather than reassigning them. Existing checkpoint, trigger, record and capture native mismatches retain their post-raw boundary; actual budget, allocation, unavailable-owner, poison and cancellation sources retain their own phase and typed cause. | Test |
+| FR-895-AC-64 | Over a stream of a recording R in `causal_prefix_order` (the topological order of local orders joined with correlations, ties by array position), the rows after each admission equal the `assess_selected_prefixes` entry, index-mapped. After the closure and lifecycle records, the assessment and the terminal record equal the batch assessment of R and its finite recorded-conformance terminal, including `Uncertified` on `proved`; no route reports `Certified`. For any other causal order, FR-895-AC-65 checks only the final equality. | Test |
+| FR-895-AC-65 | R's observations arrive in a causal order other than R's array order. A receive whose `correlates` names a send not yet admitted is refused for that record, `invalid-value` at `/correlates`, state unchanged; it is admitted after the send. The final assessment equals batch R. | Test |
+| FR-895-AC-66 | A satisfied row that later becomes violated is emitted with `settled` `false`, then `true`. No row leaves `violated`. After a `closed` closure every row is settled and an observation record is refused. | Test |
+| FR-895-AC-67 | The FR-895-AC-8 `requires temporal NeverRefused` fixture, plus one violated clause, gives equal rows on the source and the package route (`satisfied` closed, `pending` open, `violated`), and the rows' `node` text is equal. The package route no longer refuses a protocol with `requires`. | Test |
+| FR-895-AC-68 | A `Cancel` fired before a step, or observed by the requirement evaluator's meter, ends with the cancelled cause, no new row and the admitted state unchanged. Finite assessment under a cancelled `Cancel` returns the same cause. | Test |
+| FR-895-AC-69 | With `monitor.retained_positions` = 2, a third observation is not retained and not refused. The session settles `incomplete` with the limit record `{limit: "node count", value: 2, setting: "monitor.retained_positions"}`. Its summary keeps the rows of the two admitted observations. A later record changes no row and emits no event. An observation record over `observation.input_bytes` is refused for that record only, with `stage_limit_exceeded` naming that setting, and the state is unchanged. | Test |
 
 ## Dependencies
 

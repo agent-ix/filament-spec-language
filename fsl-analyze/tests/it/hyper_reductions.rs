@@ -114,7 +114,7 @@ fn a_one_byte_retention_allowance_stops_a_hyper_search_before_its_first_state() 
         (outcome, retained)
     };
     let (stopped, retained): (HyperOutcome, Budget) = run(1);
-    assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), 0);
+    assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), Some(0));
     let HyperOutcome::Stopped {
         cause,
         limit,

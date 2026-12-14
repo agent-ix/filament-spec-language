@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::order_protocol;
 
-mod package;
+pub(crate) mod package;
 
 fn assert_json_parity(
     left: &serde_json::Value,
@@ -252,7 +252,7 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
     }
 }
 
-fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {
+pub(crate) fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {
     fsl_foundation::WorkflowInstanceKey::try_new("recording-test".into(), vec![0, 255, 128])
         .unwrap()
 }
@@ -405,7 +405,7 @@ fn protocol() -> fsl_package::CheckedPackage {
     crate::litmus::package_called("analysis-unit", &order_protocol(true))
 }
 
-fn recording(observations: Value, local_order: Value, closure_state: &str) -> Value {
+pub(crate) fn recording(observations: Value, local_order: Value, closure_state: &str) -> Value {
     let premises = if closure_state == "closed" {
         json!([
             {"kind":"execution", "node":"Flow::Done"},
@@ -425,7 +425,7 @@ fn recording(observations: Value, local_order: Value, closure_state: &str) -> Va
     })
 }
 
-fn paid_protocol() -> fsl_package::CheckedPackage {
+pub(crate) fn paid_protocol() -> fsl_package::CheckedPackage {
     crate::fill::package(&crate::protocol_compensation::pay("true"))
 }
 
@@ -456,7 +456,7 @@ fn told_protocol() -> fsl_package::CheckedPackage {
     crate::litmus::package_called("analysis-unit", &source)
 }
 
-fn paid_recording(observations: Value) -> Value {
+pub(crate) fn paid_recording(observations: Value) -> Value {
     let local_order: Vec<usize> =
         (0..observations.as_array().expect("observations").len()).collect();
     json!({
@@ -542,7 +542,7 @@ fn assess_duplicate_delivery(
     .expect("readable delivery recording")
 }
 
-fn compensation_attempt(identity: &str, outcome: &str, retry_of: Option<&str>) -> Value {
+pub(crate) fn compensation_attempt(identity: &str, outcome: &str, retry_of: Option<&str>) -> Value {
     let mut keys = json!({
         "compensation_attempt": identity,
         "registration": "registration-1"
@@ -560,7 +560,7 @@ fn compensation_attempt(identity: &str, outcome: &str, retry_of: Option<&str>) -
     })
 }
 
-fn recovery(outcome: &str) -> Value {
+pub(crate) fn recovery(outcome: &str) -> Value {
     json!({
         "kind": "recovery",
         "node": "Pay::Main::Paid",
@@ -571,7 +571,7 @@ fn recovery(outcome: &str) -> Value {
     })
 }
 
-fn paid_effect(identity: &str, attempt: &str) -> Value {
+pub(crate) fn paid_effect(identity: &str, attempt: &str) -> Value {
     paid_effect_at(identity, attempt, 0)
 }
 
@@ -604,7 +604,7 @@ fn assess_paid(
     .expect("readable paid recording")
 }
 
-fn complete_observations() -> Value {
+pub(crate) fn complete_observations() -> Value {
     json!([
         {"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
          "instance": workflow_key(), "keys": {"message": "m-1", "delivery": "d-1"},

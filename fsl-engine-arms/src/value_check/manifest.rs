@@ -58,6 +58,7 @@ pub fn descriptor_with(
     descriptor_from_manifest_with_max_cases(
         Candidate::new(fsl_foundation::BackendId::new(BACKEND_ID)),
         origin,
+        fsl_route::ProviderParty::FirstParty,
         ADVERTISED,
         ManifestMembers {
             domains: Some(&DOMAINS),

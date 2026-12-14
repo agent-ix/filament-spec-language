@@ -71,6 +71,9 @@ pub mod protocol_source;
 pub mod recursion;
 pub mod request_intake;
 pub mod rss;
+// Fuzz-only harness: the `snapshot_json` fuzz target enables it through
+// `test-support`.
+#[cfg(any(feature = "test-support", test))]
 pub mod snapshot_json;
 pub mod temporal_trace;
 pub mod text_cluster;

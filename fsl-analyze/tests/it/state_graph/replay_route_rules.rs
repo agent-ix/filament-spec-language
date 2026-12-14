@@ -584,3 +584,35 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
     assert_eq!(package(&reversed, false), "obligation_identity");
     assert_eq!(package(&forward, true), "obligation_identity");
 }
+
+#[trace("FR-255-AC-66", "FR-255-AC-58")]
+#[test]
+fn native_join_limits_bound_graph_replay_from_package() {
+    let world = guarded("self.x >= 1 ms");
+    let (mut wire, mut subject) = request(&world, &Evidence::IdleWitness, timing(true));
+    subject.timed.as_mut().expect("digital clocks").model = timed_world::PACKAGE.to_owned();
+    wire.byte_provision.clear();
+    let (identities, equality) = handoff(&world);
+    let supply = fsl_replay::HandoffSupply {
+        dependencies: &[],
+        identities: &identities,
+        equality: Some(&equality),
+        definition_catalog: &Default::default(),
+    };
+    crate::model_intake_support::assert_native_join_limits(&wire, supply, |request| {
+        let result = crate::model_intake_support::replay_model_graph_from_package(
+            request,
+            supply,
+            &subject,
+            ReplayLimits::default(),
+        )?;
+        let ReplayResult::ModelGraph(graph) = result else {
+            panic!("expected a graph replay, got {result:?}");
+        };
+        assert!(matches!(
+            graph.settlement,
+            GraphReplaySettlement::Reproduced
+        ));
+        Ok(())
+    });
+}

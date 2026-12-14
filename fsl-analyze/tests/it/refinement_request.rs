@@ -356,6 +356,7 @@ fn smt_backend(advertises: &[(Capability, fsl_route::Mode)]) -> fsl_route::Backe
     fsl_route::BackendDescriptor::new(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("smt")),
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         advertises.iter().copied(),
         Some(
             [DomainKind::Population, DomainKind::Integer]

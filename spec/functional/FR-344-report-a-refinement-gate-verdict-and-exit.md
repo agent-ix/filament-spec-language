@@ -35,16 +35,23 @@ FR-340's pair-level tool-failure results.
   prior and superseding `RawSourceRef`s and the selection; for a layering
   case, FR-345's name), each side's class, stage and codes (none for a case
   that could not be formed, which names its defect instead), any limit
-  reached, and the result; then `verdict`; then `exit`.
+  reached, and the result; then `verdict`; then `exit`; then `scope`, the
+  closed string `listed-cases`: the report is evidence over the listed cases
+  of one corpus in one build only, `success` means that no listed case
+  regressed, and it is never a requirement record, a claim settlement or a
+  `proved`.
 - The process exit code.
 
 ## Invocation and exit
 
-The refinement gates are xtask repository gates, in the family of
-`seam-probe`, `string-edge` and `route-lint`: a contributor or `make ci`
-runs them, and no FSL frontend (`command`, the driver's `quire` binary)
-exposes them as a verb, so FR-285's frontend exit function governs none of
-their exits.
+The comparison cores, the corpus generator and the report types are the
+library `fsl_qualification::refinement` (`compare`, `layering`, `report`,
+`versioning`), the one home of both gates. The refinement gates are also
+xtask repository gates, in the family of `seam-probe`, `string-edge` and
+`route-lint`, a thin developer CLI over that library: a contributor or
+`make ci` runs them, and no FSL frontend (`command`, the driver's `quire`
+binary) exposes them as a verb, so FR-285's frontend exit function governs
+none of their exits.
 
 - The gates SHALL be invoked as `cargo run --package xtask -- refinement
   versioning <corpus>` and `cargo run --package xtask -- refinement
@@ -112,6 +119,7 @@ their exits.
 | FR-344-AC-5 | The seeded-regression test corpus of TC-864 reports verdict violation, exit 10, and exactly one `regression`, naming the seeded case. | Test (TC-864) |
 | FR-344-AC-6 | A layering result set holding one case, the six layer results and the six edge results, built in an order other than the report's, is reported as the case, then the layers by identity bytes, then the edges by parent then child identity bytes; a set adding two entry-level and two missing-item tool failures, built out of order, reports them before the case, entry-level first, each group by its name bytes. | Test (TC-866) |
 | FR-344-AC-7 | A gate run over a corpus whose verdict is violation exits 10 from `cargo run --package xtask -- refinement …` and fails its make target, and a success run exits 0 and passes it. | Test (TC-866) |
+| FR-344-AC-8 | Every report, whatever its verdict, ends with the member `"scope": "listed-cases"` after `exit` and contains no `proved`. | Test (TC-866) |
 
 ## Dependencies
 

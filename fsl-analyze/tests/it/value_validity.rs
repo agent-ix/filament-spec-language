@@ -1557,6 +1557,7 @@ fn a_check_arm_descriptor_needs_a_positive_max_cases_default() {
             let admitted = descriptor_from_manifest_with_max_cases(
                 Candidate::new(fsl_foundation::BackendId::new("arm")),
                 ProviderOrigin::Linked,
+                fsl_route::ProviderParty::FirstParty,
                 [(Some(kind), Some("bounded"))],
                 ManifestMembers {
                     domains: Some(&["integer"]),
@@ -1582,6 +1583,7 @@ fn a_check_arm_descriptor_needs_a_positive_max_cases_default() {
     assert!(descriptor_from_manifest_with_max_cases(
         Candidate::new(fsl_foundation::BackendId::new("other")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("refinement"), Some("bounded"))],
         ManifestMembers {
             domains: Some(&["integer"]),
@@ -1673,6 +1675,7 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
     let descriptor = FslBackendDescriptor::new(
         FslCandidate::new(fsl_foundation::BackendId::new(backend)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(
             filament_checked::model::capability::Capability::ValueValidity,
             Mode::Bounded,
@@ -2063,12 +2066,18 @@ impl ExternalProvider for Fake {
 const SMT: &str = "fsl.test-smt";
 
 fn smt_descriptor(mode: Mode) -> fsl_route::BackendDescriptor {
-    smt_descriptor_of(mode, fsl_route::ProviderOrigin::Linked, None)
+    smt_descriptor_of(
+        mode,
+        fsl_route::ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
+        None,
+    )
 }
 
 fn smt_descriptor_of(
     mode: Mode,
     origin: fsl_route::ProviderOrigin,
+    party: fsl_route::ProviderParty,
     max_cases: Option<u64>,
 ) -> fsl_route::BackendDescriptor {
     let members = fsl_route::ManifestMembers {
@@ -2084,10 +2093,11 @@ fn smt_descriptor_of(
     )];
     let candidate = fsl_route::Candidate::new(fsl_foundation::BackendId::new(SMT));
     match max_cases {
-        None => fsl_route::descriptor_from_manifest(candidate, origin, advertised, members),
+        None => fsl_route::descriptor_from_manifest(candidate, origin, party, advertised, members),
         Some(count) => fsl_route::descriptor_from_manifest_with_max_cases(
             candidate,
             origin,
+            party,
             advertised,
             members,
             fsl_route::MaxCasesMember::Count(count),
@@ -2532,21 +2542,46 @@ fn a_provider_is_refused_under_a_bounded_only_descriptor() {
     assert_eq!(engine.id().as_str(), SMT);
 }
 
-/// FR-281-AC-18: a first-party provider's proof is `uncertified`, a plugin's
-/// `trusted` (FSpec FR-331, FR-354).
-#[trace("FR-281-AC-18", "TC-1337")]
+/// FR-281-AC-18, FR-1052-AC-18: a first-party provider's proof is
+/// `uncertified` and a plugin's `trusted` (FSpec FR-331, FR-354), whether
+/// the provider is linked or a process.
+#[trace(
+    "FR-281-AC-18",
+    "FR-1052-AC-18",
+    "FR-288-AC-7",
+    "FSpec-FR-305-AC-2",
+    "TC-1337"
+)]
 #[test]
 fn a_provider_proof_is_uncertified_first_party_and_trusted_as_a_plugin() {
-    use fsl_route::ProviderOrigin;
+    use fsl_route::{ProviderOrigin, ProviderParty};
     let package = package_of(GUARDED);
     let key = only_scalar_key(&package, "q");
-    for (origin, certification) in [
-        (ProviderOrigin::Linked, Certification::Uncertified),
-        (ProviderOrigin::Process, Certification::Trusted),
+    for (origin, party, certification) in [
+        (
+            ProviderOrigin::Linked,
+            ProviderParty::FirstParty,
+            Certification::Uncertified,
+        ),
+        (
+            ProviderOrigin::Process,
+            ProviderParty::ThirdParty,
+            Certification::Trusted,
+        ),
+        (
+            ProviderOrigin::Linked,
+            ProviderParty::ThirdParty,
+            Certification::Trusted,
+        ),
+        (
+            ProviderOrigin::Process,
+            ProviderParty::FirstParty,
+            Certification::Uncertified,
+        ),
     ] {
         let (engines, _) = engines_under(
             ProviderVerdict::Proved,
-            smt_descriptor_of(Mode::Unbounded, origin, None),
+            smt_descriptor_of(Mode::Unbounded, origin, party, None),
         );
         let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
         match terminal(&record) {
@@ -2597,7 +2632,12 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
 
     let (engines, _) = engines_under(
         refuted.clone(),
-        smt_descriptor_of(Mode::Unbounded, fsl_route::ProviderOrigin::Linked, Some(1)),
+        smt_descriptor_of(
+            Mode::Unbounded,
+            fsl_route::ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
+            Some(1),
+        ),
     );
     let (record, mut _record_output_owner) = provider_run(&engines, &package, &key);
     assert!(
