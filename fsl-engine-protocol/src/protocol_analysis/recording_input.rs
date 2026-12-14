@@ -540,7 +540,7 @@ pub struct Protocol<'a> {
 }
 
 impl<'a> Protocol<'a> {
-    #[implements("FR-895-AC-36")]
+    #[implements("FR-895-AC-36", "FSpec-FR-737-AC-16", "FR-895-AC-70")]
     pub fn source(
         source: &'a filament_checked::model::protocol::CheckedProtocol,
         owner: &fsl_package::CheckedPackage,

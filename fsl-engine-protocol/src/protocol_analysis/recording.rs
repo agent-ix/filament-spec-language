@@ -2515,7 +2515,7 @@ fn assess_with_input_retained_by<'a>(
 #[implements("FR-990-AC-12")]
 #[implements("FR-895-AC-58")]
 #[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
-#[implements("FR-991-AC-4")]
+#[implements("FR-991-AC-4", "FSpec-FR-737-AC-16")]
 #[implements("FR-895-AC-52")]
 fn assess_admitted_input<'tables>(
     (package, protocol): (&CheckedPackage<'_, '_>, &CheckedProtocol<'_>),
@@ -7308,6 +7308,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
     type Err = core::convert::Infallible;
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-895-AC-70")]
     fn enter(
         &mut self,
         reach: Reach<'r>,

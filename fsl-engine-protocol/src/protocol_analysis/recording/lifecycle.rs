@@ -367,6 +367,7 @@ fn atomic_candidate(
 }
 
 /// Preserve each raw causal edge; equal-step contraction is only a candidate until native roles prove it.
+#[implements("FSpec-FR-737-AC-17")]
 pub(super) fn preserve_causality(
     document: &AdmittedRecording,
     original_indices: &[usize],
