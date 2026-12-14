@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use filament_exact::{FieldValue, Value};
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
+use ix_trace_rs::implements;
 
 use super::{
     admission_record, allocation_failed, fault, refuse, AdmissionFailure, AdmissionRecordExt,
@@ -196,6 +197,7 @@ pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<&Value>, Admissio
 /// variant, Decimals by mathematical value, Text by its retained form under
 /// one profile, collections by kind and members, and objects by reference.
 /// Nothing here compares a value itself.
+#[implements("FR-106-AC-91")]
 pub(super) fn elements_equal(left: &Value, right: &Value) -> Result<bool, AdmissionFailure> {
     let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
     match filament_exact::planned_equality(left, right, &mut meter) {
