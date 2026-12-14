@@ -247,7 +247,9 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
         if graph_claim.over().is_some() {
             let unbounded = checked(true, false);
             assert!(
-                matches!(unbounded, Err(ZoneCertificateRefusal::TimedSubject(_))),
+                matches!(unbounded, Err(ZoneCertificateRefusal::TimedSubject(ref refusal))
+                    if matches!(refusal.as_ref(), fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(
+                        fsl_eval::simulation::NotSimulated::RequiresBound(_)))),
                 "RequiresBound precedes empty scope: {unbounded:?}"
             );
         }

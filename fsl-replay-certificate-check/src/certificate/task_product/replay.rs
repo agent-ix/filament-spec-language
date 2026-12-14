@@ -184,32 +184,6 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     )?;
     let mut steps = Vec::new();
     let mut keys = Vec::new();
-    let count = counterexample
-        .prefix
-        .len()
-        .checked_add(1)
-        .ok_or(Refused::Resources(
-            crate::certificate::zone_certificate::TaskReplayResourceRefusal::SizeOverflow,
-        ))?;
-    let bytes = count
-        .checked_mul(
-            size_of::<fsl_eval::simulation::model::TaskProductTraceStep>()
-                + size_of::<&fsl_eval::simulation::StateKey>(),
-        )
-        .ok_or(Refused::Resources(
-            crate::certificate::zone_certificate::TaskReplayResourceRefusal::SizeOverflow,
-        ))?;
-    scope.retain(bytes).map_err(Refused::Resources)?;
-    steps.try_reserve_exact(count).map_err(|_| {
-        Refused::Resources(
-            crate::certificate::zone_certificate::TaskReplayResourceRefusal::Allocation,
-        )
-    })?;
-    keys.try_reserve_exact(count).map_err(|_| {
-        Refused::Resources(
-            crate::certificate::zone_certificate::TaskReplayResourceRefusal::Allocation,
-        )
-    })?;
     for (index, step) in counterexample.prefix.iter().enumerate() {
         scope.work(1).map_err(Refused::Resources)?;
         let delay = step.delay.as_ref().ok_or_else(|| Refused::MissingDelay {
@@ -221,14 +195,17 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
                 pointer: format!("/prefix/{index}/transition/type"),
             })?;
         // Charge native identity storage before cloning the supplied step.
-        steps.push(fsl_eval::simulation::model::TaskProductTraceStep {
-            delay: scope.copy_rational(delay).map_err(Refused::Resources)?,
-            transition: scope
-                .copy_task_transition(transition)
-                .map_err(Refused::Resources)?
-                .into(),
-        });
-        keys.push(&step.post_state);
+        scope.push_task_replay_value(
+            &mut steps,
+            fsl_eval::simulation::model::TaskProductTraceStep {
+                delay: scope.copy_rational(delay).map_err(Refused::Resources)?,
+                transition: scope
+                    .copy_task_transition(transition)
+                    .map_err(Refused::Resources)?
+                    .into(),
+            },
+        )?;
+        scope.push_task_replay_value(&mut keys, &step.post_state)?;
     }
     if let Some(lasso) = counterexample
         .lasso
@@ -241,10 +218,13 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
             .ok_or_else(|| Refused::MissingDelay {
                 pointer: "/loop/0/delay".to_owned(),
             })?;
-        steps.push(fsl_eval::simulation::model::TaskProductTraceStep {
-            delay: scope.copy_rational(delay).map_err(Refused::Resources)?,
-            transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
-        });
+        scope.push_task_replay_value(
+            &mut steps,
+            fsl_eval::simulation::model::TaskProductTraceStep {
+                delay: scope.copy_rational(delay).map_err(Refused::Resources)?,
+                transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
+            },
+        )?;
     }
     let trace = fsl_eval::simulation::model::TaskProductTrace {
         initial_state: counterexample.initial_state,

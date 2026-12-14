@@ -31,6 +31,28 @@ pub(in super::super) enum Diagnostic<'a> {
 }
 
 impl Scope<'_, '_> {
+    /// Retain algorithm storage with the same native funding used by replay.
+    pub(crate) fn push_task_replay_value<T>(
+        &self,
+        target: &mut Vec<T>,
+        value: T,
+    ) -> Result<(), TaskProductTraceReplayRefusal> {
+        super::funding::push(self, target, value).map_err(|stop| self.task_replay_stop(stop))
+    }
+
+    fn task_replay_stop(&self, stop: super::funding::Stop) -> TaskProductTraceReplayRefusal {
+        use TaskProductTraceReplayRefusal as Refused;
+        match stop {
+            super::funding::Stop::Plan(error) => Refused::Plan(error),
+            super::funding::Stop::Automaton(error) => Refused::Lowering(error),
+            super::funding::Stop::Key(error) => Refused::TaskKey(error),
+            super::funding::Stop::Work => Refused::Resources(self.denied()),
+            super::funding::Stop::Allocation => {
+                Refused::Resources(TaskReplayResourceRefusal::Allocation)
+            }
+        }
+    }
+
     /// Admit the native storage of one supplied task step before cloning it.
     #[implements("FR-237-AC-16")]
     pub(crate) fn copy_task_transition(
@@ -63,15 +85,8 @@ impl Scope<'_, '_> {
         post_keys: &[&StateKey],
     ) -> Result<(), TaskProductTraceReplayRefusal> {
         use TaskProductTraceReplayRefusal as Refused;
-        let plan = super::plan::select(source, claim, self).map_err(|stop| match stop {
-            super::funding::Stop::Plan(error) => Refused::Plan(error),
-            super::funding::Stop::Automaton(error) => Refused::Lowering(error),
-            super::funding::Stop::Key(error) => Refused::TaskKey(error),
-            super::funding::Stop::Work => Refused::Resources(self.denied()),
-            super::funding::Stop::Allocation => {
-                Refused::Resources(TaskReplayResourceRefusal::Allocation)
-            }
-        })?;
+        let plan =
+            super::plan::select(source, claim, self).map_err(|stop| self.task_replay_stop(stop))?;
         let ceilings = self.source_ceilings(source).map_err(Refused::Resources)?;
         super::replay::replay(source, &plan, &ceilings, trace, post_keys, self).map_err(|error| {
             match error {

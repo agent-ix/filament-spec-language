@@ -2500,8 +2500,20 @@ impl AnalyzeRefusal {
         match self {
             Self::TaskReplay(error) => {
                 let code = error.code();
+                let mut detail = serde_json::Map::new();
+                match error.as_ref() {
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed } => {
+                        detail.insert("pointer".to_owned(), serde_json::json!(pointer));
+                        detail.insert("supplied".to_owned(), serde_json::json!(supplied));
+                        detail.insert("recomputed".to_owned(), serde_json::json!(recomputed));
+                    }
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer } => {
+                        detail.insert("pointer".to_owned(), serde_json::json!(pointer));
+                    }
+                    _ => {}
+                }
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string())])
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string()).with_detail(detail)])
             }
             Self::TaskCounterexampleWire(error) => {
                 let code = fsl_foundation::Code::InvalidRuntimeInput;

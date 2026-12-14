@@ -12158,7 +12158,6 @@ baseline	fsl-replay	reexport	TaskProductShapeReason
 baseline	fsl-replay	reexport	TaskProductShapeRefusal
 baseline	fsl-replay	reexport	TaskQueueBound
 baseline	fsl-replay	reexport	TaskReplayResourceRefusal
-baseline	fsl-replay	reexport	TaskReplayResources
 baseline	fsl-replay	reexport	TaskSchedulerControl
 baseline	fsl-replay	reexport	TaskSet
 baseline	fsl-replay	reexport	TaskSubtraction
