@@ -732,6 +732,33 @@ fn a_component_key_of_another_package_is_refused_before_the_range_check() {
     ));
 }
 
+/// FSpec FR-492-AC-18: a component key whose closed subject carries no
+/// identity names its package in `component_package` alone. That package
+/// is admitted; a foreign one, or none, is refused before the range check.
+#[trace("FSpec-FR-492-AC-18")]
+#[test]
+fn a_component_key_without_a_subject_identity_is_read_by_its_component_package() {
+    let graph = library_graph();
+    let mut own = library_key(19, LIBRARY);
+    own["temporal"]["subject"] = serde_json::json!({"proof_bounds": []});
+    assert!(check_component_key_package(Some(LIBRARY), &own).is_ok());
+    let mut foreign = own.clone();
+    foreign["component_package"] = serde_json::json!("other");
+    assert!(matches!(
+        component_key_structural(&graph, Some(LIBRARY), &foreign, &[]),
+        Err(ComponentKeyRefusal::Package)
+    ));
+    let mut unnamed = own.clone();
+    unnamed
+        .as_object_mut()
+        .expect("a key object")
+        .remove("component_package");
+    assert!(matches!(
+        check_component_key_package(Some(LIBRARY), &unnamed),
+        Err(ComponentKeyRefusal::Package)
+    ));
+}
+
 /// FR-322-AC-520: the first out-of-range segment in canonical order is
 /// named, so position 2 precedes position 10.
 #[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]

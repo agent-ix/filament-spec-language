@@ -1,44 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #![cfg_attr(not(test), deny(unreachable_pub))]
 
-//! A consumed record cannot be reassembled with a different verdict.
+//! The replay facade: the one FSL crate Contract codegen (CG) names.
 //!
-//! ```compile_fail
-//! # use ix_trace_rs::trace;
-//! use fsl_foundation::{BackendId, RequestIndex};
-//! use fsl_replay::{TerminalRecord, TerminalValue};
-//! #[trace("FR-289-AC-3")]
-//! fn replace_verdict() {
-//!     let _: TerminalRecord = TerminalRecord::failed(RequestIndex::new(0), BackendId::new("engine"))
-//!         .into_parts().0.with_value(TerminalValue::Refuted);
-//! }
-//! ```
+//! It re-exports the compile entry [`compile_package`], the replay executor
+//! [`replay`](fn@replay), and the proof-result, witness, replay-request and
+//! replay-result envelopes. The implementation is in the replay member crates:
+//! `fsl-replay-base`, `fsl-replay-spine`, `fsl-replay-certificate-check`,
+//! `fsl-replay-engine`, `fsl-replay-clause`, `fsl-replay-settle`,
+//! `fsl-replay-outcome` and `fsl-replay-planner`. This crate holds re-exports
+//! at their established paths and the facade's contract tests.
 //!
-//! `fsl-replay`: the ADR-011 §6.1 layer **6** crate (ADR-011 §7.3
-//! X-10) -- the CG-facing replay facade (ADR-011 §6.1, ADR-013 O-24 to
-//! O-27, C-13). It depends on layers 1 to 5, F and K, as §6.1 allows.
+//! This is the ADR-011 §6.1 layer **6** facade (ADR-013 O-24 to O-27, C-13).
+//! It depends on layers 1 to 5, F and K, as §6.1 allows.
 //!
-//! Its public API is the compile entry [`compile_package`] and the replay executor entry [`replay`](fn@replay) (ADR-013 TK-01,
-//! C-13; FR-098), which recompiles a request's source-selected inputs
+//! The replay executor entry (ADR-013 TK-01,
+//! C-13; FR-098) recompiles a request's source-selected inputs
 //! through the spine ([`spine::parse`], [`spine::select`], [`spine::check`]
 //! and [`spine::package`], S1 to E4) and calls the selected
-//! function through S6a (`CheckedPackageEvaluation::call`), and the four
+//! function through S6a (`CheckedPackageEvaluation::call`). The four
 //! typed envelopes it reads and settles -- the proof-result envelope
 //! (`proof_result`), the counterexample/witness envelope (`witness`), the
-//! replay request (`request`) and the replay result (`result`) -- with
-//! their round trips and their redacted rendering (FR-069 through FR-073).
+//! replay request (`request`) and the replay result (`result`) -- come
+//! with their round trips and their redacted rendering (FR-069 through FR-073).
 //! It builds no backend invocation and no Kani harness. CG reaches this
-//! crate's public API and nothing else in FSL (ADR-011 FB-05); `command`
-//! composes those four operations for the CLI's `compile`.
+//! crate's public API and nothing else in FSL (ADR-011 FB-05); `fsl-command`
+//! composes these operations for the CLI's `compile`.
 //!
 //! # Identity and provenance types
 //!
 //! O-07's occurrence key and O-12's source region are
 //! `fsl_foundation::source::provenance`'s (#213 S-4), and this
-//! crate re-exports them for CG. O-09's obligation identity is this crate's
-//! own, the canonical type ADR-013 OQ-H assigns here, which CG names
-//! directly; IR names no FSL type. O-11's `QualifiedName` is shared from
-//! `fsl_foundation` by evaluation and replay.
+//! crate re-exports them for CG. O-09's obligation identity, the canonical
+//! type ADR-013 OQ-H assigns, is defined in `fsl-package-base` and reached
+//! through the `fsl-package` facade; IR names no FSL type. O-11's
+//! `QualifiedName` is shared from `fsl_foundation` by evaluation and replay.
 //!
 //! # Former paths (FR-401-AC-3)
 //!
@@ -56,6 +52,21 @@
 //! ```
 //!
 //! # Facade contracts
+//!
+//! ## Terminal record verdicts
+//!
+//! A consumed record cannot be reassembled with a different verdict.
+//!
+//! ```compile_fail
+//! # use ix_trace_rs::trace;
+//! use fsl_foundation::{BackendId, RequestIndex};
+//! use fsl_replay::{TerminalRecord, TerminalValue};
+//! #[trace("FR-289-AC-3")]
+//! fn replace_verdict() {
+//!     let _: TerminalRecord = TerminalRecord::failed(RequestIndex::new(0), BackendId::new("engine"))
+//!         .into_parts().0.with_value(TerminalValue::Refuted);
+//! }
+//! ```
 //!
 //! ## Declared domains
 //!
@@ -773,7 +784,7 @@ pub mod spine {
         write_ledger, AdmittedModels, AdmittedUnitList, AnchorWire, ArgumentDefect, AtomReading,
         AvailabilityState, BindIdentityCause, BindOutcome, BindRefusal, BindingWire, BoundOperand,
         BoundScalarOperands, BuildProvenance, Call, CallArgument, CallIncomplete, CallLocation,
-        CallLocus, CallLocusRecord, CallOrigin, CallOutcome, CallRefusal, CallSnapshot, CallValue,
+        CallLocus, CallLocusRecord, CallOrigin, CallExecution, CallOutcome, CallRefusal, CallSnapshot, CallValue,
         CanonicalValueReadError, CheckRefusals, CheckSubject, CheckedUnit, CheckingLimits,
         Classification, ClauseArgument, ClauseArgumentValue, ClauseArgumentWire, ClauseRef,
         ClauseRequestParts, ClauseRunRecord, ClauseRunRequest, ClauseRunSelection,
@@ -1064,6 +1075,10 @@ pub use certificate::subject::{
     checked_subject, subject_binding, subject_run_limits, CheckedProductSubject, CheckedSubject,
     ModelTraceSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     TimedReplay,
+};
+pub use fsl_replay_base::proof_result::subject_universes::{
+    bind_universes, check_universes, unique_source_population, AmbiguousUniversePopulation,
+    SubjectDocuments, UniverseSelectionRefusal,
 };
 pub use certificate::task_product::wire::{
     task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,

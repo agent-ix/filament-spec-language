@@ -19,10 +19,11 @@
 
 use std::collections::BTreeMap;
 
+use super::lifecycle::AdmittedModelsExt as _;
 use crate::backends::ExecutionSupply;
-use crate::spine::compile::CompileUnit;
 pub(super) use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 use crate::outcome::label::kernel_undefined_reason;
+use crate::spine::compile::CompileUnit;
 use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
 use filament_exact::{
     Cancel, CancelCause, Integer, Meter, Outcome, Refusal, ScalarLimits, Value, ValueType,
@@ -44,7 +45,6 @@ use fsl_semantics::model::refusal::OfferedSelection;
 use fsl_semantics::model::state::CompositeBounds;
 use fsl_semantics::value::environment_stage::membership_failure_code;
 use ix_trace_rs::implements;
-use super::lifecycle::AdmittedModelsExt as _;
 
 use super::lifecycle as front_end;
 use super::run_value::{unit_bound_defect, ArgumentDefect, Forms, ReadStop};
@@ -232,6 +232,15 @@ pub enum CallOutcome {
     RelationshipLimit(&'static str),
 }
 
+/// Execution metadata beside the backend-neutral call outcome.
+#[derive(Debug)]
+pub struct CallExecution {
+    /// The backend actually entered, absent when admission ended the call.
+    pub backend: Option<filament_eval::ExecutionBackendChoice>,
+    /// The original call outcome, without execution metadata.
+    pub outcome: CallOutcome,
+}
+
 impl CallOutcome {
     /// The outcome's ADR-013 O-16 category as `run` reports it (FR-100): a
     /// completed call is a success whatever value it completes. A clause
@@ -246,6 +255,28 @@ impl CallOutcome {
             | Self::RelationshipIncomplete(_)
             | Self::RelationshipLimit(_) => Category::Incomplete,
         }
+    }
+}
+
+/// Why a called function's result has no run value (FR-650).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnsupportedResultReason {
+    /// The declared result type has no run value form on any route.
+    NoRunValueForm,
+    /// The compiled package records no exact run value type for the
+    /// declared result type, so a run from that package cannot return it.
+    PackageResultType,
+}
+
+impl std::fmt::Display for UnsupportedResultReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::NoRunValueForm => "has no run value form",
+            Self::PackageResultType => {
+                "has a type the compiled package records no run value type for, \
+                 so a run from the compiled package cannot return it"
+            }
+        })
     }
 }
 
@@ -278,12 +309,15 @@ pub enum RunRefusal {
         /// The request's `function` string.
         function: String,
     },
-    /// The named function's declared result type has no run value form
+    /// The named function's declared result type has no run value form, or
+    /// a compiled package's reader does not read it yet
     /// (`unknown_required_feature`, FR-650).
-    #[error("the result of the function {function} has no run value form")]
+    #[error("the result of the function `{function}` {reason}")]
     UnsupportedResult {
         /// The request's `function` string.
         function: String,
+        /// Why the result has no run value.
+        reason: UnsupportedResultReason,
     },
     /// An argument names no parameter of the called function
     /// (`invalid_runtime_input`).
@@ -514,7 +548,9 @@ impl RunRefusal {
             Self::SourceEnum(error) => match error.as_ref() {
                 fsl_package_base::SourceEnumCatalogError::Native(error) => match error.code() {
                     fsl_package_base::NativeRowErrorCode::WorkLimit
-                    | fsl_package_base::NativeRowErrorCode::StorageLimit => Code::StageLimitExceeded,
+                    | fsl_package_base::NativeRowErrorCode::StorageLimit => {
+                        Code::StageLimitExceeded
+                    }
                     fsl_package_base::NativeRowErrorCode::IncompleteEnum => Code::InvalidPackage,
                 },
                 fsl_package_base::SourceEnumCatalogError::Allocation => Code::StageLimitExceeded,
@@ -633,7 +669,7 @@ impl RunRefusal {
                 }
                 object(details)
             }
-            Self::MissingDeclaration { function } | Self::UnsupportedResult { function } => {
+            Self::MissingDeclaration { function } | Self::UnsupportedResult { function, .. } => {
                 object(json!({"function": function}))
             }
             Self::UnknownParameter { parameter }
@@ -718,21 +754,16 @@ impl RunRefusal {
 /// Internal operations on [`RunRefusal`] used by higher replay layers.
 #[doc(hidden)]
 pub trait RunRefusalExt: Sized {
-    fn source_enum_cause(
-        error: &fsl_package_base::SourceEnumCatalogError,
-    ) -> Option<&'static str>;
+    fn source_enum_cause(error: &fsl_package_base::SourceEnumCatalogError) -> Option<&'static str>;
     fn catalog_cause(
         error: &fsl_package_read::reference_catalog::ReferenceCatalogError,
     ) -> Option<&'static str>;
-    fn reference_cause(
-        error: &crate::reference_codec::ReferenceCodecError,
-    ) -> Option<&'static str>;
+    fn reference_cause(error: &crate::reference_codec::ReferenceCodecError)
+        -> Option<&'static str>;
 }
 
 impl RunRefusalExt for RunRefusal {
-    fn source_enum_cause(
-        error: &fsl_package_base::SourceEnumCatalogError,
-    ) -> Option<&'static str> {
+    fn source_enum_cause(error: &fsl_package_base::SourceEnumCatalogError) -> Option<&'static str> {
         use fsl_package_base::SourceEnumCatalogError;
         Some(match error {
             SourceEnumCatalogError::Native(error) => error.code().as_str(),
@@ -823,8 +854,10 @@ impl<'a> RunRequest<'a> {
 ///
 /// A supplied backend runs the call `call.backend` names; a backend that is
 /// not supplied refuses before any stage as [`RunRefusal::Unsupported`].
-#[implements("FR-640-AC-2", "FR-296-AC-4")]
-pub fn run<W: super::SourceWriter>(request: RunRequest<'_>) -> Result<CallOutcome, Box<RunRefusal>> {
+#[implements("FR-640-AC-2", "FR-296-AC-4", "FR-100-AC-27")]
+pub fn run<W: super::SourceWriter>(
+    request: RunRequest<'_>,
+) -> Result<CallExecution, Box<RunRefusal>> {
     run_reading_with_policy::<W, _>(request, CallEmissionPolicy::Complete, |_, _, _, _| Ok(()))
         .map(|(outcome, ())| outcome)
 }
@@ -834,12 +867,12 @@ pub fn run<W: super::SourceWriter>(request: RunRequest<'_>) -> Result<CallOutcom
 /// checked graph", FR-404 "One compile"): the value `read` returns comes from
 /// the same compile as the call. A refusal before the call, including a cancel, returns
 /// before `read` runs.
-#[implements("FR-640-AC-2")]
+#[implements("FR-640-AC-2", "FR-100-AC-27")]
 #[doc(hidden)]
 pub fn run_reading<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
     read: impl FnOnce(&CheckedUnit, &EmittedUnit, &AdmittedModels) -> Result<T, Box<RunRefusal>>,
-) -> Result<(CallOutcome, T), Box<RunRefusal>> {
+) -> Result<(CallExecution, T), Box<RunRefusal>> {
     run_reading_with_policy::<W, _>(
         request,
         CallEmissionPolicy::Complete,
@@ -862,7 +895,7 @@ pub(crate) enum CallEmissionPolicy {
     Requirements,
 }
 
-#[implements("NFR-141-AC-10", "FR-621-AC-31")]
+#[implements("NFR-141-AC-10", "FR-621-AC-31", "FR-100-AC-27")]
 pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
     emission_policy: CallEmissionPolicy,
@@ -872,7 +905,7 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
         &AdmittedModels,
         &[fsl_package_base::TemporalClockSelection],
     ) -> Result<T, Box<RunRefusal>>,
-) -> Result<(CallOutcome, T), Box<RunRefusal>> {
+) -> Result<(CallExecution, T), Box<RunRefusal>> {
     let RunRequest {
         unit:
             CompileUnit {
@@ -984,14 +1017,7 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
         }
     };
     let outcome = run_compiled_with_emission(
-        &checked,
-        &models,
-        call,
-        artifact,
-        objects,
-        backends,
-        prepare,
-        cancel,
+        &checked, &models, call, artifact, objects, backends, prepare, cancel,
     )?;
     let read = read(&checked, emitted.as_ref(), &models, &selections)?;
     Ok((outcome, read))
@@ -1001,7 +1027,7 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
 /// argument admission and evaluation accounting while reusing the checked
 /// package, emitted package and admitted model set.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-640-AC-2")]
+#[implements("FR-640-AC-2", "FR-100-AC-27")]
 #[doc(hidden)]
 pub fn run_compiled(
     checked: &super::CheckedUnit,
@@ -1012,7 +1038,7 @@ pub fn run_compiled(
     backends: &crate::spine_eval_api::SpineBackends<'_>,
     prepare: &crate::spine_eval_api::SpinePrepareLimits,
     cancel: &Cancel,
-) -> Result<CallOutcome, Box<RunRefusal>> {
+) -> Result<CallExecution, Box<RunRefusal>> {
     run_compiled_with_emission(
         checked,
         models,
@@ -1027,7 +1053,7 @@ pub fn run_compiled(
 
 #[allow(clippy::too_many_arguments)]
 #[ix_trace_rs::string_edge]
-#[implements("FR-621-AC-31")]
+#[implements("FR-621-AC-31", "FR-100-AC-27")]
 fn run_compiled_with_emission(
     checked: &super::CheckedUnit,
     models: &super::AdmittedModels,
@@ -1037,7 +1063,7 @@ fn run_compiled_with_emission(
     backends: &SuppliedBackends<'_>,
     prepare: &PrepareLimits,
     cancel: &Cancel,
-) -> Result<CallOutcome, Box<RunRefusal>> {
+) -> Result<CallExecution, Box<RunRefusal>> {
     backends
         .member(call.backend)
         .map_err(|entry| Box::new(RunRefusal::Unsupported(entry)))?;
@@ -1116,7 +1142,10 @@ fn run_compiled_with_emission(
                 objects,
             );
             if let Some(outcome) = relationship_call_outcome(admission, &producer) {
-                return Ok(outcome);
+                return Ok(CallExecution {
+                    backend: None,
+                    outcome,
+                });
             }
         }
     }
@@ -1129,7 +1158,7 @@ fn run_compiled_with_emission(
         cancel,
         |forms, arguments, objects, supplied_run| {
             let mut meter = Meter::new(call.accounting).with_cancel(cancel.clone());
-            let evaluation = execute(
+            let executed: fsl_eval::execution::Executed = execute(
                 package,
                 &ExecuteRequest {
                     selection: ExecuteSelection::Function {
@@ -1159,6 +1188,8 @@ fn run_compiled_with_emission(
                 }
                 other => convert_call_failure(other),
             })?;
+            let backend = executed.backend;
+            let evaluation = executed.evaluation;
             // FND-016: the unit's and every resolved library's source, reused
             // exactly as the check already read them (FR-100: a locus is resolved
             // over "the `Source` whose reference equals the region's reference").
@@ -1184,6 +1215,7 @@ fn run_compiled_with_emission(
                         Err(super::run_value::WriteStop::NoForm) => {
                             return Err(Box::new(RunRefusal::UnsupportedResult {
                                 function: call.function.clone(),
+                                reason: UnsupportedResultReason::NoRunValueForm,
                             }));
                         }
                         Err(super::run_value::WriteStop::Fault(invariant)) => {
@@ -1196,7 +1228,10 @@ fn run_compiled_with_emission(
                 }
                 _ => convert_outcome(evaluation, package.checker_record(), &sources)?,
             };
-            Ok(outcome)
+            Ok(CallExecution {
+                backend: Some(backend),
+                outcome,
+            })
         },
     )
 }
@@ -1216,15 +1251,26 @@ pub fn evaluate_snapshot_call(
     use fsl_eval::value::CheckedPackageEvaluation;
 
     let selected = select(package, &call.function)?;
-    with_admitted_call(package, models, call, &selected, objects, cancel, |_, bound, objects, supplied| {
-        let mut supplied = supplied.lock().map_err(|_| {
-            Box::new(RunRefusal::Fault(InternalFault::new("call", "supplied-run-poisoned")))
-        })?;
-        let evaluation = package
-            .call_supplied(&selected.name, bound, objects, meter, &mut supplied)
-            .map_err(convert_call_failure)?;
-        convert_outcome(evaluation, package.checker_record(), sources)
-    })
+    with_admitted_call(
+        package,
+        models,
+        call,
+        &selected,
+        objects,
+        cancel,
+        |_, bound, objects, supplied| {
+            let mut supplied = supplied.lock().map_err(|_| {
+                Box::new(RunRefusal::Fault(InternalFault::new(
+                    "call",
+                    "supplied-run-poisoned",
+                )))
+            })?;
+            let evaluation = package
+                .call_supplied(&selected.name, bound, objects, meter, &mut supplied)
+                .map_err(convert_call_failure)?;
+            convert_outcome(evaluation, package.checker_record(), sources)
+        },
+    )
 }
 
 /// Admit a checked call's arguments under their actual model owners and one
@@ -1273,11 +1319,13 @@ fn with_admitted_call<T>(
         fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceCatalog,
     );
     let catalog_result = if call.canonical_values && call.snapshot.is_some() {
-        Some(fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_call(
-            package,
-            models.selected_models(),
-            &mut reference_joins,
-        ))
+        Some(
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_call(
+                package,
+                models.selected_models(),
+                &mut reference_joins,
+            ),
+        )
     } else {
         None
     };
@@ -1910,6 +1958,7 @@ pub fn select<'a>(
     if !result_has_form {
         return Err(Box::new(RunRefusal::UnsupportedResult {
             function: function.to_owned(),
+            reason: UnsupportedResultReason::NoRunValueForm,
         }));
     }
     let name = fsl_foundation::QualifiedName::unqualified(first).map_err(|_| missing())?;
@@ -2629,9 +2678,9 @@ pub fn convert_outcome_resolving(
 }
 
 #[cfg(test)]
-pub(in crate::spine) mod tests;
-#[cfg(test)]
 mod fixtures;
+#[cfg(test)]
+pub(in crate::spine) mod tests;
 
 /// Builds a boxed spine refusal with its stage identity.
 fn run_fault(stage: &'static str, invariant: &'static str) -> Box<RunRefusal> {

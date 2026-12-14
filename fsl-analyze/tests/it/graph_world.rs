@@ -343,6 +343,7 @@ impl World {
     /// universe `keys` of its population.
     pub(crate) fn binding(&self, keys: &[&str]) -> fsl_analyze::analyze::SubjectBinding<'_> {
         fsl_analyze::analyze::SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &self.documents.packages,
             snapshots: &self.documents.snapshots,
             initial: self.initial.clone(),

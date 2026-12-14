@@ -245,6 +245,46 @@ fn permitted_forms_pass() {
     }
 }
 
+/// After a crate split, a fault module must not reach another crate's fault
+/// constructor, nor a second fault module of its own crate.
+#[test]
+#[trace("FR-059-AC-17")]
+fn a_split_crate_fault_module_naming_another_fault_constructor_is_upward() {
+    let fixtures: &[(&str, &str, usize, &str)] = &[
+        (
+            "fsl-example/src/fault.rs",
+            "pub(crate) use fsl_semantics_value::fault::internal;",
+            1,
+            "fsl_semantics_value::fault::internal",
+        ),
+        (
+            "fsl-example/src/model/fault.rs",
+            "use filament_semantic_value::catalog::InternalFault;\n\
+             pub(crate) fn clock(invariant: &'static str) -> InternalFault {\n    \
+             fsl_semantics_value::fault::internal(\"clock\", invariant)\n}",
+            3,
+            "fsl_semantics_value::fault::internal",
+        ),
+        (
+            "fsl-example/src/check/fault.rs",
+            "use fsl_foundation::diagnostic::StageFailure;\n\
+             fn stage<R>(invariant: &'static str) -> StageFailure<R> {\n    \
+             StageFailure::Fault(crate::fault::internal(\"check\", invariant))\n}",
+            3,
+            "crate::fault::internal",
+        ),
+    ];
+    for (path, source, line, upward) in fixtures {
+        let report = scan(path, source);
+        let found: Vec<_> = report
+            .violations
+            .iter()
+            .map(|v| (v.file.as_str(), v.rule, v.line, v.path.as_str()))
+            .collect();
+        assert_eq!(found, [(*path, Rule::Upward, *line, *upward)], "{path}");
+    }
+}
+
 #[test]
 #[trace("FR-059-AC-18")]
 fn every_workspace_fault_module_is_scanned_and_clean() {
@@ -256,7 +296,6 @@ fn every_workspace_fault_module_is_scanned_and_clean() {
         "fsl-inspect:fault",
         "fsl-replay-base:fault",
         "fsl-semantics-check:check::fault",
-        "fsl-semantics-check:fault",
         "fsl-semantics-model:model::fault",
         "fsl-semantics-value:fault",
     ]

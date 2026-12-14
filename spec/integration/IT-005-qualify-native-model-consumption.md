@@ -32,7 +32,7 @@ correction explicitly.
 
 A specifies its concrete native request/result API, source/revision mapping,
 import/closure representation and resource/error limits before implementation.
-FR-013 and docs/formal-environment-linking.md now specify the resolution API,
+FR-013 now specifies the resolution API,
 canonical formal-artifact selection, explicit self binding, retained source
 labels and structured declaration locations. Numeric source revision/anchor
 mapping is required by the later lowering API, not invented during linkage.

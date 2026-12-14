@@ -415,6 +415,7 @@ mod tests {
     use crate::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use crate::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use alloc::boxed::Box;
+    use alloc::vec;
     use filament_semantic_value::catalog::projection::{
         incomplete_fields_with_funding, FieldFormatter, ProjectionFailure,
     };

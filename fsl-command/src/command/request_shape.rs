@@ -180,6 +180,9 @@ enum Shape {
     Objects(&'static [Entry]),
     /// An array with one concrete example object and the same required shape.
     ObjectsExample(&'static [Entry]),
+    /// A value built when the example is written, because a member of it
+    /// names this build; its members are read by the format's own reader.
+    Built(fn() -> serde_json::Value),
 }
 
 struct Field {
@@ -310,20 +313,36 @@ const EXPORT: &[Entry] = &[
 ];
 
 const EXPORT_EVIDENCE: &[Entry] = &[
-    required(
-        "models",
-        Shape::ObjectsExample(
-            EVIDENCE_MODEL,
-        ),
-    ),
+    required("models", Shape::ObjectsExample(EVIDENCE_MODEL)),
     required("program", Shape::Object(EVIDENCE_PROGRAM)),
-    required(
-        "export_evidence",
-        Shape::Leaf(
-            "{\"artifact\":\"bounded.cfg\",\"obligation\":\"Bounded\",\"package\":{\"generator\":{\"identity\":\"filament-spec-language\",\"version\":\"0.2.4\"},\"limits\":{\"export.nodes\":100000,\"export.output_bytes\":16777216,\"export.work_units\":16777216},\"source_package\":{\"identity\":\"contracts:counter\",\"version\":\"1\"},\"target_profile\":\"filament.output.tla2/v1\"},\"tool\":\"tlc\"}",
-        ),
-    ),
+    required("export_evidence", Shape::Built(evidence_member)),
 ];
+
+/// FR-1047-AC-7: the evidence example's `export_evidence` member. Its
+/// `package` names the generator the way the export does, so it equals the
+/// package this build re-derives from the example's program.
+#[implements("FR-1047-AC-7")]
+fn evidence_member() -> serde_json::Value {
+    let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
+    serde_json::json!({
+        "artifact": "bounded.cfg",
+        "obligation": "Bounded",
+        "package": {
+            "generator": {
+                "identity": application.name,
+                "version": application.version,
+            },
+            "limits": {
+                "export.nodes": 100_000,
+                "export.output_bytes": 16_777_216,
+                "export.work_units": 16_777_216,
+            },
+            "source_package": {"identity": "contracts:counter", "version": "1"},
+            "target_profile": "filament.output.tla2/v1",
+        },
+        "tool": "tlc",
+    })
+}
 
 const COMPILE: &[Entry] = &[
     required("program", Shape::Object(PROGRAM)),
@@ -507,7 +526,7 @@ fn token(name: &str) -> String {
 fn descend(field: &Field, raw: &RawValue, base: &str, out: &mut Vec<Missing>) {
     let base = format!("{base}/{}", token(field.name));
     match field.shape {
-        Shape::Leaf(_) | Shape::Strings(_) => {}
+        Shape::Leaf(_) | Shape::Strings(_) | Shape::Built(_) => {}
         Shape::Object(entries) => {
             if let Some(members) = object(raw) {
                 collect(entries, &members, &base, out);
@@ -668,7 +687,7 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
 /// These are rejected before source or package files are read.
 #[implements("FSpec-FR-833-AC-3", "FSpec-FR-833-AC-4", "FSpec-FR-833-AC-5")]
 fn validate_prove(request: &BTreeMap<String, &RawValue>) -> Result<()> {
-    let invalid = |member: String, reason: &str| RunCause::AnalyzeRequest {
+    let invalid = |member: String, reason: &str| RunCause::ProveRequest {
         member,
         reason: reason.to_owned(),
     };
@@ -821,9 +840,10 @@ fn reading_error(
     let run = || serde_json::from_str::<Object<wire::Request>>(&text).err();
     let compile = || serde_json::from_str::<Object<wire::CompileRequest>>(&text).err();
     match (format, family) {
-        (WireFormat::RunRequest, Family::Export(_)) if lacks_export_member => members
+        (WireFormat::RunRequest, Family::Export(selection)) if lacks_export_member => members
             .iter()
-            .find_map(|(name, value)| member_defect(name, value)),
+            .find_map(|(name, value)| member_defect(name, value))
+            .map(|error| export_unknown_member(selection, error)),
         (WireFormat::RunRequest, Family::Export(_)) if members.contains_key("package") => run(),
         (WireFormat::RunRequest, Family::Export(_)) => compile(),
         (WireFormat::RunRequest, _) => run(),
@@ -894,6 +914,39 @@ pub(super) fn lacking_export_member_defect(
         true,
     )
     .map(RunCause::Json)
+}
+
+/// The member an export entry selects: `export` or `export_evidence`.
+fn selected_member(selection: ExportSelection) -> &'static str {
+    match selection {
+        ExportSelection::Ordinary => "export",
+        ExportSelection::Evidence => "export_evidence",
+    }
+}
+
+/// An unknown member of an export request: the reader's refusal, which lists
+/// the members of the request the export is read as, followed by the export
+/// member that reader does not list. Any other refusal is returned unchanged.
+#[ix_trace_rs::string_edge]
+fn export_unknown_member(
+    selection: ExportSelection,
+    error: serde_json::Error,
+) -> serde_json::Error {
+    if !error.to_string().starts_with("unknown field `") {
+        return error;
+    }
+    <serde_json::Error as serde::de::Error>::custom(format!(
+        "{error}; an export request also reads `{}`",
+        selected_member(selection)
+    ))
+}
+
+/// [`export_unknown_member`] over a typed reader's refusal.
+pub(super) fn export_reader_refusal(selection: ExportSelection, cause: RunCause) -> RunCause {
+    match cause {
+        RunCause::Json(error) => RunCause::Json(export_unknown_member(selection, error)),
+        other => other,
+    }
 }
 
 /// Serde's derived readers report an absent required member as
@@ -1002,6 +1055,11 @@ fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
                 let value: serde_json::Value =
                     serde_json::from_str(text).expect("a request example leaf is valid JSON text");
                 let pretty = serde_json::to_string_pretty(&value).expect("a JSON value serializes");
+                out.push_str(&pretty.replace('\n', &format!("\n{}", indent(depth + 1))));
+            }
+            Shape::Built(build) => {
+                let pretty =
+                    serde_json::to_string_pretty(&build()).expect("a JSON value serializes");
                 out.push_str(&pretty.replace('\n', &format!("\n{}", indent(depth + 1))));
             }
             Shape::Strings(text) => {
@@ -1160,7 +1218,7 @@ mod tests {
     #[test]
     #[ix_trace_rs::trace("FR-1047-AC-7")]
     fn evidence_example_binds_to_its_rederived_counter_package() {
-        use crate::command::{RunLimits, ExportSelection, RequestOverrides};
+        use crate::command::{ExportSelection, RequestOverrides, RunLimits};
 
         let text =
             super::super::request_example("native-run/1", Some(ExportSelection::Evidence)).unwrap();

@@ -180,6 +180,7 @@ pub(crate) struct KernelState<'a> {
     /// The calls entered and not yet left.
     pub(crate) frame_depth: u32,
     live_occurrences: u64,
+    live_occurrence_limit: u64,
     /// The most value occurrences live at once.
     pub(crate) peak_live_occurrences: u64,
     iterations: Vec<Option<Iteration>>,
@@ -193,12 +194,42 @@ struct ContinuationRecord {
 }
 
 impl<'a> KernelState<'a> {
+    #[implements("FR-560-AC-2", "NFR-130-AC-5")]
+    fn enter_frame(&mut self, frame: i64) -> Result<i64, Halt> {
+        let index = usize::try_from(frame).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let occurrences = self
+            .call_argument_occurrences
+            .get(index)
+            .ok_or(Halt::Fault("jit-call-frame-index"))?;
+        let occurrences = occurrences
+            .iter()
+            .fold(Integer::one(), |sum, occurrences| sum.add(occurrences));
+        self.live_occurrences = admit_live_frame(
+            self.live_occurrences,
+            &occurrences,
+            self.live_occurrence_limit,
+        )
+        .map_err(|stop| Halt::Stop(Stop::Incomplete(stop)))?;
+        let occurrences = occurrences
+            .to_u64()
+            .ok_or(Halt::Fault("jit-admitted-frame-count-fits"))?;
+        self.peak_live_occurrences = self.peak_live_occurrences.max(self.live_occurrences);
+        self.frame_depth = self
+            .frame_depth
+            .checked_add(1)
+            .ok_or(Halt::Fault("jit-frame-depth-overflow"))?;
+        self.call_frames.push((index, occurrences));
+        Ok(0)
+    }
+
     /// The state before any operation, metering into `meter`.
+    #[implements("NFR-130-AC-5")]
     pub(crate) fn new(
         meter: &'a mut Meter,
         graph: &'a SourceCheckedGraph,
         environment: Option<&'a ObjectEnvironment>,
         initial_live_occurrences: u64,
+        live_occurrence_limit: u64,
     ) -> Self {
         Self {
             meter,
@@ -214,6 +245,7 @@ impl<'a> KernelState<'a> {
             continuations: Vec::new(),
             frame_depth: 0,
             live_occurrences: initial_live_occurrences,
+            live_occurrence_limit,
             peak_live_occurrences: initial_live_occurrences,
             iterations: Vec::new(),
             losses: Vec::new(),
@@ -250,8 +282,33 @@ impl<'a> KernelState<'a> {
     }
 }
 
+/// Admit a root or nested frame without changing the live count on denial.
+#[implements("NFR-130-AC-4", "NFR-130-AC-5")]
+pub(crate) fn admit_live_frame(
+    live: u64,
+    next: &Integer,
+    limit: u64,
+) -> Result<u64, filament_exact::Incomplete> {
+    next.to_u64()
+        .and_then(|next| live.checked_add(next))
+        .filter(|total| *total <= limit)
+        .ok_or_else(|| filament_exact::Incomplete {
+            limit_kind: filament_exact::LimitKind::LiveOccurrences,
+            limit,
+            consumed: live,
+            next_charge: next.clone(),
+            charge_point: ChargePoint::FunctionCall,
+        })
+}
+
 /// Run `op` on the operands `a` and `b` over `state`.
-#[implements("FR-560-AC-2", "FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+#[implements(
+    "FR-560-AC-2",
+    "FR-1056-AC-1",
+    "FR-1056-AC-2",
+    "FR-1056-AC-3",
+    "NFR-130-AC-5"
+)]
 pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Result<i64, Halt> {
     let KernelState {
         meter,
@@ -267,9 +324,9 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         continuations,
         frame_depth,
         live_occurrences,
-        peak_live_occurrences,
         iterations,
         losses,
+        ..
     } = state;
     let meter: &mut Meter = meter;
     let (types, graph, environment) = (*types, *graph, *environment);
@@ -353,26 +410,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .push(slot);
             Ok(0)
         }
-        OpKind::FrameEnter => {
-            let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-            let occurrences = call_argument_occurrences
-                .get(index)
-                .ok_or(Halt::Fault("jit-call-frame-index"))?;
-            let occurrences = occurrences
-                .iter()
-                .fold(Integer::one(), |sum, occurrences| sum.add(occurrences))
-                .to_u64()
-                .ok_or(Halt::Fault("jit-call-frame-occurrences-fit"))?;
-            *live_occurrences = (*live_occurrences)
-                .checked_add(occurrences)
-                .ok_or(Halt::Fault("jit-live-occurrences-fit"))?;
-            *peak_live_occurrences = (*peak_live_occurrences).max(*live_occurrences);
-            *frame_depth = frame_depth
-                .checked_add(1)
-                .ok_or(Halt::Fault("jit-frame-depth-overflow"))?;
-            call_frames.push((index, occurrences));
-            Ok(0)
-        }
+        OpKind::FrameEnter => state.enter_frame(a),
         OpKind::FrameAddress => {
             let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
             let slots = call_slots
@@ -1195,4 +1233,27 @@ fn start_frame(
     call_argument_occurrences.push(Vec::new());
     call_slots.push(Vec::new());
     i64::try_from(index).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod backend_conformance {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-294-AC-8", "NFR-130-AC-5")]
+    #[test]
+    fn oversized_frame_counts_are_not_truncated_into_an_admission() {
+        let too_large = Integer::from(u64::MAX).add(&Integer::one());
+        for (live, next) in [(0, too_large), (u64::MAX, Integer::one())] {
+            let stopped =
+                admit_live_frame(live, &next, u64::MAX).expect_err("exact count exceeds the bound");
+            assert_eq!(
+                stopped.limit_kind,
+                filament_exact::LimitKind::LiveOccurrences
+            );
+            assert_eq!(stopped.consumed, live);
+            assert_eq!(stopped.next_charge, next);
+            assert_eq!(stopped.limit, u64::MAX);
+        }
+    }
 }

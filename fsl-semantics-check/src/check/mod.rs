@@ -19,9 +19,9 @@
 //! checker's stage output, produced by [`PackageDeclarations::check`].
 //! `CheckedPackage` (the S4 in-process link step's output, `SourceCheckedGraph`
 //! plus the checked dependency closure) is a *different*, canonical type,
-//! defined in the layer-4 crate `fsl-package`, not here -- `check` defines
+//! defined in the layer-4 crate `fsl-package-base`, not here -- `check` defines
 //! no `CheckedPackage` type, method or field, and this crate cannot import
-//! `fsl-package`, which depends on it (FR-087-AC-9/TC-256): the
+//! the package crates, which depend on it (FR-087-AC-9/TC-256): the
 //! `CheckedPackage::call`/`CheckedPackage::evaluate` references in this
 //! module's own doc comments name the layer-5 `CheckedPackageEvaluation`
 //! methods on `fsl_package::CheckedPackage`, which reach this module's state
@@ -78,6 +78,8 @@ mod node_path_tests;
 mod clock_reference_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod model_state_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod refusal_region_tests;
 #[cfg(test)]
 mod document_admission_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -1197,6 +1199,9 @@ pub struct SourceCheckedGraph {
     operation_bodies: Option<Vec<CheckedOperationBody>>,
     /// FSpec FR-322: the `model_root` key of each selection, in the same order.
     model_roots: Vec<filament_exact::NodeKey>,
+    /// Correspondence keys assigned by checking, in model-root order.
+    /// Formation refusals remain deferred until the writer reaches the node.
+    model_correspondence_keys: Vec<Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey>>,
     /// The selected model declaration location that owns each `model_root`.
     model_root_locations: Vec<Location>,
     /// FR-110: the header-selectable layers the unit's header profiles
@@ -1218,6 +1223,8 @@ pub struct SourceCheckedGraph {
     extension_definitions: crate::library::extension::SelectedDefinitions,
     /// FR-230: checked time sources, in source declaration order.
     time_sources: Vec<ModelTimeSource>,
+    /// Final declared timed-root keys, in time-source order.
+    time_source_root_keys: Vec<Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey>>,
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
     time_units: time_units::TimeUnits,
     /// The FSL facts of each state clause, by its identity and claim.
@@ -1378,6 +1385,7 @@ impl DebugWith for SourceCheckedGraph {
             operation_effects,
             operation_bodies,
             model_roots,
+            model_correspondence_keys: _,
             model_root_locations,
             header_layers,
             assurance_profile_selected,
@@ -1386,6 +1394,7 @@ impl DebugWith for SourceCheckedGraph {
             extension_selections,
             extension_definitions,
             time_sources,
+            time_source_root_keys: _,
             time_units,
             state_clause_facts: _,
             operation_clause_facts: _,
@@ -1824,6 +1833,22 @@ fn verification_plan_claim_exists(
     }
 }
 
+/// Where a refusal of the `verify` plan `name` is located: a spaced site key
+/// that names no declared span, so the location itself resolves to no region,
+/// but names the plan whose unit owns the spans its causes carry.
+pub(crate) fn verification_plan_location(name: &str) -> Location {
+    Location::root(Origin::TypeDeclaration {
+        name: format!("verify {name}"),
+    })
+}
+
+/// The plan name of a [`verification_plan_location`] site key; `None` for
+/// any other origin name.
+pub(crate) fn verification_plan_site_declaration(site: &str) -> Option<&str> {
+    site.strip_prefix("verify ")
+        .filter(|name| !name.is_empty() && !name.contains(' '))
+}
+
 #[ix_trace_rs::string_edge]
 fn verification_plan_refusal(
     package: &PackageDeclarations,
@@ -2253,6 +2278,7 @@ impl PackageDeclarations {
     #[implements(
         "FR-503-AC-5",
         "FR-503-AC-6",
+        "FR-503-AC-8",
         "FR-531-AC-65",
         "FR-1048-AC-1",
         "FR-1048-AC-8",
@@ -2301,72 +2327,82 @@ impl PackageDeclarations {
             &run,
             protocol_check_refusals,
         )?;
-        let claimed = retaining::claim_drafts::check(
-            &remaining.declarations,
-            environment,
-            task_sets,
-            retaining::claim_drafts::Earlier {
-                functions: &functions,
-                clauses: &checked.clauses,
-                protocols: &checked.protocols,
-            },
-            &mut budget,
-            &run,
-            checked.refusals,
-        )?;
-        let (remaining, time_sources) = remaining.hand_over_time_sources();
-        let lowered = retaining::lowering::check(
-            retaining::lowering::Earlier {
-                unit: &remaining.declarations,
-                regions: &remaining.regions,
-                environment: &claimed.environment,
-                functions: &mut functions,
-                spans: &mut spans,
-            },
-            retaining::lowering::Rewritten {
-                clauses: checked.clauses,
-                protocols: checked.protocols,
-                claims: claimed.claims,
-                time_sources,
-            },
-            &mut budget,
-            &run,
-            protocol_check_refusals,
-        )?;
-        let (value_claims, functions) = functions.split_claims();
-        let recorded = retaining::records::check(
-            retaining::records::Earlier {
-                unit: &remaining.declarations,
-                time_sources: &lowered.time_sources,
-                environment: &claimed.environment,
-                lowered: &lowered.lowered,
-                spans: &mut spans,
-            },
-            retaining::records::Rewritten {
-                value_claims,
-                inputs: lowered.record_inputs,
-                clauses: lowered.clauses,
-                protocols: lowered.protocols,
-                claims: lowered.claims,
-            },
-            &run,
-        )?;
-        retaining::assembly::assemble(
-            retaining::assembly::Input {
-                remaining,
-                environment: claimed.environment,
-                spans,
-                functions,
-                budget,
-                task_sets: claimed.task_sets,
-                lowered: lowered.lowered,
-                time_sources: lowered.time_sources,
-                recorded,
-                unit_refusals: checked.unit_refusals,
-            },
-            &run,
-            protocol_check_refusals,
-        )
+        let mut unit_refusals = checked.unit_refusals;
+        let later_stages = || {
+            let claimed = retaining::claim_drafts::check(
+                &remaining.declarations,
+                environment,
+                task_sets,
+                retaining::claim_drafts::Earlier {
+                    functions: &functions,
+                    clauses: &checked.clauses,
+                    protocols: &checked.protocols,
+                },
+                &mut budget,
+                &run,
+                checked.refusals,
+            )?;
+            let (remaining, time_sources) = remaining.hand_over_time_sources();
+            let lowered = retaining::lowering::check(
+                retaining::lowering::Earlier {
+                    unit: &remaining.declarations,
+                    regions: &remaining.regions,
+                    environment: &claimed.environment,
+                    functions: &mut functions,
+                    spans: &mut spans,
+                },
+                retaining::lowering::Rewritten {
+                    clauses: checked.clauses,
+                    protocols: checked.protocols,
+                    claims: claimed.claims,
+                    time_sources,
+                },
+                &mut budget,
+                &run,
+                protocol_check_refusals,
+            )?;
+            let (value_claims, functions) = functions.split_claims();
+            let recorded = retaining::records::check(
+                retaining::records::Earlier {
+                    unit: &remaining.declarations,
+                    time_sources: &lowered.time_sources,
+                    environment: &claimed.environment,
+                    lowered: &lowered.lowered,
+                    spans: &mut spans,
+                },
+                retaining::records::Rewritten {
+                    value_claims,
+                    inputs: lowered.record_inputs,
+                    clauses: lowered.clauses,
+                    protocols: lowered.protocols,
+                    claims: lowered.claims,
+                },
+                &run,
+            )?;
+            retaining::assembly::assemble(
+                retaining::assembly::Input {
+                    remaining,
+                    environment: claimed.environment,
+                    spans,
+                    functions,
+                    budget,
+                    task_sets: claimed.task_sets,
+                    lowered: lowered.lowered,
+                    time_sources: lowered.time_sources,
+                    recorded,
+                    unit_refusals: &unit_refusals,
+                },
+                &run,
+                protocol_check_refusals,
+            )
+        };
+        match later_stages() {
+            Ok(graph) => Ok(graph.with_unit_refusals(unit_refusals, None)),
+            Err(found) => {
+                unit_refusals.extend(found);
+                Err(unit_refusals)
+            }
+        }
     }
 }
 
@@ -2986,6 +3022,16 @@ impl SourceCheckedGraph {
         &self.time_sources
     }
 
+    /// The declared root key assigned to the indexed checked time source.
+    /// A retained formation refusal is reported when emission reaches that root.
+    #[implements("FR-093-CON-2")]
+    pub fn time_source_root_key(
+        &self,
+        index: usize,
+    ) -> Option<Result<&filament_exact::NodeKey, &filament_exact::InvalidNodeKey>> {
+        self.time_source_root_keys.get(index).map(Result::as_ref)
+    }
+
     /// FR-251: the exact scale of a checked time unit to seconds, or the
     /// checked reason the name is not a linear time unit.
     pub fn time_unit_scale(&self, unit: &str) -> Result<&filament_exact::Rational, TimeUnitCause> {
@@ -3203,6 +3249,18 @@ impl SourceCheckedGraph {
         &self.model_root_locations
     }
 
+    /// The correspondence key assigned to the indexed selected model root.
+    /// A retained formation refusal is reported when emission reaches that node.
+    #[implements("FR-093-CON-2")]
+    pub fn model_correspondence_key(
+        &self,
+        index: usize,
+    ) -> Option<Result<&filament_exact::NodeKey, &filament_exact::InvalidNodeKey>> {
+        self.model_correspondence_keys
+            .get(index)
+            .map(Result::as_ref)
+    }
+
     /// FR-110: the header-selectable layers the unit's header profiles
     /// resolved to, ascending. The lock's `definition_selections` hold the
     /// `requires` closure of these.
@@ -3229,17 +3287,39 @@ impl SourceCheckedGraph {
         &self.extension_definitions
     }
 
-    /// FR-001: the canonical first `RawSourceRef` of the checked package,
-    /// retained for the single-source compatibility accessor. Multi-unit
-    /// consumers should use [`Self::sources`] and owner-aware regions.
+    /// FR-001: the checked package's primary native source unit. Consumers
+    /// of every contributing source should use [`Self::sources`] and
+    /// owner-aware regions.
     pub fn source(&self) -> &fsl_foundation::source::provenance::RawSourceRef {
         &self.source
     }
 
-    /// Every source reference contributing a declaration, in canonical
+    /// Every source reference contributing a declaration or imported clause body, in canonical
     /// `(authority, identity)` order.
+    #[implements("FR-105-AC-21")]
     pub fn sources(&self) -> Vec<&fsl_foundation::source::provenance::RawSourceRef> {
-        self.sources.iter().collect()
+        self.sources
+            .iter()
+            .chain(
+                self.operation_clause_facts
+                    .values()
+                    .filter_map(|facts| facts.source.as_ref()),
+            )
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// The retained decoded text of this checked operation, kind and authored position.
+    #[implements("FR-105-AC-21")]
+    pub fn operation_clause_source(
+        &self,
+        clause: &CheckedOperationClause,
+    ) -> Option<(&fsl_foundation::source::provenance::RawSourceRef, &str)> {
+        let facts = self
+            .operation_clause_facts
+            .get(&operation_clause::operation_clause_key(clause))?;
+        Some((facts.source.as_ref()?, facts.text.as_ref()))
     }
 
     /// The raw source document that declared a source-owned name.
@@ -3578,6 +3658,7 @@ impl SourceCheckedGraph {
 
     /// The source artifact identity of the kept operation clause, when
     /// supplied.
+    #[implements("FR-103-AC-13")]
     pub fn operation_clause_artifact(&self, clause: &CheckedOperationClause) -> Option<&str> {
         self.operation_clause_facts
             .get(&operation_clause::operation_clause_key(clause))?
@@ -3585,11 +3666,12 @@ impl SourceCheckedGraph {
             .as_deref()
     }
 
-    /// The kept operation clause's source span, when supplied.
+    /// The kept operation clause's authored coordinates, when supplied.
+    #[implements("FR-103-AC-13")]
     pub fn operation_clause_span(
         &self,
         clause: &CheckedOperationClause,
-    ) -> Option<fsl_foundation::source::LocatedSpan> {
+    ) -> Option<fsl_foundation::SourceCoordinates> {
         self.operation_clause_facts
             .get(&operation_clause::operation_clause_key(clause))?
             .span

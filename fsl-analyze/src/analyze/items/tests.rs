@@ -156,7 +156,9 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::UnsupportedWithDetail(code, _)
         | Refusal::FailedWithDetail(code, _)
         | Refusal::Failed(code) => Some(code.to_string()),
+        Refusal::UnavailableEmission(refusal) => Some(refusal.code().to_string()),
         Refusal::RequiresBound
+        | Refusal::ProtocolRequiresBound(_)
         | Refusal::OperationContractRequiresBound { .. }
         | Refusal::RequiresFiniteHyperBound { .. }
         | Refusal::NotStatistical
@@ -173,6 +175,8 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::NativeGraphConstruction { .. }
         | Refusal::NativeGraphAllocation { .. }
         | Refusal::UnboundProtocolCapacities(_)
+        | Refusal::TaskReplay(_)
+        | Refusal::TaskCounterexampleWire(_)
         | Refusal::Identity(_) => None,
     }
 }

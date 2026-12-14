@@ -2,7 +2,7 @@
 //! The checker's symbolic clock region and its time successor (FR-922
 //! "Behavior", FR-921).
 //!
-//! Written independently of the producer's region in `fsl-analyze`: here a
+//! Written independently of the producer's region in `fsl-engine-probabilistic`: here a
 //! region is one `(integer part, fraction rank, saturated)` cell per clock,
 //! with rank 0 for a zero fraction and ranks compacted to `1..=K`. The only
 //! thing shared with the producer is the wire type [`ClockPlace`].

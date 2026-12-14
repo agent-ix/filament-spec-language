@@ -1,8 +1,9 @@
 # Outcome parity: the lifecycle conformance matrix
 
-`fsl-conformance` publishes the cases that both halves of FR-564 run: this
+`fsl-qualification` publishes the cases that both halves of FR-564 run: this
 repository through the library, the driver repository through the `fsl` CLI.
-The crate holds the only copy of a case (FR-565).
+The crate holds the only copy of a case (FR-565). `fsl-conformance` runs them
+(`fsl-conformance/tests/it/matrix_shape.rs` and the row tests).
 
 ## Shape
 
@@ -54,38 +55,6 @@ The crate holds the only copy of a case (FR-565).
   files carrying their labels. Machine output remains one `filament-outcome/1`
   document. This crate publishes library lifecycle cases; it does not wire
   additional driver verbs.
-
-## Known gaps
-
-- FR-566-AC-1 remains untagged: document and live-plugin controls are
-  present, but the package-byte equality control is not asserted.
-
-- FR-564-AC-4 and AC-6 are not tagged: the `refuted` cells do not yet produce
-  an `ItemCounterexample` of the case's outcome; `AnalyzeOutcome::counterexamples`
-  is not read yet.
-- FR-567-AC-5's scratch-copy half (a copy of the root package whose version is
-  `9.9.9` makes the report say `9.9.9`) needs a rebuild of the copy; the
-  version is a compile-time constant. The test covers the first half only and
-  carries no `FR-567-AC-5` tag.
-
-## What the driver companion exposes
-
-The driver companion must compare typed documents: it encodes the
-`OutcomeDocument` that `run_case_with` returns and the document its CLI wrote
-with its own canonical JSON encoder, each followed by one newline, and
-compares those encodings and the exit codes. For each `Case` it writes the
-inputs at their file names in a new empty directory, runs the verb there with
-each file argument spelled as its file name, and compares. To make that
-possible the CLI side needs:
-
-- the verbs `check`, `package`, `analyze` and `monitor` taking the case's
-  request parameters and limits, and `prove` with the Kani provider and a
-  process plugin for the `prove` row;
-- a test-only adapter, behind a Cargo feature the shipped binary does not
-  enable, that cancels the operation's `Cancel` handle with `Requested` or
-  `Deadline` before the first stage runs (the timeout and cancellation cells);
-- for the `execute` row's tool-failure cell, the same adapter linking this
-  crate's fault-injecting backend as a supplied backend.
 
 ## Documents this crate's operations write
 

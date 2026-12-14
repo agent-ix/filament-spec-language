@@ -2,8 +2,8 @@
 #![cfg_attr(not(test), deny(unreachable_pub))]
 //! The first-party reference hybrid provider `fsl-hybrid-reference` (FR-1019,
 //! ADR-011 layer H). It implements [`fsl_replay::HybridProvider`], which
-//! `fsl-replay` defines so this crate sits below `fsl-analyze` with no
-//! dependency cycle.
+//! `fsl-replay-certificate-check` defines and `fsl-replay` re-exports, so this
+//! crate sits below `fsl-analyze` with no dependency cycle.
 //!
 //! The class check answers a model outside the class `Unsupported`, located;
 //! `check_options` refuses an option value outside its domain; a model inside

@@ -2,9 +2,9 @@
 //! Path resolution by ownership over the FSL crates: which module defines the
 //! item a path reaches.
 //!
-//! [`Workspace::load`] reads the module tree of every `<root>/fsl-*/src/lib.rs`,
+//! `Workspace::load` reads the module tree of every `<root>/fsl-*/src/lib.rs`,
 //! under the crate name its manifest gives, with `mod x;` files, `#[path]` and `include!`d files, and leaves out
-//! `#[cfg(test)]` and `test-support` items. [`Workspace::definitions`] follows
+//! `#[cfg(test)]` and `test-support` items. `Workspace::definitions` follows
 //! `pub use` re-exports (renames, nested groups, globs), `type` aliases and a
 //! module's own `use` bindings until it reaches the defining module. A crate
 //! renamed by `extern crate .. as` at the root, or by a `package =`

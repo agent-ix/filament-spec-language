@@ -177,7 +177,11 @@ member forms; the member `lu_bounds` is written `bounds`.
   - the `admitted` path starts at the initial node (in a refinement form, at any positioned `initials[i]`, so a locked `initials[0]` does not decide it), follows certificate
     edges, and ends at a quiescent node or at a node of a component with a
     cycle of positive total delay (ADR-026 TD-6). This check applies to
-    every certificate except a state-graph item's.
+    every certificate except a state-graph item's. The cycle must support
+    unbounded elapsed time along repeated nonempty whole laps from the zone
+    its witness path actually reaches. One positive iteration and infinite
+    repetition separately do not establish this. Several short laps may
+    accumulate one scaled time unit; unbounded unreset clock drift is allowed.
 - **State-graph form.** For the certificate of a `possible`,
   `always possible` or `unique path` item (FR-244 "State-graph form"; the
   item named by the obligation identity is a `claim`/`state_graph` node),
@@ -229,6 +233,8 @@ member forms; the member `lu_bounds` is written `bounds`.
 | FR-245-AC-14 | A stored zone is canonical exactly when it is its own shortest-path closure: a hand-closed matrix is, the same matrix with an implied bound missing or loosened is not, and a matrix of the wrong cell count is not. A certificate whose last node zone is stored unclosed is `Rejected` `Malformed` at that node. Checked for another item's obligation it is refused as that item's stale obligation, and with `max_certificate_edges` 1 or `max_certificate_bytes` 1 it stops at that limit, not as malformed. | Test |
 | FR-245-AC-15 | An honest certificate checked with `max_certificate_edges` equal to exactly its edge count is `Accepted`. | Test |
 | FR-245-AC-16 | For a shared source refinement, the checker admits the byte provisions and checks the abstract identity and equality rows against the admitted tables before opening either model. A foreign, missing, duplicate or contradictory join, an unknown node or a mismatched occurrence refuses the request. The checker accepts a swap of two valid source-record keys that the bytes cannot distinguish. Both models use the checker’s own checked declarations, including the untimed side of a mixed timed and untimed package. | Test |
+| FR-245-AC-17 | On the source route, a deadlock-freedom certificate over FR-239-AC-17's reachable terminal state is rejected `BadState` when a terminal declaration is undefined and none intends the state; an unknown declaration with no true sibling refuses `Undecided`. A terminal-predicate evaluation stopped by its work meter returns its original `NativeConstruction` refusal with the evaluation-meter counter, never `Accepted`. The corresponding intended-terminal control is accepted. | Test |
+| FR-245-AC-18 | Before exploring any state-graph form, the checker applies FR-125's instance admission order to its own subject: RequiresBound, NoInitialState, conflicting identity, then NoInstance. A claim without an `over` parameter still refuses `Vacuous(NoInitialState)` for an empty initial list. An honest certificate cannot replace an empty request scope. State-graph certificates retain AC-11's exemption from divergence. | Test |
 
 ## Dependencies
 

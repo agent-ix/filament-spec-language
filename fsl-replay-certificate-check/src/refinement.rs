@@ -3,7 +3,7 @@
 //! models. The certificate and replay checkers use [`map_state`] (FR-140),
 //! [`check_initial`] and [`check_step`] (FR-141) to rederive the abstract
 //! states and step decisions. Producer search owns its mapping and step
-//! implementation in `fsl-analyze`.
+//! implementation in `fsl-engine-kernel` (`model_check::refinement_kernel`).
 
 mod clock_enabled;
 mod clock_rows;

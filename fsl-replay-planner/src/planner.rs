@@ -4,11 +4,11 @@
 //! implementation-guarantee item, admit it, and settle the item from the
 //! premise results it carries.
 //!
-//! The module is layer 6 `fsl-replay` (ADR-011 section 6.1), because it reads
-//! FR-331 result entries into [`TerminalRecord`](fsl_replay_settle::TerminalRecord)s,
-//! which this crate owns (ADR-013 O-24). It reads the checked package for the
-//! package identity and the declaration a request names, and nothing else of
-//! it.
+//! The module is in layer 6, the replay crates (ADR-011 section 6.1), because it
+//! reads FR-331 result entries into [`TerminalRecord`](fsl_replay_settle::TerminalRecord)s,
+//! which `fsl-replay-settle` defines (ADR-013 O-24). It reads the checked package for the
+//! package identity and the declaration a request names. The transfer entry
+//! derives its rule facts from the owning checked refinement and clause nodes.
 //!
 //! - [`read_result_entry`] reads one FR-331 result entry in the order FSpec
 //!   FR-331 "Result entries" gives; a plugin's entry goes through FR-290's
@@ -61,9 +61,10 @@ pub use accounting::AccountingContext;
 pub use admitted_declaration::AdmittedDeclarationRefusal;
 pub use compose::{DischargeEntry, DischargeRecord, DischargeSource, Relation};
 pub use declaration::{
-    strength_implies, ClauseFacts, ClauseForm, DerivedSlot, EnvSupplies, EnvironmentMember,
+    ClauseFacts, ClauseForm, DerivedSlot, EnvSupplies, EnvironmentMember,
     ItemRole, PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
 };
+pub(crate) use declaration::strength_implies;
 pub use entry::{
     read_analyze_record, read_result_entry, EntryCause, EntryOrigin, LimitFacts, ResultEntry,
     ResultEntryRefusal, TaskSearchEdge, TaskSearchEvidence, TaskSearchFrontier, TaskSearchNode,
@@ -97,8 +98,9 @@ pub use settle::{
     settle, Budget, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,
     SettleRefusal, SlotOutcome, SlotValue,
 };
-pub(crate) use step_for_step::ContradictoryFact;
-pub use step_for_step::{StepArm, StepForStep, StepRow};
+pub use step_for_step::StepForStep;
+pub(crate) use step_for_step::{StepArm, StepRow};
 pub use transfer::{
-    settle_transfer, SettledTransfer, TransferFacts, TransferPremiseValue, TransferSettlement,
+    admit_transfer_subjects, read_supplied_transfer_premise, settle_transfer, AdmittedTransferSubjects,
+    SettledTransfer, SuppliedTransferPremise, TransferPremise, TransferSettlementRefusal,
 };

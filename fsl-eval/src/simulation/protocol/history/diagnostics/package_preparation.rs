@@ -29,6 +29,7 @@ use crate::value::{ProjectedClause, ProtocolSlot};
 pub(super) struct PreparedPackage<'package> {
     pub(super) slots: Vec<PreparedSlot>,
     pub(super) clauses: Vec<ProjectedClause>,
+    pub(super) joins: Vec<fsl_package_read::reader_protocol_projection::ReaderProtocolProjection>,
     // Borrow original inputs ONLY for actual native shared-root liveness.
     // Owned copied Unit/operand buffers retain their separate copy charges.
     pub(super) equality_inputs:
@@ -83,6 +84,7 @@ pub(super) fn prepare_package<'package>(
                 let mut prepared = PreparedPackage {
                     slots: Vec::new(),
                     clauses: Vec::new(),
+                    joins: Vec::new(),
                     equality_inputs: Vec::new(),
                 };
                 visit_slots(package_program, program, owner, &mut |descriptor| {
@@ -128,6 +130,38 @@ pub(super) fn prepare_package<'package>(
                         field_setup_slot(owner, &mut prepared.clauses).map_err(projection_stop)?;
                         prepared.clauses.push(ready);
                         Ok(())
+                    },
+                )?;
+                visit_program_rows::<_, _, SetupStop>(
+                    owner,
+                    || program.joins.values(),
+                    &mut |join: &crate::simulation::protocol::program::Join| {
+                        let filament_checked::model::protocol::CheckedJoinPolicy::Predicate {
+                            function,
+                        } = &join.policy
+                        else {
+                            return Ok(());
+                        };
+                        let projection =
+                            fsl_package_read::BarePackage::prepare_clause_function_with(
+                                package, function, world, meter, admission,
+                            )
+                            .map_err(SetupStop::Preparation)?;
+                        field_setup_slot(owner, &mut prepared.joins).map_err(projection_stop)?;
+                        prepared.joins.push(projection);
+                        Ok(())
+                    },
+                )?;
+                visit_program_rows::<_, _, SetupStop>(
+                    owner,
+                    || prepared.joins.iter(),
+                    &mut |projection| {
+                        collect_equality_inputs(
+                            package,
+                            projection,
+                            owner,
+                            &mut prepared.equality_inputs,
+                        )
                     },
                 )?;
                 visit_program_rows::<_, _, SetupStop>(

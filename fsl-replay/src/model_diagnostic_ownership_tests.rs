@@ -46,6 +46,7 @@ fn settled() -> ModelCheckRecord {
                 read: None,
             },
             binding: SubjectBinding {
+                universe_selectors: Vec::new(),
                 packages: &packages,
                 snapshots: &snapshots,
                 initial: Vec::new(),

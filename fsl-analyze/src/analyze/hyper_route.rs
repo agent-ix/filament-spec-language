@@ -659,6 +659,7 @@ pub(super) fn relation_item<'a>(
 }
 
 #[implements("FR-621-AC-37")]
+#[implements("FR-125-AC-4")]
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
 fn run_relation(
     index: RequestIndex,
@@ -698,129 +699,145 @@ fn run_relation(
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     search_parameters(&mut accounting, &simulation, None);
     let report = (|| {
-        let outcome = match crate::model_check::check_model_relation_input_with_accounting(
-            crate::model_check::ModelRelationInput {
-                fingerprint: limits.model_check_search.fingerprint,
-                spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
-                relation,
-                evaluator: input.evaluator,
-                subjects: subjects
-                    .iter()
-                    .map(|subject| ModelSubject {
-                        simulation: subject.simulation.clone(),
-                        proof_bounds: subject.proof_bounds.clone(),
-                    })
-                    .collect(),
-                limits: form.limits,
-                max_depth: form.max_depth,
-                meter: limits.accounting,
-            },
-            cancel,
-            Some(&mut accounting),
-        ) {
-            Ok(outcome) => outcome,
-            Err(ModelRelationRefusal::Model(refusal)) => {
-                return Ok(EngineReport::Refused(model_refusal(refusal)));
+        // FR-125-AC-4, FR-126: a subject with no initial state is
+        // `Undecided(NoInitialState)` before any state is explored, so no
+        // relation tuple is enumerated and no certificate is offered.
+        let outcome = if simulation.initial.is_empty() {
+            HyperOutcome::Undecided {
+                cause: UndecidedCause::NoInitialState,
+                stats: RunStats::default(),
             }
-            Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-        };
-        let (stats, stopped) = match &outcome {
-            ModelRelationOutcome::Holds { stats, .. }
-            | ModelRelationOutcome::FingerprintComplete { stats, .. }
-            | ModelRelationOutcome::Refuted { stats, .. }
-            | ModelRelationOutcome::BoundReached { stats, .. }
-            | ModelRelationOutcome::Undecided { stats } => (*stats, None),
-            ModelRelationOutcome::Stopped { stats, limit, .. } => (*stats, *limit),
-        };
-        super::accounting::update(&mut accounting, |core| {
-            if let ModelRelationOutcome::FingerprintComplete {
-                fingerprint_bits,
-                fingerprint_seed,
-                fingerprint_key_inputs,
-                ..
-            } = &outcome
-            {
-                core.set_fingerprint(*fingerprint_bits, fingerprint_seed, *fingerprint_key_inputs)?;
-            }
-            core.set_method(
-                fsl_replay::outcome::accounting::AccountingMethod::Exploration,
-                form.max_depth
-                    .map(u64::try_from)
-                    .transpose()
-                    .map_err(|_| AccountingError::UnsafeCount)?,
-            )?;
-            core.set_limit(
-                "max_states",
-                u64::try_from(form.limits.limits.max_states)
-                    .map_err(|_| AccountingError::UnsafeCount)?,
-            )?;
-            core.set_limit(
-                "max_transitions",
-                u64::try_from(form.limits.limits.max_transitions)
-                    .map_err(|_| AccountingError::UnsafeCount)?,
-            )?;
-            if stats.relation_tuples > 0
-                || stopped.is_some_and(|stop| {
-                    stop.limit == fsl_replay::ModelCheckLimit::MaxRelationTuples
-                })
-            {
-                core.set_limit(
-                    fsl_replay::ModelCheckLimit::MaxRelationTuples.as_str(),
-                    form.limits.max_relation_tuples,
-                )?;
-            }
-            super::accounting::reached(core, stopped)
-        });
-        let counts = |stats: ModelRelationStats| RunStats {
-            product_states: stats.states,
-            product_edges: stats.transitions,
-            ..RunStats::default()
-        };
-        let outcome = match outcome {
-            ModelRelationOutcome::Holds { certificate, stats } => HyperOutcome::Holds {
-                certificates: vec![certificate],
-                stats: counts(stats),
-            },
-            ModelRelationOutcome::FingerprintComplete {
-                fingerprint_bits,
-                fingerprint_seed,
-                fingerprint_key_inputs,
-                stats,
-            } => HyperOutcome::FingerprintComplete {
-                fingerprint_bits,
-                fingerprint_seed,
-                fingerprint_key_inputs,
-                stats: counts(stats),
-            },
-            ModelRelationOutcome::Refuted {
-                counterexample,
-                stats,
-            } => HyperOutcome::Violated {
-                counterexample,
-                stats: counts(stats),
-            },
-            ModelRelationOutcome::BoundReached { depth, stats } => HyperOutcome::BoundReached {
-                depth,
-                covers: BoundCovers::JointSteps,
-                stats: counts(stats),
-            },
-            ModelRelationOutcome::Stopped {
-                limit,
-                count,
-                stats,
-            } => HyperOutcome::Stopped {
-                cause: match cancel.cause() {
-                    Some(source) if limit.is_none() => IncompleteCause::Cancelled { source },
-                    _ => IncompleteCause::ResourceExhausted,
+        } else {
+            let outcome = match crate::model_check::check_model_relation_input_with_accounting(
+                crate::model_check::ModelRelationInput {
+                    fingerprint: limits.model_check_search.fingerprint,
+                    spill_memory_ceiling_bytes: limits
+                        .model_check_search
+                        .spill_memory_ceiling_bytes,
+                    relation,
+                    evaluator: input.evaluator,
+                    subjects: subjects
+                        .iter()
+                        .map(|subject| ModelSubject {
+                            simulation: subject.simulation.clone(),
+                            proof_bounds: subject.proof_bounds.clone(),
+                        })
+                        .collect(),
+                    limits: form.limits,
+                    max_depth: form.max_depth,
+                    meter: limits.accounting,
                 },
-                limit,
-                count,
-                stats: counts(stats),
-            },
-            ModelRelationOutcome::Undecided { stats } => HyperOutcome::Undecided {
-                cause: UndecidedCause::UndecidedSuccessor,
-                stats: counts(stats),
-            },
+                cancel,
+                Some(&mut accounting),
+            ) {
+                Ok(outcome) => outcome,
+                Err(ModelRelationRefusal::Model(refusal)) => {
+                    return Ok(EngineReport::Refused(model_refusal(refusal)));
+                }
+                Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+            };
+            let (stats, stopped) = match &outcome {
+                ModelRelationOutcome::Holds { stats, .. }
+                | ModelRelationOutcome::FingerprintComplete { stats, .. }
+                | ModelRelationOutcome::Refuted { stats, .. }
+                | ModelRelationOutcome::BoundReached { stats, .. }
+                | ModelRelationOutcome::Undecided { stats } => (*stats, None),
+                ModelRelationOutcome::Stopped { stats, limit, .. } => (*stats, *limit),
+            };
+            super::accounting::update(&mut accounting, |core| {
+                if let ModelRelationOutcome::FingerprintComplete {
+                    fingerprint_bits,
+                    fingerprint_seed,
+                    fingerprint_key_inputs,
+                    ..
+                } = &outcome
+                {
+                    core.set_fingerprint(
+                        *fingerprint_bits,
+                        fingerprint_seed,
+                        *fingerprint_key_inputs,
+                    )?;
+                }
+                core.set_method(
+                    fsl_replay::outcome::accounting::AccountingMethod::Exploration,
+                    form.max_depth
+                        .map(u64::try_from)
+                        .transpose()
+                        .map_err(|_| AccountingError::UnsafeCount)?,
+                )?;
+                core.set_limit(
+                    "max_states",
+                    u64::try_from(form.limits.limits.max_states)
+                        .map_err(|_| AccountingError::UnsafeCount)?,
+                )?;
+                core.set_limit(
+                    "max_transitions",
+                    u64::try_from(form.limits.limits.max_transitions)
+                        .map_err(|_| AccountingError::UnsafeCount)?,
+                )?;
+                if stats.relation_tuples > 0
+                    || stopped.is_some_and(|stop| {
+                        stop.limit == fsl_replay::ModelCheckLimit::MaxRelationTuples
+                    })
+                {
+                    core.set_limit(
+                        fsl_replay::ModelCheckLimit::MaxRelationTuples.as_str(),
+                        form.limits.max_relation_tuples,
+                    )?;
+                }
+                super::accounting::reached(core, stopped)
+            });
+            let counts = |stats: ModelRelationStats| RunStats {
+                product_states: stats.states,
+                product_edges: stats.transitions,
+                ..RunStats::default()
+            };
+            match outcome {
+                ModelRelationOutcome::Holds { certificate, stats } => HyperOutcome::Holds {
+                    certificates: vec![certificate],
+                    stats: counts(stats),
+                },
+                ModelRelationOutcome::FingerprintComplete {
+                    fingerprint_bits,
+                    fingerprint_seed,
+                    fingerprint_key_inputs,
+                    stats,
+                } => HyperOutcome::FingerprintComplete {
+                    fingerprint_bits,
+                    fingerprint_seed,
+                    fingerprint_key_inputs,
+                    stats: counts(stats),
+                },
+                ModelRelationOutcome::Refuted {
+                    counterexample,
+                    stats,
+                } => HyperOutcome::Violated {
+                    counterexample,
+                    stats: counts(stats),
+                },
+                ModelRelationOutcome::BoundReached { depth, stats } => HyperOutcome::BoundReached {
+                    depth,
+                    covers: BoundCovers::JointSteps,
+                    stats: counts(stats),
+                },
+                ModelRelationOutcome::Stopped {
+                    limit,
+                    count,
+                    stats,
+                } => HyperOutcome::Stopped {
+                    cause: match cancel.cause() {
+                        Some(source) if limit.is_none() => IncompleteCause::Cancelled { source },
+                        _ => IncompleteCause::ResourceExhausted,
+                    },
+                    limit,
+                    count,
+                    stats: counts(stats),
+                },
+                ModelRelationOutcome::Undecided { stats } => HyperOutcome::Undecided {
+                    cause: UndecidedCause::UndecidedSuccessor,
+                    stats: counts(stats),
+                },
+            }
         };
         let mut systems = Vec::with_capacity(relation.executions().len());
         for alias in relation.execution_aliases() {

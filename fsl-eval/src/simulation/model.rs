@@ -2924,31 +2924,37 @@ impl<'a> ModelSystem<'a> {
     /// "Event-position form": each trace is read over its own model). A unit
     /// that selects several models gets [`Self::over_model`] the package the
     /// alias names, so a trace ranges over its own model's executions alone;
-    /// a unit with one model, or a package-route input, gets [`Self::new`].
+    /// a unit with one model gets [`Self::new`]. Admitted package inputs name
+    /// their model by its identity; a hyper clause resolves its aliases
+    /// through its authenticated subject mapping.
     ///
     /// # Errors
     ///
     /// As [`Self::new`] and [`Self::over_model`].
+    #[implements("FR-173-AC-6")]
     pub fn for_alias(
         request: ModelSimulationRequest<'a>,
         alias: &str,
     ) -> Result<Self, AdmissionFailure> {
-        let model = match request.source_package() {
-            Some(package) if request.input.model_selections.len() > 1 => package
-                .checked()
-                .model_package_identity(alias)
-                .map(str::to_owned),
-            _ => None,
-        };
-        match model {
-            Some(model) => Self::over_model_of(request, &model, true),
-            None => Self::new(request),
+        if request.input.model_selections.len() < 2 {
+            return Self::new(request);
         }
+        let model = request
+            .input
+            .model_identity(alias)
+            .ok_or_else(|| {
+                refused(
+                    Code::InvalidRuntimeInput,
+                    "wrong-role-mapping",
+                    &[("alias", alias.to_owned())],
+                )
+            })?
+            .to_owned();
+        Self::for_model_identity(request, &model)
     }
 
-    /// Build a source-form alias's model system from its checked graph.
-    /// Package-form callers use [`Self::for_hyper_alias_with_package_models`]
-    /// to supply the source metadata paired with the evaluator clause.
+    /// Build an alias's model system from its own authenticated clause mapping
+    /// or the source package's checked model selection.
     /// Snapshot admission keeps the original bytes and excludes only
     /// populations belonging to another selected model, as in
     /// [`Self::for_model_identity`].
@@ -2962,13 +2968,15 @@ impl<'a> ModelSystem<'a> {
         clause: &filament_checked::model::hyper::CheckedHyperClause,
         alias: &str,
     ) -> Result<Self, AdmissionFailure> {
-        let models = request.source_package().and_then(|package| {
-            package
-                .checked()
-                .hyper_clauses()
-                .iter()
-                .find(|source| source.name() == clause.name())
-                .and_then(|source| source.package_subject_models())
+        let models = clause.package_subject_models().or_else(|| {
+            request.source_package().and_then(|package| {
+                package
+                    .checked()
+                    .hyper_clauses()
+                    .iter()
+                    .find(|source| source.name() == clause.name())
+                    .and_then(|source| source.package_subject_models())
+            })
         });
         Self::for_hyper_alias_with_models(request, clause, alias, models)
     }

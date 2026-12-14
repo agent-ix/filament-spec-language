@@ -33,15 +33,15 @@
 //!
 //! **`#[cfg(test)]` handling differs by which criterion is being checked
 //! (owner ruling, PR #282 review, post-rebase).**
-//! [`model_check_edges`] (TC-176/TC-262) does not evaluate `#[cfg]`
+//! `model_check_edges` (TC-176/TC-262) does not evaluate `#[cfg]`
 //! attributes at all: a `#[cfg(test)]`-gated `use` is scanned the same as an
 //! unconditional one, which only ever makes the scan *stricter* than a build
-//! would be, and is deliberate. [`check_layer_edges`] (TC-175/AC-6), by contrast,
+//! would be, and is deliberate. `check_layer_edges` (TC-175/AC-6), by contrast,
 //! excludes `#[cfg(test)]`-gated imports and items on purpose: AC-6's bound
 //! constrains `check`'s *shipped* dependency graph, and a test-only import is
 //! not part of it.
 //!
-//! **FR-068-AC-6's layer rule ([`check_layer_edges`]).** `check`'s shipped
+//! **FR-068-AC-6's layer rule (`check_layer_edges`).** `check`'s shipped
 //! imports are bounded by module and layer, not by item: any item of a
 //! permitted module is allowed, and the number imported is never checked.
 //! This covers every shipped `use` item at any depth, every inline
@@ -448,6 +448,13 @@ const LAYER_PERMITTED_MODULES: &[&str] = &[
     // Nominal declaration payloads (FR-322 "Nominal nodes"): plain data over
     // the permitted `enumeration`, `semantic_node` and `unit` modules and K.
     "value::nominal_payload",
+    // The rank-0 identity and limit vocabulary ADR-041 moved down from
+    // `check` into `fsl-semantics-value`: the node identity types
+    // (`identity`), the one definition of each form's node path
+    // (`node_path`) and the unlimited scalar-limit constant (`limits`).
+    "value::identity",
+    "value::node_path",
+    "value::limits",
     "model",
     // The type environment's stage-limit mapping (F and SV imports only).
     "value::environment_stage",
@@ -734,7 +741,7 @@ fn walk_rs_files_recursive(dir: &Path, workspace_root: &Path, out: &mut Vec<Stri
 
 /// One inline path found in shipped (non-`#[cfg(test)]`) code: either rooted
 /// at `crate`, `super` or `self`, or of two or more segments (whose first
-/// segment may be a `use`-bound alias, resolved in [`check_layer_edges`]).
+/// segment may be a `use`-bound alias, resolved in `check_layer_edges`).
 struct InlinePath {
     line: usize,
     segments: Vec<String>,
@@ -1278,6 +1285,10 @@ mod tests {
             "semantic_node",
             "model_query",
             "member",
+            "identity",
+            "node_path",
+            "limits",
+            "diagnostics_catalog",
             "stop",
         ] {
             write(dir.path(), &format!("{VALUE_DIR}/{submodule}.rs"), "");
@@ -1503,6 +1514,64 @@ mod tests {
         assert_eq!(edges[0].class, LayerClass::Unlisted);
         assert!(edges[0].submodule_qualified);
         assert!(edges[0].is_violation());
+    }
+
+    /// FR-068-AC-6: the rank-0 identity and limit vocabulary ADR-041 moved
+    /// from `check` into `fsl-semantics-value` (`value::identity`,
+    /// `value::node_path`, `value::limits`) is permitted, by `use` line and
+    /// by inline path alike, and each edge still names its submodule.
+    #[trace("TC-175", "FR-068-AC-6")]
+    #[test]
+    fn rank_zero_identity_and_limit_modules_are_permitted() {
+        let dir = layer_fixture_root();
+        write(
+            dir.path(),
+            "fsl-semantics-check/src/check/fixture.rs",
+            "use crate::value::identity::SourceOwner;\n\
+             use crate::value::node_path::node_key;\n\
+             pub fn f() -> u64 {\n    crate::value::limits::SCALAR_LIMITS_UNLIMITED.work_units\n}\n",
+        );
+        let edges = check_layer_edges(dir.path()).expect("scan runs");
+        let modules: Vec<&str> = edges.iter().map(|edge| edge.module.as_str()).collect();
+        assert_eq!(
+            modules,
+            ["value::identity", "value::node_path", "value::limits"]
+        );
+        for edge in &edges {
+            assert_eq!(edge.class, LayerClass::Permitted, "{edge:?}");
+            assert!(edge.submodule_qualified, "{edge:?}");
+            assert!(!edge.is_violation(), "{edge:?}");
+        }
+    }
+
+    /// FR-068-AC-6 adverse control: permitting the rank-0 identity and
+    /// limit modules does not open `value` as a whole. A real
+    /// `fsl-semantics-value` submodule the list leaves off
+    /// (`value::diagnostics_catalog`) is still unlisted and fails, and a
+    /// name that only shares a prefix with a permitted entry
+    /// (`value::limits_extra`) is not its descendant.
+    #[trace("TC-175", "FR-068-AC-6")]
+    #[test]
+    fn value_module_beside_the_rank_zero_entries_is_still_a_violation() {
+        let dir = layer_fixture_root();
+        write(dir.path(), &format!("{VALUE_DIR}/limits_extra.rs"), "");
+        write(
+            dir.path(),
+            "fsl-semantics-check/src/check/fixture.rs",
+            "use crate::value::diagnostics_catalog::Entry;\n\
+             use crate::value::limits_extra::LIMIT;\n",
+        );
+        let edges = check_layer_edges(dir.path()).expect("scan runs");
+        let modules: Vec<&str> = edges.iter().map(|edge| edge.module.as_str()).collect();
+        assert_eq!(
+            modules,
+            ["value::diagnostics_catalog", "value::limits_extra"]
+        );
+        for edge in &edges {
+            assert_eq!(edge.class, LayerClass::Unlisted, "{edge:?}");
+            assert!(edge.submodule_qualified, "{edge:?}");
+            assert!(edge.is_violation(), "{edge:?}");
+        }
     }
 
     /// TC-175 step 6: the same unlisted import inside a `#[cfg(test)]`

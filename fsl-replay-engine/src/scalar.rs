@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-357: the scalar-parity arms of the replay facade -- the claim, outcome
 //! and result types both arms share, and the operator-level entry
-//! [`replay_operator_parity`]. The function-level entry,
+//! `replay_operator_parity`. The function-level entry,
 //! [`crate::execute::replay_value_parity`], is in `execute`.
 //!
 //! A scalar claim says the generated code agrees with FSL's exact

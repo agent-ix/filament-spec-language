@@ -6,7 +6,7 @@
 //! item: `Violated` carries a [`HyperCounterexample`], and `Undecided` the two
 //! causes FR-182 adds, `MatchUndetermined` and `VacuousMatch`. Holding outcomes
 //! carry product-closure certificates for independent core checking before
-//! [`settle_hyper_check`](crate::settle_hyper_check) certifies a proof.
+//! `settle_hyper_check` certifies a proof.
 
 use filament_checked::model::hyper::HyperForm;
 

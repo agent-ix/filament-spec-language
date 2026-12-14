@@ -39,7 +39,7 @@ filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev 
 # `fsl-replay` reads and writes and `fsl-source` produces: one pin, one type.
 quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "1ee3800e7c5fab09aa6de2c0a54d645bf7478099", default-features = false }
 # IR-owned staged identity, operation-member, and model-enum witness joins.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "ac524cd0665b32931998fb0d90b4e16ac70b36c3" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "d5da7359dd0a1ba37658c351474f144eddc7cfde" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99" }
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
@@ -59,7 +59,7 @@ publish = false
 edition = "2021"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
-description = "Native finite-state specification syntax and source diagnostics"
+description = "Editor tooling over the complete-V1 syntax tree and the FSL package version."
 
 [features]
 default = []

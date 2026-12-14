@@ -32,6 +32,9 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
+#[path = "kept_refusal_tests.rs"]
+mod kept_refusal;
+
 use super::{
     admit_parsed_unit_list, check_units_controlled, failure_of,
     parse, preflight_unit_list, refusal_or_fault, select,
@@ -2795,6 +2798,7 @@ fn interpret(
         &mut run,
         cancel,
     )
+    .map(|executed| executed.evaluation)
 }
 
 fn call_seven(
@@ -3492,7 +3496,7 @@ fn a_cancel_tripped_mid_run_is_cancelled_with_its_cause_never_a_fault() {
             },
             &ObjectEnvironment::default(),
             cancel,
-        ))
+        )).map(|execution| execution.outcome)
     };
     let front_end = charges_of(|cancel| {
         let limits = SpineLimits::default();

@@ -63,7 +63,7 @@ use filament_exact::{
     TextType, ValueType,
 };
 use fsl_foundation::diagnostic::{Code, JsonPointer};
-use fsl_foundation::source::{LocatedSpan, Position};
+use fsl_foundation::source::SourceCoordinates;
 use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 
@@ -204,6 +204,7 @@ pub fn native_budget_setting(
 }
 
 mod numbers;
+mod options;
 mod package;
 mod unit;
 pub use numbers::number_lexeme_inexactness;
@@ -364,21 +365,6 @@ pub struct ModelPackageDocument {
 struct SemanticReadIndex {
     reference_types: HashSet<DeclarationKey>,
     option_inners: HashMap<String, String>,
-    member_options: HashMap<String, OwnedMemberOption>,
-}
-
-struct OwnedMemberOption {
-    inner: String,
-    spelling: OptionSpelling,
-}
-
-/// The two option spellings the FSL reader retains from a neutral package.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum OptionSpelling {
-    /// `Option<T>` is the declared type reference.
-    Type,
-    /// Presence is the producer's optional marker over `T`.
-    Presence,
 }
 
 impl SemanticReadIndex {
@@ -386,7 +372,6 @@ impl SemanticReadIndex {
         Self {
             reference_types: HashSet::new(),
             option_inners: HashMap::new(),
-            member_options: HashMap::new(),
         }
     }
 
@@ -418,51 +403,8 @@ impl SemanticReadIndex {
                 }
                 _ => {}
             }
-            let members = definition
-                .get("fields")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .chain(
-                    definition
-                        .get("operations")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .flat_map(|operation| {
-                            operation
-                                .get("params")
-                                .and_then(Value::as_array)
-                                .into_iter()
-                                .flatten()
-                        }),
-                );
-            for member in members {
-                let Some(member_identity) = member.get("identity").and_then(Value::as_str) else {
-                    continue;
-                };
-                let Some(type_ref) = member.get("typeRef").and_then(Value::as_str) else {
-                    continue;
-                };
-                let option = if let Some(inner) = index.option_inner(type_ref) {
-                    Some((inner.to_owned(), OptionSpelling::Type))
-                } else if member.get("presence").and_then(Value::as_str) == Some("optional") {
-                    Some((type_ref.to_owned(), OptionSpelling::Presence))
-                } else {
-                    None
-                };
-                if let Some((inner, spelling)) = option {
-                    index.add_member_option(member_identity.to_owned(), inner, spelling);
-                }
-            }
         }
         index
-    }
-
-    fn add_member_option(&mut self, identity: String, inner: String, spelling: OptionSpelling) {
-        self.member_options
-            .entry(identity)
-            .or_insert(OwnedMemberOption { inner, spelling });
     }
 }
 
@@ -770,21 +712,16 @@ fn node_identity_label(value: &Value, at: &str) -> String {
         .unwrap_or_else(|| at.to_owned())
 }
 
-/// The node's `origin.source.sourceIdentity`/`startLine`/`startColumn`,
-/// mapped onto [`fsl_foundation::source::LocatedSpan`]'s own `{start, end}` shape.
-/// FCD's wire (matching its `extraction-frontend::diagnostics::Locus`)
-/// carries a start position only -- no byte offset and no end position --
-/// so both ends of the mapped span are that same point and its byte offset
-/// is `0`, a placeholder FSL does not treat as meaningful. `(None, None)`
-/// when the node's origin is `generated`, or is itself absent or not the
-/// expected shape.
-fn node_span(value: &Value) -> (Option<String>, Option<LocatedSpan>) {
+/// The original artifact and authored coordinates, without byte authority.
+#[implements("FR-105-AC-21", "FR-056-AC-33")]
+fn node_span(value: &Value) -> (Option<String>, Option<SourceCoordinates>) {
     value.get("origin").map_or((None, None), origin_locus)
 }
 
 /// [`node_span`] over the `origin` object itself, as
 /// [`crate::model::domain_package::OriginalDeclaration::origin`] retains it.
-pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<LocatedSpan>) {
+#[implements("FR-103-AC-13", "FR-105-AC-21", "FR-056-AC-33")]
+pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<SourceCoordinates>) {
     let Some(source) = origin.get("source") else {
         return (None, None);
     };
@@ -792,24 +729,27 @@ pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<LocatedSpa
         .get("sourceIdentity")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let span = match (
-        source.get("startLine").and_then(Value::as_u64),
-        source.get("startColumn").and_then(Value::as_u64),
-    ) {
-        (Some(start_line), Some(start_column)) => {
-            let position = Position {
-                byte: 0,
-                line: start_line as usize,
-                column: start_column as usize,
-            };
-            Some(LocatedSpan {
-                start: position,
-                end: position,
-            })
-        }
-        _ => None,
+    let point = |line, column| {
+        Some(fsl_foundation::SourcePoint {
+            line: core::num::NonZeroU64::new(source.get(line)?.as_u64()?)?,
+            column: core::num::NonZeroU64::new(source.get(column)?.as_u64()?)?,
+        })
     };
-    (artifact, span)
+    let coordinates = point("startLine", "startColumn").map(|start| SourceCoordinates {
+        start,
+        end: point("endLine", "endColumn").unwrap_or(start),
+    });
+    (artifact, coordinates)
+}
+
+/// The model's source position, retained as line/column metadata without bytes.
+#[implements("FR-056-AC-5", "FR-056-AC-26")]
+fn node_source_position(value: &Value) -> Option<(u64, u64)> {
+    let source = value.get("origin")?.get("source")?;
+    Some((
+        source.get("startLine")?.as_u64()?,
+        source.get("startColumn")?.as_u64()?,
+    ))
 }
 
 /// Whether a source URI obeys the admitted FCD semantic-identity grammar.
@@ -831,10 +771,11 @@ pub fn is_source_identity_uri(value: &str) -> bool {
 
 /// FR-154's `invalid_model_binding`/`malformed-declaration` refusal: the one
 /// constructor every intake malformed-declaration refusal goes through.
+#[implements("FR-056-AC-33")]
 fn malformed_declaration(
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     member: MemberPath,
     detail: String,
 ) -> ModelRefusal {
@@ -857,6 +798,7 @@ fn malformed_at(value: &Value, at: &str, reason: impl std::fmt::Display) -> Mode
 /// A malformed-declaration refusal that names `node`, the declaration owning
 /// `value`, rather than `value`'s own identity (a process step's member
 /// refuses against the process).
+#[implements("FR-056-AC-33")]
 pub(super) fn malformed_on(
     node: &str,
     value: &Value,
@@ -876,6 +818,7 @@ pub(super) fn malformed_on(
 
 /// [`malformed_at`] for a refusal whose member is not the node's own
 /// location (for example `constructs[].meaning`).
+#[implements("FR-056-AC-33")]
 pub(super) fn malformed_member(
     value: &Value,
     at: &str,
@@ -916,10 +859,11 @@ pub(super) fn unsupported_member(
 /// declaration of the operation's own domain package. `node`/`artifact`/
 /// `span` are the operation's own (`PendingFrame`'s own fields, read once
 /// at intake).
+#[implements("FR-103-AC-2")]
 fn missing_frame_declaration(
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     entry: &str,
     at: &str,
 ) -> ModelRefusal {
@@ -940,10 +884,11 @@ fn missing_frame_declaration(
 /// member (an object type for `modifies`, a field for `creates`/`deletes`,
 /// and so on). See [`missing_frame_declaration`] for `node`/`artifact`/
 /// `span`.
+#[implements("FR-103-AC-2")]
 fn malformed_frame_entry(
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     entry: &str,
     at: &str,
 ) -> ModelRefusal {
@@ -1239,13 +1184,16 @@ fn refuse_repeated_operation_name(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-65")]
 fn read_operation_parameter(
     package: &str,
-    owner_identity: &str,
+    owner: &NodeCtx<'_>,
     param: &Value,
     at: &str,
     names: OperationNames,
+    position: usize,
 ) -> Result<OperationParameterRecord, ModelRefusal> {
+    let owner_identity = owner.str_field("identity")?;
     let ctx = NodeCtx::new(param, at);
     let node = ctx.str_field("identity")?;
     let Some(tail) = member_identity_name(owner_identity, node) else {
@@ -1281,12 +1229,15 @@ fn read_operation_parameter(
     // A `Clock` parameter is a place (FR-230 "Operation parameters").
     let value_type = read_member_value_type_ref(package, &ctx, type_ref, true)?;
     let multiplicity = ctx.multiplicity("multiplicity")?;
-    let presence = match ctx.str_field("presence")? {
-        "required" => Presence::Required,
-        "optional" => Presence::Optional,
+    let presence = match param.get("presence").and_then(Value::as_str) {
+        Some("required") => Presence::Required,
+        Some("optional") => Presence::Optional,
         other => {
-            return Err(ctx.malformed_in(
-                "presence",
+            return Err(owner.malformed_member(
+                MemberPath::new(MemberRoot::Operation)
+                    .name("params")
+                    .index(position)
+                    .name("presence"),
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
@@ -1315,7 +1266,7 @@ pub(super) struct PendingFrame {
     /// [`ModelRefusalCause::IntakeMalformedDeclaration`] carries).
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     /// Each member's entries, in document order, with the JSON path to
     /// report against.
     modifies: Vec<(String, String)>,
@@ -1417,6 +1368,7 @@ fn frame_entries(
 }
 
 #[implements("FR-103-AC-13", "FR-512-AC-7", "FR-512-AC-15")]
+#[implements("FR-056-AC-65")]
 pub(super) fn read_operation_member(
     package: &str,
     owner_identity: &str,
@@ -1444,10 +1396,11 @@ pub(super) fn read_operation_member(
         .map(|(position, param)| {
             read_operation_parameter(
                 package,
-                node,
+                ctx,
                 param,
                 &format!("{params_at}[{position}]"),
                 names,
+                position,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -2363,7 +2316,7 @@ fn read_field_member(
 /// per declared field/operation and one [`RelationshipRecord`] per declared
 /// inline relationship, appending all of them to `records` in the type's
 /// own field-then-operation-then-relationship order.
-#[implements("FR-056-AC-30", "FR-512-AC-4")]
+#[implements("FR-056-AC-30", "FR-512-AC-4", "FR-056-AC-2")]
 pub(super) fn read_object_type(
     package: &str,
     type_value: &Value,
@@ -2375,10 +2328,8 @@ pub(super) fn read_object_type(
 ) -> Result<(), ModelRefusal> {
     let ctx = NodeCtx::new(type_value, at);
     let supertypes = ctx.identity_keys(package, "supertypes")?;
-    // `agent-ix-semantic-ir`'s own `expect_bool` guarantees `abstract`, when
-    // present, is a boolean, before this reader sees the document; a
-    // non-boolean still refuses here rather than panicking. Absent reads as
-    // `false` (FSpec's own default for the property).
+    // Neutral documents need the same Boolean check as byte input. Absent
+    // reads as false, the model's default for this property.
     let abstract_type = match type_value.get("abstract") {
         None => false,
         Some(value) => value
@@ -2714,6 +2665,7 @@ pub(super) fn read_namespace(
 /// carry structure through (`operations`/`relationships`/`supertypes`) are
 /// checked so they are never silently dropped.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-16")]
 pub fn read_value_type(
     package: &str,
     type_value: &Value,
@@ -2813,6 +2765,17 @@ pub fn read_value_type(
                 .ok_or_else(|| {
                     constraint_ctx.malformed_in("operands.value", "missing or not an integer")
                 })?;
+            if operand.is_number() {
+                return Err(malformed_on(
+                    node,
+                    constraint,
+                    &constraint_at,
+                    MemberPath::from_document_location(&constraint_at)
+                        .name("operands")
+                        .name("value"),
+                    "an integer bound is a canonical decimal string",
+                ));
+            }
             bound_operand(operand, keyword).map_err(|reason| constraint_ctx.malformed(reason))
         };
         match keyword {
@@ -3333,6 +3296,7 @@ fn read_connection(
 /// `undirected`. This shape's own member is `direction`, not
 /// `flowDirection`; the two are never conflated.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-5")]
 fn read_relationship(
     package: &str,
     owner_identity: &str,
@@ -3361,8 +3325,7 @@ fn read_relationship(
     }
     // FR-056-AC-5's other half: "a relationship member with no ... source
     // span refuses `malformed-declaration`".
-    let (_, span) = node_span(relationship);
-    if span.is_none() {
+    if node_source_position(relationship).is_none() {
         return Err(ctx.malformed_in(
             "origin.source",
             "missing; a relationship member with no source span refuses (FR-056-AC-5)",
@@ -3645,7 +3608,7 @@ pub(super) fn read_variant_type(
                 format!("identity: {identity:?} is not the case's minted variant/<Name>-<value>"),
             ));
         }
-        if node_span(case).1.is_none() {
+        if node_source_position(case).is_none() {
             refusals.push(
                 ctx.malformed_member(
                     MemberPath::type_definition()
@@ -4208,7 +4171,7 @@ fn decimal_type_for_identity(
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("FR-106-AC-88")]
+#[implements("FR-106-AC-88", "FSpec-FR-154-AC-40", "FSpec-FR-154-AC-41")]
 fn read_type_node(
     reader: &TypeNodeReader<'_>,
     type_value: &Value,
@@ -4230,6 +4193,10 @@ fn read_type_node(
     let ctx = NodeCtx::new(type_value, at);
     let (_, key) = read_type_identity(package, &ctx)?;
     let node = key.node.as_str();
+    if type_value.get("kind").and_then(Value::as_str) == Some("option") {
+        return options::read(reader, type_value, at, key);
+    }
+    options::validate_constraints(reader, type_value, at, &ctx)?;
     for (position, constraint) in ctx.array_field("constraints")?.iter().enumerate() {
         if constraint
             .get("appliesTo")
@@ -4271,9 +4238,6 @@ fn read_type_node(
             )
             .into());
         }
-    }
-    if let Some(semantic) = semantic {
-        validate_semantic_option_members(semantic, type_value, at)?;
     }
     if type_value.get("kind").and_then(Value::as_str) == Some("alias")
         && type_value.get("target").and_then(Value::as_str)
@@ -4338,6 +4302,7 @@ fn read_type_node(
                 )
                 .into());
         }
+        options::validate_reference_target(reader, type_value, at, target)?;
         let target = read_value_type_ref(package, &ctx, target, true)?;
         return Ok(vec![DomainPackageRecord::AliasType(AliasTypeRecord {
             key,
@@ -4417,6 +4382,17 @@ fn read_type_node(
                 )
                 .into());
         }
+        if let ValueTypeRef::Package(target) = &target {
+            if !type_positions.contains_key(&target.node) {
+                return Err(missing_reference(
+                    type_value,
+                    format!("{at}.target"),
+                    &target.node,
+                    MemberPath::type_definition().name("target"),
+                )
+                .into());
+            }
+        }
         // An alias's `min`/`max` constraints bound the clocks or the
         // quantities it types (FR-230 "Clock constraints on a type", FSpec
         // FR-154 "Unit bounds").
@@ -4451,41 +4427,6 @@ fn read_type_node(
         return Ok(vec![DomainPackageRecord::SequenceType(
             SequenceTypeRecord { key, items },
         )]);
-    }
-    if type_value.get("kind").and_then(Value::as_str) == Some("option") {
-        // FSpec FR-154: an option wraps one value type. Field presence remains
-        // a separate member property, and Option<Clock> is not a value type.
-        if !ctx.array_field("fields")?.is_empty()
-            || !ctx.array_field("operations")?.is_empty()
-            || !ctx.array_field("relationships")?.is_empty()
-            || !ctx.array_field("supertypes")?.is_empty()
-            || !ctx.array_field("constraints")?.is_empty()
-        {
-            return Err(ctx
-                .malformed(
-                    "an option type declares no fields, operations, relationships, supertypes, or constraints",
-                )
-                .into());
-        }
-        let inner = semantic
-            .and_then(|document| document.option_inner(node))
-            .or_else(|| type_value.get("inner").and_then(Value::as_str));
-        let Some(inner) = inner else {
-            return Err(ctx.malformed_in("inner", "missing or not a string").into());
-        };
-        let inner = read_value_type_ref(package, &ctx, inner, false).map_err(|mut refusal| {
-            // The option contract calls this member `inner`; keep native
-            // typeRef resolution errors anchored at that schema path.
-            if let ModelRefusalCause::IntakeMalformedDeclaration { member, .. } = &mut refusal.cause
-            {
-                *member = MemberPath::type_definition().name("inner");
-            }
-            refusal
-        })?;
-        return Ok(vec![DomainPackageRecord::OptionType(OptionTypeRecord {
-            key,
-            inner,
-        })]);
     }
     if type_value.get("kind").and_then(Value::as_str) == Some("map") {
         if !ctx.array_field("fields")?.is_empty()
@@ -4594,6 +4535,7 @@ fn read_type_node(
     if let Some(result) = binding_result {
         result?;
         records.extend(carried()?);
+        options::validate_members(reader, type_value, at)?;
         return Ok(records);
     }
     match construct_meaning.as_str() {
@@ -4718,64 +4660,8 @@ fn read_type_node(
     if construct_meaning.as_str() != meaning::VALUE_TYPE {
         records.extend(carried()?);
     }
+    options::validate_members(reader, type_value, at)?;
     Ok(records)
-}
-
-/// Uses FCD's option spelling accessors while the real document reader still
-/// has the original Semantic IR member. The resulting `FieldMemberRecord`
-/// keeps `typeRef` and `presence` independently; this check confirms that the
-/// IR projection and the source members name the same Option<T> spelling.
-fn validate_semantic_option_members(
-    document: &SemanticReadIndex,
-    type_value: &Value,
-    at: &str,
-) -> Result<(), ModelRefusal> {
-    let validate = |member: &Value, member_at: String| -> Result<(), ModelRefusal> {
-        let identity = member.get("identity").and_then(Value::as_str);
-        let Some(identity) = identity else {
-            return Ok(());
-        };
-        let Some(option) = document.member_options.get(identity) else {
-            return Ok(());
-        };
-        let type_ref = member.get("typeRef").and_then(Value::as_str);
-        let same_option = match option.spelling {
-            OptionSpelling::Type => {
-                type_ref.and_then(|type_ref| document.option_inner(type_ref))
-                    == Some(option.inner.as_str())
-            }
-            OptionSpelling::Presence => type_ref == Some(option.inner.as_str()),
-        };
-        if same_option {
-            Ok(())
-        } else {
-            Err(NodeCtx::new(member, member_at).malformed_in(
-                "typeRef",
-                "the semantic-IR option spelling disagrees with the member typeRef",
-            ))
-        }
-    };
-
-    if let Some(fields) = type_value.get("fields").and_then(Value::as_array) {
-        for (position, field) in fields.iter().enumerate() {
-            validate(field, format!("{at}.fields[{position}]"))?;
-        }
-    }
-    if let Some(operations) = type_value.get("operations").and_then(Value::as_array) {
-        for (operation_position, operation) in operations.iter().enumerate() {
-            if let Some(parameters) = operation.get("params").and_then(Value::as_array) {
-                for (parameter_position, parameter) in parameters.iter().enumerate() {
-                    validate(
-                        parameter,
-                        format!(
-                            "{at}.operations[{operation_position}].params[{parameter_position}]"
-                        ),
-                    )?;
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// What a domain package record names, for FR-103's frame-entry
@@ -5527,11 +5413,35 @@ pub(crate) fn refusal_node(refusal: &ModelRefusal) -> Option<&str> {
 /// FR-208. Other typed declaration refusals stay on the partial package so
 /// normalization can charge every source record before reporting them under
 /// FR-154.
-#[implements("FSpec-FR-208-AC-4", "FSpec-FR-208-AC-12", "FR-056-AC-5")]
+#[implements(
+    "FSpec-FR-208-AC-4",
+    "FSpec-FR-208-AC-12",
+    "FR-056-AC-5",
+    "FR-056-AC-2"
+)]
+#[implements("FSpec-FR-154-AC-41")]
 fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value) -> bool {
     match &refusal.cause {
         ModelRefusalCause::IntakeMissingDeclaration { .. }
         | ModelRefusalCause::ConflictingBinding { .. } => true,
+        ModelRefusalCause::IntakeMalformedDeclaration { node, .. }
+            if document
+                .get("types")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|definition| {
+                    definition.get("identity").and_then(Value::as_str) == Some(node)
+                        && definition.get("kind").and_then(Value::as_str) == Some("option")
+                }) =>
+        {
+            true
+        }
+        ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+            if *member == MemberPath::type_definition().name("abstract") =>
+        {
+            true
+        }
         ModelRefusalCause::UnsupportedDeclarationForm { what, .. }
             if what.ends_with(":supertypes") =>
         {
@@ -6000,10 +5910,8 @@ fn source_record_count(document: &Value) -> usize {
     count
 }
 
-/// [`read_records`]'s per-node reader over a document
-/// [`validate_with_semantic_ir`] has already accepted. Every shape the
-/// validator guarantees is still checked, so a dependency pin that stops
-/// guaranteeing one degrades to a refusal rather than a panic.
+/// The per-node reader without a stored index, used to exercise each neutral
+/// check independently of document construction.
 #[cfg(all(test, feature = "test-heavy"))]
 fn read_nodes(
     package_identity: &str,
@@ -6232,10 +6140,47 @@ fn read_nodes_partial(
     (records, refusals)
 }
 
+#[implements("FSpec-FR-208-AC-5", "FR-056-AC-5", "FSpec-FR-154-AC-41")]
+#[ix_trace_rs::string_edge]
+fn missing_reference(
+    node: &Value,
+    at: String,
+    reference: &str,
+    member: MemberPath,
+) -> ModelRefusal {
+    let identity = node
+        .get("identity")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    ModelRefusal {
+        code: Code::MissingDeclaration,
+        cause: ModelRefusalCause::IntakeMissingDeclaration {
+            node: identity.clone(),
+            reference: reference.to_owned(),
+            origin: node.get("origin").cloned().unwrap_or(Value::Null),
+            path: at
+                .trim_start_matches('$')
+                .replace(['.', '['], "/")
+                .replace(']', "")
+                .parse()
+                .expect("a generated JSON pointer is valid"),
+            member,
+        },
+        detail: format!("{at}: {reference:?} names no declaration of this domain package"),
+    }
+}
+
 /// FR-056-AC-5: package graph references name declarations present in the
 /// selected package. Keep each absent target at the authored reference member
 /// and retain the identity and origin of the declaration that wrote it.
-#[implements("FSpec-FR-208-AC-5", "FR-056-AC-5")]
+#[implements(
+    "FSpec-FR-208-AC-5",
+    "FSpec-FR-208-AC-8",
+    "FSpec-FR-208-AC-12",
+    "FR-056-AC-5"
+)]
+#[implements("FSpec-FR-154-AC-41")]
 fn unresolved_package_references(package_identity: &str, document: &Value) -> Vec<ModelRefusal> {
     fn identities<'a>(document: &'a Value, collection: &str) -> HashSet<&'a str> {
         document
@@ -6262,35 +6207,6 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
             })
             .filter_map(|node| node.get("identity").and_then(Value::as_str))
             .collect()
-    }
-
-    fn missing_reference(
-        node: &Value,
-        at: String,
-        reference: &str,
-        member: MemberPath,
-    ) -> ModelRefusal {
-        let identity = node
-            .get("identity")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        ModelRefusal {
-            code: Code::MissingDeclaration,
-            cause: ModelRefusalCause::IntakeMissingDeclaration {
-                node: identity.clone(),
-                reference: reference.to_owned(),
-                origin: node.get("origin").cloned().unwrap_or(Value::Null),
-                path: at
-                    .trim_start_matches('$')
-                    .replace(['.', '['], "/")
-                    .replace(']', "")
-                    .parse()
-                    .expect("a generated JSON pointer is valid"),
-                member,
-            },
-            detail: format!("{at}: {reference:?} names no declaration of this domain package"),
-        }
     }
 
     let dimensions = identities(document, "dimensions");
@@ -6419,12 +6335,31 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
         .enumerate()
     {
         let type_at = format!("$.types[{position}]");
+        // Option's own ordered admission owns its inner and forbidden members.
+        if type_value.get("kind").and_then(Value::as_str) == Some("option") {
+            continue;
+        }
         for (field, target_set) in [
             ("occurrenceField", &declarations),
             ("supertypes", &types),
             ("identityFields", &declarations),
         ] {
             if field == "supertypes" {
+                let construct = type_value.get("kind");
+                let construct_meaning = construct.and_then(|kind| {
+                    meanings.as_ref()?.get(&(
+                        kind.get("module")?.as_str()?.to_owned(),
+                        kind.get("name")?.as_str()?.to_owned(),
+                    ))
+                });
+                if construct_meaning.is_some_and(|value| {
+                    matches!(
+                        value.as_str(),
+                        meaning::NAMESPACE | meaning::PERSISTENCE_INTERFACE
+                    )
+                }) {
+                    continue;
+                }
                 for (member_position, member) in type_value
                     .get(field)
                     .and_then(Value::as_array)
@@ -7256,8 +7191,7 @@ mod tests {
             "identity": "ix://acme/orders/OptInt",
             "kind": "option",
             "inner": "ix://filament/native/Integer",
-            "fields": [], "operations": [], "relationships": [],
-            "supertypes": [], "constraints": []
+            "constraints": []
         }))
         .expect("an option over a native value is admitted by the FSL reader");
         assert_eq!(
@@ -7271,25 +7205,22 @@ mod tests {
         for malformed in [
             serde_json::json!({
                 "identity": "ix://acme/orders/OptInt", "kind": "option",
-                "fields": [], "operations": [], "relationships": [],
-                "supertypes": [], "constraints": []
+                "constraints": []
             }),
             serde_json::json!({
                 "identity": "ix://acme/orders/OptInt", "kind": "option",
-                "inner": null, "fields": [], "operations": [], "relationships": [],
-                "supertypes": [], "constraints": []
+                "inner": null, "constraints": []
             }),
             serde_json::json!({
                 "identity": "ix://acme/orders/OptInt", "kind": "option",
-                "inner": "ix://filament/native/Clock", "fields": [], "operations": [],
-                "relationships": [], "supertypes": [], "constraints": []
+                "inner": "ix://filament/native/Clock", "constraints": []
             }),
         ] {
             assert!(read(malformed).is_err());
         }
     }
 
-    fn option_wire_document(inner: Option<Value>) -> Value {
+    pub(super) fn option_wire_document(inner: Option<Value>) -> Value {
         let mut option_definition = serde_json::json!({});
         if let Some(inner) = inner {
             option_definition["inner"] = inner;
@@ -7559,10 +7490,8 @@ mod tests {
                     && matches!(
                         &refusal.cause,
                         ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
-                            if node == "ix://acme/optionals/Holder/read/value"
-                                && *member == MemberPath::type_definition()
-                                    .name("operations")
-                                    .index(0)
+                            if node == "ix://acme/optionals/Holder/read"
+                                && *member == MemberPath::new(MemberRoot::Operation)
                                     .name("params")
                                     .index(0)
                                     .name("presence")
@@ -7607,9 +7536,8 @@ mod tests {
             assert!(matches!(
                 &refusals[0].cause,
                 ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
-                    if *member == MemberPath::from_document_location(
-                        "$.types[1].operations[0].params[0]",
-                    ).name("presence")
+                    if *member == MemberPath::new(MemberRoot::Operation)
+                        .name("params").index(0).name("presence")
             ));
         }
     }
@@ -7672,6 +7600,32 @@ mod tests {
             "{refusals:?}"
         );
 
+        let mut invalid_shape =
+            option_wire_document(Some(serde_json::json!("ix://acme/optionals/Missing")));
+        invalid_shape["types"][0]["fields"] = serde_json::json!([wire_field(
+            "ix://acme/optionals/OptInt/value",
+            "value",
+            "ix://filament/native/Integer",
+        )]);
+        let refusals = read_records(
+            "acme/optionals",
+            &parse_document(invalid_shape.to_string().as_bytes()),
+        )
+        .expect_err("option shape is checked before inner resolution");
+        assert!(
+            refusals
+                .iter()
+                .any(|refusal| refusal.code == Code::InvalidModelBinding
+                    && refusal.detail.contains("an option type declares no fields")),
+            "{refusals:?}"
+        );
+        assert!(
+            refusals
+                .iter()
+                .any(|refusal| refusal.code == Code::MissingDeclaration),
+            "{refusals:?}"
+        );
+
         let mut invalid_presence =
             option_wire_document(Some(serde_json::json!("ix://filament/native/Integer")));
         invalid_presence["types"][1]["fields"][0]["presence"] = serde_json::json!("optional");
@@ -7690,6 +7644,58 @@ mod tests {
             }),
             "{refusals:?}"
         );
+    }
+
+    #[trace("FSpec-FR-154-AC-40", "FR-056-AC-65")]
+    #[test]
+    fn option_presence_aliases_refuse_only_double_option_single_members() {
+        for ordered in [false, true] {
+            for unique in [false, true] {
+                for operation in [false, true] {
+                    let mut document = option_wire_document(Some(serde_json::json!(
+                        "ix://filament/native/Integer"
+                    )));
+                    let member = if operation {
+                        &mut document["types"][1]["operations"][0]["params"][0]
+                    } else {
+                        &mut document["types"][1]["fields"][0]
+                    };
+                    member["typeRef"] = serde_json::json!("ix://acme/optionals/AliasOpt");
+                    member["multiplicity"] =
+                        serde_json::json!({"lower":1,"upper":1,"ordered":ordered,"unique":unique});
+                    read_records(
+                        "acme/optionals",
+                        &parse_document(document.to_string().as_bytes()),
+                    )
+                    .expect("required alias of Option is valid");
+                    let member = if operation {
+                        &mut document["types"][1]["operations"][0]["params"][0]
+                    } else {
+                        &mut document["types"][1]["fields"][0]
+                    };
+                    member["presence"] = serde_json::json!("optional");
+                    let refusals = read_records(
+                        "acme/optionals",
+                        &parse_document(document.to_string().as_bytes()),
+                    )
+                    .expect_err("a single optional Option refuses regardless of flags");
+                    assert!(refusals.iter().any(|r| matches!(&r.cause,
+                        ModelRefusalCause::IntakeMalformedDeclaration { member, .. } if member.to_string().ends_with("presence"))), "{refusals:?}");
+                    let member = if operation {
+                        &mut document["types"][1]["operations"][0]["params"][0]
+                    } else {
+                        &mut document["types"][1]["fields"][0]
+                    };
+                    member["multiplicity"] =
+                        serde_json::json!({"lower":0,"upper":3,"ordered":ordered,"unique":unique});
+                    read_records(
+                        "acme/optionals",
+                        &parse_document(document.to_string().as_bytes()),
+                    )
+                    .expect("an optional collection of Option values is valid");
+                }
+            }
+        }
     }
 
     /// FSpec FR-154-AC-33: package intake retains a tuple declaration and
@@ -7994,14 +8000,8 @@ mod tests {
         );
     }
 
-    // M5 (review of PR #200): `read_records` now runs `validate_with_semantic_ir`
-    // before it walks a single node, so a document meant to exercise this
-    // reader's own per-node checks below (a bare-string kind, FCD's own
-    // identity form) must itself be one `agent-ix-semantic-ir`'s schema layer
-    // accepts -- these helpers fill every member `semantic-ir.schema.json`
-    // requires at the document, type-definition and constructs-entry levels
-    // with schema-valid stand-ins, so the refusal each test asserts on is
-    // this reader's own, not the validator's completeness check firing first.
+    // Complete neutral fixtures isolate each semantic reader check. The
+    // adapter tests separately exercise byte validation and its diagnostics.
 
     fn wire_envelope(package_identity: &str, constructs: Value, types: Value) -> Value {
         serde_json::json!({
@@ -8178,7 +8178,7 @@ mod tests {
     /// at `TypeDefinition.target` and the node. Not covered: AC-26's `min`
     /// and `max` constraints giving `Level` a domain of quantities, which
     /// filament-exact cannot hold (it has no bounded quantity value type).
-    #[trace("TC-685")]
+    #[trace("TC-685", "FSpec-FR-154-AC-23", "FSpec-FR-154-AC-24")]
     #[test]
     fn admits_an_alias_of_a_unit_or_a_clock() {
         let alias = |name: &str, target: &str| {
@@ -8380,13 +8380,8 @@ mod tests {
         );
     }
 
-    /// M5: an `abstract` present but not a boolean is exactly the shape
-    /// `expect_bool` in `agent-ix-semantic-ir`'s own schema layer refuses
-    /// (`crates/semantic-ir/src/schema.rs`'s `type_definition`), so this
-    /// document never reaches `read_type_node`'s own hand-rolled `abstract`
-    /// check at all -- `validate_with_semantic_ir` refuses it first, naming
-    /// the validator's own diagnostic (its owning declaration, code and
-    /// message).
+    /// The neutral reader independently refuses a non-boolean `abstract`.
+    /// The adapter counterpart retains the real shared-validator diagnostic.
     #[trace("TC-145", "FR-056-AC-2")]
     #[test]
     fn refuses_a_non_boolean_abstract_via_the_semantic_ir_validator() {
@@ -8412,12 +8407,6 @@ mod tests {
         .to_string();
         let refusals =
             read_records("acme/orders", &parse_document(document.as_bytes())).unwrap_err();
-        // `Located::owner` (PR #200 review R2-2): the cause names the nearest
-        // declaration owning `/ir/types/0/abstract`, not the raw pointer
-        // (FR-056-AC-2: every reader diagnostic keeps its IR node). The
-        // validator's code and input path (FR-056, "Every diagnostic retains
-        // the actual input path") have no typed field, so they are checked in
-        // the detail.
         assert_eq!(refusals.len(), 1);
         assert_eq!(refusals[0].code, Code::InvalidModelBinding);
         assert_eq!(
@@ -8430,19 +8419,13 @@ mod tests {
             }
         );
         assert!(
-            refusals[0].detail.contains("/ir/types/0/abstract")
-                && refusals[0]
-                    .detail
-                    .contains("agent-ix.semantic-ir.SCHEMA_VIOLATION"),
+            refusals[0].detail.contains("abstract: not a boolean"),
             "{refusals:?}"
         );
     }
 
-    /// R2-2 (PR #200 review round 2): `validate_with_semantic_ir` used to
-    /// build one refusal from the *first* `Severity::Error` diagnostic and
-    /// silently drop every later one -- FR-056-AC-2 requires retaining
-    /// "every reader diagnostic". Two schema-invalid types, each with its
-    /// own non-boolean `abstract`, must both be named.
+    /// Both invalid types are located at neutral intake; the adapter tests
+    /// separately retain the shared reader's diagnostics and source order.
     #[trace("TC-145", "FR-056-AC-2")]
     #[test]
     fn refuses_every_semantic_ir_diagnostic_not_only_the_first() {
@@ -9374,6 +9357,8 @@ mod tests {
             "identity": format!("ix://acme/orders/Money/{name}"),
             "name": name,
             "typeRef": type_ref,
+            "origin": {"generated": {"generatorIdentity": format!("ix://acme/orders/Money/{name}"),
+                "generatorVersion": "1.0.0", "inputIdentities": []}},
             "presence": "required",
             "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false},
         })
@@ -10064,6 +10049,8 @@ mod tests {
     fn refuses_a_text_profile_on_a_string_member() {
         let field = serde_json::json!({
             "identity": "ix://acme/orders/Note/label",
+            "origin": {"generated": {"generatorIdentity": "ix://acme/orders/Note/label",
+                "generatorVersion": "1.0.0", "inputIdentities": []}},
             "typeRef": "ix://filament/native/String",
             "presence": "required",
             "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
@@ -10601,9 +10588,8 @@ mod tests {
         );
     }
 
-    /// FR-056 retains reader diagnostics before declaration admission.
-    /// Pinned FCD FR-144 rejects even a JCS-exact JSON number at an integer
-    /// constraint operand; this is not an FSL refinement criterion.
+    /// Neutral intake independently refuses JSON numbers at Integer operands;
+    /// the adapter counterpart retains the actual shared-reader diagnostic.
     #[trace("FR-056-AC-2", "FR-056-AC-16", "TC-911")]
     #[test]
     fn a_small_integer_json_number_bound_refuses_through_the_real_dispatch() {
@@ -10631,13 +10617,7 @@ mod tests {
                         .name("value"),
                 }
             );
-            // The validator's code and input path have no typed field.
-            assert!(refusals[0].detail.contains(&format!(
-                "/ir/types/0/constraints/{position}/operands/value"
-            )));
-            assert!(refusals[0]
-                .detail
-                .contains("agent-ix.semantic-ir.INVALID_OPERAND"));
+            assert!(refusals[0].detail.contains("canonical decimal string"));
         }
     }
 
@@ -11146,6 +11126,8 @@ mod tests {
     fn field_with_presence(presence: Option<Value>) -> Value {
         let mut field = serde_json::json!({
             "identity": "ix://acme/orders/Widget/code",
+            "origin": {"generated": {"generatorIdentity": "ix://acme/orders/Widget/code",
+                "generatorVersion": "1.0.0", "inputIdentities": []}},
             "name": "code",
             "typeRef": "ix://filament/native/Integer",
             "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false},

@@ -80,6 +80,7 @@ mod refinement_fixture;
 mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
+mod route_parity;
 mod shared_world_contract;
 mod stack_safe_analysis_request;
 mod stack_safe_operation_contract;

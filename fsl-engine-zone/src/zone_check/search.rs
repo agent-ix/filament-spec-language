@@ -39,7 +39,7 @@ use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
-use filament_exact::{Cancel, Integer, Meter, Rational};
+use filament_exact::{Cancel, Integer, Meter, Rational, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -48,7 +48,7 @@ use fsl_eval::simulation::model::{
     UndecidedReading,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
+    ExpansionLimit, ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -61,8 +61,10 @@ use fsl_replay_base::model_check::counterexample::{
     undefined_finding, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::model_check::outcome::AppliedReduction;
 use fsl_replay_base::model_check::outcome::ReductionCause;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use num_bigint::BigInt;
 
@@ -566,6 +568,15 @@ pub(super) enum Badness {
         fsl_eval::temporal::UndefinedCause,
         UndefinedLocus,
     ),
+    /// An undefined terminal predicate at uncovered entry valuations.
+    TerminalUndefined {
+        /// The declaration whose predicate has no value.
+        model: fsl_eval::simulation::model::TerminalModel,
+        /// Its original evaluation cause.
+        cause: fsl_eval::temporal::UndefinedCause,
+        /// Reachable entry valuations with no enabled future step.
+        zone: Dbm,
+    },
     /// The node holds deadlocked valuations at entry, within the zone.
     Deadlock(Dbm),
 }
@@ -608,6 +619,7 @@ impl From<DbmError> for Halt {
     "FR-239-AC-14",
     "FR-239-AC-15"
 )]
+#[implements("FR-235-AC-10")]
 pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
     cancel: &Cancel,
@@ -700,6 +712,7 @@ pub fn check_timed_model<S: Clone>(
                 Err(vacuity) => {
                     return Ok(ZoneCheckOutcome::Undecided {
                         cause: vacuity.into(),
+                        limit_reached: None,
                         non_zeno: None,
                         stats: ZoneStats::default(),
                     });
@@ -831,7 +844,13 @@ pub fn check_timed_model<S: Clone>(
     let combined = fold
         .finish()
         .map_err(|_| ZoneCheckRefusal::Fault("instance-fold"))?;
-    settle_plans(combined, total, request.obligation, symmetric)
+    settle_plans(
+        combined,
+        total,
+        request.obligation,
+        symmetric,
+        system.meter_limits(),
+    )
 }
 
 /// What an item's searches have charged against `max_symbolic_states`,
@@ -880,11 +899,13 @@ fn zone_end(cause: &ZoneStop) -> End {
 
 /// The item's outcome over its plans' ends, with the run's counts.
 #[implements("FR-239-AC-13")]
+#[implements("FR-235-AC-10")]
 fn settle_plans<S>(
     combined: Combined<PlanEnd>,
     stats: ZoneStats,
     obligation: ItemObligation<S>,
     symmetric: bool,
+    meter: ScalarLimits,
 ) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
     match combined {
         Combined::Refuted { outcome, .. }
@@ -899,6 +920,7 @@ fn settle_plans<S>(
                 stats,
             }),
             PlanEnd::Undecided { cause, non_zeno } => Ok(ZoneCheckOutcome::Undecided {
+                limit_reached: evaluation_limit(&cause, &meter),
                 cause,
                 non_zeno,
                 stats,
@@ -935,6 +957,22 @@ fn settle_plans<S>(
             })
         }
     }
+}
+
+/// Keep a denied evaluation counter's original configured allowance while
+/// the timed member's no-value result remains inconclusive.
+#[implements("FR-235-AC-10")]
+fn evaluation_limit(cause: &ZoneUndecided, meter: &ScalarLimits) -> Option<ReachedLimit> {
+    let ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop)) = cause else {
+        return None;
+    };
+    let Some(ExpansionLimit::EvaluationMeter(counter)) = stop.limit else {
+        return None;
+    };
+    Some(ReachedLimit {
+        limit: ModelCheckLimit::EvaluationMeter { counter },
+        value: meter_bound(meter, counter),
+    })
 }
 
 /// Whether `request`'s item admits no symmetry: the time-lock-freedom item,
@@ -2465,6 +2503,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         clippy::type_complexity,
         reason = "no deadlock, a deadlock at entry, or one only after a delay"
     )]
+    #[implements("FR-124-AC-10", "FR-124-AC-11", "FR-239-AC-17")]
     fn deadlock(&mut self, node: usize) -> Result<Option<Result<Badness, ()>>, Halt> {
         let state = self.nodes[node].state.clone();
         if !self.timed(self.timed.is_quiescent(&state))? {
@@ -2476,24 +2515,34 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         for zone in &mut enabling {
             zone.down();
         }
-        if enabling.is_empty() {
-            return Ok(match self.timed.system().terminal_class(&state, false) {
-                Ok(TerminalClass::Deadlocked) => {
-                    Some(Ok(Badness::Deadlock(self.nodes[node].zone.clone())))
-                }
-                Ok(_) => None,
-                Err(stop) => {
-                    return Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
-                        TimedStop::Expansion(stop),
-                    )));
-                }
-            });
-        }
         let zone = self.nodes[node].zone.clone();
         let uncovered = uncovered(&zone, &enabling)?;
         if uncovered.is_empty() {
             return Ok(None);
         }
+        let undefined = match self.timed.system().terminal_class(&state, false) {
+            Ok(TerminalClass::Deadlocked) => None,
+            Ok(TerminalClass::Undefined { model, cause }) => Some((model, cause)),
+            Ok(TerminalClass::Intended | TerminalClass::NotTerminal) => return Ok(None),
+            Ok(TerminalClass::Undecided { model }) => {
+                return Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
+                    TimedStop::Undecided(Box::new(UndecidedReading {
+                        site: fsl_eval::simulation::model::TimedSite::Terminal {
+                            model: model.identity().to_owned(),
+                        },
+                        object: None,
+                        cause: None,
+                        transition: None,
+                        location: self.timed.system().terminal_locus(&model),
+                    })),
+                )));
+            }
+            Err(stop) => {
+                return Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
+                    TimedStop::Expansion(stop),
+                )));
+            }
+        };
         // The node's entry valuations: those its real edge, or the initial
         // zero valuation, gives before time elapses.
         let entry = self.entry_zone(node)?;
@@ -2501,7 +2550,14 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             let mut witness = part.clone();
             intersect(&mut witness, &entry)?;
             if !witness.is_empty() {
-                return Ok(Some(Ok(Badness::Deadlock(witness))));
+                return Ok(Some(Ok(match undefined {
+                    Some((model, cause)) => Badness::TerminalUndefined {
+                        model,
+                        cause,
+                        zone: witness,
+                    },
+                    None => Badness::Deadlock(witness),
+                })));
             }
         }
         Ok(Some(Err(())))
@@ -2816,6 +2872,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     }
 
     /// FR-241: the counterexample through the real edges to `node`.
+    #[implements("FR-239-AC-17")]
     fn counterexample(
         &mut self,
         node: usize,
@@ -2839,6 +2896,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 cause,
                 locus,
             ),
+            Badness::TerminalUndefined { model, cause, zone } => Badness::TerminalUndefined {
+                model,
+                cause,
+                zone: self.renamed(&zone, &sigma)?,
+            },
             Badness::Deadlock(zone) => Badness::Deadlock(self.renamed(&zone, &sigma)?),
         };
         self.finite_counterexample((initial, stages, stutters), state, badness, escape, &sigma)
@@ -2848,6 +2910,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// its stages and its number of idle-tail stutters) to a violation at
     /// `state`, whose divergence test from the path's last zone is
     /// `escape`.
+    #[implements("FR-239-AC-17")]
     pub(super) fn finite_counterexample(
         &mut self,
         (initial, stages, stutters): (usize, Vec<super::concretise::Stage>, usize),
@@ -2865,7 +2928,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         // predecessors of each quiescent state the divergence test reached,
         // in its breadth-first order.
         let targets = match &badness {
-            Badness::Deadlock(zone) => vec![zone.clone()],
+            Badness::Deadlock(zone) | Badness::TerminalUndefined { zone, .. } => vec![zone.clone()],
             Badness::False(_) | Badness::Undefined(..) => {
                 let mut targets = Vec::with_capacity(escape.to_quiescent.len());
                 for path in &escape.to_quiescent {
@@ -2919,6 +2982,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             .filter(|(place, _)| self.timed.live(place, &state))
             .map(|(_, value)| value.clone())
             .collect();
+        let discrete_key = fsl_eval::simulation::StateKey::from_canonical_bytes(discrete_key);
         let (kind, over_binding, fairness) = match badness {
             Badness::False(instance) => (
                 CounterexampleKind::Formula,
@@ -2942,9 +3006,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                     CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site: UndefinedSite {
                             position: widen(concrete.prefix.len()),
-                            state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                                discrete_key,
-                            ),
+                            state_key: discrete_key,
                             locus,
                             transition,
                             time: Some(Box::new(TimedPoint {
@@ -2958,6 +3020,23 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                     fairness,
                 )
             }
+            Badness::TerminalUndefined { model, cause, .. } => (
+                CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
+                    site: UndefinedSite {
+                        position: widen(concrete.prefix.len()),
+                        state_key: discrete_key,
+                        locus: UndefinedLocus::Terminal(model),
+                        transition: None,
+                        time: Some(Box::new(TimedPoint {
+                            stamp: concrete.last_stamp.clone(),
+                            clocks: present,
+                        })),
+                    },
+                    cause,
+                }),
+                None,
+                Vec::new(),
+            ),
             Badness::Deadlock(_) => (CounterexampleKind::Deadlock, None, Vec::new()),
         };
         // A violation reached by idle-tail stutters is the terminal

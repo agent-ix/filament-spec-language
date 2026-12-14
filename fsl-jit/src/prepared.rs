@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
-    FamilyResult, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
+    FamilyResult, SessionLimits, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
 use filament_exact::{Cancel, Charge, ChargePoint, Integer, Meter, Outcome, Refusal, Value};
 use filament_semantic_value::call::InputRefusal;
@@ -106,6 +106,7 @@ impl<'a> CallableEntry<'a> {
     ///
     /// # Errors
     /// As [`PreparedEntries::call`].
+    #[implements("FR-294-AC-4")]
     pub fn call(
         &self,
         arguments: &[Value],
@@ -114,8 +115,17 @@ impl<'a> CallableEntry<'a> {
         run: &mut SuppliedRun,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.prepared
-            .call_metered(self.name, arguments, environment, meter, run, cancel)
+        self.prepared.call_metered(PreparedCall {
+            entry: self.name,
+            arguments,
+            environment,
+            limits: &CallLimits {
+                session: SessionLimits::default(),
+            },
+            meter,
+            run,
+            cancel,
+        })
     }
 }
 
@@ -146,7 +156,7 @@ fn refused_prepared<'p>(
 }
 
 impl Jit {
-    #[implements("FR-279-AC-6")]
+    #[implements("FR-279-AC-6", "FR-294-AC-3")]
     fn prepare_using<'p>(
         &self,
         package: &'p CheckedPackage,
@@ -364,6 +374,11 @@ impl Jit {
 }
 
 impl ExecutionBackend for Jit {
+    #[implements("FR-296-AC-6", "FR-279-AC-7")]
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = PreparedJit<'p>;
 
     fn prepare<'p>(
@@ -410,12 +425,11 @@ fn stopped(
     })
 }
 
-fn frame_occurrences(arguments: &[Value]) -> u64 {
+#[implements("NFR-130-AC-5")]
+fn frame_occurrences(arguments: &[Value]) -> Integer {
     arguments
         .iter()
         .fold(Integer::one(), |sum, value| sum.add(&value.occ()))
-        .to_u64()
-        .unwrap_or(u64::MAX)
 }
 
 impl PreparedEntries for PreparedJit<'_> {
@@ -423,20 +437,9 @@ impl PreparedEntries for PreparedJit<'_> {
         &self.unsupported
     }
 
+    #[implements("NFR-130-AC-4", "NFR-130-AC-5")]
     fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
-        let PreparedCall {
-            entry: function,
-            arguments,
-            environment,
-            limits: _,
-            meter,
-            run,
-            cancel,
-        } = request;
-        if let Some(cause) = cancel.cause() {
-            return Err(CallFailure::Cancelled(cause));
-        }
-        self.call_metered(function, arguments, environment, meter, run, cancel)
+        self.call_metered(request)
     }
 
     fn evaluate(
@@ -482,7 +485,9 @@ impl PreparedEntries for PreparedJit<'_> {
             };
             clause_arguments.push(value);
         }
-        let peak_live_occurrences = frame_occurrences(&clause_arguments);
+        let peak_live_occurrences = frame_occurrences(&clause_arguments)
+            .to_u64()
+            .unwrap_or(u64::MAX);
         let mut frame = EntryFrame::new(
             meter,
             &self.ops,
@@ -492,6 +497,7 @@ impl PreparedEntries for PreparedJit<'_> {
                 .as_ref()
                 .map(|observation| &observation.environment),
             peak_live_occurrences,
+            SessionLimits::default().live_occurrences,
         );
         let arguments = registers(compiled, &clause_arguments, &mut frame)?;
         let status = compiled.entry.call(&mut frame, &arguments);
@@ -546,7 +552,7 @@ impl PreparedEntries for PreparedJit<'_> {
         }
     }
 
-    #[implements("FR-279-AC-6")]
+    #[implements("FR-279-AC-6", "FR-294-AC-3")]
     fn evaluate_expression(
         &self,
         _expression: &filament_checked::model::expression::ExpressionRecord,
@@ -566,10 +572,15 @@ impl PreparedEntries for PreparedJit<'_> {
         {
             return Err(CallFailure::Unsupported(reason.clone()));
         }
-        Err(CallFailure::Fault(InternalFault::new(
-            "FR-568",
-            "jit-expression-entry-not-selected",
-        )))
+        Err(CallFailure::Unsupported(UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: UnsupportedCause::Untranslatable {
+                construct: UntranslatableConstruct::ExpressionForm(
+                    "standalone-expression-entry".into(),
+                ),
+                location: ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+            },
+        }))
     }
 }
 
@@ -638,15 +649,20 @@ impl<'p> PreparedJit<'p> {
     ///
     /// # Errors
     /// As [`PreparedEntries::call`].
-    pub fn call_metered(
-        &self,
-        function: &QualifiedName,
-        arguments: &[Value],
-        environment: &ObjectEnvironment,
-        meter: &mut Meter,
-        run: &mut SuppliedRun,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    #[implements("NFR-130-AC-4", "NFR-130-AC-5", "FR-294-AC-4")]
+    pub fn call_metered(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+        let PreparedCall {
+            entry: function,
+            arguments,
+            environment,
+            limits,
+            meter,
+            run,
+            cancel,
+        } = request;
+        if let Some(cause) = cancel.cause() {
+            return Err(CallFailure::Cancelled(cause));
+        }
         if let Some((_, reason)) = self.unsupported.iter().find(|(selection, _)| {
             selection.kind() == EntryKind::Function && selection.name() == Some(function)
         }) {
@@ -686,12 +702,28 @@ impl<'p> PreparedJit<'p> {
                 peak_live_occurrences: 0,
             });
         }
+        let live = match crate::kernel::admit_live_frame(
+            limits.session.held,
+            &initial_live_occurrences,
+            limits.session.live_occurrences,
+        ) {
+            Ok(live) => live,
+            Err(stop) => {
+                return stopped(
+                    Stop::Incomplete(stop),
+                    Some(compiled.site.clone()),
+                    limits.session.held,
+                    0,
+                )
+            }
+        };
         let mut frame = EntryFrame::new(
             meter,
             &self.ops,
             graph,
             Some(environment),
-            initial_live_occurrences,
+            live,
+            limits.session.live_occurrences,
         );
         let registers = registers(compiled, arguments, &mut frame)?;
         let status = compiled.entry.call(&mut frame, &registers);

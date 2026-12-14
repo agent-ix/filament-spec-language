@@ -622,9 +622,10 @@ fn fcd_member_path(pointer: &str) -> fsl_semantics::model::normalize::MemberPath
     fsl_semantics::model::normalize::MemberPath::from_document_location(&path)
 }
 
+#[implements("FR-056-AC-33", "FR-105-AC-21")]
 fn located_span(
     diagnostic: &agent_ix_semantic_ir::diag::Located,
-) -> (Option<String>, Option<fsl_foundation::source::LocatedSpan>) {
+) -> (Option<String>, Option<fsl_foundation::SourceCoordinates>) {
     let Some(source) = &diagnostic.locus else {
         return (None, None);
     };
@@ -632,44 +633,49 @@ fn located_span(
         .get("sourceIdentity")
         .and_then(agent_ix_semantic_ir::json::Json::as_str)
         .map(str::to_owned);
-    let span = match (
-        source
-            .get("startLine")
-            .and_then(agent_ix_semantic_ir::json::Json::as_i64),
-        source
-            .get("startColumn")
-            .and_then(agent_ix_semantic_ir::json::Json::as_i64),
-    ) {
-        (Some(line), Some(column)) if line >= 0 && column >= 0 => {
-            let position = fsl_foundation::source::Position {
-                byte: 0,
-                line: line as usize,
-                column: column as usize,
-            };
-            Some(fsl_foundation::source::LocatedSpan {
-                start: position,
-                end: position,
-            })
-        }
-        _ => None,
+    let coordinate = |name| {
+        let integer = source.get(name)?.as_i64()?;
+        let Ok(value) = u64::try_from(integer) else {
+            return None;
+        };
+        core::num::NonZeroU64::new(value)
     };
+    let point = |line, column| {
+        Some(fsl_foundation::SourcePoint {
+            line: coordinate(line)?,
+            column: coordinate(column)?,
+        })
+    };
+    let span = point("startLine", "startColumn").map(|start| {
+        fsl_foundation::SourceCoordinates {
+            start,
+            end: point("endLine", "endColumn").unwrap_or(start),
+        }
+    });
     (artifact, span)
 }
 
 #[implements(
     "FR-056-AC-19",
+    "FR-056-AC-5",
     "FR-056-AC-30",
     "FR-260-AC-6",
     "FR-512-AC-4",
     "FR-512-AC-7",
     "FR-710-AC-4"
 )]
+#[implements("FSpec-FR-154-AC-41")]
+#[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-65")]
 fn fcd_refusal(
     document: &agent_ix_semantic_ir::json::Json,
     diagnostic: &agent_ix_semantic_ir::diag::Located,
 ) -> ModelRefusal {
     use fsl_semantics::model::refusal::MemberPath;
 
+    let semantic = (diagnostic.code == agent_ix_semantic_ir::rules::CONSTRAINT_NOT_APPLICABLE)
+        .then(|| agent_ix_semantic_ir::rules::Document::read(document))
+        .flatten();
     let document = if diagnostic.pointer.starts_with("/ir/") {
         document.get("ir").unwrap_or(document)
     } else {
@@ -704,7 +710,13 @@ fn fcd_refusal(
         "agent-ix.semantic-ir.UNRESOLVED_DIMENSION_REF"
             | "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF"
             | "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
-    ) && !existing_redefinition;
+            | agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF
+            | agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF
+            | agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
+    ) || (diagnostic.code
+        == agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
+        && package_type_is_absent(document, &package, reference.as_deref()));
+    let unresolved_reference = unresolved_reference && !existing_redefinition;
 
     let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {
         // FR-056/FR-512 locate a repeated member at the declaration's
@@ -749,6 +761,30 @@ fn fcd_refusal(
                 member,
             },
         )
+    } else if semantic.as_ref().is_some_and(|semantic| {
+        value_at_tokens(document, &tokens)
+            .and_then(|constraint| constraint.get("appliesTo"))
+            .and_then(agent_ix_semantic_ir::json::Json::as_str)
+            .and_then(|subject| semantic.resolve(subject))
+            .is_some_and(|resolved| {
+                matches!(resolved,
+                agent_ix_semantic_ir::rules::Resolved::Node(node)
+                    if node.get("kind").and_then(agent_ix_semantic_ir::json::Json::as_str)
+                        == Some("option"))
+            })
+    }) {
+        let (artifact, span) = located_span(diagnostic);
+        (
+            fsl_foundation::Code::InvalidModelBinding,
+            ModelRefusalCause::IntakeMalformedDeclaration {
+                node: node.unwrap_or_else(|| diagnostic.owner.clone()),
+                artifact,
+                span,
+                member: member.name("appliesTo"),
+            },
+        )
+    } else if let Some(cause) = parameter_presence_cause(document, &tokens, diagnostic) {
+        (fsl_foundation::Code::InvalidModelBinding, cause)
     } else {
         let located = fcd_validation_refusal(std::slice::from_ref(diagnostic));
         (located.code, located.cause)
@@ -762,6 +798,73 @@ fn fcd_refusal(
             diagnostic.code, diagnostic.pointer, diagnostic.message
         ),
     }
+}
+
+/// A parameter presence failure belongs to its operation's authored locus.
+#[implements("FR-056-AC-65")]
+#[ix_trace_rs::string_edge]
+fn parameter_presence_cause(
+    document: &agent_ix_semantic_ir::json::Json,
+    tokens: &[String],
+    diagnostic: &agent_ix_semantic_ir::diag::Located,
+) -> Option<ModelRefusalCause> {
+    use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
+    let [types, _, operations, _, params, index, rest @ ..] = tokens else {
+        return None;
+    };
+    if types != "types" || operations != "operations" || params != "params" {
+        return None;
+    }
+    let parameter = value_at_tokens(document, &tokens[..6])?;
+    parameter.as_object()?;
+    // A container pointer may name an earlier binding defect. Presence is
+    // interpreted only after the parameter's binding prerequisites exist.
+    let at_presence = matches!(rest, [presence] if presence == "presence")
+        || (rest.is_empty()
+            && parameter.get("presence").is_none()
+            && ["identity", "name", "typeRef"]
+                .iter()
+                .all(|member| parameter.get(member).is_some()));
+    if !at_presence {
+        return None;
+    }
+    let operation = value_at_tokens(document, &tokens[..4])?;
+    let mut located = diagnostic.clone();
+    located.locus = operation
+        .get("origin")
+        .and_then(|origin| origin.get("source"))
+        .cloned();
+    let (artifact, span) = located_span(&located);
+    Some(ModelRefusalCause::IntakeMalformedDeclaration {
+        node: operation.get("identity")?.as_str()?.to_owned(),
+        artifact,
+        span,
+        member: MemberPath::new(MemberRoot::Operation)
+            .name("params")
+            .index(index.parse::<usize>().ok()?)
+            .name("presence"),
+    })
+}
+
+#[implements("FR-056-AC-5", "FR-056-AC-19")]
+#[ix_trace_rs::string_edge]
+fn package_type_is_absent(
+    document: &agent_ix_semantic_ir::json::Json,
+    package: &str,
+    reference: Option<&str>,
+) -> bool {
+    use agent_ix_semantic_ir::json::Json;
+    let Some(reference) = reference.filter(|reference| {
+        fsl_semantics::model::intake::type_identity_segment(package, reference).is_some()
+    }) else {
+        return false;
+    };
+    let Some(types) = document.get("types").and_then(Json::as_array) else {
+        return false;
+    };
+    !types
+        .iter()
+        .any(|node| node.get("identity").and_then(Json::as_str) == Some(reference))
 }
 
 #[implements("FR-710-AC-4")]

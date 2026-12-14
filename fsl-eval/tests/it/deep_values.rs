@@ -193,7 +193,8 @@ pub(super) fn no_std_recursive_count_on_small_stack() -> Result<Evaluation, Call
             &mut meter,
             &mut run,
             &cancel,
-        )?;
+        )
+        .map(|executed| executed.evaluation)?;
         assert_completed_with(&evaluation.outcome, DEPTH as i64);
         Ok(evaluation)
     })

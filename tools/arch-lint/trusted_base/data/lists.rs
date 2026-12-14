@@ -232,6 +232,9 @@ pub(super) const B15_TYPE_ITEMS: &[&str] = &[
 ];
 
 pub(super) const B12: &[&str] = &[
+    "fsl_replay_base::proof_result::subject_universes::bind_universes",
+    "fsl_replay_base::proof_result::subject_universes::check_universes",
+    "fsl_replay_base::proof_result::subject_universes::unique_source_population",
     "fsl_replay_certificate_check::not_digitisable::digital_closed_constraint",
     "fsl_replay_base::model_check::counterexample::UndefinedEvaluation::of_contract",
     "fsl_replay_base::model_check::hyper_counterexample::HyperUndefined::of_closed",
@@ -321,6 +324,14 @@ pub(super) const SUBJECT_ROUTES: &[&str] = &[
 ];
 
 pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
+    (
+        "fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_claim_bound",
+        &["R-13"],
+    ),
+    (
+        "fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_counterpart_of",
+        &["R-13"],
+    ),
     (
         "fsl_replay_certificate_check::probability_certificate::subject::ProbabilityCheckSubject::on_each_outcome",
         &["R-14", "R-21"],
@@ -580,6 +591,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    (
+        "fsl_replay_certificate_check::certificate::task_product::replay::TaskProductTraceReplayRefusal::code",
+        "C-4",
+    ),
     (
         "fsl_replay_certificate_check::probability_certificate::witness::ProbabilitySubsystemCertificate::from_canonical_bytes",
         "C-2",

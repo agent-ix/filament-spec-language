@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-178 (ADR-023 PA-2 to PA-5; ADR-011 §6.1 layer 5): the projected product
 //! of a projection-aligned universal hyperproperty (HP-6), which
-//! `fsl-analyze`'s EN-1 explores with the same breadth-first engine as the
+//! `fsl-engine-explicit`'s EN-1 explores with the same breadth-first engine as the
 //! self-composition product (ADR-018 LA-2).
 //!
 //! A product state is the tuple of the components' model states with the

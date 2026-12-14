@@ -423,3 +423,53 @@ fn every_delegated_cause_variant_has_an_arm_in_its_message_writer() {
         assert!(missing.is_empty(), "{helper} has no arm for {missing:?}");
     }
 }
+
+/// FR-185-AC-2, FR-218-AC-23: a refused weight, precondition read and join
+/// name the parameter, the precondition and the join fault in the author's
+/// words, never as the `Debug` text of the refusal's fields.
+#[trace("FR-185-AC-2", "FR-218-AC-23")]
+#[test]
+fn probabilistic_and_join_messages_carry_no_debug_text() {
+    use fsl_semantics::check::{JoinFault, PreconditionSite, ProbabilisticCause, WeightOwner};
+    let refusal = |cause| SemanticCheckRefusal {
+        location: Location::root(Origin::Expression),
+        cause: Box::new(cause),
+    };
+    let span = Span { start: 0, end: 1 };
+    let messages = [
+        check_message(&[refusal(CheckCause::Probabilistic(Box::new(
+            ProbabilisticCause::InvalidWeight {
+                owner: WeightOwner::Parameter {
+                    operation: "Server::attempt".to_owned(),
+                    parameter: "d".to_owned(),
+                },
+                span,
+            },
+        )))]),
+        check_message(&[refusal(CheckCause::Probabilistic(Box::new(
+            ProbabilisticCause::RandomReadInPrecondition {
+                operation: "Server::attempt".to_owned(),
+                parameter: "d".to_owned(),
+                precondition: PreconditionSite::Clause("Ready".to_owned()),
+            },
+        )))]),
+        check_message(&[refusal(CheckCause::ProtocolAnchor(Edge::new(
+            ProtocolAnchorCause::JoinList {
+                parallel: "Fanout".to_owned(),
+                fault: JoinFault::QuorumAboveLabels { labels: 2 },
+                span,
+            },
+        )))]),
+    ];
+    let expected = [
+        "`Server::attempt(d)` has a weight that is not a positive exact rational",
+        "precondition `Ready` of `Server::attempt` reads its random parameter `d`",
+        "the join of `Fanout` is unsound: its quorum is above its 2 labels",
+    ];
+    for (message, expected) in messages.iter().zip(expected) {
+        assert!(message.contains(expected), "{message}");
+        for leak in ["Parameter {", "Clause(", "QuorumAboveLabels", "\"Ready\""] {
+            assert!(!message.contains(leak), "{message}");
+        }
+    }
+}

@@ -93,7 +93,8 @@ pub(super) fn run_selected_bytes(
         bytes,
         fsl_foundation::wire_format::WireFormat::CompileRequest,
     )?;
-    let _: wire::CompileRequest = super::request(&compile)?;
+    let _: wire::CompileRequest = super::request(&compile)
+        .map_err(|cause| super::request_shape::export_reader_refusal(selection, cause))?;
     Err(RunCause::ClauseRequest {
         member: "/request".to_owned(),
         reason: "expected an object".to_owned(),
@@ -164,7 +165,10 @@ fn run_document(
     if let Some(program) = package_program {
         let package_request_bytes =
             request_without_export(bytes, fsl_foundation::wire_format::WireFormat::RunRequest)?;
-        let package_request: wire::Request = super::request(&package_request_bytes)?;
+        let package_request: wire::Request =
+            super::request(&package_request_bytes).map_err(|cause| {
+                super::request_shape::export_reader_refusal(ExportSelection::Ordinary, cause)
+            })?;
         super::package_run::validate_request(&package_request)?;
         let Some(package) = package_request.package.as_ref() else {
             return Err(RunCause::ExportRequest {
@@ -228,7 +232,9 @@ fn run_document(
         bytes,
         fsl_foundation::wire_format::WireFormat::CompileRequest,
     )?;
-    let compile: wire::CompileRequest = super::request(&compile)?;
+    let compile: wire::CompileRequest = super::request(&compile).map_err(|cause| {
+        super::request_shape::export_reader_refusal(ExportSelection::Ordinary, cause)
+    })?;
     let mapped = compile_and_map(directory, &compile, &request, limits, overrides)?;
     finish(&request, &mapped.0, &mapped.1, output.as_deref())
 }
@@ -698,8 +704,10 @@ fn admission_cause(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             cause: None,
             pointer: None,
             message: format!(
-                "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-                failure.stage, failure.requested, failure.consumed
+                "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
+                fsl_package::refusal_text::package_read_stage_text(failure.stage),
+                failure.requested,
+                failure.consumed
             ),
         };
     }

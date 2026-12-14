@@ -16,7 +16,7 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use ix_trace_rs::implements;
 
 /// What assembly takes: what the earlier stages left for the graph.
-pub(in crate::check) struct Input {
+pub(in crate::check) struct Input<'a> {
     pub(in crate::check) remaining: Remaining<()>,
     pub(in crate::check) environment: Environment<ClaimScope>,
     pub(in crate::check) spans: Spans,
@@ -27,16 +27,18 @@ pub(in crate::check) struct Input {
     pub(in crate::check) time_sources: AnchoredTimeSources,
     pub(in crate::check) recorded: RecordedStage,
     /// The refusals kept on the unit.
-    pub(in crate::check) unit_refusals: Vec<SemanticCheckRefusal>,
+    pub(in crate::check) unit_refusals: &'a [SemanticCheckRefusal],
 }
 
-/// Build the checked graph and check it. The protocol refusals move onto it.
+/// Build the checked graph and check it. The protocol refusals move onto it;
+/// the caller attaches the borrowed unit refusals after assembly succeeds.
 ///
 /// # Errors
 ///
 /// The refusals of the first step that refuses.
+#[implements("FR-093-CON-2", "FR-503-AC-8")]
 pub(in crate::check) fn assemble(
-    input: Input,
+    input: Input<'_>,
     run: &CheckRun<'_>,
     protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
 ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
@@ -146,8 +148,7 @@ pub(in crate::check) fn assemble(
         .iter()
         .map(|protocol| protocol.name.name.clone())
         .collect();
-    // FR-400: the checked graph is built here, once. `finish_step_relations`
-    // below binds its step relations and what goes with them.
+    // FR-400: finish_step_relations binds relations on this one checked graph.
     let checked = filament_checked::construct::checked_graph(
         filament_checked::construct::graph_identity(),
         filament_checked::construct::CheckedGraphParts {
@@ -261,6 +262,7 @@ pub(in crate::check) fn assemble(
         operation_effects: environment.operation_effects,
         operation_bodies: environment.operation_bodies,
         model_roots: roots.model_roots,
+        model_correspondence_keys: Vec::new(),
         model_root_locations: roots.model_root_locations,
         header_layers: environment.header_layers,
         assurance_profile_selected,
@@ -269,6 +271,7 @@ pub(in crate::check) fn assemble(
         extension_selections: environment.extension_selections,
         extension_definitions: environment.extension_definitions,
         time_sources,
+        time_source_root_keys: Vec::new(),
         time_units: claims.time_units,
         state_clause_facts: std::sync::Arc::new(records.state_clause_facts),
         operation_clause_facts: std::sync::Arc::new(clauses.operation_clause_facts),
@@ -294,7 +297,7 @@ pub(in crate::check) fn assemble(
         protocol_facts,
         protocol_order,
         protocol_refusals: std::sync::Arc::new(std::mem::take(protocol_check_refusals)),
-        unit_refusals: std::sync::Arc::new(unit_refusals),
+        unit_refusals: std::sync::Arc::new(Vec::new()),
         unit_refusal_region: None,
         temporal_clause_facts: std::sync::Arc::new(records.temporal_clause_facts),
         hyper_clause_facts: std::sync::Arc::new(records.hyper_clause_facts),
@@ -332,7 +335,39 @@ pub(in crate::check) fn assemble(
         run,
         &mut budget.contract_meter,
     )?;
-    Ok(graph)
+    Ok(retain_emission_keys(graph))
+}
+
+/// Retain correspondence and declared timed-root keys after graph-wide checks.
+#[implements("FR-093-CON-2")]
+fn retain_emission_keys(mut graph: SourceCheckedGraph) -> SourceCheckedGraph {
+    // Keep formation failures on the checked owner too: emission reports
+    // them at the node's position, after its preceding checks and charges.
+    graph.model_correspondence_keys = graph
+        .checked
+        .model_selections()
+        .iter()
+        .map(|selection| {
+            crate::value::node_path::model_correspondence_path(&selection.identity).and_then(
+                |path| crate::value::node_path::node_key(graph.checked.package_name(), path, 0),
+            )
+        })
+        .collect();
+    graph.time_source_root_keys = graph
+        .time_sources
+        .iter()
+        .enumerate()
+        .map(|(index, source)| {
+            let ordinal = graph.time_sources[..index]
+                .iter()
+                .filter(|earlier| earlier.model == source.model)
+                .count() as u64;
+            crate::value::node_path::timed_root_path(&source.model).and_then(|path| {
+                crate::value::node_path::node_key(graph.checked.package_name(), path, ordinal)
+            })
+        })
+        .collect();
+    graph
 }
 
 /// The checked function of each draft lowering gave an identity, in

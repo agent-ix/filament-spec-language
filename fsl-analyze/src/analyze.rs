@@ -158,7 +158,9 @@ pub use items::{
     ModelItem, ProtocolItem, ProtocolReplayFn, RefinementReplayFn, TimedItem, TimedRefinementItem,
 };
 pub use operation_contract_item::contract_item;
-pub(crate) use operation_contract_item::{package_simulation_item, package_step_relation_item};
+pub(crate) use operation_contract_item::{
+    package_contract_item, package_simulation_item, package_step_relation_item,
+};
 pub use simulation_item::{SimulationItem, SimulationMode, SimulationSelection};
 #[cfg(feature = "test-support")]
 pub use state_graph_item::AlterEvidence;
@@ -2044,6 +2046,12 @@ fn retention_invariant_document(operation: Operation, message: String) -> Outcom
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// Independent concrete task replay retained its original native refusal.
+    #[error(transparent)]
+    TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
+    /// Automatic task counterexample readmission refused its native wire.
+    #[error(transparent)]
+    TaskCounterexampleWire(Box<fsl_replay::TemporalCounterexampleReadRefusal>),
     /// The originating request's output owner refused provider query, model,
     /// or result preparation; preserve the original funding fields.
     #[error("external provider output admission refused: {0:?}")]
@@ -2255,8 +2263,8 @@ pub enum AnalyzeRefusal {
     /// The host refused memory the package reader had admitted; this says
     /// nothing about the package.
     #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
+        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
+        fsl_package::refusal_text::package_read_stage_text(.0.stage),
         .0.requested,
         .0.consumed
     )]
@@ -2489,8 +2497,31 @@ impl AnalyzeRefusal {
     #[implements("FR-110-AC-16")]
     #[implements("FSpec-FR-520-AC-11")]
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-237-AC-16")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
+            Self::TaskReplay(error) => {
+                let code = fsl_replay::outcome::TaskProductTraceReplayRefusal::code(error);
+                let mut detail = serde_json::Map::new();
+                match error.as_ref() {
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed } => {
+                        detail.insert("pointer".to_owned(), serde_json::json!(pointer));
+                        detail.insert("supplied".to_owned(), serde_json::json!(supplied));
+                        detail.insert("recomputed".to_owned(), serde_json::json!(recomputed));
+                    }
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer } => {
+                        detail.insert("pointer".to_owned(), serde_json::json!(pointer));
+                    }
+                    _ => {}
+                }
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string()).with_details(Some(detail))])
+            }
+            Self::TaskCounterexampleWire(error) => {
+                let code = fsl_foundation::Code::InvalidRuntimeInput;
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string())])
+            }
             Self::ProtocolComparison(refusal) => {
                 let native = OutcomeDocument::from_replay_refusal(refusal);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
@@ -3217,6 +3248,9 @@ pub enum Payload {
         candidate: BackendId,
         /// The modes its manifest advertises for the kind.
         modes: Vec<Mode>,
+        /// The checker's typed requires-bound, unchanged, when a protocol item refused
+        /// it (FR-215-AC-6); absent for every other refusal.
+        bound: Option<Box<fsl_eval::simulation::RequiresBound>>,
     },
     /// The symbolic protocol capacities that need caller bindings.
     UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
@@ -3277,6 +3311,7 @@ impl Payload {
                 kind,
                 candidate,
                 modes,
+                ..
             } => vec![
                 ("kind", json!(capability_wire(*kind))),
                 ("candidate", json!(candidate.as_str())),
@@ -3556,6 +3591,10 @@ impl EngineReport {
 
 /// The FR-281 "Engine refusals" table's rows.
 pub(crate) enum Refusal {
+    /// Original independent task replay failure, retained through readmission.
+    TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
+    /// Original typed task counterexample wire refusal.
+    TaskCounterexampleWire(Box<fsl_replay::TemporalCounterexampleReadRefusal>),
     /// Transport an actual replay byte materialization failure without a terminal stand-in.
     ReplayMaterialization(Box<fsl_replay::ReplayRefusal>),
     /// Canonical identity resource refusal, preserved through provider settlement.
@@ -3621,6 +3660,9 @@ pub(crate) enum Refusal {
     ),
     /// An unbounded extent: `unsupported` with `unbounded-extent`.
     RequiresBound,
+    /// A protocol item's requires-bound refusal with the checker's typed value:
+    /// `unsupported` with `unbounded-extent`, the value kept in the payload.
+    ProtocolRequiresBound(Box<fsl_eval::simulation::RequiresBound>),
     /// A protocol subject whose symbolic capacities are unbound.
     UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
     /// An operation-contract extent whose bound availability is request data.
@@ -3662,6 +3704,11 @@ pub(crate) enum Refusal {
     /// provider item could not be emitted, so no request was sent (FSpec
     /// FR-331-AC-33).
     NotEmitted,
+    /// FR-621: the item needs a package emission the emitter refused with
+    /// its own typed catalog cause (a missing temporal clock selection), so
+    /// the item settles the unavailable-graph disposition carrying that
+    /// original refusal.
+    UnavailableEmission(Box<fsl_package_base::EmitRefusal>),
 }
 
 impl Refusal {
@@ -6096,6 +6143,7 @@ enum Overlay {
 #[implements("FSpec-FR-331-AC-87")]
 #[implements("FR-531-AC-30")]
 #[implements("FR-621-AC-42")]
+#[implements("FR-237-AC-16")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -6573,6 +6621,8 @@ fn settle(
                 Refusal::ReferenceOutput(error) => {
                     settle_reference_output_error(index, backend, error)
                 }
+                Refusal::TaskReplay(error) => return Err(AnalyzeRefusal::TaskReplay(error)),
+                Refusal::TaskCounterexampleWire(error) => return Err(AnalyzeRefusal::TaskCounterexampleWire(error)),
                 Refusal::ReplayMaterialization(original) => {
                     return Err(AnalyzeRefusal::ReplayMaterialization(original))
                 }
@@ -6728,6 +6778,15 @@ fn settle(
                         None,
                     )
                 }
+                Refusal::UnavailableEmission(refusal) => record(
+                    terminal_by(|| {
+                        document::unavailable_graph_terminal(
+                            index,
+                            &GraphUnavailable::EmitRefused(refusal),
+                        )
+                    }),
+                    None,
+                ),
                 Refusal::NotEmitted => {
                     let diagnostic = DispositionDiagnostic {
                         code: CatalogCode::new(
@@ -6770,6 +6829,18 @@ fn settle(
                     },
                     backend,
                 ),
+                Refusal::ProtocolRequiresBound(bound) => {
+                    let diagnostic = DispositionDiagnostic {
+                        code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
+                        payload: Payload::Unbounded {
+                            kind,
+                            candidate: backend.clone(),
+                            modes: engine.modes(kind),
+                            bound: Some(bound),
+                        },
+                    };
+                    disposed(DispositionKind::Unsupported, diagnostic, backend)
+                }
                 Refusal::RequiresBound
                 | Refusal::OperationContractRequiresBound {
                     finite_bound_available: false,
@@ -6780,6 +6851,7 @@ fn settle(
                             kind,
                             candidate: backend.clone(),
                             modes: engine.modes(kind),
+                            bound: None,
                         },
                     };
                     disposed(DispositionKind::Unsupported, diagnostic, backend)

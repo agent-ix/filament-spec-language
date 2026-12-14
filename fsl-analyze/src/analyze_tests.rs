@@ -42,6 +42,7 @@ mod tests {
 
         let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
         let binding = SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &packages,
             snapshots: &snapshots,
             initial: Vec::new(),
@@ -2076,6 +2077,61 @@ mod tests {
         assert_eq!(detail["backend"], "provider-x");
     }
 
+    /// FR-215-AC-6: a protocol item's requires-bound refusal settles
+    /// `unsupported` with `unbounded-extent` and keeps the checker's typed
+    /// `RequiresBound`, its capacities and domains unchanged, in the payload.
+    #[trace("TC-660", "FR-215-AC-6")]
+    #[test]
+    fn a_protocol_requires_bound_keeps_the_typed_value_in_the_record() {
+        use fsl_eval::simulation::protocol::UnboundCapacity;
+        use fsl_eval::simulation::RequiresBound;
+
+        let bound = RequiresBound {
+            domains: None,
+            capacities: vec![UnboundCapacity {
+                name: "Bound".to_owned(),
+                channels: vec!["Flow::Release".to_owned()],
+            }],
+            clock_references: Vec::new(),
+        };
+        let mut output_admission =
+            output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
+        let mut engines = Engines::default();
+        engines
+            .with(engine("test-a", Capability::OperationContract))
+            .expect("first");
+        let expected = bound.clone();
+        let refused = move || {
+            items::protocol_refusal(crate::model_check::ModelCheckRefusal::RequiresBound(
+                expected.clone(),
+            ))
+        };
+        let records = analyze_items(
+            &engines,
+            vec![refusing(refused)],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
+        let settled = disposed(&records);
+        assert_eq!(settled.kind, DispositionKind::Unsupported);
+        let diagnostic = settled.diagnostic.as_ref().expect("a diagnostic");
+        assert_eq!(
+            diagnostic.code.to_string(),
+            "unsupported_projection/unbounded-extent"
+        );
+        assert_eq!(
+            diagnostic.payload,
+            Payload::Unbounded {
+                kind: Capability::OperationContract,
+                candidate: BackendId::new("test-a"),
+                modes: vec![Mode::Bounded],
+                bound: Some(Box::new(bound)),
+            }
+        );
+    }
+
     /// FR-281-AC-11: each engine refusal row settles its record naming the
     /// engine; an unbounded extent carries FSpec FR-272's payload (kind,
     /// candidate, advertised modes).
@@ -2114,6 +2170,7 @@ mod tests {
                 kind: Capability::OperationContract,
                 candidate: BackendId::new("test-a"),
                 modes: vec![Mode::Bounded],
+                bound: None,
             }
         );
 
@@ -2447,6 +2504,7 @@ mod tests {
                         read: None,
                     },
                     binding: fsl_replay::SubjectBinding {
+                        universe_selectors: Vec::new(),
                         packages: &packages,
                         snapshots: &snapshots,
                         initial: Vec::new(),

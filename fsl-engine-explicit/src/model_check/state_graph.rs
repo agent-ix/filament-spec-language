@@ -19,7 +19,7 @@
 //!    cannot change it.
 //!
 //! A `Witnessed` or `Holds` outcome carries the run's FR-169 certificate,
-//! which `fsl-replay`'s `check_state_graph` checks. The settlement of the
+//! which `fsl-replay-certificate-check`'s `check_state_graph` checks. The settlement of the
 //! outcomes (FR-169) and the replay of the evidence (FR-170) are not part of
 //! this module.
 

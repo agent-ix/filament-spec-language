@@ -275,7 +275,7 @@ impl Default for DependencyLimits {
     }
 }
 
-/// The limits value [`package`] takes (FR-275, FR-277): E4's ceiling on the
+/// The limits value `package` takes (FR-275, FR-277): E4's ceiling on the
 /// canonical bytes one emission writes, `emit.output_bytes` (FR-264
 /// Behavior 5). This outer configuration states the published default.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

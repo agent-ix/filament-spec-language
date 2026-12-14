@@ -1121,9 +1121,12 @@ fn strict_projection_refusal(
             ))
         }
         fsl_package::BareSelectionFailure::FunctionResultType { function, .. } => {
-            ReplayRefusal::PackageEvidence(Box::new(fsl_replay_spine::spine::RunRefusal::UnsupportedResult {
-                function,
-            }))
+            ReplayRefusal::PackageEvidence(Box::new(
+                fsl_replay_spine::spine::RunRefusal::UnsupportedResult {
+                    function,
+                    reason: fsl_replay_spine::spine::UnsupportedResultReason::PackageResultType,
+                },
+            ))
         }
         fsl_package::BareSelectionFailure::Slot(failure) => match failure {
             fsl_package::SlotSelectionFailure::Fault(fault) => ReplayRefusal::Fault(fault),

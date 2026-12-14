@@ -386,6 +386,17 @@ fn replay_limits() -> Vec<(fsl_foundation::Setting, u64)> {
 /// `fsl analyze` of the replay-mode `items` of `Flow` in `protocol` over
 /// `recording`, supplied as `entry` among the litmus snapshots.
 fn replay_with(name: &str, protocol: &str, recording: &Value, entry: Value, items: Value) -> Run {
+    replay_with_input(name, protocol, recording, entry, items, false)
+}
+
+fn replay_with_input(
+    name: &str,
+    protocol: &str,
+    recording: &Value,
+    entry: Value,
+    items: Value,
+    package: bool,
+) -> Run {
     let ws = Workspace::new(name);
     let execution_instance = serde_json::to_value(workflow_key()).expect("typed workflow key");
     let recording = recording.clone();
@@ -422,14 +433,16 @@ fn replay_with(name: &str, protocol: &str, recording: &Value, entry: Value, item
         }
     }
     let snapshots = crate::litmus::Documents::new().snapshots.len();
-    analyze_under(
-        &litmus_request(
-            &ws,
-            protocol,
-            json!({"items": items, "documents": documents_with(snapshots, entry)}),
-        ),
-        &replay_limits(),
-    )
+    let path = litmus_request(
+        &ws,
+        protocol,
+        json!({"items": items, "documents": documents_with(snapshots, entry)}),
+    );
+    if package {
+        crate::package_protocol_forms::package_without_sources(&ws, &path)
+    } else {
+        analyze_under(&path, &replay_limits())
+    }
 }
 
 /// `fsl analyze` of one replay-mode `global-conformance` item of `Flow` in
@@ -2349,7 +2362,7 @@ fn predicate_join_protocol(name: &str, body: &str, outstanding: &str) -> String 
 /// `unexpected`, since the join was not reached when `Placed` was observed;
 /// incrementally the second recording gives `Placed` `pending` then
 /// `violated`.
-#[trace("TC-2531", "FR-895-AC-30")]
+#[trace("TC-2531", "FR-895-AC-30", "FR-895-AC-36")]
 #[test]
 fn a_predicate_join_is_reached_when_its_function_holds_over_the_finished_branches() {
     let left = || branch_event("left", "Left", "L");
@@ -2360,6 +2373,33 @@ fn a_predicate_join_is_reached_when_its_function_holds_over_the_finished_branche
     assert_enabled(&both, &parallel_recording(accepted.clone()), PLACED, 2);
     let item = parallel_incremental("replay-predicate-both-accepted", &both, &accepted);
     assert_prefix_verdicts(&item, PLACED, &[None, None, Some("satisfied")]);
+    let completed = crate::recording_fixture::complete_litmus_origin_document(
+        open_parallel(&accepted),
+        &both,
+        "Flow",
+        "cores",
+        "core",
+        serde_json::to_value(workflow_key()).unwrap(),
+        &[],
+    )
+    .expect("actual native prefix covers both branches and the following send");
+    for assessment in ["batch", "incremental"] {
+        let run = |package| {
+            replay_with_input(
+                &format!("replay-predicate-package-{assessment}-{package}"),
+                &both,
+                &completed,
+                json!({"file":"recording.json", "identity":recording_identity()}),
+                assessed_item(assessment),
+                package,
+            )
+        };
+        let (source, package) = (run(false).item(0), run(true).item(0));
+        assert_eq!(package["record"], source["record"]);
+        assert_ne!(label(&package), "declined", "{package}");
+        assert_eq!(package["obligations"], source["obligations"]);
+        assert_eq!(package.get("prefixes"), source.get("prefixes"));
+    }
     let violated = json!([left(), placed(), right()]);
     assert_unexpected(&both, &parallel_recording(violated.clone()), PLACED, 1);
     let item = parallel_incremental_uncovered("replay-predicate-both-violated", &both, &violated);
@@ -2791,7 +2831,7 @@ fn a_predicate_that_is_never_true_leaves_the_join_unreached() {
 /// FR-895-AC-34 (TC-2531): on the wire a predicate join over 11 labels
 /// settles the item `declined`, `stage_limit_exceeded`, naming the join and the bound, whether the
 /// assessment is batch or incremental.
-#[trace("TC-2531", "FR-895-AC-34")]
+#[trace("TC-2531", "FR-895-AC-34", "FR-895-AC-36")]
 #[test]
 fn a_refused_predicate_join_settles_the_item_declined() {
     let recording = json!({
@@ -2815,6 +2855,24 @@ fn a_refused_predicate_join_settles_the_item_declined() {
                 && text.contains("predicate-join-label-bound")
                 && text.contains("Flow::Main::Many"),
             "{assessment}: {item}"
+        );
+        let package = replay_with_input(
+            &format!("replay-package-label-bound-{assessment}"),
+            &many_label_protocol(11),
+            &recording,
+            json!({"file":"recording.json", "identity":recording_identity()}),
+            assessed_item(assessment),
+            true,
+        )
+        .item(0);
+        assert_eq!(label(&package), "declined", "{package}");
+        assert!(
+            package.to_string().contains("predicate-join-label-bound"),
+            "{package}"
+        );
+        assert!(
+            package.get("obligations").is_none(),
+            "the bound refuses before any verdict: {package}"
         );
     }
 }

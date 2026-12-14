@@ -90,7 +90,7 @@
 //! refused alike. A past operator over a future operator is refused, as in
 //! [`translate`](crate::automaton::translate).
 //!
-//! EN-6 (`fsl-analyze`) and FR-245's checker (`fsl-replay`) both build this
+//! EN-6 (`fsl-engine-zone`) and FR-245's checker (`fsl-replay-certificate-check`) both build this
 //! one automaton from the clause, so the checker rebuilds what the search
 //! read and never trusts a certificate's automaton (ADR-018 LA-5).
 
