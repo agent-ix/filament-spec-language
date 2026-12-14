@@ -89,8 +89,8 @@ fn the_fixture_parses_to_an_admissible_source_and_a_success_document() {
                         "used": syntax.cst().tokens().len().to_string()},
                     {"setting": "s1.nodes", "bound": limits.nodes.to_string(),
                         "used": syntax.cst().nodes().len().to_string()},
-                    {"setting": "s1.work_units", "bound": limits.work_units.to_string(),
-                        "used": parsed.work().s1.to_string()},
+                    {"setting": "s1.work_units", "bound": syntax.parser_work().budget.to_string(),
+                        "used": syntax.parser_work().steps.to_string()},
                 ],
             }
         })
@@ -334,3 +334,43 @@ fn a_recovered_unit_refuses_at_s1_with_both_diagnostics() {
     assert_eq!(value["last_stage"], "S1");
     assert_eq!(value["diagnostics"].as_array().map(Vec::len), Some(2));
 }
+
+/// FR-663-AC-7 (QSL-4594): the `s1.work_units` usage row a successful `parse`
+/// reports is the parser steps taken against the step budgets applied, summed
+/// over the engine runs, and never shows more used than the bound.
+///
+/// The fixture has 74 significant tokens (a work limit of 1 unit per token
+/// refuses it at 75 steps, one run's `(74 + 1) * 1`), and a clean parse makes
+/// two engine runs (selection prelude, main parse) at the default 288 units:
+/// the bound is 2 * 75 * 288 = 43200. The steps are not read from the report's
+/// own ledger: the parse's total charges (`work().s1`, counted by the
+/// cancellation handle) are the lexer's one charge per CST leaf plus the
+/// parser steps, so steps = charges - leaves.
+#[test]
+#[trace("FR-663-AC-7")]
+fn parse_work_units_never_exceed_reported_bound() {
+    let identity = SourceIdentity::new("agent-ix", "test:work-bound");
+    let (result, document) = parse_with(
+        &identity,
+        "tests/fixtures/spine-compile.native",
+        FIXTURE,
+        SyntaxLimits::default(),
+    );
+    let parsed = result.as_ref().expect("the fixture parses");
+    let value = document_value(&document);
+    let row = value["result"]["usage"]
+        .as_array()
+        .expect("usage rows")
+        .iter()
+        .find(|row| row["setting"] == "s1.work_units")
+        .expect("the work row");
+    let number = |field: &str| -> u128 { row[field].as_str().unwrap().parse().unwrap() };
+    let (bound, used) = (number("bound"), number("used"));
+    assert_eq!(bound, 2 * 75 * 288, "two engine runs of 75 * 288 steps");
+    let leaves = parsed.value().syntax().cst().tokens().len() as u128;
+    assert_eq!(used, u128::from(parsed.work().s1) - leaves);
+    assert_eq!(used, EXPECTED_STEPS, "parser steps of both runs");
+    assert!(used <= bound, "used {used} against a bound of {bound}");
+}
+
+const EXPECTED_STEPS: u128 = 1564;
