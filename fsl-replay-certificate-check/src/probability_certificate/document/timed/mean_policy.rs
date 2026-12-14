@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite expected-elapsed lower evidence under an offered digital TS-5 policy.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::super::super::{ProbabilisticSchedulerChoice, ValueRelation};
 use super::*;
 use filament_checked::model::probabilistic::ProbScheduler;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 
 type Policy = BTreeMap<ProbabilityProductKey, Vec<(usize, Rational)>>;
 
-#[implements("FR-1042-AC-11", "FR-202-AC-3", "FR-202-AC-11", "FR-201-AC-88", "FR-922-AC-15")]
+#[implements(
+    "FR-1042-AC-11",
+    "FR-202-AC-3",
+    "FR-202-AC-11",
+    "FR-201-AC-88",
+    "FR-922-AC-15"
+)]
 pub(in crate::probability_certificate) fn replay(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

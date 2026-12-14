@@ -5759,9 +5759,9 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             },
             subject,
         ),
-        ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
-            limit,
-        )) => settled(
+        ProbabilityDocumentError::KeyEncoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+        ) => settled(
             ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::IdentityInputBytes,
                 value: limit.configured_bound(),

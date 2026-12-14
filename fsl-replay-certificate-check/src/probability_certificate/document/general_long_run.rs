@@ -1493,8 +1493,10 @@ mod tests {
         );
         let component = &mut document.certificate.components[0];
         component.zero_weight = Some(super::super::LongRunClassPair {
-            value: component.value.clone(), gain: filament_exact::Rational::from_integer(0_u64.into()),
-            bias: component.bias.clone(), policy: component.policy.clone().unwrap(),
+            value: component.value.clone(),
+            gain: filament_exact::Rational::from_integer(0_u64.into()),
+            bias: component.bias.clone(),
+            policy: component.policy.clone().unwrap(),
         });
         assert!(matches!(
             write_general_long_run_probability_certificate(&document, limits(), &Cancel::new()),

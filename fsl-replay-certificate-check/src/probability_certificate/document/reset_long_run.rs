@@ -3711,8 +3711,10 @@ mod tests {
         let (mut document, _) = two_phase();
         let component = &mut document.certificate.components[0];
         component.zero_weight = Some(super::super::LongRunClassPair {
-            value: component.value.clone(), gain: Rational::from_integer(0_u64.into()),
-            bias: component.bias.clone(), policy: component.policy.clone().unwrap(),
+            value: component.value.clone(),
+            gain: Rational::from_integer(0_u64.into()),
+            bias: component.bias.clone(),
+            policy: component.policy.clone().unwrap(),
         });
         assert!(matches!(
             write_reset_long_run_probability_certificate(&document, limits(), &Cancel::new()),

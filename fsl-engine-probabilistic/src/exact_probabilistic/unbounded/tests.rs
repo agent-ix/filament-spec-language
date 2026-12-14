@@ -2170,7 +2170,7 @@ fn weighted_actual_scheduler_routes_past_a_slack_zero_class_to_its_positive_atta
                 filament_exact::Identifier::new("R").unwrap(),
                 Value::Integer(0_i64.into()),
             )];
-            edges.push(edge);
+            edges.insert(2, edge);
         }
         let mut product = graph(ProductKind::Mdp, edges);
         product.initial = vec![(0, None, ProbStateId(1))];

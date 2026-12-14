@@ -51,10 +51,10 @@ mod prob_world;
 mod probabilistic_replay;
 mod probabilistic_request_items;
 mod probabilistic_request_support;
+mod probability_checker_rules;
 mod probability_forgery_support;
 mod probability_from_source;
 mod probability_identity_guard;
-mod probability_checker_rules;
 mod probability_settlement_identity;
 mod probability_subject_api;
 mod probability_value_guard;
@@ -84,7 +84,7 @@ mod undefined_draw_refutation;
 #[path = "../support/units.rs"]
 mod units;
 mod weighted_long_run_certificate;
-mod weighted_zero_pairs;
 mod weighted_terminal_policy;
+mod weighted_zero_pairs;
 
 use fsl_replay::spine::default_accounting as units_default_accounting;
