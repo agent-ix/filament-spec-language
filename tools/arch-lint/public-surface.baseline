@@ -10850,10 +10850,8 @@ baseline	fsl-replay-planner	field	planner::settle::Conclusion::package
 baseline	fsl-replay-planner	field	planner::settle::Conclusion::relation
 baseline	fsl-replay-planner	field	planner::settle::Conclusion::slots
 baseline	fsl-replay-planner	field	planner::settle::Conclusion::sources
-baseline	fsl-replay-planner	field	planner::settle::PlannerResult::cause
 baseline	fsl-replay-planner	field	planner::settle::PlannerResult::conclusion
 baseline	fsl-replay-planner	field	planner::settle::PlannerResult::item
-baseline	fsl-replay-planner	field	planner::settle::PlannerResult::mismatch
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::bounds
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::cause
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::certification
@@ -10878,7 +10876,6 @@ baseline	fsl-replay-planner	method	plan_certificate::types::PlanStep::scheduled_
 baseline	fsl-replay-planner	method	plan_certificate::types::PlanStep::with_delay
 baseline	fsl-replay-planner	method	plan_certificate::types::RetainedPlanSemanticIncomplete::cause
 baseline	fsl-replay-planner	method	plan_certificate::types::RetainedPlanSemanticIncomplete::source
-baseline	fsl-replay-planner	method	planner::admitted_declaration::PlannerDeclaration::from_admitted
 baseline	fsl-replay-planner	method	planner::compose::DischargeEntry::to_wire
 baseline	fsl-replay-planner	method	planner::compose::DischargeRecord::to_wire
 baseline	fsl-replay-planner	method	planner::compose::Relation::as_str
@@ -10892,7 +10889,6 @@ baseline	fsl-replay-planner	method	planner::declaration::PlannerDeclaration::rol
 baseline	fsl-replay-planner	method	planner::declaration::PlannerDeclaration::slots
 baseline	fsl-replay-planner	method	planner::declaration::SlotRole::as_str
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::environment
-baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::rule
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::supplies
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::take_form
 baseline	fsl-replay-planner	method	planner::json::Cause::as_str
@@ -10904,7 +10900,6 @@ baseline	fsl-replay-planner	method	planner::key::ItemKey::to_wire
 baseline	fsl-replay-planner	method	planner::key::SlotKey::to_wire
 baseline	fsl-replay-planner	method	planner::key::TemporalItemKind::as_str
 baseline	fsl-replay-planner	method	planner::mismatch::InterfaceMismatch::to_members
-baseline	fsl-replay-planner	method	planner::mismatch::InterfaceMismatch::to_wire
 baseline	fsl-replay-planner	method	planner::mismatch::MismatchReason::as_str
 baseline	fsl-replay-planner	method	planner::request::PlannerDeclaration::public_component_requests
 baseline	fsl-replay-planner	method	planner::request::PremiseResult::from_entry
@@ -10924,7 +10919,6 @@ baseline	fsl-replay-planner	method	planner::result_pair::PlannerResultPair::sett
 baseline	fsl-replay-planner	method	planner::result_pair::PlannerResultPair::to_wire
 baseline	fsl-replay-planner	method	planner::settle::Conclusion::to_wire
 baseline	fsl-replay-planner	method	planner::settle::PlannerCause::to_wire
-baseline	fsl-replay-planner	method	planner::settle::PlannerResult::to_wire
 baseline	fsl-replay-planner	method	planner::settle::SlotOutcome::to_wire
 baseline	fsl-replay-planner	method	planner::settle::SlotValue::as_str
 baseline	fsl-replay-planner	method	planner::step_for_step::StepForStep::holds
