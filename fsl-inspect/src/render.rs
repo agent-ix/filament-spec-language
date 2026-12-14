@@ -18,6 +18,8 @@ use fsl_replay::{Certification, OutcomeDocument, RenderLimits};
 use ix_trace_rs::implements;
 use serde::Serialize;
 
+mod result_value_text;
+
 use crate::fault::render as fault;
 use crate::{
     CounterexampleView, ModelCheckStateGraphView, OutcomeView, StateGraphView, TraceView, View,
@@ -402,6 +404,7 @@ fn packaged_result_lines(result: &serde_json::Value) -> Result<Vec<String>, Fail
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-865-AC-2")]
 fn outcome_text(
     writer: &mut Writer<'_>,
     document: &OutcomeDocument,
@@ -635,7 +638,13 @@ fn outcome_text(
             .cloned()
             .ok_or_else(|| fault("outcome result is not an object"))?;
         members.remove("kind");
-        let suffix = if members.is_empty() {
+        let value_text = match (kind, members.len(), members.get("value")) {
+            ("completed", 1, Some(value)) => result_value_text::value_text(value),
+            _ => None,
+        };
+        let suffix = if let Some(text) = value_text {
+            format!(" {text}")
+        } else if members.is_empty() {
             String::new()
         } else {
             format!(" {}", canonical_json(&serde_json::Value::Object(members)))
