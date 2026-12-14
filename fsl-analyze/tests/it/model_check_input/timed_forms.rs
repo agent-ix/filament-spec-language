@@ -180,7 +180,9 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
             .delay(&initial[0], &Rational::from_integer(Integer::from(1_i64)))
             .expect("delay check")
             .expect("delay is admitted");
-        let steps = timed.steps(&delayed).expect("fixed slot reset");
+        let steps = timed.steps(&delayed).unwrap_or_else(|cause| {
+            panic!("{} fixed slot reset: {cause:?}", timed.model().model())
+        });
         // The frame grants two elements with four data values each.
         assert_eq!(steps.len(), 16);
         for (_, next) in &steps {

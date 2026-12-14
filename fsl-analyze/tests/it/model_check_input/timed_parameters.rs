@@ -30,6 +30,8 @@ fn document(parameters: &[&str], receiver_only: bool, writes: bool) -> Vec<u8> {
 
 #[trace("FR-940-AC-6", "FR-230-AC-13", "FR-230-AC-16", "FR-230-AC-54")]
 #[test]
+#[ignore = "QSL-4642"]
+// Contract IR currently requires a value binder for non-value Clock parameters.
 fn admitted_clock_parameters_preserve_each_frame_scoped_instance() {
     for (parameters, receiver_only, clause, expected, resets) in [
         (

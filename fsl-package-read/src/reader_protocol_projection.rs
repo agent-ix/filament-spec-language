@@ -193,7 +193,7 @@ impl ReaderProtocolProjection {
     /// native-authenticated reference needs no object population environment.
     /// Whether any projected value requires a runtime type absent from the
     /// supplied model environment.
-    #[ix_trace_rs::implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-39", "FR-940-AC-78")]
     pub fn has_unrepresented_types(&self, types: &TypeEnvironment) -> bool {
         self.nodes.iter().any(|node| {
             let mut pending = vec![node.value_type.clone()];
@@ -6958,16 +6958,29 @@ fn step_identity_carrier_type(
 /// node by its semantic type; read that way, a bounded type node would give its
 /// unbounded base, so the bounds are read from the node itself. A bounded form
 /// this does not read is unsupported, never widened to its base.
-#[implements("FR-740-AC-6")]
+#[implements("FR-740-AC-6", "FR-940-AC-78")]
 pub(crate) fn declared_value_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
 ) -> Result<ValueType, TypeError> {
     use filament_contract_model::{
-        BoundedDomainForm, CheckedNodeKind, CompositeTypeForm, ScalarTypeForm,
+        BoundedDomainForm, CheckedNodeKind, CompositeTypeForm, ModelForm, ScalarTypeForm,
     };
     let (layers, leaf) = type_layers(index, id)?.ok_or(TypeError::Unsupported)?;
     let value = match index.kind(&leaf.node_id) {
+        Some(CheckedNodeKind::Model(ModelForm::RecordValueType)) => {
+            // This is the original admitted declaration identity, not a
+            // reconstructed record shape. The selected model environment
+            // supplies and validates its runtime data representation.
+            let key = match index.selected(&leaf.node_id) {
+                Some(filament_contract_model::SelectedExactIdentity::Record(key)) => {
+                    index.node_copy(key)
+                }
+                _ => index.key(&leaf.node_id),
+            }
+            .ok_or(TypeError::Preparation)?;
+            ValueType::Composite(key)
+        }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange)) => {
             integer_range_type_with_reader(index, leaf)?
         }
@@ -7239,7 +7252,7 @@ fn text_bounds_type(
 /// object identity directly; other elements use IR's projection of a node
 /// that has the element as its semantic type.
 #[ix_trace_rs::string_edge]
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FR-940-AC-78")]
 fn collection_node_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
@@ -7291,6 +7304,14 @@ fn collection_node_type(
         )
     }) {
         reference_node_type(index, element)?
+    } else if index.node(element).is_some_and(|node| {
+        has_kind(
+            index.admitted,
+            node,
+            CheckedNodeKind::Model(filament_contract_model::ModelForm::RecordValueType),
+        )
+    }) {
+        declared_value_type(index, element)?
     } else {
         let mut witness = None;
         for node in &index.admitted.resolved_graph().nodes {
