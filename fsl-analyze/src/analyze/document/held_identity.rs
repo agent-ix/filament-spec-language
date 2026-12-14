@@ -324,7 +324,8 @@ fn hold_composition(
             .ok_or_else(|| {
                 HeldIdentityError::NotInGraph(format!("a discharge names no premise slot {slot}"))
             })?;
-        if let Some(written) = held.pointer_mut(&format!("/discharge/discharges/{entry}/premise/key"))
+        if let Some(written) =
+            held.pointer_mut(&format!("/discharge/discharges/{entry}/premise/key"))
         {
             *written = key;
         }

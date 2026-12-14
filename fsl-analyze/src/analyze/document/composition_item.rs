@@ -38,8 +38,9 @@ use fsl_foundation::RequestIndex;
 use fsl_package::{BarePackage, CheckedPackage, CompositionMemberValue, CompositionView};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::planner::{
-    composition_premises, scope_of, DerivedSlot, DocumentDigest, ItemKey, PackageComposition,
-    PackageCompositionRefusal, PlannerDeclaration, ScopeAnswer, SlotKey, SlotRole,
+    composition_premises, scope_of, AdmittedDeclarationRefusal, DerivedSlot, DocumentDigest,
+    ItemKey, PackageComposition, PackageCompositionRefusal, PlannerDeclaration, ScopeAnswer,
+    SlotKey, SlotRole,
 };
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
 use fsl_route::request::ExtentClassification;
@@ -82,7 +83,7 @@ pub struct CompositionClaim {
     /// For an `assume-guarantee` composition, what its native settlement
     /// reads (FR-1044 "Native assume-guarantee settlement"); `None` for a
     /// routed composition and every other claim.
-    pub native: Option<Box<super::composition_native::NativePlan>>,
+    pub(super) native: Option<Box<super::composition_native::NativePlan>>,
 }
 
 /// What negotiation and the writer read of the component package a premise
@@ -309,23 +310,32 @@ impl CompositionFacts {
                 Some((clause.node.clone(), package.clone()))
             })
             .collect();
+        let node = projected.node().clone();
+        let assumptions = projected.assumptions().to_vec();
+        let settlement = match projected.rule() {
+            CompositionRule::AssumeGuarantee if cycles.is_empty() => {
+                // The declaration moves the admitted facts; a native denial or
+                // an authenticated refusal refuses the request as the
+                // projection's own refusal does.
+                match PlannerDeclaration::from_admitted(projected, budget) {
+                    Ok(declaration) => Settlement::Native(Box::new(declaration)),
+                    Err(AdmittedDeclarationRefusal::Composition(refusal)) => return Err(refusal),
+                    Err(_) => Settlement::Unavailable,
+                }
+            }
+            CompositionRule::AssumeGuarantee => Settlement::Unavailable,
+            _ => Settlement::Routed,
+        };
         Ok(Self {
             // The row's declared name, as the source route names it.
             name: view.name().name.to_string(),
-            node: projected.node().clone(),
+            node,
             cycles,
             slots,
-            assumptions: projected.assumptions().to_vec(),
+            assumptions,
             components: ComponentPackages::new(by_name, by_clause),
             declared_mismatch,
-            // The `package` route derives no native settlement: it refuses a
-            // named composition selection whole, and an `assume-guarantee`
-            // declaration is no default item (FR-1044 "Current system
-            // behavior").
-            settlement: match projected.rule() {
-                CompositionRule::AssumeGuarantee => Settlement::Unavailable,
-                _ => Settlement::Routed,
-            },
+            settlement,
         })
     }
 
@@ -943,18 +953,13 @@ fn premises_of(facts: &CompositionFacts, slots: &[SlotFacts]) -> Vec<Premise> {
     slots
         .iter()
         .enumerate()
-        .filter_map(|(at, slot)| premise_of(facts, slots, at, slot))
+        .filter_map(|(at, slot)| premise_of(facts, at, slot))
         .collect()
 }
 
 /// The premise item the slot at `at` derives, `None` for a slot no item
 /// backs.
-fn premise_of(
-    facts: &CompositionFacts,
-    slots: &[SlotFacts],
-    at: usize,
-    slot: &SlotFacts,
-) -> Option<Premise> {
+fn premise_of(facts: &CompositionFacts, at: usize, slot: &SlotFacts) -> Option<Premise> {
     let SlotKey::Item(key) = &slot.derived.key else {
         return None;
     };

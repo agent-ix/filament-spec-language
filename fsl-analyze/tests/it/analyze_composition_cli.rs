@@ -500,7 +500,11 @@ fn an_unassumed_proof_does_not_discharge_an_assumed_guarantee() {
     let document = run.document();
     let items = document["items"].as_array().expect("items");
     assert_eq!(items.len(), 4, "one shared premise item each: {document}");
-    assert_eq!(sent_items(&sent).len(), 1, "only `Sys` reaches the provider");
+    assert_eq!(
+        sent_items(&sent).len(),
+        1,
+        "only `Sys` reaches the provider"
+    );
     assert_eq!(label(&items[0]), "proved", "{document}");
     assert_eq!(items[0]["record"]["backend"], PROVIDER, "{document}");
     assert_native_proved(&items[1]);
@@ -1124,8 +1128,7 @@ fn a_refuted_premise_keeps_its_own_record() {
     assert_eq!(item["replay"]["reproduced"], true, "{document}");
     for member in ["prefix", "loop"] {
         assert_eq!(
-            item["counterexample"][member],
-            document["items"][2]["counterexample"][member],
+            item["counterexample"][member], document["items"][2]["counterexample"][member],
             "{document}"
         );
     }
@@ -1210,7 +1213,11 @@ fn a_provider_is_sent_the_derived_premises_and_assumptions() {
     assert_native_proved(ag);
     assert_native_proved(rely);
     assert_eq!(ag["request"]["assumptions"], json!([[], []]), "{document}");
-    assert_eq!(rely["request"]["assumptions"], json!([[], [0]]), "{document}");
+    assert_eq!(
+        rely["request"]["assumptions"],
+        json!([[], [0]]),
+        "{document}"
+    );
     assert_ne!(ag["request"]["assumptions"], rely["request"]["assumptions"]);
 }
 
@@ -2401,9 +2408,7 @@ fn a_real_liveness_refutation_refutes_the_composition() {
             "{document}"
         );
     }
-    let lasso = item["counterexample"]["loop"]
-        .as_array()
-        .expect("a lasso");
+    let lasso = item["counterexample"]["loop"].as_array().expect("a lasso");
     assert!(
         lasso
             .iter()
@@ -2434,8 +2439,7 @@ fn the_discharge_names_the_run_premises_and_documents() {
         let entry = discharge_entry(item, slot);
         assert_eq!(entry["premise"]["request_index"], premise, "{document}");
         assert_eq!(
-            entry["premise"]["key"],
-            item["request"]["premises"][slot]["key"],
+            entry["premise"]["key"], item["request"]["premises"][slot]["key"],
             "{document}"
         );
         let documents = entry["documents"].as_array().expect("documents");
@@ -2481,6 +2485,9 @@ fn a_cycle_under_a_selected_composition_profile_settles_as_any_cycle() {
     let items = document["items"].as_array().expect("items");
     assert_eq!(items.len(), 1, "no premise item: {document}");
     assert_cycle_answer(&items[0], "SysCycleAGP");
-    assert!(seen.lock().expect("the record lock").is_empty(), "{document}");
+    assert!(
+        seen.lock().expect("the record lock").is_empty(),
+        "{document}"
+    );
     assert_eq!(run.exit, 21, "{document}");
 }

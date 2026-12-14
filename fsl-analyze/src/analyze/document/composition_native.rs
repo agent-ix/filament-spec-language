@@ -18,7 +18,7 @@ use fsl_replay::planner::{
     NATIVE_COMPOSITION_BACKEND,
 };
 use fsl_replay::{
-    CertificationPolicy, InconclusiveCause, IncompleteCause, ItemLabel, TerminalRecord,
+    CertificationPolicy, IncompleteCause, InconclusiveCause, ItemLabel, TerminalRecord,
     TerminalValue,
 };
 
@@ -124,7 +124,8 @@ pub(super) fn settle_natives(
         let mut premises = BTreeMap::new();
         let mut positions = BTreeMap::new();
         for guarantee in &plan.premises {
-            let slot = usize::try_from(guarantee.premise).map_err(|_| AnalyzeDocumentError::Fault)?;
+            let slot =
+                usize::try_from(guarantee.premise).map_err(|_| AnalyzeDocumentError::Fault)?;
             let Some(position) = position_of(records, guarantee.item) else {
                 continue;
             };
@@ -189,7 +190,10 @@ pub(super) fn placeholder(index: RequestIndex) -> TerminalRecord {
 /// The FSpec FR-331 `counterexamples` entry of the premise item at `index`,
 /// for a replayed temporal counterexample over the model subject: the only
 /// counterexample the real-counterexample test reads.
-fn counterexample_entry(counterexamples: &[ItemCounterexample], index: RequestIndex) -> Option<Value> {
+fn counterexample_entry(
+    counterexamples: &[ItemCounterexample],
+    index: RequestIndex,
+) -> Option<Value> {
     let found = counterexamples
         .iter()
         .find(|found| found.request_index == index)?;
@@ -287,9 +291,7 @@ fn native_record(
     let record = match result.value {
         PlannerValue::Proved => {
             members.without_basis = true;
-            let certification = result
-                .certification
-                .ok_or(AnalyzeDocumentError::Fault)?;
+            let certification = result.certification.ok_or(AnalyzeDocumentError::Fault)?;
             TerminalRecord::proved_by_provider(index, backend, certification)
         }
         PlannerValue::Refuted => {
@@ -397,15 +399,17 @@ fn kept_cause(
         return unrestated();
     };
     match record.value() {
-        TerminalValue::Unsupported(cause) => match (record.diagnostic(), record.disposition_detail()) {
-            (Some(diagnostic), detail) => TerminalRecord::disposition_unsupported_by(
-                index,
-                Some(backend),
-                diagnostic,
-                detail.cloned().unwrap_or_default(),
-            ),
-            (None, _) => TerminalRecord::unsupported(index, backend, cause.clone()),
-        },
+        TerminalValue::Unsupported(cause) => {
+            match (record.diagnostic(), record.disposition_detail()) {
+                (Some(diagnostic), detail) => TerminalRecord::disposition_unsupported_by(
+                    index,
+                    Some(backend),
+                    diagnostic,
+                    detail.cloned().unwrap_or_default(),
+                ),
+                (None, _) => TerminalRecord::unsupported(index, backend, cause.clone()),
+            }
+        }
         TerminalValue::Incomplete(cause) => {
             let copied = match cause {
                 IncompleteCause::TimedOut => IncompleteCause::TimedOut,
@@ -443,7 +447,10 @@ fn kept_cause(
 ///
 /// [`AnalyzeDocumentError::Fault`] when `request` is not a JSON document.
 #[implements("FR-1044-AC-18")]
-pub(super) fn bind_run_digest(items: &mut [Value], request: &[u8]) -> Result<(), AnalyzeDocumentError> {
+pub(super) fn bind_run_digest(
+    items: &mut [Value],
+    request: &[u8],
+) -> Result<(), AnalyzeDocumentError> {
     let document: Value =
         serde_json::from_slice(request).map_err(|_| AnalyzeDocumentError::Fault)?;
     let digest = fsl_replay::planner::canonical_digest(&document)
