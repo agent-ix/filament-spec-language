@@ -1555,6 +1555,7 @@ pub(crate) fn protocol_class(
     class_name(system.protocol_name(), transition)
 }
 
+#[implements("FR-214-AC-8")]
 fn class_name(
     protocol: &str,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
@@ -1643,6 +1644,7 @@ pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> Ste
 }
 
 #[implements("FR-142-AC-9")]
+#[implements("FR-214-AC-8", "FR-149-AC-14")]
 fn decide_step(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -2587,6 +2589,7 @@ struct AbstractCall<'a> {
 /// arguments (FR-141 "Abstract-operation evaluation"), with the history
 /// values the pre-state holds.
 #[implements("FR-141-AC-13")]
+#[implements("FR-214-AC-7")]
 fn evaluate_arguments(
     refinement: &dyn RefinementRead,
     (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),

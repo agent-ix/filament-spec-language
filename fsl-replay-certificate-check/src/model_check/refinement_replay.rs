@@ -1081,6 +1081,7 @@ fn free_delay_refinement_trace_on(
 }
 
 #[implements("FR-145-AC-9", "FR-237-AC-17")]
+#[implements("FR-145-AC-10")]
 fn replay_refinement_trace_with_time_source(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1699,6 +1700,7 @@ fn settle_positions(
 /// Recompute the outgoing edges needed by FR-148's state-level relation at
 /// one replay position. The product checker only runs these relations after
 /// every outgoing step rule has passed, so replay applies the same ordering.
+#[implements("FR-148-AC-11", "FR-145-AC-10")]
 fn protocol_relation_edges(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1796,6 +1798,7 @@ struct Walk<'p> {
 /// Rechecks the extra concrete step required by a terminal-stutter lasso.
 #[implements("FR-145-AC-2")]
 #[implements("FR-145-AC-9")]
+#[implements("FR-145-AC-10")]
 fn replay_terminal_stutter(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1869,6 +1872,7 @@ fn replay_terminal_stutter(
 /// `found` is what the checks found, `walk` what they recomputed.
 #[implements("FR-145-AC-2")]
 #[implements("FR-145-AC-9")]
+#[implements("FR-145-AC-10")]
 fn replay_lasso(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -2521,6 +2525,7 @@ fn replay_protocol_divergence(
 
 /// Whether two refinement positions of one concrete state are one product
 /// state: equal history values and equal candidate sets.
+#[implements("FR-141-AC-18", "FR-145-AC-4")]
 fn same_product_state(
     systems: &RefinementSystems<'_>,
     left: &RefinementPosition,
