@@ -93,7 +93,7 @@ A new directory containing exactly:
 | `checked-package.json` | the exact bytes `package_inputs::emit` returns |
 | `dependencies.json` | the required dependency artifact manifest, `filament.checked-handoff.dependencies/1`, as "The dependency artifact closure" states; present with an empty list when the root imports no library |
 | `dependencies/<n>/checked-package.json`, `dependencies/<n>/identities.json`, `dependencies/<n>/equality.json` | one checked package and its own FR-531 witness files per manifest row; no source is needed to admit these artifacts |
-| `sources/<kind>/<path>` | the unit (`<kind>` is `source`) and library (`<kind>` is `library`) sources, exact bytes; `<kind>:<path>` is the label the package embeds, and "The source file name" maps it to the file name |
+| `sources/<role>/<name>` | the unit (`<role>` is `source`) and library (`<role>` is `library`) sources, exact bytes; "The source file name" maps the role and the request path to `<name>` |
 | `models/<n>.json` | each domain package document, exact bytes, in selection order |
 | `inventory.json` | `fsl_replay::fsl_inventory` over the unit, with the formal identity the writer selects (FR-514), in the encoding "The inventory file" states; the writer runs the replay spine over the unit's source to obtain the `check` outcome `fsl_inventory` takes (FR-517-AC-11). |
 | `selection.json` | the selection sidecar, `filament.checked-handoff.selection/1` |
@@ -115,7 +115,7 @@ package name (`package_name`), the unit's file under `sources/` (`unit`), the
 accepted execution points (`execution_points`, an object from authored state
 clause name to execution point, empty when the request gives none), the read limits the
 writer used (`CheckedPackageReadLimits`), the evidence rows (which `models/`
-files are domain package documents and which `sources/` files are libraries) and
+files are domain package documents and which `sources/` files are libraries, each library row with its library identity, its source identity and its file) and
 the counts of nodes by form. Every value is taken from the in-process checked
 unit and the request, never from the emitted bytes.
 
@@ -322,8 +322,8 @@ subject"). `checked_handoff::compile(&Path) -> Result<CompiledHandoff, Error>`,
 behind the same feature, reads `selection.json`, reads the unit, library and
 domain package files its rows name, and compiles them through the entry `write`
 compiles through, with the sidecar's package name, execution points and the clock
-configuration of each binding row, each source under the path its
-`source/<path>` or `library/<path>` file name ("The source file name") names. No file is parsed except
+configuration of each binding row, each source under the request path its
+`sources/source/<name>` or `sources/library/<name>` file name ("The source file name") names. No file is parsed except
 through the sidecar's reader, the compiler and Contract IR's reader.
 
 - The recompiled bytes SHALL equal `checked-package.json`; otherwise the call
@@ -344,26 +344,53 @@ and the emission ceiling the compile used (`emit_limits`).
 
 ### The source file name
 
-A source label has the form `<kind>:<path>`, where `<kind>` is `source` for the
-unit and `library` for a library and `<path>` is the request-relative path. A
+A source is the unit (role `source`) or a library (role `library`), and it is
+read from a request path: the path of the file the request names. A source
+label (`<kind>:<path>`) is a source identity and does not name the file. A
 colon is not a valid character in a Windows file name, so the handoff names the
-file `sources/<kind>/<name>`, where `<name>` is `<path>` split at `/` into
-segments with each segment escaped by one function that the writer and the
-reader share. The escape writes `%` and two upper-case hexadecimal digits for
-each byte of an escaped character, and escapes: `%`; each of `<`, `>`, `:`, `"`,
-`\`, `|`, `?`, `*`; each control character (U+0000 to U+001F and U+007F); the
-last character of a segment that ends in `.` or a space; the first character of a
-segment whose text before its first `.` is, in any letter case, `CON`, `PRN`,
-`AUX`, `NUL`, `COM1` to `COM9` or `LPT1` to `LPT9`; and an empty segment, which
-is written as `%`. Every other character, a `/` separator and non-ASCII text
-included, is written unchanged, so path segments are preserved. A path with a `..` segment, which leaves the directory, is `Error::Label` and
-writes nothing. The mapping is total over every other label of this form and
-injective, because `%` is itself escaped. No
-file name it writes holds a character, a name or an ending that Windows refuses.
-`inspect --handoff` and `compile` map a sidecar file name back to the label
-through the same function: a name that is not `sources/<kind>/<name>` for the
-expected `<kind>`, or that the escape would not write for the path it decodes
-to, is `Error::Label`. The reader has no other form of source file name.
+file `sources/<role>/<name>`, where `<name>` is the request path split at `/`
+into segments, each escaped by one function that the writer and the reader
+share. The file name is derived from the role and the request path alone, never
+from the source identity the caller supplies. The sidecar keeps each library's
+source identity (`authority` and `identity`) in its own row member, so that
+`compile` recompiles with the identity the writer used. The unit's source
+identity is kept in `source_identity`.
+
+The escape writes `%` and two upper-case hexadecimal digits for each byte of
+the UTF-8 text of an escaped character. It escapes:
+
+- `%`, so a literal percent is written `%25`;
+- each of `<`, `>`, `:`, `"`, `\`, `|`, `?`, `*`;
+- each control character: U+0000 to U+001F and U+007F to U+009F;
+- the last character of a segment that ends in `.` or a space;
+- the first character of a segment that names a Windows device. The stem of
+  the segment is its text before the first `.`, with trailing spaces removed.
+  A segment names a device when its stem is, in any letter case, `CON`, `PRN`,
+  `AUX` or `NUL`, or `COM` or `LPT` followed by exactly one of `1` to `9`, `¹`,
+  `²` and `³`. An extension does not change this: `CON.native`, `CON .native`
+  and `COM¹.native` name devices;
+- an empty segment, which is written as the single character `%`.
+
+Every other character, a `/` separator and non-ASCII text included, is written
+unchanged, so path segments are preserved. A path with a `..` segment, which
+leaves the directory, is `Error::Label` and writes nothing.
+
+A file name that the escape writes holds no character, name or ending that
+Windows refuses, and no `%` that does not start an escape. The mapping from a
+role and path to a file name is total over paths with no `..` segment and
+injective, because `%` is itself escaped. Two names that differ only in letter
+case, compared after Unicode lower-case mapping, name one file on a default
+Windows filesystem. The writer therefore refuses a handoff in which any two of
+its files, in `sources/` or elsewhere, differ only in letter case, with
+`Error::Label`, before any file is written; the mapping is not total over a
+set of sources that holds such a pair.
+
+`inspect --handoff` and `compile` map a sidecar file name back to the request
+path through the same function: a name that is not `sources/<role>/<name>` for
+the expected role, or that the escape would not write for the path it decodes
+to (a lower-case or redundant escape such as `%3a` or `%41`, or a raw
+character the escape writes as `%XX`), is `Error::Label`. The reader has no
+other form of source file name.
 
 ### The inventory file
 
@@ -626,7 +653,8 @@ the three directories. The packages hold:
 | FR-517-AC-31 | For an admitted package with an Await binding, changing its clock name, kind or a configuration value to another reader-admitted value makes `Selection::check` refuse on the corresponding existing `clock.*` axis with `clause = Some` of the Await selector. A missing binding, a binding at another reader-admitted declaration occurrence, or an extra binding is refused on `clause.binding`; a missing or non-Await node is refused on `clause.node`. No mutation is accepted by matching another occurrence's row. | Test |
 | FR-517-AC-32 | `Selection::read` refuses an Await row with a missing, repeated or unknown member, a malformed occurrence, or a repeated `(node, occurrence)` pair. A supplied Await selection key that matches two declarations is refused as ambiguous and writes no directory; an unknown key and a repeated supplied key retain `UnknownClause` and `DuplicateClause`, respectively. A missing clock configuration required by the Await profile retains its existing refusal and writes no directory. | Test |
 | FR-517-AC-33 | An analyze request whose checked acquisition receives a caller-supplied Await clock selection preserves that exact selection in its source replay and handoff emission. Source recompilation and the package path use the same clock configuration and produce the same replay outcome; neither path silently substitutes empty selections or model-derived clocks for the supplied Await selection. | Test |
-| FR-517-AC-34 | A handoff written from a unit whose request path holds characters or names Windows refuses (a segment `CON.native`, one ending in `.`, one holding `:` or `?`, and a `%`) has no path segment under the directory that holds one of the characters the rule "The source file name" escapes, is a reserved Windows name, or ends in `.` or a space; `sources/source/<name>` holds the unit's bytes and `selection.json` names that file. Two distinct paths never give one name, and `compile` and `inspect --handoff` read the directory back. A sidecar naming `sources/source:<path>`, or a name the escape would not write, is refused `handoff-label`. | Test |
+| FR-517-AC-34 | Every file name the writer emits under `sources/` is `sources/<role>/<name>` in which no segment holds a raw `<`, `>`, `:`, `"`, `\`, U+007C, `?`, `*` or control character (U+0000 to U+001F, U+007F to U+009F), ends in `.` or a space, or names a Windows device, and every `%` starts an escape of two upper-case hexadecimal digits. Over request paths `a:b?.`, `100%` and `CON.native` the segments are exactly `a%3Ab%3F%2E`, `100%25` and `%43ON.native`; `CON .native` gives `%43ON .native`, U+0085 gives `%C2%85`, `COM¹.native`, `lpt².txt` and `Com³` give `%43OM¹.native`, `%6Cpt².txt` and `%43om³`, and `CONSOLE.native`, `COM0`, `COM10` and `LPT¹¹` are written unchanged. A colon and the text `%3A` give different names (`%3A` and `%253A`). `compile` and `inspect --handoff` read a written directory back, and refuse as `handoff-label` the old `sources/source:<path>`, a name in the new layout the escape would not write (`%41` for `A`, `%3a`, `%2E` inside a segment, a raw colon) and a path with a `..` segment. | Test |
+| FR-517-AC-35 | A library whose caller-supplied source identity has no relation to its path (the file `lib.native` with source identity `test:lib`, and one with an identity that holds no colon) is written to `sources/library/<name>` derived from its path, its source identity is recorded in its sidecar row, and `compile` and `inspect --handoff` read the directory back and recompile to the written bytes. Two files of one handoff whose names differ only in letter case (libraries `A.native` and `a.native`) are refused `handoff-label` before any file or directory is written. | Test |
 
 ## Dependencies
 
