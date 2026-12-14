@@ -679,6 +679,7 @@ pub enum ReplayRefusal {
 /// naming the cause and the setting when the run's `replay.input_bytes` bound
 /// refused it (FR-940-AC-22).
 impl From<&ReplayRefusal> for InconclusiveCause {
+    #[implements("FR-1051-AC-43")]
     #[implements("FR-940-AC-22")]
     #[implements("FR-255-AC-1")]
     fn from(refusal: &ReplayRefusal) -> Self {

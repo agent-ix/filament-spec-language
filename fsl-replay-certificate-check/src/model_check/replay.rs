@@ -739,6 +739,7 @@ pub fn replay_model_subject_from_package<P: FamilyPayload + Borrow<TemporalCount
 }
 
 #[implements("FR-940-AC-6", "FR-850-AC-2")]
+#[implements("FR-1051-AC-43")]
 fn replay_model_trace_from_package_with_target<
     P: FamilyPayload + Borrow<TemporalCounterexample>,
 >(
@@ -1091,6 +1092,7 @@ pub fn preflight_model_trace<'a, P: FamilyPayload + Borrow<TemporalCounterexampl
     "FR-128-AC-20"
 )]
 #[implements("FR-1051-AC-4", "FR-1051-AC-20")]
+#[implements("FR-1051-AC-43")]
 pub fn check_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     input: TraceInput<'_, P>,
     compiled: &crate::execute::recompile::Recompiled,
@@ -1613,6 +1615,7 @@ pub fn preflight_protocol_trace<
 /// ```
 #[implements("FR-217-AC-1", "FR-217-AC-2", "FR-217-AC-3", "FR-217-AC-10")]
 #[implements("FR-1051-AC-4", "FR-1051-AC-20")]
+#[implements("FR-1051-AC-43")]
 pub fn check_protocol_trace<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
 >(
@@ -1845,6 +1848,7 @@ pub fn replay_protocol_model_subject_from_package<
 }
 
 #[implements("FR-941-AC-8", "FR-850-AC-2")]
+#[implements("FR-1051-AC-43")]
 fn replay_protocol_trace_from_package_with_target<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
 >(
