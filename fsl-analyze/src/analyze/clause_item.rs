@@ -45,7 +45,7 @@ use fsl_route::Mode;
 use ix_trace_rs::implements;
 
 use super::items::{
-    admission, settle_model_item, settle_protocol_item, ModelItem, ProtocolItem, BROKEN,
+    admission, settle_model_item, ModelItem, ProtocolItem, BROKEN,
     CLAUSE_FAMILY,
 };
 use super::request::ProtocolBinding;

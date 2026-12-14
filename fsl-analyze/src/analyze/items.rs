@@ -743,7 +743,7 @@ pub fn settle_protocol_item_retaining_native(
         context,
         diagnostics,
         identity,
-        std::convert::identity,
+        Some(std::convert::identity),
     )
 }
 

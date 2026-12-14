@@ -152,7 +152,6 @@ pub(crate) use items::admission;
 pub(crate) use items::model_settlement_refusal;
 #[cfg(feature = "test-support")]
 pub use items::settle_protocol_item_retaining_native;
-pub(crate) use items::settle_protocol_item_retaining_native_with;
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
@@ -2269,6 +2268,9 @@ pub enum AnalyzeRefusal {
     /// A document reader or encoder failed before subject binding.
     #[error("the analyze document could not be admitted: {0}")]
     Document(AdmissionFailure),
+    /// The native protocol diagnostic stream could not pass its canonical codecs.
+    #[error("native protocol diagnostic finalization failed")]
+    NativeProtocolDiagnostic,
     /// FR-120 did not admit the subject binding.
     #[error("the analyze subject binding did not admit: {0:?}")]
     Binding(AdmissionFailure),

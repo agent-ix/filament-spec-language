@@ -38,7 +38,7 @@ use super::clause_item::{
     WireParts, CLAUSE_TRANSCRIPT,
 };
 use super::derived_item::NoLetters;
-use super::items::{admission, settle_protocol_item, ProtocolItem, BROKEN};
+use super::items::{admission, ProtocolItem, BROKEN};
 use super::request::ProtocolBinding;
 use super::{
     AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SourceProvision, SubjectBinding,
