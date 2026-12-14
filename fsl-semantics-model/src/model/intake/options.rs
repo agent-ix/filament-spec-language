@@ -64,8 +64,13 @@ fn validate_inner(
     let invalid = identity == "ix://filament/native/Clock"
         || definition.is_some_and(|definition| {
             definition.get("kind").and_then(Value::as_str) == Some("option")
-                || definition.get("target").and_then(Value::as_str)
-                    == Some("ix://filament/native/Clock")
+                || (meanings.get(identity) == Some(&meaning::VALUE_TYPE)
+                    && definition
+                        .get("target")
+                        .and_then(Value::as_str)
+                        .is_some_and(|target| {
+                            terminal(types, target).0 == "ix://filament/native/Clock"
+                        }))
         })
         || meanings.get(identity).is_some_and(|value| {
             matches!(
@@ -207,7 +212,8 @@ pub(super) fn validate_constraints(
     node: &Value,
     at: &str,
     owner: &NodeCtx<'_>,
-) -> Result<(), ModelRefusal> {
+) -> Result<(), Refusals> {
+    let mut refusals = Vec::new();
     for (index, constraint) in node
         .get("constraints")
         .and_then(Value::as_array)
@@ -220,7 +226,7 @@ pub(super) fn validate_constraints(
         };
         if admitted_option(reader, subject).is_some() {
             let constraint_at = format!("{at}.constraints[{index}]");
-            return Err(super::malformed_on(
+            refusals.push(super::malformed_on(
                 owner.str_field("identity")?,
                 constraint,
                 &constraint_at,
@@ -229,7 +235,17 @@ pub(super) fn validate_constraints(
             ));
         }
     }
-    Ok(())
+    collected(refusals)
+}
+
+/// Keep distinct member declarations in node order and each node's checks stable.
+#[implements("FSpec-FR-154-AC-3")]
+fn collected(mut refusals: Vec<ModelRefusal>) -> Result<(), Refusals> {
+    refusals.sort_by(|left, right| super::refusal_node(left).cmp(&super::refusal_node(right)));
+    match Refusals::try_from(refusals) {
+        Ok(refusals) => Err(refusals),
+        Err(_) => Ok(()),
+    }
 }
 
 #[implements("FSpec-FR-154-AC-40")]
@@ -286,7 +302,13 @@ pub(super) fn validate_members(
     reader: &TypeNodeReader<'_>,
     node: &Value,
     at: &str,
-) -> Result<(), ModelRefusal> {
+) -> Result<(), Refusals> {
+    let mut refusals = Vec::new();
+    let mut keep = |result: Result<(), Refusals>| {
+        if let Err(errors) = result {
+            refusals.extend(errors.iter().cloned());
+        }
+    };
     for (index, field) in node
         .get("fields")
         .and_then(Value::as_array)
@@ -295,13 +317,21 @@ pub(super) fn validate_members(
         .enumerate()
     {
         let field_at = format!("{at}.fields[{index}]");
-        validate_constraints(reader, field, &field_at, &NodeCtx::new(field, &field_at))?;
-        validate_presence(
+        keep(validate_constraints(
             reader,
             field,
-            NodeCtx::new(field, format!("{at}.fields[{index}]")),
-            MemberPath::new(MemberRoot::Field).name("presence"),
-        )?;
+            &field_at,
+            &NodeCtx::new(field, &field_at),
+        ));
+        keep(
+            validate_presence(
+                reader,
+                field,
+                NodeCtx::new(field, format!("{at}.fields[{index}]")),
+                MemberPath::new(MemberRoot::Field).name("presence"),
+            )
+            .map_err(Refusals::from),
+        );
     }
     for (operation_index, operation) in node
         .get("operations")
@@ -319,31 +349,34 @@ pub(super) fn validate_members(
         {
             let operation_at = format!("{at}.operations[{operation_index}]");
             let parameter_at = format!("{operation_at}.params[{index}]");
-            validate_constraints(
+            keep(validate_constraints(
                 reader,
                 param,
                 &parameter_at,
                 &NodeCtx::new(operation, &operation_at),
-            )?;
-            validate_presence(
-                reader,
-                param,
-                NodeCtx::new(operation, operation_at.clone()),
-                MemberPath::from_document_location(&operation_at)
-                    .name("params")
-                    .index(index)
-                    .name("presence"),
-            )?;
+            ));
+            keep(
+                validate_presence(
+                    reader,
+                    param,
+                    NodeCtx::new(operation, operation_at.clone()),
+                    MemberPath::new(MemberRoot::Operation)
+                        .name("params")
+                        .index(index)
+                        .name("presence"),
+                )
+                .map_err(Refusals::from),
+            );
         }
         if let Some(result) = operation.get("returns") {
             let operation_at = format!("{at}.operations[{operation_index}]");
-            validate_constraints(
+            keep(validate_constraints(
                 reader,
                 result,
                 &format!("{operation_at}.returns"),
                 &NodeCtx::new(operation, &operation_at),
-            )?;
+            ));
         }
     }
-    Ok(())
+    collected(refusals)
 }

@@ -1183,11 +1183,13 @@ fn refuse_repeated_operation_name(
 #[ix_trace_rs::string_edge]
 fn read_operation_parameter(
     package: &str,
-    owner_identity: &str,
+    owner: &NodeCtx<'_>,
     param: &Value,
     at: &str,
     names: OperationNames,
+    position: usize,
 ) -> Result<OperationParameterRecord, ModelRefusal> {
+    let owner_identity = owner.str_field("identity")?;
     let ctx = NodeCtx::new(param, at);
     let node = ctx.str_field("identity")?;
     let Some(tail) = member_identity_name(owner_identity, node) else {
@@ -1223,12 +1225,15 @@ fn read_operation_parameter(
     // A `Clock` parameter is a place (FR-230 "Operation parameters").
     let value_type = read_member_value_type_ref(package, &ctx, type_ref, true)?;
     let multiplicity = ctx.multiplicity("multiplicity")?;
-    let presence = match ctx.str_field("presence")? {
-        "required" => Presence::Required,
-        "optional" => Presence::Optional,
+    let presence = match param.get("presence").and_then(Value::as_str) {
+        Some("required") => Presence::Required,
+        Some("optional") => Presence::Optional,
         other => {
-            return Err(ctx.malformed_in(
-                "presence",
+            return Err(owner.malformed_member(
+                MemberPath::new(MemberRoot::Operation)
+                    .name("params")
+                    .index(position)
+                    .name("presence"),
                 format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
@@ -1386,10 +1391,11 @@ pub(super) fn read_operation_member(
         .map(|(position, param)| {
             read_operation_parameter(
                 package,
-                node,
+                ctx,
                 param,
                 &format!("{params_at}[{position}]"),
                 names,
+                position,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -4524,6 +4530,7 @@ fn read_type_node(
     if let Some(result) = binding_result {
         result?;
         records.extend(carried()?);
+        options::validate_members(reader, type_value, at)?;
         return Ok(records);
     }
     match construct_meaning.as_str() {
@@ -7479,9 +7486,7 @@ mod tests {
                         &refusal.cause,
                         ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
                             if node == "ix://acme/optionals/Holder/read"
-                                && *member == MemberPath::type_definition()
-                                    .name("operations")
-                                    .index(0)
+                                && *member == MemberPath::new(MemberRoot::Operation)
                                     .name("params")
                                     .index(0)
                                     .name("presence")
@@ -7526,9 +7531,8 @@ mod tests {
             assert!(matches!(
                 &refusals[0].cause,
                 ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
-                    if *member == MemberPath::from_document_location(
-                        "$.types[1].operations[0].params[0]",
-                    ).name("presence")
+                    if *member == MemberPath::new(MemberRoot::Operation)
+                        .name("params").index(0).name("presence")
             ));
         }
     }

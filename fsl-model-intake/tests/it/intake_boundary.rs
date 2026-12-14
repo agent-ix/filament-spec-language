@@ -522,16 +522,116 @@ fn model_intake_boundary_refuses_double_optional_parameters_through_package_inpu
     parameter["identity"] = json!("ix://acme/orders/Widget/note/value");
     parameter["name"] = json!("value");
     parameter["typeRef"] = json!("ix://acme/orders/OptInt");
+    let mut first = parameter.clone();
+    first["identity"] = json!("ix://acme/orders/Widget/note/first");
+    first["name"] = json!("first");
+    let origin = json!({"source":{"sourceIdentity":"ix://acme/orders/operation-source", "path":"operation.native",
+        "startLine":11,"startColumn":4,"endLine":12,"endColumn":5}});
     document["types"][0]["operations"] = json!([{
-        "identity":"ix://acme/orders/Widget/note", "name":"note", "params":[parameter],
-        "pre":[], "post":[], "origin":document["types"][0]["origin"].clone()
+        "identity":"ix://acme/orders/Widget/note", "name":"note", "params":[first, parameter],
+        "pre":[], "post":[], "origin":origin
     }]);
     read_package_records(&document).expect("required Option parameter reaches semantic intake");
-    document["types"][0]["operations"][0]["params"][0]["presence"] = json!("optional");
-    let refusal =
-        package_input([document.to_string().as_bytes()]).expect_err("double Option refuses");
+    for presence in [
+        None,
+        Some(Value::Null),
+        Some(json!("maybe")),
+        Some(json!("optional")),
+    ] {
+        let mut invalid = document.clone();
+        let parameter = invalid["types"][0]["operations"][0]["params"][1]
+            .as_object_mut()
+            .expect("parameter");
+        parameter.remove("presence");
+        if let Some(value) = presence {
+            parameter.insert("presence".to_owned(), value);
+        }
+        let refusals =
+            parse_document_with_causes(invalid.to_string().as_bytes(), IntakeLimits::default())
+                .expect_err("invalid parameter presence refuses");
+        let result: Vec<_> = refusals.iter().collect();
+        assert_eq!(result.len(), 1, "{result:?}");
+        assert_operation_parameter_presence(result[0]);
+        let summary = package_input([invalid.to_string().as_bytes()])
+            .expect_err("summary retains the same cause");
+        assert_eq!(summary.cause, result[0].cause);
+    }
+}
+
+fn assert_operation_parameter_presence(refusal: &ModelRefusal) {
     assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
-    assert!(refusal.detail.contains("presence"), "{refusal:?}");
+    assert!(
+        matches!(&refusal.cause,
+        ModelRefusalCause::IntakeMalformedDeclaration { node, member, artifact:Some(artifact), span:Some(span) }
+            if node == "ix://acme/orders/Widget/note"
+                && member.to_string() == "Operation.params[1].presence"
+                && artifact == "ix://acme/orders/operation-source"
+                && span.start.line == 11 && span.start.column == 4),
+        "{refusal:?}"
+    );
+    assert!(
+        refusal.detail.contains("/ir/types/0/operations/0/params/1"),
+        "{refusal:?}"
+    );
+}
+
+#[trace("FSpec-FR-154-AC-53", "FSpec-FR-154-AC-39", "FSpec-FR-154-AC-40")]
+#[test]
+fn model_intake_boundary_admits_options_over_clock_references_and_their_aliases() {
+    for target in ["ix://filament/native/Clock", "ix://acme/orders/ClockAlias"] {
+        let mut document = option_boundary_document();
+        let mut clock = boundary_type("ClockAlias", json!("alias"));
+        clock["target"] = json!("ix://filament/native/Clock");
+        let mut reference = boundary_type("ClockRef", json!("reference"));
+        reference["target"] = json!(target);
+        let mut alias = boundary_type("AliasRef", json!("alias"));
+        alias["target"] = json!("ix://acme/orders/ClockRef");
+        document["types"]
+            .as_array_mut()
+            .expect("types")
+            .extend([clock, reference, alias]);
+        read_package_records(&document).expect("reference control normalizes");
+        for inner in ["ix://acme/orders/ClockRef", "ix://acme/orders/AliasRef"] {
+            document["types"][2]["inner"] = json!(inner);
+            let records =
+                read_package_records(&document).expect("Option<Reference<Clock>> normalizes");
+            assert!(records
+                .iter()
+                .any(|record| matches!(record, DomainPackageRecord::OptionType(_))));
+        }
+        for inner in ["ix://filament/native/Clock", "ix://acme/orders/ClockAlias"] {
+            document["types"][2]["inner"] = json!(inner);
+            let refusal = package_input([document.to_string().as_bytes()])
+                .expect_err("bare clocks remain refused");
+            assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
+            assert!(
+                refusal.detail.contains("INVALID_OPTION_INNER"),
+                "{refusal:?}"
+            );
+        }
+    }
+}
+
+#[trace("FSpec-FR-154-AC-40")]
+#[test]
+fn model_intake_boundary_refuses_double_optional_record_fields_through_aliases() {
+    for reference in ["ix://acme/orders/OptInt", "ix://acme/orders/AliasOpt"] {
+        let mut document = option_boundary_document();
+        document["constructs"][0]["construct"]["meaning"] =
+            json!("filament.meaning.model.record-value-type/v1");
+        document["constructs"][0]["construct"]["members"] = json!({"identityFields":"optional"});
+        document["types"][0]["fields"][0]["typeRef"] = json!(reference);
+        read_package_records(&document).expect("record required Option control normalizes");
+        document["types"][0]["fields"][0]["presence"] = json!("optional");
+        let result = read_package_records(&document).expect_err("record double Option refuses");
+        assert_eq!(result.len(), 1, "{result:?}");
+        assert_eq!(result[0].code, Code::InvalidModelBinding, "{result:?}");
+        assert!(
+            matches!(&result[0].cause,ModelRefusalCause::IntakeMalformedDeclaration{node,member,..}
+            if node=="ix://acme/orders/Widget/code" && member.to_string().ends_with("presence")),
+            "{result:?}"
+        );
+    }
 }
 
 #[trace("FR-1040-AC-8", "FSpec-FR-154-AC-53")]

@@ -783,6 +783,8 @@ fn fcd_refusal(
                 member: member.name("appliesTo"),
             },
         )
+    } else if let Some(cause) = parameter_presence_cause(document, &tokens, diagnostic) {
+        (fsl_foundation::Code::InvalidModelBinding, cause)
     } else {
         let located = fcd_validation_refusal(std::slice::from_ref(diagnostic));
         (located.code, located.cause)
@@ -796,6 +798,46 @@ fn fcd_refusal(
             diagnostic.code, diagnostic.pointer, diagnostic.message
         ),
     }
+}
+
+/// A parameter presence failure belongs to its operation's authored locus.
+#[implements("FR-056-AC-65")]
+#[ix_trace_rs::string_edge]
+fn parameter_presence_cause(
+    document: &agent_ix_semantic_ir::json::Json,
+    tokens: &[String],
+    diagnostic: &agent_ix_semantic_ir::diag::Located,
+) -> Option<ModelRefusalCause> {
+    use agent_ix_semantic_ir::json::Json;
+    use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
+    let [types, _, operations, _, params, index, rest @ ..] = tokens else {
+        return None;
+    };
+    if types != "types" || operations != "operations" || params != "params" {
+        return None;
+    }
+    let parameter = value_at_tokens(document, &tokens[..6])?;
+    let at_presence = matches!(rest, [presence] if presence == "presence")
+        || (rest.is_empty() && parameter.get("presence").is_none());
+    if !at_presence {
+        return None;
+    }
+    let operation = value_at_tokens(document, &tokens[..4])?;
+    let mut located = diagnostic.clone();
+    located.locus = operation
+        .get("origin")
+        .and_then(|origin| origin.get("source"))
+        .cloned();
+    let (artifact, span) = located_span(&located);
+    Some(ModelRefusalCause::IntakeMalformedDeclaration {
+        node: operation.get("identity")?.as_str()?.to_owned(),
+        artifact,
+        span,
+        member: MemberPath::new(MemberRoot::Operation)
+            .name("params")
+            .index(index.parse::<usize>().ok()?)
+            .name("presence"),
+    })
 }
 
 #[implements("FR-056-AC-5", "FR-056-AC-19")]
