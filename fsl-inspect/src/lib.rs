@@ -215,9 +215,10 @@ pub mod query;
 mod result_views;
 #[cfg(test)]
 pub(crate) use result_views::{inspect_outcome, inspect_state_graph};
-pub use result_views::{
-    AssignmentView, CounterexampleView, ModelCheckStateGraphView, OutcomeView, RetainedNodeView,
-    StateGraphView, TracePositionView, TraceView,
+#[cfg(test)]
+pub(crate) use result_views::{AssignmentView, TracePositionView};
+pub(crate) use result_views::{
+    CounterexampleView, ModelCheckStateGraphView, OutcomeView, StateGraphView, TraceView,
 };
 
 mod fault;

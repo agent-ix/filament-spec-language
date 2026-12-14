@@ -219,7 +219,8 @@ impl ViewResult {
     }
 
     /// The `view-result/1` document as compact JSON bytes.
-    pub fn to_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
+    #[cfg(test)]
+    pub(crate) fn to_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
         serde_json::to_vec(&self.document())
     }
 }

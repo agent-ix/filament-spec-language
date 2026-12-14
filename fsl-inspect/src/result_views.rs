@@ -17,7 +17,7 @@ use fsl_foundation::diagnostic::Staged;
 
 /// An outcome document and source loci resolved from its producing values.
 #[derive(Clone, Debug)]
-pub struct OutcomeView<'a> {
+pub(crate) struct OutcomeView<'a> {
     /// The typed terminal document.
     pub document: &'a fsl_replay::OutcomeDocument,
     /// The document's loci and their corresponding source regions.
@@ -135,7 +135,7 @@ pub(crate) fn outcome_view<'a>(
 
 /// One named assignment in a scalar counterexample.
 #[derive(Clone, Debug)]
-pub struct AssignmentView<'a> {
+pub(crate) struct AssignmentView<'a> {
     /// The declared parameter name.
     pub parameter: &'a str,
     /// Zero-based position in the declared function parameter order.
@@ -148,7 +148,7 @@ pub struct AssignmentView<'a> {
 
 /// A counterexample with names resolved through its checked function site.
 #[derive(Clone, Debug)]
-pub struct CounterexampleView<'a> {
+pub(crate) struct CounterexampleView<'a> {
     /// The function's checked qualified name.
     pub function: &'a fsl_replay::QualifiedName,
     /// Assignments in producer order, named by declared parameter.
@@ -223,7 +223,7 @@ pub(crate) fn counterexample_view<'a>(
 
 /// A position of a temporal trace, retaining its snapshot identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TracePositionView<'a> {
+pub(crate) struct TracePositionView<'a> {
     /// Zero-based position.
     pub position: usize,
     /// The typed snapshot identity.
@@ -232,7 +232,7 @@ pub struct TracePositionView<'a> {
 
 /// A finite trace or lasso with the producer's decision position.
 #[derive(Clone, Debug)]
-pub struct TraceView<'a> {
+pub(crate) struct TraceView<'a> {
     /// The typed finite or lasso shape.
     pub shape: fsl_eval::temporal::TemporalTrace,
     /// Positions in source order, including repeated state identities.
@@ -298,7 +298,7 @@ pub(crate) fn trace_view<'a>(
 
 /// A projection of retained states and transitions from a graph producer.
 #[derive(Clone, Debug)]
-pub struct StateGraphView<'a, S, T, F> {
+pub(crate) struct StateGraphView<'a, S, T, F> {
     /// Retained states in producer order.
     pub states: Vec<RetainedNodeView<'a, S, F>>,
     /// Retained edges in producer order, including duplicates.
@@ -313,7 +313,8 @@ pub struct StateGraphView<'a, S, T, F> {
 
 /// The inspection-visible portion of a retained state.
 #[derive(Clone, Debug)]
-pub struct RetainedNodeView<'a, S, F> {
+#[allow(dead_code)]
+pub(crate) struct RetainedNodeView<'a, S, F> {
     /// Live payload, when the producer has not released it.
     pub state: Option<&'a S>,
     /// Canonical state key bytes, absent when the producer retained only a
@@ -391,7 +392,7 @@ pub(crate) fn state_graph_view<'a, S, T, F, R>(
 
 /// The retained graph from an EN-1 model-check run.
 #[derive(Clone, Debug)]
-pub struct ModelCheckStateGraphView<'a> {
+pub(crate) struct ModelCheckStateGraphView<'a> {
     /// Retained states in the producer's order.
     pub states: Vec<&'a fsl_analyze::model_check::GraphNode>,
     /// Retained transitions in the producer's order.
