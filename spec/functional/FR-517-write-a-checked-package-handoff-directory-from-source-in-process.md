@@ -356,8 +356,9 @@ last character of a segment that ends in `.` or a space; the first character of 
 segment whose text before its first `.` is, in any letter case, `CON`, `PRN`,
 `AUX`, `NUL`, `COM1` to `COM9` or `LPT1` to `LPT9`; and an empty segment, which
 is written as `%`. Every other character, a `/` separator and non-ASCII text
-included, is written unchanged, so path segments are preserved. The mapping is
-total over labels of this form and injective, because `%` is itself escaped. No
+included, is written unchanged, so path segments are preserved. A path with a `..` segment, which leaves the directory, is `Error::Label` and
+writes nothing. The mapping is total over every other label of this form and
+injective, because `%` is itself escaped. No
 file name it writes holds a character, a name or an ending that Windows refuses.
 `inspect --handoff` and `compile` map a sidecar file name back to the label
 through the same function: a name that is not `sources/<kind>/<name>` for the

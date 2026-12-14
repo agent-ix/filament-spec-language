@@ -15,13 +15,18 @@ const WINDOWS_INVALID: &str = "<>:\"\\|?*";
 const RESERVED_DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
 
 /// The file under the handoff directory that holds the source labelled
-/// `label`, which has the form `<kind>:<path>`. A label of another form is
-/// [`Error::Label`].
+/// `label`, which has the form `<kind>:<path>`. A label of another form, or a
+/// path with a `..` segment, is [`Error::Label`].
 #[ix_trace_rs::string_edge]
 pub(super) fn file_for_label(label: &str) -> Result<String, Error> {
     let (kind, path) = label.split_once(':').ok_or_else(|| Error::Label {
         label: label.to_owned(),
     })?;
+    if path.split('/').any(|segment| segment == "..") {
+        return Err(Error::Label {
+            label: label.to_owned(),
+        });
+    }
     let name: Vec<String> = path.split('/').map(escape_segment).collect();
     Ok(format!("sources/{kind}/{}", name.join("/")))
 }
