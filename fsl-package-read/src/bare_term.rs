@@ -1575,8 +1575,8 @@ impl BarePackage<'_> {
                 return Err(malformed());
             };
             // `self` is typed `Reference<T>`; its type projection names `T`.
-            let filament_exact::ValueType::Reference(context) =
-                self.protocol_parameter_type(receiver)?
+            let context_type = self.protocol_parameter_type(receiver)?;
+            let filament_exact::ValueType::Reference(context) = &context_type
             else {
                 return Err(malformed());
             };
@@ -1605,7 +1605,7 @@ impl BarePackage<'_> {
                     filament_exact::Role::new("claim"),
                     row.occurrence.ordinal,
                 ),
-                context,
+                context: context.clone(),
                 operation,
                 observation,
                 invariant: matches!(kind, StateClauseKind::Invariant),
