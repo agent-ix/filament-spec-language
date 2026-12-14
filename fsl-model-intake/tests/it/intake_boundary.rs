@@ -572,6 +572,19 @@ fn model_intake_boundary_refuses_double_optional_parameters_through_package_inpu
             .expect_err("summary retains the same cause");
         assert_eq!(summary.cause, result[0].cause);
     }
+    let mut sourced = document.clone();
+    sourced["types"][0]["operations"][0]["params"][1]["origin"] = json!({"source":{
+        "sourceIdentity":"ix://acme/orders/parameter-source", "path":"parameter.native",
+        "startLine":31,"startColumn":2,"endLine":32,"endColumn":3}});
+    read_package_records(&sourced).expect("a parameter may carry its own authored source");
+    sourced["types"][0]["operations"][0]["params"][1]["presence"] = json!("optional");
+    let sourced =
+        parse_document_with_causes(sourced.to_string().as_bytes(), IntakeLimits::default())
+            .expect_err("presence still belongs to the operation's source");
+    assert_eq!(sourced.iter().count(), 1, "{sourced:?}");
+    for refusal in sourced.iter() {
+        assert_operation_parameter_presence(refusal);
+    }
     let parameter = document["types"][0]["operations"][0]["params"][1]
         .as_object_mut()
         .expect("parameter");
