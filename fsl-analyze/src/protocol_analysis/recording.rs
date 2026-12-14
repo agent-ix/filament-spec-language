@@ -146,7 +146,7 @@ pub fn recording_prefixes_package(
             execution_instance: selected_execution_instance,
             workflow_bindings: None,
             cancel: &cancel,
-            accounting: unbounded_accounting(),
+            accounting: published_accounting(),
         },
     )
 }
@@ -524,7 +524,7 @@ pub fn recording_assessment_decision(
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
             cancel,
-            accounting: unbounded_accounting(),
+            accounting: published_accounting(),
         },
         expected,
         cancel,
@@ -646,7 +646,7 @@ mod tests {
                 execution_instance: None,
                 workflow_bindings: None,
                 cancel: &filament_exact::Cancel::new(),
-                accounting: super::unbounded_accounting(),
+                accounting: super::published_accounting(),
             },
             None,
             later,

@@ -109,23 +109,6 @@ pub(super) struct RecordingCharges<'s, 'c> {
     pub(super) clock_charge: Option<&'c mut Charge<'c>>,
 }
 
-/// The accounting limits of an entry that has no caller limits: no counter is
-/// bounded.
-pub fn unbounded_accounting() -> filament_exact::ScalarLimits {
-    filament_exact::ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    }
-}
 
 /// The monitor a requirement obligation runs and the caller's cancellation and
 /// accounting limits it runs under.
@@ -134,4 +117,10 @@ pub(super) struct RequirementEnv<'s> {
     pub(super) monitor: RequirementMonitor,
     pub(super) cancel: &'s filament_exact::Cancel,
     pub(super) accounting: filament_exact::ScalarLimits,
+}
+
+/// The published accounting limits (FR-100), for an entry that has no caller
+/// limits.
+pub fn published_accounting() -> filament_exact::ScalarLimits {
+    fsl_replay_base::limits::AccountingLimits::default().0
 }

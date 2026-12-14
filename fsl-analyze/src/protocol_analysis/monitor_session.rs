@@ -11,7 +11,7 @@ use crate::analyze::request::RecordingCompensationLimits;
 use serde_json::Value;
 
 use super::recording::{
-    monitor_requirement, unbounded_accounting, ProtocolSession, RecordingAssessment,
+    monitor_requirement, published_accounting, ProtocolSession, RecordingAssessment,
     RecordingObligation, RecordingRefusal, SessionEvent,
     SessionLimit, SessionOpen, SessionRecord,
 };
@@ -32,7 +32,7 @@ impl Default for ProtocolMonitorLimits {
         Self {
             retained_positions: 1 << 20,
             observation_input_bytes: 1_048_576,
-            accounting: unbounded_accounting(),
+            accounting: published_accounting(),
         }
     }
 }

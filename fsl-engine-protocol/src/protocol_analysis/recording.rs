@@ -44,7 +44,7 @@ use causal_prefix::{offered_units, pair_units, value_bytes};
 mod inputs;
 use inputs::{RecordingCharges, RequirementEnv};
 pub use inputs::{
-    unbounded_accounting, NativeSubject, RecordingSelection, RequirementMonitor, RequirementRoute,
+    published_accounting, NativeSubject, RecordingSelection, RequirementMonitor, RequirementRoute,
     RequirementRun,
     RequirementVerdict,
 };
@@ -1430,7 +1430,7 @@ pub fn assess_recording_incrementally(
                 execution_instance: selected_execution_instance,
                 workflow_bindings: selected_workflow_bindings,
                 cancel: &cancel,
-                accounting: unbounded_accounting(),
+                accounting: published_accounting(),
             },
             tables.as_ref(),
             Some((original_indices, original_count)),
@@ -1768,7 +1768,7 @@ pub fn assess_recording_with_population(
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
             cancel: &cancel,
-            accounting: unbounded_accounting(),
+            accounting: published_accounting(),
         },
         None,
         None,
@@ -6518,7 +6518,7 @@ pub fn recording_assessment_package(
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
             cancel,
-            accounting: unbounded_accounting(),
+            accounting: published_accounting(),
         },
     )
 }

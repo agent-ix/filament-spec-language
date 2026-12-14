@@ -264,8 +264,8 @@ fn stream(
             break;
         };
         let Ok(line) = line else {
-            refused += 1;
-            read += 1;
+            refused = refused.saturating_add(1);
+            read = read.saturating_add(1);
             emit(event(
                 index,
                 name,
@@ -277,7 +277,7 @@ fn stream(
             ));
             continue;
         };
-        read += 1;
+        read = read.saturating_add(1);
         let record = match read_record(&line) {
             Ok(Record::End) => break,
             Ok(Record::Observation {
@@ -291,7 +291,7 @@ fn stream(
                 ProtocolRecord::Closure { closure, lifecycle }
             }
             Err(declined) => {
-                refused += 1;
+                refused = refused.saturating_add(1);
                 emit(event(
                     index,
                     name,
@@ -325,7 +325,7 @@ fn stream(
                     stopped = Some(cause);
                     break;
                 }
-                refused += 1;
+                refused = refused.saturating_add(1);
                 emit(event(
                     index,
                     name,
