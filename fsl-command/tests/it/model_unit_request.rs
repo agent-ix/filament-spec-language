@@ -1483,3 +1483,119 @@ fn run_refuses_snapshot_instance_of_abstract_object() {
     let (exit, value) = run_instances(&instances_snapshot("ix://example/instances/Circle"));
     assert_eq!(exit, 0, "a concrete subtype instance admits: {value}");
 }
+
+#[test]
+#[trace("FR-026-AC-5", "FR-710-AC-7", "FR-710-AC-14")]
+fn model_unit_file_with_parent_segment_inside_root() {
+    const CHILD_REQUEST: &str = "FSL_TEST_MODEL_UNIT_PARENT_REQUEST";
+    if let Some(path) = std::env::var_os(CHILD_REQUEST) {
+        let result = command::run(&command::RunRequest::new(
+            Path::new(&path),
+            &crate::negotiation::Fr290,
+        ))
+        .expect("the parent-relative model runs from the child's working directory");
+        assert_eq!(result.exit_code, 0, "{:?}", result.value);
+        println!("model-unit-child {}", result.value.as_value());
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    let native_entry = json!([{"format": "native-model-unit/1", "source": source("shop.fsl")}]);
+    let path = run_request(
+        dir,
+        &[
+            ("shop.fsl", SHOP),
+            ("program.fsl", &program("example/shop")),
+        ],
+        "program.fsl",
+        native_entry.clone(),
+    );
+    let ordinary = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+        .expect("the ordinary-path native model runs");
+    assert_eq!(ordinary.exit_code, 0, "{:?}", ordinary.value);
+    let expected = ordinary.value.as_value().clone();
+
+    let model_source = fsl_cst::diagnostic::read_source(
+        SourceIdentity::new("agent-ix", "test:shop.fsl"),
+        "shop.fsl",
+        SHOP.as_bytes(),
+        fsl_cst::SyntaxLimits::default().source_bytes,
+    )
+    .unwrap();
+    let packages =
+        fsl_model_intake::package_input_from_sources([("example/shop", &model_source)]).unwrap();
+    std::fs::write(
+        dir.join("shop.semantic-ir.json"),
+        package_document_bytes(&packages, "example/shop"),
+    )
+    .unwrap();
+    let path = run_request(
+        dir,
+        &[],
+        "program.fsl",
+        json!([{"format": "semantic-ir/2.0.0", "source": source("shop.semantic-ir.json")}]),
+    );
+    let document = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+        .expect("the compiled-document control runs");
+    assert_eq!(document.exit_code, 0, "{:?}", document.value);
+    assert_eq!(document.value.as_value(), &expected);
+
+    let mut parent_entry = native_entry;
+    parent_entry[0]["source"]["file"] = json!("sub/../shop.fsl");
+    let path = run_request(dir, &[], "program.fsl", parent_entry);
+    let result = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290));
+    let sources = match &result {
+        Ok(result) => result.sources(),
+        Err(error) => error.sources(),
+    };
+    let authored = sources
+        .as_slice()
+        .iter()
+        .find(|source| source.identity() == model_source.identity())
+        .expect("the offered model source identity survives intake");
+    assert_eq!(authored.path(), "sub/../shop.fsl");
+    assert_eq!(authored.text(), SHOP);
+    let parent = result.unwrap_or_else(|error| {
+        panic!(
+            "FR-026-AC-5 admits the parent-relative model file: {}",
+            String::from_utf8(
+                fsl_command::outcome_format::outcome_document_bytes(
+                    &error.outcome_document(Operation::Execute),
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        )
+    });
+    assert_eq!(parent.exit_code, 0, "{:?}", parent.value);
+    assert_eq!(parent.value.as_value(), &expected);
+    let mut child_results = Vec::new();
+    for cwd in [dir, dir.join("sub").as_path()] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "model_unit_request::model_unit_file_with_parent_segment_inside_root",
+                "--exact",
+                "--nocapture",
+                "--test-threads=4",
+            ])
+            .env(CHILD_REQUEST, &path)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        child_results.push(
+            stdout
+                .lines()
+                .find_map(|line| line.split_once("model-unit-child ").map(|(_, value)| value))
+                .expect("the child reports its actual run result")
+                .to_owned(),
+        );
+    }
+    assert_eq!(child_results[0], child_results[1]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&child_results[0]).unwrap(),
+        expected
+    );
+}
