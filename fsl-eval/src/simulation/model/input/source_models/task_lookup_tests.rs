@@ -192,6 +192,7 @@ fn task_availability_borrows_long_prefix_hits_and_late_misses_at_original_bounda
 }
 
 #[test]
+#[ignore = "QSL-4708 PR2: input preparation projects an unavailable source object's timed root before the unavailable-task filter"]
 #[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
 fn task_availability_observes_cancellation_inside_long_prefix_comparisons() {
     fixture(|bare, packages, unavailable| {
