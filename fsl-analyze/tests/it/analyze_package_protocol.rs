@@ -4157,7 +4157,7 @@ fn native_diagnostic_request_requires_grant_on_both_protocol_routes() {
     }
 }
 
-/// The real diagnostic stop survives both final Prove reads on both routes.
+/// The exact zero-retained-byte diagnostic cause survives both final Prove reads.
 #[trace(
     "FR-226-AC-13",
     "FR-226-AC-15",
@@ -4166,9 +4166,7 @@ fn native_diagnostic_request_requires_grant_on_both_protocol_routes() {
 )]
 #[test]
 fn prove_reads_native_diagnostics_in_the_canonical_record_on_both_routes() {
-    use fsl_foundation::budget::{
-        BudgetStop, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream,
-    };
+    use fsl_foundation::budget::{DiagnosticGrant, DiagnosticWarningStream};
     use fsl_replay::{
         DiagnosticItemContext, DiagnosticReadContext, DiagnosticReadError, OutcomeReadError,
         ReplayLimits, RequestIndex,
@@ -4221,12 +4219,11 @@ fn prove_reads_native_diagnostics_in_the_canonical_record_on_both_routes() {
             panic!("the zero grant must retain the original incomplete diagnostic");
         };
         assert!(warnings.is_empty());
-        assert!(matches!(
-            cause.native_stop(),
-            Some(DiagnosticStop::Budget(BudgetStop::Limit(limit)))
-                if limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes
-                    && limit.configured_bound() == 0
-        ), "{route}: unexpected zero-grant diagnostic stop: {cause:#?}");
+        let cause = serde_json::to_value(cause).expect("the typed read cause serializes");
+        assert_eq!(cause["type"], "limit-reached", "{route}: {cause}");
+        assert_eq!(cause["limit"], "retained_bytes", "{route}: {cause}");
+        assert_eq!(cause["setting"], "analysis.retained_bytes", "{route}: {cause}");
+        assert_eq!(cause["value"], "0", "{route}: {cause}");
 
         let bytes = result
             .outcome
