@@ -40,6 +40,7 @@
 mod corpus;
 mod inventory;
 mod selection;
+mod source_file;
 mod tree;
 
 use std::collections::BTreeMap;
@@ -790,14 +791,11 @@ fn insert_inputs(
     compiled: &EmittedPackageInputs,
     command_source_file: Option<&str>,
 ) -> Result<(), Error> {
-    let unit_file = command_source_file.map_or_else(
-        || format!("sources/{}", compiled.checked.source().identity().identity),
-        |file| format!("sources/source:{file}"),
-    );
+    let unit_file = source_file::unit_file(compiled, command_source_file)?;
     files.insert(&unit_file, compiled.source.clone())?;
     for library in &compiled.libraries {
         files.insert(
-            &format!("sources/{}", library.source.identity),
+            &source_file::file_for_label(&library.source.identity)?,
             library.bytes.clone(),
         )?;
     }
