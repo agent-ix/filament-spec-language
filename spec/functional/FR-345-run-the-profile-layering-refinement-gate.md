@@ -144,8 +144,8 @@ entry or empty corpus, all passed to FR-344's report.
 ### Comparison core and compile seam
 
 - The gate's comparison core SHALL be the public function
-  `xtask::refinement::layering::compare` of the `xtask` package's library
-  target. It takes the corpus directory, the compile function, FSL's backend
+  `fsl_qualification::refinement::layering::compare` of the `fsl-qualification` library
+  crate. It takes the corpus directory, the compile function, FSL's backend
   registry snapshot and an optional negotiation function, and returns
   FR-344's report value: every case, layer, edge and tool-failure result and
   the verdict. It SHALL write nothing to process streams.
@@ -154,15 +154,21 @@ entry or empty corpus, all passed to FR-344's report.
   `witness_request` kind and extent, and the witness entry's compiled clause,
   and return that request's `fsl_route::RouteDisposition`.
 - The real corpus is generated, not committed. Each of its units selects a
-  model by identity (FR-056). The public function `xtask::refinement::layering_corpus::generate`
-  SHALL take the repository root and an output directory, read
-  `examples/config-version/model.semantic-ir.json` from the root, build the
+  model by identity (FR-056). The function
+  `fsl_qualification::refinement::layering::generate_corpus(untimed_model,
+  out)` (behind the crate's `test-support` feature, with the constant
+  `CONFIG_VERSION_MODEL`, the bytes of
+  `examples/config-version/model.semantic-ir.json`) SHALL take those model
+  bytes and an output directory, build the
   timed model the temporal entries select, and write into the output directory, for each of
   E1 to E6, a `case` both layers refuse with a typed refusal, a `case` over
   the edge's distinguishing form and a `distinguishing` entry, and for each
-  of the six layers one `witness` entry. It SHALL read no other file and
-  commit nothing. `xtask refinement generate-layering <dir>` calls it with
-  the workspace root.
+  of the six layers one `witness` entry. It SHALL read no file and
+  commit nothing. `xtask refinement generate-layering <dir>` reads the model
+  file from the workspace root and calls it with that file's bytes.
+  `xtask::refinement::layering_check::check` stays in `xtask` as the
+  make-target check (FR-345-AC-9, AC-13), built over the library's `compare`,
+  `generate_corpus` and report types.
 - The `xtask` package SHALL take no dependency, in any table, on a
   filament-contract-codegen crate (FR-280-AC-3).
 - `xtask refinement layering` SHALL pass `compare` the FR-278 composition
@@ -214,11 +220,11 @@ entry or empty corpus, all passed to FR-344's report.
 | FR-345-AC-7 | On each of E1 to E6, the parent prohibits the distinguishing unit naming the parent layer and the child admits it; a parent that admits it gives a `regression` naming the edge; verdict violation, exit 10. | Test (TC-868) |
 | FR-345-AC-8 | An empty corpus gives one tool-failure result naming the corpus; a corpus with no `witness` entry for state graph and no `distinguishing` entry for E5 gives exactly two tool-failure results naming state graph / `witness` and E5 / `distinguishing`; an `entry.json` with an extra member `expected` gives one tool-failure result naming its path and the defect while the other entries still compile; each verdict tool failure, exit 30. | Test (TC-868) |
 | FR-345-AC-9 | Given the generated real corpus has one admitted witness per layer and each layer has a non-empty candidate set, `make refinement-layering` without negotiation succeeds only when the CLI exits 21 with verdict `unsupported` and all six layer results `unresolved (unsupported)` for reason `not-negotiated`. | Test (TC-868) |
-| FR-345-AC-10 | A root-package test calls `xtask::refinement::layering::compare` over the generated real corpus with the FR-278 composition, FSL's registry snapshot and a test negotiation function that settles every request `supported`, and receives verdict success with the same case, layer and edge results as the no-negotiation CLI report, except that all six negotiated witness results are `holds` rather than `unresolved (unsupported)`; each layer's witness item is requested once per candidate. The same call with no negotiation function makes no request and returns a report byte-equal to the no-negotiation CLI report, with verdict unsupported, exit 21, and no witness result `holds`. Neither call writes to stdout or stderr, and `cargo tree -p xtask -e normal,build,dev` lists no filament-contract-codegen crate. | Test (TC-868) |
+| FR-345-AC-10 | A root-package test calls `fsl_qualification::refinement::layering::compare` over the generated real corpus with the FR-278 composition, FSL's registry snapshot and a test negotiation function that settles every request `supported`, and receives verdict success with the same case, layer and edge results as the no-negotiation CLI report, except that all six negotiated witness results are `holds` rather than `unresolved (unsupported)`; each layer's witness item is requested once per candidate. The same call with no negotiation function makes no request and returns a report byte-equal to the no-negotiation CLI report, with verdict unsupported, exit 21, and no witness result `holds`. Neither call writes to stdout or stderr, and `cargo tree -p xtask -e normal,build,dev` lists no filament-contract-codegen crate. | Test (TC-868) |
 | FR-345-AC-11 | Over a layering corpus that holds E6's `case`, `distinguishing` and `witness` entries (the temporal layer's witness is a timed state model with a clock field, a reset, a guard, a time invariant and one `invariant` clause), E6's both-refuse case holds, its `distinguishing` entry classifies `prohibited` on the parent side naming `filament.model.complete/v1` and `admitted` on the child side, and the temporal witness settles `supported` under a candidate that advertises `operation-contract` in `bounded` mode; a corpus without E6's `distinguishing` entry or without the temporal `witness` entry gives one tool-failure result for each missing item, naming E6 / `distinguishing` or `filament.temporal.complete/v1` / `witness`. | Test (TC-868) |
 | FR-345-AC-12 | Over the real backend registry, with filament-contract-codegen's `negotiate_*` as the negotiation function, `compare` over the generated real corpus gives each of the six layers a `holds` witness result: its witness unit admits and its witness item, requested once per candidate by backend name, settles `supported` under at least one candidate. The temporal witness is the timed model of AC-6 and its request is `operation-contract`/`bounded`. A seeded unsupported witness gives a `regression` naming the layer and each candidate's identity and disposition, and a removed witness entry gives a tool-failure result. | Integration test (filament-integration IT-015 / filament-integration TC-095) |
 | FR-345-AC-13 | The make target's test-only CLI seam rejects a child result unless its exit code is 21 and its report satisfies AC-9; it rejects a report with a missing layer result and child exit codes 0, 1 and 10. | Test (TC-868) |
-| FR-345-AC-14 | Given a repository root holding only `examples/config-version/model.semantic-ir.json`, `xtask::refinement::layering_corpus::generate` writes the whole real corpus, and every unit over that model names the model's package identity and version; after the model file's package version is edited, generating the corpus again gives units that carry the edited version. Neither run reads another file. | Test (TC-868) |
+| FR-345-AC-14 | Given the bytes of `examples/config-version/model.semantic-ir.json`, `fsl_qualification::refinement::layering::generate_corpus` writes the whole real corpus, and every unit over that model names the model's package identity and version; after the model file's package version is edited, generating the corpus again from the edited bytes, through `xtask refinement generate-layering`, gives units that carry the edited version. Neither run reads another file. | Test (TC-868) |
 | FR-345-AC-15 | The Makefile's `CI_CHECKS` list contains `refinement-layering`, and `make refinement-layering` exits 0 over the generated real corpus when the CLI exits 21 with the FR-345-AC-9 report. | Test (TC-2108) |
 
 ## Dependencies
@@ -236,10 +242,10 @@ entry or empty corpus, all passed to FR-344's report.
 ## Overlap
 
 filament-integration runs the negotiation half of the gate. It takes FSL's
-`xtask` package as a dev dependency, from the same FSL source as its other
-FSL dependencies, and its test calls `xtask::refinement::layering::compare`
+`fsl-qualification` library, a dependency from the same FSL source as its other
+FSL dependencies, and its test calls `fsl_qualification::refinement::layering::compare`
 over the real corpus that
-`xtask::refinement::layering_corpus::generate` writes, with
+`fsl_qualification::refinement::layering::generate_corpus` writes from `CONFIG_VERSION_MODEL`, with
 the FR-278 composition, the real backend registry and filament-contract-codegen's
 `negotiate_*` as the negotiation function, and fails unless every layer's
 witness item settles `supported` under at least one candidate. That run is
