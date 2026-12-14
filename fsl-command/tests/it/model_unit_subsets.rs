@@ -250,10 +250,15 @@ invariant Holds using P on M::Holder at current { true }
 ";
     for (float_type, kind, zero, negative_zero, nan, other_nan) in [
         (
-            "Float32", "float32", "00000000", "80000000", "7fc00001", "7fc00002",
+            "Float32[exact]",
+            "float32",
+            "00000000",
+            "80000000",
+            "7fc00001",
+            "7fc00002",
         ),
         (
-            "Float64",
+            "Float64[exact]",
             "float64",
             "0000000000000000",
             "8000000000000000",
