@@ -1394,16 +1394,19 @@ impl ProtocolTransition {
         self
     }
 
+    #[implements("FR-894-AC-10")]
     pub(crate) fn identifying_message(mut self, message: MessageOccurrence) -> Self {
         self.message = Some(message);
         self
     }
 
+    #[implements("FSpec-FR-426-AC-23")]
     pub(crate) fn identifying_delivery(mut self, delivery: DeliveryIdentity) -> Self {
         self.delivery = Some(delivery);
         self
     }
 
+    #[implements("FR-894-AC-10")]
     pub(crate) fn identifying_business_effect(mut self, effect: BusinessEffectOccurrence) -> Self {
         self.business_effect = Some(effect);
         self
@@ -1458,6 +1461,7 @@ impl ProtocolTransition {
 
     /// A step of `kind` by `thread` at `node` that binds `record`: an
     /// `event`, `send`, `receive` or `finish`.
+    #[implements("FR-894-AC-10")]
     pub(crate) fn record(
         kind: StepKind,
         thread: ThreadPath,
@@ -1492,6 +1496,7 @@ impl ProtocolTransition {
     }
 
     /// The root `finish` step and the instance recovery summary it closes.
+    #[implements("FSpec-FR-736-AC-3")]
     pub(crate) fn finish(
         thread: ThreadPath,
         node: String,
@@ -1647,6 +1652,7 @@ impl ProtocolTransition {
 
     /// A failed or timed-out compensation attempt, binding `record` but
     /// leaving the model state unchanged (ADR-027 ST-16, ST-17).
+    #[implements("FR-893-AC-6")]
     pub(crate) fn c_outcome(
         kind: StepKind,
         thread: ThreadPath,
@@ -1813,6 +1819,7 @@ impl ProtocolTransition {
     }
 
     /// This `send` step, carrying its send record (PX-1).
+    #[implements("FSpec-FR-426-AC-19")]
     pub(crate) fn recording(mut self, record: SendRecord) -> Self {
         if let Members::Record { count, .. } = &mut self.members {
             *count = record.count();
@@ -1897,6 +1904,7 @@ impl ProtocolTransition {
     /// The anchor the step's position is observed with (ADR-027 PB-2,
     /// ADR-025 MS-2): an attempt's operation anchor, a memory step's
     /// `memory` anchor naming it, and every other step's `protocol` anchor.
+    #[implements("FR-893-AC-6")]
     pub fn anchor(&self) -> PositionAnchor<'_> {
         match &self.members {
             Members::Attempt { operation, .. } | Members::CAttempt { operation, .. } => {
@@ -2079,6 +2087,7 @@ impl ProtocolTransition {
     }
 
     /// The FR-120 application identity carried by an `attempt` or `cattempt`.
+    #[implements("FR-893-AC-6")]
     pub fn application(&self) -> Option<&ModelTransition> {
         match &self.members {
             Members::Attempt { application, .. } | Members::CAttempt { application, .. } => {
@@ -2097,6 +2106,7 @@ impl ProtocolTransition {
     }
 
     /// The application that contributes to operation fairness (FSpec FR-430).
+    #[implements("FR-212-AC-5")]
     pub fn applied_application(&self) -> Option<&ModelTransition> {
         self.application()
     }
@@ -2147,6 +2157,7 @@ impl ProtocolTransition {
 impl ProtocolTransition {
     /// A duplicate retains the new copy for recording and cycle lifting.
     /// Only a receive identifies the delivery in its transition.
+    #[implements("FSpec-FR-426-AC-23")]
     fn received_delivery(&self) -> Option<&DeliveryIdentity> {
         self.delivery
             .as_ref()
@@ -2154,6 +2165,7 @@ impl ProtocolTransition {
     }
 
     /// Structural order for Rust collections. FR-101 orders successors by JCS bytes.
+    #[implements("FR-894-AC-10")]
     fn identity_members(&self) -> impl Ord + '_ {
         (
             self.kind,
@@ -2169,6 +2181,7 @@ impl ProtocolTransition {
 }
 
 impl PartialEq for ProtocolTransition {
+    #[implements("FR-894-AC-10")]
     fn eq(&self, other: &Self) -> bool {
         self.identity_members() == other.identity_members()
     }
@@ -2177,6 +2190,7 @@ impl PartialEq for ProtocolTransition {
 impl Eq for ProtocolTransition {}
 
 impl Ord for ProtocolTransition {
+    #[implements("FR-894-AC-10")]
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.identity_members().cmp(&other.identity_members())
     }
@@ -2456,6 +2470,7 @@ impl IdentityProjection for DeliveryIdentity {
 
 impl IdentityProjection for BusinessEffectOccurrence {
     const TAG: Option<&'static str> = Some("effect-occurrence");
+    #[implements("FR-894-AC-10")]
     fn fields<'a, E>(
         &'a self,
         mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
@@ -2548,6 +2563,13 @@ impl IdentityProjection for SendRecord {
 
 impl IdentityProjection for ProtocolTransition {
     const TAG: Option<&'static str> = Some("protocol-transition");
+    #[implements(
+        "FR-894-AC-10",
+        "FSpec-FR-426-AC-19",
+        "FSpec-FR-426-AC-22",
+        "FSpec-FR-426-AC-23",
+        "FR-893-AC-6"
+    )]
     fn fields<'a, E>(
         &'a self,
         mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
