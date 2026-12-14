@@ -7770,7 +7770,7 @@ mod funded_projection_error_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-621-AC-37", "FSpec-FR-331-AC-87")]
+    #[trace("FR-621-AC-37")]
     fn graph_stop_projection_retains_the_original_output_owner_denial() {
         let mut record = unavailable_graph_record(
             RequestIndex::new(3),
@@ -7845,7 +7845,7 @@ mod funded_projection_error_tests {
     }
 
     #[test]
-    #[trace("FR-621-AC-37", "FSpec-FR-331-AC-87")]
+    #[trace("FR-621-AC-37")]
     fn graph_stop_projection_succeeds_with_its_declared_owner_and_keeps_malformed_faults_distinct()
     {
         let mut record = unavailable_graph_record(
