@@ -1906,6 +1906,7 @@ fn resolve_reexports_pass(
     changed
 }
 
+#[implements("FR-060-AC-11")]
 fn resolved_reexport_candidates(
     items: &BTreeMap<ApiKey, ApiItem>,
     aliases: &ItemIndex,
@@ -2524,6 +2525,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         syn::visit::visit_item_impl(self, item);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         let mut entries = Vec::new();
         flatten_use(&item.tree, Vec::new(), &mut entries);
@@ -3468,6 +3470,7 @@ impl<'a> WorkspaceResolver<'a> {
         self.resolve_with_mode(package, path, namespace, ResolutionMode::Internal)
     }
 
+    #[implements("FR-060-AC-11")]
     fn resolve_with_mode(
         &self,
         package: &str,
@@ -3478,6 +3481,7 @@ impl<'a> WorkspaceResolver<'a> {
         self.resolve_path(package, path, namespace, mode, &mut BTreeSet::new())
     }
 
+    #[implements("FR-060-AC-11")]
     fn resolve_suffix(
         &self,
         owner: &ApiKey,
@@ -3493,6 +3497,7 @@ impl<'a> WorkspaceResolver<'a> {
         )
     }
 
+    #[implements("FR-060-AC-11")]
     fn public_binding(&self, package: &str, path: &[String]) -> ResolvedUse {
         let Some((name, parent)) = path.split_last() else {
             return ResolvedUse::default();
@@ -3527,6 +3532,7 @@ impl<'a> WorkspaceResolver<'a> {
         self.consume(BTreeSet::from([root]), path, namespace, mode, visiting)
     }
 
+    #[implements("FR-060-AC-11")]
     fn consume(
         &self,
         targets: BTreeSet<ApiKey>,
