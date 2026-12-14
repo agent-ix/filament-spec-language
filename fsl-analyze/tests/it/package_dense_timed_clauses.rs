@@ -316,6 +316,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                             subject: fsl_replay::checked_subject(&simulation, Vec::new())
                                 .expect("checked package owner"),
                             package_provision: Ok(None),
+                            identity: system.identity_limits(),
                             model: &package_binding.model(),
                             max_clocks: DEFAULT_MAX_CLOCKS,
                             item: fsl_replay::CertifiedItem::Clause { claim },

@@ -794,6 +794,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     assert!(!ws.path("program.fsl").exists());
     assert!(package_wire.byte_provision.is_empty());
     let packages = crate::model_intake_support::packages_for_wire(&package_wire);
+    let replay_cancel = filament_exact::Cancel::new();
     let replay_package = |payload| {
         replay_protocol_trace_from_package(
             package_wire.clone(),
@@ -808,6 +809,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             &envelope(payload),
             None,
             ReplayLimits::default(),
+            &replay_cancel,
         )
     };
     assert!(matches!(
@@ -2698,6 +2700,7 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
         assert!(wire.byte_provision.is_empty());
         assert!(!ws.path("program.fsl").exists());
         let packages = crate::model_intake_support::packages_for_wire(&wire);
+        let replay_cancel = filament_exact::Cancel::new();
         let replay = |subject: &fsl_replay::ProtocolTraceSubject| {
             fsl_replay::replay_protocol_trace_from_package(
                 wire.clone(),
@@ -2713,6 +2716,7 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
                 &envelope,
                 None,
                 fsl_replay::ReplayLimits::default(),
+                &replay_cancel,
             )
         };
         assert!(matches!(
@@ -2847,6 +2851,7 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
         let equality = std::fs::read(directory.join("equality.json")).expect("equality rows");
         wire.byte_provision.clear();
         let packages = crate::model_intake_support::packages_for_wire(&wire);
+        let replay_cancel = filament_exact::Cancel::new();
         let from_package = fsl_replay::replay_protocol_trace_from_package(
             wire,
             &packages,
@@ -2860,6 +2865,7 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             &envelope,
             None,
             fsl_replay::ReplayLimits::default(),
+            &replay_cancel,
         );
         for (route, replayed) in [("source", from_source), ("package", from_package)] {
             let Err(ReplayRefusal::ModelTrace(refusal)) = replayed else {
@@ -5152,13 +5158,21 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let cancel = filament_exact::Cancel::new();
             let record = fsl_replay::settle_protocol_check(
                 outcome,
-                &limits,
-                &certificate,
+                fsl_replay::ProtocolSettlementRequest {
+                    certificate: &certificate,
+                    limits: &limits,
+                    cancel: &cancel,
+                    clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                    replay: Err(fsl_replay::ReplayRefusal::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "fixture", "holding-has-no-counterexample",
+                        ),
+                    )),
+                },
                 &mut output_admission,
-                &filament_exact::Cancel::new(),
-                |_, _| panic!("false activation guard has no counterexample to replay"),
             )
             .expect("the false activation guard settles without a native construction stop");
             assert_eq!(record.label, fsl_replay::ResultLabel::Proved);
