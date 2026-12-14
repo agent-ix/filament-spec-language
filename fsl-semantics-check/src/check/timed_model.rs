@@ -4235,6 +4235,7 @@ pub(crate) fn prepare(
 }
 
 /// A timed predicate's spans are relative to the declaration's own unit.
+#[implements("FR-230-AC-61", "FR-230-AC-75")]
 fn declaration_refusal(form: &TimedDeclaration, cause: CheckCause) -> SemanticCheckRefusal {
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
     SemanticCheckRefusal {
@@ -4489,7 +4490,7 @@ fn note_parameter_ranges(
 
 #[implements("FR-480-AC-22")]
 #[implements("FR-254-AC-19")]
-#[implements("FR-230-AC-75")]
+#[implements("FR-230-AC-61", "FR-230-AC-75")]
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
