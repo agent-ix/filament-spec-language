@@ -4,6 +4,7 @@
 use super::*;
 use crate::ClockDeclarations;
 use fsl_semantics::source::TimedModelDraft;
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 impl BarePackage<'_> {

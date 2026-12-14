@@ -9,6 +9,7 @@ use fsl_semantics::source::UrgencyFacts;
 use fsl_semantics::source::{
     ConstraintEntry, GuardEntry, InvariantEntry, ResetsEntry, TimedModelDraft,
 };
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 type OperationSite = (

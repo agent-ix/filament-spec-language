@@ -4,6 +4,7 @@
 use super::*;
 use filament_checked::model::timed::{ClockElementBinding, ClockSlotRef};
 use fsl_semantics::source::package_clock_element_binding;
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 impl BarePackage<'_> {

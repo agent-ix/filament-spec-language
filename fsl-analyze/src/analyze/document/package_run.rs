@@ -4270,6 +4270,39 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         )
     }
 
+    #[implements("FR-940-AC-76", "FR-632-AC-1")]
+    #[ix_trace_rs::string_edge]
+    fn schedule_item(
+        &self,
+        route: Box<schedule::ScheduleRoute>,
+        negotiated: &'w NegotiatedItem,
+        family: Option<DeclarationFamily>,
+    ) -> AnalyzeItem<'w> {
+        let item = &negotiated.item;
+        if negotiated
+            .disposition
+            .target()
+            .is_some_and(|backend| backend.id().as_str() == crate::zone_check::manifest::BACKEND_ID)
+        {
+            super::super::task_product_item::prepared_item(
+                super::super::request::simulation(&self.input.input(), self.binding, &self.limits),
+                self.limits,
+                &item.options,
+                &item.claim,
+                item.request_index,
+            )
+            .unwrap_or_else(|| AnalyzeItem::unadapted(item.request_index, item.kind, family))
+        } else {
+            route.item(
+                item.request_index,
+                self.limits
+                    .engines
+                    .get(fsl_foundation::Setting::ScheduleMaxDemandPoints)
+                    .unwrap_or(crate::schedulability::DEFAULT_MAX_DEMAND_POINTS),
+            )
+        }
+    }
+
     /// The analysis item of the negotiated `negotiated` on the package
     /// route, as the source route's `work` builds it: a temporal clause
     /// over its package form, a derived deadlock-freedom item over the
@@ -4605,33 +4638,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     |subject| subject.item(item.request_index),
                 )
             }
-            (_, Some(Route::Schedule(_)))
-                if item.kind == Capability::Schedulability
-                    && negotiated.disposition.target().is_some_and(|backend| {
-                        backend.id().as_str() == crate::zone_check::manifest::BACKEND_ID
-                    }) =>
-            {
-                super::super::task_product_item::prepared_item(
-                    super::super::request::simulation(
-                        &self.input.input(),
-                        self.binding,
-                        &self.limits,
-                    ),
-                    self.limits,
-                    &item.options,
-                    &item.claim,
-                    item.request_index,
-                )
-                .unwrap_or_else(|| AnalyzeItem::unadapted(item.request_index, item.kind, family))
+            (_, Some(Route::Schedule(route))) if item.kind == Capability::Schedulability => {
+                self.schedule_item(route, negotiated, family)
             }
-            (_, Some(Route::Schedule(route))) if item.kind == Capability::Schedulability => route
-                .item(
-                    item.request_index,
-                    self.limits
-                        .engines
-                        .get(fsl_foundation::Setting::ScheduleMaxDemandPoints)
-                        .unwrap_or(crate::schedulability::DEFAULT_MAX_DEMAND_POINTS),
-                ),
             (_, Some(Route::Value(value))) if item.kind == Capability::ValueValidity => {
                 let PackageValue {
                     target,
