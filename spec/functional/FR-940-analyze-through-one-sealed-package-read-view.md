@@ -1217,6 +1217,8 @@ step.
 
 | FR-940-AC-75 | A selected model with one object carrying clock `x`, no operations, dense time in `ms`, and `terminal Done using v on M when { true }` admits through both the original prepared source input and the strict Bare package input with authentic identity and equality witnesses. The package input retains that object's declaration identity, clock place and terminal predicate, reaches terminal classification and identifies the state as intended, as the source input does. No `terminal-object-declarations` fault or source reconstruction occurs. | Test |
 
+| FR-940-AC-76 | A release-backed dense RPC task with execution time 1 and deadline 2 settles schedulable on both the program and strict-read package routes; execution time 3 with deadline 1 instead reports the same missed deadline with reproduced replay. Both routes consume the same selected task model, admitted task rows, releases, period, deadline and WCET, and retain the original model owners. Removing source files preserves the package results. A missing required task, effect or population fact retains its typed cause without preventing independent required or optional sibling settlements; exhausting the original task-product work allowance or cancellation stops with that same bound or cause. Neither route reconstructs source and an independent certificate check does not call the producer's plan builder. | Test |
+
 ## Dependencies
 
 - FR-087 R-10: checked typestate is built only by S3 and S4.
