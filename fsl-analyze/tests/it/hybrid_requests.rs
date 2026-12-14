@@ -1472,6 +1472,106 @@ synthesis Reach using p grammar Tank domain Lengths
     );
 }
 
+fn registered_exact_plan_answer(
+    initial: &str,
+    rate: &str,
+    guard: &str,
+    dwell: i64,
+) -> fsl_replay::HybridPlanAnswer {
+    use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile p = \"filament.temporal.infinite-trace/v1\";\n\
+         hybrid Tank using p {{\n\
+           initial {{ mode Fill when {{ {initial} }}; }}\n\
+           mode Fill invariant {{ h <= 10 }} flow {{ h' = {rate}; }}\n\
+             transition to Drain when {{ {guard} }} reset {{ h = h }};\n\
+           mode Drain invariant {{ h >= 0 }} flow {{ h' = 0; }}\n\
+         }}\n\
+         type Lengths = Int[1, 1];\n\
+         synthesis Reach using p grammar Tank domain Lengths\n\
+           satisfies {{ Reach.final.mode = Tank::Mode::Drain }};\n"
+    );
+    let documents = ModelDocuments::without_models();
+    let graph = shared_world::declarations(
+        &source,
+        &UnitSource {
+            authority: "test",
+            identity: "registered-exact-plan",
+            path: "plan.native",
+        },
+        "registered-exact-plan",
+        &documents.packages,
+        OperationClauses::Unparsed,
+        Vec::new(),
+    )
+    .expect("the authored plan assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the authored model and synthesis check");
+    let package = fsl_package::CheckedPackage::link(graph);
+    let emission = fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked plan emits");
+    let wire = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
+        .expect("the checked package has wire identities");
+    let graph = package.checker_record();
+    let synthesis = &graph.hybrid_syntheses()[0];
+    let fsl_semantics::check::HybridPlanGoal::FinalMode { mode, equal: true } = synthesis.goal()
+    else {
+        panic!("the authored goal names its final mode");
+    };
+    let schedule = fsl_replay::HybridPlanSchedule {
+        dwells: vec![Rational::from_integer(Integer::from(dwell))],
+        target_modes: vec![*mode],
+    };
+    let request = fsl_replay::HybridPlanSolveRequest {
+        graph,
+        wire: &wire,
+        model: &graph.hybrid_models()[synthesis.model().get()],
+        synthesis: graph.synthesis_claims()[0].node(),
+        schedule: &schedule,
+        goal_mode: *mode,
+        budget: fsl_replay::SolverBudget::default(),
+        options: BTreeMap::new(),
+        deadline_ms: None,
+    };
+    fsl_analyze::analyze::Engines::fsl_with_reference_hybrid()
+        .expect("the real reference provider registers")
+        .solve_hybrid_plan(&request, &filament_exact::Cancel::new())
+        .expect("the registered provider answers the exact candidate request")
+}
+
+/// Observe the exact answer before the command's independent enclosure path.
+#[test]
+#[trace("FR-1021-AC-5", "FR-1021-AC-6")]
+fn registered_reference_plan_answers_require_whole_dwell_and_initial_scope() {
+    for (initial, rate, guard, dwell) in [
+        ("h = 1", "2 - h", "h >= 2", 1),
+        ("h >= 0 and h <= 1", "1", "h = 8", 8),
+    ] {
+        let answer = registered_exact_plan_answer(initial, rate, guard, dwell);
+        assert_eq!(answer.verdict, fsl_replay::HybridPlanVerdict::Inconclusive);
+        assert!(answer.exact_certificate.is_none(), "{answer:?}");
+    }
+    let constant = registered_exact_plan_answer("h = 0", "1", "h = 8", 8);
+    assert_eq!(constant.verdict, fsl_replay::HybridPlanVerdict::Validated);
+    assert_eq!(
+        constant.exact_certificate,
+        Some(fsl_replay::HybridPlanCertificate {
+            initial_entry: 0,
+            transitions: vec![0],
+        })
+    );
+}
+
 #[test]
 #[trace("FR-1021-AC-5", "FR-1021-AC-6")]
 fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {

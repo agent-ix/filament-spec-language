@@ -1065,29 +1065,48 @@ fn a_post_jump_reading_owns_the_endpoint_only_when_the_transition_is_mandatory()
         rejected(R::Claim, "/certificate/steps/0"),
         "room to keep flowing retains the source reading at the shared instant"
     );
+}
 
-    let partial = check(
-        "hybrid Partial using p { \
-           initial { mode A when { x >= 0 and x <= 1 and flag = 0 }; } \
-           mode A invariant { x >= 0 and x <= 1 and flag = 0 } flow { x' = 0; flag' = 0; } \
-           transition to B when { x = 1 } reset { x = x and flag = 1 }; \
-           mode B invariant { x >= 0 and flag = 1 } flow { x' = 0; flag' = 0; } \
-         }\n\
-         temporal AtEnd using p over (h: Partial) clock \"model-time\" on origin { \
-           eventually [0, 1] holds(h.flag = 1) }\n",
-    );
-    let partial_initial = bx(&[("x", "0", "1"), ("flag", "0", "0")]);
-    let partial_flow = flowpipe(vec![step(
-        "A",
-        ("0", "1"),
-        "1",
-        &partial_initial,
-        &partial_initial,
-    )]);
-    assert_eq!(
-        bounded(&partial, "AtEnd", &partial_flow, cover("1", 0, &[]),),
-        rejected(R::Coverage, "/certificate/steps/0")
-    );
+#[test]
+#[trace("FR-751-AC-9")]
+fn a_forced_endpoint_requires_enabledness_over_the_whole_independent_interval() {
+    for (guard, child_q, expected) in [
+        ("q >= 0", ("0", "1"), Verdict::Accepted),
+        (
+            "q = 1",
+            ("1", "1"),
+            rejected(R::Claim, "/certificate/steps/0"),
+        ),
+    ] {
+        let unit = check(&format!(
+            "hybrid Partial using p {{ \
+               initial {{ mode A when {{ x = 0 and q >= 0 and q <= 1 and flag = 0 }}; }} \
+               mode A invariant {{ x >= 0 and x <= 1 and q >= 0 and q <= 1 and flag = 0 }} \
+                 flow {{ x' = 1; q' = 0; flag' = 0; }} \
+                 transition to B when {{ x = 1 and {guard} }} reset {{ flag = 1 }}; \
+               mode B invariant {{ x >= 0 and q >= 0 and q <= 1 and flag = 1 }} \
+                 flow {{ x' = 0; q' = 0; flag' = 0; }} \
+             }}\n\
+             temporal AtEnd using p over (h: Partial) clock \"model-time\" on origin {{ \
+               eventually [0, 1] holds(h.flag = 1) }}\n"
+        ));
+        let initial = bx(&[("x", "0", "0"), ("q", "0", "1"), ("flag", "0", "0")]);
+        let tube = bx(&[("x", "0", "1"), ("q", "0", "1"), ("flag", "0", "0")]);
+        let child = bx(&[
+            ("x", "1", "1"),
+            ("q", child_q.0, child_q.1),
+            ("flag", "1", "1"),
+        ]);
+        let certificate = flowpipe(vec![
+            step("A", ("0", "1"), "1", &initial, &tube),
+            jump("B", (0, 0), ("1", "1"), "1", &child, &child),
+        ]);
+        assert_eq!(
+            bounded(&unit, "AtEnd", &certificate, cover("1", 1, TIME)),
+            expected,
+            "flow must stop at x=1 for every q, but the guard must enable every endpoint: {guard}"
+        );
+    }
 }
 
 #[test]
