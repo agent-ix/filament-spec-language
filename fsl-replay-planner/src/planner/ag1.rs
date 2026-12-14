@@ -79,6 +79,7 @@ pub struct DocumentDigest {
 
 impl DocumentDigest {
     /// The entry as FR-492 writes it.
+    #[implements("FSpec-FR-489-AC-17", "FSpec-FR-492-AC-26")]
     fn to_wire(&self) -> Value {
         json!({"reference": self.reference, "digest": self.digest})
     }
