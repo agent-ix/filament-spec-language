@@ -349,7 +349,6 @@ impl DeclarationRegions {
     fn location_span(&self, location: &Location, span: Span) -> Option<SourceRegion> {
         if matches!(location.origin, Origin::ModelOperationClause { .. }) {
             imported_region(self.operation_clauses.iter(), location, |_, _| Some(span))
-                .or_else(|| self.region(location))
         } else {
             self.at_span(span)
         }
