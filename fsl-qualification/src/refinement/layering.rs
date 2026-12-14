@@ -1209,7 +1209,7 @@ mod tests {
 
     /// FR-345-AC-1 (TC-867): each literal is the expected row result, not a
     /// result derived by calling the comparison implementation.
-    #[trace("TC-867", "FR-345-AC-1")]
+    #[trace("TC-867", "FR-345-AC-1", "FSpec-FR-453-AC-2")]
     #[test]
     fn every_parent_and_child_class_pair_matches_the_normative_table() {
         let table: [(RefinementClass, [CaseResult; 7]); 7] = [
@@ -1234,7 +1234,7 @@ mod tests {
     }
 
     /// FR-345-AC-3 (TC-867): a parent prohibition does not constrain the child.
-    #[trace("TC-867", "FR-345-AC-3")]
+    #[trace("TC-867", "FR-345-AC-3", "FSpec-FR-453-AC-2")]
     #[test]
     fn a_parent_prohibition_followed_by_admission_is_not_applicable() {
         assert_eq!(compare_case(P, A), N);
@@ -1483,7 +1483,7 @@ mod tests {
     }
 
     /// The edge table is exactly the six lock rows' direct `requires` edges.
-    #[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7")]
+    #[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7", "FSpec-FR-453-AC-4")]
     #[test]
     fn the_edge_table_has_the_six_fr453_pairs() {
         let expected: Vec<(HeaderLayer, HeaderLayer)> = HeaderLayer::ALL
@@ -1509,7 +1509,7 @@ mod tests {
 
     /// FR-345-AC-4/7 (TC-868): every edge gets a case and a distinguishing
     /// entry, and the core compares both sides supplied by its compile seam.
-    #[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7")]
+    #[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7", "FSpec-FR-453-AC-6")]
     #[test]
     fn the_core_compares_cases_and_distinguishing_entries_on_all_edges() {
         let temp = crate::test_support::tempdir();
@@ -1607,7 +1607,7 @@ mod tests {
 
     /// FR-345-AC-2 (TC-867): a typed parent refusal followed by child
     /// admission is reported with both raw source references and parent codes.
-    #[trace("TC-867", "FR-345-AC-2")]
+    #[trace("TC-867", "FR-345-AC-2", "FSpec-FR-453-AC-1")]
     #[test]
     fn a_case_regression_names_both_sources_edge_layers_and_parent_code() {
         let temp = crate::test_support::tempdir();
@@ -1728,7 +1728,7 @@ mod tests {
 
     /// FR-345-AC-5 (TC-868): parent and child bytes may differ only at the
     /// profile identity string.
-    #[trace("TC-868", "FR-345-AC-5")]
+    #[trace("TC-868", "FR-345-AC-5", "FSpec-FR-453-AC-3")]
     #[test]
     fn a_case_pair_with_another_byte_change_is_a_tool_failure() {
         let temp = crate::test_support::tempdir();

@@ -419,7 +419,7 @@ fn assert_ac10_behavior(corpus: &Path) {
 /// edge holds with the parent prohibiting the form by
 /// `unsupported_construct` and the child admitting it. Each layer's
 /// witness unit compiles `admitted`.
-#[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7")]
+#[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7", "FSpec-FR-453-AC-6")]
 #[test]
 fn the_generated_corpus_compares_every_edge() {
     let corpus = real_corpus();
@@ -484,7 +484,7 @@ fn the_generated_corpus_compares_every_edge() {
 /// each edge's both-refuse case gives exactly six regressions, one per edge,
 /// each naming its case's two sources, its edge's layers and the parent's
 /// codes; the verdict is violation, exit 10.
-#[trace("TC-868", "FR-345-AC-4")]
+#[trace("TC-868", "FR-345-AC-4", "FSpec-FR-453-AC-1")]
 #[test]
 fn a_seeded_regression_on_each_edge_fails_naming_its_case() {
     let corpus = real_corpus();
@@ -581,7 +581,7 @@ type Request = (WitnessKind, String);
 /// one backend advertises only `value-validity`, every `operation-contract`
 /// layer is a regression over the empty candidate set while complete value
 /// holds.
-#[trace("TC-868", "FR-345-AC-6")]
+#[trace("TC-868", "FR-345-AC-6", "FSpec-FR-453-AC-5")]
 #[test]
 fn negotiated_witnesses_settle_per_candidate() {
     let corpus = real_corpus();
@@ -698,7 +698,7 @@ fn without(corpus: &Path, names: &[&str]) {
 /// `filament.temporal.complete/v1`; and a corpus without E6's
 /// `distinguishing` entry and the temporal `witness` entry gives exactly one
 /// tool-failure result for each, verdict tool failure, exit 30.
-#[trace("TC-868", "FR-345-AC-11")]
+#[trace("TC-868", "FR-345-AC-11", "FSpec-FR-453-AC-7", "FSpec-FR-453-AC-1")]
 #[test]
 fn the_temporal_edge_holds_and_its_missing_entries_are_named() {
     let corpus = real_corpus();
@@ -758,6 +758,11 @@ fn the_temporal_edge_holds_and_its_missing_entries_are_named() {
 /// The `model M = ...;` statement of every unit in `corpus` that selects
 /// the config-version model, and how many entries the corpus holds.
 fn config_model_statements(corpus: &Path) -> (BTreeSet<String>, usize) {
+    model_statements(corpus, "example/config-version")
+}
+
+fn model_statements(corpus: &Path, identity: &str) -> (BTreeSet<String>, usize) {
+    let prefix = format!("model M = \"{identity}\"");
     let mut statements = BTreeSet::new();
     let mut entries = 0;
     for entry in fs::read_dir(corpus).expect("the corpus directory") {
@@ -771,7 +776,7 @@ fn config_model_statements(corpus: &Path) -> (BTreeSet<String>, usize) {
             let text = fs::read_to_string(&file).expect("a unit");
             statements.extend(
                 text.lines()
-                    .filter(|line| line.starts_with("model M = \"example/config-version\""))
+                    .filter(|line| line.starts_with(&prefix))
                     .map(str::to_owned),
             );
         }
@@ -790,14 +795,14 @@ fn the_corpus_is_generated_from_the_model_bytes_alone() {
     let model = "examples/config-version/model.semantic-ir.json";
     let original = fs::read(repository().join(model)).unwrap();
     assert_eq!(CONFIG_VERSION_MODEL, original.as_slice());
-    let generated = |bytes: &[u8]| {
+    let generated = |bytes: &[u8], identity: &str| {
         let out = tempfile::tempdir().unwrap();
         generate_corpus(bytes, out.path()).unwrap();
-        config_model_statements(out.path())
+        model_statements(out.path(), identity)
     };
 
     assert_eq!(
-        generated(&original),
+        generated(&original, "example/config-version"),
         (
             BTreeSet::from(["model M = \"example/config-version\";".to_owned()]),
             24
@@ -807,10 +812,10 @@ fn the_corpus_is_generated_from_the_model_bytes_alone() {
     let edited = String::from_utf8(original).unwrap().replacen(
         "\"example/config-version\"",
         "\"example/config-edited\"",
-        1,
+        usize::MAX,
     );
     assert_eq!(
-        generated(edited.as_bytes()),
+        generated(edited.as_bytes(), "example/config-edited"),
         (
             BTreeSet::from(["model M = \"example/config-edited\";".to_owned()]),
             24

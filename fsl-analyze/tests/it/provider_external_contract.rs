@@ -1662,3 +1662,45 @@ fn a_required_certification_withholds_provider_proofs_at_both_entries() {
         }
     }
 }
+
+/// FR-968-AC-6: a `ToolFailed` verdict settles `failed` with its typed
+/// `tool-failure{defect}` through both entries.
+#[trace("FR-968-AC-6", "FSpec-FR-305-AC-3", "FSpec-FR-462-AC-10")]
+#[test]
+fn a_tool_failed_verdict_settles_failed_with_its_defect_through_both_entries() {
+    for cause in [
+        ToolFailure::MalformedBody,
+        ToolFailure::NoncanonicalFrame,
+        ToolFailure::FrameLength {
+            limit: 1_048_576,
+            value: 1_048_577,
+        },
+        ToolFailure::TotalBytes {
+            limit: 10,
+            value: 11,
+        },
+    ] {
+        assert_process_failure(ProviderVerdict::ToolFailed { cause }, cause);
+    }
+}
+
+/// FR-968-AC-6: a `TimedOut` verdict, a deadline overrun, settles
+/// `incomplete` with cause `timed-out`, and is never `failed` or a verdict.
+#[trace("FR-968-AC-6", "FSpec-FR-305-AC-3", "FSpec-FR-462-AC-10")]
+#[test]
+fn a_timed_out_verdict_settles_incomplete_timed_out_through_both_entries() {
+    let (analyzed, mut served) = process_failure_result(ProviderVerdict::TimedOut);
+    assert!(matches!(
+        analyzed.records[0].value(),
+        TerminalValue::Incomplete(IncompleteCause::TimedOut)
+    ));
+    let document = served
+        .document()
+        .expect("an incomplete provider result has an outcome document");
+    let written: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).expect("encodes"),
+    )
+    .expect("JSON outcome");
+    assert_eq!(written["items"][0]["result"], "incomplete");
+    assert_eq!(written["items"][0]["cause"]["kind"], "timed-out");
+}
