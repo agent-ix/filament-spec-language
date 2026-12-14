@@ -722,19 +722,17 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         .map(|row| {
             let (declaring, name) = explicit_refinement
                 .facts()
-                .step(row)
-                .expect("the actual checked step")
-                .concrete_operation()
-                .expect("the checked concrete operation");
+                .step(row)?
+                .concrete_operation()?;
+            let anchor = world
+                .package()
+                .checker_record()
+                .operation_anchor_of(declaring.clone(), name)?
+                .clone();
             Some(fsl_replay::contract_check::ContractOperationIdentity {
-                declaring: declaring.clone(),
+                declaring,
                 name: name.to_owned(),
-                anchor: world
-                    .package()
-                    .checker_record()
-                    .operation_anchor_of(declaring, name)
-                    .expect("the original operation anchor")
-                    .clone(),
+                anchor,
             })
         })
         .collect::<Vec<_>>();
@@ -762,17 +760,14 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         }),
         max_cases: None,
     };
-    assert!(
-        matches!(
-            fsl_analyze::contract_check::check_contract::<()>(
-                mixed(),
-                &fsl_replay::Cancel::new(),
-                |_, _, _| panic!("mixed simulation inputs never reach replay")
-            ),
-            Err(fsl_analyze::contract_check::ContractRefusal::Admission)
-        ),
-        "explicit initial one cannot turn the source owner's initial violation into a proof"
+    let mixed_outcome = fsl_analyze::contract_check::check_contract::<()>(
+        mixed(),
+        &fsl_replay::Cancel::new(),
+        |_, _, _| panic!("mixed simulation inputs never reach replay"),
     );
+    assert!(matches!(&mixed_outcome,
+        Err(fsl_analyze::contract_check::ContractRefusal::Admission)),
+        "explicit initial one cannot turn the source owner's initial violation into a proof: {mixed_outcome:?}");
     assert!(
         matches!(
             fsl_analyze::contract_check::read_received::<()>(mixed(), &document, |_, _, _| panic!(
