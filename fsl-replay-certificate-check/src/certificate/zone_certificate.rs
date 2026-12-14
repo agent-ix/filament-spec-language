@@ -941,6 +941,7 @@ fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<
 #[implements("FR-125-AC-7")]
 #[implements("FR-245-AC-1", "FR-1051-AC-4")]
 #[implements("FR-245-AC-16")]
+#[implements("FR-245-AC-18", "FR-125-AC-13", "FR-125-AC-23")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
@@ -4226,6 +4227,7 @@ impl<O> Checker<'_, '_, O> {
     /// as FR-244 TD-6 says, not that a fair one does: FR-240's vacuity
     /// under fairness has no certificate part (spec gap STD-493, comment
     /// 8eafddf9, item 3; SR-1647002 FND-002).
+    #[implements("FR-245-AC-2", "FR-245-AC-7")]
     fn admitted(&self) -> Step<(), O> {
         let Some(witness) = &self.certificate.admitted else {
             return malformed(CertificateMember::Admitted);
@@ -4455,6 +4457,7 @@ impl<O> Checker<'_, '_, O> {
     /// repeats the cycle forever: a clock the cycle never resets may drift
     /// at each repetition. Each round reads the cycle's edges again, charged
     /// to `max_certificate_edges`.
+    #[implements("FR-245-AC-2")]
     fn repeats(&self, cycle: &[usize], zone: &Zone) -> Step<bool, O> {
         if cycle.is_empty() {
             return Ok(false);

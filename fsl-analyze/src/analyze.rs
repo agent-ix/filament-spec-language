@@ -2495,6 +2495,7 @@ impl AnalyzeRefusal {
     #[implements("FR-110-AC-16")]
     #[implements("FSpec-FR-520-AC-11")]
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-237-AC-16")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::TaskReplay(error) => {

@@ -14,7 +14,7 @@ use fsl_eval::simulation::model::{
 };
 
 /// Resolve the authored claim and its model/package-qualified declarations.
-#[implements("FR-249-AC-7")]
+#[implements("FR-249-AC-7", "FR-249-AC-18")]
 pub(in super::super) fn select<'a>(
     timed: &TimedSystem<'_, 'a>,
     authored: &filament_checked::model::task::CheckedScheduleClaim,

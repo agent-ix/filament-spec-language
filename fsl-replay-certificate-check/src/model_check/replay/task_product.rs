@@ -23,6 +23,7 @@ use crate::{
 /// Retains the sequence replay's native claim, admission, step-member,
 /// clock, state-key and loop refusals.
 #[implements("FR-1051-AC-16", "FR-249-AC-9", "FR-249-AC-11")]
+#[implements("FR-237-AC-16")]
 pub fn replay_task_product_counterexample(
     subject: &CheckedSubject<'_>,
     claim: &OccurrenceKey,

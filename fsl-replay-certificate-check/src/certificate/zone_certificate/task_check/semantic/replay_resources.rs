@@ -32,6 +32,7 @@ pub(in super::super) enum Diagnostic<'a> {
 
 impl Scope<'_, '_> {
     /// Admit the native storage of one supplied task step before cloning it.
+    #[implements("FR-237-AC-16")]
     pub(crate) fn copy_task_transition(
         &self,
         transition: &TaskProductTransition,
@@ -53,6 +54,7 @@ impl Scope<'_, '_> {
     }
 
     #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
+    #[implements("FR-249-AC-18")]
     pub(crate) fn replay(
         &self,
         source: &TimedSystem<'_, '_>,

@@ -20,6 +20,7 @@
 //! charged to `max_certificate_edges`.
 
 use fsl_eval::simulation::StateKeyMap;
+use ix_trace_rs::implements;
 
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{GuardedStep, PlaceConstraint};
@@ -138,6 +139,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// Whether `witness`, from the valuations `zone` of its start, follows
     /// valid edges to a divergent target: `Err` with the node it fails at.
+    #[implements("FR-245-AC-2", "FSpec-FR-418-AC-5")]
     pub(super) fn witness_ends(
         &self,
         witness: &DivergenceWitness,
@@ -174,6 +176,7 @@ impl<O> Checker<'_, '_, O> {
     /// their total delay; it is reset only after at least one scaled unit.
     /// Neither idling without a lap nor an escape outside the named cycle
     /// can satisfy this obligation.
+    #[implements("FR-245-AC-2")]
     pub(super) fn recurrent_cycle(&self, cycle: &[usize], reached: &Zone) -> Step<bool, O> {
         if self.timed.tick_period().is_some() {
             return self.repeats(cycle, reached);

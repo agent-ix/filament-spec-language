@@ -264,6 +264,7 @@ pub struct TaskProductReport {
 /// Build EN-6's task-product item when `claim` names a release-backed
 /// schedulability claim. `None` means the checked task set has no releases.
 #[implements("FR-940-AC-61", "FR-286-AC-31")]
+#[implements("FR-237-AC-16")]
 pub(super) fn item<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -623,6 +624,7 @@ fn task_counterexample(
 }
 
 /// Read the candidate bytes and replay with the original invocation policies.
+#[implements("FR-237-AC-10", "FR-237-AC-12", "FR-237-AC-16")]
 fn readmit_task_counterexample(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     subject: &fsl_replay::CheckedSubject<'_>,
