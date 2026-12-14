@@ -2478,7 +2478,15 @@ fn the_discharge_names_the_run_premises_and_documents() {
             fsl_replay::planner::content_digest(&start),
             "{document}"
         );
-        assert!(entry.get("certificate").is_some(), "{document}");
+        // The digest of the certificate EN-1's proved premise item carries.
+        let certificate = &document["items"][premise]["certificate"];
+        assert!(certificate.is_object(), "{document}");
+        assert_eq!(
+            entry["certificate"],
+            json!(fsl_replay::planner::canonical_digest(certificate)
+                .expect("a canonical certificate")),
+            "{document}"
+        );
     }
 }
 

@@ -137,6 +137,7 @@ impl PlannerDeclaration {
             slots.try_reserve_exact(count)?;
         }
         charge(budget, NativeJoinChargeKind::Work, count as u128, None)?;
+        let contracts = component_contracts(&composition, budget)?;
         for slot in composition.slots {
             slots.push(slot.derived);
         }
@@ -158,6 +159,7 @@ impl PlannerDeclaration {
             slots,
             supplies: composition.supplies,
             mismatch,
+            contracts,
         })
     }
 }
@@ -458,4 +460,44 @@ mod admitted_declaration_tests {
         );
         assert_eq!(prior.consumed(), before);
     }
+}
+
+/// The effective operation contracts of each `component-guarantee` slot's
+/// component package, read from the package that owns the slot's clause
+/// (FSpec FR-176 "Shared subject"), one work unit per declaration read. A
+/// package whose state clauses do not read has no entry.
+#[implements("FSpec-FR-176-AC-10")]
+fn component_contracts(
+    composition: &PackageComposition<'_, '_>,
+    budget: &mut NativeJoinBudget,
+) -> Result<super::declaration::Contracts, AdmittedDeclarationRefusal> {
+    use filament_checked::model::observation::Observation;
+    use filament_semantic_value::temporal::StateClauseKind;
+    let mut contracts = super::declaration::Contracts::new();
+    for (index, slot) in composition.slots.iter().enumerate() {
+        if slot.derived.role != super::SlotRole::ComponentGuarantee {
+            continue;
+        }
+        let Some(clause) = slot.guarantee.and_then(|at| composition.clauses.get(at)) else {
+            continue;
+        };
+        let Ok(declared) = clause.owner.state_clause_declarations() else {
+            continue;
+        };
+        charge(
+            budget,
+            NativeJoinChargeKind::Work,
+            declared.len() as u128,
+            None,
+        )?;
+        let read = declared
+            .into_iter()
+            .filter_map(|clause| match clause.observation {
+                Observation::Pre => Some((StateClauseKind::Precondition, clause.identity)),
+                Observation::Post => Some((StateClauseKind::Postcondition, clause.identity)),
+                _ => None,
+            });
+        contracts.insert(index, super::ag1::contracts_of(read));
+    }
+    Ok(contracts)
 }

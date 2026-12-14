@@ -373,7 +373,8 @@ pub(super) fn settle_composition(
     if declaration.cyclic {
         return settle_fixed_point(declaration, request, budget, supplies);
     }
-    if let Some((slot, reason)) = ag1::scope_answer(declaration) {
+    let bounds = |slot| request_bounds(declaration, request, slot);
+    if let Some((slot, reason)) = ag1::scope_answer(declaration, &bounds) {
         return Ok(PlannerResult {
             item: (declaration.role, declaration.node.clone()),
             request: request.result_request()?,
@@ -478,6 +479,27 @@ pub(super) fn settle_composition(
         mismatch: None,
         counterexamples,
     })
+}
+
+/// The extent bounds of the request item of the `component-guarantee` slot
+/// `slot`: the declaration's original effective request when it holds one,
+/// else the item of the result the request fills the slot with; `None` for
+/// an unfilled slot.
+#[implements("FSpec-FR-176-AC-9")]
+fn request_bounds(
+    declaration: &PlannerDeclaration,
+    request: &SettlementRequest,
+    slot: usize,
+) -> Option<Vec<Value>> {
+    if let Some(original) = declaration.original_requests.get(&slot) {
+        return super::read_premise_item(original)
+            .ok()
+            .map(|item| item.bounds);
+    }
+    match request.slots.get(slot).map(|filled| &filled.fill) {
+        Some(SlotFill::Result(result)) => Some(result.item.bounds.clone()),
+        _ => None,
+    }
 }
 
 /// FSpec FR-489 "Certification of the composition": no checker re-derives

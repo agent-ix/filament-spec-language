@@ -716,3 +716,36 @@ fn a_weak_each_supply_does_not_discharge_a_weak_whole_fairness_premise() {
     let discharge = result.discharge.as_ref().expect("a discharge record");
     assert!(discharge.entries.iter().any(|entry| entry.slot == FAIRNESS));
 }
+
+/// `PRODUCER` with a precondition on `send`, an effective operation contract
+/// `CONSUMER` does not hold.
+const PRODUCER_WITH_PRE: &str =
+    "temporal Sends using t over (p: M::Producer) clock \"model-steps\" \
+     on origin { fair weak each M::Producer::send; always eventually holds(p.sent) }\n\
+     temporal Counted using t over (p: M::Producer) clock \"model-steps\" \
+     on origin { always holds(p.sent_count >= 0) }\n\
+     pre CanSend using v on M::Producer::send { self.sent_count < 3 }\n";
+
+/// FSpec FR-176 "Shared subject" at the planner entry: when the component
+/// packages hold different `pre`/`post` contracts, the guarantees of an edge
+/// are not over one shared subject, so a request whose every slot is proved
+/// settles `unsupported`, reason `subject`, before any slot, never `proved`.
+#[trace("FSpec-FR-176-AC-10", "FSpec-FR-176-AC-9", "FR-1044-AC-17")]
+#[test]
+fn components_with_other_contracts_share_no_subject_at_the_planner_entry() {
+    let world = World {
+        producer: dependency("test/producer", PRODUCER_WITH_PRE),
+        consumer: dependency("test/consumer", CONSUMER),
+    };
+    let declaration = declare("assume-guarantee", CASE_ONE_MEMBERS);
+    let package = compile(&declaration, &[&world.producer, &world.consumer])
+        .unwrap_or_else(|failure| panic!("{declaration}: {failure:?}"));
+    let node = package.checker_record().compositions()[0].node().clone();
+    let chain = Chain::of(package, &node).expect("the composition derives");
+    let result = chain.settled(&positive(&chain));
+    assert_eq!(result.value, PlannerValue::Unsupported);
+    assert!(result.slots.is_empty());
+    let wire = result.to_wire().expect("wire");
+    assert_eq!(wire["diagnostic"]["detail"]["form"], "assume-guarantee");
+    assert_eq!(wire["diagnostic"]["detail"]["reason"], "subject");
+}

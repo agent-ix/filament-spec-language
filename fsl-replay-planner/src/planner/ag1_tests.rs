@@ -302,6 +302,42 @@ fn an_edge_between_two_subjects_settles_the_scope_answer_before_any_slot() {
     assert!(wire.get("discharge").is_none());
 }
 
+/// FSpec FR-176-AC-9: a bounded peer proved over other bounds than the
+/// guarantee that assumes it is not the same extent: the composition
+/// settles `unsupported`, reason `extent`, before any slot is read. With the
+/// same bounds it settles `proved`.
+#[trace("FSpec-TC-2123", "FSpec-FR-176-AC-9")]
+#[test]
+fn a_bounded_peer_proved_over_other_bounds_is_outside_ag1() {
+    let (mut declaration, _) = assumed();
+    for slot in [COMPONENT_PRODUCER, COMPONENT_CONSUMER] {
+        if let SlotKey::Item(key) = &mut declaration.slots[slot].key {
+            key.extent = ExtentClass::Bounded;
+        }
+    }
+    let over = |producer: u64, consumer: u64| {
+        let mut request = request(&declaration, &start_pool());
+        request["documents"] = documents_for(&declaration);
+        for (slot, depth) in [
+            (COMPONENT_PRODUCER, producer),
+            (COMPONENT_CONSUMER, consumer),
+        ] {
+            let extent = request
+                .pointer_mut(&format!("/slots/{slot}/result/request/extent"))
+                .expect("the slot's request item");
+            *extent = json!({"classification": "bounded", "bounds": [{"max_depth": depth}]});
+        }
+        settled(&declaration, &request)
+    };
+    let other = over(3, 5);
+    assert_eq!(other.value, PlannerValue::Unsupported);
+    assert!(other.slots.is_empty());
+    let wire = other.to_wire().expect("wire");
+    assert_eq!(wire["diagnostic"]["detail"]["reason"], "extent");
+    assert_eq!(wire["diagnostic"]["detail"]["slot"], json!(LIVENESS));
+    assert_eq!(over(3, 3).value, PlannerValue::Proved);
+}
+
 #[trace("FSpec-TC-2123", "FSpec-FR-176-AC-9")]
 #[test]
 fn a_clause_under_another_profile_is_outside_ag1() {
@@ -347,7 +383,7 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
                 NativePremise {
                     request_index,
                     record,
-                    certificate: None,
+                    bounds: Vec::new(),
                     counterexamples: None,
                     subject: None,
                 },
@@ -617,7 +653,7 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
                         RequestIndex::new(6),
                         TerminalValue::Refuted,
                     ),
-                    certificate: None,
+                    bounds: Vec::new(),
                     counterexamples,
                     subject: None,
                 },
@@ -631,7 +667,7 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
                         BackendId::new("en-1"),
                         1,
                     ),
-                    certificate: Some(json!({"format": "certificate"})),
+                    bounds: Vec::new(),
                     counterexamples: None,
                     subject: None,
                 },
@@ -655,19 +691,6 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
     .0;
     assert_eq!(result.value, PlannerValue::Refuted);
     assert_eq!(result.counterexamples, Some(real));
-    let wire = result.to_wire().expect("wire");
-    let consumer = wire["discharge"]["discharges"]
-        .as_array()
-        .and_then(|entries| {
-            entries
-                .iter()
-                .find(|entry| entry["slot"] == json!(COMPONENT_CONSUMER))
-        })
-        .expect("the consumer slot is discharged");
-    assert_eq!(
-        consumer["certificate"],
-        json!(canonical_digest(&json!({"format": "certificate"})).expect("digest"))
-    );
     let unreplayed = settle_native(
         declaration,
         premises(None),

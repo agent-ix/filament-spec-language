@@ -1158,8 +1158,7 @@ fn admit_parsed(
     // Step 7: each discharge entry.
     let discharges = admit_discharges(declaration, top, &request_slots, &guarantees)?;
     super::ag1::admit_peer_discharges(declaration, top)?;
-    // Step 8: the composition's `documents`.
-    let run = super::ag1::admit_documents(declaration, top, context)?;
+    let run = super::ag1::admit_documents(declaration, top, context)?; // Step 8: `documents`.
     let (fixed_point, fixed_point_comparisons, fixed_point_exhausted) = admit_fixed_point(
         declaration,
         &guarantees,
@@ -2835,6 +2834,7 @@ mod held_slot_tests {
             relation_node: None,
             environment: Vec::new(),
             mismatch: None,
+            contracts: Default::default(),
             slots: vec![slot(PRODUCER, "Sends", 0), slot(CONSUMER, "Done", 10)],
             supplies: Vec::new(),
         }

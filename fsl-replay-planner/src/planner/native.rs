@@ -31,9 +31,9 @@ pub struct NativePremise {
     pub request_index: u64,
     /// The record the premise item settled with.
     pub record: TerminalRecord,
-    /// The premise item's certificate document, when it carries one: the
-    /// discharge record names the content digest of its canonical bytes.
-    pub certificate: Option<Value>,
+    /// The `ProofBound`s of the premise item's `bounded` extent, as its
+    /// request wrote them; empty for an `unbounded` extent.
+    pub bounds: Vec<Value>,
     /// A `refuted` premise item's FR-331 `counterexamples` entry, whose
     /// counterexample the run replayed: the real-counterexample test reads
     /// it (FSpec FR-176 "Failed component check").
@@ -50,11 +50,6 @@ impl NativePremise {
     /// of the premise's FR-331 result pair the composition reads.
     fn into_result(self, key: super::key::ItemKey) -> PremiseResult {
         let mut wire = Map::new();
-        if let Some(certificate) = self.certificate {
-            let mut result = Map::new();
-            result.insert("certificate".to_owned(), certificate);
-            wire.insert("result".to_owned(), Value::Object(result));
-        }
         if let Some(counterexamples) = self.counterexamples {
             wire.insert("counterexamples".to_owned(), counterexamples);
         }
@@ -62,7 +57,7 @@ impl NativePremise {
             PremiseItem {
                 key,
                 request_index: self.request_index,
-                bounds: Vec::new(),
+                bounds: self.bounds,
             },
             self.record,
         );

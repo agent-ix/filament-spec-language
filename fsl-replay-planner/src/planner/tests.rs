@@ -236,6 +236,7 @@ fn declaration_with(with_progress: bool, fp: &FairnessConstraint) -> PlannerDecl
         ],
         supplies: Vec::new(),
         mismatch: None,
+        contracts: Default::default(),
     }
 }
 

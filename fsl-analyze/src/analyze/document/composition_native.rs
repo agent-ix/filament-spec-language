@@ -142,9 +142,14 @@ pub(super) fn settle_natives(
                 continue;
             };
             let record = std::mem::replace(&mut records[position], placeholder(guarantee.item));
-            let subject = echoes
+            let item = echoes
                 .get(&guarantee.item)
-                .and_then(|echo| read_premise_item(&echo.request).ok())
+                .and_then(|echo| read_premise_item(&echo.request).ok());
+            let bounds = item
+                .as_ref()
+                .map(|item| item.bounds.clone())
+                .unwrap_or_default();
+            let subject = item
                 .and_then(|premise| premise.key.temporal)
                 .map(|temporal| temporal.subject);
             premises.insert(
@@ -153,7 +158,7 @@ pub(super) fn settle_natives(
                     request_index: u64::try_from(guarantee.item.get())
                         .map_err(|_| AnalyzeDocumentError::Fault)?,
                     record,
-                    certificate: None,
+                    bounds,
                     counterexamples: counterexample_entry(counterexamples, guarantee.item),
                     subject,
                 },
@@ -178,6 +183,58 @@ pub(super) fn settle_natives(
         written.insert(*index, members);
     }
     Ok(written)
+}
+
+/// Bind each discharge entry of the native composition items among `items`
+/// (`native`'s indices) to the content digest of the canonical bytes of the
+/// `certificate` its premise item carries, as that item is written, or null
+/// when the premise item carries none (FR-1044-AC-18).
+///
+/// # Errors
+///
+/// [`AnalyzeDocumentError::Fault`] when a certificate has no canonical form.
+#[implements("FR-1044-AC-18")]
+pub(super) fn bind_certificates(
+    items: &mut [Value],
+    native: &BTreeMap<RequestIndex, NativeMembers>,
+) -> Result<(), AnalyzeDocumentError> {
+    let mut digests = BTreeMap::new();
+    for item in items.iter() {
+        let (Some(index), Some(certificate)) = (
+            item.get("request_index").and_then(Value::as_u64),
+            item.get("certificate")
+                .filter(|certificate| !certificate.is_null()),
+        ) else {
+            continue;
+        };
+        let digest = fsl_replay::planner::canonical_digest(certificate)
+            .map_err(|_| AnalyzeDocumentError::Fault)?;
+        digests.insert(index, digest);
+    }
+    for item in items.iter_mut() {
+        let index = item.get("request_index").and_then(Value::as_u64);
+        if !native
+            .keys()
+            .any(|composition| u64::try_from(composition.get()).ok() == index)
+        {
+            continue;
+        }
+        let Some(entries) = item
+            .pointer_mut("/discharge/discharges")
+            .and_then(Value::as_array_mut)
+        else {
+            continue;
+        };
+        for entry in entries {
+            let premise = entry
+                .pointer("/premise/request_index")
+                .and_then(Value::as_u64);
+            entry["certificate"] = premise
+                .and_then(|premise| digests.get(&premise))
+                .map_or(Value::Null, |digest| json!(digest));
+        }
+    }
+    Ok(())
 }
 
 fn position_of(records: &[TerminalRecord], index: RequestIndex) -> Option<usize> {

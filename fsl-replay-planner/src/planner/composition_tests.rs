@@ -113,6 +113,13 @@ fn pool_slot(
 }
 
 fn composition_shell(slots: Vec<DerivedSlot>) -> PlannerDeclaration {
+    // Every component package declares no `pre` or `post` clause.
+    let contracts = slots
+        .iter()
+        .enumerate()
+        .filter(|(_, derived)| derived.role == SlotRole::ComponentGuarantee)
+        .map(|(index, _)| (index, Vec::new()))
+        .collect();
     PlannerDeclaration {
         original_requests: Default::default(),
         public_original_requests: Default::default(),
@@ -135,6 +142,7 @@ fn composition_shell(slots: Vec<DerivedSlot>) -> PlannerDeclaration {
         slots,
         supplies: vec![weak_each()],
         mismatch: None,
+        contracts,
     }
 }
 

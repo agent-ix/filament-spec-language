@@ -32,7 +32,6 @@ use filament_contract_model::NativeJoinBudget;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
-use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::RequestIndex;
 use fsl_package::{BarePackage, CheckedPackage, CompositionMemberValue, CompositionView};
@@ -399,19 +398,9 @@ pub(super) trait CompositionFront {
         identity: &str,
     ) -> Result<GuaranteeResolution, Self::Error>;
 
-    /// The effective operation contracts the subjects of the component
-    /// package `identity` read: its precondition and postcondition clauses
-    /// (FSpec FR-176 "Shared subject"). `None` when the route holds no such
-    /// fact, so the slot keys alone decide.
-    fn contracts(&self, _identity: &str) -> Option<Vec<(StateClauseKind, NodeKey)>> {
-        None
-    }
-
     /// The content digest of each snapshot and universe document the
     /// request's default subject names, each once, in subject order.
-    fn documents(&self) -> Vec<DocumentDigest> {
-        Vec::new()
-    }
+    fn documents(&self) -> Vec<DocumentDigest>;
 }
 
 /// How a route resolved a component guarantee's clause over its component
@@ -540,28 +529,6 @@ impl CompositionFront for Context<'_> {
         })
     }
 
-    #[implements("FR-1044-AC-17")]
-    fn contracts(&self, identity: &str) -> Option<Vec<(StateClauseKind, NodeKey)>> {
-        let component = LibraryName::new(identity)
-            .ok()
-            .and_then(|library| self.package.dependencies().get(&library).cloned())?;
-        let mut contracts: Vec<(StateClauseKind, NodeKey)> = component
-            .checker_record()
-            .checked()
-            .state_clauses()
-            .iter()
-            .filter(|clause| {
-                matches!(
-                    clause.kind(),
-                    StateClauseKind::Precondition | StateClauseKind::Postcondition
-                )
-            })
-            .map(|clause| (clause.kind(), clause.identity().clone()))
-            .collect();
-        contracts.sort_by(|left, right| left.1.cmp(&right.1));
-        Some(contracts)
-    }
-
     #[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
     fn documents(&self) -> Vec<DocumentDigest> {
         subject_documents(self.binding)
@@ -586,28 +553,6 @@ pub(super) fn subject_documents(binding: &SubjectBinding<'_>) -> Vec<DocumentDig
         }
     }
     documents
-}
-
-/// The precondition and postcondition clauses of a component.
-pub(super) type Contracts = Vec<(StateClauseKind, NodeKey)>;
-
-/// The precondition and postcondition clauses the admitted component
-/// `package` declares, by clause key (FSpec FR-176 "Shared subject").
-#[implements("FR-1044-AC-17")]
-pub(super) fn package_contracts(package: &fsl_package::BarePackage<'_>) -> Option<Contracts> {
-    use filament_checked::model::observation::Observation;
-    let mut contracts: Contracts = package
-        .state_clause_declarations()
-        .ok()?
-        .into_iter()
-        .filter_map(|clause| match clause.observation {
-            Observation::Pre => Some((StateClauseKind::Precondition, clause.identity)),
-            Observation::Post => Some((StateClauseKind::Postcondition, clause.identity)),
-            _ => None,
-        })
-        .collect();
-    contracts.sort_by(|left, right| left.1.cmp(&right.1));
-    Some(contracts)
 }
 
 /// The selection a premise item of the guarantee `clause` is resolved from.
@@ -783,15 +728,9 @@ pub(super) fn select<F: CompositionFront>(
         Settlement::Unavailable => return settled(failed(index, name)),
         Settlement::Native(declaration) => declaration,
     };
-    let same_contracts = |own: &ItemKey, peer: &ItemKey| {
-        let contracts = |key: &ItemKey| {
-            key.component_package
-                .as_deref()
-                .and_then(|identity| front.contracts(identity))
-        };
-        contracts(own) == contracts(peer)
-    };
-    if let Some(answer) = scope_of(declaration, &same_contracts) {
+    // No premise item has run yet, so no request item names extent bounds:
+    // the planner compares them when it settles the premise records.
+    if let Some(answer) = scope_of(declaration, &|_| None) {
         return settled(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
             record: Box::new(out_of_scope(index, slots, answer)),

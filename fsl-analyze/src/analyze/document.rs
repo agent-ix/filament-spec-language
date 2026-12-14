@@ -6582,6 +6582,7 @@ fn write_run(
     }
     records.sort_by_key(TerminalRecord::request_index);
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
+    composition_native::bind_certificates(&mut items, &native)?;
     if operation == fsl_replay::Operation::Prove {
         project_prove_results(&mut items)?;
     }

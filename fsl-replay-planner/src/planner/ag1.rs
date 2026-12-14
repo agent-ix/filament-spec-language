@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{NodeKey, PathSegment};
+use filament_semantic_value::temporal::StateClauseKind;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use sha2::{Digest as _, Sha256};
@@ -370,10 +371,15 @@ pub fn clause_profile(node: &NodeKey) -> Option<String> {
 }
 
 /// The first slot, in slot order, that puts the composition outside rule
-/// AG-1, with its reason (FR-176 "Scope").
+/// AG-1, with its reason (FR-176 "Scope"), from the declaration's facts and
+/// `bounds`, the extent bounds of each `component-guarantee` slot's request
+/// item.
 #[implements("FSpec-FR-176-AC-9", "FSpec-FR-492-AC-27")]
-pub(super) fn scope_answer(declaration: &PlannerDeclaration) -> Option<(usize, ScopeReason)> {
-    scope_of(declaration, &|_, _| true).map(|answer| (answer.slot, answer.reason))
+pub(super) fn scope_answer(
+    declaration: &PlannerDeclaration,
+    bounds: &dyn Fn(usize) -> Option<Vec<Value>>,
+) -> Option<(usize, ScopeReason)> {
+    scope_of(declaration, bounds).map(|answer| (answer.slot, answer.reason))
 }
 
 /// What puts a composition outside rule AG-1 (FR-176 "Scope").
@@ -390,15 +396,19 @@ pub struct ScopeAnswer {
     pub peer: Option<usize>,
 }
 
-/// [`scope_answer`] with the slot keys' subject comparison narrowed by
-/// `same_contracts`, which says whether the two guarantee items' subjects
-/// hold the same effective operation contracts, a fact of the component
-/// packages that no slot key carries (FR-176 "Shared subject").
+/// [`scope_answer`] with the deciding slots. An edge's two guarantees are
+/// over one shared subject when their slot keys show one subject and their
+/// component packages hold the same effective operation contracts; a
+/// package whose contracts were not read shares no subject. A bounded peer
+/// is proved over the same extent only by a bounded guarantee whose request
+/// item has the same bounds. `bounds` is `None` for a slot with no request
+/// item: such a slot is unfilled, so its guarantee is never proved and the
+/// composition is never `proved` through the edge.
 #[implements("FSpec-FR-176-AC-9", "FSpec-FR-176-AC-10", "FR-1044-AC-17")]
 #[ix_trace_rs::string_edge]
 pub fn scope_of(
     declaration: &PlannerDeclaration,
-    same_contracts: &dyn Fn(&ItemKey, &ItemKey) -> bool,
+    bounds: &dyn Fn(usize) -> Option<Vec<Value>>,
 ) -> Option<ScopeAnswer> {
     for (index, derived) in declaration.slots.iter().enumerate() {
         if let Some(key) = component_key(derived) {
@@ -434,15 +444,46 @@ pub fn scope_of(
                 guarantee,
                 peer: Some(peer),
             };
-            if !shared_subject(own, peer_key) || !same_contracts(own, peer_key) {
+            let contracts = |slot| declaration.contracts.get(&slot);
+            let same_contracts = matches!(
+                (contracts(guarantee), contracts(peer)),
+                (Some(own), Some(theirs)) if own == theirs
+            );
+            if !shared_subject(own, peer_key) || !same_contracts {
                 return Some(edge(ScopeReason::Subject));
             }
-            if peer_key.extent == ExtentClass::Bounded && own.extent != ExtentClass::Bounded {
+            let other_bounds = matches!(
+                (bounds(guarantee), bounds(peer)),
+                (Some(own), Some(theirs)) if own != theirs
+            );
+            if peer_key.extent == ExtentClass::Bounded
+                && (own.extent != ExtentClass::Bounded || other_bounds)
+            {
                 return Some(edge(ScopeReason::Extent));
             }
         }
     }
     None
+}
+
+/// A component package's effective operation contracts (FR-176 "Shared
+/// subject"): the `pre` and `post` clauses among `clauses`, sorted by
+/// clause key.
+#[implements("FSpec-FR-176-AC-10")]
+pub(crate) fn contracts_of(
+    clauses: impl IntoIterator<Item = (StateClauseKind, NodeKey)>,
+) -> Vec<(StateClauseKind, NodeKey)> {
+    let mut contracts: Vec<_> = clauses
+        .into_iter()
+        .filter(|(kind, _)| {
+            matches!(
+                kind,
+                StateClauseKind::Precondition | StateClauseKind::Postcondition
+            )
+        })
+        .collect();
+    contracts.sort_by(|left, right| left.1.cmp(&right.1));
+    contracts
 }
 
 /// Whether two guarantee items are over one shared subject as far as the

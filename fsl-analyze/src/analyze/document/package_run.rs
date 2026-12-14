@@ -5037,12 +5037,6 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'r> {
         }
     }
 
-    #[implements("FR-1044-AC-17")]
-    fn contracts(&self, identity: &str) -> Option<super::composition_item::Contracts> {
-        let (_, reads) = self.components.iter().find(|(name, _)| *name == identity)?;
-        super::composition_item::package_contracts(reads.package)
-    }
-
     #[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
     fn documents(&self) -> Vec<fsl_replay::planner::DocumentDigest> {
         let first = self.components.first();
