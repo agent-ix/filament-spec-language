@@ -315,7 +315,7 @@ mod tests {
                 )
             ) if index == fsl_foundation::RequestIndex::new(7)
         ));
-        assert_eq!(error.code(), fsl_foundation::Code::InvalidResult);
+        assert_eq!(error.cause.code(), fsl_foundation::Code::InvalidResult);
     }
 
     #[test]
