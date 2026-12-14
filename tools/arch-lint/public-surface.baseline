@@ -1073,6 +1073,9 @@ baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::SourceObservationInvalid
 baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::SourceObservationRequired
 baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::StateGraphAdmission
 baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::TaskProofRetention
+# QSL-4591, coordinator ruling 15686a5c: native task readmission refusals.
+baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::TaskReplay
+baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::TaskCounterexampleWire
 baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::ZoneSourceKey
 baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::ZoneValueRetention
 baseline	fsl-analyze	variant	analyze::Counterexample::Contract
