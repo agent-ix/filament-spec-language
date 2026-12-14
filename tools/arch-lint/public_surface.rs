@@ -2334,6 +2334,7 @@ struct ExportCollector<'a> {
     wire_variants: &'a mut BTreeSet<ApiKey>,
 }
 
+#[implements("FR-060-AC-11")]
 fn generic_type_names(generics: &syn::Generics) -> BTreeSet<String> {
     generics
         .type_params()
@@ -3243,6 +3244,7 @@ struct UseVisitor<'a> {
 }
 
 impl UseVisitor<'_> {
+    #[implements("FR-060-AC-11")]
     fn enter_signature(&mut self, signature: &syn::Signature) {
         self.with_scope();
         self.generic_types
@@ -3263,6 +3265,7 @@ impl UseVisitor<'_> {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn leave_signature(&mut self) {
         self.generic_types.pop();
         self.leave_scope();
@@ -3331,6 +3334,7 @@ impl UseVisitor<'_> {
         );
     }
 
+    #[implements("FR-060-AC-11")]
     fn resolve_path(&self, path: &syn::Path) -> Option<Reference> {
         let segments: Vec<String> = path
             .segments
@@ -3411,6 +3415,7 @@ impl UseVisitor<'_> {
             .find(|name| self.local_struct_fields.contains_key(name))
     }
 
+    #[implements("FR-060-AC-11")]
     fn bind_local_type(&mut self, pattern: &syn::Pat, local_type: Option<String>) {
         let (Some(name), Some(local_type), Some(scope)) = (
             pattern_name(pattern),
@@ -3422,6 +3427,7 @@ impl UseVisitor<'_> {
         scope.insert(name, local_type);
     }
 
+    #[implements("FR-060-AC-11")]
     fn record_local_struct(&mut self, item: &syn::ItemStruct) {
         let name = item.ident.to_string();
         let fields = item
@@ -3438,6 +3444,7 @@ impl UseVisitor<'_> {
         self.local_struct_fields.insert(name, fields);
     }
 
+    #[implements("FR-060-AC-11")]
     fn bind_pattern(&mut self, pattern: &syn::Pat, reference: Option<Reference>) {
         let Some(reference) = reference else {
             return;
@@ -3742,6 +3749,7 @@ struct LocalStructCollector<'a, 'uses> {
 }
 
 impl<'ast> Visit<'ast> for LocalStructCollector<'_, '_> {
+    #[implements("FR-060-AC-11")]
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
         self.uses
             .generic_types
@@ -3805,6 +3813,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         syn::visit::visit_path(self, &expression.path);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
         self.generic_types.push(generic_type_names(&item.generics));
         self.record_local_struct(item);
@@ -3812,30 +3821,35 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         self.generic_types.pop();
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
         self.generic_types.push(generic_type_names(&item.generics));
         syn::visit::visit_item_enum(self, item);
         self.generic_types.pop();
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
         self.generic_types.push(generic_type_names(&item.generics));
         syn::visit::visit_item_union(self, item);
         self.generic_types.pop();
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
         self.generic_types.push(generic_type_names(&item.generics));
         syn::visit::visit_item_trait(self, item);
         self.generic_types.pop();
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
         self.generic_types.push(generic_type_names(&item.generics));
         syn::visit::visit_item_type(self, item);
         self.generic_types.pop();
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         let inherited = std::mem::take(&mut self.generic_types);
         syn::visit::visit_item_mod(self, item);
@@ -3891,6 +3905,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         self.leave_signature();
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
         self.enter_signature(&item.sig);
         syn::visit::visit_trait_item_fn(self, item);
