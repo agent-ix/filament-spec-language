@@ -955,11 +955,9 @@ fn invalid_handoff_members_refuse_before_writing() {
 
 /// The `version` operation over FSL's own linked registry, written as
 /// `format` and one `kind`.
-fn version_bytes(format: fsl_command::command::VersionFormat, kind: Option<&str>) -> Vec<u8> {
-    let request = fsl_command::command::VersionRequest {
-        format,
-        kind: kind.map(|kind| fsl_replay::InventoryList::from_wire(kind).expect("a list name")),
-    };
+fn version_bytes(format: &str, kind: Option<&str>) -> Vec<u8> {
+    let request = fsl_command::command::VersionRequest::from_wire(Some(format), kind)
+        .expect("a format and a list name");
     fsl_command::command::version(&request, &fsl_command::linked_registry().expect("linked"))
         .expect("version writes")
         .bytes
@@ -978,10 +976,8 @@ fn version_bytes(format: fsl_command::command::VersionFormat, kind: Option<&str>
     "FSpec-FR-560-AC-3"
 )]
 fn version_emits_the_build_inventory_and_kind_selects_one_list() {
-    use fsl_command::command::VersionFormat::Json;
-
     let lists = ["editions", "profiles", "families", "features", "consumers"];
-    let bytes = version_bytes(Json, None);
+    let bytes = version_bytes("json", None);
     let document: Value = serde_json::from_slice(&bytes).expect("one JSON document");
     assert_eq!(
         document["application"]["version"],
@@ -1003,10 +999,10 @@ fn version_emits_the_build_inventory_and_kind_selects_one_list() {
         .map(|id| id.as_str().to_owned())
         .collect();
     assert_eq!(document["features"], json!(features));
-    assert_eq!(version_bytes(Json, None), bytes);
+    assert_eq!(version_bytes("json", None), bytes);
 
     let selected: Value =
-        serde_json::from_slice(&version_bytes(Json, Some("profiles"))).expect("one document");
+        serde_json::from_slice(&version_bytes("json", Some("profiles"))).expect("one document");
     let members: Vec<&str> = selected
         .as_object()
         .unwrap()
@@ -1030,7 +1026,6 @@ fn version_emits_the_build_inventory_and_kind_selects_one_list() {
 #[trace("TC-1742", "FR-661-AC-5", "FSpec-TC-1240", "FSpec-FR-560-AC-1")]
 fn version_writes_text_by_default() {
     let request = fsl_command::command::VersionRequest::from_wire(None, None).unwrap();
-    assert_eq!(request.format, fsl_command::command::VersionFormat::Text);
     let output =
         fsl_command::command::version(&request, &fsl_command::linked_registry().expect("linked"))
             .expect("version writes");
@@ -1135,11 +1130,9 @@ fn compile_header(directory: &Path, name: &str, lines: &str) -> Option<Value> {
 #[test]
 #[trace("TC-1742", "FR-661-AC-2", "FSpec-TC-1240", "FSpec-FR-560-AC-2")]
 fn every_listed_profile_is_accepted_by_a_header() {
-    use fsl_command::command::VersionFormat::Json;
-
     let directory = tempfile::tempdir().unwrap();
     let inventory: Value =
-        serde_json::from_slice(&version_bytes(Json, Some("profiles"))).expect("one document");
+        serde_json::from_slice(&version_bytes("json", Some("profiles"))).expect("one document");
     let profiles = inventory["profiles"].as_array().unwrap();
     assert!(!profiles.is_empty());
     for (index, profile) in profiles.iter().enumerate() {
@@ -1165,10 +1158,8 @@ fn every_listed_profile_is_accepted_by_a_header() {
 #[test]
 #[trace("TC-1742", "FR-661-AC-9", "FSpec-TC-1244", "FSpec-FR-301-AC-3")]
 fn a_profile_absent_from_the_inventory_is_refused_at_its_locus() {
-    use fsl_command::command::VersionFormat::Json;
-
     let absent = "filament.nope/v1";
-    let inventory = String::from_utf8(version_bytes(Json, Some("profiles"))).unwrap();
+    let inventory = String::from_utf8(version_bytes("json", Some("profiles"))).unwrap();
     assert!(!inventory.contains(absent), "{inventory}");
     let directory = tempfile::tempdir().unwrap();
     let refusal = compile_header(

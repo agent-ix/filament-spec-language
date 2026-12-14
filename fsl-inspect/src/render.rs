@@ -293,7 +293,7 @@ fn render_outcome_observed(
 ///
 /// `T` must be canonically encodable so that the JSON form names a transition
 /// by its canonical identity rather than by its `Debug` text.
-pub(crate) fn render_view<S, T, F>(
+pub fn render_view<S, T, F>(
     view: &View<'_, S, T, F>,
     form: RenderForm,
     sources: &RenderSources,

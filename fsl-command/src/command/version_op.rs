@@ -6,7 +6,7 @@ use ix_trace_rs::implements;
 
 /// The form `version` writes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum VersionFormat {
+pub(crate) enum VersionFormat {
     /// The text form; the driver's default output (FSpec FR-718).
     #[default]
     Text,
@@ -18,9 +18,9 @@ pub enum VersionFormat {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VersionRequest {
     /// The output form.
-    pub format: VersionFormat,
+    pub(crate) format: VersionFormat,
     /// The one list to write, or the full inventory when absent.
-    pub kind: Option<InventoryList>,
+    pub(crate) kind: Option<InventoryList>,
 }
 
 /// A `version` request or run that refuses.

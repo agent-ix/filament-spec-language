@@ -147,7 +147,7 @@ pub enum QuerySubject<'a, S = (), T = (), F = (), R = ()> {
 
 impl<S, T, F, R> QuerySubject<'_, S, T, F, R> {
     /// The wire name of the view kind this subject selects.
-    pub const fn view_name(&self) -> &'static str {
+    pub(crate) const fn view_name(&self) -> &'static str {
         match self {
             Self::Package { .. } => "package",
             Self::Node { .. } => "node",

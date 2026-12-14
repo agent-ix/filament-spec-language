@@ -31,7 +31,7 @@ mod requirements;
 mod settle;
 mod synthesis;
 mod version_op;
-pub use version_op::{version, VersionFormat, VersionOutput, VersionRefusal, VersionRequest};
+pub use version_op::{version, VersionOutput, VersionRefusal, VersionRequest};
 mod tl;
 mod transfer;
 mod wire;

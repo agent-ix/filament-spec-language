@@ -12,10 +12,8 @@ use filament_contract_model::CheckedNodeId;
 use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::provenance::OccurrenceKey;
-#[cfg(test)]
-use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::{
-    diagnostic::{LimitExceeded, StageFailure},
+    diagnostic::{LimitExceeded, StageFailure, Staged},
     setting::Setting,
     source::provenance::{SourceRegion, UnresolvedOccurrence},
 };
@@ -159,7 +157,7 @@ pub enum NodeSelector {
 
 /// A source-map occurrence and all regions in their stored order.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct OccurrenceView<'a> {
+pub struct OccurrenceView<'a> {
     /// The occurrence identity.
     pub key: OccurrenceKey,
     /// The occurrence's regions, preserving order and multiplicity.
@@ -168,7 +166,7 @@ pub(crate) struct OccurrenceView<'a> {
 
 /// A node projected from a checked package.
 #[derive(Clone, Debug)]
-pub(crate) struct NodeView<'a> {
+pub struct NodeView<'a> {
     /// The checked semantic node.
     pub node: &'a SemanticNode,
     /// All mapped source occurrences, separately keyed.
@@ -179,7 +177,7 @@ pub(crate) struct NodeView<'a> {
 
 /// A typed view of the checked package and its own emitted metadata.
 #[derive(Clone, Debug)]
-pub(crate) struct PackageView<'a> {
+pub struct PackageView<'a> {
     /// Dependency closure, by library name in ascending order.
     pub dependencies: Vec<(fsl_semantics::library::LibraryName, &'a CheckedPackage)>,
     /// Selected domain models, in checked declaration order.
@@ -194,7 +192,7 @@ pub(crate) struct PackageView<'a> {
 
 /// A successful inspection result. The variants retain their owning types.
 #[derive(Clone, Debug)]
-pub(crate) enum View<'a, S = (), T = (), F = ()> {
+pub enum View<'a, S = (), T = (), F = ()> {
     /// A checked package view.
     Package(PackageView<'a>),
     /// A checked node view.
@@ -213,23 +211,20 @@ pub(crate) enum View<'a, S = (), T = (), F = ()> {
 
 pub mod query;
 mod result_views;
-#[cfg(test)]
-pub(crate) use result_views::{
-    inspect_counterexample, inspect_outcome, inspect_state_graph, inspect_trace,
-};
 pub use result_views::{
-    AssignmentView, CounterexampleView, ModelCheckStateGraphView, OutcomeView, RetainedNodeView,
-    StateGraphView, TracePositionView, TraceView,
+    inspect_counterexample, inspect_model_check_graph, inspect_outcome, inspect_state_graph,
+    inspect_trace, AssignmentView, CounterexampleView, ModelCheckStateGraphView, OutcomeView,
+    RetainedNodeView, StateGraphView, TracePositionView, TraceView,
 };
 
 mod fault;
 mod render;
-pub(crate) use render::render_view;
-pub use render::{render_outcome, stage_word, RenderCause, RenderForm, RenderSources, Rendered};
+pub use render::{
+    render_outcome, render_view, stage_word, RenderCause, RenderForm, RenderSources, Rendered,
+};
 
 /// Inspect a checked package, using the package's typed emission metadata.
-#[cfg(test)]
-pub(crate) fn inspect_package<'a>(
+pub fn inspect_package<'a>(
     package: &'a CheckedPackage,
     emission: &'a Emission,
     limits: InspectLimits,
@@ -301,8 +296,7 @@ pub(crate) fn package_view<'a>(
 }
 
 /// Inspect one checked node or source occurrence without reparsing source.
-#[cfg(test)]
-pub(crate) fn inspect_node<'a>(
+pub fn inspect_node<'a>(
     package: &'a CheckedPackage,
     emission: &'a Emission,
     selector: &NodeSelector,
