@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent shallow derived forms and ordered payload-operation controls.
 
+use super::{funding, project_guard_parts};
 use super::{
     CheckedGuardFamily as NativeFamily, CheckedGuardPart as NativePart,
     CheckedGuardQuantifier as Quantifier,
 };
 use filament_contract_model::CheckedNodeId;
+use filament_contract_model::CheckedTerm;
 use ix_trace_rs::trace;
 use std::{cell::RefCell, fmt, rc::Rc};
 
@@ -224,6 +226,35 @@ fn guard_families_owned_traits_match_shallow_derived_forms_and_first_mismatch() 
                 assert_eq!(actual.text, derived.text);
             }
         }
+        for (family, derived_family) in left.families.iter().zip(&expected.families) {
+            assert_eq!(
+                format!("{:?}", family.clone()),
+                format!("{:?}", derived_family.clone())
+            );
+            assert_eq!(*family, family.clone());
+            for mode in 0..6 {
+                let mut actual = String::new();
+                let mut derived = String::new();
+                format_mode(family, mode, &mut actual).unwrap();
+                format_mode(derived_family, mode, &mut derived).unwrap();
+                assert_eq!(actual, derived, "family depth {depth}, mode {mode}");
+                for limit in [0, 1, derived.len() / 2, derived.len() - 1, derived.len()] {
+                    let mut actual = Limited {
+                        remaining: limit,
+                        text: String::new(),
+                    };
+                    let mut derived = Limited {
+                        remaining: limit,
+                        text: String::new(),
+                    };
+                    assert_eq!(
+                        format_mode(family, mode, &mut actual),
+                        format_mode(derived_family, mode, &mut derived)
+                    );
+                    assert_eq!(actual.text, derived.text);
+                }
+            }
+        }
         for mutation in 0..10 {
             let mut right = left.clone();
             match mutation {
@@ -303,6 +334,80 @@ fn guard_families_owned_traits_match_shallow_derived_forms_and_first_mismatch() 
             }));
             drop(left);
             drop(right);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+#[trace("FR-356-AC-14")]
+fn guard_families_deep_local_reader_and_family_owned_traits_use_heap_walks() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let node = id(1);
+            let mut raw = CheckedTerm::aggregate(vec![CheckedTerm::binding(
+                "predicate",
+                CheckedTerm::reference(node.clone()),
+            )]);
+            for _ in 0..100_000 {
+                raw = CheckedTerm::aggregate(vec![
+                    CheckedTerm::binding("predicate", CheckedTerm::reference(node.clone())),
+                    CheckedTerm::binding(
+                        "families",
+                        CheckedTerm::aggregate(vec![CheckedTerm::aggregate(vec![
+                            CheckedTerm::binding("domain", CheckedTerm::reference(node.clone())),
+                            CheckedTerm::binding(
+                                "binders",
+                                CheckedTerm::aggregate(vec![CheckedTerm::reference(node.clone())]),
+                            ),
+                            CheckedTerm::binding(
+                                "quantifier",
+                                CheckedTerm::literal_text(node.clone(), "each"),
+                            ),
+                            CheckedTerm::binding("parts", CheckedTerm::aggregate(vec![raw])),
+                        ])]),
+                    ),
+                ]);
+            }
+            // The synthetic raw owner is only an input to this local walk.
+            // Its foreign Drop is not the ownership contract under test.
+            let mut parsed =
+                project_guard_parts(std::slice::from_ref(&raw), &funding::Funding::unfunded())
+                    .unwrap();
+            let mut cursor = &parsed[0];
+            let mut depth = 0;
+            while let Some(family) = cursor.families.first() {
+                assert_eq!(family.domain, node);
+                assert_eq!(family.binders, [node.clone()]);
+                assert_eq!(family.quantifier, Quantifier::Each);
+                cursor = &family.parts[0];
+                depth += 1;
+            }
+            assert_eq!(depth, 100_000);
+            let family = NativeFamily {
+                domain: node.clone(),
+                binders: vec![node.clone()],
+                quantifier: Quantifier::Each,
+                parts: vec![parsed.pop().unwrap()],
+            };
+            let cloned = family.clone();
+            assert_eq!(family, cloned);
+            struct Count(usize);
+            impl fmt::Write for Count {
+                fn write_str(&mut self, value: &str) -> fmt::Result {
+                    self.0 += value.len();
+                    Ok(())
+                }
+            }
+            let mut count = Count(0);
+            fmt::write(&mut count, format_args!("{family:?}")).unwrap();
+            assert!(count.0 > 100_000);
+            drop(family);
+            drop(cloned);
+            drop(parsed);
+            crate::term_scan::deep::dismantle(raw);
         })
         .unwrap()
         .join()
