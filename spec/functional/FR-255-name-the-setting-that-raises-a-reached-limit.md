@@ -461,7 +461,7 @@ it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnos
 `library.dependency_edges`, `library.artifact_bytes`,
 `library.single_artifact_bytes`, `intake.input_bytes`,
 `monitor.max_window_values`, `monitor.retained_positions`,
-`monitor.retained_identities`, `monitor.preparation_work_units`, and
+`monitor.retained_identities`, `progress.covered_positions`, `monitor.preparation_work_units`, and
 `monitor.preparation_storage`. It SHALL also accept `monitor.max_activations`
 if and only if the request has `target`; a present target requires an
 effective value for that setting. Without a target, an explicit
@@ -939,6 +939,7 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-59 | The settings operation lists `export_evidence.max_wall_time`, `export_evidence.max_memory`, `export_evidence.max_output` and `export_evidence.max_artifact` with defaults 120, 2147483648, 4194304 and 16777216; an `export_evidence` run given each of them applies it and a run of every other route, the ordinary export included, given one is refused `invalid-request` naming it, exit 20; a `native-replay/1` request, `analyze` and `monitor` refuse them as unavailable settings. | Test (TC-2872) |
 | FR-255-AC-60 | The settings operation lists `generate.output_bytes=16777216` and `generate.work_units=16777216`; a native-generate run applies each limit, reports its setting and exact bound when reached, and the `generate.work_units` counter charges one unit per dispatched item-target call. Each setting is available to `generate` and refused as unavailable by unrelated operation limits. | Test |
 | FR-255-AC-61 | The caller's EN-6 `zone_check` limits and the zone search request use the same declared `ZoneCheckLimits`. Its four fields default to FR-239-AC-7's bounds from the setting table. Setting each field to a distinct caller value through `SettingLimits` and passing the view to the engine preserves all four values; changing a `model_check.*` field changes none of them. Other resolved resource groups likewise retain one shared view rather than copying the members at a boundary. | Test |
+| FR-255-AC-62 | A monitor caller sets `progress.covered_positions` to 2 and runs FR-993-AC-3's third fingerprinted sample. Batch monitoring and a stepping monitor session both return the original progress-limit result naming `progress.covered_positions` with bound 2 and retain the same two fingerprints. The command's resolved monitor limits carry the caller's 2 into the shared carried-clause limit view; absent the setting they carry its published default. | Test |
 
 ## Status
 
