@@ -28,7 +28,7 @@ fn mixed_live_clocks(timed: &TimedSystem<'_, '_>) -> TimedState {
     TimedState::new(initial.discrete().clone(), ClockValuation::new(values))
 }
 
-#[trace("FR-940-AC-6", "FR-230-AC-21", "FR-230-AC-70")]
+#[trace("FR-940-AC-6", "FR-230-AC-77")]
 #[test]
 #[ignore = "QSL-4631"]
 fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {

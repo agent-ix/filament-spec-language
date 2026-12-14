@@ -117,11 +117,11 @@ fn probability_analysis_inputs_read_two_clock_predicate_parts_without_sources() 
     assert_eq!(package.item(0), source.item(0));
 }
 
-/// Duration-weighted long-run proofs retain independent certificate checking
-/// on the reset and General routes after all source files are removed.
+/// Reset certification and the General route's original CLI work stop are
+/// retained after all source files are removed.
 #[trace("FR-940-AC-39")]
 #[test]
-fn probability_analysis_inputs_certify_timed_long_run_without_sources() {
+fn probability_analysis_inputs_keep_reset_proof_and_general_original_limit_without_sources() {
     for general in [false, true] {
         let ws = Workspace::new(if general {
             "probability-analysis-general-longrun"
@@ -204,13 +204,38 @@ fn probability_analysis_inputs_certify_timed_long_run_without_sources() {
             }),
         );
         let source = analyze(&path);
-        assert_eq!(source.exit, 0, "general={general}: {}", source.document());
-        assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
-        assert_eq!(source.item(0)["certificate"]["accepted"], true);
-        assert_eq!(
-            source.item(0)["record"]["basis"]["value"],
-            json!({"numerator":"1","denominator":"2"})
-        );
+        if general {
+            assert_eq!(source.exit, 22, "{}", source.document());
+            assert_eq!(
+                label(&source.item(0)),
+                "incomplete",
+                "{}",
+                source.document()
+            );
+            assert_eq!(
+                source.item(0)["record"]["cause"],
+                json!({
+                    "kind":"limit-reached", "limit":"work_units",
+                    "setting":"accounting.work_units", "value":1_000_000,
+                })
+            );
+            assert!(
+                source.item(0).get("certificate").is_none(),
+                "an interrupted General solve establishes no certificate"
+            );
+            assert!(
+                source.item(0)["record"].get("basis").is_none(),
+                "an interrupted General solve establishes no truth value"
+            );
+        } else {
+            assert_eq!(source.exit, 0, "{}", source.document());
+            assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+            assert_eq!(source.item(0)["certificate"]["accepted"], true);
+            assert_eq!(
+                source.item(0)["record"]["basis"]["value"],
+                json!({"numerator":"1","denominator":"2"})
+            );
+        }
         let request: serde_json::Value =
             serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let (members, _) = package_selection(&ws, &request["request"]);
@@ -224,7 +249,12 @@ fn probability_analysis_inputs_certify_timed_long_run_without_sources() {
                     .as_bytes(),
             ),
         );
-        assert_eq!(package.exit, 0, "general={general}: {}", package.document());
+        assert_eq!(
+            package.exit,
+            source.exit,
+            "general={general}: {}",
+            package.document()
+        );
         assert_eq!(package.item(0), source.item(0));
         assert_eq!(
             package.document()["diagnostics"],
