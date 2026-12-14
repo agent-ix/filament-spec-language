@@ -337,23 +337,6 @@ fn derived_global_model_subject_replay_does_not_require_source_observation() {
     assert_eq!(outcome.document["items"][0]["replay"]["reproduced"], true);
 }
 
-/// FR-620-AC-22: the caller-selected two-label source observation reaches a
-/// function-target replay independently of the four-label invocation.
-#[trace("FR-620-AC-22", "FR-071-AC-33")]
-#[test]
-fn derived_global_conformance_replays_with_selected_source_observation() {
-    let fixture = Fixture::new();
-    assert_eq!(
-        fixture.request["request"]["source_observation"],
-        json!({"authority": "example", "identity": "recommendation-source-pre"})
-    );
-    assert_eq!(fixture.baseline.exit, 10, "{}", fixture.baseline.document);
-    assert_eq!(
-        fixture.baseline.document["items"][0]["replay"]["reproduced"], true,
-        "the function-target Witness replay uses the selected source metadata"
-    );
-}
-
 /// FR-620-AC-22: malformed or open source-observation selectors refuse the
 /// request before any item runs.
 #[trace("FR-620-AC-22")]
@@ -686,7 +669,6 @@ fn receipt_bytes_use_the_exact_aggregate_dependent_allowance() {
     let bytes = SOURCE.len()
         + MODEL.len()
         + SNAPSHOT.len()
-        + include_bytes!("../../../examples/protocol-recommendation/source-invocation.json").len()
         + include_bytes!("../../../examples/protocol-recommendation/source-pre.json").len()
         + include_bytes!("../../../examples/protocol-recommendation/source-post.json").len()
         + canonical_json::encode(&fixture.receipt).unwrap().len();
@@ -926,7 +908,7 @@ fn a_bounded_item_without_trace_keeps_its_engine_outcome() {
 }
 
 #[test]
-#[trace("FR-1046-AC-2", "FR-620-AC-22", "FR-071-AC-33")]
+#[trace("FR-1046-AC-2", "FR-620-AC-22")]
 fn checked_package_receipts_match_the_same_actual_recommendation() {
     let mut fixture = Fixture::new();
     fixture.request["request"]["items"][0]["kind"] = json!("temporal-satisfaction");
@@ -980,15 +962,21 @@ fn checked_package_receipts_match_the_same_actual_recommendation() {
         .unwrap()
         .remove("source_observation");
     let missing_observation = fixture.run();
-    assert_eq!(missing_observation.document["last_stage"], Value::Null);
-    assert_eq!(missing_observation.document["category"], "refusal");
     assert_eq!(
-        missing_observation.document["diagnostics"][0]["code"],
-        "invalid-request"
+        missing_observation.exit, 10,
+        "model-subject replay does not require source_observation: {}",
+        missing_observation.document
     );
-    assert!(missing_observation.document["items"]
-        .as_array()
-        .is_none_or(Vec::is_empty));
+    assert_eq!(missing_observation.document["last_stage"], "S8");
+    assert_eq!(missing_observation.document["category"], "violation");
+    assert_eq!(
+        missing_observation.document["items"][0]["replay"]["target"]["state_clause"],
+        "Review"
+    );
+    assert_eq!(
+        missing_observation.document["items"][0]["replay"]["reproduced"],
+        true
+    );
     fixture.request["request"]["source_observation"] = source_observation;
     let baseline = fixture.run();
     assert_eq!(

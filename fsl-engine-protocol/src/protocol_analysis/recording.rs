@@ -1142,6 +1142,7 @@ enum ObservationKind {
     Retire,
     Finish,
     Case,
+    Recommend,
 }
 
 impl ObservationKind {
@@ -1160,6 +1161,7 @@ impl ObservationKind {
             Self::Retire => "retire",
             Self::Finish => "finish",
             Self::Case => "case",
+            Self::Recommend => "recommend",
         }
     }
 
@@ -1173,6 +1175,8 @@ impl ObservationKind {
             | Self::Commit
             | Self::Finish
             | Self::Case => Some(self.label()),
+            // A checked `recommend` control has the event construct kind.
+            Self::Recommend => Some("event"),
             Self::CompensationAttempt
             | Self::Recovery
             | Self::Activate
@@ -1552,14 +1556,96 @@ mod bounded_input_tests {
             CatalogCode::new("invalid_runtime_input", "invalid-value")
         );
     }
+
+    /// Prefix admission reads a `recommend` observation's supplied member
+    /// names before typed defaults erase them.
+    #[test]
+    #[trace("FSpec-FR-737-AC-16")]
+    fn prefix_assessment_refuses_a_recommend_member_outside_its_closed_set() {
+        let honest = serde_json::json!({"kind":"recommend", "node":"P::Main::Advise",
+            "role":"r", "record":{}});
+        let mut cases = Vec::new();
+        for (member, value) in [
+            ("keys", serde_json::json!({})),
+            ("clocks", serde_json::json!({})),
+            ("outcome", serde_json::Value::Null),
+            ("occurrence", serde_json::Value::Null),
+            ("evidence", serde_json::Value::Null),
+            ("keys", serde_json::json!(5)),
+            ("fresh", serde_json::json!(1)),
+        ] {
+            let mut observation = honest.clone();
+            observation[member] = value;
+            cases.push((observation, "unknown-member", member));
+        }
+        for member in ["node", "role", "record"] {
+            let mut observation = honest.clone();
+            observation
+                .as_object_mut()
+                .expect("observation")
+                .remove(member);
+            cases.push((observation, "missing-member", member));
+        }
+        for (observation, cause, member) in cases {
+            let recording = serde_json::json!({
+                "format":"filament.protocol-recording/1", "protocol":"P",
+                "observations":[{"kind":"event", "node":"P::Main::Ready", "role":"r"}, observation],
+                "local_order":{}, "correlations":[],
+                "closure":{"state":"open", "premises":[]}
+            })
+            .to_string();
+            let refusal =
+                assess_prefixes(
+                    recording.as_bytes(),
+                    |_, _, _| Ok::<_, RecordingRefusal>(()),
+                )
+                .expect_err("a recommend observation's member set is closed");
+            assert_eq!(refusal.prefix, 0, "{member}");
+            assert_eq!(refusal.refusal.cause(), cause, "{member}");
+            assert_eq!(
+                refusal.refusal.pointer(),
+                Some(format!("/observations/1/{member}").as_str()),
+                "{member}"
+            );
+        }
+    }
+
+    /// A supplied member name is escaped as a JSON Pointer token.
+    #[test]
+    #[trace("FSpec-FR-737-AC-16")]
+    fn prefix_assessment_escapes_a_recommend_member_name_in_its_pointer() {
+        let recording = serde_json::json!({
+            "format":"filament.protocol-recording/1", "protocol":"P",
+            "observations":[
+                {"kind":"event", "node":"P::Main::Ready", "role":"r"},
+                {"kind":"recommend", "node":"P::Main::Advise", "role":"r", "record":{}, "a~/b":1}
+            ],
+            "local_order":{}, "correlations":[],
+            "closure":{"state":"open", "premises":[]}
+        })
+        .to_string();
+        let refusal = assess_prefixes(
+            recording.as_bytes(),
+            |_, _, _| Ok::<_, RecordingRefusal>(()),
+        )
+        .expect_err("a recommend observation's member set is closed");
+        assert_eq!(refusal.refusal.cause(), "unknown-member");
+        assert_eq!(refusal.refusal.pointer(), Some("/observations/1/a~0~1b"));
+    }
 }
 
 /// The assessment of each observation prefix, in causal order, of the
 /// recording `bytes`, by `assess` over the prefix's own document.
+#[implements("FSpec-FR-737-AC-16")]
 fn assess_prefixes<R>(
     bytes: &[u8],
     mut assess: impl FnMut(&serde_json::Value, &[usize], usize) -> Result<R, RecordingRefusal>,
 ) -> Result<Vec<R>, PrefixRefusal> {
+    // A `recommend` observation's member set, before typed defaults erase it.
+    if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(bytes) {
+        lifecycle::recommend_shape(&raw, |position| position)
+            .map_err(|refusal| PrefixRefusal { prefix: 0, refusal })?;
+    }
     serde_json::from_slice::<RecordingDocument>(bytes).map_err(|error| PrefixRefusal {
         prefix: 0,
         refusal: RecordingRefusal::new("invalid-value", error.to_string(), None),
@@ -1632,7 +1718,7 @@ fn assess_prefixes<R>(
     Ok(assessments)
 }
 
-#[implements("FSpec-FR-520-AC-22", "FSpec-FR-737-AC-4")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-737-AC-4", "FSpec-FR-737-AC-16")]
 fn admit_workflow_identity(
     protocol: &CheckedProtocol<'_>,
     document: &mut RecordingDocument,
@@ -1728,18 +1814,11 @@ fn admit_workflow_identity(
         )
         .at_recording("/execution_instance"));
     }
-    for (position, observation) in document.observations.iter().enumerate() {
-        if observation.instance.is_none() {
-            return Err(RecordingRefusal::new(
-                "missing-member",
-                "on-each observation requires instance",
-                Some(position),
-            )
-            .at_recording(format!("/observations/{position}/instance")));
-        }
-    }
-    // Carrier relationships are lifecycle evidence. They are checked only after
-    // ordinary raw rows are decided, so a contradiction retains those rows.
+    // An on-each observation without its own typed key is admitted: it leaves
+    // relationship authority unavailable, with no default binding (FSpec
+    // FR-737 "Execution binding"). Carrier relationships are lifecycle
+    // evidence. They are checked only after ordinary raw rows are decided, so
+    // a contradiction retains those rows.
     let _ = (selected_workflow_bindings, original_indices);
 
     Ok(())
@@ -2365,7 +2444,7 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
 }
 
 #[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
-#[implements("FR-895-AC-52", "FR-895-AC-58")]
+#[implements("FR-895-AC-52", "FR-895-AC-58", "FSpec-FR-737-AC-16")]
 fn assess_with_input_retained_by<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
@@ -2382,6 +2461,14 @@ fn assess_with_input_retained_by<'a>(
     })?;
     filament_canonical::read(bytes, extent)
         .map_err(|error| RecordingRefusal::new("invalid-value", error.to_string(), None))?;
+    // A `recommend` observation's member set, before typed defaults erase it.
+    if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(bytes) {
+        lifecycle::recommend_shape(&raw, |position| {
+            original_indices
+                .and_then(|(indices, _)| indices.get(position).copied())
+                .unwrap_or(position)
+        })?;
+    }
     let mut document: RecordingDocument = serde_json::from_slice(bytes)
         .map_err(|error| RecordingRefusal::new("invalid-value", error.to_string(), None))?;
     bind_evidence_ranges(&mut document, bytes)?;
@@ -2440,7 +2527,7 @@ fn assess_with_input_retained_by<'a>(
 #[implements("FR-990-AC-12")]
 #[implements("FR-895-AC-58")]
 #[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
-#[implements("FR-991-AC-4")]
+#[implements("FR-991-AC-4", "FSpec-FR-737-AC-16")]
 #[implements("FR-895-AC-52")]
 fn assess_admitted_input<'tables>(
     (package, protocol): (&CheckedPackage<'_, '_>, &CheckedProtocol<'_>),
@@ -2524,6 +2611,11 @@ fn assess_admitted_input<'tables>(
             }
         }
         let Some((expected_kind, checked_node)) = nodes.get(observation.node.as_str()) else {
+            if observation.kind == ObservationKind::Recommend {
+                return Err(lifecycle::unresolved_recommend_node(
+                    original_indices.map_or(position, |indices| indices[position]),
+                ));
+            }
             return Err(RecordingRefusal::new(
                 "missing-name",
                 format!("unknown protocol node `{}`", observation.node),
@@ -2531,6 +2623,13 @@ fn assess_admitted_input<'tables>(
             ));
         };
         observation.checked_node = Some(*checked_node);
+        if observation.kind == ObservationKind::Recommend {
+            lifecycle::admit_recommend(
+                protocol,
+                observation,
+                original_indices.map_or(position, |indices| indices[position]),
+            )?;
+        }
         if let Some(actual_kind) = observation.kind.protocol_node_kind() {
             if actual_kind != expected_kind {
                 return Err(RecordingRefusal::new(
@@ -7202,7 +7301,7 @@ fn collect_predecessors(
         position,
         out,
     };
-    let Ok(()) = fold(&mut walk, Reach::Node(node, occurrence));
+    let Ok(()) = fold(&mut walk, Reach::Node(node, occurrence, true));
 }
 
 /// One branch of a `parallel`, as the step at some position sees it.
@@ -7219,8 +7318,10 @@ struct BranchSteps {
 #[derive(Clone, Copy)]
 enum Reach<'r> {
     /// The predecessors a control supplies, with the iteration of the
-    /// `repeat` the later step runs in or follows.
-    Node(ProtocolNodeId, Option<usize>),
+    /// `repeat` the later step runs in or follows, and whether the control is
+    /// a rule-1 `sequence` predecessor: an earlier sibling of the step's
+    /// sequence or reached from one through nested sequences only.
+    Node(ProtocolNodeId, Option<usize>, bool),
     /// A case a `choice` took, read without an iteration: its `case`
     /// observation, then its children's predecessors.
     Case(&'r CheckedControl),
@@ -7263,7 +7364,7 @@ impl<'r> Predecessors<'r, '_, '_, '_> {
     fn last_iteration(&self, repeat: &CheckedControl) -> Option<Reach<'r>> {
         let body = repeat.children().first()?;
         let iterations = iteration_count(self.protocol, self.document, self.position, *body);
-        (iterations > 0).then_some(Reach::Node(*body, Some(iterations)))
+        (iterations > 0).then_some(Reach::Node(*body, Some(iterations), false))
     }
 
     /// How many observations of the step `name` the instance holds.
@@ -7310,20 +7411,21 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
     type Err = core::convert::Infallible;
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-895-AC-70")]
     fn enter(
         &mut self,
         reach: Reach<'r>,
         kids: &mut Kids<'_, '_, Reach<'r>>,
     ) -> Result<Entered<Gather<'r>, ()>, Self::Err> {
         let protocol = self.protocol;
-        let (node, occurrence) = match reach {
+        let (node, occurrence, rule_one) = match reach {
             Reach::Case(case) => {
                 self.out
                     .push(Predecessor::Node(qualified_name(protocol, case)));
                 kids.extend(
                     case.children()
                         .iter()
-                        .map(|child| Reach::Node(*child, None)),
+                        .map(|child| Reach::Node(*child, None, false)),
                 );
                 return Ok(Entered::Open(Gather::Plain));
             }
@@ -7332,17 +7434,29 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                     branch
                         .children()
                         .iter()
-                        .map(|child| Reach::Node(*child, occurrence)),
+                        .map(|child| Reach::Node(*child, occurrence, false)),
                 );
                 return Ok(Entered::Open(Gather::Plain));
             }
-            Reach::Node(node, occurrence) => (node, occurrence),
+            Reach::Node(node, occurrence, rule_one) => (node, occurrence, rule_one),
         };
         let Some(control) = protocol.controls.control(node) else {
             return Ok(Entered::Done(()));
         };
         Ok(match control.kind().label() {
             "send" | "receive" | "event" | "attempt" | "effect" | "commit" => {
+                // Only a rule-1 sequence predecessor may be exempt: one under
+                // a choice, parallel or repeat keeps that control's rule.
+                if rule_one
+                    && lifecycle::unordered_recommendation(
+                        protocol,
+                        self.document,
+                        self.position,
+                        control.node(),
+                    )
+                {
+                    return Ok(Entered::Done(()));
+                }
                 let name = qualified_name(protocol, control);
                 self.out.push(match occurrence {
                     None => Predecessor::Node(name),
@@ -7355,7 +7469,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                     control
                         .children()
                         .iter()
-                        .map(|child| Reach::Node(*child, occurrence)),
+                        .map(|child| Reach::Node(*child, occurrence, rule_one)),
                 );
                 Entered::Open(Gather::Plain)
             }
@@ -7400,7 +7514,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                     kids.extend(
                         case.iter()
                             .flat_map(|case| case.children())
-                            .map(|child| Reach::Node(*child, Some(times))),
+                            .map(|child| Reach::Node(*child, Some(times), false)),
                     );
                     Entered::Open(Gather::Plain)
                 }
@@ -7433,7 +7547,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                         .children()
                         .iter()
                         .skip(1)
-                        .map(|child| Reach::Node(*child, None)),
+                        .map(|child| Reach::Node(*child, None, false)),
                 );
                 Entered::Open(Gather::Repeat {
                     body: body.is_some(),
@@ -8781,6 +8895,7 @@ mod walk_tests {
             requirements: Vec::new(),
             awaits: Vec::new(),
             parallels: Vec::new(),
+            recommendations: BTreeMap::new(),
         }
     }
 

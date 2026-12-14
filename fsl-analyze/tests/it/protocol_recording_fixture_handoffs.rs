@@ -517,7 +517,7 @@ impl FinalCheckpoint {
     }
 }
 
-fn advance(
+pub(super) fn advance(
     system: &ProtocolSystem<'_, Sc>,
     state: &ProtocolState<Sc>,
     select: impl Fn(&ProtocolTransition) -> bool,
@@ -544,7 +544,7 @@ fn advance(
     next
 }
 
-fn raw_step(
+pub(super) fn raw_step(
     system: &ProtocolSystem<'_, Sc>,
     transition: &ProtocolTransition,
     next: &ProtocolState<Sc>,

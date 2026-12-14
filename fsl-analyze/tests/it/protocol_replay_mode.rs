@@ -3934,3 +3934,168 @@ fn a_cross_role_counter_fixes_the_iteration_of_a_cancelled_parallel_step() {
         "the Seller Ping counter must place R after the prior iteration's cancel: {item}"
     );
 }
+
+/// An observe-only `Buyer` recommends the call `Seller` then applies.
+const REVIEW_BODY: &str = "pre Room using v on M::Cell::add { self.id = 0 and self.v < 2 }\n\
+post AddOne using v on M::Cell::add { self.v - pre(self.v) = 1 }\n\
+protocol Review using pp over (k: M::Core) on origin {\n\
+observe role Buyer on M::Cell;\n\
+role Seller on M::Cell;\n\
+run sequence Main {\n\
+recommend Advise by Buyer on M::Cell::add contracts [Room] as (advice: Boolean) { true };\n\
+attempt Apply by Seller on M::Cell::add contracts [Room, AddOne] as (applied: Boolean) { true };\n\
+}\n\
+finish Closed as (closed: Boolean) { true };\n\
+}\n";
+
+/// The honest [Advise, Apply] recording of `Review` with its genuine native
+/// origin lifecycle; Advise carries the native recommendation as its record.
+fn review_baseline() -> Value {
+    let recording = json!({
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
+        "protocol": "Review",
+        "observations": [
+            {"kind": "recommend", "node": "Review::Main::Advise", "role": "Buyer",
+             "instance": workflow_key(), "record": {}},
+            {"kind": "attempt", "node": "Review::Main::Apply", "role": "Seller",
+             "instance": workflow_key(), "keys": {"attempt": "apply-1"}}
+        ],
+        "local_order": {"Buyer": [0], "Seller": [1]}, "correlations": [],
+        "closure": {"state": "open", "premises": []}
+    });
+    let mut completed = crate::recording_fixture::complete_litmus_origin_document(
+        recording,
+        REVIEW_BODY,
+        "Review",
+        "cores",
+        "core",
+        serde_json::to_value(workflow_key()).expect("typed workflow key"),
+        &[],
+    )
+    .unwrap_or_else(|none| panic!("the honest Review recording is covered: {none:?}"));
+    let step = |observation: u64| {
+        completed["lifecycle"]["bindings"]
+            .as_array()
+            .expect("bindings")
+            .iter()
+            .find(|binding| binding["observation"] == observation)
+            .and_then(|binding| binding["transition"].as_u64())
+            .expect("a bound step") as usize
+    };
+    let (advise, apply) = (step(0), step(1));
+    completed["observations"][0]["record"] =
+        completed["lifecycle"]["prefix"][advise]["transition"]["recommendation"].clone();
+    completed["observations"][1]["outcome"] = json!("successful");
+    completed["test-steps"] = json!([advise, apply]);
+    completed
+}
+
+/// `fsl analyze` of one `Review` item over `recording`.
+fn review_item(name: &str, recording: &Value) -> Value {
+    let mut recording = recording.clone();
+    if let Some(object) = recording.as_object_mut() {
+        object.remove("test-steps");
+    }
+    replay_with(
+        name,
+        REVIEW_BODY,
+        &recording,
+        json!({"file": "recording.json", "identity": recording_identity()}),
+        json!([{"claim": "Review", "kind": "global-conformance",
+            "execution_instance": workflow_key(), "recording": recording_identity()}]),
+    )
+    .item(0)
+}
+
+/// The published item keeps its recording identity and one enabledness row
+/// per observation, by node and original index.
+fn review_rows_kept(name: &str, item: &Value, nodes: &[&str]) {
+    assert_eq!(item["recording"], recording_identity(), "{name}: {item}");
+    for (position, node) in nodes.iter().enumerate() {
+        let rows: Vec<&Value> = verdicts(item)
+            .iter()
+            .filter(|row| {
+                row["obligation"]["kind"] == "enabledness" && row["witness"] == json!([position])
+            })
+            .collect();
+        assert_eq!(rows.len(), 1, "{name}: observation {position}: {item}");
+        assert_eq!(rows[0]["obligation"]["node"], *node, "{name}: {item}");
+    }
+}
+
+fn declined_incomplete(name: &str, item: &Value) {
+    assert_eq!(item["record"]["result"], "declined", "{name}: {item}");
+    assert_eq!(
+        item["record"]["cause"]["kind"], "incomplete-input",
+        "{name}: {item}"
+    );
+}
+
+/// SR-014 FND-004: the caller publishes an unbound, an omitted and an
+/// unoffered recommend step as `incomplete-input` with the recording identity
+/// and the retained rows, and an evidence refusal with the same identity.
+#[trace("FSpec-FR-737-AC-16", "FSpec-FR-737-AC-17")]
+#[test]
+fn the_caller_declines_missing_recommend_coverage_with_its_identity_and_rows() {
+    let baseline = review_baseline();
+    let steps = baseline["test-steps"].clone();
+    let apply_step = steps[1].as_u64().expect("Apply's step");
+    let item = review_item("review-baseline", &baseline);
+    assert_ne!(item["record"]["result"], "declined", "{item}");
+    review_rows_kept(
+        "review-baseline",
+        &item,
+        &["Review::Main::Advise", "Review::Main::Apply"],
+    );
+
+    // Unbound: the prefix keeps Advise's step, no observation is bound to it.
+    let mut unbound = baseline.clone();
+    unbound["observations"] = json!([baseline["observations"][1].clone()]);
+    unbound["local_order"] = json!({"Seller": [0]});
+    unbound["lifecycle"]["bindings"] = json!([{"observation": 0, "transition": apply_step}]);
+    unbound["lifecycle"]["horizon"]["observations"] = json!(1);
+    let item = review_item("review-unbound", &unbound);
+    declined_incomplete("review-unbound", &item);
+    review_rows_kept("review-unbound", &item, &["Review::Main::Apply"]);
+
+    // Omitted: the prefix holds only Apply's wrapper, which the protocol does
+    // not offer at the initial state.
+    let mut omitted = unbound.clone();
+    omitted["lifecycle"]["prefix"] =
+        json!([baseline["lifecycle"]["prefix"][apply_step as usize].clone()]);
+    omitted["lifecycle"]["bindings"] = json!([{"observation": 0, "transition": 0}]);
+    omitted["lifecycle"]["horizon"]["checkpoint"] = json!(1);
+    let item = review_item("review-omitted", &omitted);
+    declined_incomplete("review-omitted", &item);
+    review_rows_kept("review-omitted", &item, &["Review::Main::Apply"]);
+
+    // Unoffered: a wrapper claiming another argument vector.
+    let advise_step = steps[0].as_u64().expect("Advise's step") as usize;
+    let mut unoffered = baseline.clone();
+    unoffered["lifecycle"]["prefix"][advise_step]["transition"]["recommendation"]["arguments"] =
+        json!([{"type": "boolean", "value": true}]);
+    unoffered["observations"][0]["record"] =
+        unoffered["lifecycle"]["prefix"][advise_step]["transition"]["recommendation"].clone();
+    let item = review_item("review-unoffered", &unoffered);
+    declined_incomplete("review-unoffered", &item);
+    review_rows_kept(
+        "review-unoffered",
+        &item,
+        &["Review::Main::Advise", "Review::Main::Apply"],
+    );
+
+    // An evidence refusal keeps the same identity and rows.
+    let mut refused = baseline.clone();
+    refused["observations"][0]["record"]["node"] = json!("Main/Apply");
+    let item = review_item("review-evidence", &refused);
+    assert_eq!(item["record"]["result"], "declined", "{item}");
+    assert_ne!(
+        item["record"]["cause"]["kind"], "incomplete-input",
+        "review-evidence: {item}"
+    );
+    review_rows_kept(
+        "review-evidence",
+        &item,
+        &["Review::Main::Advise", "Review::Main::Apply"],
+    );
+}
