@@ -2222,6 +2222,7 @@ fn admit_population(
         population_meter,
     ) {
         AdmissionOutcome::Admitted(binding) => binding,
+        AdmissionOutcome::Fault(_) => return Err(ArgumentStop::Fault),
         AdmissionOutcome::Refused(_)
         | AdmissionOutcome::UnknownClosure(_)
         | AdmissionOutcome::Incomplete(_) => return Err(ArgumentStop::Refused),
