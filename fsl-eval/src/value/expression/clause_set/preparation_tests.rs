@@ -228,7 +228,12 @@ impl ClauseSetPolicy for Host<'_> {
         name: &QualifiedName,
         observations: &AdmittedObservations,
     ) -> Result<ClauseObservation, CallFailure> {
-        <CheckedPackage as ClauseHost>::clause_observation(self.package, name, observations)
+        <CheckedPackage as ClauseHost>::clause_observation(
+            self.package,
+            name,
+            observations,
+            self.package.scope().types(),
+        )
     }
     fn clause_using(
         &self,
