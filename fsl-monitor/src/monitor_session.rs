@@ -32,11 +32,13 @@ use fsl_replay::spine::{
     assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
     incomplete_json, incomplete_of, pending_report, read_ledger, write_ledger, AdmittedPosition,
     AdmittedValue, ClauseDisposition, ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal,
-    ClauseState, ClauseTraceKind, PackageAuthentication, ProgressLedger, ProgressLimitReached,
+    ClauseState, ClauseTraceKind, PackageAuthentication, ProgressLimitReached,
     ProgressLowerBoundary, ProgressRefusal, SpineLimits, TemporalVerdict, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
-    TraceBinding, TraceInput,
+    TraceInput,
 };
+use fsl_eval::temporal::evidence::TraceBinding;
+use fsl_eval::temporal::ProgressLedger;
 use fsl_replay::ClauseRunReport;
 
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -795,7 +797,7 @@ impl<'a> MonitorSession<'a> {
             self.request
                 .binding
                 .as_ref()
-                .map(|binding| binding.clock_name.clone())
+                .map(|binding| binding.clock_name.to_string())
                 .unwrap_or_default()
         };
         for assertion in self.retained() {
@@ -1333,12 +1335,12 @@ impl<'a> MonitorSession<'a> {
             .request
             .binding
             .as_ref()
-            .map(|binding| binding.clock_name.clone())
+            .map(|binding| binding.clock_name.to_string())
             .unwrap_or_default();
         let contradiction = |dimension, retained, asserted| {
             Some(ProgressContradiction {
                 dimension,
-                clock: clock.clone(),
+                clock: clock.into(),
                 retained,
                 asserted,
             })

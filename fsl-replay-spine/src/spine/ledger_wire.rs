@@ -10,8 +10,8 @@ use crate::shared_wire::LocatedReason;
 
 use super::progress::{
     LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,
-    ProgressLedger, ProgressLedgerEntry,
 };
+use fsl_eval::temporal::{LedgerEntry, ProgressLedger};
 
 /// The ledger document's `format` member.
 const LEDGER_FORMAT: &str = fsl_foundation::wire_format::WireFormat::ProgressLedger.as_str();
@@ -151,9 +151,9 @@ pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, Locate
                 covered: entry
                     .covered()
                     .map(|position| Covered {
-                        identity: position.identity,
+                        identity: position.identity.clone(),
                         stamp: position.stamp,
-                        fingerprint: position.fingerprint,
+                        fingerprint: position.fingerprint.clone(),
                     })
                     .collect(),
             })
@@ -183,7 +183,7 @@ pub fn read_ledger(bytes: &[u8]) -> Result<ProgressLedger, LocatedReason> {
     if document.format != LEDGER_FORMAT {
         return Err(invalid("ledger.format", document.format));
     }
-    let mut entries: Vec<(LedgerBinding, ProgressLedgerEntry)> = Vec::new();
+    let mut entries: Vec<(LedgerBinding, LedgerEntry)> = Vec::new();
     for (index, entry) in document.entries.into_iter().enumerate() {
         let member = |name: &str| format!("ledger.entries[{index}].{name}");
         let clause = fsl_foundation::node_wire::node_key_from_text(&entry.binding.clause)
@@ -256,7 +256,7 @@ pub fn read_ledger(bytes: &[u8]) -> Result<ProgressLedger, LocatedReason> {
             scope: entry.scope.into(),
             execution: entry.execution.into(),
         };
-        entries.push((binding, ProgressLedgerEntry::new(assertion, covered)));
+        entries.push((binding, LedgerEntry::new(assertion, covered.into_iter().collect())));
     }
     Ok(ProgressLedger::from_entries(entries))
 }
@@ -285,13 +285,16 @@ mod tests {
             scope: ProgressClosure::Open,
             execution: ProgressClosure::Open,
         };
-        let entry = ProgressLedgerEntry::new(
+        let entry = LedgerEntry::new(
             assertion,
-            covered.iter().map(|(identity, stamp)| ObservedPosition {
-                identity: (*identity).to_owned(),
-                stamp: *stamp,
-                fingerprint: None,
-            }),
+            covered
+                .iter()
+                .map(|(identity, stamp)| ObservedPosition {
+                    identity: (*identity).to_owned(),
+                    stamp: *stamp,
+                    fingerprint: None,
+                })
+                .collect(),
         );
         write_ledger(&ProgressLedger::from_entries([(binding, entry)])).expect("writes")
     }

@@ -7,6 +7,7 @@
 //! traces are inline record samples and no domain package is needed.
 
 use crate::command_harness::{compile_file, run_file};
+use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -283,7 +284,7 @@ fn typed_timestamped(
     use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
     use fsl_replay::spine::{
         ClauseRunSelection, TimestampedMissingValuation, TimestampedObservation, TimestampedWindow,
-        TraceBinding, TraceInput,
+        TraceInput,
     };
     ClauseRunSelection::SampledTemporal {
         name: "T".to_owned(),
@@ -304,8 +305,8 @@ fn typed_timestamped(
             },
             window: Box::new(TimestampedWindow {
                 binding: Some(TraceBinding {
-                    profile: STAMPED.to_owned(),
-                    clock_name: "plant-ms".to_owned(),
+                    profile: STAMPED.into(),
+                    clock_name: "plant-ms".into(),
                     parameters: serde_json::from_value(trace_clocks()["plant-ms"].clone())
                         .expect("the clock configuration"),
                 }),

@@ -339,7 +339,7 @@ fn an_over_budget_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
 fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
     let first = report(with_ledger(
         window_over(&[0, 1, 2], 100, Some(100)),
-        &fsl_replay_spine::spine::ProgressLedger::new(),
+        &fsl_eval::temporal::ProgressLedger::new(),
     ));
     let retained = first
         .ledger
