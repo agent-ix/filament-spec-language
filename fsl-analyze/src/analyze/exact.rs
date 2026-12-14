@@ -2932,13 +2932,7 @@ fn run_timed_mean(
         Some(included) => included,
         None => return broken(),
     };
-    let included_keys = product
-        .states
-        .iter()
-        .zip(&included)
-        .filter(|(_, included)| **included)
-        .filter_map(|(state, _)| state.certificate_state.clone())
-        .collect::<std::collections::BTreeSet<_>>();
+    let included_keys = mean_time_included_keys(&product, &included);
     certificate
         .values
         .retain(|value| included_keys.contains(&value.state));
@@ -3028,6 +3022,20 @@ fn run_timed_mean(
         &system,
         cancel,
     )
+}
+
+#[implements("FR-201-AC-81")]
+fn mean_time_included_keys(
+    product: &ProbProduct,
+    included: &[bool],
+) -> std::collections::BTreeSet<fsl_replay::ProbabilityProductKey> {
+    product
+        .states
+        .iter()
+        .zip(included)
+        .filter(|(_, included)| **included)
+        .filter_map(|(state, _)| state.certificate_state.clone())
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
