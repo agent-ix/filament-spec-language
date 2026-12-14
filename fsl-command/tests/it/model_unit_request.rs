@@ -1286,7 +1286,7 @@ fn canonical_relationship_candidates_refuse_without_order_or_kind_precedence() {
     "FR-218-AC-49",
     "FR-710-AC-7"
 )]
-fn canonical_relationship_selection_uses_its_protocol_unit_and_source_role() {
+fn canonical_relationship_selection_uses_its_protocol_unit_and_declared_name() {
     let declarations =
         "object Cell { relationship owns: Item [0, 2] inverse ownedBy [0, 2]; }\nobject Item {}";
     for format in ["semantic-ir/2.0.0", "native-model-unit/1"] {
