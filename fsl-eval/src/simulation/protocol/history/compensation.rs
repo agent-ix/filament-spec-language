@@ -854,7 +854,7 @@ protocol Undoable using p over (c: M::Cell) on origin {
 }
 
 #[cfg(test)]
-mod tests {
+mod dispatch_tests {
     use super::*;
     use crate::simulation::Location;
     use ix_trace_rs::trace;
