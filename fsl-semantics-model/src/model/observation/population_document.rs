@@ -779,8 +779,8 @@ mod tests {
             } else {
                 assert!(
                     matches!(outcome, AdmissionOutcome::Refused(refusal) if matches!(refusal.cause,
-                    ModelRefusalCause::FrameFieldWriteOutsideGrant { object, field }
-                    if object == "a" && field == DeclarationKey::fixture("Box/all")))
+                    ModelRefusalCause::FrameFieldWriteOutsideGrant { ref object, ref field }
+                    if object == "a" && *field == DeclarationKey::fixture("Box/all")))
                 );
                 assert_eq!(frame_meter.admission_count(), 1);
             }
