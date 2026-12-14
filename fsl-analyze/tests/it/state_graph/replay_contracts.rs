@@ -603,7 +603,7 @@ fn an_undefined_evaluation_with_no_located_expression_is_read() {
         .replay_evidence(
             claim,
             GraphEvidence::Undefined {
-                stem,
+                stem: stem.clone(),
                 undefined,
                 over: vec![over],
             },

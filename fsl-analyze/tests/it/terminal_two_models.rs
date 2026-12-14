@@ -878,18 +878,21 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
         ),
         "{counterexample:?}"
     );
-    let source_replay = (source_item().replay)(
-        &counterexample,
-        &filament_exact::Cancel::new(),
-        &mut graph_output_owner,
-    )
-    .expect("the source replays");
-    let package_replay = (package_item().replay)(
-        &counterexample,
-        &filament_exact::Cancel::new(),
-        &mut graph_output_owner,
-    )
-    .expect("the bytes replay");
+    let replay_cancel = filament_exact::Cancel::new();
+    let mut replay = |item: fsl_analyze::analyze::ModelItem<'_>| {
+        item.replay.expect("the original acquisition data").model(
+            &item.certificate,
+            &item.request.limits,
+            &item.clocks,
+            None,
+            &counterexample,
+            item.stutter_closure,
+            &mut graph_output_owner,
+            &replay_cancel,
+        )
+    };
+    let source_replay = replay(source_item()).expect("the source replays");
+    let package_replay = replay(package_item()).expect("the bytes replay");
     let (
         fsl_replay::ModelTraceObservation::Reproduced {
             value: source_value,
