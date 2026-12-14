@@ -1344,7 +1344,7 @@ fn exact_entry_bindings_use_the_actual_typed_reference_wire_form() {
 /// FR-1052-AC-17, FR-1052-AC-19, FR-1069-AC-2: the one definition of the
 /// certification default, over lock selections and over the selected flag.
 #[test]
-#[ix_trace_rs::trace("TC-3240", "FR-1052-AC-17", "FR-1052-AC-19", "FR-1069-AC-2")]
+#[trace("TC-3240", "FR-1052-AC-17", "FR-1052-AC-19", "FR-1069-AC-2")]
 fn profile_default_respects_explicit_overrides_and_exact_lock_identity() {
     use filament_contract_model::{CheckedArtifactRef, CheckedSelection, CheckedSelectionRole};
 

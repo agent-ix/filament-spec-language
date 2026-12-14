@@ -461,6 +461,7 @@ impl CertificationPolicy {
     /// and identity `filament.assurance.certified/v1`, and `AdmitAny` when none
     /// has.
     #[implements("FR-1052-AC-17", "FR-1052-AC-19", "FR-1069-AC-2")]
+    #[ix_trace_rs::string_edge]
     pub fn for_assurance_selections(
         requested: Option<Self>,
         selections: &[filament_contract_model::CheckedSelection],
