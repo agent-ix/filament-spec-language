@@ -41,7 +41,8 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::contract_check::vocabulary::{
     CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
-    ContractCounterexampleDocument, ContractReplayRequest, ContractSimulationData, ContractSubject,
+    ContractCounterexampleDocument, ContractReplayRequest, ContractSelection,
+    ContractSimulationData, ContractSubject,
 };
 use fsl_replay_base::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay_base::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
@@ -159,6 +160,7 @@ pub fn check_contract<E>(
         &dyn Fn(&ContractCounterexample) -> ContractWire,
     ) -> Result<Option<(E, ContractWire)>, ContractRefusal>,
 ) -> Result<ContractOutcome<E>, ContractRefusal> {
+    authenticate_claim(&request)?;
     let form = request.claim.form();
     let meter = request.subject.meter;
     let max_candidates = request.subject.expansion.max_candidates;
@@ -317,6 +319,7 @@ pub fn read_received<E>(
         &dyn Fn(&ContractCounterexample) -> ContractWire,
     ) -> Result<ReceivedContract<E>, ContractRefusal>,
 ) -> Result<ReceivedContract<E>, ContractRefusal> {
+    authenticate_claim(&request)?;
     let form = request.claim.form();
     if let Some(reason) = refusal(&request.claim) {
         return Err(ContractRefusal::Unsupported(form, reason));
@@ -385,6 +388,29 @@ fn request_package<'a>(request: &ContractRequest<'a>) -> Option<&'a CheckedPacka
     match request.input.as_ref() {
         Some(ContractInput::SourcePackage(package)) => Some(package),
         _ => request.package,
+    }
+}
+
+/// Authored selections are facts of the admitted owner, including their bound.
+#[implements("FR-940-AC-28", "FR-940-AC-33")]
+fn authenticate_claim(request: &ContractRequest<'_>) -> Result<(), ContractRefusal> {
+    let selected = if let Some(package) = request_package(request) {
+        select_contract(package, request.claim.claim())
+    } else if matches!(request.input, Some(ContractInput::Simulation(_))) {
+        // Generated simulation rows retain their separately admitted refinement input.
+        return Ok(());
+    } else {
+        let owner = request
+            .subject
+            .input
+            .package_owner()
+            .ok_or(ContractRefusal::Admission)?;
+        select_package_contract(owner, request.claim.claim())
+    };
+    match selected {
+        Ok(selected) if selected == request.claim => Ok(()),
+        Err(ContractSelection::Fault(fault)) => Err(ContractRefusal::Fault(fault)),
+        _ => Err(ContractRefusal::Admission),
     }
 }
 

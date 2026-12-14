@@ -41,13 +41,44 @@ fn incomplete_input() -> Refusal {
     )
 }
 
+/// Keep the missing binding's original declaration identity in the item diagnostic.
+#[implements("FSpec-FR-485-AC-7", "FR-940-AC-28")]
+fn unbound_input(element: fsl_semantics::check::AbstractionKey) -> Refusal {
+    use fsl_semantics::check::AbstractionKey;
+    let (kind, declaration, operation) = match element {
+        AbstractionKey::Object(key) => ("object", key, None),
+        AbstractionKey::Population(key) => ("population", key, None),
+        AbstractionKey::Frame(key) => ("operation", key.declaring, Some(key.operation)),
+    };
+    let mut detail = serde_json::Map::new();
+    detail.insert("element".to_owned(), serde_json::json!(kind));
+    detail.insert(
+        "declaration".to_owned(),
+        serde_json::json!({
+            "package": declaration.package, "node": declaration.node,
+        }),
+    );
+    if let Some(operation) = operation {
+        detail.insert(
+            "operation".to_owned(),
+            serde_json::json!(operation.as_str()),
+        );
+    }
+    Refusal::declined_with_detail(
+        ProofRefusalCause::IncompleteInput,
+        DeclineCode::Fsl(fsl_foundation::Code::MissingDeclaration),
+        CatalogCode::new("missing_declaration", "missing-name"),
+        detail,
+    )
+}
+
 /// The `operation-contract` item at `claim` of `package` that runs
 /// `selection` on the arm, in the family `claim`'s node is in (FR-507): a claim
 /// that selects no form is `declined` `invalid-input`; one whose package
 /// lacks a required node, or a bound item that reads an element with no
 /// abstraction binding, is `declined` `incomplete-input`; none of them runs
 /// a check (FSpec FR-483 "The check input", FR-485 "The oracle").
-#[implements("FR-286-AC-31")]
+#[implements("FR-286-AC-31", "FSpec-FR-485-AC-7")]
 pub fn contract_item<'a>(
     index: RequestIndex,
     package: &CheckedPackage,
@@ -64,7 +95,10 @@ pub fn contract_item<'a>(
             let request = match selection {
                 Ok(request) => request,
                 Err(ContractSelection::NoForm) => return EngineReport::Refused(invalid_input()),
-                Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
+                Err(ContractSelection::Unbound(element)) => {
+                    return EngineReport::Refused(unbound_input(element));
+                }
+                Err(ContractSelection::MissingNode) => {
                     return EngineReport::Refused(incomplete_input());
                 }
                 Err(ContractSelection::Fault(fault)) => {
@@ -77,7 +111,7 @@ pub fn contract_item<'a>(
 }
 
 /// An authored contract selected from its admitted requirement row and original subject.
-#[implements("FR-940-AC-28", "FR-940-AC-33")]
+#[implements("FR-940-AC-28", "FR-940-AC-33", "FSpec-FR-485-AC-7")]
 pub(crate) fn package_contract_item<'a>(
     index: RequestIndex,
     claim: OccurrenceKey,
@@ -100,7 +134,10 @@ pub(crate) fn package_contract_item<'a>(
                         Err(ContractSelection::NoForm) => {
                             return EngineReport::Refused(invalid_input())
                         }
-                        Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
+                        Err(ContractSelection::Unbound(element)) => {
+                            return EngineReport::Refused(unbound_input(element));
+                        }
+                        Err(ContractSelection::MissingNode) => {
                             return EngineReport::Refused(incomplete_input());
                         }
                         Err(ContractSelection::Fault(fault)) => {
@@ -146,7 +183,10 @@ pub(crate) fn package_step_relation_item<'a>(
             let selected = match selection {
                 Ok(claim) => claim,
                 Err(ContractSelection::NoForm) => return EngineReport::Refused(invalid_input()),
-                Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
+                Err(ContractSelection::Unbound(element)) => {
+                    return EngineReport::Refused(unbound_input(element));
+                }
+                Err(ContractSelection::MissingNode) => {
                     return EngineReport::Refused(incomplete_input());
                 }
                 Err(ContractSelection::Fault(fault)) => {
@@ -195,7 +235,10 @@ pub(crate) fn package_simulation_item<'a>(
             let selected = match selection {
                 Ok(claim) => claim,
                 Err(ContractSelection::NoForm) => return EngineReport::Refused(invalid_input()),
-                Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
+                Err(ContractSelection::Unbound(element)) => {
+                    return EngineReport::Refused(unbound_input(element));
+                }
+                Err(ContractSelection::MissingNode) => {
                     return EngineReport::Refused(incomplete_input());
                 }
                 Err(ContractSelection::Fault(fault)) => {

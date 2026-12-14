@@ -172,7 +172,7 @@ fn package_pre_and_post_definedness_violations_replay_with_original_operation_an
 }
 
 #[test]
-#[trace("FR-940-AC-28", "FSpec-FR-485-AC-5", "FSpec-FR-485-AC-7")]
+#[trace("FR-940-AC-28", "FSpec-FR-485-AC-7")]
 fn package_bound_contracts_preserve_missing_abstraction_provenance() {
     for (typed, population_bound) in [(false, true), (true, false), (true, true)] {
         let object = if typed {
@@ -306,7 +306,7 @@ fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_
 }
 
 #[test]
-#[trace("FR-940-AC-28", "FSpec-FR-485-AC-5")]
+#[trace("FR-940-AC-28")]
 fn package_invariant_over_a_bound_frame_refuses_without_running_a_contract_check() {
     let world = World::with_profiles(
         config_version(),
@@ -329,4 +329,183 @@ fn package_invariant_over_a_bound_frame_refuses_without_running_a_contract_check
             source
         );
     });
+}
+
+#[test]
+#[trace("FR-940-AC-28", "FR-940-AC-33")]
+fn authored_requests_authenticate_the_full_selection_before_check_and_received_replay() {
+    use fsl_analyze::contract_check::{read_received, ContractRefusal, ReceivedContract};
+    use fsl_replay::contract_check::ContractCounterexampleDocument;
+    let world = crate::graph_world::config_world_over(
+        "",
+        "invariant Low using v on Config::ConfigVersion at current { self.versionNumber <= 1 }\n\
+         invariant Small using v on Config::ConfigVersion at current { self.versionNumber <= 2 }\n",
+        &["a"],
+        &[vec![0]],
+    );
+    with_owner(&world, |owner| {
+        for owner in [None, Some(owner)] {
+            let low = result(&world, owner, "Low");
+            assert_eq!(low["result"], "refuted");
+            assert_eq!(result(&world, owner, "Small")["result"], "proved");
+            let document: ContractCounterexampleDocument =
+                serde_json::from_value(low["counterexample"].clone()).expect("real received wire");
+            let selected = |name| {
+                let clause = world
+                    .package
+                    .checked()
+                    .state_clauses()
+                    .iter()
+                    .find(|clause| clause.name() == name)
+                    .unwrap();
+                let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+                    clause.identity().clone(),
+                    clause.claim().clone(),
+                );
+                match owner {
+                    Some(owner) => {
+                        fsl_analyze::contract_check::select_package_contract(owner, &occurrence)
+                    }
+                    None => {
+                        fsl_analyze::contract_check::select_contract(&world.package, &occurrence)
+                    }
+                }
+                .unwrap()
+            };
+            let low = selected("Low");
+            let small = selected("Small");
+            let mut wrong_target = low.clone();
+            wrong_target.target = small.target;
+            let mut wrong_bound = low.clone();
+            wrong_bound.bound = !low.bound;
+            let mut wrong_form = low.clone();
+            wrong_form.form = fsl_replay::contract_check::ContractForm::Clause;
+            for claim in [wrong_target, wrong_bound, wrong_form] {
+                let request = || {
+                    let mut subject = world.subject(&["a"], UNLIMITED).simulation;
+                    if let Some(owner) = owner {
+                        subject.input = owner.input();
+                    }
+                    ContractRequest {
+                        package: owner.is_none().then_some(&world.package),
+                        input: None,
+                        claim: claim.clone(),
+                        subject,
+                        subject_builder: fsl_replay::checked_subject,
+                        abstract_subject: None,
+                        max_cases: None,
+                    }
+                };
+                assert!(
+                    matches!(
+                        check_contract::<()>(
+                            request(),
+                            &filament_exact::Cancel::new(),
+                            |_, _, _| panic!("mixed selection is refused before replay")
+                        ),
+                        Err(ContractRefusal::Admission)
+                    ),
+                    "the complete authored selection is authenticated before deciding"
+                );
+                assert!(
+                    matches!(
+                        read_received::<()>(
+                            request(),
+                            &document,
+                            |_, _, _| -> Result<ReceivedContract<()>, ContractRefusal> {
+                                panic!("mixed selection is refused before received replay")
+                            }
+                        ),
+                        Err(ContractRefusal::Admission)
+                    ),
+                    "received replay authenticates the same complete authored selection"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+#[trace("FR-940-AC-28", "FSpec-FR-485-AC-7", "FSpec-FR-485-AC-5")]
+fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bound_post_sibling() {
+    use crate::analyze_cli_support::request_over;
+    for (typed, population_bound, missing) in [
+        (false, true, "ConfigVersion"),
+        (true, false, "config_history"),
+        (true, true, ""),
+    ] {
+        let object = if typed {
+            "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };"
+        } else {
+            ""
+        };
+        let population = if population_bound {
+            "population Config::config_history to \"store::history\";"
+        } else {
+            ""
+        };
+        let world = World::with_profiles(config_version(),
+            "profile m = \"filament.model.complete/v1\";\n",
+            &format!("{CONFIG_CONTRACT}\npost Bounded using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber >= 0 }}\npost Sibling using v on Config::ConfigVersion::attemptUpdate {{ true }}\nabstraction A using v {{ {object}\n{population}\noperation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n}}"),
+            &[&[("a", &[("versionNumber", 0)])]],
+        );
+        let ws = Workspace::new(&format!(
+            "missing-contract-binding-{typed}-{population_bound}"
+        ));
+        let path = request_over(
+            &ws,
+            std::str::from_utf8(world.source_bytes()).unwrap(),
+            world.document_bytes(),
+            &world
+                .snapshot_bytes()
+                .map(|(_, bytes)| bytes.clone())
+                .collect::<Vec<_>>(),
+            json!({"items":[{"claim":"Bounded", "kind":"operation-contract"}, {"claim":"Sibling", "kind":"operation-contract"}]}),
+        );
+        let source = analyze(&path);
+        let package = crate::package_protocol_forms::package_without_sources(&ws, &path);
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        for index in 0..2 {
+            assert_eq!(
+                package.item(index)["record"],
+                source.item(index)["record"],
+                "{}",
+                package.document()
+            );
+        }
+        let item = package.item(0);
+        if missing.is_empty() {
+            assert_eq!(label(&item), "unsupported", "{item}");
+            assert_eq!(
+                item["record"]["reason"], "no-implementation-engine",
+                "{item}"
+            );
+        } else {
+            assert_eq!(label(&item), "declined", "{item}");
+            assert_eq!(item["cause"], "incomplete-input", "{item}");
+            assert_eq!(
+                item["record"]["diagnostic"]["code"], "missing_declaration",
+                "{item}"
+            );
+            assert_eq!(
+                item["record"]["diagnostic"]["cause"], "missing-name",
+                "{item}"
+            );
+            assert_eq!(
+                item["record"]["diagnostic"]["detail"]["declaration"],
+                json!({"package":"test/config", "node":format!("ix://test/config/{missing}")}),
+                "{item}"
+            );
+        }
+        let sibling = package.item(1);
+        assert_eq!(
+            label(&sibling),
+            "unsupported",
+            "the bound sibling is unaffected: {sibling}"
+        );
+        assert_eq!(
+            sibling["record"]["reason"], "no-implementation-engine",
+            "{sibling}"
+        );
+    }
 }

@@ -813,3 +813,71 @@ fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() 
         });
     }
 }
+
+#[trace("FR-226-AC-16")]
+#[test]
+fn package_native_predicate_join_completes_and_preserves_original_undefined_cause_and_locus() {
+    let mut data: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../../../examples/config-version/model.semantic-ir.json"
+    ))
+    .expect("original fixture model");
+    data["types"][0]["constraints"][1]["operands"]["value"] = serde_json::json!("1");
+    let bytes = serde_json::to_vec(&data).unwrap();
+    let models = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    for undefined in [false, true] {
+        let predicate = if undefined {
+            "x and q(1 - 1) >= 0"
+        } else {
+            "x"
+        };
+        let text = NONEMPTY.replace("protocol Flow", &format!(
+            "function q using v(x: Integer): Integer pure {{ 6 mod x }}\nfunction f using v(x: Boolean): Boolean pure {{ {predicate} }}\nprotocol Flow"
+        )).replace("run sequence Main {", "run sequence Main { parallel Both { branch a sequence Empty {} } join predicate(f) [a] outstanding cancel;");
+        super::super::over_domain_tests::fixture_source_with_models_and_check_mode(
+            &text,
+            &models,
+            filament_semantic_value::checking::CheckMode::Kernel,
+            |_, package, _, package_subject| {
+                assert!(
+                    package.protocol.is_none(),
+                    "the native factory uses the admitted Bare route"
+                );
+                assert!(package_subject.model.simulation.source_package().is_none());
+                assert!(package.program.joins.values().any(|join| matches!(
+                    join.policy,
+                    filament_checked::model::protocol::CheckedJoinPolicy::Predicate { .. }
+                )));
+                let (result, usage) = produce_with_candidate_limit(
+                    package,
+                    CALIBRATION_CEILING,
+                    CALIBRATION_CEILING,
+                    false,
+                    CALIBRATION_CANDIDATE_LIMIT,
+                );
+                assert!(usage.work_units > 0 && usage.retained_bytes > 0);
+                if !undefined {
+                    complete(result);
+                    return;
+                }
+                let Ok((completion, point)) = result else {
+                    panic!("the original predicate is reached after native setup");
+                };
+                assert_eq!(
+                    point,
+                    Some(()),
+                    "the original detecting point survives native projection"
+                );
+                let Some(driver::Stop::Native(native)) = completion.stop else {
+                    panic!("original native evaluation stop");
+                };
+                let Stop::Evaluation(evaluation) = *native else {
+                    panic!("predicate evaluation, not a setup denial");
+                };
+                assert!(matches!(*evaluation, DiagnosticEvaluation::Stopped {
+                    cause: DiagnosticStop::KernelUndefined(filament_exact::Undefined::DivisionByZero),
+                    location: Some(_), locus: Some(_),
+                }), "the original undefined reading keeps its actual expression location and locus: {evaluation:?}");
+            },
+        );
+    }
+}
