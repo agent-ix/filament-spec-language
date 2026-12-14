@@ -2195,16 +2195,30 @@ fn an_identity_with_no_post_state_for_any_draw_is_not_markov() {
 }
 
 /// A zero-successor refusal adds no two-key example reservation.
+///
+/// The storage ceiling is computed from the refusal's parts rather than
+/// pasted: the enabled-action expansion `E` (the zero-successor draw is
+/// enumerated but keys no successor), the refused state's key `K`, and the
+/// retained `NotMarkov` box. A two-key example reservation would need
+/// `2 * size_of::<StateKey>()` bytes beyond `E + K + size_of::<NotMarkov>()`.
 #[trace("FR-187-AC-3", "FSpec-FR-406-AC-2")]
-#[ignore = "QSL-4365"]
 #[test]
 fn zero_successor_not_markov_does_not_reserve_example_storage() {
-    use super::super::ModelKeyBudget;
+    use super::super::{ModelKeyBudget, ModelKeyError, ModelKeyExpansionError};
     use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
+    use filament_semantic_value::identity_limits::IdentityLimits;
 
     struct TightBudget {
         storage_used: usize,
         storage_limit: usize,
+    }
+    impl TightBudget {
+        fn unlimited() -> Self {
+            Self {
+                storage_used: 0,
+                storage_limit: usize::MAX,
+            }
+        }
     }
     impl Reservation for TightBudget {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
@@ -2233,27 +2247,58 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
     let world = World::new(&world::gate("", "self.up = x and self.up = (not x)", ""));
     let system = world.system();
     let start = initial(&system);
-    let mut budget = TightBudget {
-        storage_used: 0,
-        // This is an admission ceiling, not a target the expansion must consume.
-        storage_limit: 29_749,
+
+    let mut expansion = TightBudget::unlimited();
+    let actions = system
+        .actions_with_budget(
+            &start,
+            IdentityLimits::default(),
+            &mut expansion,
+            &Cancel::new(),
+        )
+        .expect("the state expands")
+        .expect("decided");
+    assert!(actions.is_empty(), "the only draw has no post-state");
+    let mut key = TightBudget::unlimited();
+    system
+        .state_key_bytes_with_budget(&start, IdentityLimits::default(), &mut key, &Cancel::new())
+        .expect("the refused state's key");
+    let ceiling = expansion.storage_used + key.storage_used + size_of::<NotMarkov>();
+
+    let run = |storage_limit| {
+        let mut budget = TightBudget {
+            storage_used: 0,
+            storage_limit,
+        };
+        let result = system.weighted_steps_with_budget(
+            &start,
+            world.workload("Unit"),
+            IdentityLimits::default(),
+            &mut budget,
+            &Cancel::new(),
+        );
+        (result, budget.storage_used)
     };
-    let result = system.weighted_steps_with_budget(
-        &start,
-        world.workload("Unit"),
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &mut budget,
-        &Cancel::new(),
-    );
+
+    let (result, used) = run(ceiling);
     let not_markov = not_markov_of(
         result.expect("the zero-successor refusal fits without example storage"),
         "zero successors",
     );
-
     assert_eq!(not_markov.post_states, 0);
     assert!(not_markov.post_state_examples.is_empty());
-    let remaining = budget.storage_limit.saturating_sub(budget.storage_used);
-    assert!(remaining < 2 * std::mem::size_of::<crate::simulation::StateKey>());
+    assert_eq!(used, ceiling, "no storage beyond E + K + NotMarkov");
+    assert!(ceiling - used < 2 * size_of::<crate::simulation::StateKey>());
+
+    // Adverse: one byte less denies the refusal's own retained storage.
+    let (result, _) = run(ceiling - 1);
+    assert!(
+        matches!(
+            result,
+            Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
+        ),
+        "{result:?}"
+    );
 }
 
 /// FR-187 Behavior: the stutter step of a terminal state carries every

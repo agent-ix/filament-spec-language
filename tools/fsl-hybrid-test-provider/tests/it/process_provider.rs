@@ -12,8 +12,9 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::support::{
-    braking, braking_with, claim, engine_at, interval, limits, outcome, point_trace,
-    process_engine, rational, refuted, run, run_with_cancel, run_with_library, Workspace, BACKEND,
+    braking, braking_with, claim, engine_at, engine_of, interval, limits, outcome, point_trace,
+    process_engine, rational, refuted, run, run_required, run_with_cancel, run_with_library,
+    Workspace, BACKEND, PROVIDER,
 };
 
 fn named(claim: &str) -> Value {
@@ -690,4 +691,68 @@ fn a_unit_without_imports_sends_no_dependencies() {
         request["request"].get("dependencies").is_none(),
         "{request}"
     );
+}
+
+/// FR-290-AC-22, FR-1052-AC-18: on the hybrid process path a `ThirdParty`
+/// provider's `proved` is `trusted` and a `FirstParty` provider's is
+/// `uncertified`; an entry stating the other party's label is refused; and under
+/// `require_certified` each settles `inconclusive`, `proof-not-certified`,
+/// recording its label.
+#[test]
+#[trace("TC-3240", "FR-290-AC-22", "FR-1052-AC-18")]
+fn a_hybrid_process_proof_carries_the_label_of_the_providers_party() {
+    use fsl_route::ProviderParty::{FirstParty, ThirdParty};
+    let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
+    for (party, label, other) in [
+        (ThirdParty, "trusted", "uncertified"),
+        (FirstParty, "uncertified", "trusted"),
+    ] {
+        let proof = |stated: &str| {
+            answer(&outcome(
+                json!({"result": "proved", "certification": stated,
+                    "basis": {"type": "inductive-solver", "method": "inductive-enclosure"}}),
+                &[],
+            ))
+        };
+        let engine = |name: &str, script: &Value| {
+            let ws = Workspace::new(name);
+            let path = ws.write("script.json", script.to_string().as_bytes());
+            let engine = engine_of(
+                BACKEND,
+                party,
+                std::path::Path::new(PROVIDER),
+                &path,
+                limits(),
+            );
+            (ws, engine)
+        };
+
+        let (ws, provider) = engine(&format!("{label}-proved"), &proof(label));
+        let item = run(&ws, &unit, named("Bounded"), vec![provider], limits());
+        assert_eq!(item["record"]["result"], "proved", "{party:?}: {item}");
+        assert_eq!(item["record"]["certification"], label, "{party:?}: {item}");
+
+        let (ws, provider) = engine(&format!("{label}-required"), &proof(label));
+        let item = run_required(&ws, &unit, named("Bounded"), vec![provider], limits());
+        assert_eq!(
+            item["record"]["result"], "inconclusive",
+            "{party:?}: {item}"
+        );
+        assert_eq!(
+            item["record"]["cause"]["kind"], "proof-not-certified",
+            "{party:?}: {item}"
+        );
+        assert_eq!(
+            item["record"]["cause"]["certification"], label,
+            "{party:?}: {item}"
+        );
+
+        let (ws, provider) = engine(&format!("{label}-mismatch"), &proof(other));
+        let item = run(&ws, &unit, named("Bounded"), vec![provider], limits());
+        assert_eq!(item["record"]["result"], "failed", "{party:?}: {item}");
+        assert!(
+            item.to_string().contains("certification-mismatch"),
+            "{party:?}: {item}"
+        );
+    }
 }

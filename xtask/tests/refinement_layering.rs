@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-345 (TC-868) over the real layering corpus, generated at run time by
-//! `xtask::refinement::layering_corpus::generate`: every unit is compiled by
+//! `fsl_qualification::refinement::layering::generate_corpus`: every unit is compiled by
 //! the running build through the FR-278 composition. Compile outcomes are
 //! substituted only through `compare`'s compile seam and witness
 //! dispositions only through a test negotiation function, both defined here.
@@ -15,18 +15,17 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::state_clause::CheckedStateClause;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
+use fsl_qualification::refinement::compare::CaseResult;
+use fsl_qualification::refinement::layering::{
+    compare, compile_unit, generate_corpus, Compilation, EntryResult, RegistrySnapshot,
+    RegistrySnapshotBuilder, UnitInput, CONFIG_VERSION_MODEL,
+};
+use fsl_qualification::refinement::report::Verdict;
 use fsl_replay::spine::RefinementClass;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
 use fsl_semantics::value::{HeaderLayer, WitnessKind, WitnessRequest};
 use ix_trace_rs::trace;
-use xtask::refinement::compare::CaseResult;
-use xtask::refinement::layering::{
-    compare, compile_unit, Compilation, EntryResult, RegistrySnapshot, RegistrySnapshotBuilder,
-    UnitInput,
-};
-use xtask::refinement::layering_corpus::generate;
-use xtask::refinement::report::Verdict;
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -38,7 +37,7 @@ fn repository() -> PathBuf {
 /// The real corpus as `make refinement-layering` generates it.
 fn real_corpus() -> tempfile::TempDir {
     let out = tempfile::tempdir().expect("a temporary directory");
-    generate(&repository(), out.path()).expect("the corpus generates");
+    generate_corpus(CONFIG_VERSION_MODEL, out.path()).expect("the corpus generates");
     out
 }
 
@@ -47,6 +46,7 @@ fn backend(name: &str, capabilities: &[Capability]) -> BackendDescriptor {
     BackendDescriptor::new(
         Candidate::new(BackendId::new(name)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         capabilities
             .iter()
             .map(|capability| (*capability, Mode::Bounded)),
@@ -419,7 +419,7 @@ fn assert_ac10_behavior(corpus: &Path) {
 /// edge holds with the parent prohibiting the form by
 /// `unsupported_construct` and the child admitting it. Each layer's
 /// witness unit compiles `admitted`.
-#[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7")]
+#[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7", "FSpec-FR-453-AC-6")]
 #[test]
 fn the_generated_corpus_compares_every_edge() {
     let corpus = real_corpus();
@@ -484,7 +484,7 @@ fn the_generated_corpus_compares_every_edge() {
 /// each edge's both-refuse case gives exactly six regressions, one per edge,
 /// each naming its case's two sources, its edge's layers and the parent's
 /// codes; the verdict is violation, exit 10.
-#[trace("TC-868", "FR-345-AC-4")]
+#[trace("TC-868", "FR-345-AC-4", "FSpec-FR-453-AC-1")]
 #[test]
 fn a_seeded_regression_on_each_edge_fails_naming_its_case() {
     let corpus = real_corpus();
@@ -581,7 +581,7 @@ type Request = (WitnessKind, String);
 /// one backend advertises only `value-validity`, every `operation-contract`
 /// layer is a regression over the empty candidate set while complete value
 /// holds.
-#[trace("TC-868", "FR-345-AC-6")]
+#[trace("TC-868", "FR-345-AC-6", "FSpec-FR-453-AC-5")]
 #[test]
 fn negotiated_witnesses_settle_per_candidate() {
     let corpus = real_corpus();
@@ -698,7 +698,7 @@ fn without(corpus: &Path, names: &[&str]) {
 /// `filament.temporal.complete/v1`; and a corpus without E6's
 /// `distinguishing` entry and the temporal `witness` entry gives exactly one
 /// tool-failure result for each, verdict tool failure, exit 30.
-#[trace("TC-868", "FR-345-AC-11")]
+#[trace("TC-868", "FR-345-AC-11", "FSpec-FR-453-AC-7", "FSpec-FR-453-AC-1")]
 #[test]
 fn the_temporal_edge_holds_and_its_missing_entries_are_named() {
     let corpus = real_corpus();
@@ -758,6 +758,11 @@ fn the_temporal_edge_holds_and_its_missing_entries_are_named() {
 /// The `model M = ...;` statement of every unit in `corpus` that selects
 /// the config-version model, and how many entries the corpus holds.
 fn config_model_statements(corpus: &Path) -> (BTreeSet<String>, usize) {
+    model_statements(corpus, "example/config-version")
+}
+
+fn model_statements(corpus: &Path, identity: &str) -> (BTreeSet<String>, usize) {
+    let prefix = format!("model M = \"{identity}\"");
     let mut statements = BTreeSet::new();
     let mut entries = 0;
     for entry in fs::read_dir(corpus).expect("the corpus directory") {
@@ -771,7 +776,7 @@ fn config_model_statements(corpus: &Path) -> (BTreeSet<String>, usize) {
             let text = fs::read_to_string(&file).expect("a unit");
             statements.extend(
                 text.lines()
-                    .filter(|line| line.starts_with("model M = \"example/config-version\""))
+                    .filter(|line| line.starts_with(&prefix))
                     .map(str::to_owned),
             );
         }
@@ -779,35 +784,124 @@ fn config_model_statements(corpus: &Path) -> (BTreeSet<String>, usize) {
     (statements, entries)
 }
 
-/// FR-345-AC-14: from a root holding only the config-version model file the
-/// generator writes the whole corpus (24 entries), every unit over that
-/// model naming it by its identity alone. A root without the model file
-/// generates nothing.
+/// The `model.semantic-ir.json` copies of a generated corpus, each with the
+/// package `version` it states, for the untimed model only.
+fn model_versions(corpus: &Path) -> BTreeSet<String> {
+    let mut versions = BTreeSet::new();
+    for entry in fs::read_dir(corpus).expect("the corpus directory") {
+        let entry = entry.expect("an entry").path();
+        let file = entry.join("model.semantic-ir.json");
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let value: serde_json::Value = serde_json::from_str(&text).expect("a model document");
+        if value["package"]["identity"] == "example/config-version" {
+            versions.insert(
+                value["package"]["version"]
+                    .as_str()
+                    .expect("a package version")
+                    .to_owned(),
+            );
+        }
+    }
+    versions
+}
+
+/// FR-345-AC-14: from the bytes of the config-version model alone the
+/// generator writes the whole corpus (24 entries), every unit over that model
+/// naming its package identity; after the model file's package version is
+/// edited, `xtask refinement generate-layering` over the edited file gives
+/// entries that carry the edited version; bytes that are no model generate
+/// nothing. The committed constant is the model file's bytes.
 #[trace("TC-868", "FR-345-AC-14")]
 #[test]
-fn the_corpus_is_generated_from_the_model_file_alone() {
+fn the_corpus_is_generated_from_the_model_bytes_alone() {
     let model = "examples/config-version/model.semantic-ir.json";
-    let root = tempfile::tempdir().expect("a temporary directory");
-    fs::create_dir_all(root.path().join("examples/config-version")).unwrap();
     let original = fs::read(repository().join(model)).unwrap();
-    fs::write(root.path().join(model), &original).unwrap();
-    let generated = |label: &str| {
-        let out = tempfile::tempdir().unwrap();
-        generate(root.path(), out.path()).unwrap_or_else(|error| panic!("{label}: {error}"));
-        config_model_statements(out.path())
-    };
+    assert_eq!(CONFIG_VERSION_MODEL, original.as_slice());
 
+    let out = tempfile::tempdir().unwrap();
+    generate_corpus(&original, out.path()).unwrap();
     assert_eq!(
-        generated("the original model"),
+        model_statements(out.path(), "example/config-version"),
         (
             BTreeSet::from(["model M = \"example/config-version\";".to_owned()]),
             24
         )
     );
+    assert_eq!(
+        model_versions(out.path()),
+        BTreeSet::from(["1.0.0".to_owned()])
+    );
 
-    assert!(generate(
-        tempfile::tempdir().unwrap().path(),
-        tempfile::tempdir().unwrap().path()
+    // A root holding only the edited model file: nothing else is read.
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join("examples/config-version")).unwrap();
+    let mut edited: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    edited["package"]["version"] = serde_json::json!("2.0.0");
+    fs::write(root.path().join(model), edited.to_string()).unwrap();
+    let regenerated = tempfile::tempdir().unwrap();
+    let outcome = xtask::refinement::run(
+        root.path(),
+        &[
+            "generate-layering".into(),
+            regenerated.path().as_os_str().to_owned(),
+        ],
     )
-    .is_err());
+    .expect("the edited model regenerates through the developer CLI");
+    assert_eq!(outcome.code, 0);
+    assert_eq!(
+        model_statements(regenerated.path(), "example/config-version").1,
+        24
+    );
+    assert_eq!(
+        model_versions(regenerated.path()),
+        BTreeSet::from(["2.0.0".to_owned()])
+    );
+
+    let refused = tempfile::tempdir().unwrap();
+    assert!(generate_corpus(b"not json", refused.path()).is_err());
+}
+/// The probe `Probe::<T, Target>::CONVERTS` is `true` exactly when
+/// `T: Into<Target>`.
+struct Probe<T, Target>(std::marker::PhantomData<(T, Target)>);
+
+trait NoConversion {
+    const CONVERTS: bool = false;
+}
+
+impl<T, Target> NoConversion for Probe<T, Target> {}
+
+impl<T: Into<Target>, Target> Probe<T, Target> {
+    const CONVERTS: bool = true;
+}
+
+/// FR-344-AC-8, FR-1069-AC-1: a layering run's report holds the closed member
+/// `scope` `listed-cases` after `exit`, names no proof, and converts into no
+/// terminal record, terminal value or outcome document.
+#[trace("TC-866", "FR-344-AC-8", "FR-1069-AC-1")]
+#[test]
+fn a_layering_report_ends_with_its_scope_and_is_no_claim() {
+    let corpus = real_corpus();
+    let report = compare(
+        corpus.path(),
+        compile_unit,
+        &registry(&[backend("backend-a", BOTH)]),
+        None,
+    );
+    let text = report.to_json().expect("the report serializes");
+    let exit = text.find("\"exit\"").expect("the report names its exit");
+    let scope = text
+        .find("\"scope\": \"listed-cases\"")
+        .expect("the report names its scope");
+    assert!(exit < scope, "scope follows exit: {text}");
+    assert!(
+        text.trim_end().ends_with("\"scope\": \"listed-cases\"\n}"),
+        "{text}"
+    );
+    assert!(!text.contains("proved"), "{text}");
+    type Layering = fsl_qualification::refinement::layering::Report;
+    assert!(!<Probe<Layering, fsl_replay::TerminalRecord>>::CONVERTS);
+    assert!(!<Probe<Layering, fsl_replay::TerminalValue>>::CONVERTS);
+    assert!(!<Probe<Layering, fsl_replay::OutcomeDocument>>::CONVERTS);
 }

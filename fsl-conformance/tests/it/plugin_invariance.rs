@@ -44,18 +44,29 @@ impl ExternalProvider for Standin {
         Ok({
             (0..request.items().len())
                 .map(|index| {
-                    ProviderAnswer::new(RequestIndex::new(index), ProviderVerdict::Proved)
-                        .expect("a valid request index produces a provider answer")
+                    ProviderAnswer::new(
+                        RequestIndex::new(index),
+                        request.items()[index].kind(),
+                        ProviderVerdict::Proved,
+                    )
+                    .expect("a valid request index produces a provider answer")
                 })
                 .collect()
         })
     }
 }
 
-fn descriptor(id: &str, origin: ProviderOrigin, kind: Capability, mode: &str) -> BackendDescriptor {
+fn descriptor(
+    id: &str,
+    origin: ProviderOrigin,
+    party: fsl_route::ProviderParty,
+    kind: Capability,
+    mode: &str,
+) -> BackendDescriptor {
     descriptor_from_manifest(
         Candidate::new(BackendId::new(id)),
         origin,
+        party,
         [(Some(capability_wire(kind)), Some(mode))],
         ManifestMembers {
             domains: Some(&["integer"]),
@@ -74,6 +85,7 @@ fn linked() -> BackendDescriptor {
     descriptor(
         LINKED,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         Capability::OperationContract,
         "bounded",
     )
@@ -85,6 +97,7 @@ fn plugin() -> BackendDescriptor {
     descriptor(
         PLUGIN,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         Capability::ValueValidity,
         "unbounded",
     )
@@ -128,10 +141,8 @@ fn configurations() -> [(Registry, Engines); 3] {
 /// which FR-566 permits; configuration 3 differs only in `Engines`. The
 /// `package` case is FR-275-AC-1's package: the package operation takes
 /// neither registry nor engines, so its output cannot change, and the typed
-/// package document, which holds no bytes, is the surface compared. The
-/// FR-566-AC-1 tag stays open because its package-byte equality control is
-/// not asserted here.
-#[trace("TC-1395")]
+/// package document, which holds no bytes, is the surface compared.
+#[trace("TC-1395", "FR-566-AC-1")]
 #[test]
 fn every_case_is_unchanged_by_the_registered_descriptors_and_the_plugin_provider() {
     let configurations = configurations();
@@ -193,14 +204,31 @@ fn guarded_package() -> CheckedPackage {
     )
 }
 
-/// FR-566-AC-1's control: in configuration 3 FR-281-AC-14's item settled
-/// `Supported(fsl.test-plugin)` runs on the plugin provider, and its record
-/// names `fsl.test-plugin` with certification `trusted`.
-#[trace("TC-1395")]
-#[test]
-fn configuration_3_runs_an_item_on_the_plugin_provider() {
-    let package = guarded_package();
-    let key = package
+/// The provider that records the package bytes of every request it is sent
+/// and answers `proved`.
+#[derive(Debug)]
+struct Recording(std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>);
+
+impl ExternalProvider for Recording {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        self.0
+            .lock()
+            .expect("the record lock")
+            .push(request.package().bytes().to_vec());
+        Standin.settle(request, cancel, output_admission)
+    }
+}
+
+/// The division's value-validity requirement of [`guarded_package`].
+fn division_requirement(
+    package: &CheckedPackage,
+) -> filament_semantic_value::provenance::OccurrenceKey {
+    package
         .checker_record()
         .requirements()
         .iter()
@@ -218,26 +246,35 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
                     if application.operation.identity() == "filament.op.integer.div")
                 })
         })
-        .expect("the division's value-validity requirement");
-    let target = ValueTarget::select(&package, "q", &key);
+        .expect("the division's value-validity requirement")
+}
+
+/// The terminal backend of the one item, and whether its value is an inductive proof `trusted`, of the one item of `package` settled
+/// `Supported(fsl.test-plugin)` over `engines`.
+fn run_plugin_item(
+    engines: &Engines,
+    package: &CheckedPackage,
+    key: &filament_semantic_value::provenance::OccurrenceKey,
+) -> (Option<String>, bool) {
+    let target = ValueTarget::select(package, "q", key);
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 1_000_000,
         output_bytes: 4_194_304,
     });
     let records = analyze_items(
-        &engines_with_plugin(),
+        engines,
         vec![provider_item(
             RequestIndex::new(0),
             &BackendId::new(PLUGIN),
             fsl_analyze::provider::ProviderItemInput {
-                package: &package,
+                package,
                 packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
-                claim: &key,
+                claim: key,
                 routed: fsl_analyze::provider::routed_item(
-                    &package,
-                    engines_with_plugin().registrations(),
+                    package,
+                    engines.registrations(),
                     RequestIndex::new(0),
-                    &key,
+                    key,
                     Some(&BackendId::new(PLUGIN)),
                 ),
                 emit: fsl_package::EmitLimits::new(u64::MAX),
@@ -251,14 +288,80 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
     )
     .unwrap_or_else(|refusal: AnalyzeRefusal| panic!("plugin analysis was refused: {refusal:?}"));
     let terminal = records[0].terminal().expect("a terminal record");
-    assert_eq!(terminal.backend().map(BackendId::as_str), Some(PLUGIN));
-    assert!(matches!(
-        terminal.value(),
-        TerminalValue::Proved {
-            basis: ProofBasis::Inductive { depth: 0 },
-            certification: Certification::Trusted,
-        }
-    ));
+    (
+        terminal
+            .backend()
+            .map(|backend| backend.as_str().to_owned()),
+        matches!(
+            terminal.value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Inductive { depth: 0 },
+                certification: Certification::Trusted,
+            }
+        ),
+    )
+}
+
+/// FR-566-AC-1's control: in configuration 3 FR-281-AC-14's item settled
+/// `Supported(fsl.test-plugin)` runs on the plugin provider, and its record
+/// names `fsl.test-plugin` with certification `trusted`.
+#[trace("TC-1395", "FR-566-AC-1")]
+#[test]
+fn configuration_3_runs_an_item_on_the_plugin_provider() {
+    let package = guarded_package();
+    let key = division_requirement(&package);
+    let (backend, trusted_inductive_proof) =
+        run_plugin_item(&engines_with_plugin(), &package, &key);
+    assert_eq!(backend.as_deref(), Some(PLUGIN));
+    assert!(trusted_inductive_proof);
+}
+
+/// FR-566-AC-1: the package bytes a provider is sent are byte-equal whichever
+/// descriptors are registered: with the plugin registered `Process` and
+/// `ThirdParty`, as `Linked` and `FirstParty`, and after a second run.
+#[trace("TC-1395", "FR-566-AC-1")]
+#[test]
+fn the_package_bytes_are_equal_in_every_configuration() {
+    let package = guarded_package();
+    let key = division_requirement(&package);
+    let mut sent = Vec::new();
+    for (origin, party) in [
+        (
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
+        ),
+        (ProviderOrigin::Linked, fsl_route::ProviderParty::FirstParty),
+        (
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
+        ),
+    ] {
+        let record = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut engines = Engines::fsl().expect("the layer-A manifests register");
+        engines
+            .with(
+                Engine::external(
+                    descriptor(
+                        PLUGIN,
+                        origin,
+                        party,
+                        Capability::ValueValidity,
+                        "unbounded",
+                    ),
+                    fsl_analyze::analyze::BackendTool::new("test-provider", "1").expect("a tool"),
+                    Box::new(Recording(std::sync::Arc::clone(&record))),
+                )
+                .expect("an unbounded value arm"),
+            )
+            .expect("a new backend");
+        let (backend, _) = run_plugin_item(&engines, &package, &key);
+        assert_eq!(backend.as_deref(), Some(PLUGIN), "{origin:?}/{party:?}");
+        let received = record.lock().expect("the record lock").clone();
+        assert_eq!(received.len(), 1, "{origin:?}/{party:?}");
+        sent.push(received.into_iter().next().expect("one request"));
+    }
+    assert!(!sent[0].is_empty());
+    assert!(sent.iter().all(|bytes| *bytes == sent[0]));
 }
 
 fn candidates(registry: &Registry, kind: Capability) -> Vec<String> {

@@ -152,7 +152,7 @@ pub(super) fn run_bytes(
                 seed: plan_request.seed,
                 max_trace_length: plan_request.max_trace_length,
                 max_value_bits: plan_request.max_value_bits,
-                certification: super::analyze::certification_for_profile(
+                certification: fsl_replay::CertificationPolicy::for_profile_selected(
                     certification,
                     package.checker_record().assurance_profile_selected(),
                 ),

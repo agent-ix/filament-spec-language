@@ -109,6 +109,44 @@ use fsl_foundation::{Source, SourceIdentity, Span};
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
+/// The parser work one parse applied: the interpreter steps its engine runs took
+/// and the budgets those runs were held to, each summed over every run (the
+/// selection prelude, the main parse and each recovery retry). `s1.work_units`
+/// sets each run's budget, so `steps` never exceeds `budget` for a parse that
+/// succeeded (FR-255, NFR-001).
+///
+/// Lexer leaves are not parser steps; `s1.tokens` bounds them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParserWork {
+    /// Interpreter steps taken, summed over every engine run.
+    pub steps: u128,
+    /// Step budgets applied, summed over every engine run.
+    pub budget: u128,
+}
+
+impl ParserWork {
+    /// The work of one engine run. The step that exhausts the budget is denied, so
+    /// it is not counted as taken.
+    #[implements("FR-663-AC-7")]
+    pub(crate) fn of_run(steps: usize, budget: usize) -> Self {
+        Self {
+            steps: steps.min(budget) as u128,
+            budget: budget as u128,
+        }
+    }
+
+    /// This work and `other`'s. Each side is at most `usize::MAX` per run, so
+    /// a sum over fewer than 2^64 runs fits in `u128`; the saturation is only
+    /// the no-panic form of that bound.
+    #[implements("FR-663-AC-7")]
+    pub(crate) fn plus(self, other: Self) -> Self {
+        Self {
+            steps: self.steps.saturating_add(other.steps),
+            budget: self.budget.saturating_add(other.budget),
+        }
+    }
+}
+
 /// A version-bound source artifact and its lossless parse evidence.
 ///
 /// filament:canonical
@@ -120,9 +158,17 @@ pub struct ParsedSource {
     selections: SourceSelections,
     incremental: bool,
     effective_limits: SyntaxLimits,
+    parser_work: ParserWork,
 }
 
 impl ParsedSource {
+    /// The parser work this parse applied (see [`ParserWork`]). A
+    /// whitespace-insertion fast path runs no engine, so it reports none.
+    #[implements("FR-663-AC-7")]
+    pub fn parser_work(&self) -> ParserWork {
+        self.parser_work
+    }
+
     /// Exact immutable input source.
     pub fn source(&self) -> &Source {
         &self.source
@@ -179,6 +225,7 @@ impl ParsedSource {
         selections: SourceSelections,
         incremental: bool,
         effective_limits: SyntaxLimits,
+        parser_work: ParserWork,
     ) -> Self {
         Self {
             source,
@@ -187,6 +234,7 @@ impl ParsedSource {
             selections,
             incremental,
             effective_limits,
+            parser_work,
         }
     }
 
@@ -246,6 +294,7 @@ impl ParsedSource {
             shifted_selections(&self.selections, at, inserted.len()),
             true,
             limits,
+            ParserWork::default(),
         )))
     }
 }

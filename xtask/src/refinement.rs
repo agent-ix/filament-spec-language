@@ -17,16 +17,17 @@
 use std::ffi::OsString;
 use std::path::Path;
 
+use fsl_qualification::refinement::{layering, versioning};
+
 use crate::error::{Error, Result};
 use crate::Outcome;
 
-pub mod compare;
 pub mod corpus;
-pub mod layering;
 pub mod layering_check;
-pub mod layering_corpus;
-pub mod report;
-pub mod versioning;
+
+/// The untimed model the layering corpus is generated from, relative to the
+/// workspace root.
+const UNTIMED_MODEL: &str = "examples/config-version/model.semantic-ir.json";
 
 const USAGE: &str = "usage: cargo xtask refinement versioning <corpus> | layering <corpus> | generate-versioning <dir> | generate-layering <dir> | layering-check <corpus>";
 
@@ -51,7 +52,11 @@ pub fn run(workspace_root: &Path, operands: &[OsString]) -> Result<Outcome> {
             (String::new(), 0)
         }
         Some("generate-layering") => {
-            layering_corpus::generate(workspace_root, path)?;
+            let model_path = workspace_root.join(UNTIMED_MODEL);
+            let model =
+                std::fs::read(&model_path).map_err(|source| Error::io(&model_path, source))?;
+            layering::generate_corpus(&model, path)
+                .map_err(|source| Error::RefinementLayeringCorpus { source })?;
             (String::new(), 0)
         }
         Some("layering-check") => {
@@ -103,6 +108,7 @@ mod tests {
         let refusal = descriptor_from_manifest(
             Candidate::new(BackendId::new("bad-provider")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [(Some("unknown-kind"), Some("bounded"))],
             fsl_route::ManifestMembers::default(),
         )

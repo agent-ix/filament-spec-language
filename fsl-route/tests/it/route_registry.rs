@@ -33,6 +33,7 @@ fn backend(
     BackendDescriptor::new(
         Candidate::new(BackendId::new(id)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         advertises,
         Some(BTreeSet::from([DomainKind::Collection])),
         // Used only by a descriptor advertising `probabilistic-satisfaction`.
@@ -111,6 +112,7 @@ fn hybrid_manifest_admission_checks_dynamics_after_fairness_and_evidence() {
         descriptor_from_manifest_with_dynamics(
             Candidate::new(BackendId::new("hybrid-fixture")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [(Some("temporal-satisfaction"), Some("bounded"))],
             ManifestMembers {
                 domains: Some(&["collection"]),
@@ -953,6 +955,7 @@ mod tc_282_duplicate_backend_identity {
                 descriptor_from_manifest(
                     Candidate::new(BackendId::new("a")),
                     ProviderOrigin::Linked,
+                    fsl_route::ProviderParty::FirstParty,
                     [(Some("value-validity"), Some("finite"))],
                     ManifestMembers {
                         domains: Some(&["collection"]),
@@ -1212,6 +1215,11 @@ mod permutation_equality {
                 } else {
                     ProviderOrigin::Process
                 },
+                if seed % 2 == 0 {
+                    fsl_route::ProviderParty::FirstParty
+                } else {
+                    fsl_route::ProviderParty::ThirdParty
+                },
                 [(
                     Some(item_label),
                     Some(if seed % 2 == 0 {
@@ -1232,6 +1240,7 @@ mod permutation_equality {
             let irrelevant = descriptor_from_manifest(
                 Candidate::new(BackendId::new(irrelevant_id)),
                 ProviderOrigin::Process,
+                fsl_route::ProviderParty::ThirdParty,
                 [(Some(other_label), Some("bounded"))],
                 ManifestMembers {
                     domains: Some(&["collection"]),
@@ -1245,6 +1254,7 @@ mod permutation_equality {
             let relevant = descriptor_from_manifest(
                 Candidate::new(BackendId::new(relevant_id.clone())),
                 ProviderOrigin::Linked,
+                fsl_route::ProviderParty::FirstParty,
                 [(Some(item_label), Some("unbounded"))],
                 ManifestMembers {
                     domains: Some(&["collection"]),

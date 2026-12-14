@@ -51,7 +51,7 @@ decided against.
 
 - **Default linked providers.** With `EngineSet::Linked`, the descriptors
   `Engines::fsl()` exposes through `Engines::registrations()` (FR-489), each
-  with origin `Linked`. `EngineSet::Empty` starts with no preloaded provider.
+  with origin `Linked` and party `FirstParty`. `EngineSet::Empty` starts with no preloaded provider.
 - **Process providers.** Only the plugins the driver's provider
   configuration names: the `--provider-config <file>` document,
   FSpec FR-561's `filament.provider-config/v1`, read by the driver (FR-287).
@@ -61,7 +61,7 @@ decided against.
   at `path` with its `arguments` as a child process speaking
   `filament.plugin-wire/v1` (FSpec FR-462), read the FSpec FR-331 manifest
   from its `hello` frame, convert it with FR-288's one conversion under
-  origin `Process`, and supply the provider for registration
+  origin `Process` and party `ThirdParty`, and supply the provider for registration
   before any negotiation. A plugin that does not start, sends no valid
   `hello`, or whose manifest is refused is a registration failure under
   FR-288 and FR-291, naming the entry's `path`; the registry never holds it.
@@ -151,7 +151,7 @@ given unchanged as one FSpec FR-462 `request` frame through
 FR-331 `result` frame back to `ProviderVerdict`. It holds no package and no
 routed item of its own, and it builds no request member. The typed FR-331
 reader reads the result frame, and FR-290 settles it: `proved` with
-certification `trusted`; `refuted` only after S6a replay reproduces the
+certification `trusted` for a third-party plugin (the party the driver registers), `uncertified` for a first-party provider; `refuted` only after S6a replay reproduces the
 counterexample; `unknown` as `inconclusive` `solver-inconclusive`. A crash,
 a malformed frame or an expired deadline settles as FR-291 states. There is
 one provider path. The earlier driver pipeline that rebuilt items and
@@ -174,8 +174,8 @@ builder unchanged.
 - The document member `registry`: the sorted list of `{backend, tool}` of
   every registered backend, `tool` the descriptor's FSpec FR-331 tool record.
 - Item members: a provider's `proved` record names the provider with
-  certification `uncertified` for a linked first-party provider and
-  `trusted` for a plugin; `refuted` only after S6a replay reproduced the
+  certification `uncertified` for a first-party provider, linked or process, and
+  `trusted` for a third-party plugin; `refuted` only after S6a replay reproduced the
   provider's counterexample; `unknown` settles `inconclusive`
   `solver-inconclusive` (FR-281).
 

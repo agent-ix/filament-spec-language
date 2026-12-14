@@ -345,7 +345,7 @@ mod tests {
     use super::{build_inventory, Application, InventoryList};
     use fsl_foundation::bound::DomainKind;
     use fsl_foundation::BackendId;
-    use fsl_route::{Candidate, ManifestMembers, ProviderOrigin, Registry};
+    use fsl_route::{Candidate, ManifestMembers, ProviderOrigin, ProviderParty, Registry};
     use fsl_semantics::library::bundle::CapabilityId;
     use ix_trace_rs::trace;
 
@@ -354,6 +354,10 @@ mod tests {
         let descriptor = fsl_route::descriptor_from_manifest(
             Candidate::new(BackendId::new(backend)),
             origin,
+            match origin {
+                ProviderOrigin::Linked => ProviderParty::FirstParty,
+                ProviderOrigin::Process => ProviderParty::ThirdParty,
+            },
             [(Some("value-validity"), Some("unbounded"))],
             ManifestMembers {
                 domains: Some(&[DomainKind::Integer.to_wire()]),

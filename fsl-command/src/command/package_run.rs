@@ -405,7 +405,7 @@ pub(super) fn prepare(
             relationship_navigation: admitted.relationship_navigation.clone(),
         });
     }
-    let certification = super::analyze::certification_from_profile_selections(
+    let certification = CertificationPolicy::for_assurance_selections(
         super::analyze::read_certification_override(request.require_certified.clone())?,
         &admitted.package.lock().profile_selections,
     );
