@@ -64,89 +64,78 @@ pub fn emit_verification_plans(
         .verification_plans()
         .iter()
         .enumerate()
-        .map(
-            |(plan_index, plan)| -> Result<VerificationPlan, EmitRefusal> {
-                let source = package
-                    .checker_record()
-                    .verification_plan_source(&plan.name.name)
-                    .unwrap_or_else(|| package.checker_record().source());
-                Ok(VerificationPlan {
-                    format: VERIFICATION_PLAN_FORMAT.into(),
-                    package: package.checked().package_name().into(),
-                    plan: VerificationPlanIdentity {
-                        name: plan.name.name.clone(),
-                        qualified_name: vec![plan.name.name.clone()],
-                        source_location: VerificationPlanSourceLocation {
-                            source: VerificationPlanSource {
-                                authority: source.authority().into(),
-                                identity: source.identity().into(),
-                            },
-                            start: plan.span.start as u64,
-                            end: plan.span.end as u64,
+        .map(|(plan_index, plan)| -> Result<VerificationPlan, EmitRefusal> {
+            let source = package
+                .checker_record()
+                .verification_plan_source(&plan.name.name)
+                .unwrap_or_else(|| package.checker_record().source());
+            Ok(VerificationPlan {
+                format: VERIFICATION_PLAN_FORMAT.into(),
+                package: package.checked().package_name().into(),
+                plan: VerificationPlanIdentity {
+                    name: plan.name.name.clone(),
+                    qualified_name: vec![plan.name.name.clone()],
+                    source_location: VerificationPlanSourceLocation {
+                        source: VerificationPlanSource {
+                            authority: source.authority().into(),
+                            identity: source.identity().into(),
                         },
+                        start: plan.span.start as u64,
+                        end: plan.span.end as u64,
                     },
-                    profile: plan.profile.alias.clone(),
-                    nodes: plan
-                        .steps
-                        .iter()
-                        .enumerate()
-                        .map(
-                            |(step_index, step)| -> Result<VerificationPlanNode, EmitRefusal> {
-                                let (node, origin) = claim_site(
-                                    package,
-                                    &step.claim.name,
-                                    &step.claim.segments,
-                                    &step.method.name,
-                                    source,
-                                )
-                                .ok_or(EmitRefusal::ProtocolResultInvariant)?;
-                                let key = package
-                                    .checker_record()
-                                    .verification_plan_domain_key(plan_index, step_index)
-                                    .ok_or(EmitRefusal::ProtocolResultInvariant)?;
-                                Ok(VerificationPlanNode {
-                                    name: step.name.name.clone(),
-                                    claim: VerificationPlanClaim {
-                                        node: from_structural(&crate::wire_id::structural_id(
-                                            &node,
-                                        ))?,
-                                        occurrence: CheckedOccurrence {
-                                            role: serde_json::from_value(
-                                                serde_json::Value::String(
-                                                    origin.role().as_str().into(),
-                                                ),
-                                            )
-                                            .map_err(|_| EmitRefusal::ProtocolResultInvariant)?,
-                                            ordinal: origin.ordinal(),
-                                        },
-                                    },
-                                    method: method_semantics(
-                                        &step.method.name,
-                                        step.bound.is_some(),
-                                    ),
-                                    domain: VerificationPlanDeclarationKey {
-                                        package: key.package.clone(),
-                                        node: key.node.clone(),
-                                    },
-                                    bound: step.bound.clone(),
-                                })
-                            },
+                },
+                profile: plan.profile.alias.clone(),
+                nodes: plan
+                    .steps
+                    .iter()
+                    .enumerate()
+                    .map(|(step_index, step)| -> Result<VerificationPlanNode, EmitRefusal> {
+                        let (node, origin) = claim_site(
+                            package,
+                            &step.claim.name,
+                            &step.claim.segments,
+                            &step.method.name,
+                            source,
                         )
-                        .collect::<Result<Vec<_>, _>>()?,
-                    edges: plan
-                        .steps
-                        .iter()
-                        .flat_map(|step| {
-                            step.depends.iter().map(|dependency| VerificationPlanEdge {
-                                from: step.name.name.clone(),
-                                to: dependency.name.clone(),
-                                edge_type: "requires".into(),
-                            })
+                        .ok_or(EmitRefusal::ProtocolResultInvariant)?;
+                        let key = package
+                            .checker_record()
+                            .verification_plan_domain_key(plan_index, step_index)
+                            .ok_or(EmitRefusal::ProtocolResultInvariant)?;
+                        Ok(VerificationPlanNode {
+                            name: step.name.name.clone(),
+                            claim: VerificationPlanClaim {
+                                node: from_structural(&crate::wire_id::structural_id(&node))?,
+                                occurrence: CheckedOccurrence {
+                                    role: serde_json::from_value(serde_json::Value::String(
+                                        origin.role().as_str().into(),
+                                    ))
+                                    .map_err(|_| EmitRefusal::ProtocolResultInvariant)?,
+                                    ordinal: origin.ordinal(),
+                                },
+                            },
+                            method: method_semantics(&step.method.name, step.bound.is_some()),
+                            domain: VerificationPlanDeclarationKey {
+                                package: key.package.clone(),
+                                node: key.node.clone(),
+                            },
+                            bound: step.bound.clone(),
                         })
-                        .collect(),
-                })
-            },
-        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+                edges: plan
+                    .steps
+                    .iter()
+                    .flat_map(|step| {
+                        step.depends.iter().map(|dependency| VerificationPlanEdge {
+                            from: step.name.name.clone(),
+                            to: dependency.name.clone(),
+                            edge_type: "requires".into(),
+                        })
+                    })
+                    .collect(),
+            })
+        })
         .collect()
 }
 
@@ -336,68 +325,39 @@ impl<'a> Fold for StructuralIdentity<'a> {
 
 #[implements("FR-753-AC-3", "FR-356-AC-14")]
 fn write_native(plan: &VerificationPlan) -> Result<Vec<u8>, serde_json::Error> {
-    let mut text = PlanWriter {
-        bytes: Vec::new(),
-        marker: PhantomData,
-    };
+    let mut text = PlanWriter { bytes: Vec::new(), marker: PhantomData };
     let mut formatter = CompactFormatter;
-    formatter
-        .begin_object(&mut text.bytes)
-        .map_err(serde_json::Error::io)?;
+    formatter.begin_object(&mut text.bytes).map_err(serde_json::Error::io)?;
     text.field("format", &plan.format, true)?;
     text.field("package", &plan.package, false)?;
     text.field("plan", &plan.plan, false)?;
     text.field("profile", &plan.profile, false)?;
     text.key("nodes", false)?;
-    formatter
-        .begin_array(&mut text.bytes)
-        .map_err(serde_json::Error::io)?;
+    formatter.begin_array(&mut text.bytes).map_err(serde_json::Error::io)?;
     for (index, node) in plan.nodes.iter().enumerate() {
-        formatter
-            .begin_array_value(&mut text.bytes, index == 0)
-            .map_err(serde_json::Error::io)?;
-        formatter
-            .begin_object(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
+        formatter.begin_array_value(&mut text.bytes, index == 0).map_err(serde_json::Error::io)?;
+        formatter.begin_object(&mut text.bytes).map_err(serde_json::Error::io)?;
         text.field("name", &node.name, true)?;
         text.key("claim", false)?;
-        formatter
-            .begin_object(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
+        formatter.begin_object(&mut text.bytes).map_err(serde_json::Error::io)?;
         text.key("node", true)?;
         fold(&mut text, PlanAction::Identity(&node.claim.node))?;
-        formatter
-            .end_object_value(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
+        formatter.end_object_value(&mut text.bytes).map_err(serde_json::Error::io)?;
         text.field("occurrence", &node.claim.occurrence, false)?;
-        formatter
-            .end_object(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
-        formatter
-            .end_object_value(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
+        formatter.end_object(&mut text.bytes).map_err(serde_json::Error::io)?;
+        formatter.end_object_value(&mut text.bytes).map_err(serde_json::Error::io)?;
         text.field("method", &node.method, false)?;
         text.field("domain", &node.domain, false)?;
         if let Some(bound) = &node.bound {
             text.field("bound", bound, false)?;
         }
-        formatter
-            .end_object(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
-        formatter
-            .end_array_value(&mut text.bytes)
-            .map_err(serde_json::Error::io)?;
+        formatter.end_object(&mut text.bytes).map_err(serde_json::Error::io)?;
+        formatter.end_array_value(&mut text.bytes).map_err(serde_json::Error::io)?;
     }
-    formatter
-        .end_array(&mut text.bytes)
-        .map_err(serde_json::Error::io)?;
-    formatter
-        .end_object_value(&mut text.bytes)
-        .map_err(serde_json::Error::io)?;
+    formatter.end_array(&mut text.bytes).map_err(serde_json::Error::io)?;
+    formatter.end_object_value(&mut text.bytes).map_err(serde_json::Error::io)?;
     text.field("edges", &plan.edges, false)?;
-    formatter
-        .end_object(&mut text.bytes)
-        .map_err(serde_json::Error::io)?;
+    formatter.end_object(&mut text.bytes).map_err(serde_json::Error::io)?;
     Ok(text.bytes)
 }
 
@@ -420,16 +380,10 @@ impl PlanWriter<'_> {
     #[implements("FR-753-AC-3", "FR-356-AC-14")]
     fn key(&mut self, name: &str, first: bool) -> Result<(), serde_json::Error> {
         let mut formatter = CompactFormatter;
-        formatter
-            .begin_object_key(&mut self.bytes, first)
-            .map_err(serde_json::Error::io)?;
+        formatter.begin_object_key(&mut self.bytes, first).map_err(serde_json::Error::io)?;
         serde_json::to_writer(&mut self.bytes, name)?;
-        formatter
-            .end_object_key(&mut self.bytes)
-            .map_err(serde_json::Error::io)?;
-        formatter
-            .begin_object_value(&mut self.bytes)
-            .map_err(serde_json::Error::io)
+        formatter.end_object_key(&mut self.bytes).map_err(serde_json::Error::io)?;
+        formatter.begin_object_value(&mut self.bytes).map_err(serde_json::Error::io)
     }
 
     #[implements("FR-753-AC-3", "FR-356-AC-14")]
@@ -441,9 +395,7 @@ impl PlanWriter<'_> {
     ) -> Result<(), serde_json::Error> {
         self.key(name, first)?;
         serde_json::to_writer(&mut self.bytes, value)?;
-        CompactFormatter
-            .end_object_value(&mut self.bytes)
-            .map_err(serde_json::Error::io)
+        CompactFormatter.end_object_value(&mut self.bytes).map_err(serde_json::Error::io)
     }
 }
 
@@ -462,34 +414,20 @@ impl<'a> Fold for PlanWriter<'a> {
         let mut formatter = CompactFormatter;
         match node {
             PlanAction::Identity(identity) => {
-                formatter
-                    .begin_object(&mut self.bytes)
-                    .map_err(serde_json::Error::io)?;
+                formatter.begin_object(&mut self.bytes).map_err(serde_json::Error::io)?;
                 self.field("package", &identity.package, true)?;
                 self.key("path", false)?;
-                formatter
-                    .begin_array(&mut self.bytes)
-                    .map_err(serde_json::Error::io)?;
-                children.extend(
-                    identity
-                        .path
-                        .iter()
-                        .enumerate()
-                        .map(|(index, segment)| PlanAction::Segment(segment, index == 0)),
-                );
+                formatter.begin_array(&mut self.bytes).map_err(serde_json::Error::io)?;
+                children.extend(identity.path.iter().enumerate().map(|(index, segment)| {
+                    PlanAction::Segment(segment, index == 0)
+                }));
                 Ok(Entered::Open(PlanFrame::Identity(identity.ordinal)))
             }
             PlanAction::Segment(segment, first) => {
-                formatter
-                    .begin_array_value(&mut self.bytes, first)
-                    .map_err(serde_json::Error::io)?;
+                formatter.begin_array_value(&mut self.bytes, first).map_err(serde_json::Error::io)?;
                 match segment {
-                    VerificationPlanPathSegment::Name(name) => {
-                        serde_json::to_writer(&mut self.bytes, name)?
-                    }
-                    VerificationPlanPathSegment::Node(node) => {
-                        children.push(PlanAction::Identity(node))
-                    }
+                    VerificationPlanPathSegment::Name(name) => serde_json::to_writer(&mut self.bytes, name)?,
+                    VerificationPlanPathSegment::Node(node) => children.push(PlanAction::Identity(node)),
                 }
                 Ok(Entered::Open(PlanFrame::Element))
             }
@@ -501,20 +439,12 @@ impl<'a> Fold for PlanWriter<'a> {
         let mut formatter = CompactFormatter;
         match frame {
             PlanFrame::Identity(ordinal) => {
-                formatter
-                    .end_array(&mut self.bytes)
-                    .map_err(serde_json::Error::io)?;
-                formatter
-                    .end_object_value(&mut self.bytes)
-                    .map_err(serde_json::Error::io)?;
+                formatter.end_array(&mut self.bytes).map_err(serde_json::Error::io)?;
+                formatter.end_object_value(&mut self.bytes).map_err(serde_json::Error::io)?;
                 self.field("ordinal", &ordinal, false)?;
-                formatter
-                    .end_object(&mut self.bytes)
-                    .map_err(serde_json::Error::io)
+                formatter.end_object(&mut self.bytes).map_err(serde_json::Error::io)
             }
-            PlanFrame::Element => formatter
-                .end_array_value(&mut self.bytes)
-                .map_err(serde_json::Error::io),
+            PlanFrame::Element => formatter.end_array_value(&mut self.bytes).map_err(serde_json::Error::io),
         }
     }
 }

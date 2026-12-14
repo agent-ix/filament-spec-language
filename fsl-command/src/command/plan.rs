@@ -604,11 +604,14 @@ fn non_plan_declaration_form(
 /// A coordinator refusal at its request pointer (FSpec FR-824): a missing
 /// consumed bound at its member, an `initial` no consuming model admits at
 /// `/initial`, and a plan document of another package at `/document`.
-fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
+pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
     let StageFailure::Refused(refusal) = failure else {
         return RunCause::AnalyzeFault;
     };
     match refusal {
+        PlanRefusal::InvalidMember { pointer, reason } => refuse(
+            Code::InvalidRuntimeInput, &format!("/document{pointer}"), "invalid-value", reason,
+        ),
         PlanRefusal::MissingMember { member, step } => refuse(
             Code::InvalidRuntimeInput,
             &format!("/{member}"),

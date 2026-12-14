@@ -759,13 +759,23 @@ fn run_selected_package_clause(
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
     let identity = request_identity(request)?;
-    if package.state_clause_at(identity).is_none() {
+    let bare = package.package();
+    let frame = bare.package().resolved_graph().nodes.iter().find(|node| {
+        bare.node_key(&node.node_id).as_ref() == Some(identity)
+            && bare.package().node_kind(&node.node_id) == Some(
+                filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame),
+            )
+    }).map(|_| bare.frame_operation(identity).map_err(|_| refuse_fault())).transpose()?;
+    if package.state_clause_at(identity).is_none() && frame.is_none() {
         return Err(refuse("clause", "unknown-member"));
     }
     if request.max_trace_length.is_none() {
         return Err(refuse("max_trace_length", "missing-member"));
     }
-    run_model_subject(package.input(), request, identity, None, admission, cancel)
+    run_model_subject(
+        package.input(), request, identity,
+        frame.map(|frame| (frame.declaring, frame.operation)), admission, cancel,
+    )
 }
 
 #[implements("FR-752-AC-12")]

@@ -30,6 +30,9 @@ use crate::analyze::{
     TemporalItem,
 };
 
+mod input;
+pub use input::{PackagePlanInput, PlanPackage, ResolvedPlan};
+
 /// Request inputs, with a separate admitted snapshot binding for each step.
 ///
 /// `bindings` also supplies the domain packages, documents and finite key
@@ -57,6 +60,14 @@ pub struct PlanInputs<'a> {
 /// A whole-plan preflight refusal; no step has executed.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanRefusal {
+    /// A malformed selected reference in the admitted document.
+    #[error("invalid plan member {pointer}: {reason}")]
+    InvalidMember {
+        /// Pointer relative to the selected document.
+        pointer: String,
+        /// The required fact the document did not name.
+        reason: String,
+    },
     /// The strict plan reader's refusal, including package identity mismatch.
     #[error(transparent)]
     Reader(#[from] VerificationPlanRefusal),
@@ -80,6 +91,9 @@ impl CatalogCoded for PlanRefusal {
     #[implements("FR-255-AC-68")]
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
+            Self::InvalidMember { pointer, reason } => Some(BTreeMap::from([
+                ("pointer", pointer.clone()), ("reason", reason.clone()),
+            ])),
             Self::MissingMember { member, step } => Some(BTreeMap::from([
                 ("member", (*member).to_owned()),
                 ("step", step.clone()),
@@ -109,6 +123,7 @@ impl CatalogCoded for PlanRefusal {
     #[implements("FR-255-AC-68")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
+            Self::InvalidMember { .. } => CatalogCode::new("invalid_runtime_input", "invalid-value"),
             Self::MissingMember { .. } => {
                 CatalogCode::new("invalid_runtime_input", "missing-member")
             }
