@@ -714,6 +714,7 @@ fn execute_clause(
     native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     work: ClauseWork,
     emit_output_bytes: u64,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let not_read = |reason: String| invalid("clause.selection", reason);
     let model = if matches!(work.trace, fsl_replay::spine::TraceInput::Timed { .. }) {
@@ -754,6 +755,7 @@ fn execute_clause(
                 trace: &work.trace,
                 authenticated: None,
                 native_join_budget: Some(native_join_budget),
+                cancel,
                 accounting: work.accounting,
             })
             .map_err(selection_not_read)?
@@ -1570,6 +1572,7 @@ fn execute_inner(
                 std::sync::Arc::new(std::sync::Mutex::new(budget)),
                 *work,
                 emit_output_bytes,
+                settle.map_or(&filament_exact::Cancel::new(), |settle| settle.cancel),
             )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);

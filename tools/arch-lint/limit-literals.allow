@@ -3,7 +3,6 @@
 # allows, or fewer (shrink the row), so the baseline can only get smaller. A row whose count passes its "baseline N" needs a
 # reason naming a ticket other than QSL-3573. A new row is a reviewed named exception, never a way to silence a finding.
 fsl-analyze/src/analyze/document.rs	u64::MAX argument	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
-fsl-analyze/src/protocol_analysis/recording.rs	u64::MAX field	11	baseline 20 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-bench/src/check.rs	u64::MAX field	10	baseline 10 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-bench/src/model.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-command/src/checked_handoff.rs	u64::MAX argument	1	named exception (QSL-3769): FR-665 verify reads checked-package.json with a read-storage allowance that "is not limited"; the strict V2 read's heap is bounded by the i2.input_bytes, i2.nodes and i2.edges ceilings the same read enforces, and no published setting names a read-storage figure (FR-665 states the handoff read's allowance is not limited)

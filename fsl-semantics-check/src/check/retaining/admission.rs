@@ -4,7 +4,7 @@
 
 use super::super::*;
 use super::CheckRun;
-use crate::check::assemble::ClockTypePosition;
+use crate::check::assemble::{task_set_owner, ClockTypePosition};
 use crate::check::timed_model::TimedDrafts;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::TimeSourceKind;
@@ -200,10 +200,7 @@ fn admit_timed_declarations(
                 required,
                 span: form.span(),
             }));
-            Some(SemanticCheckRefusal {
-                location: root(Origin::Expression),
-                cause: Box::new(cause),
-            })
+            Some(owned(form.source_owner(), cause))
         })
         .collect::<Vec<_>>();
     if !refusals.is_empty() {
@@ -244,7 +241,7 @@ fn admit_time_source<'a>(
     let key = (identity, if identity.is_some() { "" } else { alias });
     if let Some(&first) = seen_time_sources.get(&key) {
         return Err(SemanticCheckRefusal {
-            location: root(Origin::Expression),
+            location: owned_location(owner),
             cause: Box::new(CheckCause::Temporal(Edge::new(
                 TemporalCause::DuplicateTimeSource {
                     model: source.model.name.clone(),
@@ -257,7 +254,7 @@ fn admit_time_source<'a>(
     seen_time_sources.insert(key, source.span);
     let Some(model) = timed else {
         return Err(SemanticCheckRefusal {
-            location: root(Origin::Expression),
+            location: owned_location(owner),
             cause: Box::new(CheckCause::Temporal(Edge::new(
                 TemporalCause::MissingTimedModel {
                     name: source.model.name.clone(),
@@ -282,7 +279,7 @@ fn admit_time_source<'a>(
             }
         };
         return Err(SemanticCheckRefusal {
-            location: root(Origin::Expression),
+            location: owned_location(owner),
             cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
         });
     };
@@ -290,7 +287,7 @@ fn admit_time_source<'a>(
         Ok(Some(target)) => target,
         Ok(None) => {
             return Err(SemanticCheckRefusal {
-                location: root(Origin::Expression),
+                location: owned_location(owner),
                 cause: Box::new(CheckCause::Temporal(Edge::new(
                     TemporalCause::MalformedTimeUnit {
                         name: source.unit.name.clone(),
@@ -301,7 +298,7 @@ fn admit_time_source<'a>(
         }
         Err(cause) => {
             return Err(SemanticCheckRefusal {
-                location: root(Origin::Expression),
+                location: owned_location(owner),
                 cause: Box::new(CheckCause::Temporal(Edge::new(
                     TemporalCause::TimeQuantity {
                         cause: Box::new(cause),
@@ -317,7 +314,10 @@ fn admit_time_source<'a>(
         fsl_forms::TimeSourceSyntax::Dense => TimeSourceKind::Dense,
         fsl_forms::TimeSourceSyntax::Tick { operation, period } => {
             let (resolved, period) = tick_period(
-                declarations,
+                Owner {
+                    declarations,
+                    key: owner,
+                },
                 units,
                 model,
                 operation,
@@ -351,7 +351,7 @@ fn admit_time_source<'a>(
 
 /// The counted operation of a `tick` source and its period in `target`'s unit.
 fn tick_period<'a>(
-    declarations: &PackageDeclarations,
+    owner: Owner<'_>,
     units: &time_units::TimeUnits,
     model: &'a AdmittedModel,
     operation: &fsl_forms::NameForm,
@@ -373,7 +373,7 @@ fn tick_period<'a>(
             }
         };
         return Err(SemanticCheckRefusal {
-            location: root(Origin::Expression),
+            location: owner.location(),
             cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
         });
     };
@@ -381,7 +381,7 @@ fn tick_period<'a>(
         Ok(value) => value,
         Err(probabilistic::ExactFault::ZeroDenominator) => {
             return Err(SemanticCheckRefusal {
-                location: root(Origin::Expression),
+                location: owner.location(),
                 cause: Box::new(CheckCause::Temporal(Edge::new(
                     TemporalCause::ZeroDenominator {
                         span: period.magnitude.span,
@@ -391,17 +391,13 @@ fn tick_period<'a>(
         }
         Err(probabilistic::ExactFault::AboveCeiling { bits }) => {
             return Err(SemanticCheckRefusal {
-                location: root(Origin::Expression),
+                location: owner.location(),
                 cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
                     stage: CheckingStage::Typing,
                     kind: CheckingLimitKind::RationalBits,
                     limit: limits.rational_bits(),
                     actual: u128::from(bits),
-                    region: region::region(
-                        &declarations.source,
-                        declarations.embedding.as_deref(),
-                        period.magnitude.span,
-                    ),
+                    region: owner.region(period.magnitude.span),
                 }))),
             });
         }
@@ -419,7 +415,7 @@ fn tick_period<'a>(
                 period.unit.span
             };
             return Err(SemanticCheckRefusal {
-                location: root(Origin::Expression),
+                location: owner.location(),
                 cause: Box::new(CheckCause::Temporal(Edge::new(
                     TemporalCause::TimeQuantity {
                         cause: Box::new(cause),
@@ -431,7 +427,7 @@ fn tick_period<'a>(
     };
     if converted.is_zero() || converted.numerator().is_negative() {
         return Err(SemanticCheckRefusal {
-            location: root(Origin::Expression),
+            location: owner.location(),
             cause: Box::new(CheckCause::Temporal(Edge::new(
                 TemporalCause::InvalidTickPeriod { span: period.span },
             ))),
@@ -449,7 +445,7 @@ fn clock_position_refusal(position: &ClockTypePosition) -> Option<SemanticCheckR
         // literal with a clock component outside a
         // reset.
         ClockSite::Expression(used) => Some(SemanticCheckRefusal {
-            location: root(Origin::Expression),
+            location: owned_location(&position.owner),
             cause: Box::new(CheckCause::Temporal(Edge::new(match used {
                 ClockUse::Literal => TemporalCause::ClockWrite {
                     span: position.span,
@@ -540,9 +536,10 @@ fn task_sets(
                 limits.rational_bits(),
                 &declarations.package_name,
             );
-            for finding in checked.findings {
+            for (index, finding) in checked.findings {
+                let owner = task_set_owner(index);
                 refusals.push(SemanticCheckRefusal {
-                    location: root(Origin::Expression),
+                    location: owned_location(&owner),
                     cause: Box::new(match finding {
                         task_set::Finding::Cause(cause) => CheckCause::Temporal(Edge::new(cause)),
                         task_set::Finding::RationalBits { span, bits } => {
@@ -551,11 +548,11 @@ fn task_sets(
                                 kind: CheckingLimitKind::RationalBits,
                                 limit: limits.rational_bits(),
                                 actual: u128::from(bits),
-                                region: region::region(
-                                    &declarations.source,
-                                    declarations.embedding.as_deref(),
-                                    span,
-                                ),
+                                region: Owner {
+                                    declarations,
+                                    key: &owner,
+                                }
+                                .region(span),
                             }))
                         }
                     }),
@@ -567,8 +564,9 @@ fn task_sets(
                 declarations
                     .task_set_forms
                     .iter()
-                    .map(|form| SemanticCheckRefusal {
-                        location: root(Origin::Expression),
+                    .enumerate()
+                    .map(|(index, form)| SemanticCheckRefusal {
+                        location: owned_location(&task_set_owner(index)),
                         cause: Box::new(CheckCause::Temporal(Edge::new(
                             TemporalCause::TimedFacetRequired {
                                 construct: form.construct(),
@@ -671,4 +669,53 @@ fn execution_point_keys(
         }]);
     }
     Ok(())
+}
+
+/// A declaration by its key among the package's source owners: its declared
+/// name, or its `time_source_owner` or [`task_set_owner`] key. A refusal
+/// of it is located in the unit that declares it, not the package's
+/// primary unit (QSL-4663).
+#[derive(Clone, Copy)]
+struct Owner<'d> {
+    declarations: &'d PackageDeclarations,
+    key: &'d str,
+}
+
+impl Owner<'_> {
+    fn location(self) -> Location {
+        owned_location(self.key)
+    }
+
+    /// `span` as a region of the declaring unit, through the native
+    /// embedding only when that unit is the primary one.
+    #[implements("FR-096-AC-1")]
+    fn region(self, span: Span) -> Option<SourceRegion> {
+        let declarations = self.declarations;
+        let source = declarations
+            .source_owners
+            .get(self.key)
+            .unwrap_or(&declarations.source);
+        let embedding = (source == &declarations.source)
+            .then_some(declarations.embedding.as_deref())
+            .flatten();
+        region::region(source, embedding, span)
+    }
+}
+
+/// The root of the declaration whose source-owner key is `key`, which
+/// `DeclarationRegions::refusal_region` resolves in the unit that declares
+/// it.
+fn owned_location(key: &str) -> Location {
+    root(Origin::TypeDeclaration {
+        name: key.to_owned(),
+    })
+}
+
+/// A refusal with `cause` of the declaration whose source-owner key is
+/// `key`.
+fn owned(key: &str, cause: CheckCause) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
+        location: owned_location(key),
+        cause: Box::new(cause),
+    }
 }

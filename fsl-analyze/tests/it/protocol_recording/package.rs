@@ -30,6 +30,45 @@ fn both_case_with_probe(
     check: impl Fn(&RecordingAssessment),
     probe: impl FnOnce(&fsl_eval::simulation::model::ModelCheckInput<'_>),
 ) {
+    with_package_input(case, name, |input, original| {
+        let bytes = recording.to_string();
+        probe(input);
+        let source =
+            assess_recording(&case.checked, bytes.as_bytes(), Some(&workflow_key()), None).unwrap();
+        let before = original.lock().unwrap().consumed();
+        let package = recording_assessment_package(
+            input,
+            name,
+            bytes.as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &Default::default(),
+        )
+        .unwrap();
+        let after = original.lock().unwrap().consumed();
+        assert!(after.work > before.work);
+        assert!(after.storage > before.storage);
+        check(&source);
+        check(&package);
+        assert_eq!(
+            serde_json::to_value(&package.obligations).unwrap(),
+            serde_json::to_value(&source.obligations).unwrap()
+        );
+        assert_eq!(package.facts, source.facts);
+    });
+}
+
+/// The genuine package-route input of protocol `name` in `case`, built as the
+/// native-analyze package run builds it, lent to `visit` with its original
+/// native-join allowance.
+pub(crate) fn with_package_input<R>(
+    case: &crate::protocol_system::Case,
+    name: &str,
+    visit: impl FnOnce(
+        &fsl_eval::simulation::model::ModelCheckInput<'_>,
+        &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
+    ) -> R,
+) -> R {
     let mut source_subject = case.subject(name);
     source_subject.roles = case
         .checked
@@ -64,6 +103,27 @@ fn both_case_with_probe(
             )
         })
         .collect::<Vec<_>>();
+    let mut clocks = clocks;
+    clocks.extend(
+        graph
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .zip(graph.temporal_clause_facts())
+            .filter(|(temporal, _)| {
+                temporal.clause().profile()
+                    == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
+            })
+            .map(|(temporal, facts)| {
+                fsl_package::temporal_clock_selection(
+                    graph.source().clone(),
+                    facts.span(),
+                    fsl_package::ClockConfiguration::EventPosition {
+                        sequence_authority: temporal.clause().clock().into(),
+                    },
+                )
+            }),
+    );
     let emitted = fsl_package::emit(
         &case.checked,
         &fsl_package::EmitRequest {
@@ -118,30 +178,7 @@ fn both_case_with_probe(
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     assert!(input.package_owner().is_some());
-    let bytes = recording.to_string();
-    probe(&input);
-    let source =
-        assess_recording(&case.checked, bytes.as_bytes(), Some(&workflow_key()), None).unwrap();
-    let before = original.lock().unwrap().consumed();
-    let package = recording_assessment_package(
-        &input,
-        name,
-        bytes.as_bytes(),
-        Some(&workflow_key()),
-        None,
-        &Default::default(),
-    )
-    .unwrap();
-    let after = original.lock().unwrap().consumed();
-    assert!(after.work > before.work);
-    assert!(after.storage > before.storage);
-    check(&source);
-    check(&package);
-    assert_eq!(
-        serde_json::to_value(&package.obligations).unwrap(),
-        serde_json::to_value(&source.obligations).unwrap()
-    );
-    assert_eq!(package.facts, source.facts);
+    visit(&input, &original)
 }
 
 #[derive(Clone, Copy)]
@@ -481,7 +518,7 @@ fn repeat_metadata_charges_continue_precharged_allowance() {
     );
 }
 
-fn flow() -> String {
+pub(crate) fn flow() -> String {
     order_protocol(true).replace("M::Core", "M::Cell")
 }
 

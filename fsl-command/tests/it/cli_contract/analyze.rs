@@ -2094,17 +2094,24 @@ fn the_empty_engine_set_refuses_duplicate_provider_ids() {
 #[trace("TC-1742", "FR-661-AC-8", "FR-964-AC-3")]
 fn the_inventory_lists_no_consumer_for_an_unsupported_pair() {
     let advertising = |registry: &fsl_route::Registry| -> Vec<String> {
-        let inventory = fsl_replay::build_inventory(registry);
-        inventory
-            .consumers
+        let inventory: serde_json::Value = serde_json::from_slice(
+            &fsl_replay::build_inventory(registry)
+                .to_bytes()
+                .expect("the inventory writes"),
+        )
+        .expect("the inventory is JSON");
+        inventory["consumers"]
+            .as_array()
+            .expect("consumers")
             .iter()
             .filter(|consumer| {
-                consumer
-                    .capabilities
+                consumer["capabilities"]
+                    .as_array()
+                    .expect("capabilities")
                     .iter()
-                    .any(|pair| pair.kind == "temporal-satisfaction")
+                    .any(|pair| pair["kind"] == "temporal-satisfaction")
             })
-            .map(|consumer| consumer.backend.clone())
+            .map(|consumer| consumer["backend"].as_str().expect("backend").to_owned())
             .collect()
     };
     let (_case, path) = counter(
@@ -2249,4 +2256,82 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
     let node_data = data(result.rendered.as_str());
     assert!(held > 0, "the claim's node holds a requirement record");
     assert_eq!(listed(&node_data, "requirements"), held, "{node_data}");
+}
+
+/// FR-255-AC-1: `identity.input_bytes` below the need of the canonical
+/// product key, on the `hyper-single-reaches-three` request, settles the item
+/// `incomplete` with the typed `limit-reached` cause naming the setting, the
+/// configured bound and the count the refused charge reached, exit 22. The
+/// limit reached inside the independent checker is not a checker fault, so
+/// the run is never `internal-failure` (exit 30), `proved` or `refuted`.
+#[test]
+#[trace("FR-255-AC-1")]
+fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_failure() {
+    use fsl_command::command::{self, CommandLimits};
+    use fsl_foundation::SettingName;
+
+    let request = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/corpus/refinement/hyper-single-reaches-three.analyze.json");
+    for bound in [0_u64, 1] {
+        let mut caller = CommandLimits::analyze();
+        caller
+            .set(
+                SettingName::from_name("identity.input_bytes").expect("a published setting"),
+                bound,
+            )
+            .expect("analyze exposes identity.input_bytes");
+        let result = command::analyze_with_providers_and_limits(
+            &request,
+            RunLimits::default(),
+            &caller,
+            &crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &Cancel::new(),
+        )
+        .expect("the request admits");
+        let outcome = super::Outcome::from_value(result.value.as_value(), result.exit_code);
+        let document = &outcome.document;
+        assert_eq!(outcome.exit, 22, "bound {bound}: {document}");
+        assert_eq!(
+            document["category"], "incomplete",
+            "bound {bound}: {document}"
+        );
+        // Both items of the request settle with the same typed limit: the
+        // cause names the setting and bound, and the item's diagnostic is the
+        // `stage_limit_exceeded` catalog record with kind, bound, actual and
+        // setting (FR-255-AC-1).
+        let expected = json!({
+            "kind": "limit-reached", "limit": "input_bytes",
+            "setting": "identity.input_bytes", "value": bound
+        });
+        // Exactly the two request items, each once: the authored claim and the
+        // generated deadlock-freedom item.
+        let items = document["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no items: {document}"));
+        assert_eq!(items.len(), 2, "bound {bound}: {document}");
+        for (index, name) in [(0, "CanReachThree"), (1, "")] {
+            let other = &items[index];
+            assert_eq!(other["request_index"], index, "{other}");
+            assert_eq!(other["claim_name"], name, "{other}");
+            assert_ne!(other["category"], "internal-failure", "{other}");
+            assert_eq!(other["record"]["result"], "incomplete", "{other}");
+            assert_eq!(other["record"]["cause"], expected, "{other}");
+            let diagnostic = &other["record"]["diagnostic"];
+            assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{other}");
+            assert_eq!(diagnostic["cause"], "input-bytes-exceeded", "{other}");
+            // The writer refuses at the first byte past the bound, so the
+            // count the refused charge reached is exactly B + 1.
+            assert_eq!(
+                diagnostic["detail"],
+                json!({
+                    "kind": "input-bytes-exceeded", "bound": bound.to_string(),
+                    "actual": (bound + 1).to_string(),
+                    "setting": "identity.input_bytes"
+                }),
+                "{other}"
+            );
+        }
+    }
 }

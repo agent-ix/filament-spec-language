@@ -168,7 +168,8 @@ inherits its containing producer file's class.
   methods of a checker subject are check entries, and producer code may name
   a subject constructor and its methods as it names a check entry.
 - These paths settle a proof as `proved`, `Uncertified` with no FR-282
-  checker: protocol analysis (`protocol_analysis/settle.rs`), the execute
+  checker: protocol analysis (`protocol_analysis/settle.rs`) and the streaming
+  protocol monitor session (`recording/session.rs`), the execute
   bounded shadow (`VerifiedShadowResult::Proved`),
   the operation-contract arm (from its case enumeration), an SMT outcome
   without a certificate (`model_check/settle.rs`), a held state-graph item

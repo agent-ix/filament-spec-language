@@ -39,6 +39,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-255
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-895
+    type: depends_on
 ---
 # FR-644: Stream observations through the monitor command
 
@@ -106,6 +108,27 @@ The request file, a closed JSON envelope `{"format": "native-monitor/1",
   `subject`, `documents` and `deadline_ms` optional beside it, each member
   read as FR-620 reads it in a `native-analyze/1` request. These are the
   monitor request's provider-routed items ("Provider-routed items" below).
+- `protocol`: optional, selects the protocol variant ("Protocol obligations"
+  below): a closed object `{"name": N, "recording": R, "assessed_root": A?,
+  "execution_instance": K?}`. `N` is the protocol's name; `recording`,
+  `assessed_root` and `execution_instance` are FR-896's recording-mode item
+  members of those names, spelled and read as FR-896 reads them, `recording`
+  naming the identity the stream's recording is assessed under. A missing
+  `name` or `recording` is refused `invalid-request` before any record; a
+  missing `assessed_root` or root member settles as FR-896-AC-12 settles it. It
+  cannot be combined with `clauses`, `trace`, `ledger`, `state`, `target`,
+  `observations`, `items`, `deadline_ms` or `require_certified`; each is
+  refused `invalid-request` at stage `request` naming the member, before any
+  record. Beside it, `subject` (FR-1033) and `documents` are read as FR-620
+  reads them in a `native-analyze/1` request: the protocol subject, role
+  bindings and `over`, and the model documents the recording item is assessed
+  under. `clocks` stays the compile selection it is for every monitor request
+  (FR-640): the program's package is emitted under it, and the recording item
+  reads the clocks that package records as its `temporal_bindings` rows, as
+  a package-route `native-analyze/1` request over the same compile does
+  ("Decision: a clocked monitor's items are compared with the package route"
+  below). A protocol request still requires `models` and `program`;
+  `libraries` is optional, as for every monitor request.
 
 The record stream is JSON Lines: one closed JSON object per line, each exactly
 one of
@@ -177,17 +200,89 @@ request without `items` calls neither the negotiator nor any provider.
 
 ### Decision: a clocked monitor's items are compared with the package route
 
-A `native-analyze/1` request has no `clocks` member (FSpec FR-520), and none
-is added: a clock selection is a compile input whose result the checked
-package records as its `temporal_bindings` rows (FR-640), so a run or an
-analysis of a compiled package never carries it again. A monitor program
-that reads an external clock therefore has no source-route analyze
-request, but it has a package-route one over the package of the same
-compile, and that package is exactly the bytes the monitor's providers
-receive. Comparing with it keeps every item family of the monitor's
+A clock selection is a compile input whose result the checked package
+records as its `temporal_bindings` rows (FR-640). A source-route
+`native-analyze/1` request carries `clocks` beside `program` (FSpec FR-520)
+and compiles under them; a package-route one refuses `clocks`, because the
+package already records them. The monitor's items are compared with the
+package-route request over the package of the same compile, because that
+package is exactly the bytes the monitor's providers receive. Comparing with it keeps every item family of the monitor's
 program, temporal clauses on a clock included, under the one equality, where
 a request over only the unit's value declarations would drop the clauses a
 monitor is most likely to also prove over its model.
+
+### Protocol obligations
+
+A request with `protocol` replaces `clauses` and the trace members: the command
+compiles the program, emits its package as the provider items above do (under
+the request's `clocks` selections) and admits those bytes as the same bare
+package a `native-analyze/1` `package` request admits. The session reads
+that package only; it never falls back to the source route. FR-895 "Stream
+assessment" owns the semantics; this requirement owns the command surface.
+
+Each record is exactly one of:
+
+- `{"observation": O, "correlates": k?}`: `O` one FSpec FR-737 recording
+  observation; `correlates` the stream index of an observation already admitted;
+- `{"closure": C, "lifecycle": L?}`: the recording's own closure record
+  (FSpec FR-247) and its covering native prefix; only the full recording carries
+  authority (FR-895 "Covering prefix");
+- `{"end": true}`: adds no closure.
+
+The command SHALL emit one event per changed row: a new row, or a change in a
+row's verdict or cause. The event is `{"format": "filament.monitor-event/1",
+"record": N, "protocol": P, "settled": B, "row": R}`, `R` the FR-895 row and
+`settled` as FR-895 "Stream assessment" defines it. A record the session
+refuses gives `{"format", "record", "protocol", "settled": false, "refusal":
+{"stage": "request", "category": "refusal", "cause", "member", "message"}}`. A
+retention limit that settles the session `incomplete` gives one event with
+`settled` `true` and `limit` `{"limit", "value", "setting"}` in place of `row`.
+The command then stops reading: no later record is read, parsed or refused,
+and the summary is that of the settled session. A record line longer than
+`observation.input_bytes`, counted on the raw line, is refused for that
+record with cause `stage_limit_exceeded` and the refusal's `setting`
+(`observation.input_bytes`), `bound` and `actual`; the state is unchanged
+and the stream continues. A record is exactly one shape: `end` is admitted
+only as `{"end": true}`, and any member beside a record's own (an `end` of
+any value beside an observation or a closure included) refuses that record.
+The `Cancel` handle is read again after each record is fetched and before it
+is dispatched, so a record fetched after cancellation is neither stepped nor
+refused, and the summary carries `cancelled`.
+
+The stream settles through FR-896's recording-mode `global-conformance`
+item: at `end`, at the end of input, and after a closure, the command builds the
+FSpec FR-737 recording of the admitted evidence (observations, local orders,
+correlations, the closure record or an `open` closure, and the lifecycle) and
+settles that item over it on the same package run, under the request's
+`recording`, `assessed_root`, `execution_instance`, `subject` and `documents`,
+over the package the request's `clocks` compiled, with the same model input, invocation authority and cumulative native
+budget the session read. The stream has no qualification of its own: a
+proof needs the item's native lifecycle qualification, and a missing,
+invalid, mismatched or stopped lifecycle settles exactly as the finite item
+settles it. A stream that a retention limit settled `incomplete`, or that was
+cancelled, does not settle through the item: its summary is the admitted
+prefix's, which never proves.
+
+The summary is `{"format": "filament.monitor-summary/1", "protocol": {"name",
+"closure", "global", "obligations", "terminal", "item"?}, "records", "refused"}`,
+and `cancelled` exactly when the stream was cancelled. When the stream settled
+through the item, `obligations` and `global` are that item's FR-895 rows and
+global result (the stream's own rows when the item declined before
+assessment), `terminal` is its terminal record, `Uncertified` when `proved`,
+and `item` its FR-621 entry, as `native-analyze/1` writes it. The exit code
+follows FR-285 over that terminal as `native-analyze` maps it.
+
+| State | observation | closure | end / end of input | checkpoint | progress / through | cancel |
+| --- | --- | --- | --- | --- | --- | --- |
+| open | admit or refuse the record | admit, then closed | summary (open) | refused `invalid-request` naming `checkpoint` | refused `invalid-request` naming the member | summary of the admitted prefix, cause cancelled |
+| closed | refused `invalid-request` naming `observation` | refused naming `closure` | summary (closed) | refused | refused | summary |
+
+A refused record leaves the state unchanged and the stream continues
+(FR-644-AC-2). `checkpoint` is declined for a protocol stream: the session holds
+no resumable state document. A protocol request is refused at open, before any
+record, with the command-error envelope, exit 20 and no event, when its
+emission is refused by its `clocks` selections or when it names a protocol the
+admitted package does not hold; no source-route assessment is attempted.
 
 ## Outputs
 
@@ -393,6 +488,17 @@ is its own RFC 8785 re-encoding, and validates each event line against
 | FR-644-AC-23 | With the request of AC-22 and `examples/rover/records/monitor-fixed-sample-late.jsonl` (levels 0, 1, 1; closed progress through sample 2; `end: true`), `command::monitor` returns exit 10 and `summary.clauses[0].category` is `violation`; the sink receives at least one `violation` event. | Test (TC-1668) |
 | FR-644-AC-24 | With the `native-monitor/1` request `examples/rover/requests/monitor-timestamped.json` (clause `ReachesWithin200ms`) and records `examples/rover/records/monitor-timestamped.jsonl` (levels 0, 1, 2 at 0, 100, 200 ms; closed progress through 200 ms; `end: true`), `command::monitor` returns exit 0 and `summary.clauses[0].category` is `success`; the sink receives at least one `success` event. | Test (TC-1668) |
 | FR-644-AC-25 | With the request of AC-24 and `examples/rover/records/monitor-timestamped-late.jsonl` (levels 0, 1, 2 at 0, 100, 300 ms; closed progress through 300 ms; `end: true`), `command::monitor` returns exit 10 and `summary.clauses[0].category` is `violation`; the sink receives at least one `violation` event. | Test (TC-1668) |
+| FR-644-AC-26 | A request with `protocol` together with each of `clauses`, `trace`, `ledger`, `state`, `target` or `observations` is refused `invalid-request` naming that member, exit 20, before any record. `checkpoint`, `progress` and `through` records are refused for that record with `invalid-request` naming the member, and the state is unchanged. | Test |
+| FR-644-AC-27 | A protocol stream of observations ending `{"end": true}` without a closure gives one event per changed row, a summary whose `global` is `inconclusive` with `open-history`, and a terminal and exit code equal to the finite recording item's over the same recording. | Test |
+| FR-644-AC-28 | A closure and lifecycle stream whose lifecycle the native qualification admits gives a summary terminal of `proved`, `Uncertified`, and an exit code, rows and item entry equal to the native-analyze global-conformance item over the same recording on the package route. The same stream with no lifecycle, with a mismatched lifecycle or with an invalid one gives the finite item's terminal, rows and exit code for that recording, never a proof. | Test |
+| FR-644-AC-29 | A stream that observes a node a second time outside a repeat gives a violated row whose event has `settled` `true`, a summary whose `global` is `refuted`, and a terminal and exit code equal to the finite recording item's over the same recording. | Test |
+| FR-644-AC-30 | A compensation that is pending, one that failed and one that completed, each as a stream, give rows and a summary equal to the finite recording item's for the same evidence. | Test |
+| FR-644-AC-31 | An await with no reading stays `pending` through unrelated records and becomes `violated` `missing` at a `closed` closure. A later reading outside the window decides it `violated` at that record. | Test |
+| FR-644-AC-32 | A malformed observation between two good records gives one refusal event naming the record and the pointer; later events equal those of the stream without it. | Test |
+| FR-644-AC-33 | An obligation with no deciding observation is `pending` while the closure is open and `violated` `missing` once it is closed (FR-895-AC-52 through the stream). | Test |
+| FR-644-AC-34 | A `Cancel` fired during a protocol stream gives the summary of the admitted prefix with `cancelled`; no satisfied row is made up. | Test |
+| FR-644-AC-35 | A protocol request is refused at open, before any record, with the command-error envelope, exit 20 and no event, when its emission is refused by its `clocks` selections (FSpec FR-331 `package-not-emitted`) or when it names a protocol the admitted package does not hold; no source-route assessment is attempted. | Test |
+| FR-644-AC-36 | A protocol request without `assessed_root`, or whose `assessed_root` lacks `observation`, `subject` or a required object-subject member, streams its rows and settles its summary `declined` `invalid-input` with `invalid_runtime_input`/`missing-member` naming that member, as FR-896-AC-12 settles the finite item; a request without `recording` is refused `invalid-request` before any record. | Test |
 
 ## Dependencies
 

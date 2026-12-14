@@ -1210,7 +1210,6 @@ baseline	fsl-bench	function	prop::unit::whole_model_role_names
 baseline	fsl-bench	function	protocol_source::fuzz_protocol_source
 baseline	fsl-bench	function	recursion::self_recursive
 baseline	fsl-bench	function	rss::peak_rss_kib
-baseline	fsl-bench	function	snapshot_json::mutated_snapshot
 baseline	fsl-bench	function	snapshot_json::run
 baseline	fsl-bench	function	temporal_trace::fuzz
 baseline	fsl-bench	function	text_cluster::deep_wide
@@ -1333,11 +1332,6 @@ baseline	fsl-bench	variant	model::IntakeFailure::Read
 baseline	fsl-bench	variant	parse::ParseOutcome::Admitted
 baseline	fsl-bench	variant	parse::ParseOutcome::Recovered
 baseline	fsl-bench	variant	parse::ParseOutcome::Refused
-baseline	fsl-bench	variant	snapshot_json::SnapshotRunError::Clause
-baseline	fsl-bench	variant	snapshot_json::SnapshotRunError::MissingSeedObject
-baseline	fsl-bench	variant	snapshot_json::SnapshotRunError::MissingSeedSnapshot
-baseline	fsl-bench	variant	snapshot_json::SnapshotRunError::SeedJson
-baseline	fsl-bench	variant	snapshot_json::SnapshotRunError::World
 baseline	fsl-bench	variant	timed_idle::TimedIdleError::ClaimNotChecked
 baseline	fsl-bench	variant	timed_idle::TimedIdleError::SamplerIdentity
 baseline	fsl-bench	variant	timed_idle::TimedIdleError::Statistical
@@ -3778,7 +3772,6 @@ baseline	fsl-eval	enum	automaton::policy::PolicyStateCode
 baseline	fsl-eval	enum	simulation::model::ModelStateProvenance
 baseline	fsl-eval	enum	simulation::model::clock_domain::ClockDomainRefusal
 baseline	fsl-eval	enum	simulation::model::footprints::WithinStop
-baseline	fsl-eval	enum	simulation::model::key_budget::ModelKeyPurpose
 baseline	fsl-eval	enum	simulation::model::operation_coverage::ModelOperationCoverageLimit
 baseline	fsl-eval	enum	simulation::model::timed::BehaviourReading
 baseline	fsl-eval	enum	simulation::model::timed::TaskArrivalKind
@@ -5468,8 +5461,6 @@ baseline	fsl-eval	variant	simulation::model::clock_domain::ClockDomainRefusal::U
 baseline	fsl-eval	variant	simulation::model::footprints::WithinStop::Expansion
 baseline	fsl-eval	variant	simulation::model::footprints::WithinStop::Footprint
 baseline	fsl-eval	variant	simulation::model::footprints::WithinStop::Violation
-baseline	fsl-eval	variant	simulation::model::key_budget::ModelKeyPurpose::Emitted
-baseline	fsl-eval	variant	simulation::model::key_budget::ModelKeyPurpose::Temporary
 baseline	fsl-eval	variant	simulation::model::operation_coverage::ModelOperationCoverageLimit::Accounting
 baseline	fsl-eval	variant	simulation::model::operation_coverage::ModelOperationCoverageLimit::Cancelled
 baseline	fsl-eval	variant	simulation::model::operation_coverage::ModelOperationCoverageLimit::Candidates
@@ -10294,7 +10285,6 @@ baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClaus
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::samples
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::source
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::subject
-baseline	fsl-replay-clause	method	spine::clause::ClauseDisposition::category
 baseline	fsl-replay-clause	method	spine::clause::ClauseDisposition::category_label
 baseline	fsl-replay-clause	method	spine::clause::ClauseDisposition::into_compile_refusal
 baseline	fsl-replay-clause	method	spine::clause::ClauseDisposition::into_evaluation_fault
@@ -10751,14 +10741,10 @@ baseline	fsl-replay-planner	enum	planner::request::RecordSupplies
 baseline	fsl-replay-planner	enum	planner::request::SlotFill
 baseline	fsl-replay-planner	enum	planner::result_pair::PairFreshness
 baseline	fsl-replay-planner	enum	planner::result_pair::PlannerResultPairError
-baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::bounds
-baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::certification
-baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::extent
 baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::relation
 baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::role
 baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::slot
 baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::source
-baseline	fsl-replay-planner	field	planner::compose::DischargeEntry::subject
 baseline	fsl-replay-planner	field	planner::compose::DischargeRecord::composition_profile
 baseline	fsl-replay-planner	field	planner::compose::DischargeRecord::iterations
 baseline	fsl-replay-planner	field	planner::compose::FixedPointRecord::component_guarantees
@@ -10851,10 +10837,8 @@ baseline	fsl-replay-planner	field	planner::settle::Conclusion::package
 baseline	fsl-replay-planner	field	planner::settle::Conclusion::relation
 baseline	fsl-replay-planner	field	planner::settle::Conclusion::slots
 baseline	fsl-replay-planner	field	planner::settle::Conclusion::sources
-baseline	fsl-replay-planner	field	planner::settle::PlannerResult::cause
 baseline	fsl-replay-planner	field	planner::settle::PlannerResult::conclusion
 baseline	fsl-replay-planner	field	planner::settle::PlannerResult::item
-baseline	fsl-replay-planner	field	planner::settle::PlannerResult::mismatch
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::bounds
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::cause
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::certification
@@ -10879,7 +10863,6 @@ baseline	fsl-replay-planner	method	plan_certificate::types::PlanStep::scheduled_
 baseline	fsl-replay-planner	method	plan_certificate::types::PlanStep::with_delay
 baseline	fsl-replay-planner	method	plan_certificate::types::RetainedPlanSemanticIncomplete::cause
 baseline	fsl-replay-planner	method	plan_certificate::types::RetainedPlanSemanticIncomplete::source
-baseline	fsl-replay-planner	method	planner::admitted_declaration::PlannerDeclaration::from_admitted
 baseline	fsl-replay-planner	method	planner::compose::DischargeEntry::to_wire
 baseline	fsl-replay-planner	method	planner::compose::DischargeRecord::to_wire
 baseline	fsl-replay-planner	method	planner::compose::Relation::as_str
@@ -10893,7 +10876,6 @@ baseline	fsl-replay-planner	method	planner::declaration::PlannerDeclaration::rol
 baseline	fsl-replay-planner	method	planner::declaration::PlannerDeclaration::slots
 baseline	fsl-replay-planner	method	planner::declaration::SlotRole::as_str
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::environment
-baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::rule
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::supplies
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::take_form
 baseline	fsl-replay-planner	method	planner::json::Cause::as_str
@@ -10905,7 +10887,6 @@ baseline	fsl-replay-planner	method	planner::key::ItemKey::to_wire
 baseline	fsl-replay-planner	method	planner::key::SlotKey::to_wire
 baseline	fsl-replay-planner	method	planner::key::TemporalItemKind::as_str
 baseline	fsl-replay-planner	method	planner::mismatch::InterfaceMismatch::to_members
-baseline	fsl-replay-planner	method	planner::mismatch::InterfaceMismatch::to_wire
 baseline	fsl-replay-planner	method	planner::mismatch::MismatchReason::as_str
 baseline	fsl-replay-planner	method	planner::request::PlannerDeclaration::public_component_requests
 baseline	fsl-replay-planner	method	planner::request::PremiseResult::from_entry
@@ -10925,7 +10906,6 @@ baseline	fsl-replay-planner	method	planner::result_pair::PlannerResultPair::sett
 baseline	fsl-replay-planner	method	planner::result_pair::PlannerResultPair::to_wire
 baseline	fsl-replay-planner	method	planner::settle::Conclusion::to_wire
 baseline	fsl-replay-planner	method	planner::settle::PlannerCause::to_wire
-baseline	fsl-replay-planner	method	planner::settle::PlannerResult::to_wire
 baseline	fsl-replay-planner	method	planner::settle::SlotOutcome::to_wire
 baseline	fsl-replay-planner	method	planner::settle::SlotValue::as_str
 baseline	fsl-replay-planner	method	planner::step_for_step::StepForStep::holds
@@ -11112,17 +11092,9 @@ baseline	fsl-replay-settle	variant	settle::plugin_replay::PluginReplayRefusal::N
 baseline	fsl-replay-settle	variant	settle::plugin_replay::PluginReplayRefusal::PackageRead
 baseline	fsl-replay-settle	variant	settle::plugin_replay::PluginReplayRefusal::UnknownOccurrence
 # QSL-4484, coordinator ruling eec2616a: consumed by filament-driver fsl version
-baseline	fsl-replay-spine	const	build_inventory::FORMAT
-baseline	fsl-replay-spine	field	build_inventory::Consumer::backend
-baseline	fsl-replay-spine	field	build_inventory::Consumer::capabilities
-baseline	fsl-replay-spine	field	build_inventory::Family::family
-baseline	fsl-replay-spine	field	build_inventory::UnknownInventoryList::given
 baseline	fsl-replay-spine	method	build_inventory::BuildInventory::to_text
-baseline	fsl-replay-spine	method	build_inventory::InventoryList::as_wire
 baseline	fsl-replay-spine	method	build_inventory::InventorySelection::to_bytes
 baseline	fsl-replay-spine	method	build_inventory::InventorySelection::to_text
-baseline	fsl-replay-spine	field	build_inventory::Advertisement::kind
-baseline	fsl-replay-spine	field	build_inventory::Advertisement::mode
 baseline	fsl-replay-spine	field	build_inventory::Application::name
 baseline	fsl-replay-spine	field	build_inventory::Application::version
 baseline	fsl-replay-spine	field	build_inventory::BuildInventory::consumers

@@ -20,11 +20,12 @@ use filament_checked::model::task::ProbabilisticOperation;
 
 /// Check the unit's `mode` switch declarations against its task sets and the
 /// operations `input` resolves, recording each valid one in `model`.
+/// Each refusal comes with the index of its declaration among `declarations`.
 pub(in crate::check) fn check_mode_switches(
     declarations: &[TaskSetDeclaration],
     input: &ProbabilisticInput<'_>,
     model: &mut TaskSetsDraft,
-) -> Vec<TemporalCause> {
+) -> Vec<(usize, TemporalCause)> {
     let mut causes = Vec::new();
     for (position, declaration) in declarations.iter().enumerate() {
         let TaskSetDeclaration::ModeSwitch(form) = declaration else {
@@ -34,26 +35,32 @@ pub(in crate::check) fn check_mode_switches(
             matches!(candidate, TaskSetDeclaration::Taskset(set) if set.name.name == form.task_set.name)
         });
         if !known {
-            causes.push(TemporalCause::UnknownModeSwitchTaskSet {
-                name: form.task_set.name.clone(),
-                operation: form.operation.name.clone(),
-                span: form.task_set.span,
-            });
+            causes.push((
+                position,
+                TemporalCause::UnknownModeSwitchTaskSet {
+                    name: form.task_set.name.clone(),
+                    operation: form.operation.name.clone(),
+                    span: form.task_set.span,
+                },
+            ));
         }
         let operation =
             match input.operation(&form.operation, None, input.seen_by_task_set(position)) {
                 Ok((operation, _)) => operation,
                 Err(fault) => {
-                    causes.push(match fault {
-                        Unresolved::Missing => TemporalCause::UnresolvedModeSwitchOperation {
-                            name: form.operation.name.clone(),
-                            span: form.operation.span,
+                    causes.push((
+                        position,
+                        match fault {
+                            Unresolved::Missing => TemporalCause::UnresolvedModeSwitchOperation {
+                                name: form.operation.name.clone(),
+                                span: form.operation.span,
+                            },
+                            Unresolved::Ambiguous => TemporalCause::AmbiguousModeSwitchOperation {
+                                name: form.operation.name.clone(),
+                                span: form.operation.span,
+                            },
                         },
-                        Unresolved::Ambiguous => TemporalCause::AmbiguousModeSwitchOperation {
-                            name: form.operation.name.clone(),
-                            span: form.operation.span,
-                        },
-                    });
+                    ));
                     continue;
                 }
             };
@@ -64,12 +71,15 @@ pub(in crate::check) fn check_mode_switches(
             earlier.operation().key() == operation.key() && earlier.task_set() == form.task_set.name
         });
         if let Some((_, first)) = first {
-            causes.push(TemporalCause::DuplicateModeSwitch {
-                task_set: form.task_set.name.clone(),
-                operation: form.operation.name.clone(),
-                first: *first,
-                span: form.span,
-            });
+            causes.push((
+                position,
+                TemporalCause::DuplicateModeSwitch {
+                    task_set: form.task_set.name.clone(),
+                    operation: form.operation.name.clone(),
+                    first: *first,
+                    span: form.span,
+                },
+            ));
             continue;
         }
         model.mode_switches.push((
