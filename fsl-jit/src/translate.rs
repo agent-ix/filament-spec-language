@@ -788,6 +788,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
     /// failure without returning through this caller. Otherwise a cycle would
     /// obscure its sole direct cause. Walk the ordered prefix iteratively and
     /// share the visited set across all candidate calls of each member.
+    #[implements("FR-560-AC-3")]
     fn settle_recursive_failures(
         &mut self,
         members: &HashMap<usize, RecursiveSites<'a>>,
