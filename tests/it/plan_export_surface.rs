@@ -5064,6 +5064,7 @@ fn a_lean_proof_enters_as_trusted_evidence() {
 /// obligation member.
 #[test]
 #[trace("FSpec-TC-1974", "FSpec-FR-815-AC-3")]
+#[trace("FR-1022-AC-6")]
 fn evidence_for_an_unrepresented_record_is_refused() {
     let (exit, value) = run(
         BRAKING,

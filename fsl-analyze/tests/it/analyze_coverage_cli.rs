@@ -355,6 +355,7 @@ fn unsynchronised_writes_body() -> String {
 
 /// The selected source observation is admitted before any derived item runs.
 #[test]
+#[trace("FR-620-AC-22")]
 fn release_acquire_without_source_observation_is_refused_before_items() {
     let ws = Workspace::new("cov-ra-without-source-observation");
     let path = litmus_request(

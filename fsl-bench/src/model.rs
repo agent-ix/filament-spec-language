@@ -606,6 +606,7 @@ mod tests {
     /// origin and document pointer, and the benchmark's first-refusal entry
     /// preserves that same typed cause.
     #[test]
+    #[trace("FR-056-AC-2")]
     fn source_byte_intake_preserves_reader_refusals() {
         let seed = document(ModelShape { types: 1, depth: 0 });
         parse_document(&seed).expect("the original field type is admitted by the byte reader");
