@@ -309,7 +309,7 @@ impl EnvSupplies {
     /// implies a `weak` or `strong` one and a `weak` one only a `weak` one,
     /// and the granularity is equal or a supplied `strong each` constraint
     /// implies a needed `strong whole` or `weak whole` constraint.
-    #[implements("FR-529-AC-3")]
+    #[implements("FR-529-AC-3", "FSpec-FR-380-AC-3")]
     pub(crate) fn implies(&self, operation: &OperationRef, needed: &FairnessConstraint) -> bool {
         let Self::Fairness(premise) = self else {
             return false;
@@ -328,7 +328,7 @@ impl EnvSupplies {
 /// one only a `weak` one, and the granularity is equal or the needed
 /// constraint is the `whole` form of a supplied `strong each` constraint. The
 /// operation match is the caller's.
-#[implements("FR-529-AC-3", "FR-1030-AC-13")]
+#[implements("FR-529-AC-3", "FR-1030-AC-13", "FSpec-FR-380-AC-3", "FSpec-FR-362-AC-9")]
 pub(crate) fn strength_implies(
     (supplied_kind, supplied_granularity): (FairnessKind, FairnessGranularity),
     (needed_kind, needed_granularity): (FairnessKind, FairnessGranularity),

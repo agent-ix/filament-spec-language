@@ -229,6 +229,7 @@ impl Parts {
 
     /// FSpec FR-380 "Fairness implication": the same operation, then the
     /// kind and granularity rule.
+    #[implements("FSpec-FR-380-AC-3")]
     fn implies(&self, needed: &Self) -> bool {
         self.operation == needed.operation
             && strength_implies(

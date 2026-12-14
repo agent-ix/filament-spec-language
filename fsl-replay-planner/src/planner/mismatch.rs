@@ -419,6 +419,7 @@ fn first_mismatch<'a, P: Provision>(
 
 #[cfg(test)]
 mod mismatch_budget_tests {
+    use ix_trace_rs::trace;
     use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
     use super::super::tests::{constraint, node_in};
     use super::*;
@@ -614,6 +615,7 @@ mod mismatch_budget_tests {
 
     /// Trace: FR-1044-AC-14
     #[test]
+    #[trace("FSpec-FR-362-AC-9")]
     fn mismatch_strength_matrix_matches_the_existing_fairness_law() {
         let peer = peer("Sends");
         let context = node_in("producer", "Counter");
