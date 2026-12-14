@@ -275,15 +275,10 @@ pub(super) fn check(
         }
         return Err(ProbabilityDocumentError::Unsupported);
     };
-    if matches!(watch, Watch::Elapsed(_)) {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
-    }
     // FR-920: a window monitor's document states `bounded-window` on the
     // region route, every other bounded form `deadline`.
     let window = matches!(watch, Watch::Residual { .. });
-    if window != (objective.form == TimedProbabilityForm::BoundedWindow)
-        || (window && route != TimedProbabilityRoute::Region)
-    {
+    if !bounded_form_matches(&watch, objective.form, route) {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     // The checker reads every window key the document names with its own
@@ -431,6 +426,18 @@ pub(super) fn check(
         accepted.document = Some(bytes.into());
     }
     Ok(checked)
+}
+
+#[implements("FR-920-AC-16")]
+fn bounded_form_matches(
+    watch: &Watch<'_>,
+    form: TimedProbabilityForm,
+    route: TimedProbabilityRoute,
+) -> bool {
+    let window = matches!(watch, Watch::Residual { .. });
+    !matches!(watch, Watch::Elapsed(_))
+        && window == (form == TimedProbabilityForm::BoundedWindow)
+        && (!window || route == TimedProbabilityRoute::Region)
 }
 
 #[derive(Clone, Copy)]
