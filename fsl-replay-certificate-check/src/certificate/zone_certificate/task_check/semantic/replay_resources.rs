@@ -3,8 +3,9 @@
 
 use filament_exact::{Rational, RationalArithmetic};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::{ModelKeyError, ModelSimState, TimedSystem};
-use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::model::{
+    ModelKeyEncoder, ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem, TimedSystem,
+};
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
@@ -25,9 +26,34 @@ pub(in super::super) enum Diagnostic<'a> {
     Priority(&'a Option<u64>),
     Transition(&'a ModelTransition),
     OptionalTransition(&'a Option<ModelTransition>),
+    BorrowedTransition(Option<&'a ModelTransition>),
     Budget(&'a Option<Rational>),
+    BorrowedBudget(Option<&'a Rational>),
     Step(&'a TaskProductTransition),
     Action(&'a TaskTransitionAction),
+    Activation {
+        task: &'a str,
+        occurrence: u64,
+        transition: bool,
+    },
+}
+
+struct ActivationDebug<'a> {
+    task: &'a str,
+    occurrence: &'a str,
+    transition: bool,
+}
+
+impl fmt::Debug for ActivationDebug<'_> {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.transition {
+            output.write_str("task-transition ")?;
+        }
+        output.write_str("activate ")?;
+        output.write_str(self.task)?;
+        output.write_str("#")?;
+        output.write_str(self.occurrence)
+    }
 }
 
 impl Scope<'_, '_> {
@@ -56,18 +82,21 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// Admit the native storage of one supplied task step before cloning it.
+    /// Admit the native representations of one borrowed immutable task step.
     #[implements("FR-237-AC-16")]
-    pub(crate) fn copy_task_transition(
+    fn admit_task_transition(
         &self,
         transition: &TaskProductTransition,
-    ) -> Result<TaskProductTransition, TaskReplayResourceRefusal> {
-        self.task_diagnostic(Diagnostic::Step(transition))?;
+    ) -> Result<(), TaskReplayResourceRefusal> {
+        self.work(1)?;
         match transition {
             TaskProductTransition::Source(source) => {
                 self.canonical_text(source)?;
             }
             TaskProductTransition::Task(task) => {
+                // Admit exact scalar representations without constructing and
+                // discarding the entire human-readable step diagnostic.
+                self.task_debug(task)?;
                 if let Some(source) = &task.source_transition {
                     self.canonical_text(source)?;
                 }
@@ -75,7 +104,7 @@ impl Scope<'_, '_> {
             }
             TaskProductTransition::TerminalStutter => {}
         }
-        Ok(transition.clone())
+        Ok(())
     }
 
     #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
@@ -84,20 +113,80 @@ impl Scope<'_, '_> {
         &self,
         source: &TimedSystem<'_, '_>,
         claim: &filament_checked::model::task::CheckedScheduleClaim,
-        trace: &fsl_eval::simulation::model::TaskProductTrace,
-        post_keys: &[&StateKey],
+        counterexample: &fsl_replay_base::model_check::counterexample::TemporalCounterexample<
+            TaskProductTransition,
+        >,
     ) -> Result<(), TaskProductTraceReplayRefusal> {
         use TaskProductTraceReplayRefusal as Refused;
+        let mut steps = Vec::new();
+        let mut keys = Vec::new();
+        for (index, step) in counterexample.prefix.iter().enumerate() {
+            self.work(1).map_err(Refused::Resources)?;
+            let delay = step.delay.as_ref().ok_or_else(|| Refused::MissingDelay {
+                pointer: format!("/prefix/{index}/delay"),
+            })?;
+            self.admit_delay(delay).map_err(Refused::Resources)?;
+            self.admit_task_transition(&step.transition)
+                .map_err(Refused::Resources)?;
+            self.push_task_replay_value(
+                &mut steps,
+                super::replay::Step {
+                    delay,
+                    transition: &step.transition,
+                },
+            )?;
+            self.push_task_replay_value(&mut keys, &step.post_state)?;
+        }
+        if let Some(lasso) = counterexample
+            .lasso
+            .as_ref()
+            .filter(|lasso| lasso.terminal_stutter)
+        {
+            let delay =
+                lasso
+                    .terminal_stutter_delay
+                    .as_ref()
+                    .ok_or_else(|| Refused::MissingDelay {
+                        pointer: "/loop/0/delay".to_owned(),
+                    })?;
+            self.admit_delay(delay).map_err(Refused::Resources)?;
+            self.push_task_replay_value(
+                &mut steps,
+                super::replay::Step {
+                    delay,
+                    transition: &TaskProductTransition::TerminalStutter,
+                },
+            )?;
+        }
+        let trace = super::replay::Sequence {
+            initial_state: counterexample.initial_state,
+            steps,
+            lasso_entry: counterexample.lasso.as_ref().map(|lasso| lasso.entry),
+        };
         let plan =
             super::plan::select(source, claim, self).map_err(|stop| self.task_replay_stop(stop))?;
         let ceilings = self.source_ceilings(source).map_err(Refused::Resources)?;
-        super::replay::replay(source, &plan, &ceilings, trace, post_keys, self).map_err(|error| {
+        super::replay::replay(source, &plan, &ceilings, &trace, &keys, self).map_err(|error| {
             match error {
                 ReplayStop::Product(error) => Refused::Product(error),
                 ReplayStop::StateKey(error) => Refused::StateKey(error),
                 ReplayStop::Resource(error) => Refused::Resources(error),
             }
         })
+    }
+
+    #[implements("FR-237-AC-16")]
+    fn admit_delay(&self, value: &Rational) -> Result<(), TaskReplayResourceRefusal> {
+        for part in [value.numerator(), value.denominator()] {
+            self.work(1)?;
+            self.charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::GraphResultRetain).size(
+                    filament_exact::LimitKind::IntegerBits,
+                    part.magnitude_bits(),
+                ),
+            )?;
+        }
+        Ok(())
     }
 
     #[implements("FR-237-AC-16")]
@@ -167,6 +256,7 @@ impl Scope<'_, '_> {
         })
     }
 
+    #[implements("FR-237-AC-16")]
     fn task_diagnostic(&self, value: Diagnostic<'_>) -> Result<String, TaskReplayResourceRefusal> {
         match value {
             Diagnostic::Text(value) => self.format(&value),
@@ -174,6 +264,10 @@ impl Scope<'_, '_> {
             Diagnostic::Priority(value) => self.format(value),
             Diagnostic::Transition(value) => self.format(value),
             Diagnostic::OptionalTransition(value) => self.format(value),
+            Diagnostic::BorrowedTransition(value) => self.format(&value),
+            Diagnostic::BorrowedBudget(value) => {
+                self.format(&value.map(|value| self.rational_debug(value)).transpose()?)
+            }
             Diagnostic::Budget(value) => self.format(
                 &value
                     .as_ref()
@@ -181,6 +275,18 @@ impl Scope<'_, '_> {
                     .transpose()?,
             ),
             Diagnostic::Action(value) => self.format(value),
+            Diagnostic::Activation {
+                task,
+                occurrence,
+                transition,
+            } => {
+                let occurrence = self.format(&occurrence)?;
+                self.format(&ActivationDebug {
+                    task,
+                    occurrence: &occurrence,
+                    transition,
+                })
+            }
             Diagnostic::Step(TaskProductTransition::Source(value)) => {
                 self.format(&StepDebug::Source(value))
             }
@@ -203,32 +309,44 @@ impl ReplayResources for Scope<'_, '_> {
     fn allocation(&self) -> Self::Stop {
         TaskReplayResourceRefusal::Allocation
     }
+    #[implements("FR-237-AC-16")]
+    fn size_overflow(&self) -> Self::Stop {
+        TaskReplayResourceRefusal::SizeOverflow
+    }
 
-    fn source_key(
+    #[implements("FR-237-AC-16")]
+    fn prepare_key<'s, 'a>(
         &self,
-        source: &TimedSystem<'_, '_>,
-        state: &ModelSimState,
-    ) -> Result<StateKey, ReplayStop<Self::Stop>> {
+        source: &'s ModelSystem<'a>,
+    ) -> Result<ModelKeyEncoder<'s, 'a>, ReplayStop<Self::Stop>> {
         self.poll().map_err(ReplayStop::Resource)?;
         let mut budget = self.budget();
-        let bytes = source.system().state_key_bytes_with_budget(
-            state,
+        let result = fsl_eval::simulation::model::ModelSystem::state_key_encoder(
+            source,
             self.identity(),
             &mut budget,
             self.cancel(),
         );
         drop(budget);
-        let bytes = bytes.map_err(|error| match error {
-            ModelKeyError::Denied => ReplayStop::Resource(self.denied()),
-            ModelKeyError::Cancelled(cause) => {
-                ReplayStop::Resource(self.stop(TaskReplayResourceRefusal::Cancelled(cause)))
-            }
-            ModelKeyError::Encoding(error) => ReplayStop::StateKey(
-                fsl_eval::simulation::model::TaskProductStateKeyRefusal::Source(error),
-            ),
-            other => ReplayStop::Resource(TaskReplayResourceRefusal::Identity(other)),
-        })?;
-        Ok(StateKey::from_canonical_bytes(bytes))
+        result.map_err(|error| self.native_key_stop(error))
+    }
+
+    #[implements("FR-237-AC-16")]
+    fn source_key(
+        &self,
+        encoder: &mut ModelKeyEncoder<'_, '_>,
+        state: &ModelSimState,
+    ) -> Result<Vec<u8>, ReplayStop<Self::Stop>> {
+        self.poll().map_err(ReplayStop::Resource)?;
+        let mut budget = self.budget();
+        let bytes = fsl_eval::simulation::model::ModelKeyEncoder::encode(
+            encoder,
+            state,
+            ModelKeyPurpose::Temporary(&mut budget),
+            self.cancel(),
+        );
+        drop(budget);
+        bytes.map_err(|error| self.native_key_stop(error))
     }
 
     fn identity(&self, value: &ModelTransition) -> Result<String, Self::Stop> {
@@ -251,6 +369,22 @@ impl ReplayResources for Scope<'_, '_> {
     }
     fn copy_rational(&self, value: &Rational) -> Result<Rational, Self::Stop> {
         Scope::copy_rational(self, value)
+    }
+}
+
+impl Scope<'_, '_> {
+    #[implements("FR-237-AC-16")]
+    fn native_key_stop(&self, error: ModelKeyError) -> ReplayStop<TaskReplayResourceRefusal> {
+        match error {
+            ModelKeyError::Denied => ReplayStop::Resource(self.denied()),
+            ModelKeyError::Cancelled(cause) => {
+                ReplayStop::Resource(self.stop(TaskReplayResourceRefusal::Cancelled(cause)))
+            }
+            ModelKeyError::Encoding(error) => ReplayStop::StateKey(
+                fsl_eval::simulation::model::TaskProductStateKeyRefusal::Source(error),
+            ),
+            other => ReplayStop::Resource(TaskReplayResourceRefusal::Identity(other)),
+        }
     }
 }
 

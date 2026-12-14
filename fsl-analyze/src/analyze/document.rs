@@ -2494,7 +2494,7 @@ pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
     settle_package_call, settle_package_run, settle_prove_package_run,
-    with_admitted_package_analyze, with_admitted_package_prove, PackageRun, PackageRunError,
+    with_admitted_package_analyze, admitted_analysis_read, with_admitted_package_protocol_monitor, with_admitted_package_prove, AdmittedProtocolMonitor, PackageRun, PackageRunError,
     PendingFamily, PendingPackageFamily,
 };
 
@@ -6346,6 +6346,8 @@ fn replay_was_published(
 #[implements("FR-621-AC-18")]
 #[implements("FR-622-AC-5")]
 #[implements("FR-621-AC-42")]
+#[implements("FR-237-AC-16")]
+#[implements("FR-621-AC-11")]
 fn write_run(
     mut outcome: SettledParts,
     settled: BTreeMap<RequestIndex, SettledItem>,
@@ -6496,6 +6498,9 @@ fn write_run(
                 record,
                 &outcome.counterexamples,
                 routes.get(&record.request_index()).copied(),
+                details
+                    .get(&record.request_index())
+                    .is_some_and(|detail| detail.readmission_entered),
             )
         })
         .max_by_key(|stage| super::stage_rank(*stage))
@@ -6507,6 +6512,7 @@ fn write_run(
         BTreeMap::new(),
         &outcome.shared_recording_outputs,
         &outcome.item_diagnostics,
+        |index| details.get(&index),
         &mut output_admission,
     )
     .map_err(outcome_item_document_error)?

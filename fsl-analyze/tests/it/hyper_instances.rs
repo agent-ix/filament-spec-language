@@ -891,6 +891,15 @@ fn run_universal(
     package: &CheckedPackage,
     listed: &[(&str, &[&str])],
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    run_universal_under(held, package, listed, ModelCheckLimits::default())
+}
+
+fn run_universal_under(
+    held: &World,
+    package: &CheckedPackage,
+    listed: &[(&str, &[&str])],
+    limits: ModelCheckLimits,
+) -> Result<HyperOutcome, ModelCheckRefusal> {
     let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
@@ -910,7 +919,7 @@ fn run_universal(
             subjects: vec![subject()],
             letters: &letters,
             matcher: &matcher,
-            limits: ModelCheckLimits::default(),
+            limits,
             meter: UNLIMITED,
             reductions: Default::default(),
             retained: None,
@@ -2026,4 +2035,97 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
     assert_eq!(certificates.as_ptr(), original_certificates);
     assert_eq!(certificates[0].instance.as_ptr(), original_instance);
     assert!(certificates[0].components.is_none());
+}
+
+/// FR-255-AC-1: the independent product checker run under an
+/// `identity.input_bytes` bound below its canonical-key need refuses with the
+/// typed identity limit (not a `Recompute` fault) at every such bound, and
+/// accepts once the bound fits.
+#[trace("FR-255-AC-1")]
+#[test]
+fn product_closure_check_below_the_identity_bound_refuses_with_the_typed_limit() {
+    let held = Pets::LAMP.initial();
+    let package = checked(&held, &universal("Thing", &always(GUARD)));
+    let listed: &[(&str, &[&str])] = &[("pets", &["l", "m"])];
+    let outcome = run_universal(&held, &package, listed).expect("the run is not refused");
+    let HyperOutcome::Holds { certificates, .. } = outcome else {
+        panic!("the guard holds of the admitted key: {outcome:?}");
+    };
+    let [clause] = package.checked().hyper_clauses() else {
+        panic!("one hyper clause");
+    };
+    let subjects = [held.subject(&package, universes(listed))];
+    let request = ProductClosureRequest {
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: clause
+                .occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
+        meter: UNLIMITED,
+    };
+    let mut refused = 0;
+    let mut bound = 0_u64;
+    loop {
+        let mut limits = ModelCheckLimits::default();
+        limits.identity.input_bytes = bound;
+        match fsl_replay::check_product_closure(&request, &certificates[0], &limits, &Cancel::new())
+        {
+            Err(ProductClosureRefusal::Identity(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
+            )) => {
+                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(exceeded.configured_bound(), bound);
+                assert!(exceeded.actual() > u128::from(bound));
+                refused += 1;
+            }
+            Ok(ProductClosureCheck::Accepted) => break,
+            other => panic!("bound {bound}: expected the typed identity limit, got {other:?}"),
+        }
+        bound = bound.max(1) * 2;
+        assert!(bound < 1 << 20, "the check never fit");
+    }
+    assert!(refused > 0, "a zero-byte bound must refuse");
+}
+
+/// FR-255-AC-1, FR-259-AC-7: the certificate producer under an
+/// `identity.input_bytes` bound below its product-key need refuses with the
+/// typed identity limit (`ModelCheckRefusal::Encoding`, which settlement maps to
+/// the incomplete `stage_limit_exceeded` record), not a producer fault, and
+/// holds at the first bound that fits.
+#[trace("FR-255-AC-1", "FR-259-AC-7")]
+#[test]
+fn certificate_production_below_the_identity_bound_refuses_with_the_typed_limit() {
+    let held = Pets::LAMP.initial();
+    let package = checked(&held, &universal("Thing", &always(GUARD)));
+    let listed: &[(&str, &[&str])] = &[("pets", &["l", "m"])];
+    let mut refused = 0;
+    let mut bound = 0_u64;
+    loop {
+        let mut limits = ModelCheckLimits::default();
+        limits.identity.input_bytes = bound;
+        match run_universal_under(&held, &package, listed, limits) {
+            Err(ModelCheckRefusal::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
+            )) => {
+                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(exceeded.configured_bound(), bound);
+                assert!(exceeded.actual() > u128::from(bound));
+                refused += 1;
+            }
+            Ok(HyperOutcome::Holds { .. }) => break,
+            other => panic!("bound {bound}: expected the typed identity limit, got {other:?}"),
+        }
+        bound = bound.max(1) * 2;
+        assert!(bound < 1 << 20, "the producer never fit");
+    }
+    assert!(refused > 0, "a zero-byte bound must refuse");
 }

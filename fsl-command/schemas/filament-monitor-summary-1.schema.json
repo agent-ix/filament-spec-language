@@ -3,11 +3,12 @@
   "$id": "urn:filament:monitor-summary:1",
   "title": "filament.monitor-summary/1",
   "type": "object",
-  "required": ["format", "clauses", "records", "refused"],
+  "required": ["format", "records", "refused"],
   "$comment": "Ledger presence requires validate_summary_context with the actual request MonitorTraceKind; this document does not encode that kind.",
   "properties": {
     "format": {"const": "filament.monitor-summary/1"},
     "clauses": {"type": "array", "items": {"type": "object"}},
+    "protocol": {"$ref": "#/$defs/protocolSummary"},
     "records": {"type": "integer", "minimum": 0},
     "refused": {"type": "integer", "minimum": 0},
     "ledger": {"oneOf": [{"type": "null"}, {"type": "object"}]},
@@ -16,8 +17,25 @@
     "registry": {"type": "array", "items": {"type": "object"}}
   },
   "allOf": [
+    {"if": {"required": ["protocol"]}, "then": {"not": {"anyOf": [{"required": ["clauses"]}, {"required": ["ledger"]}, {"required": ["items"]}, {"required": ["registry"]}]}}, "else": {"required": ["clauses"]}},
     {"if": {"properties": {"items": {"type": "array"}}, "required": ["items"]}, "then": {"required": ["registry"]}, "else": {"not": {"required": ["registry"]}}},
     {"if": {"properties": {"registry": {"type": "array"}}, "required": ["registry"]}, "then": {"required": ["items"]}, "else": {"not": {"required": ["items"]}}}
   ],
-  "unevaluatedProperties": false
+  "unevaluatedProperties": false,
+  "$defs": {
+    "protocolSummary": {
+      "type": "object",
+      "required": ["name", "closure", "global", "obligations", "terminal"],
+      "properties": {
+        "name": {"type": "string"},
+        "closure": {"type": "string"},
+        "global": {"type": "object", "required": ["label", "basis", "complete"], "properties": {"label": {"enum": ["proved", "refuted", "inconclusive"]}, "basis": {"type": "string"}, "complete": {"type": "boolean"}, "cause": {"type": "string"}}, "unevaluatedProperties": false},
+        "obligations": {"type": "array", "items": {"type": "object"}},
+        "limit": {"type": "object", "required": ["limit", "value", "setting"], "properties": {"limit": {"type": "string"}, "value": {"type": "integer", "minimum": 0}, "setting": {"type": "string"}}, "unevaluatedProperties": false},
+        "item": {"type": "object", "$comment": "The FR-621 entry of the FR-896 recording-mode global-conformance item the stream settled as."},
+        "terminal": {"type": "object", "required": ["result"], "properties": {"result": {"enum": ["proved", "refuted", "inconclusive", "incomplete", "declined"]}, "certification": {"enum": ["certified", "uncertified", "trusted"]}, "cause": {"type": "string"}}, "unevaluatedProperties": false}
+      },
+      "unevaluatedProperties": false
+    }
+  }
 }

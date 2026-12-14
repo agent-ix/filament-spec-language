@@ -603,3 +603,104 @@ fn a_refused_program_read_back_stops_the_item_with_the_readers_refusal() {
     );
     assert_eq!(refusal["code"], "resource_exhausted", "{refusal}");
 }
+
+/// Run the `value_invariants` item on the package route (`package`) or the
+/// source route with the caller limit `setting=bound`, returning the exit
+/// code and the items document, or the refusal envelope.
+fn run_with_native_limit(
+    directory: &Path,
+    package: bool,
+    setting: fsl_foundation::Setting,
+    bound: u64,
+) -> Result<(i32, Value), Value> {
+    let mut request = json!({"models":models(), "items":items()});
+    if package {
+        request["package"] = json!({"directory":"handoff"});
+    } else {
+        request["program"] = json!({"source":source("unit.native", "Unit")});
+    }
+    let request_path = directory.join("native-limit-request.json");
+    std::fs::write(
+        &request_path,
+        serde_json::to_vec(&json!({"format":"native-run/1", "request":request})).unwrap(),
+    )
+    .unwrap();
+    let limits = std::collections::BTreeMap::from([(setting, bound)]);
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides: fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+        ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
+    })
+    .map_err(|error| error.value().expect("a refusal envelope").clone())?;
+    Ok((
+        i32::from(result.exit_code),
+        serde_json::from_str(&result.value.to_string()).unwrap(),
+    ))
+}
+
+/// Return the outcome one below the smallest bound that admits both paths.
+fn one_below_need(directory: &Path, on_package: bool, setting: fsl_foundation::Setting) -> Value {
+    let run = |bound| run_with_native_limit(directory, on_package, setting, bound);
+    let passes = |bound| {
+        run(bound).is_ok_and(|(exit, document)| {
+            exit == 0
+                && invariant_outcomes(&document)
+                    .iter()
+                    .filter(|outcome| outcome["disposition"]["category"] == "success")
+                    .count()
+                    == 2
+        })
+    };
+    let need = smallest_sufficient(1 << 40, passes);
+    assert!(
+        need > 0 && passes(need),
+        "{} bounds the route",
+        setting.name()
+    );
+    match run(need - 1) {
+        Ok((_, document)) => document,
+        Err(refusal) => refusal,
+    }
+}
+
+/// FR-255-AC-66: on the package route the caller's `i2.work_units` bounds the
+/// funded read of the invariant table and `i2.native_join_storage` the
+/// join's population catalog, and on the source route `i2.native_join_storage`
+/// bounds the same catalog. At the measured need both invariant paths succeed;
+/// one unit below it the run stops with `stage_limit_exceeded` naming that
+/// setting: as the item result of the table read (work), or as the refusal
+/// whose cause is `logical-storage-exceeded` (storage).
+#[trace("FR-255-AC-66")]
+#[test]
+fn the_callers_i2_limits_bound_the_native_join_budget_on_both_routes() {
+    use fsl_foundation::Setting;
+    let package = compiled_package_without_source(7);
+    let source = tempfile::tempdir().unwrap();
+    write_inputs(source.path(), 7);
+
+    let short = one_below_need(package.path(), true, Setting::I2WorkUnits);
+    let result = &short["items"][0]["result"];
+    assert_eq!(result["code"], "stage_limit_exceeded", "{short}");
+    let message = result["message"].as_str().unwrap_or_default();
+    assert!(message.contains("i2.work_units"), "{short}");
+    assert!(message.contains("type invariant table read"), "{short}");
+
+    for (route, directory, on_package) in [
+        ("package", package.path(), true),
+        ("source", source.path(), false),
+    ] {
+        let short = one_below_need(directory, on_package, Setting::I2NativeJoinStorage);
+        assert_eq!(short["code"], "stage_limit_exceeded", "{route}: {short}");
+        assert_eq!(
+            short["cause"], "logical-storage-exceeded",
+            "{route}: {short}"
+        );
+        let message = short["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("i2.native_join_storage"),
+            "{route}: {short}"
+        );
+    }
+}

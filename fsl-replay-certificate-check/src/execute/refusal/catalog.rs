@@ -159,6 +159,7 @@ impl super::ReplayAllocation for ReplayRefusal {
     /// Borrow the original native or codec physical allocation request.
     /// Output-owner denials retain their separate typed payloads.
     #[implements("FR-286-AC-43")]
+    #[implements("FR-255-AC-1")]
     fn native_allocation_requested(&self) -> Option<usize> {
         match self {
             Self::RuntimeValuePathComparison(
@@ -179,6 +180,9 @@ impl super::ReplayAllocation for ReplayRefusal {
                 crate::trace_refusal::ModelTraceRefusal::NotSimulated(refusal) => {
                     refusal.allocation_requested()
                 }
+                crate::trace_refusal::ModelTraceRefusal::Identity(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                ) => Some(*requested),
                 _ => None,
             },
             _ => None,

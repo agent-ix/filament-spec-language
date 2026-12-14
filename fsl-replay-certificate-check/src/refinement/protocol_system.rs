@@ -12,19 +12,18 @@ use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
     ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
 };
-use fsl_eval::simulation::{
-    Cut, Expansion, ExpansionStop, SubjectSystem, TransitionSystem,
-};
-use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_eval::simulation::{Cut, Expansion, ExpansionStop, SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
-pub(crate) use fsl_replay_base::refinement::protocol_system::vocabulary;
 use self::vocabulary::AbstractProtocolSystem;
 pub(crate) use self::vocabulary::{ProtocolSystemKind, ReplayStop};
+pub(crate) use fsl_replay_base::refinement::protocol_system::vocabulary;
 
-use super::vocabulary::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
+use super::vocabulary::{ProtocolAssumptionFairness, RequiredTemporalFairness};
+use super::ProtocolCandidate;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 /// A bounded expansion of a protocol candidate with its terminal class.
@@ -210,7 +209,7 @@ pub(crate) fn protocol_charge_replay(
             value: limit.configured_bound(),
         })),
         Err(BudgetStop::Cancelled(_)) => Err(ReplayStop::Cancelled),
-        Err(BudgetStop::Accounting(_)) => Err(ReplayStop::Fault),
+        Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => Err(ReplayStop::Fault),
     }
 }
 

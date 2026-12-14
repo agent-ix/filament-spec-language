@@ -246,6 +246,7 @@ fn trace(
         trace,
         authenticated: None,
         native_join_budget: None,
+        cancel: &filament_exact::Cancel::new(),
         accounting: run.accounting,
     };
     match fsl_replay::spine::run_package_valuation(&request) {

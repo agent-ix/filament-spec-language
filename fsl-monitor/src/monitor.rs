@@ -334,7 +334,7 @@ pub struct MonitorOutcome {
     /// `monitor`, which settles nothing early.
     pub settlements: Vec<MonitorSettlement>,
     /// The session's final progress ledger, for a kind that carries progress.
-    pub ledger: Option<fsl_replay::spine::ProgressLedger>,
+    pub ledger: Option<fsl_eval::temporal::ProgressLedger>,
 }
 
 impl MonitorOutcome {

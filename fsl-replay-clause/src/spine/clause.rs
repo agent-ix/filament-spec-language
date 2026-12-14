@@ -99,11 +99,12 @@ use fsl_replay_spine::spine::call::{
 use fsl_replay_spine::spine::clause_request::Unit;
 use fsl_replay_spine::spine::lifecycle as front_end;
 use fsl_replay_spine::spine::run_vocabulary::OperationContractViolation;
+use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::temporal_verdict::FiniteWindowAssessment;
 pub(crate) use fsl_replay_spine::spine::{CallOutcome, CallValue, RunRefusal};
 use fsl_replay_spine::spine::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
-    NativeConstructionFailure, ProgressLedger, ProgressRefusal, TemporalIndeterminateReason,
+    NativeConstructionFailure, ProgressRefusal, TemporalIndeterminateReason,
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
 use fsl_replay_spine::spine::{

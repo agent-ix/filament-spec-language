@@ -1944,6 +1944,14 @@ fn refinement_origin(name: &str) -> String {
     format!("refinement {name}")
 }
 
+/// The refinement name of a [`refinement_origin`] key; `None` for any other
+/// origin name (a `refinement row` site key has spaces after the prefix).
+#[ix_trace_rs::string_edge]
+fn refinement_origin_declaration(site: &str) -> Option<&str> {
+    site.strip_prefix("refinement ")
+        .filter(|name| !name.is_empty() && !name.contains(' '))
+}
+
 /// Internal declared-span key for a timed source's qualified operation name.
 fn time_operation_origin(index: usize) -> String {
     format!("time source {index} operation")

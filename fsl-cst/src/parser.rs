@@ -143,12 +143,6 @@ impl<'g> ExpectedSet<'g> {
     }
 
     #[implements("NFR-141-AC-8")]
-    fn contains_description(&self, description: &str) -> bool {
-        self.iter()
-            .any(|expected| matches!(expected, Expected::Text(value) if value == description))
-    }
-
-    #[implements("NFR-141-AC-8")]
     fn descriptions(&self) -> BTreeSet<String> {
         self.iter().map(Expected::description).collect()
     }
@@ -864,75 +858,6 @@ fn parse_with_declaration_recovery(
                 let has_lexical_error = lexical_spans
                     .iter()
                     .any(|span| span.start < region.end && region.start < span.end);
-                if next.is_none()
-                    && !has_lexical_error
-                    && failure.expected.contains_description(";")
-                {
-                    let insertion_span = failure_span(source, &tokens, failure.position);
-                    let mut inserted = tokens.clone();
-                    inserted.insert(
-                        failure.position.min(inserted.len()),
-                        Significant {
-                            kind: None,
-                            span: Span {
-                                start: insertion_span.start,
-                                end: insertion_span.start,
-                            },
-                            spelling: ";".into(),
-                        },
-                    );
-                    let mut retry = Engine::new(grammar, reserved_words, &inserted, limits, cancel)
-                        .with_ledger(work);
-                    if let Outcome::Match(_) = retry.production(Production::CompleteUnit, 0) {
-                        let span = failure_span(source, &tokens, failure.position);
-                        let expected = failure.expected.joined_descriptions();
-                        let message = derived_form(&tokens, &failure).map_or_else(
-                            // Explain query type arguments at the parser's
-                            // failure point before falling back to grammar details.
-                            // `count<T>` and `sum<T>` accept declared names.
-                            || {
-                                format_expected(
-                                    &tokens,
-                                    failure.position,
-                                    &failure.expected.descriptions(),
-                                    reserved_words,
-                                )
-                            },
-                            str::to_owned,
-                        );
-                        if scanned.len().saturating_add(diagnostics.len()) < limits.diagnostics {
-                            diagnostics.push(*super::diagnostic::error(
-                                source,
-                                CompleteCode::InvalidSyntax,
-                                CompleteCause::UnexpectedToken,
-                                Phase::Parse,
-                                span.start,
-                                span.end,
-                                message,
-                            ));
-                        } else {
-                            omitted_count = omitted_count.saturating_add(1);
-                            first_omitted_span.get_or_insert(span);
-                        }
-                        append_omitted_diagnostic(
-                            source,
-                            limits.diagnostics,
-                            &mut diagnostics,
-                            first_omitted_span,
-                            omitted_count,
-                        );
-                        push_recovery(
-                            &mut recoveries,
-                            limits.diagnostics,
-                            Recovery {
-                                kind: RecoveryKind::Insert,
-                                span,
-                                expected,
-                            },
-                        );
-                        return Ok((retry.into_forest(), inserted, diagnostics, recoveries));
-                    }
-                }
                 if !has_lexical_error {
                     let span = failure_span(source, &tokens, failure.position);
                     let message = derived_form(&tokens, &failure)

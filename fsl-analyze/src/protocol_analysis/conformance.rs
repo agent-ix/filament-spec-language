@@ -454,6 +454,8 @@ fn recording_result(
             compensation_limits: &compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
+            cancel,
+            accounting: super::recording::published_accounting(),
         };
         let assessment = match super::recording::assess_selected_recording(
             package,
@@ -590,7 +592,7 @@ fn recording_result(
 }
 
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
-fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRecord {
+pub(super) fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRecord {
     TerminalRecord::declined_with(
         index,
         fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
@@ -743,6 +745,8 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         compensation_limits: limits,
         execution_instance: execution,
         workflow_bindings: bindings,
+        cancel,
+        accounting: super::recording::published_accounting(),
     };
     let native = NativeSubject {
         system,
@@ -1835,7 +1839,7 @@ fn recording_owner_refusal_terminal(
 }
 
 #[implements("FR-895-AC-1", "FR-895-AC-56")]
-fn recording_complete_terminal(
+pub(super) fn recording_complete_terminal(
     index: fsl_foundation::RequestIndex,
     assessment: &super::recording::RecordingAssessment,
     backend: fsl_foundation::BackendId,
@@ -3343,6 +3347,8 @@ fn replay_counterexample_in(
                         compensation_limits: &compensation_limits,
                         execution_instance: selected_execution_instance,
                         workflow_bindings: selected_workflow_bindings,
+                        cancel,
+                        accounting: super::recording::published_accounting(),
                     },
                     deciding_node,
                     cancel,

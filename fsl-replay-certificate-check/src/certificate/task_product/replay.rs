@@ -327,57 +327,13 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         &first.operation().key().package,
         max_clocks,
     )?;
-    let mut steps = Vec::new();
-    let mut keys = Vec::new();
-    for (index, step) in counterexample.prefix.iter().enumerate() {
-        scope.work(1).map_err(Refused::Resources)?;
-        let delay = step.delay.as_ref().ok_or_else(|| Refused::MissingDelay {
-            pointer: format!("/prefix/{index}/delay"),
+    let trace = (counterexample as &dyn Any)
+        .downcast_ref::<TemporalCounterexample<TaskProductTransition>>()
+        .ok_or_else(|| Refused::TraceAlphabet {
+            pointer: "/prefix/0/transition/type".to_owned(),
         })?;
-        let transition = (&step.transition as &dyn Any)
-            .downcast_ref::<TaskProductTransition>()
-            .ok_or_else(|| Refused::TraceAlphabet {
-                pointer: format!("/prefix/{index}/transition/type"),
-            })?;
-        // Charge native identity storage before cloning the supplied step.
-        scope.push_task_replay_value(
-            &mut steps,
-            fsl_eval::simulation::model::TaskProductTraceStep {
-                delay: scope.copy_rational(delay).map_err(Refused::Resources)?,
-                transition: scope
-                    .copy_task_transition(transition)
-                    .map_err(Refused::Resources)?
-                    .into(),
-            },
-        )?;
-        scope.push_task_replay_value(&mut keys, &step.post_state)?;
-    }
-    if let Some(lasso) = counterexample
-        .lasso
-        .as_ref()
-        .filter(|lasso| lasso.terminal_stutter)
-    {
-        let delay = lasso
-            .terminal_stutter_delay
-            .as_ref()
-            .ok_or_else(|| Refused::MissingDelay {
-                pointer: "/loop/0/delay".to_owned(),
-            })?;
-        scope.push_task_replay_value(
-            &mut steps,
-            fsl_eval::simulation::model::TaskProductTraceStep {
-                delay: scope.copy_rational(delay).map_err(Refused::Resources)?,
-                transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
-            },
-        )?;
-    }
-    let trace = fsl_eval::simulation::model::TaskProductTrace {
-        initial_state: counterexample.initial_state,
-        steps,
-        lasso_entry: counterexample.lasso.as_ref().map(|lasso| lasso.entry),
-    };
     scope
-        .replay(&timed, checked_claim, &trace, &keys)
+        .replay(&timed, checked_claim, trace)
         .map_err(|error| match error {
             Refused::Product(fsl_eval::simulation::model::TaskProductReplayRefusal::Member {
                 step,
@@ -386,7 +342,7 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
                 recomputed,
             }) => Refused::InvalidRuntimeInput {
                 pointer: match step {
-                    Some(index) => match trace.lasso_entry {
+                    Some(index) => match trace.lasso.as_ref().map(|lasso| lasso.entry) {
                         Some(entry) if index >= entry => format!("/loop/{}{member}", index - entry),
                         _ => format!("/prefix/{index}{member}"),
                     },

@@ -273,6 +273,7 @@ fn match_native_successors(
                 "event" | "effect" | "commit" => &[StepKind::Event][..],
                 "finish" => &[StepKind::Finish][..],
                 "attempt" => &[StepKind::Attempt][..],
+                "recommend" => &[StepKind::Recommend][..],
                 "compensation-attempt" => {
                     &[StepKind::CAttempt, StepKind::CFail, StepKind::CTimeout][..]
                 }
@@ -432,7 +433,11 @@ pub(crate) fn protocol_subject(
 ) -> Value {
     let roles: serde_json::Map<String, Value> = source
         .lines()
-        .filter_map(|line| line.trim().strip_prefix("role "))
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("observe role ")
+                .or_else(|| line.strip_prefix("role "))
+        })
         .filter_map(|tail| tail.split_whitespace().next())
         .map(|role| {
             (

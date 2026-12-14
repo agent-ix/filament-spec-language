@@ -6,9 +6,9 @@
 //! FR-329).
 
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
+use fsl_eval::temporal::evidence::TraceBinding;
+use fsl_eval::temporal::{LedgerEntry, ProgressLedger};
 use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
-use fsl_replay_spine::spine::progress::ProgressLedgerExt as _;
-use fsl_replay_spine::spine::progress::ProgressLedgerEntryExt as _;
 use fsl_replay_spine::replay_model_input::PackageEvaluatorExt as _;
 use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
 use fsl_replay_base::result::TemporalDecisiveExt as _;
@@ -44,14 +44,14 @@ use super::{
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_spine::spine::progress::{
     LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,
-    ProgressLedger, ProgressLedgerEntry, ProgressLowerBoundary, Refusal,
+    ProgressLowerBoundary, Refusal,
 };
 use fsl_replay_spine::spine::temporal_verdict::{
     trace_refusal, verdict, FiniteWindowAssessment, SharedWindowEvaluation,
 };
 use fsl_replay_spine::spine::trace_input::{
     observation_identity, ordered_timestamped_positions, sample_index, OverObject, Timestamped,
-    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TraceBinding,
+    TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
     TraceInput,
 };
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
@@ -248,6 +248,7 @@ pub fn admit_progress(
 ) -> Result<ProgressLedger, Box<ClauseDisposition>> {
     ledger
         .admit(binding, assertion, positions, covered_positions)
+        .map_err(Refusal::from)
         .map_err(|refusal| match refusal {
             Refusal::Contradiction(contradiction) => Box::new(
                 ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
@@ -354,10 +355,10 @@ pub(crate) struct CarriedAdmission {
 #[derive(Clone, Debug)]
 struct LedgerCarry {
     /// The binding's entry in the ledger the run started from.
-    start: Option<ProgressLedgerEntry>,
+    start: Option<LedgerEntry>,
     /// The binding's entry in the ledger the run returned: `start`'s covered
     /// positions with the trace's first `admitted` positions added.
-    output: ProgressLedgerEntry,
+    output: LedgerEntry,
     /// How many of the trace's positions `output` covers.
     admitted: usize,
     /// The last of them.
@@ -373,7 +374,7 @@ pub(crate) struct AdmissionMark {
 }
 
 /// Whether `left` and `right` are one version of one entry.
-fn same_entry(left: Option<&ProgressLedgerEntry>, right: Option<&ProgressLedgerEntry>) -> bool {
+fn same_entry(left: Option<&LedgerEntry>, right: Option<&LedgerEntry>) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => {
             left.assertion() == right.assertion()
@@ -481,6 +482,7 @@ fn admit_carried_progress(
     };
     let updated = ledger
         .admit_continued(binding, assertion, covered, &positions, covered_positions)
+        .map_err(Refusal::from)
         .map_err(|refusal| match refusal {
             Refusal::Contradiction(contradiction) => Box::new(
                 ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
@@ -658,8 +660,8 @@ fn admitted_model_time_binding(
         .collect::<Vec<_>>()
         .join("::");
     Ok(Some(TraceBinding {
-        profile: subject.profile().definition.identity.to_string(),
-        clock_name: "model-time".to_owned(),
+        profile: subject.profile().definition.identity.to_string().into(),
+        clock_name: "model-time".into(),
         parameters: fsl_package::ClockConfiguration::Timed { unit: unit.into() },
     }))
 }
@@ -674,11 +676,7 @@ fn authenticate_binding(
     let Some(binding) = binding.or(model_time.as_ref()) else {
         return Err(Box::new(refused("invalid-value", BTreeMap::new())));
     };
-    let binding = fsl_eval::temporal::evidence::TraceBinding {
-        profile: binding.profile.clone().into_boxed_str(),
-        clock_name: binding.clock_name.clone().into_boxed_str(),
-        parameters: binding.parameters.clone(),
-    };
+    let binding = binding.clone();
     let selection = fsl_eval::temporal::evidence::ClauseSelection {
         declaration: subject.declaration(),
         profile: subject.profile(),
@@ -755,8 +753,8 @@ fn authenticate_bare_timed(
         .find(|found| found.ordinal == row.occurrence)
         .and_then(|found| subject.clock_of(found))
         .map(|clock| TraceBinding {
-            profile: subject.profile().definition.identity.to_string(),
-            clock_name: clock.clock_name.to_string(),
+            profile: subject.profile().definition.identity.to_string().into(),
+            clock_name: clock.clock_name.to_string().into(),
             parameters: clock.clock.clone(),
         });
     authenticate_binding(
@@ -879,8 +877,8 @@ pub fn clause_trace_binding(
         .find(|found| found.ordinal == occurrence)
         .and_then(|found| subject.clock_of(found))?;
     Some(TraceBinding {
-        profile: subject.profile().definition.identity.to_string(),
-        clock_name: row.clock_name.to_string(),
+        profile: subject.profile().definition.identity.to_string().into(),
+        clock_name: row.clock_name.to_string().into(),
         parameters: row.clock.clone(),
     })
 }
@@ -1033,6 +1031,8 @@ pub struct PackageSampledRequest<'a> {
     pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
     /// The invocation's retained native join ledger, if the run charges one.
     pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+    /// The caller's cancellation handle, observed by the evaluation meter.
+    pub cancel: &'a filament_exact::Cancel,
     /// The evaluation meter's accounting limits.
     pub accounting: filament_exact::ScalarLimits,
 }
@@ -1146,7 +1146,7 @@ pub fn run_package_valuation(
 ) -> Result<fsl_replay_spine::spine::ObservedValuation, Box<ClauseRunReport>> {
     let (clause, key, samples, shape) = package_samples(request)?;
     let evaluator_clause = clause;
-    let mut meter = Meter::new(request.accounting);
+    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
     fsl_eval::temporal::package_observed_valuation(
         request.evaluator.as_inner(),
         evaluator_clause,
@@ -1362,7 +1362,7 @@ fn evaluate_sampled(
     if let Some(refusal) = empty_trace_refusal(&site, trace) {
         return early(ClauseDisposition::TraceRefused(Box::new(refusal)));
     }
-    let mut meter = Meter::new(request.accounting);
+    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
     let progressed = match package_window::progressed(clause, trace, &mut meter) {
         Ok(trace) => trace,
         Err(disposition) => return early(*disposition),

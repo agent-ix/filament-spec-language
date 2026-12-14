@@ -217,6 +217,10 @@ pub fn confirm_reported<T: ValueTargetService>(
         Step::Stop(BudgetStop::Cancelled(source)) => {
             Ok((ValueOutcome::Stopped(Stop::Cancelled(source)), body_cases))
         }
+        Step::Stop(BudgetStop::NotHeld(_)) => Err(ValueRefusal::Fault(InternalFault::new(
+            "FR-255",
+            "a-value-check-charges-a-held-budget-row",
+        ))),
         Step::CaseLimit => Ok((ValueOutcome::MaxCases(budget), body_cases)),
         Step::CallNotEvaluable => Err(ValueRefusal::Unsupported(
             target.form(),
@@ -446,6 +450,12 @@ fn check_target<T: ValueTargetService>(
             }
             Step::Stop(BudgetStop::Cancelled(source)) => {
                 return Ok(ValueOutcome::Stopped(Stop::Cancelled(source)))
+            }
+            Step::Stop(BudgetStop::NotHeld(_)) => {
+                return Err(ValueRefusal::Fault(InternalFault::new(
+                    "FR-255",
+                    "a-value-check-charges-a-held-budget-row",
+                )))
             }
             Step::CaseLimit => return Ok(ValueOutcome::MaxCases(budget)),
             Step::CallNotEvaluable => {

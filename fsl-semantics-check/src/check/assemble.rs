@@ -972,12 +972,32 @@ impl TimedDeclaration {
             Self::ClockType(position) => &position.owner,
         }
     }
+
+    /// The key the package's source owners record its unit under: a
+    /// `time` member's [`time_source_owner`] key, a `time invariant`'s or
+    /// `urgent` declaration's own name, and the name of the declaration
+    /// whose type form writes a `Clock`.
+    pub(super) fn source_owner(&self) -> &str {
+        match self {
+            Self::TimeSource { owner, .. } => owner,
+            Self::TimeInvariant(invariant) => &invariant.name.name,
+            Self::Urgent(urgent) => &urgent.name.name,
+            Self::ClockType(position) => &position.owner,
+        }
+    }
 }
 
 /// The source-owner key of the package's `index`th time source, in source
 /// unit order: a time source declares no name of its own.
 pub(super) fn time_source_owner(index: usize) -> String {
     format!("time_source:{index}")
+}
+
+/// The source-owner key of the package's `index`th task-set declaration
+/// (`taskset`, `schedulable`, `response`, `release` or `mode switch`), in
+/// source unit order.
+pub(super) fn task_set_owner(index: usize) -> String {
+    format!("task_set {index}")
 }
 
 /// The unit's declarations, split by kind, and the names they bind.
@@ -4871,7 +4891,7 @@ impl PackageDeclarations {
                         | fsl_forms::DeclarationForm::Release(_)
                         | fsl_forms::DeclarationForm::ModeSwitch(_)
                 ) {
-                    source_owners.insert(format!("task_set {task_set_index}"), source.clone());
+                    source_owners.insert(task_set_owner(task_set_index), source.clone());
                     task_set_index += 1;
                 }
                 if matches!(
