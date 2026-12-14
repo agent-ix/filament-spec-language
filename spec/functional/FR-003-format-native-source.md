@@ -180,7 +180,8 @@ and comments intact, and a second format makes no edits.
 
 | Intent | Owning criterion | Focused test |
 | --- | --- | --- |
-| Exact lossless source and incremental parity | FSpec FR-302-AC-1/2/3, FSpec FR-303-AC-2 | `complete_editor`, `complete_cst`, `authoring_lifecycle` |
+| Exact lossless CST source, recovery and changed/unchanged identity mapping | FSpec FR-302-AC-1/2/3 | `complete_cst` |
+| Authoring diagnostic/symbol parity after edits, including incomplete syntax | FSpec FR-303-AC-2 | `complete_editor`, `authoring_lifecycle` |
 | Same-document stale receipt and sealed format application | FSpec FR-303-AC-3, FR-001-AC-12 | `authoring_lifecycle::one_host_lifecycle_drives_the_registered_authoring_boundary` |
 | Located checker failures and preserved typed stops | FSpec FR-303-AC-2 | `authoring_lifecycle`, `error_producer_inputs::real_editor_requests_reach_revision_profile_and_cancellation_producers` |
 | Semantic formatting round trip and idempotence | FSpec FR-303-AC-1, FR-003-AC-9 | `authoring_lifecycle`, `complete_editor`, `formatter_identity` |

@@ -37,9 +37,11 @@ Scope: FR-001-AC-1, FR-001-AC-5 to FR-001-AC-16.
    blank and an empty path; and with both labels non-blank and an empty
    path.
 7. Apply a low-level incremental edit with a foreign expected source identity;
-   send an authoring request offering a foreign source label at the current
-   revision. Capture a request, edit its owner, and receive the old answer;
-   also offer an edit with the old binding.
+   offer a retained authoring request with a foreign source label at the current
+   issued revision directly to the owner's raw edit, with an otherwise valid
+   replacement. Verify its requested tuple and that bytes and revision remain
+   unchanged. Capture a valid request, edit its owner, and receive the old answer;
+   also offer another edit with the old request.
 8. From a caller outside CST, use `SourceIdentity::first_blank_label` for
    the blank-label combinations in steps 2 and 6. Construct the existing
    typed refusal from its public fields, with no region, and project it
