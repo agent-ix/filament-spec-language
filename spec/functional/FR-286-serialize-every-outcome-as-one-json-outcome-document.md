@@ -930,7 +930,7 @@ every depth. The writers and the members each contributes:
 | --- | --- |
 | `OutcomeDocument` (every operation) | the root members `format`, `operation`, `last_stage`, `category`, `items`, `diagnostics`, `artifacts` and `result` of the Description; and `registry`, FR-635's registry, on an `execute` document of a call carrying `requirements`, whose `items` are FR-963's settled requirement items in FR-621's item spelling |
 | `OutcomeDiagnostic` | the "Diagnostic members" table, with `details` from "Diagnostic details" |
-| `OutcomeItem` (`prove`, `monitor`, clause runs) | `request_index`, `category`, `result`, `cause`, `diagnostic`, `basis`, `certification`, `measured`, `method`, `max_depth`, `seed` (a decimal string, "Numbers"), `witness_samples`, `limits`, `limit_reached`, `position`, `counterexample`, `decisive`, `witness`, `evidence`, `certificate_document`, `count`, `min_count`, `clause`, `axes`, and the FR-990 protocol conformance members `obligations`, `closure`, `global`, `max_messages`, `projections`, `recording` and `replay`; and FR-621's item `notes` |
+| `OutcomeItem` (`prove`, `monitor`, clause runs) | `request_index`, `category`, `result`, `cause`, `diagnostic`, `basis`, `certification`, `measured`, `method`, `max_depth`, `seed` (a decimal string, "Numbers"), `witness_samples`, `limits`, `limit_reached`, `position`, `counterexample`, `decisive`, `witness`, `evidence`, `certificate_document`, `count`, `min_count`, `clause`, `axes`, optional correction members `result_identity`, `input_identity`, `relation`, `lineage`, `evidence_ledger`, and the FR-990 protocol conformance members `obligations`, `closure`, `global`, `max_messages`, `projections`, `recording` and `replay`; and FR-621's item `notes` |
 | A `generate` item (`fsl-command`, FR-834) | `request_index`, `target`, `required`, typed `result`, `category`, terminal `record`, `diagnostics` and item-level `artifacts`; each artifact has `request_index`, `kind`, `identity`, exact unpadded-base64url `bytes` and `source_map` entries (`node`, `occurrence`, `start`, `end`) |
 | The `analyze` document (`fsl-analyze`) | the root `aggregate` (`status`, `gaps`, each gap `request_index`, `reason`, `result`) and `registry` (FR-635); each item's FR-621 members (`request_index`, `claim_name`, `request`, `category`, `record`, `certificate`, `counterexample`, `replay`, `accounting`, `exploration`, optional `diagnostics`, `axes`, optional `notes`), `disposition` for a finite-replay item (FR-941), and `obligations`, `closure`, `global`, `projections` and `recording` (FR-990, FR-1032); the record's `settled_by`, `backend`, `non_zeno`, `memory_bound`, `trace` and `steps` |
 | A `simulation` item (FR-634, `fsl-analyze` `simulation_item`) | `request_index`, `kind` (`simulation`), `simulation` (the admitted settings: `mode`, `seed` and `samples` for `sample`, `max_steps`, `max_states`, `max_state_key_bytes`), `category`, `seed` for a `sample` run, `traces`, `coverage` (`states`, `transitions`, `choices`), `findings` (always present, an empty array when none), `frontier`, and `cause` when the run stopped at a limit or could not simulate; no `record` |
@@ -1035,6 +1035,16 @@ A corpus coverage test checks the other direction: every member path the
 schema declares appears in at least one golden document, so no schema
 member goes untested against a real writer's bytes.
 
+### Clause correction state
+
+A clause-run item carries `result_identity`, `input_identity`, `relation`,
+`lineage` and `evidence_ledger` exactly when its native correction owner
+(FR-526, FSpec FR-160 and FR-352) carries them, with the same values.
+Absent members are omitted, never null. These members belong to the clause
+item, never the document root. Projection neither assigns identities nor
+settles a second correction relation. The published schema admits these
+five members and retains closure against unlisted item members.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1085,6 +1095,7 @@ member goes untested against a real writer's bytes.
 | FR-286-AC-43 | An outcome produced from a real native allocation failure retains `resource_exhausted` / `allocation-failed` and `details.requested` equal to that allocator's original failed request. It retains an available original expression location in `details.location` using FR-207's codec, omits that member when none is retained, and writes no configured `bound` or `setting`. The document validates against `OUTCOME_SCHEMA_1`; a noncanonical `requested`, an unknown location member, or an allocation location without `requested` is rejected by that schema. | Test |
 | FR-286-AC-44 | A `native-generate/1` request with two items writes one canonical `filament-outcome/1` document with `operation` `generate`, both `aggregate` and `registry`, and one item per request index in request order. A generated item retains its requested target and required flag, typed result/category/record/diagnostics and each returned artifact's request index, kind, identity, exact bytes as unpadded base64url and source-map entries; the root `artifacts` member is `[]` and `result` is `null`. A stopped item has no artifacts. The document validates against `OUTCOME_SCHEMA_1` and reads through the strict outcome reader; removing either root member, any required item or artifact member, or adding an unknown member is refused. | Test (`fsl-command::command::generate`) |
 | FR-286-AC-45 | An unavailable backend produces `unimplemented_capability/backend-not-supplied` with only the requested backend in details and null last stage. An unsupported entry produces `unimplemented_capability/untranslatable-entry` with backend, construct, construct name and original expression location. Denied executable memory produces `environment_refused/environment-refused` with backend and resource. Each exits 21. A preparation stop exits 22 with `stage_limit_exceeded`, kind and cause `work-budget-exceeded` for `prepare.compile_work_units` or `input-bytes-exceeded` for `prepare.code_bytes`, the setting and decimal bound and actual. Cancellation exits 22 with `cancelled`, the original `requested` or `deadline` cause and null last stage. These documents validate against the outcome schema and have null locus and result. | Test |
+| FR-286-AC-46 | Clause-run items retain all five native correction members unchanged when present and omit them when absent. Two clause items retain their own identities and ledgers, without document-root correction members. Both forms validate against the one published schema; an unlisted sixth item member is refused. | Test |
 
 ## Status
 
