@@ -343,7 +343,6 @@ pub fn project_accounted<O: ProjectionOperations>(
     // beyond the covering edges the structure already holds.
     let mut merge_calls = request
         .budget
-        .exploration
         .max_transitions
         .saturating_sub(operations.transition_count(&structure));
     let mut evidence = Vec::new();
