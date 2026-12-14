@@ -872,23 +872,24 @@ fn a_bounded_contract_check_item_over_a_package_is_refused_after_negotiation() {
     assert_eq!(tied["items"], source["items"], "{tied}");
 }
 
-/// How a provider misanswers a one-item request (FR-968 "Result admission").
+/// How a provider misanswers the first of a two-item request (FR-968 "Result
+/// admission"); the second item is answered correctly.
 #[derive(Clone, Copy, Debug)]
 enum Fault {
     /// An answer whose accounting index is not the item's local index.
     WrongIndex,
-    /// A correct answer and one beyond the routed items.
+    /// Correct answers and one beyond the routed items.
     Extra,
     /// An answer naming another kind of the descriptor's registry.
     WrongKind,
     /// An answer naming a kind the descriptor does not advertise.
     UnadvertisedKind,
-    /// No answer.
+    /// An answer to the first item only.
     Short,
 }
 
-/// A provider `fsl.test-contract` that answers every item wrongly in the way
-/// `0` names.
+/// A provider `fsl.test-contract` that misanswers as `0` names and proves
+/// every other item it answers.
 #[derive(Debug)]
 struct Misanswering(Fault);
 
@@ -908,30 +909,36 @@ impl fsl_analyze::provider::ExternalProvider for Misanswering {
             ProviderAnswer::new(
                 fsl_foundation::RequestIndex::new(index),
                 kind,
-                ProviderVerdict::Unknown,
+                ProviderVerdict::Proved,
             )
             .expect("a test request index is an FR-331-safe count")
         };
         let items = request.items();
+        let correct = |position: usize| {
+            let item = &items[position];
+            answer(item.index().get(), item.kind())
+        };
+        let first = &items[0];
         Ok(match self.0 {
-            Fault::WrongIndex => items
-                .iter()
-                .map(|item| answer(item.index().get() + 7, item.kind()))
+            Fault::WrongIndex => std::iter::once(answer(first.index().get() + 7, first.kind()))
+                .chain((1..items.len()).map(correct))
                 .collect(),
-            Fault::Extra => items
-                .iter()
-                .map(|item| answer(item.index().get(), item.kind()))
+            Fault::Extra => (0..items.len())
+                .map(correct)
                 .chain([answer(items.len(), Capability::OperationContract)])
                 .collect(),
-            Fault::WrongKind => items
-                .iter()
-                .map(|item| answer(item.index().get(), Capability::ValueValidity))
-                .collect(),
-            Fault::UnadvertisedKind => items
-                .iter()
-                .map(|item| answer(item.index().get(), Capability::TemporalSatisfaction))
-                .collect(),
-            Fault::Short => Vec::new(),
+            Fault::WrongKind => {
+                std::iter::once(answer(first.index().get(), Capability::ValueValidity))
+                    .chain((1..items.len()).map(correct))
+                    .collect()
+            }
+            Fault::UnadvertisedKind => std::iter::once(answer(
+                first.index().get(),
+                Capability::TemporalSatisfaction,
+            ))
+            .chain((1..items.len()).map(correct))
+            .collect(),
+            Fault::Short => vec![correct(0)],
         })
     }
 }
@@ -939,17 +946,20 @@ impl fsl_analyze::provider::ExternalProvider for Misanswering {
 /// FR-968-AC-5, FSpec FR-462-AC-4: FSL's settle loop settles a provider's
 /// missing, misplaced, surplus and wrong-kind answers `failed` with the typed
 /// `tool-failure`, never `inconclusive`, for a plugin registered `Process` and
-/// for one registered `Linked`.
+/// for one registered `Linked`; a correctly answered second item keeps its
+/// record, an unanswered one is `missing-terminal-record`, and surplus answers
+/// make the whole request `unrouted-item`.
 #[trace("TC-2725", "FR-968-AC-5", "FSpec-FR-462-AC-4", "FSpec-FR-305-AC-1")]
 #[test]
 fn a_misanswering_provider_settles_failed_with_the_typed_tool_failure() {
     use filament_checked::model::capability::Capability::OperationContract;
-    for (fault, defect) in [
-        (Fault::WrongIndex, "unrouted-item"),
-        (Fault::Extra, "unrouted-item"),
-        (Fault::WrongKind, "unadvertised-kind"),
-        (Fault::UnadvertisedKind, "unadvertised-kind"),
-        (Fault::Short, "missing-terminal-record"),
+    let tool_failure = |defect: &str| json!({"kind": "tool-failure", "defect": defect});
+    for (fault, first, second) in [
+        (Fault::WrongIndex, Some("unrouted-item"), None),
+        (Fault::Extra, Some("unrouted-item"), Some("unrouted-item")),
+        (Fault::WrongKind, Some("unadvertised-kind"), None),
+        (Fault::UnadvertisedKind, Some("unadvertised-kind"), None),
+        (Fault::Short, None, Some("missing-terminal-record")),
     ] {
         for origin in [
             fsl_route::ProviderOrigin::Process,
@@ -981,17 +991,27 @@ fn a_misanswering_provider_settles_failed_with_the_typed_tool_failure() {
             .expect("an operation-contract provider registers (FR-968)");
             let request = set_to_request(
                 &ws,
-                KEEPS,
-                json!([{"claim": "Keeps", "backend": "fsl.test-contract"}]),
+                &format!("{KEEPS}post Holds using v on M::Counter::setTo {{ self.value = n }}\n"),
+                json!([
+                    {"claim": "Keeps", "backend": "fsl.test-contract"},
+                    {"claim": "Holds", "backend": "fsl.test-contract"},
+                ]),
             );
             let (document, _) = analyze_recording(&request, vec![provider]);
-            let item = &document["items"][0]["record"];
-            assert_eq!(item["result"], "failed", "{fault:?} {origin:?}: {document}");
-            assert_eq!(
-                item["cause"],
-                json!({"kind": "tool-failure", "defect": defect}),
-                "{fault:?} {origin:?}: {document}"
-            );
+            for (position, defect) in [first, second].into_iter().enumerate() {
+                let record = &document["items"][position]["record"];
+                let context = format!("{fault:?} {origin:?} item {position}: {document}");
+                match defect {
+                    Some(defect) => {
+                        assert_eq!(record["result"], "failed", "{context}");
+                        assert_eq!(record["cause"], tool_failure(defect), "{context}");
+                    }
+                    None => {
+                        assert_eq!(record["result"], "proved", "{context}");
+                        assert_eq!(record["backend"], "fsl.test-contract", "{context}");
+                    }
+                }
+            }
         }
     }
 }

@@ -149,13 +149,23 @@ impl Fixture {
         extent: ExtentClassification,
         index: RequestIndex,
     ) -> NegotiatedItem {
+        self.item_for(engines, extent, index, EXTERNAL)
+    }
+
+    fn item_for(
+        &self,
+        engines: &Engines,
+        extent: ExtentClassification,
+        index: RequestIndex,
+        backend: &str,
+    ) -> NegotiatedItem {
         let mut registry = fsl_route::Registry::new();
         for descriptor in engines.registrations() {
             registry
                 .register(descriptor.clone())
                 .expect("unique registered backends");
         }
-        let backend = BackendId::new(EXTERNAL);
+        let backend = BackendId::new(backend);
         let fsl_route::CandidateOutcome::Candidates(candidates) = registry.candidates_for_evidence(
             Capability::ValueValidity,
             &fsl_route::ItemEvidence::Absent,
@@ -548,6 +558,20 @@ fn engines_for(
     origin: ProviderOrigin,
     party: fsl_route::ProviderParty,
 ) -> Engines {
+    let mut engines = Engines::fsl().expect("FSL manifests register");
+    engines
+        .with(provider_engine(EXTERNAL, provider, bounded, origin, party))
+        .expect("the external backend is distinct");
+    engines
+}
+
+fn provider_engine(
+    id: &str,
+    provider: Box<dyn ExternalProvider>,
+    bounded: bool,
+    origin: ProviderOrigin,
+    party: fsl_route::ProviderParty,
+) -> Engine {
     let mut advertised = vec![(
         Some(capability_wire(Capability::ValueValidity)),
         Some(Mode::Unbounded.to_wire()),
@@ -559,7 +583,7 @@ fn engines_for(
         ));
     }
     let descriptor = fsl_route::descriptor_from_manifest(
-        Candidate::new(BackendId::new(EXTERNAL)),
+        Candidate::new(BackendId::new(id)),
         origin,
         party,
         advertised,
@@ -572,18 +596,12 @@ fn engines_for(
         },
     )
     .expect("the descriptor advertises the real external value arm");
-    let mut engines = Engines::fsl().expect("FSL manifests register");
-    engines
-        .with(
-            Engine::external(
-                descriptor,
-                fsl_analyze::analyze::BackendTool::new("test-provider", "1").expect("a tool"),
-                provider,
-            )
-            .expect("the provider advertises unbounded value-validity"),
-        )
-        .expect("the external backend is distinct");
-    engines
+    Engine::external(
+        descriptor,
+        fsl_analyze::analyze::BackendTool::new("test-provider", "1").expect("a tool"),
+        provider,
+    )
+    .expect("the provider advertises unbounded value-validity")
 }
 
 fn both_entries(
@@ -1703,4 +1721,81 @@ fn a_timed_out_verdict_settles_incomplete_timed_out_through_both_entries() {
     .expect("JSON outcome");
     assert_eq!(written["items"][0]["result"], "incomplete");
     assert_eq!(written["items"][0]["cause"]["kind"], "timed-out");
+}
+
+/// FR-968-AC-6: a `ToolFailed` or `TimedOut` verdict of one provider leaves an
+/// independent item routed to another provider unchanged.
+#[trace("FR-968-AC-6")]
+#[test]
+fn a_failed_providers_verdict_leaves_an_item_routed_elsewhere_unchanged() {
+    const OTHER: &str = "fsl.test-other";
+    let fixture = Fixture::new(UNBOUNDED);
+    let extent = ExtentClassification::Unbounded {
+        finite_bound_available: false,
+    };
+    for failing in [
+        ProviderVerdict::ToolFailed {
+            cause: ToolFailure::MalformedBody,
+        },
+        ProviderVerdict::TimedOut,
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut engines = engines_for(
+            Box::new(RecordingProvider {
+                verdict: failing.clone(),
+                calls: calls.clone(),
+                cancel_during_check: false,
+            }),
+            false,
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
+        );
+        engines
+            .with(provider_engine(
+                OTHER,
+                Box::new(RecordingProvider {
+                    verdict: ProviderVerdict::Proved,
+                    calls: Arc::new(AtomicUsize::new(0)),
+                    cancel_during_check: false,
+                }),
+                false,
+                ProviderOrigin::Process,
+                fsl_route::ProviderParty::ThirdParty,
+            ))
+            .expect("the second backend is distinct");
+        let items = vec![
+            fixture.item_for(&engines, extent, RequestIndex::new(7), EXTERNAL),
+            fixture.item_for(&engines, extent, RequestIndex::new(8), OTHER),
+        ];
+        let (analyzed, served) = both_entries_with_items(&fixture, &engines, extent, false, items);
+        for records in [&analyzed.records, &served.records] {
+            assert_eq!(records.len(), 2, "{failing:?}");
+            assert_eq!(
+                records[0].backend().map(BackendId::as_str),
+                Some(EXTERNAL),
+                "{failing:?}"
+            );
+            assert!(
+                !matches!(records[0].value(), TerminalValue::Proved { .. }),
+                "{failing:?}"
+            );
+            assert_eq!(
+                records[1].backend().map(BackendId::as_str),
+                Some(OTHER),
+                "{failing:?}"
+            );
+            assert!(
+                matches!(
+                    records[1].value(),
+                    TerminalValue::Proved {
+                        certification: Certification::Trusted,
+                        ..
+                    }
+                ),
+                "{failing:?}: {:?}",
+                records[1].value()
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "{failing:?}");
+    }
 }
